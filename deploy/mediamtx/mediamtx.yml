@@ -1,5 +1,5 @@
 # Dev MediaMTX: SRT in, WebRTC/WHEP out (the same shape SAC and STS run today), plus RTSP
-# for local testing. Anyone may publish/read in dev; Phase 1 switches to Floor JWT (JWKS).
+# for local testing.
 logLevel: info
 
 api: yes
@@ -18,17 +18,17 @@ webrtcAddress: :8889
 webrtcLocalUDPAddress: :8189
 webrtcAdditionalHosts: [127.0.0.1]
 
-authMethod: internal
-authInternalUsers:
-  - user: any
-    pass:
-    ips: []
-    permissions:
-      - action: publish
-      - action: read
-      - action: playback
-      - action: api
-      - action: metrics
+# Publishing needs a Floor device token (?jwt=<token> or the password), checked against
+# Floor's JWKS; its `mediamtx_permissions` claim allows only <project>/<hardware_id>.
+# Reading stays open in dev until viewer tokens arrive with the media module (Phase 7).
+authMethod: jwt
+authJWTJWKS: http://host.docker.internal:8080/.well-known/jwks.json
+authJWTClaimKey: mediamtx_permissions
+authJWTExclude:
+  - action: read
+  - action: playback
+  - action: api
+  - action: metrics
 
 pathDefaults:
   record: no

@@ -58,7 +58,7 @@ fn public_jwk(vk: &VerifyingKey, kid: &str) -> Value {
     json!({ "kty": "EC", "crv": "P-256", "x": b64(&x), "y": b64(&y), "use": "sig", "alg": "ES256", "kid": kid })
 }
 
-fn verifying_key_from_jwk(jwk: &Value) -> anyhow::Result<VerifyingKey> {
+pub fn verifying_key_from_jwk(jwk: &Value) -> anyhow::Result<VerifyingKey> {
     let coord = |name: &str| -> anyhow::Result<Vec<u8>> {
         let s = jwk[name]
             .as_str()
@@ -69,6 +69,40 @@ fn verifying_key_from_jwk(jwk: &Value) -> anyhow::Result<VerifyingKey> {
     sec1.extend(coord("x")?);
     sec1.extend(coord("y")?);
     VerifyingKey::from_sec1_bytes(&sec1).map_err(|_| anyhow!("invalid public key"))
+}
+
+/// Uncompressed SEC1 encoding (65 bytes) of a public key, for storage.
+pub fn sec1_bytes(vk: &VerifyingKey) -> Vec<u8> {
+    vk.to_sec1_point(false).as_bytes().to_vec()
+}
+
+pub fn verifying_key_from_sec1(bytes: &[u8]) -> anyhow::Result<VerifyingKey> {
+    VerifyingKey::from_sec1_bytes(bytes).map_err(|_| anyhow!("invalid public key"))
+}
+
+/// Check an ES256 JWT's signature against a given key (e.g. a device's) and return its claims.
+/// Callers check `iss`, `aud` and timing themselves.
+pub fn verify_es256(token: &str, vk: &VerifyingKey) -> std::result::Result<Value, InvalidToken> {
+    let mut parts = token.split('.');
+    let (Some(h), Some(p), Some(s), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(InvalidToken("malformed"));
+    };
+    let decode = |s: &str| {
+        URL_SAFE_NO_PAD
+            .decode(s)
+            .map_err(|_| InvalidToken("bad base64"))
+    };
+    let header: Value =
+        serde_json::from_slice(&decode(h)?).map_err(|_| InvalidToken("bad header"))?;
+    if header["alg"] != "ES256" {
+        return Err(InvalidToken("unexpected alg"));
+    }
+    let sig = Signature::from_slice(&decode(s)?).map_err(|_| InvalidToken("bad signature"))?;
+    vk.verify(format!("{h}.{p}").as_bytes(), &sig)
+        .map_err(|_| InvalidToken("signature mismatch"))?;
+    serde_json::from_slice(&decode(p)?).map_err(|_| InvalidToken("bad payload"))
 }
 
 /// Make sure there is an active signing key, creating one on first start.

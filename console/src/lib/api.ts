@@ -166,6 +166,55 @@ export interface AuthRequestInfo {
   expires_at: string
 }
 
+// Devices -------------------------------------------------------------------------------------
+
+export type DeviceStatus = 'pending' | 'active' | 'revoked'
+
+export interface Device {
+  id: string
+  project: string
+  hardware_id: string
+  name: string
+  kind: string
+  status: DeviceStatus
+  key_fingerprint: string
+  labels: Record<string, unknown>
+  claim_code_hint: string | null
+  claim_code_registered: boolean
+  firmware_version: string | null
+  claimed_at: string
+  approved_at: string | null
+  approved_by: string | null
+  last_token_at: string | null
+  token_count: number
+  mqtt_topics: string
+}
+
+export interface UpdateDevice {
+  name?: string
+  kind?: string
+  labels?: Record<string, unknown>
+}
+
+export interface ClaimCode {
+  id: string
+  hint: string
+  label: string
+  auto_approve: boolean
+  max_uses: number | null
+  uses: number
+  created_by: string
+  created_at: string
+  expires_at: string | null
+}
+
+export interface CreateClaimCodes {
+  count: number
+  label: string
+  auto_approve: boolean
+  expires_in_days?: number
+}
+
 interface ErrorBody {
   error: { code: string; message: string }
 }
@@ -314,6 +363,28 @@ export const api = {
       { email, password, remember },
       { anonymous: true },
     ),
+  listDevices: (params: { project?: string; status?: DeviceStatus } = {}) => {
+    const q = new URLSearchParams()
+    if (params.project) q.set('project', params.project)
+    if (params.status) q.set('status', params.status)
+    return request<Device[]>('GET', `/v1/devices${q.size ? `?${q}` : ''}`)
+  },
+  getDevice: (id: string) => request<Device>('GET', `/v1/devices/${enc(id)}`),
+  updateDevice: (id: string, body: UpdateDevice) =>
+    request<Device>('PATCH', `/v1/devices/${enc(id)}`, body),
+  approveDevice: (id: string) => request<Device>('POST', `/v1/devices/${enc(id)}/approve`),
+  revokeDevice: (id: string) => request<Device>('POST', `/v1/devices/${enc(id)}/revoke`),
+  deleteDevice: (id: string) => request<void>('DELETE', `/v1/devices/${enc(id)}`),
+  listClaimCodes: (slug: string) =>
+    request<ClaimCode[]>('GET', `/v1/projects/${enc(slug)}/claim-codes`),
+  createClaimCodes: (slug: string, body: CreateClaimCodes) =>
+    request<{ codes: string[]; claim_codes: ClaimCode[] }>(
+      'POST',
+      `/v1/projects/${enc(slug)}/claim-codes`,
+      body,
+    ),
+  deleteClaimCode: (slug: string, id: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/claim-codes/${enc(id)}`),
 }
 
 export function errorMessage(err: unknown) {

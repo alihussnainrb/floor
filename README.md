@@ -6,14 +6,16 @@ KV, queues, realtime, video, WhatsApp and email, Rust workers, logs and metrics,
 keep only their own domain logic.
 
 See [docs/architecture.md](docs/architecture.md) for the design, and
-[docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts.
+[docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts, and
+[docs/devices.md](docs/devices.md) for onboarding devices.
 
 ## Layout
 
 ```
 crates/api      floor-api: wire types shared by the server and the CLI
 crates/core     floor-core: projects, encrypted secrets, errors, migrations
-crates/identity floor-identity: orgs, users, project roles, sessions, invite links
+crates/identity floor-identity: orgs, users, roles, sessions, links, OIDC provider
+crates/devices  floor-devices: device registry, claim codes, device tokens
 crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme

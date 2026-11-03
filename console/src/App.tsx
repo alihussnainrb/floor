@@ -5,6 +5,8 @@ import { AppShell } from '@/components/layout/AppShell'
 import { useAuth } from '@/lib/auth'
 import { sections } from '@/lib/sections'
 import { ComingSoon } from '@/pages/ComingSoon'
+import { DeviceDetail } from '@/pages/devices/DeviceDetail'
+import { DevicesFleet } from '@/pages/devices/DevicesFleet'
 import { IdentityLayout } from '@/pages/identity/IdentityLayout'
 import { OrgsTab } from '@/pages/identity/OrgsTab'
 import { RolesTab } from '@/pages/identity/RolesTab'
@@ -47,6 +49,8 @@ export function App() {
           <Route path="roles" element={<RolesTab />} />
         </Route>
         <Route path="identity/users/:id" element={<UserDetail />} />
+        <Route path="devices" element={<DevicesFleet />} />
+        <Route path="devices/:id" element={<DeviceDetail />} />
         {sections
           .filter((s) => s.phase)
           .map((s) => (

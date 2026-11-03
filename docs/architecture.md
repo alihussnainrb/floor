@@ -261,7 +261,7 @@ Operators sign in with their InLights account (email and password); the floord a
 | 0b | Console foundation: InLights theme, shell, sign-in, Overview, Projects, Secrets; served by floord | Done |
 | 1a | `identity`: orgs, users, per-project roles, operator sign-in (console and CLI), invite and reset links, activity log | Done |
 | 1b | OIDC provider for products: hosted sign-in, code + PKCE, rotating refresh tokens, client credentials, JWKS; sign-in clients in console and CLI ([docs/oidc.md](oidc.md)) | Done |
-| 1c | `devices`: onboarding, device tokens, EMQX and MediaMTX on Floor JWKS | Next |
+| 1c | `devices`: registry, claim codes, approval queue, 1-hour device tokens; EMQX and MediaMTX check them against Floor's JWKS ([docs/devices.md](devices.md)) | Done |
 | 2 | `db`, `kv`, `blob`, `jobs`, backups | |
 | 3 | `realtime`, `ingest` | |
 | 4 | `notify` (OpenWA, SMTP, Expo), webhooks | |

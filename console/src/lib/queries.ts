@@ -2,7 +2,9 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 
 import {
   api,
+  type CreateClaimCodes,
   type CreateClient,
+  type UpdateDevice,
   type CreateInvite,
   type CreateProject,
   type ProjectRole,
@@ -24,6 +26,9 @@ export const keys = {
   sessions: (id: string) => ['users', id, 'sessions'] as const,
   events: (id: string) => ['users', id, 'events'] as const,
   clients: (slug: string) => ['projects', slug, 'clients'] as const,
+  devices: ['devices'] as const,
+  device: (id: string) => ['devices', id] as const,
+  claimCodes: (slug: string) => ['projects', slug, 'claim-codes'] as const,
 }
 
 export function useReady() {
@@ -245,5 +250,48 @@ export function useRotateClientSecret(slug: string) {
   return useMutation({
     mutationFn: (clientId: string) => api.rotateClientSecret(slug, clientId),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.clients(slug) }),
+  })
+}
+
+// Devices -------------------------------------------------------------------------------------
+
+export function useDevices() {
+  return useQuery({ queryKey: keys.devices, queryFn: () => api.listDevices(), refetchInterval: 10_000 })
+}
+
+export function useDevice(id: string) {
+  return useQuery({ queryKey: keys.device(id), queryFn: () => api.getDevice(id) })
+}
+
+function useDeviceMutation<V, R>(fn: (vars: V) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.devices }),
+  })
+}
+
+export function useApproveDevice() {
+  return useDeviceMutation((id: string) => api.approveDevice(id))
+}
+
+export function useRevokeDevice() {
+  return useDeviceMutation((id: string) => api.revokeDevice(id))
+}
+
+export function useDeleteDevice() {
+  return useDeviceMutation((id: string) => api.deleteDevice(id))
+}
+
+export function useUpdateDevice(id: string) {
+  return useDeviceMutation((body: UpdateDevice) => api.updateDevice(id, body))
+}
+
+export function useCreateClaimCodes() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ slug, body }: { slug: string; body: CreateClaimCodes }) =>
+      api.createClaimCodes(slug, body),
+    onSuccess: (_, { slug }) => qc.invalidateQueries({ queryKey: keys.claimCodes(slug) }),
   })
 }

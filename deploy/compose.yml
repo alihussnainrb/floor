@@ -37,12 +37,22 @@ services:
 
   emqx:
     <<: *restart
-    # Same broker and version the products run today. Anonymous in dev; Phase 1 switches
-    # authentication to Floor's JWKS.
+    # Same broker and version the products run today. Devices sign in with a Floor device
+    # token as the password (checked against Floor's JWKS); the token's `acl` claim confines
+    # them to <project>/<hardware_id>/#, and anything not allowed is denied.
     image: emqx/emqx:5.8.6
     environment:
       EMQX_NODE__NAME: emqx@127.0.0.1
       EMQX_DASHBOARD__DEFAULT_PASSWORD: floor-dev
+      EMQX_AUTHENTICATION__1__MECHANISM: jwt
+      EMQX_AUTHENTICATION__1__FROM: password
+      EMQX_AUTHENTICATION__1__USE_JWKS: "true"
+      EMQX_AUTHENTICATION__1__ENDPOINT: ${FLOOR_JWKS_URL:-http://host.docker.internal:8080/.well-known/jwks.json}
+      EMQX_AUTHENTICATION__1__REFRESH_INTERVAL: "60"
+      EMQX_AUTHENTICATION__1__VERIFY_CLAIMS: '{mqtt_username = "$${username}"}'
+      # Drop EMQX's default file rules (they end in allow-all), so only the token's ACL applies.
+      EMQX_AUTHORIZATION__SOURCES: "[]"
+      EMQX_AUTHORIZATION__NO_MATCH: deny
     ports:
       - "127.0.0.1:1883:1883"   # MQTT
       - "127.0.0.1:8083:8083"   # MQTT over WebSocket
@@ -58,6 +68,8 @@ services:
     <<: *restart
     image: bluenviron/mediamtx:1.21.2
     volumes: ["./mediamtx/mediamtx.yml:/mediamtx.yml:ro"]
+    environment:
+      MTX_AUTHJWTJWKS: ${FLOOR_JWKS_URL:-http://host.docker.internal:8080/.well-known/jwks.json}
     ports:
       - "127.0.0.1:8554:8554"     # RTSP
       - "127.0.0.1:8890:8890/udp" # SRT ingest

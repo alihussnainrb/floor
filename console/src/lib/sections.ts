@@ -55,14 +55,6 @@ export const sections: Section[] = [
     path: '/devices',
     group: 'build',
     icon: 'M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4',
-    phase: 1,
-    summary: 'Every gateway, Jetson and Pi across all products, onboarded and authenticated by Floor.',
-    bullets: [
-      'Claim and approval queue for new devices',
-      'Device tokens for MQTT and video, so per-product ACL files go away',
-      'Desired vs reported config, commands with acknowledgements',
-      'Online/offline status and health',
-    ],
   },
   {
     id: 'releases',

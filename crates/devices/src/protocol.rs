@@ -1,0 +1,272 @@
+//! What devices call (no auth): claim, then exchange a key-signed assertion for a device token.
+//!
+//! The device token is an ES256 JWT signed with Floor's key, so EMQX and MediaMTX verify it
+//! against Floor's JWKS. Its claims carry the device's permissions:
+//! - `acl`: EMQX rules, allowing only `<project>/<hardware_id>/#`;
+//! - `mediamtx_permissions`: publishing only under `<project>/<hardware_id>`.
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use floor_api::{DeviceClaim, DeviceClaimResponse, DeviceStatus, DeviceToken, DeviceTokenRequest};
+use floor_core::{Error, Result, projects};
+use floor_identity::{IdentityState, keys};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::codes;
+use crate::registry::{fingerprint, parse_status};
+
+/// Device tokens last an hour; devices renew before expiry.
+pub const TOKEN_TTL: i64 = 60 * 60;
+/// Assertions must be short-lived.
+const MAX_ASSERTION_LIFETIME: i64 = 5 * 60;
+/// Cap on unreviewed claims per project, so an open claim endpoint can't flood the queue.
+const MAX_PENDING: i64 = 200;
+
+pub fn validate_hardware_id(id: &str) -> Result<()> {
+    let ok = (1..=64).contains(&id.len())
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!(
+            "hardware_id {id:?} must be 1-64 chars of letters, digits, '.', '_' and '-'"
+        )))
+    }
+}
+
+fn short(s: Option<&str>, max: usize, what: &str) -> Result<Option<String>> {
+    match s.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) if v.chars().count() > max => Err(Error::invalid(format!(
+            "{what} must be at most {max} characters"
+        ))),
+        v => Ok(v.map(str::to_owned)),
+    }
+}
+
+pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimResponse> {
+    validate_hardware_id(&input.hardware_id)?;
+    if input.public_key["kty"] != "EC" || input.public_key["crv"] != "P-256" {
+        return Err(Error::invalid("public_key must be a P-256 EC JWK"));
+    }
+    let vk = keys::verifying_key_from_jwk(&input.public_key)
+        .map_err(|_| Error::invalid("public_key isn't a valid P-256 point"))?;
+    let sec1 = keys::sec1_bytes(&vk);
+    let kind = short(input.kind.as_deref(), 40, "kind")?;
+    let firmware = short(input.firmware_version.as_deref(), 64, "firmware_version")?;
+    let project_id = projects::id_for_slug(db, &input.project).await?;
+
+    let mut tx = db.begin().await?;
+    let (code_id, auto_approve, hint) = match input.claim_code.as_deref().map(codes::normalize) {
+        Some(n) if !n.is_empty() => match codes::consume(&mut tx, project_id, &n).await? {
+            Some((id, auto)) => (Some(id), auto, Some(codes::hint(&n))),
+            None => (None, false, Some(codes::hint(&n))),
+        },
+        _ => (None, false, None),
+    };
+    let status = if auto_approve { "active" } else { "pending" };
+    let approved_by = auto_approve.then_some("pre-registered claim code");
+
+    let existing: Option<(Uuid, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT id, status, public_key FROM devices.devices
+         WHERE project_id = $1 AND hardware_id = $2 FOR UPDATE",
+    )
+    .bind(project_id)
+    .bind(&input.hardware_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let device_id = match existing {
+        Some((id, s, key)) if s == "active" => {
+            if key != sec1 {
+                return Err(Error::conflict(
+                    "this hardware_id is already registered with a different key; revoke it in Floor before re-claiming",
+                ));
+            }
+            // Same device claiming again (e.g. after a reboot): nothing changes.
+            tx.commit().await?;
+            return Ok(DeviceClaimResponse {
+                device_id: id,
+                status: DeviceStatus::Active,
+                key_fingerprint: fingerprint(&sec1),
+            });
+        }
+        Some((id, _, _)) => {
+            // Pending or revoked: take the new key and claim, back into review.
+            sqlx::query(
+                "UPDATE devices.devices SET public_key = $2, status = $3, kind = COALESCE($4, kind),
+                        firmware_version = COALESCE($5, firmware_version), claim_code_hint = $6,
+                        claim_code_id = $7, claimed_at = now(), revoked_at = NULL,
+                        approved_at = CASE WHEN $3 = 'active' THEN now() END, approved_by = $8
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(&sec1)
+            .bind(status)
+            .bind(kind.as_deref())
+            .bind(firmware.as_deref())
+            .bind(hint.as_deref())
+            .bind(code_id)
+            .bind(approved_by)
+            .execute(&mut *tx)
+            .await?;
+            id
+        }
+        None => {
+            let pending: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM devices.devices WHERE project_id = $1 AND status = 'pending'",
+            )
+            .bind(project_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !auto_approve && pending >= MAX_PENDING {
+                return Err(Error::TooManyRequests(
+                    "too many devices are waiting for approval in this project".into(),
+                ));
+            }
+            let id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO devices.devices
+                    (id, project_id, hardware_id, kind, status, public_key, claim_code_hint,
+                     claim_code_id, firmware_version, approved_at, approved_by)
+                 VALUES ($1, $2, $3, COALESCE($4, ''), $5, $6, $7, $8, $9,
+                         CASE WHEN $5 = 'active' THEN now() END, $10)",
+            )
+            .bind(id)
+            .bind(project_id)
+            .bind(&input.hardware_id)
+            .bind(kind.as_deref())
+            .bind(status)
+            .bind(&sec1)
+            .bind(hint.as_deref())
+            .bind(code_id)
+            .bind(firmware.as_deref())
+            .bind(approved_by)
+            .execute(&mut *tx)
+            .await?;
+            id
+        }
+    };
+    tx.commit().await?;
+    tracing::info!(project = %input.project, hardware_id = %input.hardware_id, %status, "device claimed");
+    Ok(DeviceClaimResponse {
+        device_id,
+        status: parse_status(status),
+        key_fingerprint: fingerprint(&sec1),
+    })
+}
+
+/// Escape a hardware ID for MediaMTX's path regex.
+fn regex_escape(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| match c {
+            '.' | '-' => vec!['\\', c],
+            c => vec![c],
+        })
+        .collect()
+}
+
+fn unverified_claims(token: &str) -> Option<Value> {
+    let payload = token.split('.').nth(1)?;
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
+}
+
+pub async fn token(s: &IdentityState, input: DeviceTokenRequest) -> Result<DeviceToken> {
+    // `iss` names the device ("<project>/<hardware_id>"); its stored key then proves the claim.
+    let claims = unverified_claims(&input.assertion).ok_or(Error::Unauthorized)?;
+    let iss = claims["iss"].as_str().ok_or(Error::Unauthorized)?;
+    let (slug, hardware_id) = iss.split_once('/').ok_or(Error::Unauthorized)?;
+
+    let row: Option<(Uuid, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT d.id, d.status, d.public_key FROM devices.devices d
+         JOIN core.projects p ON p.id = d.project_id
+         WHERE p.slug = $1 AND d.hardware_id = $2",
+    )
+    .bind(slug)
+    .bind(hardware_id)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((device_id, status, public_key)) = row else {
+        return Err(Error::Unauthorized);
+    };
+    let vk = keys::verifying_key_from_sec1(&public_key)?;
+    let claims = keys::verify_es256(&input.assertion, &vk).map_err(|_| Error::Unauthorized)?;
+
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let expected_aud = format!("{}/v1/devices/token", s.issuer);
+    let exp = claims["exp"].as_i64().ok_or(Error::Unauthorized)?;
+    let iat = claims["iat"].as_i64().unwrap_or(now);
+    if claims["aud"] != expected_aud.as_str()
+        || exp <= now
+        || exp - now > MAX_ASSERTION_LIFETIME + 60
+        || iat > now + 60
+    {
+        return Err(Error::Unauthorized);
+    }
+    match status.as_str() {
+        "active" => {}
+        "pending" => return Err(Error::forbidden("this device is waiting for approval")),
+        _ => {
+            return Err(Error::forbidden(
+                "this device was revoked; it must claim again",
+            ));
+        }
+    }
+    let firmware = short(input.firmware_version.as_deref(), 64, "firmware_version")?;
+    sqlx::query(
+        "UPDATE devices.devices SET last_token_at = now(), token_count = token_count + 1,
+                firmware_version = COALESCE($2, firmware_version)
+         WHERE id = $1",
+    )
+    .bind(device_id)
+    .bind(firmware.as_deref())
+    .execute(&s.db)
+    .await?;
+
+    let topics = format!("{slug}/{hardware_id}/#");
+    let mqtt_username = format!("{slug}:{hardware_id}");
+    let media_path = format!("{slug}/{hardware_id}");
+    let key = keys::active(&s.db, &s.secrets).await?;
+    let access = keys::sign(
+        &key,
+        &json!({
+            "iss": s.issuer, "sub": format!("device:{device_id}"), "aud": "floor-device",
+            "iat": now, "exp": now + TOKEN_TTL, "jti": Uuid::now_v7(), "token_use": "device",
+            "project": slug, "hardware_id": hardware_id, "device_id": device_id,
+            "mqtt_username": mqtt_username,
+            "acl": [{ "permission": "allow", "action": "all", "topic": topics }],
+            "mediamtx_permissions": [{
+                "action": "publish",
+                "path": format!("~^{slug}/{}(/.*)?$", regex_escape(hardware_id)),
+            }],
+        }),
+    )?;
+    Ok(DeviceToken {
+        access_token: access,
+        token_type: "Bearer".into(),
+        expires_in: TOKEN_TTL,
+        mqtt_username,
+        mqtt_topics: topics,
+        media_path,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hardware_ids_and_regex() {
+        for ok in ["SL-GW-0142", "PC-F9-CTRL", "jetson.gate_2"] {
+            assert!(validate_hardware_id(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "-x", "a/b", "a#", "a+b", "a b"] {
+            assert!(validate_hardware_id(bad).is_err(), "{bad}");
+        }
+        assert_eq!(regex_escape("SL-GW.1"), "SL\\-GW\\.1");
+    }
+}

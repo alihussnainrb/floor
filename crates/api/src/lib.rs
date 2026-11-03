@@ -404,6 +404,144 @@ pub struct OidcLoginResponse {
     pub redirect: String,
 }
 
+// ---------------------------------------------------------------------------------------------
+// Devices
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceStatus {
+    /// Claimed, waiting for an operator.
+    Pending,
+    /// Can get device tokens.
+    Active,
+    /// Rejected or revoked; can't get tokens until it claims again and is approved.
+    Revoked,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: Uuid,
+    pub project: String,
+    pub hardware_id: String,
+    pub name: String,
+    /// Free-form type, e.g. `ESP32 gateway`, `Jetson Nano`.
+    pub kind: String,
+    pub status: DeviceStatus,
+    /// SHA-256 of the public key, as colon-separated hex.
+    pub key_fingerprint: String,
+    /// Arbitrary labels; `site` is shown in the console.
+    pub labels: serde_json::Map<String, serde_json::Value>,
+    /// The code the device presented (shortened), and whether it was pre-registered.
+    pub claim_code_hint: Option<String>,
+    pub claim_code_registered: bool,
+    pub firmware_version: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub claimed_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub approved_at: Option<OffsetDateTime>,
+    pub approved_by: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_token_at: Option<OffsetDateTime>,
+    pub token_count: i64,
+    /// MQTT topic filter the device may use, e.g. `sl/SL-GW-0142/#`.
+    pub mqtt_topics: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateDevice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Replaces all labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaimCode {
+    pub id: Uuid,
+    pub hint: String,
+    pub label: String,
+    pub auto_approve: bool,
+    pub max_uses: Option<i32>,
+    pub uses: i32,
+    pub created_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateClaimCodes {
+    /// How many codes to make (1-500).
+    #[serde(default = "one")]
+    pub count: u32,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub auto_approve: bool,
+    /// Uses per code; default 1.
+    #[serde(default)]
+    pub max_uses: Option<i32>,
+    #[serde(default)]
+    pub expires_in_days: Option<u32>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// New codes, shown once (Floor keeps hashes).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatedClaimCodes {
+    pub codes: Vec<String>,
+    pub claim_codes: Vec<ClaimCode>,
+}
+
+/// Sent by a device (no auth): its identity, its public key and the code on its label.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceClaim {
+    pub project: String,
+    pub hardware_id: String,
+    /// P-256 public key as a JWK (`kty`, `crv`, `x`, `y`).
+    pub public_key: serde_json::Value,
+    #[serde(default)]
+    pub claim_code: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub firmware_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceClaimResponse {
+    pub device_id: Uuid,
+    pub status: DeviceStatus,
+    pub key_fingerprint: String,
+}
+
+/// A device proves it holds its key with a short-lived ES256 JWT (`assertion`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceTokenRequest {
+    pub assertion: String,
+    #[serde(default)]
+    pub firmware_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceToken {
+    pub access_token: String,
+    pub token_type: String,
+    pub expires_in: i64,
+    /// Use as the MQTT username, with the token as the password.
+    pub mqtt_username: String,
+    pub mqtt_topics: String,
+    pub media_path: String,
+}
+
 /// Lets `UpdateUser.org` tell an absent field (leave as is) from `null` (remove).
 mod double_option {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};

@@ -1,0 +1,182 @@
+//! The device registry: list, inspect, approve, revoke, label.
+
+use floor_api::{Device, DeviceStatus, UpdateDevice};
+use floor_core::{Error, Result};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use sqlx::types::Json;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+/// Colon-separated SHA-256 of the SEC1 public key: `3B:91:F0:…`.
+pub fn fingerprint(sec1: &[u8]) -> String {
+    Sha256::digest(sec1)
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+pub(crate) fn parse_status(s: &str) -> DeviceStatus {
+    match s {
+        "active" => DeviceStatus::Active,
+        "revoked" => DeviceStatus::Revoked,
+        _ => DeviceStatus::Pending,
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct DeviceRow {
+    id: Uuid,
+    project: String,
+    hardware_id: String,
+    name: String,
+    kind: String,
+    status: String,
+    public_key: Vec<u8>,
+    labels: Json<serde_json::Map<String, serde_json::Value>>,
+    claim_code_hint: Option<String>,
+    claim_code_registered: bool,
+    firmware_version: Option<String>,
+    claimed_at: OffsetDateTime,
+    approved_at: Option<OffsetDateTime>,
+    approved_by: Option<String>,
+    last_token_at: Option<OffsetDateTime>,
+    token_count: i64,
+}
+
+impl From<DeviceRow> for Device {
+    fn from(r: DeviceRow) -> Self {
+        let mqtt_topics = format!("{}/{}/#", r.project, r.hardware_id);
+        Self {
+            id: r.id,
+            key_fingerprint: fingerprint(&r.public_key),
+            project: r.project,
+            hardware_id: r.hardware_id,
+            name: r.name,
+            kind: r.kind,
+            status: parse_status(&r.status),
+            labels: r.labels.0,
+            claim_code_hint: r.claim_code_hint,
+            claim_code_registered: r.claim_code_registered,
+            firmware_version: r.firmware_version,
+            claimed_at: r.claimed_at,
+            approved_at: r.approved_at,
+            approved_by: r.approved_by,
+            last_token_at: r.last_token_at,
+            token_count: r.token_count,
+            mqtt_topics,
+        }
+    }
+}
+
+macro_rules! select_devices {
+    ($tail:literal) => {
+        concat!(
+            "SELECT d.id, p.slug AS project, d.hardware_id, d.name, d.kind, d.status, d.public_key,
+                    d.labels, d.claim_code_hint, d.claim_code_id IS NOT NULL AS claim_code_registered,
+                    d.firmware_version, d.claimed_at, d.approved_at, d.approved_by, d.last_token_at,
+                    d.token_count
+             FROM devices.devices d JOIN core.projects p ON p.id = d.project_id ",
+            $tail
+        )
+    };
+}
+
+pub async fn list(db: &PgPool, project: Option<&str>, status: Option<&str>) -> Result<Vec<Device>> {
+    if let Some(s) = status
+        && !matches!(s, "pending" | "active" | "revoked")
+    {
+        return Err(Error::invalid("status must be pending, active or revoked"));
+    }
+    let rows: Vec<DeviceRow> = sqlx::query_as(select_devices!(
+        "WHERE ($1::text IS NULL OR p.slug = $1) AND ($2::text IS NULL OR d.status = $2)
+         ORDER BY p.slug, d.hardware_id"
+    ))
+    .bind(project)
+    .bind(status)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+pub async fn get(db: &PgPool, id: Uuid) -> Result<Device> {
+    let row: Option<DeviceRow> = sqlx::query_as(select_devices!("WHERE d.id = $1"))
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+    row.map(Into::into)
+        .ok_or_else(|| Error::not_found("device not found"))
+}
+
+pub async fn update(db: &PgPool, id: Uuid, input: UpdateDevice) -> Result<Device> {
+    if input.name.as_ref().is_some_and(|n| n.chars().count() > 100) {
+        return Err(Error::invalid("name must be at most 100 characters"));
+    }
+    if input.kind.as_ref().is_some_and(|k| k.chars().count() > 40) {
+        return Err(Error::invalid("type must be at most 40 characters"));
+    }
+    let done = sqlx::query(
+        "UPDATE devices.devices SET name = COALESCE($2, name), kind = COALESCE($3, kind),
+                labels = COALESCE($4, labels)
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(input.name.as_deref().map(str::trim))
+    .bind(input.kind.as_deref().map(str::trim))
+    .bind(input.labels.map(Json))
+    .execute(db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::not_found("device not found"));
+    }
+    get(db, id).await
+}
+
+pub async fn approve(db: &PgPool, id: Uuid, actor: &str) -> Result<Device> {
+    let done = sqlx::query(
+        "UPDATE devices.devices SET status = 'active', approved_at = now(), approved_by = $2,
+                revoked_at = NULL
+         WHERE id = $1 AND status = 'pending'",
+    )
+    .bind(id)
+    .bind(actor)
+    .execute(db)
+    .await?;
+    if done.rows_affected() == 0 {
+        let d = get(db, id).await?;
+        return Err(Error::conflict(format!(
+            "only pending devices can be approved; this one is {:?}",
+            d.status
+        )));
+    }
+    tracing::info!(device = %id, %actor, "device approved");
+    get(db, id).await
+}
+
+/// Reject a pending claim or revoke an active device. Tokens already issued expire within the
+/// hour; the device can't get new ones.
+pub async fn revoke(db: &PgPool, id: Uuid, actor: &str) -> Result<Device> {
+    let done = sqlx::query(
+        "UPDATE devices.devices SET status = 'revoked', revoked_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::not_found("device not found"));
+    }
+    tracing::info!(device = %id, %actor, "device revoked");
+    get(db, id).await
+}
+
+pub async fn delete(db: &PgPool, id: Uuid) -> Result<()> {
+    let done = sqlx::query("DELETE FROM devices.devices WHERE id = $1")
+        .bind(id)
+        .execute(db)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::not_found("device not found"));
+    }
+    Ok(())
+}

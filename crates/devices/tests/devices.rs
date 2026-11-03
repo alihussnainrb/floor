@@ -1,0 +1,329 @@
+//! Device lifecycle against a real Postgres (`DATABASE_URL`, see crates/core/tests/api.rs).
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use floor_api::CreateProject;
+use floor_core::{CoreState, MIGRATOR, SecretBox};
+use floor_identity::{AdminToken, IdentityState, require_operator};
+use http_body_util::BodyExt;
+use p256::ecdsa::signature::Signer;
+use p256::ecdsa::{Signature, SigningKey};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use time::OffsetDateTime;
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-test-admin-token-0000";
+const ISSUER: &str = "http://floor.test";
+
+fn app(db: PgPool) -> Router {
+    let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+    let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
+    floor_core::http::router(CoreState { db, secrets })
+        .merge(floor_devices::http::operator_router(identity.clone()))
+        .layer(axum::middleware::from_fn_with_state(
+            identity.clone(),
+            require_operator,
+        ))
+        .merge(floor_devices::http::device_router(identity))
+}
+
+async fn call(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    admin: bool,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut b = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json");
+    if admin {
+        b = b.header("authorization", format!("Bearer {ADMIN}"));
+    }
+    let res = app
+        .clone()
+        .oneshot(b.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+fn b64(b: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(b)
+}
+
+struct Sim {
+    key: SigningKey,
+    project: &'static str,
+    hw: &'static str,
+}
+
+impl Sim {
+    fn new(project: &'static str, hw: &'static str, seed: u8) -> Self {
+        let key = SigningKey::from_slice(&[seed; 32]).unwrap();
+        Self { key, project, hw }
+    }
+
+    fn jwk(&self) -> Value {
+        let point = self.key.verifying_key().to_sec1_point(false);
+        let bytes = point.as_bytes();
+        json!({ "kty": "EC", "crv": "P-256", "x": b64(&bytes[1..33]), "y": b64(&bytes[33..65]) })
+    }
+
+    fn claim(&self, code: Option<&str>) -> Value {
+        json!({
+            "project": self.project, "hardware_id": self.hw, "public_key": self.jwk(),
+            "claim_code": code, "kind": "ESP32 gateway", "firmware_version": "3.0.11"
+        })
+    }
+
+    fn assertion(&self, aud: &str, lifetime: i64) -> String {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let header = b64(br#"{"alg":"ES256","typ":"JWT"}"#);
+        let claims = json!({ "iss": format!("{}/{}", self.project, self.hw), "aud": aud, "iat": now, "exp": now + lifetime });
+        let input = format!("{header}.{}", b64(claims.to_string().as_bytes()));
+        let sig: Signature = self.key.sign(input.as_bytes());
+        format!("{input}.{}", b64(&sig.to_bytes()))
+    }
+
+    fn token_body(&self) -> Value {
+        json!({ "assertion": self.assertion(&format!("{ISSUER}/v1/devices/token"), 120) })
+    }
+}
+
+fn claims_of(jwt: &str) -> Value {
+    let p = jwt.split('.').nth(1).unwrap();
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(p).unwrap()).unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn claim_approve_token_revoke(db: PgPool) {
+    let app = app(db.clone());
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sl".into(),
+            name: "Street Lights".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+
+    // An unknown code: the device lands in the approval queue.
+    let gw = Sim::new("sl", "SL-GW-0231", 7);
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/devices/claim",
+        false,
+        gw.claim(Some("not-a-real-code")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "pending");
+    let id = body["device_id"].as_str().unwrap().to_owned();
+
+    // Pending devices can't get tokens.
+    let (status, _) = call(&app, Method::POST, "/devices/token", false, gw.token_body()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (_, queue) = call(
+        &app,
+        Method::GET,
+        "/devices?status=pending",
+        true,
+        json!(null),
+    )
+    .await;
+    assert_eq!(queue.as_array().unwrap().len(), 1);
+    assert_eq!(queue[0]["claim_code_registered"], false);
+    assert_eq!(queue[0]["key_fingerprint"].as_str().unwrap().len(), 95);
+    assert_eq!(queue[0]["mqtt_topics"], "sl/SL-GW-0231/#");
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/devices/{id}/approve"),
+        true,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["approved_by"], "admin token");
+
+    // Token: permissions confined to the device's own topics and video path.
+    let (status, body) = call(&app, Method::POST, "/devices/token", false, gw.token_body()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mqtt_username"], "sl:SL-GW-0231");
+    let token = body["access_token"].as_str().unwrap();
+    assert!(
+        floor_identity::keys::verify(&db, token, ISSUER)
+            .await
+            .is_ok()
+    );
+    let c = claims_of(token);
+    assert_eq!(c["token_use"], "device");
+    assert_eq!(c["acl"][0]["topic"], "sl/SL-GW-0231/#");
+    assert_eq!(
+        c["mediamtx_permissions"][0]["path"],
+        "~^sl/SL\\-GW\\-0231(/.*)?$"
+    );
+    let (_, d) = call(
+        &app,
+        Method::GET,
+        &format!("/devices/{id}"),
+        true,
+        json!(null),
+    )
+    .await;
+    assert_eq!(d["token_count"], 1);
+    assert_eq!(d["firmware_version"], "3.0.11");
+
+    // Bad assertions: wrong audience, too long-lived, signed by another key.
+    let wrong_aud = json!({ "assertion": gw.assertion("https://elsewhere/v1/devices/token", 120) });
+    assert_eq!(
+        call(&app, Method::POST, "/devices/token", false, wrong_aud)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let long = json!({ "assertion": gw.assertion(&format!("{ISSUER}/v1/devices/token"), 3600) });
+    assert_eq!(
+        call(&app, Method::POST, "/devices/token", false, long)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let impostor = Sim::new("sl", "SL-GW-0231", 9);
+    assert_eq!(
+        call(
+            &app,
+            Method::POST,
+            "/devices/token",
+            false,
+            impostor.token_body()
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    // ...and an impostor can't re-claim an active device with its own key.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/devices/claim",
+        false,
+        impostor.claim(None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // The real device re-claiming (e.g. after reboot) is a no-op.
+    let (_, body) = call(&app, Method::POST, "/devices/claim", false, gw.claim(None)).await;
+    assert_eq!(body["status"], "active");
+
+    // Revoke: no more tokens.
+    call(
+        &app,
+        Method::POST,
+        &format!("/devices/{id}/revoke"),
+        true,
+        json!(null),
+    )
+    .await;
+    let (status, _) = call(&app, Method::POST, "/devices/token", false, gw.token_body()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn pre_registered_codes_auto_approve_once(db: PgPool) {
+    let app = app(db.clone());
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sac".into(),
+            name: "Smart Access Control".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/projects/sac/claim-codes",
+        true,
+        json!({ "count": 2, "label": "G-10 batch", "auto_approve": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let code = body["codes"][0].as_str().unwrap().to_lowercase();
+
+    let gate = Sim::new("sac", "SAC-GATE-05", 3);
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        "/devices/claim",
+        false,
+        gate.claim(Some(&code)),
+    )
+    .await;
+    assert_eq!(body["status"], "active", "auto-approved: {body}");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/devices/token",
+        false,
+        gate.token_body(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Single use: a second device with the same code goes to review.
+    let other = Sim::new("sac", "SAC-GATE-06", 4);
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        "/devices/claim",
+        false,
+        other.claim(Some(&code)),
+    )
+    .await;
+    assert_eq!(body["status"], "pending");
+
+    let (_, codes) = call(
+        &app,
+        Method::GET,
+        "/projects/sac/claim-codes",
+        true,
+        json!(null),
+    )
+    .await;
+    let uses: Vec<i64> = codes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["uses"].as_i64().unwrap())
+        .collect();
+    assert_eq!(uses.iter().sum::<i64>(), 1);
+
+    // Claims are validated.
+    let mut bad = gate.claim(None);
+    bad["hardware_id"] = json!("bad/id");
+    assert_eq!(
+        call(&app, Method::POST, "/devices/claim", false, bad)
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}

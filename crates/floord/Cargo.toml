@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 floor-api.workspace = true
 floor-core.workspace = true
+floor-devices.workspace = true
 floor-identity.workspace = true
 
 anyhow.workspace = true

@@ -1,5 +1,6 @@
 mod client;
 mod clients;
+mod devices;
 mod identity;
 mod settings;
 
@@ -12,6 +13,7 @@ use reqwest::Method;
 
 use crate::client::Client;
 use crate::clients::ClientsCmd;
+use crate::devices::{CodesCmd, DevicesCmd};
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 
@@ -55,6 +57,12 @@ enum Command {
     /// Manage a project's sign-in clients (OIDC apps and service accounts).
     #[command(subcommand, alias = "client")]
     Clients(ClientsCmd),
+    /// Manage devices (gateways, controllers, edge boxes) and simulate one.
+    #[command(subcommand, alias = "device")]
+    Devices(DevicesCmd),
+    /// Manage claim codes printed on device labels.
+    #[command(subcommand, name = "claim-codes", alias = "claim-code")]
+    ClaimCodes(CodesCmd),
     /// Invite someone: creates their account and prints a link to set a password.
     Invite(InviteArgs),
     /// Manage projects (one per product: sac, stc, sl, ...).
@@ -148,6 +156,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Orgs(cmd) => identity::orgs(&client, cmd, cli.json).await,
         Command::Roles(cmd) => identity::roles(&client, cmd, cli.json).await,
         Command::Clients(cmd) => clients::clients(&client, &endpoint, cmd, cli.json).await,
+        Command::Devices(cmd) => devices::devices(&client, &endpoint, cmd, cli.json).await,
+        Command::ClaimCodes(cmd) => devices::codes(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

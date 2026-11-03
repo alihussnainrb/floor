@@ -45,11 +45,13 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     // one-time links, which are merged in after the auth layer.
     let v1 = floor_core::http::router(parts.core)
         .merge(floor_identity::http::operator_router(identity.clone()))
+        .merge(floor_devices::http::operator_router(identity.clone()))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
             require_operator,
         ))
-        .merge(floor_identity::http::public_router(identity))
+        .merge(floor_identity::http::public_router(identity.clone()))
+        .merge(floor_devices::http::device_router(identity))
         // Unknown API paths answer JSON, never the console's index.html.
         .fallback(|| async { Error::not_found("no such API endpoint") });
 

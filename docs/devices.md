@@ -1,0 +1,121 @@
+# Device onboarding and tokens (for firmware)
+
+Every InLights device (ESP32 gateway, Raspberry Pi controller, Jetson edge box) gets its
+identity from Floor. The device keeps its own private key; Floor never sees it. Floor stores
+the public key and hands out 1-hour **device tokens** that EMQX and MediaMTX accept, confined
+to the device's own topics and video paths.
+
+`floor devices simulate <project>` runs this whole protocol from a laptop. Read
+[cli/src/devices.rs](../cli/src/devices.rs) (`simulate`) as a reference implementation.
+
+## 1. First boot: make a key
+
+Generate a P-256 (secp256r1) key pair and keep the private key in flash (NVS on ESP32, a
+root-only file on Linux). Generate it again only on factory reset.
+
+The device also needs:
+- its **hardware ID**: 1-64 chars of letters, digits, `.`, `_`, `-` (e.g. `SL-GW-0142`);
+  it becomes part of its MQTT topics;
+- its **project** slug (`sac`, `stc`, `sl`, …), usually baked into the firmware;
+- optionally a **claim code** printed on its label.
+
+## 2. Claim (once, and again after a factory reset)
+
+```http
+POST {floor}/v1/devices/claim
+Content-Type: application/json
+
+{
+  "project": "sl",
+  "hardware_id": "SL-GW-0142",
+  "public_key": { "kty": "EC", "crv": "P-256", "x": "<base64url>", "y": "<base64url>" },
+  "claim_code": "K4M7-77Q2-X9AB",
+  "kind": "ESP32 gateway",
+  "firmware_version": "3.0.11"
+}
+```
+
+`x` and `y` are the 32-byte public-key coordinates, base64url without padding. Response:
+
+```json
+{ "device_id": "…", "status": "pending" | "active", "key_fingerprint": "3B:91:F0:…" }
+```
+
+- With a pre-registered claim code marked *approve automatically*, the device is `active` at
+  once (each code works once by default).
+- Otherwise it is `pending` and shows in **Devices → Waiting for approval**. Operators compare
+  the key fingerprint with the device (print it on the serial console or a display).
+- Claiming again with the same key is harmless. A different key for an already-active hardware
+  ID is refused until an operator revokes the old one, so a cloned ID can't take over a device.
+
+## 3. Get a device token (every hour)
+
+Prove possession of the key with a short JWT signed by the device's private key (ES256):
+
+```json
+header:  { "alg": "ES256", "typ": "JWT" }
+payload: { "iss": "sl/SL-GW-0142", "aud": "{floor}/v1/devices/token", "iat": <now>, "exp": <now + 120> }
+```
+
+`exp` must be at most 5 minutes after now; keep the device clock in sync (NTP or the GPS/RTC).
+
+```http
+POST {floor}/v1/devices/token
+Content-Type: application/json
+
+{ "assertion": "<jwt>", "firmware_version": "3.0.11" }
+```
+
+```json
+{
+  "access_token": "<device token>",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "mqtt_username": "sl:SL-GW-0142",
+  "mqtt_topics": "sl/SL-GW-0142/#",
+  "media_path": "sl/SL-GW-0142"
+}
+```
+
+`403` means the device is still waiting for approval or was revoked; retry every few minutes.
+`401` means the assertion was wrong (bad signature, audience or clock).
+
+## 4. Use the token
+
+**MQTT (EMQX):** connect with username = `mqtt_username` and password = `access_token`.
+The device may publish and subscribe only under `sl/SL-GW-0142/#`; everything else is denied.
+EMQX disconnects the client when the token expires, so fetch a new token a few minutes before
+`expires_in` runs out and reconnect with it.
+
+Topic conventions (from [architecture.md](architecture.md)):
+
+```
+<project>/<device>/status      presence (set an MQTT last will of "offline")
+<project>/<device>/health      RSSI, uptime, temperature, firmware/model versions
+<project>/<device>/telemetry   product data
+<project>/<device>/events, logs
+<project>/<device>/config      desired config (retained, from Floor)
+<project>/<device>/cmd         commands (acks on cmd/ack)
+<project>/<device>/ota         update offers (progress on ota/status)
+<project>/<device>/app/...     anything product-specific
+```
+
+**Video (MediaMTX):** publish to `sl/SL-GW-0142` or a sub-path such as
+`sl/SL-GW-0142/cam1`, passing the token as `?jwt=<token>` (SRT: in the stream ID,
+`publish:sl/SL-GW-0142/cam1:jwt:<token>`; WHIP: `Authorization: Bearer <token>`). Other paths
+are refused.
+
+## Operators
+
+```bash
+floor claim-codes create sl --count 50 --label "Johar Town batch" --auto-approve   # printed once
+floor devices list --status pending
+floor devices approve sl/SL-GW-0231
+floor devices revoke sl/SL-GW-0217     # no new tokens; the current one stops within the hour
+```
+
+## Moving an existing product
+
+SAC, STS and street-lights already use P-256 device keys with claim codes and JWT passwords
+for EMQX, so the change on the device is small: point the claim and token calls at Floor, use
+`<project>/<hardware_id>/` topics, and drop the product's own JWKS endpoint and ACL files.

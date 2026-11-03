@@ -1,0 +1,234 @@
+import { useState } from 'react'
+import type * as React from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { DeviceStatusBadge, site } from '@/components/devices/shared'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Field, Input } from '@/components/ui/input'
+import { ApiError, type Device, errorMessage } from '@/lib/api'
+import {
+  useApproveDevice,
+  useDeleteDevice,
+  useDevice,
+  useProjects,
+  useRevokeDevice,
+  useUpdateDevice,
+} from '@/lib/queries'
+import { formatDate, formatWhen } from '@/lib/utils'
+
+function ComingCard({ title, phase, children }: { title: string; phase: number; children: React.ReactNode }) {
+  return (
+    <Card className="border-dashed">
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+        <Badge tone="neutral">Phase {phase}</Badge>
+      </CardHeader>
+      <CardContent>
+        <p className="m-0 text-[13px] text-subtle">{children}</p>
+      </CardContent>
+    </Card>
+  )
+}
+
+function DetailsCard({ device }: { device: Device }) {
+  const update = useUpdateDevice(device.id)
+  const [name, setName] = useState(device.name)
+  const [kind, setKind] = useState(device.kind)
+  const [siteValue, setSiteValue] = useState(site(device) ?? '')
+  const dirty = name !== device.name || kind !== device.kind || siteValue !== (site(device) ?? '')
+
+  return (
+    <Card aria-labelledby="dd-details">
+      <CardHeader>
+        <CardTitle id="dd-details">Details</CardTitle>
+        {dirty ? (
+          <Button
+            size="sm"
+            disabled={update.isPending}
+            onClick={() =>
+              update.mutate({
+                name: name.trim(),
+                kind: kind.trim(),
+                labels: { ...device.labels, site: siteValue.trim() || undefined },
+              })
+            }
+          >
+            {update.isPending ? 'Saving…' : 'Save'}
+          </Button>
+        ) : null}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+          <Field label="Name" htmlFor="dd-name">
+            <Input id="dd-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional" />
+          </Field>
+          <Field label="Type" htmlFor="dd-kind">
+            <Input id="dd-kind" value={kind} onChange={(e) => setKind(e.target.value)} placeholder="ESP32 gateway" />
+          </Field>
+        </div>
+        <Field label="Site" htmlFor="dd-site" hint="Shown in the fleet list, e.g. Gulberg III, Lahore.">
+          <Input id="dd-site" value={siteValue} onChange={(e) => setSiteValue(e.target.value)} />
+        </Field>
+        {update.error ? (
+          <p className="m-0 text-[13px] text-destructive">{errorMessage(update.error)}</p>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+export function DeviceDetail() {
+  const { id = '' } = useParams()
+  const navigate = useNavigate()
+  const device = useDevice(id)
+  const projects = useProjects()
+  const approve = useApproveDevice()
+  const revoke = useRevokeDevice()
+  const del = useDeleteDevice()
+  const [revoking, setRevoking] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+
+  if (device.isPending) return <p className="text-muted-foreground">Loading device…</p>
+  if (device.error) {
+    const notFound = device.error instanceof ApiError && device.error.status === 404
+    return (
+      <div className="flex flex-col items-start gap-3">
+        <h1 className="m-0 text-[28px] font-extrabold">{notFound ? 'Device not found' : "Couldn't load device"}</h1>
+        <p className="m-0 text-subtle">{notFound ? 'It may have been deleted.' : errorMessage(device.error)}</p>
+        <Button variant="secondary" asChild>
+          <Link to="/devices">Back to devices</Link>
+        </Button>
+      </div>
+    )
+  }
+
+  const d = device.data
+  const projectName = projects.data?.find((p) => p.slug === d.project)?.name ?? d.project
+  const error = approve.error ?? revoke.error
+
+  return (
+    <>
+      <div className="text-[13px] text-muted-foreground">
+        <Link to="/devices" className="text-subtle no-underline hover:text-primary">
+          Devices
+        </Link>{' '}
+        / {d.hardware_id}
+      </div>
+      <div className="-mt-2 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="m-0 font-mono text-[28px] font-extrabold tracking-[-0.01em]">{d.hardware_id}</h1>
+            <DeviceStatusBadge device={d} />
+          </div>
+          <div className="mt-0.5 text-subtle">
+            {[projectName, d.kind, site(d), d.name].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2.5">
+          {d.status !== 'revoked' ? (
+            <Button variant="danger-outline" onClick={() => setRevoking(true)}>
+              {d.status === 'pending' ? 'Reject' : 'Revoke'}
+            </Button>
+          ) : null}
+          {d.status === 'pending' ? (
+            <Button onClick={() => approve.mutate(d.id)} disabled={approve.isPending}>
+              Approve
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      {error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(error)}</p> : null}
+
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(460px,100%),1fr))] gap-4">
+        <Card aria-labelledby="dd-ident">
+          <CardHeader>
+            <CardTitle id="dd-ident">Identity</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl className="m-0 grid grid-cols-[140px_1fr] gap-x-3 gap-y-2 text-[13px]">
+              <dt className="text-muted-foreground">Device ID</dt>
+              <dd className="m-0 font-mono break-all">{d.id}</dd>
+              <dt className="text-muted-foreground">Key fingerprint</dt>
+              <dd className="m-0 font-mono break-all">{d.key_fingerprint} (P-256)</dd>
+              <dt className="text-muted-foreground">Token</dt>
+              <dd className="m-0">
+                {d.status !== 'active'
+                  ? "Can't get tokens"
+                  : d.last_token_at
+                    ? `Renews hourly · last issued ${formatWhen(d.last_token_at)} · ${d.token_count} issued`
+                    : 'Not requested yet'}
+              </dd>
+              <dt className="text-muted-foreground">Allowed topics</dt>
+              <dd className="m-0 font-mono">{d.mqtt_topics}</dd>
+              <dt className="text-muted-foreground">Video path</dt>
+              <dd className="m-0 font-mono">
+                {d.project}/{d.hardware_id}
+              </dd>
+              <dt className="text-muted-foreground">Firmware</dt>
+              <dd className="m-0 font-mono">{d.firmware_version ?? '—'}</dd>
+              <dt className="text-muted-foreground">Claimed</dt>
+              <dd className="m-0">
+                {formatDate(d.claimed_at)}
+                {d.claim_code_hint
+                  ? ` with code ${d.claim_code_hint} (${d.claim_code_registered ? 'pre-registered' : 'not registered'})`
+                  : ''}
+                {d.approved_by ? `, approved by ${d.approved_by}` : ''}
+              </dd>
+            </dl>
+          </CardContent>
+        </Card>
+
+        <DetailsCard key={`${d.name}|${d.kind}|${site(d)}`} device={d} />
+
+        <ComingCard title="Health and connection" phase={3}>
+          Signal, uptime, memory and a 24-hour connection timeline, from the device's health and
+          status messages.
+        </ComingCard>
+        <ComingCard title="Configuration and commands" phase={3}>
+          Desired vs reported config on <span className="font-mono">{d.project}/{d.hardware_id}/config</span>, and
+          commands with acknowledgements.
+        </ComingCard>
+        <ComingCard title="Update history" phase={7}>
+          Firmware and edge-model updates this device installed, from staged rollouts.
+        </ComingCard>
+      </div>
+
+      <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
+        <div className="flex-[1_1_300px]">
+          <h2 className="m-0 text-base font-bold">Delete this device</h2>
+          <p className="m-0 mt-0.5 text-subtle">
+            Removes it from Floor. If it still has its key it can claim again and land in the
+            approval queue.
+          </p>
+        </div>
+        <Button variant="danger-outline" onClick={() => setDeleting(true)}>
+          Delete device
+        </Button>
+      </Card>
+
+      <ConfirmDialog
+        open={revoking}
+        onOpenChange={setRevoking}
+        title={`${d.status === 'pending' ? 'Reject' : 'Revoke'} ${d.hardware_id}?`}
+        description="It can't get new tokens; its current token stops working within the hour. To return, it must claim again and be approved."
+        confirmLabel={d.status === 'pending' ? 'Reject device' : 'Revoke device'}
+        onConfirm={() => revoke.mutateAsync(d.id)}
+      />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete ${d.hardware_id}?`}
+        description="The device record is removed. This can't be undone."
+        confirmLabel="Delete device"
+        typeToConfirm={d.hardware_id}
+        onConfirm={async () => {
+          await del.mutateAsync(d.id)
+          navigate('/devices', { replace: true })
+        }}
+      />
+    </>
+  )
+}
