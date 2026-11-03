@@ -1,0 +1,310 @@
+//! Identity routes, mounted by floord under `/v1`.
+
+use axum::extract::{Path, State};
+use axum::http::header::USER_AGENT;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post, put};
+use axum::{Extension, Json, Router};
+use floor_api::{
+    CreateInvite, CreateOrg, CreateUser, Invited, Link, LinkInfo, LoginRequest, LoginResponse, Me,
+    Org, RoleDef, SessionInfo, SetPassword, SetRoleDefs, SetRoles, UpdateOrg, UpdateUser, UseLink,
+    User, UserEvent, UserStatus,
+};
+use floor_core::{Error, Result};
+use uuid::Uuid;
+
+use crate::auth::Principal;
+use crate::{IdentityState, events, links, orgs, password, roles, sessions, users, validate};
+
+/// Routes for platform operators. floord wraps these in `require_operator`.
+pub fn operator_router(state: IdentityState) -> Router {
+    Router::new()
+        .route("/auth/me", get(me))
+        .route("/auth/logout", post(logout))
+        .route("/orgs", get(list_orgs).post(create_org))
+        .route(
+            "/orgs/{slug}",
+            get(get_org).patch(update_org).delete(delete_org),
+        )
+        .route("/users", get(list_users).post(create_user))
+        .route(
+            "/users/{id}",
+            get(get_user).patch(update_user).delete(delete_user),
+        )
+        .route("/users/{id}/password", put(set_password))
+        .route("/users/{id}/roles", put(set_roles))
+        .route("/users/{id}/link", post(issue_link))
+        .route(
+            "/users/{id}/sessions",
+            get(list_sessions).delete(revoke_sessions),
+        )
+        .route("/users/{id}/events", get(list_events))
+        .route("/invites", post(invite))
+        .route("/projects/{slug}/roles", get(list_roles).put(set_role_defs))
+        .with_state(state)
+}
+
+/// Routes anyone can call: sign-in and one-time links.
+pub fn public_router(state: IdentityState) -> Router {
+    Router::new()
+        .route("/auth/login", post(login))
+        .route("/auth/links/{token}", get(link_info).post(redeem_link))
+        .with_state(state)
+}
+
+async fn login(
+    State(s): State<IdentityState>,
+    headers: HeaderMap,
+    Json(body): Json<LoginRequest>,
+) -> Result<Json<LoginResponse>> {
+    let email = validate::normalize_email(&body.email);
+    s.limiter.check(&email)?;
+
+    let creds = users::credentials(&s.db, &email).await?;
+    let hash = creds.as_ref().and_then(|c| c.password_hash.clone());
+    let ok = password::verify_blocking(body.password, hash).await;
+    let creds = match creds {
+        Some(c) if ok => c,
+        _ => {
+            s.limiter.fail(&email);
+            return Err(Error::Unauthorized);
+        }
+    };
+    match creds.status {
+        UserStatus::Active => {}
+        UserStatus::Disabled => return Err(Error::forbidden("this account is disabled")),
+        UserStatus::Invited => return Err(Error::Unauthorized),
+    }
+    if !creds.operator {
+        return Err(Error::forbidden(
+            "this account isn't a platform operator, so it can't use the Floor console",
+        ));
+    }
+    s.limiter.clear(&email);
+
+    let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok());
+    let mut tx = s.db.begin().await?;
+    let session = sessions::create(&mut tx, creds.id, body.remember, user_agent).await?;
+    sqlx::query("UPDATE identity.users SET last_sign_in_at = now() WHERE id = $1")
+        .bind(creds.id)
+        .execute(&mut *tx)
+        .await?;
+    events::record(&mut tx, creds.id, "signed_in", "Floor console", &email).await?;
+    tx.commit().await?;
+
+    Ok(Json(LoginResponse {
+        token: session.token,
+        expires_at: session.expires_at,
+        user: users::get(&s.db, creds.id).await?,
+    }))
+}
+
+async fn me(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+) -> Result<Json<Me>> {
+    Ok(Json(match p {
+        Principal::AdminToken => Me::AdminToken,
+        Principal::Operator { user_id, .. } => Me::User {
+            user: users::get(&s.db, user_id).await?,
+        },
+    }))
+}
+
+async fn logout(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+) -> Result<StatusCode> {
+    if let Principal::Operator { session_id, .. } = p {
+        sessions::revoke(&s.db, session_id).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn link_info(
+    State(s): State<IdentityState>,
+    Path(token): Path<String>,
+) -> Result<Json<LinkInfo>> {
+    Ok(Json(links::info(&s.db, &token).await?))
+}
+
+async fn redeem_link(
+    State(s): State<IdentityState>,
+    Path(token): Path<String>,
+    Json(body): Json<UseLink>,
+) -> Result<Json<User>> {
+    Ok(Json(links::redeem(&s.db, &token, body).await?))
+}
+
+async fn list_orgs(State(s): State<IdentityState>) -> Result<Json<Vec<Org>>> {
+    Ok(Json(orgs::list(&s.db).await?))
+}
+
+async fn create_org(
+    State(s): State<IdentityState>,
+    Json(body): Json<CreateOrg>,
+) -> Result<(StatusCode, Json<Org>)> {
+    Ok((StatusCode::CREATED, Json(orgs::create(&s.db, body).await?)))
+}
+
+async fn get_org(State(s): State<IdentityState>, Path(slug): Path<String>) -> Result<Json<Org>> {
+    Ok(Json(orgs::get(&s.db, &slug).await?))
+}
+
+async fn update_org(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+    Json(body): Json<UpdateOrg>,
+) -> Result<Json<Org>> {
+    Ok(Json(orgs::update(&s.db, &slug, body).await?))
+}
+
+async fn delete_org(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+) -> Result<StatusCode> {
+    orgs::delete(&s.db, &slug).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_users(State(s): State<IdentityState>) -> Result<Json<Vec<User>>> {
+    Ok(Json(users::list(&s.db).await?))
+}
+
+async fn create_user(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Json(body): Json<CreateUser>,
+) -> Result<(StatusCode, Json<User>)> {
+    let user = users::create(&s.db, body, &p.actor()).await?;
+    Ok((StatusCode::CREATED, Json(user)))
+}
+
+async fn get_user(State(s): State<IdentityState>, Path(id): Path<Uuid>) -> Result<Json<User>> {
+    Ok(Json(users::get(&s.db, id).await?))
+}
+
+async fn update_user(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateUser>,
+) -> Result<Json<User>> {
+    guard_self(&p, id, &body)?;
+    Ok(Json(users::update(&s.db, id, body, &p.actor()).await?))
+}
+
+/// Operators can't lock themselves out of the console by mistake.
+fn guard_self(p: &Principal, id: Uuid, body: &UpdateUser) -> Result<()> {
+    if let Principal::Operator { user_id, .. } = p
+        && *user_id == id
+        && (body.status == Some(UserStatus::Disabled) || body.operator == Some(false))
+    {
+        return Err(Error::invalid(
+            "you can't disable your own account or remove your own operator access",
+        ));
+    }
+    Ok(())
+}
+
+async fn delete_user(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    if let Principal::Operator { user_id, .. } = p
+        && user_id == id
+    {
+        return Err(Error::invalid("you can't delete your own account"));
+    }
+    users::delete(&s.db, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_password(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<SetPassword>,
+) -> Result<StatusCode> {
+    users::set_password(&s.db, id, &body.password, &p.actor()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_roles(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<SetRoles>,
+) -> Result<Json<User>> {
+    Ok(Json(
+        users::set_roles(&s.db, id, body.roles, &p.actor()).await?,
+    ))
+}
+
+async fn issue_link(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Link>> {
+    Ok(Json(links::issue_for_user(&s.db, id, &p.actor()).await?))
+}
+
+async fn list_sessions(
+    State(s): State<IdentityState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<SessionInfo>>> {
+    Ok(Json(sessions::list(&s.db, id).await?))
+}
+
+async fn revoke_sessions(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    let mut tx = s.db.begin().await?;
+    let n = sessions::revoke_all(&mut tx, id).await?;
+    events::record(
+        &mut tx,
+        id,
+        "signed_out_everywhere",
+        &format!("{n} sessions"),
+        &p.actor(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_events(
+    State(s): State<IdentityState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<UserEvent>>> {
+    Ok(Json(events::list(&s.db, id, 50).await?))
+}
+
+async fn invite(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Json(body): Json<CreateInvite>,
+) -> Result<(StatusCode, Json<Invited>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(links::invite(&s.db, body, &p.actor()).await?),
+    ))
+}
+
+async fn list_roles(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<RoleDef>>> {
+    Ok(Json(roles::list(&s.db, &slug).await?))
+}
+
+async fn set_role_defs(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+    Json(body): Json<SetRoleDefs>,
+) -> Result<Json<Vec<RoleDef>>> {
+    Ok(Json(roles::set(&s.db, &slug, body.roles).await?))
+}

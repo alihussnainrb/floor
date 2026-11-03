@@ -2,8 +2,9 @@ import { LogOutIcon } from 'lucide-react'
 import { NavLink } from 'react-router'
 
 import { useAuth } from '@/lib/auth'
+import { useMe } from '@/lib/queries'
 import { type Section, sections } from '@/lib/sections'
-import { cn } from '@/lib/utils'
+import { cn, initials } from '@/lib/utils'
 
 function NavIcon({ d }: { d: string }) {
   return (
@@ -61,8 +62,20 @@ function environmentLabel() {
   return host === 'localhost' || host === '127.0.0.1' ? 'Local' : 'Production'
 }
 
+function useWho() {
+  const me = useMe()
+  if (me.data?.kind === 'user') {
+    return { initials: initials(me.data.user.name), name: me.data.user.name, role: 'Platform operator' }
+  }
+  if (me.data?.kind === 'admin_token') {
+    return { initials: 'AT', name: 'Admin token', role: 'Break-glass access' }
+  }
+  return { initials: '…', name: '…', role: '' }
+}
+
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { signOut } = useAuth()
+  const who = useWho()
   const env = environmentLabel()
   const group = (g: Section['group']) => sections.filter((s) => s.group === g)
 
@@ -106,12 +119,12 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       ))}
 
       <div className="mt-auto flex items-center gap-2.5 border-t border-divider px-2.5 pt-4">
-        <span className="flex size-8 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">
-          AD
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">
+          {who.initials}
         </span>
-        <div className="flex-1 leading-[1.3]">
-          <div className="text-[13px] font-semibold text-heading">Admin</div>
-          <div className="text-xs text-muted-foreground">Bootstrap token</div>
+        <div className="min-w-0 flex-1 leading-[1.3]">
+          <div className="truncate text-[13px] font-semibold text-heading">{who.name}</div>
+          <div className="truncate text-xs text-muted-foreground">{who.role}</div>
         </div>
         <button
           type="button"

@@ -38,6 +38,101 @@ export interface Health {
   checks?: HealthCheck[]
 }
 
+// Identity ------------------------------------------------------------------------------------
+
+export interface Org {
+  id: string
+  slug: string
+  name: string
+  users: number
+  projects: string[]
+  created_at: string
+}
+
+export interface OrgRef {
+  slug: string
+  name: string
+}
+
+export type UserStatus = 'invited' | 'active' | 'disabled'
+
+export interface ProjectRole {
+  project: string
+  role: string
+}
+
+export interface User {
+  id: string
+  email: string
+  name: string
+  org: OrgRef | null
+  operator: boolean
+  status: UserStatus
+  roles: ProjectRole[]
+  has_password: boolean
+  created_at: string
+  last_sign_in_at: string | null
+  invite_expires_at: string | null
+}
+
+export interface UpdateUser {
+  name?: string
+  org?: string | null
+  operator?: boolean
+  status?: 'active' | 'disabled'
+}
+
+export interface RoleDef {
+  role: string
+  description: string
+}
+
+export interface CreateInvite {
+  email: string
+  name: string
+  org: string | null
+  operator: boolean
+  roles: ProjectRole[]
+}
+
+export interface Link {
+  kind: 'invite' | 'reset'
+  path: string
+  expires_at: string
+}
+
+export interface LinkInfo {
+  kind: 'invite' | 'reset'
+  email: string
+  name: string
+  org: string | null
+  operator: boolean
+  expires_at: string
+}
+
+export interface LoginResponse {
+  token: string
+  expires_at: string
+  user: User
+}
+
+export type Me = { kind: 'admin_token' } | { kind: 'user'; user: User }
+
+export interface SessionInfo {
+  id: string
+  user_agent: string | null
+  created_at: string
+  last_seen_at: string
+  expires_at: string
+}
+
+export interface UserEvent {
+  at: string
+  kind: string
+  detail: string
+  actor: string
+}
+
 interface ErrorBody {
   error: { code: string; message: string }
 }
@@ -65,9 +160,9 @@ async function request<T>(
   method: string,
   path: string,
   body?: unknown,
-  opts: { tokenOverride?: string; acceptStatus?: number[] } = {},
+  opts: { tokenOverride?: string; anonymous?: boolean; acceptStatus?: number[] } = {},
 ): Promise<T> {
-  const auth = opts.tokenOverride ?? token
+  const auth = opts.anonymous ? null : (opts.tokenOverride ?? token)
   const res = await fetch(path, {
     method,
     headers: {
@@ -84,7 +179,7 @@ async function request<T>(
     } catch {
       // not JSON (e.g. a proxy error page)
     }
-    if (res.status === 401 && !opts.tokenOverride) onUnauthorized()
+    if (res.status === 401 && !opts.tokenOverride && !opts.anonymous) onUnauthorized()
     throw new ApiError(
       res.status,
       parsed?.error.code ?? 'http_error',
@@ -100,9 +195,27 @@ const enc = encodeURIComponent
 export const api = {
   ready: () => request<Health>('GET', '/readyz', undefined, { acceptStatus: [503] }),
 
-  /** Checks a token without storing it; used by the sign-in form. */
+  /** Checks an admin token without storing it; used by the sign-in form. */
   verifyToken: (candidate: string) =>
     request<Project[]>('GET', '/v1/projects', undefined, { tokenOverride: candidate }),
+  login: (email: string, password: string, remember: boolean) =>
+    request<LoginResponse>(
+      'POST',
+      '/v1/auth/login',
+      { email, password, remember },
+      { anonymous: true },
+    ),
+  me: () => request<Me>('GET', '/v1/auth/me'),
+  logout: () => request<void>('POST', '/v1/auth/logout'),
+  linkInfo: (linkToken: string) =>
+    request<LinkInfo>('GET', `/v1/auth/links/${enc(linkToken)}`, undefined, { anonymous: true }),
+  redeemLink: (linkToken: string, password: string, name?: string) =>
+    request<User>(
+      'POST',
+      `/v1/auth/links/${enc(linkToken)}`,
+      { password, name },
+      { anonymous: true },
+    ),
 
   listProjects: () => request<Project[]>('GET', '/v1/projects'),
   getProject: (slug: string) => request<Project>('GET', `/v1/projects/${enc(slug)}`),
@@ -116,6 +229,30 @@ export const api = {
     request<SecretInfo>('PUT', `/v1/projects/${enc(slug)}/secrets/${enc(name)}`, { value }),
   deleteSecret: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/secrets/${enc(name)}`),
+
+  listRoleDefs: (slug: string) => request<RoleDef[]>('GET', `/v1/projects/${enc(slug)}/roles`),
+  setRoleDefs: (slug: string, roles: RoleDef[]) =>
+    request<RoleDef[]>('PUT', `/v1/projects/${enc(slug)}/roles`, { roles }),
+
+  listOrgs: () => request<Org[]>('GET', '/v1/orgs'),
+  createOrg: (slug: string, name: string) => request<Org>('POST', '/v1/orgs', { slug, name }),
+  updateOrg: (slug: string, name: string) =>
+    request<Org>('PATCH', `/v1/orgs/${enc(slug)}`, { name }),
+  deleteOrg: (slug: string) => request<void>('DELETE', `/v1/orgs/${enc(slug)}`),
+
+  listUsers: () => request<User[]>('GET', '/v1/users'),
+  getUser: (id: string) => request<User>('GET', `/v1/users/${enc(id)}`),
+  updateUser: (id: string, body: UpdateUser) =>
+    request<User>('PATCH', `/v1/users/${enc(id)}`, body),
+  deleteUser: (id: string) => request<void>('DELETE', `/v1/users/${enc(id)}`),
+  setUserRoles: (id: string, roles: ProjectRole[]) =>
+    request<User>('PUT', `/v1/users/${enc(id)}/roles`, { roles }),
+  issueLink: (id: string) => request<Link>('POST', `/v1/users/${enc(id)}/link`),
+  listSessions: (id: string) => request<SessionInfo[]>('GET', `/v1/users/${enc(id)}/sessions`),
+  revokeSessions: (id: string) => request<void>('DELETE', `/v1/users/${enc(id)}/sessions`),
+  listEvents: (id: string) => request<UserEvent[]>('GET', `/v1/users/${enc(id)}/events`),
+  invite: (body: CreateInvite) =>
+    request<{ user: User; link: Link }>('POST', '/v1/invites', body),
 }
 
 export function errorMessage(err: unknown) {

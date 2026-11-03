@@ -84,14 +84,280 @@ pub struct ErrorBody {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorDetail {
     /// Stable machine-readable code: `not_found`, `conflict`, `invalid`, `unauthorized`,
-    /// `internal`.
+    /// `forbidden`, `rate_limited`, `internal`.
     pub code: String,
     pub message: String,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------------------------
+
+/// A customer, or InLights itself (`inlights`). Every user belongs to at most one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Org {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub users: i64,
+    /// Slugs of projects where this org's users hold roles.
+    pub projects: Vec<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateOrg {
+    pub slug: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateOrg {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgRef {
+    pub slug: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserStatus {
+    /// Created by an invite; becomes `active` when the link is used.
+    Invited,
+    Active,
+    Disabled,
+}
+
+/// One role in one project, e.g. `stc` / `operator`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRole {
+    pub project: String,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct User {
+    pub id: Uuid,
+    pub email: String,
+    pub name: String,
+    pub org: Option<OrgRef>,
+    /// InLights staff with access to the Floor console.
+    pub operator: bool,
+    pub status: UserStatus,
+    pub roles: Vec<ProjectRole>,
+    pub has_password: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_sign_in_at: Option<OffsetDateTime>,
+    /// For invited users: when the pending invite link expires.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub invite_expires_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateUser {
+    pub email: String,
+    pub name: String,
+    #[serde(default)]
+    pub org: Option<String>,
+    #[serde(default)]
+    pub operator: bool,
+    /// Set a password directly (bootstrap, CLI). Otherwise use an invite link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<ProjectRole>,
+}
+
+/// Partial update; `org: null` removes the user from their org, an absent field leaves it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateUser {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub org: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator: Option<bool>,
+    /// Only `active` or `disabled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<UserStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetPassword {
+    pub password: String,
+}
+
+/// Replaces all of a user's project roles.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetRoles {
+    pub roles: Vec<ProjectRole>,
+}
+
+/// A role a project defines, e.g. `warden` for `stc`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleDef {
+    pub role: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Replaces a project's role set.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetRoleDefs {
+    pub roles: Vec<RoleDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateInvite {
+    pub email: String,
+    pub name: String,
+    #[serde(default)]
+    pub org: Option<String>,
+    #[serde(default)]
+    pub operator: bool,
+    #[serde(default)]
+    pub roles: Vec<ProjectRole>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    Invite,
+    Reset,
+}
+
+/// A one-time link that lets someone set their password. `path` is relative to the console,
+/// e.g. `/welcome/flk_…`. Email delivery arrives with `notify` (Phase 4).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Link {
+    pub kind: LinkKind,
+    pub path: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Invited {
+    pub user: User,
+    pub link: Link,
+}
+
+/// What the public link page shows before the password is set.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkInfo {
+    pub kind: LinkKind,
+    pub email: String,
+    pub name: String,
+    pub org: Option<String>,
+    pub operator: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UseLink {
+    pub password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginRequest {
+    pub email: String,
+    pub password: String,
+    /// 30-day session instead of 12 hours.
+    #[serde(default)]
+    pub remember: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginResponse {
+    pub token: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+    pub user: User,
+}
+
+/// Who the current bearer token belongs to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Me {
+    /// The bootstrap admin token from floord's config.
+    AdminToken,
+    User {
+        user: User,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: Uuid,
+    pub user_agent: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_seen_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserEvent {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub kind: String,
+    pub detail: String,
+    pub actor: String,
+}
+
+/// Lets `UpdateUser.org` tell an absent field (leave as is) from `null` (remove).
+mod double_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<Option<String>>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(inner) => inner.serialize(s),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Option<String>>, D::Error> {
+        Option::<String>::deserialize(d).map(Some)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_user_org_distinguishes_absent_and_null() {
+        let absent: UpdateUser = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.org, None);
+        let null: UpdateUser = serde_json::from_str(r#"{"org":null}"#).unwrap();
+        assert_eq!(null.org, Some(None));
+        let set: UpdateUser = serde_json::from_str(r#"{"org":"cta"}"#).unwrap();
+        assert_eq!(set.org, Some(Some("cta".into())));
+    }
+
+    #[test]
+    fn me_is_tagged() {
+        let json = serde_json::to_value(Me::AdminToken).unwrap();
+        assert_eq!(json, serde_json::json!({ "kind": "admin_token" }));
+    }
 
     #[test]
     fn update_project_omits_unset_fields() {

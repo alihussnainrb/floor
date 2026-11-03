@@ -2,11 +2,12 @@ import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import type * as React from 'react'
 
-import { configureApi } from '@/lib/api'
+import { api, configureApi } from '@/lib/api'
 
-// Phase 0 sign-in: the floord admin token. Replaced by InLights accounts (OIDC) in Phase 1.
-// sessionStorage by default (gone when the tab closes); localStorage if "keep me signed in".
-const KEY = 'floor.adminToken'
+// The console holds one bearer token: an operator session (`fls_…`, from email + password) or
+// the floord admin token (break-glass). sessionStorage by default, so it goes when the tab
+// closes; localStorage with "keep me signed in".
+const KEY = 'floor.token'
 
 function readStored(): string | null {
   try {
@@ -29,6 +30,7 @@ function writeStored(token: string | null, remember: boolean) {
 interface AuthState {
   token: string | null
   signIn: (token: string, remember: boolean) => void
+  /** Ends the session on floord (best effort) and forgets the token. */
   signOut: () => void
 }
 
@@ -38,11 +40,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient()
   const [token, setToken] = useState<string | null>(readStored)
 
-  const signOut = useCallback(() => {
+  const forget = useCallback(() => {
     writeStored(null, false)
     setToken(null)
     queryClient.clear()
   }, [queryClient])
+
+  const signOut = useCallback(() => {
+    if (token?.startsWith('fls_')) api.logout().catch(() => {})
+    forget()
+  }, [token, forget])
 
   const signIn = useCallback((next: string, remember: boolean) => {
     writeStored(next, remember)
@@ -50,8 +57,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   // Keep the API client in step with the current token during render, so the first
-  // queries after sign-in already carry it.
-  configureApi({ token, onUnauthorized: signOut })
+  // queries after sign-in already carry it. A 401 means the token is dead: just forget it.
+  configureApi({ token, onUnauthorized: forget })
 
   const value = useMemo(() => ({ token, signIn, signOut }), [token, signIn, signOut])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

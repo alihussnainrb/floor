@@ -1,16 +1,35 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { api, type CreateProject, type UpdateProject } from '@/lib/api'
+import {
+  api,
+  type CreateInvite,
+  type CreateProject,
+  type ProjectRole,
+  type RoleDef,
+  type UpdateProject,
+  type UpdateUser,
+} from '@/lib/api'
 
 export const keys = {
   ready: ['ready'] as const,
+  me: ['me'] as const,
   projects: ['projects'] as const,
   project: (slug: string) => ['projects', slug] as const,
   secrets: (slug: string) => ['projects', slug, 'secrets'] as const,
+  roleDefs: (slug: string) => ['projects', slug, 'roles'] as const,
+  orgs: ['orgs'] as const,
+  users: ['users'] as const,
+  user: (id: string) => ['users', id] as const,
+  sessions: (id: string) => ['users', id, 'sessions'] as const,
+  events: (id: string) => ['users', id, 'events'] as const,
 }
 
 export function useReady() {
   return useQuery({ queryKey: keys.ready, queryFn: api.ready, refetchInterval: 15_000 })
+}
+
+export function useMe() {
+  return useQuery({ queryKey: keys.me, queryFn: api.me, staleTime: 60_000 })
 }
 
 export function useProjects() {
@@ -69,5 +88,130 @@ export function useDeleteSecret(slug: string) {
   return useMutation({
     mutationFn: (name: string) => api.deleteSecret(slug, name),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.secrets(slug) }),
+  })
+}
+
+// Identity ------------------------------------------------------------------------------------
+
+/** Every project's role set, keyed by project slug. */
+export function useAllRoleDefs() {
+  const projects = useProjects()
+  const slugs = projects.data?.map((p) => p.slug) ?? []
+  const results = useQueries({
+    queries: slugs.map((slug) => ({
+      queryKey: keys.roleDefs(slug),
+      queryFn: () => api.listRoleDefs(slug),
+    })),
+  })
+  const bySlug: Record<string, RoleDef[]> = {}
+  slugs.forEach((slug, i) => {
+    bySlug[slug] = results[i]?.data ?? []
+  })
+  return {
+    projects: projects.data ?? [],
+    roleDefs: bySlug,
+    isPending: projects.isPending || results.some((r) => r.isPending),
+    error: projects.error ?? results.find((r) => r.error)?.error ?? null,
+  }
+}
+
+export function useSetRoleDefs(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (roles: RoleDef[]) => api.setRoleDefs(slug, roles),
+    onSuccess: (roles) => {
+      qc.setQueryData(keys.roleDefs(slug), roles)
+      // Removing a role also removes it from users.
+      return qc.invalidateQueries({ queryKey: keys.users })
+    },
+  })
+}
+
+export function useOrgs() {
+  return useQuery({ queryKey: keys.orgs, queryFn: api.listOrgs })
+}
+
+export function useCreateOrg() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ slug, name }: { slug: string; name: string }) => api.createOrg(slug, name),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.orgs }),
+  })
+}
+
+export function useDeleteOrg() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (slug: string) => api.deleteOrg(slug),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.orgs }),
+  })
+}
+
+export function useUsers() {
+  return useQuery({ queryKey: keys.users, queryFn: api.listUsers })
+}
+
+export function useUser(id: string) {
+  return useQuery({ queryKey: keys.user(id), queryFn: () => api.getUser(id) })
+}
+
+export function useSessions(id: string) {
+  return useQuery({ queryKey: keys.sessions(id), queryFn: () => api.listSessions(id) })
+}
+
+export function useEvents(id: string) {
+  return useQuery({ queryKey: keys.events(id), queryFn: () => api.listEvents(id) })
+}
+
+function useUserMutation<V, R>(id: string, fn: (vars: V) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.user(id) }),
+        qc.invalidateQueries({ queryKey: keys.users, exact: true }),
+        qc.invalidateQueries({ queryKey: keys.orgs }),
+      ]),
+  })
+}
+
+export function useUpdateUser(id: string) {
+  return useUserMutation(id, (body: UpdateUser) => api.updateUser(id, body))
+}
+
+export function useSetUserRoles(id: string) {
+  return useUserMutation(id, (roles: ProjectRole[]) => api.setUserRoles(id, roles))
+}
+
+export function useIssueLink(id: string) {
+  return useUserMutation(id, () => api.issueLink(id))
+}
+
+export function useRevokeSessions(id: string) {
+  return useUserMutation(id, () => api.revokeSessions(id))
+}
+
+export function useDeleteUser() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.deleteUser(id),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.users }),
+        qc.invalidateQueries({ queryKey: keys.orgs }),
+      ]),
+  })
+}
+
+export function useInvite() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: CreateInvite) => api.invite(body),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.users }),
+        qc.invalidateQueries({ queryKey: keys.orgs }),
+      ]),
   })
 }

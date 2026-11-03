@@ -1,0 +1,500 @@
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LinkResult } from '@/components/identity/LinkResult'
+import { ProjectAvatar } from '@/components/ProjectAvatar'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Select } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { ApiError, errorMessage, type Link as LinkT, type User, type UserEvent } from '@/lib/api'
+import {
+  useAllRoleDefs,
+  useDeleteUser,
+  useEvents,
+  useIssueLink,
+  useMe,
+  useOrgs,
+  useRevokeSessions,
+  useSessions,
+  useSetUserRoles,
+  useUpdateUser,
+  useUser,
+} from '@/lib/queries'
+import { formatDate, formatWhen, initials } from '@/lib/utils'
+
+function describeEvent(e: UserEvent) {
+  const by = e.actor && e.actor !== 'the user' ? ` · by ${e.actor}` : ''
+  switch (e.kind) {
+    case 'created':
+      return `Account created (${e.detail})${by}`
+    case 'invited':
+      return `Invited (${e.detail})${by}`
+    case 'invite_accepted':
+      return 'Accepted the invite and set a password'
+    case 'invite_resent':
+      return `New invite link created${by}`
+    case 'reset_link_created':
+      return `Password-reset link created${by}`
+    case 'signed_in':
+      return `Signed in to ${e.detail}`
+    case 'password_set':
+      return `Password set: ${e.detail}${by}`
+    case 'roles_changed':
+      return `Project roles changed: ${e.detail}${by}`
+    case 'operator_changed':
+      return `Platform operator access ${e.detail}${by}`
+    case 'disabled':
+      return `Account disabled${by}`
+    case 'active':
+      return `Account enabled${by}`
+    case 'signed_out_everywhere':
+      return `Signed out everywhere (${e.detail})${by}`
+    default:
+      return `${e.kind}${e.detail ? `: ${e.detail}` : ''}${by}`
+  }
+}
+
+/** `Chrome on Windows`, `floor CLI`, … from a user-agent string. */
+function describeAgent(ua: string | null) {
+  if (!ua) return 'Unknown device'
+  if (ua.startsWith('floor-cli')) return 'floor CLI'
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Firefox\//.test(ua)
+      ? 'Firefox'
+      : /Chrome\//.test(ua)
+        ? 'Chrome'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : 'Browser'
+  const os = /Windows/.test(ua)
+    ? 'Windows'
+    : /Android/.test(ua)
+      ? 'Android'
+      : /iPhone|iPad/.test(ua)
+        ? 'iOS'
+        : /Mac OS/.test(ua)
+          ? 'macOS'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : ''
+  return os ? `${browser} on ${os}` : browser
+}
+
+function StatusBadge({ user }: { user: User }) {
+  if (user.status === 'disabled') return <Badge tone="neutral">Disabled</Badge>
+  if (user.status === 'invited') return <Badge tone="info">Invited</Badge>
+  return <Badge tone="success">Active</Badge>
+}
+
+function RolesCard({ user }: { user: User }) {
+  const { projects, roleDefs } = useAllRoleDefs()
+  const setRoles = useSetUserRoles(user.id)
+  const current = Object.fromEntries(user.roles.map((r) => [r.project, r.role]))
+  const [draft, setDraft] = useState<Record<string, string> | null>(null)
+  const roles = draft ?? current
+
+  async function save() {
+    if (!draft) return
+    const list = Object.entries(draft)
+      .filter(([, role]) => role)
+      .map(([project, role]) => ({ project, role }))
+    const ok = await setRoles
+      .mutateAsync(list)
+      .then(() => true)
+      .catch(() => false)
+    if (ok) setDraft(null)
+  }
+
+  return (
+    <Card aria-labelledby="ud-roles">
+      <CardHeader className="flex-wrap">
+        <div>
+          <CardTitle id="ud-roles">Project roles</CardTitle>
+          <p className="m-0 mt-0.5 text-[13px] text-muted-foreground">
+            Floor signs these into their token; each product decides what the role can do.
+          </p>
+        </div>
+        {draft ? (
+          <div className="flex gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setDraft(null)}>
+              Discard
+            </Button>
+            <Button size="sm" onClick={save} disabled={setRoles.isPending}>
+              {setRoles.isPending ? 'Saving…' : 'Save roles'}
+            </Button>
+          </div>
+        ) : null}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {projects.length === 0 ? (
+          <p className="m-0 text-[13px] text-subtle">No projects yet.</p>
+        ) : (
+          <table className="w-full border-collapse text-[13px]">
+            <thead>
+              <tr className="text-left text-subtle">
+                <th scope="col" className="py-2 font-semibold">
+                  Project
+                </th>
+                <th scope="col" className="px-2 py-2 font-semibold">
+                  Role
+                </th>
+                <th scope="col" className="py-2 font-semibold">
+                  What it can do
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {projects.map((p) => {
+                const defs = roleDefs[p.slug] ?? []
+                const role = roles[p.slug] ?? ''
+                const desc = defs.find((d) => d.role === role)?.description
+                return (
+                  <tr key={p.slug} className="border-t border-divider">
+                    <td className="py-3">
+                      <div className="flex items-center gap-2.5">
+                        <ProjectAvatar slug={p.slug} size="sm" />
+                        <span className={role ? 'font-bold text-heading' : 'font-semibold text-subtle'}>
+                          {p.name}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-2 py-3">
+                      <label htmlFor={`ud-role-${p.slug}`} className="sr-only">
+                        Role in {p.name}
+                      </label>
+                      <Select
+                        id={`ud-role-${p.slug}`}
+                        value={role}
+                        onChange={(e) => {
+                          setDraft({ ...roles, [p.slug]: e.target.value })
+                          setRoles.reset()
+                        }}
+                        disabled={defs.length === 0}
+                        className="min-w-36"
+                      >
+                        <option value="">{defs.length ? 'No access' : 'No roles defined'}</option>
+                        {defs.map((d) => (
+                          <option key={d.role} value={d.role}>
+                            {d.role}
+                          </option>
+                        ))}
+                      </Select>
+                    </td>
+                    <td className="py-3 text-subtle">{role ? desc || '—' : ''}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+        <p className="m-0 text-[13px] text-muted-foreground">
+          Roles are defined per project under{' '}
+          <Link to="/identity/roles" className="font-semibold text-primary">
+            Identity → Roles
+          </Link>
+          .
+        </p>
+        {setRoles.error ? (
+          <p className="m-0 text-[13px] text-destructive" role="alert">
+            {errorMessage(setRoles.error)}
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+function ProfileCard({ user, isSelf }: { user: User; isSelf: boolean }) {
+  const orgs = useOrgs()
+  const update = useUpdateUser(user.id)
+  return (
+    <Card aria-labelledby="ud-profile">
+      <CardHeader>
+        <CardTitle id="ud-profile">Profile</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <dl className="m-0 grid grid-cols-[110px_1fr] items-center gap-x-3 gap-y-2.5 text-[13px]">
+          <dt className="text-muted-foreground">Organization</dt>
+          <dd className="m-0">
+            <label htmlFor="ud-org" className="sr-only">
+              Organization
+            </label>
+            <Select
+              id="ud-org"
+              value={user.org?.slug ?? ''}
+              onChange={(e) => update.mutate({ org: e.target.value || null })}
+              className="w-full"
+            >
+              <option value="">None</option>
+              {orgs.data?.map((o) => (
+                <option key={o.slug} value={o.slug}>
+                  {o.name}
+                </option>
+              ))}
+            </Select>
+          </dd>
+          <dt className="text-muted-foreground">Console access</dt>
+          <dd className="m-0 flex items-center gap-2.5">
+            <Switch
+              checked={user.operator}
+              onCheckedChange={(operator) => update.mutate({ operator })}
+              disabled={isSelf || update.isPending}
+              aria-label="Platform operator"
+            />
+            <span>{user.operator ? 'Platform operator' : 'None'}</span>
+          </dd>
+          <dt className="text-muted-foreground">Sign-in</dt>
+          <dd className="m-0">{user.has_password ? 'Password' : 'No password yet'}</dd>
+          <dt className="text-muted-foreground">User ID</dt>
+          <dd className="m-0 font-mono break-all">{user.id}</dd>
+          <dt className="text-muted-foreground">Created</dt>
+          <dd className="m-0">{formatDate(user.created_at)}</dd>
+          <dt className="text-muted-foreground">Last sign-in</dt>
+          <dd className="m-0">
+            {user.last_sign_in_at ? formatWhen(user.last_sign_in_at) : 'Never'}
+          </dd>
+        </dl>
+        {isSelf ? (
+          <p className="m-0 text-[13px] text-muted-foreground">
+            You can't remove your own operator access.
+          </p>
+        ) : null}
+        {update.error ? (
+          <p className="m-0 text-[13px] text-destructive" role="alert">
+            {errorMessage(update.error)}
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+function SessionsCard({ user }: { user: User }) {
+  const sessions = useSessions(user.id)
+  const revoke = useRevokeSessions(user.id)
+  const [confirming, setConfirming] = useState(false)
+  const list = sessions.data ?? []
+  return (
+    <Card aria-labelledby="ud-sessions">
+      <CardHeader>
+        <CardTitle id="ud-sessions">Sessions</CardTitle>
+        {list.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
+            className="cursor-pointer rounded-sm px-2 py-1 text-[13px] font-semibold text-destructive hover:bg-destructive-bg"
+          >
+            Sign out all
+          </button>
+        ) : null}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2.5">
+        {list.length === 0 ? (
+          <p className="m-0 text-[13px] text-subtle">No active console sessions.</p>
+        ) : (
+          list.map((s) => (
+            <div key={s.id} className="rounded-lg border border-divider px-3 py-2.5 text-[13px]">
+              <div className="font-bold text-heading">{describeAgent(s.user_agent)}</div>
+              <div className="text-muted-foreground">
+                Floor console · last active {formatWhen(s.last_seen_at)} · ends{' '}
+                {formatDate(s.expires_at)}
+              </div>
+            </div>
+          ))
+        )}
+      </CardContent>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={`Sign ${user.name} out everywhere?`}
+        description="Every console session for this account ends now. They can sign in again with their password."
+        confirmLabel="Sign out all"
+        onConfirm={() => revoke.mutateAsync(undefined)}
+      />
+    </Card>
+  )
+}
+
+function ActivityCard({ user }: { user: User }) {
+  const events = useEvents(user.id)
+  return (
+    <Card aria-labelledby="ud-events">
+      <CardHeader>
+        <CardTitle id="ud-events">Recent account activity</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {events.data && events.data.length === 0 ? (
+          <p className="m-0 text-[13px] text-subtle">Nothing yet.</p>
+        ) : (
+          <ol className="m-0 list-none p-0 text-[13px]">
+            {(events.data ?? []).map((e, i) => (
+              <li
+                key={`${e.at}-${i}`}
+                className="grid grid-cols-[120px_1fr] gap-3 border-b border-divider py-2 last:border-b-0"
+              >
+                <span className="text-muted-foreground">{formatWhen(e.at)}</span>
+                <span>{describeEvent(e)}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+export function UserDetail() {
+  const { id = '' } = useParams()
+  const navigate = useNavigate()
+  const user = useUser(id)
+  const me = useMe()
+  const update = useUpdateUser(id)
+  const issueLink = useIssueLink(id)
+  const del = useDeleteUser()
+  const [link, setLink] = useState<LinkT | null>(null)
+  const [disabling, setDisabling] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+
+  if (user.isPending) return <p className="text-muted-foreground">Loading user…</p>
+  if (user.error) {
+    const notFound = user.error instanceof ApiError && user.error.status === 404
+    return (
+      <div className="flex flex-col items-start gap-3">
+        <h1 className="m-0 text-[28px] font-extrabold">
+          {notFound ? 'User not found' : "Couldn't load user"}
+        </h1>
+        <p className="m-0 text-subtle">
+          {notFound ? 'This account may have been deleted.' : errorMessage(user.error)}
+        </p>
+        <Button variant="secondary" asChild>
+          <Link to="/identity">Back to users</Link>
+        </Button>
+      </div>
+    )
+  }
+
+  const u = user.data
+  const isSelf = me.data?.kind === 'user' && me.data.user.id === u.id
+
+  async function makeLink() {
+    const l = await issueLink.mutateAsync(undefined).catch(() => null)
+    if (l) setLink(l)
+  }
+
+  return (
+    <>
+      <div className="text-[13px] text-muted-foreground">
+        <Link to="/identity" className="text-subtle no-underline hover:text-primary">
+          Identity
+        </Link>{' '}
+        / Users / {u.name}
+      </div>
+      <div className="-mt-2 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <span className="flex size-[52px] items-center justify-center rounded-full bg-accent text-lg font-extrabold text-accent-foreground">
+            {initials(u.name)}
+          </span>
+          <div>
+            <h1 className="m-0 text-[28px] font-extrabold tracking-[-0.01em]">{u.name}</h1>
+            <div className="flex flex-wrap items-center gap-2 text-subtle">
+              {u.email}
+              {u.org ? ` · ${u.org.name}` : ''}
+              <StatusBadge user={u} />
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2.5">
+          {u.status !== 'disabled' ? (
+            <Button variant="secondary" onClick={makeLink} disabled={issueLink.isPending}>
+              {u.status === 'invited' ? 'New invite link' : 'Password-reset link'}
+            </Button>
+          ) : null}
+          {u.status === 'disabled' ? (
+            <Button
+              variant="secondary"
+              onClick={() => update.mutate({ status: 'active' })}
+              disabled={update.isPending}
+            >
+              Enable user
+            </Button>
+          ) : u.status === 'active' && !isSelf ? (
+            <Button variant="danger-outline" onClick={() => setDisabling(true)}>
+              Disable user
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      {issueLink.error || update.error ? (
+        <p className="m-0 text-[13px] text-destructive" role="alert">
+          {errorMessage(issueLink.error ?? update.error)}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-start gap-4">
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
+          <RolesCard key={u.roles.map((r) => `${r.project}:${r.role}`).join(',')} user={u} />
+          <ActivityCard user={u} />
+        </div>
+        <aside className="flex flex-[1_1_300px] flex-col gap-4">
+          <ProfileCard user={u} isSelf={isSelf} />
+          <SessionsCard user={u} />
+          {!isSelf ? (
+            <Card className="border-destructive-border px-5 py-[18px]">
+              <h2 className="m-0 text-base font-bold">Delete account</h2>
+              <p className="m-0 mt-0.5 mb-3 text-[13px] text-subtle">
+                Removes the account, its roles and sessions. Disable instead if they might come
+                back.
+              </p>
+              <Button variant="danger-outline" size="sm" onClick={() => setDeleting(true)}>
+                Delete account
+              </Button>
+            </Card>
+          ) : null}
+        </aside>
+      </div>
+
+      <Dialog open={link !== null} onOpenChange={(o) => !o && setLink(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{link?.kind === 'invite' ? 'New invite link' : 'Password-reset link'}</DialogTitle>
+          </DialogHeader>
+          {link ? <LinkResult link={link} email={u.email} /> : null}
+          <DialogFooter>
+            <Button onClick={() => setLink(null)}>Done</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <ConfirmDialog
+        open={disabling}
+        onOpenChange={setDisabling}
+        title={`Disable ${u.name}?`}
+        description="They're signed out everywhere and can't sign in until you enable the account again. Their roles are kept."
+        confirmLabel="Disable user"
+        onConfirm={() => update.mutateAsync({ status: 'disabled' })}
+      />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete ${u.name}?`}
+        description="The account, its project roles and sessions are deleted. This can't be undone."
+        confirmLabel="Delete account"
+        typeToConfirm={u.email}
+        onConfirm={async () => {
+          await del.mutateAsync(u.id)
+          navigate('/identity', { replace: true })
+        }}
+      />
+    </>
+  )
+}

@@ -5,11 +5,17 @@ import { AppShell } from '@/components/layout/AppShell'
 import { useAuth } from '@/lib/auth'
 import { sections } from '@/lib/sections'
 import { ComingSoon } from '@/pages/ComingSoon'
+import { IdentityLayout } from '@/pages/identity/IdentityLayout'
+import { OrgsTab } from '@/pages/identity/OrgsTab'
+import { RolesTab } from '@/pages/identity/RolesTab'
+import { UserDetail } from '@/pages/identity/UserDetail'
+import { UsersTab } from '@/pages/identity/UsersTab'
 import { Login } from '@/pages/Login'
 import { NotFound } from '@/pages/NotFound'
 import { Overview } from '@/pages/Overview'
 import { ProjectDetail } from '@/pages/ProjectDetail'
 import { ProjectsList } from '@/pages/ProjectsList'
+import { Welcome } from '@/pages/Welcome'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { token } = useAuth()
@@ -22,6 +28,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/welcome/:token" element={<Welcome />} />
       <Route
         element={
           <RequireAuth>
@@ -32,6 +39,12 @@ export function App() {
         <Route index element={<Overview />} />
         <Route path="projects" element={<ProjectsList />} />
         <Route path="projects/:slug" element={<ProjectDetail />} />
+        <Route path="identity" element={<IdentityLayout />}>
+          <Route index element={<UsersTab />} />
+          <Route path="orgs" element={<OrgsTab />} />
+          <Route path="roles" element={<RolesTab />} />
+        </Route>
+        <Route path="identity/users/:id" element={<UserDetail />} />
         {sections
           .filter((s) => s.phase)
           .map((s) => (

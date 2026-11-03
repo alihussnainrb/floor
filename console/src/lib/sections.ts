@@ -48,14 +48,6 @@ export const sections: Section[] = [
     path: '/identity',
     group: 'build',
     icon: 'M12 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM4 21a8 8 0 0 1 16 0',
-    phase: 1,
-    summary: 'One InLights account for every product, with roles per organization and project.',
-    bullets: [
-      'Users, organizations and per-project roles',
-      'Hosted sign-in page, branded per product, with SSO across products',
-      'Sign-in clients (OIDC) for dashboards, mobile apps and product backends',
-      'API keys and service accounts',
-    ],
   },
   {
     id: 'devices',

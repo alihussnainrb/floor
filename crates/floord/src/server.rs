@@ -22,7 +22,8 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::auth::{AdminToken, require_admin};
+use floor_identity::{IdentityState, require_operator};
+
 use crate::config::ServerConfig;
 use crate::telemetry;
 
@@ -32,17 +33,22 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 pub struct AppParts {
     pub core: CoreState,
-    pub admin_token: AdminToken,
+    pub identity: IdentityState,
     pub console_dir: Option<PathBuf>,
 }
 
 pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     let db = parts.core.db.clone();
+    let identity = parts.identity;
+    // Everything under /v1 needs a platform operator (or the admin token), except sign-in and
+    // one-time links, which are merged in after the auth layer.
     let v1 = floor_core::http::router(parts.core)
+        .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(middleware::from_fn_with_state(
-            parts.admin_token,
-            require_admin,
+            identity.clone(),
+            require_operator,
         ))
+        .merge(floor_identity::http::public_router(identity))
         // Unknown API paths answer JSON, never the console's index.html.
         .fallback(|| async { Error::not_found("no such API endpoint") });
 

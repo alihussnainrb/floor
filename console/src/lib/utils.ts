@@ -45,3 +45,35 @@ export function formatNowPkt(now = new Date()) {
   }).format(now)
   return `${day.replace(',', '')}, ${time} PKT`
 }
+
+/** `AK` for "Ayesha Khan". */
+export function initials(name: string) {
+  const parts = name.trim().split(/\s+/)
+  const first = parts[0]?.[0] ?? ''
+  const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : ''
+  return (first + last).toUpperCase()
+}
+
+function pktDay(d: Date) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: PKT }).format(d)
+}
+
+/** `Today 14:20`, `Yesterday 09:10`, or `2 Nov` (Pakistan time). */
+export function formatWhen(iso: string, now = new Date()) {
+  const d = new Date(iso)
+  const time = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: PKT,
+  }).format(d)
+  if (pktDay(d) === pktDay(now)) return `Today ${time}`
+  const yesterday = new Date(now.getTime() - 86_400_000)
+  if (pktDay(d) === pktDay(yesterday)) return `Yesterday ${time}`
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: PKT }).format(d)
+}
+
+/** Whole days from now until `iso` (0 if already past). */
+export function daysUntil(iso: string, now = new Date()) {
+  return Math.max(0, Math.ceil((new Date(iso).getTime() - now.getTime()) / 86_400_000))
+}

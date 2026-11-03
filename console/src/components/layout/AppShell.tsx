@@ -42,7 +42,7 @@ export function AppShell() {
           </button>
         </header>
         <main className="min-w-0 flex-1 px-4 pt-6 pb-12 sm:px-10 sm:pt-8">
-          <div className="mx-auto flex max-w-[1120px] flex-col gap-6">
+          <div className="mx-auto flex max-w-[1600px] flex-col gap-6">
             <Outlet />
           </div>
         </main>

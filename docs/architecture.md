@@ -65,6 +65,16 @@ Each module owns one Postgres schema in Floor's own database (`core`, `identity`
 
 ## Identity (`identity`, Phase 1)
 
+**Built (Phase 1a):** organizations (with `inlights` seeded for staff), InLights accounts,
+per-project role sets and one role per user per project, platform operators who sign in to the
+console and CLI with email and password (Argon2id; 12-hour sessions, 30 days with "keep me
+signed in"; 10 failed attempts lock an email for 15 minutes), one-time invite links (7 days)
+and password-reset links (24 hours) that operators copy until email exists, and an account
+activity log. The admin API accepts an operator session or the bootstrap admin token.
+
+**Next (Phase 1b):** the OIDC provider below, so product users sign in to SAC, STS and
+street-lights with the same accounts.
+
 - **Floor is an OIDC provider.** It hosts a login page branded per project. Dashboards and
   Expo apps use the authorization-code flow with PKCE; product backends use client
   credentials.
@@ -233,7 +243,7 @@ proxies `/v1`, `/healthz` and `/readyz` to floord.
 
 Each section's screens are built in the phase that ships its backend module, so no screen
 shows placeholder data; until then the section shows what it will do and which phase brings it.
-Sign-in uses the floord admin token until `identity` replaces it with InLights accounts.
+Operators sign in with their InLights account (email and password); the floord admin token remains as break-glass access.
 
 ## Observability
 
@@ -249,7 +259,9 @@ Sign-in uses the floord admin token until `identity` replaces it with InLights a
 |---|---|---|
 | 0 | Workspace, floord skeleton, `core` (projects, secrets), `floor` CLI, dev compose, CI | Done |
 | 0b | Console foundation: InLights theme, shell, sign-in, Overview, Projects, Secrets; served by floord | Done |
-| 1 | `identity`, `devices` onboarding, EMQX and MediaMTX on Floor JWKS | Next |
+| 1a | `identity`: orgs, users, per-project roles, operator sign-in (console and CLI), invite and reset links, activity log | Done |
+| 1b | OIDC sign-in for products (hosted login page, tokens, JWKS) | Next |
+| 1c | `devices`: onboarding, device tokens, EMQX and MediaMTX on Floor JWKS | |
 | 2 | `db`, `kv`, `blob`, `jobs`, backups | |
 | 3 | `realtime`, `ingest` | |
 | 4 | `notify` (OpenWA, SMTP, Expo), webhooks | |

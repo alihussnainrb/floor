@@ -1,13 +1,16 @@
 mod client;
+mod identity;
 mod settings;
 
 use std::io::{IsTerminal, Read};
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use floor_api::{CreateProject, HealthStatus, Project, UpdateProject};
+use floor_api::{CreateProject, HealthStatus, LoginRequest, LoginResponse, Project, UpdateProject};
+use reqwest::Method;
 
 use crate::client::Client;
+use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 
 #[derive(Parser)]
@@ -16,7 +19,7 @@ struct Cli {
     /// floord URL (default: saved by `floor login`, else http://127.0.0.1:8080).
     #[arg(long, env = "FLOOR_ENDPOINT", global = true)]
     endpoint: Option<String>,
-    /// Admin token (default: saved by `floor login`).
+    /// Admin token or session token (default: saved by `floor login`).
     #[arg(long, env = "FLOOR_TOKEN", global = true, hide_env_values = true)]
     token: Option<String>,
     /// Print JSON instead of tables.
@@ -28,10 +31,27 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Save the endpoint and token for later commands. Reads the token from stdin.
-    Login,
+    /// Sign in and save the endpoint and token for later commands. With --email, signs in with
+    /// your operator account (password prompt); without, reads the admin token from stdin.
+    Login {
+        #[arg(long)]
+        email: Option<String>,
+    },
+    /// Show who the saved token belongs to.
+    Whoami,
     /// Show floord health.
     Status,
+    /// Manage InLights accounts.
+    #[command(subcommand, alias = "user")]
+    Users(UsersCmd),
+    /// Manage organizations (customers, and InLights itself).
+    #[command(subcommand, alias = "org")]
+    Orgs(OrgsCmd),
+    /// Manage the roles each project defines.
+    #[command(subcommand, alias = "role")]
+    Roles(RolesCmd),
+    /// Invite someone: creates their account and prints a link to set a password.
+    Invite(InviteArgs),
     /// Manage projects (one per product: sac, stc, sl, ...).
     #[command(subcommand, alias = "project")]
     Projects(ProjectsCmd),
@@ -108,24 +128,50 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         .or(saved.endpoint.clone())
         .unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned());
 
-    if let Command::Login = cli.command {
-        return login(endpoint).await;
+    if let Command::Login { email } = &cli.command {
+        return login(endpoint, email.clone()).await;
     }
 
     let client = Client::new(&endpoint, cli.token.clone().or(saved.token))?;
     match cli.command {
-        Command::Login => unreachable!(),
+        Command::Login { .. } => unreachable!(),
+        Command::Whoami => identity::whoami(&client, cli.json).await,
         Command::Status => status(&client, &endpoint, cli.json).await,
         Command::Projects(cmd) => projects(&client, cmd, cli.json).await,
         Command::Secrets(cmd) => secrets(&client, cmd, cli.json).await,
+        Command::Users(cmd) => identity::users(&client, &endpoint, cmd, cli.json).await,
+        Command::Orgs(cmd) => identity::orgs(&client, cmd, cli.json).await,
+        Command::Roles(cmd) => identity::roles(&client, cmd, cli.json).await,
+        Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }
 
-async fn login(endpoint: String) -> anyhow::Result<()> {
-    if std::io::stdin().is_terminal() {
-        eprintln!("Paste the admin token for {endpoint}, then press Enter:");
-    }
-    let token = read_stdin_line()?;
+async fn login(endpoint: String, email: Option<String>) -> anyhow::Result<()> {
+    let token = match email {
+        Some(email) => {
+            let password = read_secret(&format!("Password for {email}: "))?;
+            let anon = Client::new(&endpoint, None)?;
+            let res: LoginResponse = anon
+                .call(
+                    Method::POST,
+                    "/v1/auth/login",
+                    &LoginRequest {
+                        email,
+                        password,
+                        remember: true,
+                    },
+                )
+                .await
+                .context("sign-in failed")?;
+            res.token
+        }
+        None => {
+            if std::io::stdin().is_terminal() {
+                eprintln!("Paste the admin token for {endpoint}, then press Enter:");
+            }
+            read_stdin_line()?
+        }
+    };
     if token.is_empty() {
         bail!("no token given");
     }
@@ -309,6 +355,15 @@ fn print_table<const N: usize>(header: [&str; N], rows: &[[String; N]]) {
     line(header.to_vec());
     for row in rows {
         line(row.iter().map(String::as_str).collect());
+    }
+}
+
+/// Hidden prompt on a terminal; otherwise read stdin (for scripts and CI).
+fn read_secret(prompt: &str) -> anyhow::Result<String> {
+    if std::io::stdin().is_terminal() {
+        Ok(rpassword::prompt_password(prompt)?)
+    } else {
+        read_stdin_line()
     }
 }
 

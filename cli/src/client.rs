@@ -58,6 +58,41 @@ impl Client {
         Ok(self.send(req).await?.json().await?)
     }
 
+    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
+        self.json(self.request(Method::GET, path)).await
+    }
+
+    /// Any method with a JSON body and a JSON response.
+    pub async fn call<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &B,
+    ) -> anyhow::Result<T> {
+        self.json_body(method, path, body).await
+    }
+
+    /// POST without a body, JSON response.
+    pub async fn post_empty<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
+        self.json(self.request(Method::POST, path)).await
+    }
+
+    /// A request whose response has no body (204).
+    pub async fn no_content<B: Serialize>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> anyhow::Result<()> {
+        let req = self.request(method, path);
+        let req = match body {
+            Some(b) => req.json(b),
+            None => req,
+        };
+        self.send(req).await?;
+        Ok(())
+    }
+
     async fn json_body<B: Serialize, T: DeserializeOwned>(
         &self,
         method: Method,

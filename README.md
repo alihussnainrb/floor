@@ -12,6 +12,7 @@ See [docs/architecture.md](docs/architecture.md) for the design.
 ```
 crates/api      floor-api: wire types shared by the server and the CLI
 crates/core     floor-core: projects, encrypted secrets, errors, migrations
+crates/identity floor-identity: orgs, users, project roles, sessions, invite links
 crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme
@@ -66,7 +67,21 @@ You need Rust (stable), Bun (for the console) and Docker.
    echo s3cret | cargo run -p floor-cli -- secrets set sl SMTP_PASSWORD
    ```
 
-5. Optional, once: create the dev S3 bucket and key in Garage.
+5. Create your own operator account, so you can stop using the admin token. Either sign in to
+   the console with the admin token and use **Identity → Invite user** (tick *Platform
+   operator*), or from the CLI (it prompts for a password):
+
+   ```bash
+   cargo run -p floor-cli -- users create --email you@inlights.ai --name "Your Name" --org inlights --operator --password
+   ```
+
+   Then sign in to the console with your email, or point the CLI at your account:
+
+   ```bash
+   cargo run -p floor-cli -- login --email you@inlights.ai
+   ```
+
+6. Optional, once: create the dev S3 bucket and key in Garage.
 
    ```bash
    sh deploy/garage/init.sh

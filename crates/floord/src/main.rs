@@ -1,4 +1,3 @@
-mod auth;
 mod config;
 mod server;
 mod telemetry;
@@ -9,9 +8,9 @@ use anyhow::Context;
 use base64::Engine;
 use clap::{Parser, Subcommand};
 use floor_core::{CoreState, SecretBox};
+use floor_identity::{AdminToken, IdentityState};
 use sqlx::postgres::PgPoolOptions;
 
-use crate::auth::AdminToken;
 use crate::config::Config;
 
 #[derive(Parser)]
@@ -69,8 +68,11 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
 
     let app = server::app(
         server::AppParts {
+            identity: IdentityState::new(
+                db.clone(),
+                AdminToken::new(cfg.security.admin_token.expose()),
+            ),
             core: CoreState { db, secrets },
-            admin_token: AdminToken::new(cfg.security.admin_token.expose()),
             console_dir: cfg.server.console_dir.clone(),
         },
         cfg.server.request_timeout,
