@@ -4,6 +4,7 @@ import {
   api,
   type CreateClaimCodes,
   type CreateClient,
+  type BlobRule,
   type CreateDatabase,
   type UpdateDatabase,
   type UpdateDevice,
@@ -33,6 +34,10 @@ export const keys = {
   claimCodes: (slug: string) => ['projects', slug, 'claim-codes'] as const,
   databases: ['databases'] as const,
   caches: ['caches'] as const,
+  kv: ['kv'] as const,
+  kvKeys: (slug: string, prefix: string) => ['kv', slug, prefix] as const,
+  blobs: ['blobs'] as const,
+  blobObjects: (slug: string, prefix: string) => ['blobs', slug, prefix] as const,
 }
 
 export function useReady() {
@@ -346,4 +351,48 @@ export function useDeleteCache() {
 
 export function useRotateCachePassword() {
   return useDataMutation(keys.caches, (slug: string) => api.rotateCachePassword(slug))
+}
+
+export function useKvNamespaces() {
+  return useQuery({ queryKey: keys.kv, queryFn: api.kvNamespaces, refetchInterval: 15_000 })
+}
+
+export function useKvKeys(slug: string, prefix: string) {
+  return useQuery({
+    queryKey: keys.kvKeys(slug, prefix),
+    queryFn: () => api.listKv(slug, { prefix, limit: 200 }),
+  })
+}
+
+export function useDeleteKv(slug: string) {
+  return useDataMutation(keys.kv, (key: string) => api.deleteKv(slug, key))
+}
+
+export function useBlobStore() {
+  return useQuery({ queryKey: keys.blobs, queryFn: api.blobStore, refetchInterval: 30_000 })
+}
+
+export function useScanBlobs() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.scanBlobs,
+    onSuccess: (store) => qc.setQueryData(keys.blobs, store),
+  })
+}
+
+export function useBlobObjects(slug: string, prefix: string) {
+  return useQuery({
+    queryKey: keys.blobObjects(slug, prefix),
+    queryFn: () => api.listBlobs(slug, { prefix, limit: 200 }),
+  })
+}
+
+export function useDeleteBlob(slug: string) {
+  return useDataMutation(keys.blobs, (key: string) => api.deleteBlob(slug, key))
+}
+
+export function useSetBlobRules() {
+  return useDataMutation(keys.blobs, (v: { slug: string; rules: BlobRule[] }) =>
+    api.setBlobRules(v.slug, v.rules),
+  )
 }

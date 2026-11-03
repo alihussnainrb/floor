@@ -19,6 +19,15 @@ url = "postgres://floor:floor@127.0.0.1:5432/floor"
 # Project databases go on the same dev Postgres (as the floor superuser); caches on dev Valkey.
 valkey_url = "redis://:floor-dev@127.0.0.1:6379"
 
+# Dev Garage (sh deploy/garage/init.sh imports this key). Production points at R2.
+[data.blob]
+provider = "Garage"
+endpoint = "http://127.0.0.1:3900"
+region = "garage"
+bucket = "floor-dev"
+access_key_id = "GKf1007de7f1007de7f1007de7"
+secret_access_key = "f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7"
+
 [security]
 master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="
 admin_token = "floor-dev-admin-token-change-me-0000"

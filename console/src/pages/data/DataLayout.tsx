@@ -27,10 +27,10 @@ export function DataLayout() {
     <>
       <PageHeader
         title="Data"
-        description="One Postgres 17 server (with TimescaleDB, PostGIS and pgvector) holds a database per project. Each project also gets its own Valkey user for caching, rate limits and pub/sub."
+        description="One Postgres 17 server (with TimescaleDB, PostGIS and pgvector) holds a database per project. KV is durable in Postgres; each project's Valkey user is its cache. Files go to S3-compatible storage."
       />
       <nav aria-label="Data sections" className="-mt-1 flex flex-wrap gap-6 border-b border-border">
-        <Tab to="/data" end label="Databases & cache" />
+        <Tab to="/data" end label="Databases & KV" />
         <Tab to="/data/storage" label="Blob storage, queues & cron" />
       </nav>
       <Outlet />

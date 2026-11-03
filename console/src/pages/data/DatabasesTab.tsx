@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ConnectionDialog } from '@/components/data/ConnectionDialog'
 import { CreateCacheDialog } from '@/components/data/CreateCacheDialog'
 import { CreateDatabaseDialog, EditDatabaseDialog } from '@/components/data/DatabaseDialogs'
+import { KvBrowserDialog } from '@/components/data/KvBrowserDialog'
 import { projectColor } from '@/components/ProjectAvatar'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -28,6 +29,7 @@ import {
 import { type Connection, type Database, errorMessage } from '@/lib/api'
 import {
   useCacheServer,
+  useKvNamespaces,
   useDatabaseServer,
   useDeleteCache,
   useDeleteDatabase,
@@ -197,15 +199,19 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
   )
 }
 
-function CachesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pending) => void }) {
+function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pending) => void }) {
+  const namespaces = useKvNamespaces()
   const server = useCacheServer()
   const [creating, setCreating] = useState(false)
+  const [browsing, setBrowsing] = useState<string | null>(null)
   const s = server.data
+  const caches = new Map((s?.caches ?? []).map((c) => [c.project, c]))
+  const rows = namespaces.data ?? []
 
   return (
-    <Card aria-labelledby="cache-list" className="min-w-0 flex-[999_1_520px] overflow-hidden">
+    <Card aria-labelledby="db-kv" className="min-w-0 flex-[999_1_520px] overflow-hidden">
       <CardHeader className="flex-wrap pb-1.5">
-        <CardTitle id="cache-list">Caches</CardTitle>
+        <CardTitle id="db-kv">KV namespaces</CardTitle>
         <div className="flex flex-wrap items-center gap-3">
           {s?.reachable && s.used_memory_bytes !== null ? (
             <span className="text-[13px] text-subtle">
@@ -213,89 +219,104 @@ function CachesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: 
               {s.max_memory_bytes ? ` of ${formatBytes(s.max_memory_bytes)}` : ''}
             </span>
           ) : null}
-          <Button size="sm" variant="secondary" onClick={() => setCreating(true)} disabled={!s?.reachable}>
-            <PlusIcon className="size-4" aria-hidden="true" />
-            Add cache
-          </Button>
+          {s?.configured ? (
+            <Button size="sm" variant="secondary" onClick={() => setCreating(true)} disabled={!s.reachable}>
+              <PlusIcon className="size-4" aria-hidden="true" />
+              Add cache
+            </Button>
+          ) : null}
         </div>
       </CardHeader>
-      {server.error ? (
-        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(server.error)}</p>
-      ) : !s ? (
-        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading caches…</p>
-      ) : !s.configured ? (
-        <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+      {s && s.configured && !s.reachable ? (
+        <div className="px-5 pb-3">
+          <Alert tone="danger">
+            Floor can&apos;t reach Valkey at <span className="font-mono">{s.host}</span>
+            {s.error ? `: ${s.error}` : '.'}
+          </Alert>
+        </div>
+      ) : null}
+      {namespaces.error ? (
+        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(namespaces.error)}</p>
+      ) : namespaces.isPending ? (
+        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading namespaces…</p>
+      ) : (
+        <Table className="min-w-[600px] text-[13px]">
+          <TableHeader>
+            <tr>
+              <TableHead>Namespace</TableHead>
+              <TableHead>Durable keys</TableHead>
+              <TableHead>Cached keys</TableHead>
+              <TableHead>Reads / min</TableHead>
+              <TableHead>Cache</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </tr>
+          </TableHeader>
+          <TableBody>
+            {rows.map((n) => {
+              const cache = caches.get(n.project)
+              return (
+                <TableRow key={n.project}>
+                  <TableCell className="font-mono font-semibold" style={{ color: projectColor(n.project) }}>
+                    {n.project}
+                  </TableCell>
+                  <TableCell>
+                    {n.keys ? n.keys.toLocaleString() : '—'}
+                    {n.keys ? <span className="text-muted-foreground"> · {formatBytes(n.bytes)}</span> : null}
+                  </TableCell>
+                  <TableCell>{cache && n.cached_keys !== null ? n.cached_keys.toLocaleString() : '—'}</TableCell>
+                  <TableCell>{n.reads_per_minute.toLocaleString()}</TableCell>
+                  <TableCell>
+                    {cache ? (
+                      <PresenceBadge present={cache.present} missing="Restoring" />
+                    ) : (
+                      <span className="text-muted-foreground">None</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="w-12 py-1.5 text-right">
+                    <RowMenu label={`Actions for the ${n.project} namespace`}>
+                      <DropdownMenuItem onSelect={() => setBrowsing(n.project)}>Browse keys</DropdownMenuItem>
+                      {cache ? (
+                        <>
+                          <DropdownMenuItem onSelect={() => onShow({ kind: 'cache', slug: n.project })}>
+                            Cache connection details
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => onAsk({ kind: 'cache', action: 'rotate', slug: n.project })}
+                          >
+                            Rotate cache password…
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            tone="danger"
+                            onSelect={() => onAsk({ kind: 'cache', action: 'delete', slug: n.project })}
+                          >
+                            Delete cache…
+                          </DropdownMenuItem>
+                        </>
+                      ) : null}
+                    </RowMenu>
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
+      )}
+      {s && !s.configured ? (
+        <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-subtle">
           Project caches are off: set <span className="font-mono">data.valkey_url</span> in
           floord&apos;s config.
         </p>
-      ) : (
-        <>
-          {!s.reachable ? (
-            <div className="px-5 pb-3">
-              <Alert tone="danger">
-                Floor can&apos;t reach Valkey at <span className="font-mono">{s.host}</span>
-                {s.error ? `: ${s.error}` : '.'}
-              </Alert>
-            </div>
-          ) : null}
-          {s.caches.length === 0 ? (
-            <p className="m-0 px-5 pb-5 text-[13px] text-subtle">No project caches yet.</p>
-          ) : (
-            <Table className="min-w-[480px] text-[13px]">
-              <TableHeader>
-                <tr>
-                  <TableHead>Project</TableHead>
-                  <TableHead>Keys</TableHead>
-                  <TableHead>Clients</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                </tr>
-              </TableHeader>
-              <TableBody>
-                {s.caches.map((c) => (
-                  <TableRow key={c.project}>
-                    <TableCell className="font-mono font-semibold" style={{ color: projectColor(c.project) }}>
-                      {c.project}
-                    </TableCell>
-                    <TableCell className="font-mono">{c.key_prefix}*</TableCell>
-                    <TableCell>{c.clients ?? '—'}</TableCell>
-                    <TableCell>
-                      <PresenceBadge present={c.present} missing="Restoring" />
-                    </TableCell>
-                    <TableCell className="w-12 py-1.5 text-right">
-                      <RowMenu label={`Actions for the ${c.project} cache`}>
-                        <DropdownMenuItem onSelect={() => onShow({ kind: 'cache', slug: c.project })}>
-                          Connection details
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={() => onAsk({ kind: 'cache', action: 'rotate', slug: c.project })}
-                        >
-                          Rotate password…
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          tone="danger"
-                          onSelect={() => onAsk({ kind: 'cache', action: 'delete', slug: c.project })}
-                        >
-                          Delete cache…
-                        </DropdownMenuItem>
-                      </RowMenu>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-          <CreateCacheDialog
-            open={creating}
-            onOpenChange={setCreating}
-            taken={s.caches.map((c) => c.project)}
-            onCreated={(slug) => onShow({ kind: 'cache', slug })}
-          />
-        </>
-      )}
+      ) : null}
+      <CreateCacheDialog
+        open={creating}
+        onOpenChange={setCreating}
+        taken={s?.caches.map((c) => c.project) ?? []}
+        onCreated={(slug) => onShow({ kind: 'cache', slug })}
+      />
+      <KvBrowserDialog slug={browsing} onOpenChange={(o) => !o && setBrowsing(null)} />
     </Card>
   )
 }
@@ -349,7 +370,7 @@ export function DatabasesTab() {
       <DatabasesCard onShow={setShown} onAsk={ask} />
       <div className="flex flex-wrap items-start gap-4">
         <BackupsCard />
-        <CachesCard onShow={setShown} onAsk={ask} />
+        <KvCard onShow={setShown} onAsk={ask} />
       </div>
       <ConfirmDialog
         open={asking}

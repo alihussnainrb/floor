@@ -246,6 +246,76 @@ export interface Connection {
   namespace: string
 }
 
+export interface KvKey {
+  key: string
+  size: number
+  content_type: string
+  expires_at: string | null
+  updated_at: string
+}
+
+export interface KvPage {
+  keys: KvKey[]
+  next: string | null
+}
+
+export interface KvNamespace {
+  project: string
+  keys: number
+  bytes: number
+  reads_per_minute: number
+  cached_keys: number | null
+}
+
+export interface KvValue {
+  body: ArrayBuffer
+  contentType: string
+}
+
+export interface BlobObject {
+  key: string
+  size: number
+  last_modified: string | null
+  etag: string | null
+}
+
+export interface BlobPage {
+  objects: BlobObject[]
+  next: string | null
+}
+
+export interface SignedUrl {
+  url: string
+  method: string
+  headers: Record<string, string>
+  expires_at: string
+}
+
+export interface BlobRule {
+  prefix: string
+  delete_after_days: number
+}
+
+export interface BlobPrefix {
+  project: string
+  bytes: number | null
+  objects: number | null
+  rules: BlobRule[]
+}
+
+export interface BlobStore {
+  configured: boolean
+  provider: string
+  bucket: string
+  endpoint: string
+  reachable: boolean
+  error: string | null
+  total_bytes: number | null
+  total_objects: number | null
+  scanned_at: string | null
+  prefixes: BlobPrefix[]
+}
+
 // Devices -------------------------------------------------------------------------------------
 
 export type DeviceStatus = 'pending' | 'active' | 'revoked'
@@ -322,7 +392,7 @@ async function request<T>(
   method: string,
   path: string,
   body?: unknown,
-  opts: { tokenOverride?: string; anonymous?: boolean; acceptStatus?: number[] } = {},
+  opts: { tokenOverride?: string; anonymous?: boolean; acceptStatus?: number[]; raw?: boolean } = {},
 ): Promise<T> {
   const auth = opts.anonymous ? null : (opts.tokenOverride ?? token)
   const res = await fetch(path, {
@@ -349,10 +419,24 @@ async function request<T>(
     )
   }
   if (res.status === 204) return undefined as T
+  if (opts.raw) {
+    const value: KvValue = {
+      body: await res.arrayBuffer(),
+      contentType: res.headers.get('content-type') ?? 'application/octet-stream',
+    }
+    return value as T
+  }
   return (await res.json()) as T
 }
 
 const enc = encodeURIComponent
+/** A key in a URL path: each segment escaped, slashes kept. */
+const encKey = (key: string) => key.split('/').map(enc).join('/')
+const qs = (params: Record<string, string | number | undefined>) => {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, String(v))
+  return q.size ? `?${q}` : ''
+}
 
 export const api = {
   ready: () => request<Health>('GET', '/readyz', undefined, { acceptStatus: [503] }),
@@ -484,6 +568,27 @@ export const api = {
     request<Connection>('GET', `/v1/projects/${enc(slug)}/cache/connection`),
   rotateCachePassword: (slug: string) =>
     request<Connection>('POST', `/v1/projects/${enc(slug)}/cache/rotate-password`),
+
+  kvNamespaces: () => request<KvNamespace[]>('GET', '/v1/kv'),
+  listKv: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
+    request<KvPage>('GET', `/v1/projects/${enc(slug)}/kv${qs(params)}`),
+  getKv: (slug: string, key: string) =>
+    request<KvValue>('GET', `/v1/projects/${enc(slug)}/kv/${encKey(key)}`, undefined, {
+      raw: true,
+    }),
+  deleteKv: (slug: string, key: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/kv/${encKey(key)}`),
+
+  blobStore: () => request<BlobStore>('GET', '/v1/blobs'),
+  scanBlobs: () => request<BlobStore>('POST', '/v1/blobs/scan'),
+  listBlobs: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
+    request<BlobPage>('GET', `/v1/projects/${enc(slug)}/blobs${qs(params)}`),
+  blobDownloadUrl: (slug: string, key: string) =>
+    request<SignedUrl>('POST', `/v1/projects/${enc(slug)}/blobs/download-url`, { key }),
+  deleteBlob: (slug: string, key: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/blobs/objects/${encKey(key)}`),
+  setBlobRules: (slug: string, rules: BlobRule[]) =>
+    request<BlobRule[]>('PUT', `/v1/projects/${enc(slug)}/blob-rules`, rules),
 }
 
 export function errorMessage(err: unknown) {

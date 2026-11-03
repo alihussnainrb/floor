@@ -8,7 +8,7 @@ keep only their own domain logic.
 See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts,
 [docs/devices.md](docs/devices.md) for onboarding devices, and
-[docs/data.md](docs/data.md) for project databases and caches.
+[docs/data.md](docs/data.md) for project databases, caches, KV and files.
 
 ## Layout
 
@@ -17,7 +17,7 @@ crates/api      floor-api: wire types shared by the server and the CLI
 crates/core     floor-core: projects, encrypted secrets, errors, migrations
 crates/identity floor-identity: orgs, users, roles, sessions, links, OIDC provider
 crates/devices  floor-devices: device registry, claim codes, device tokens
-crates/data     floor-data: a Postgres database and a Valkey user per project
+crates/data     floor-data: per-project database, cache, KV and blob storage
 crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme
@@ -86,7 +86,7 @@ You need Rust (stable), Bun (for the console) and Docker.
    cargo run -p floor-cli -- login --email you@inlights.ai
    ```
 
-6. Optional, once: create the dev S3 bucket and key in Garage.
+6. Once: create the dev bucket in Garage and import floord's dev key (blob storage).
 
    ```bash
    sh deploy/garage/init.sh
@@ -116,6 +116,7 @@ variables, with `__` between sections:
 | `data.postgres_host` | `FLOORD_DATA__POSTGRES_HOST` | the URL's host; what products connect to |
 | `data.valkey_url` | `FLOORD_DATA__VALKEY_URL` | none (project caches off) |
 | `data.valkey_host` | `FLOORD_DATA__VALKEY_HOST` | the URL's host; what products connect to |
+| `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 
 Set production secrets through the environment, never in a committed file.
 
@@ -125,11 +126,17 @@ The API tests need a Postgres superuser (they create databases and roles) and, f
 tests, Valkey's admin user. The dev compose ones work:
 
 ```bash
-DATABASE_URL=postgres://floor:floor@127.0.0.1:5432/floor VALKEY_URL=redis://:floor-dev@127.0.0.1:6379 cargo test --workspace
+DATABASE_URL=postgres://floor:floor@127.0.0.1:5432/floor \
+VALKEY_URL=redis://:floor-dev@127.0.0.1:6379 \
+S3_ENDPOINT=http://127.0.0.1:3900 S3_REGION=garage S3_BUCKET=floor-dev \
+S3_ACCESS_KEY_ID=GKf1007de7f1007de7f1007de7 \
+S3_SECRET_ACCESS_KEY=f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7 \
+cargo test --workspace
 ```
 
 Use `127.0.0.1`, not `localhost`: on Windows `localhost` tries IPv6 first and every new
-connection waits about 2 seconds for that to fail. Without `VALKEY_URL` the cache tests skip.
+connection waits about 2 seconds for that to fail. Without `VALKEY_URL` the cache tests skip, and without `S3_*` the blob tests skip (run
+`sh deploy/garage/init.sh` once for the dev bucket and key).
 
 CI runs `cargo fmt --check`, `cargo clippy -D warnings` and the tests against the same
 Postgres image, typechecks, lints and builds the console, then builds the floord container

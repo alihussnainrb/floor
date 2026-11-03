@@ -4,6 +4,7 @@ mod data;
 mod devices;
 mod identity;
 mod settings;
+mod storage;
 
 use std::io::{IsTerminal, Read};
 
@@ -18,6 +19,7 @@ use crate::data::{CacheCmd, DbCmd};
 use crate::devices::{CodesCmd, DevicesCmd};
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
+use crate::storage::{BlobCmd, KvCmd};
 
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]
@@ -79,6 +81,12 @@ enum Command {
     /// Manage each project's Valkey cache user.
     #[command(subcommand)]
     Cache(CacheCmd),
+    /// Read and write each project's durable KV namespace.
+    #[command(subcommand)]
+    Kv(KvCmd),
+    /// Upload, download and manage each project's files in blob storage.
+    #[command(subcommand, alias = "blobs")]
+    Blob(BlobCmd),
 }
 
 #[derive(Subcommand)]
@@ -168,6 +176,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::ClaimCodes(cmd) => devices::codes(&client, cmd, cli.json).await,
         Command::Db(cmd) => data::db(&client, cmd, cli.json).await,
         Command::Cache(cmd) => data::cache(&client, cmd, cli.json).await,
+        Command::Kv(cmd) => storage::kv(&client, cmd, cli.json).await,
+        Command::Blob(cmd) => storage::blob(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

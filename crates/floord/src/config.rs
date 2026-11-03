@@ -88,6 +88,36 @@ pub struct DataConfig {
     pub valkey_url: Option<Redacted>,
     /// `host:port` products reach Valkey at; defaults to the host in the URL.
     pub valkey_host: Option<String>,
+    /// S3-compatible blob storage; unset turns it off.
+    pub blob: Option<BlobConfig>,
+}
+
+/// One bucket on R2, Garage or any S3-compatible store; projects get `<project>/` in it.
+#[derive(Debug, Deserialize)]
+pub struct BlobConfig {
+    /// Where floord reaches the store, e.g. `https://<account>.r2.cloudflarestorage.com`.
+    pub endpoint: String,
+    /// Where clients reach it, if different (signed URLs are bound to this host).
+    pub public_endpoint: Option<String>,
+    #[serde(default = "default_region")]
+    pub region: String,
+    pub bucket: String,
+    pub access_key_id: String,
+    pub secret_access_key: Redacted,
+    /// Path-style URLs; Garage needs them, R2 accepts them.
+    #[serde(default = "default_true")]
+    pub path_style: bool,
+    /// Shown in the console.
+    #[serde(default = "default_provider")]
+    pub provider: String,
+}
+
+fn default_region() -> String {
+    "auto".into()
+}
+
+fn default_provider() -> String {
+    "S3".into()
 }
 
 #[derive(Debug, Deserialize)]

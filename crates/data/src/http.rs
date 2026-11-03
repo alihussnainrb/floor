@@ -1,17 +1,24 @@
 //! Data routes, mounted by floord under `/v1`.
 
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use floor_api::{
-    Cache, CacheServer, Connection, CreateDatabase, Database, DatabaseServer, UpdateDatabase,
+    BlobObject, BlobPage, BlobRule, BlobStore, Cache, CacheServer, CompleteMultipart, Connection,
+    CreateDatabase, CreateMultipart, Database, DatabaseServer, DownloadUrlRequest, KvKey,
+    KvNamespace, KvPage, Multipart, MultipartRef, SignParts, SignedParts, SignedUrl,
+    UpdateDatabase, UploadUrlRequest, UploadedPart,
 };
 use floor_core::{Error, Result};
 use floor_identity::Principal;
 use serde::Deserialize;
+use time::format_description::well_known::Rfc3339;
 
-use crate::{DataState, caches, databases};
+use crate::{DataState, blob, caches, databases, kv};
 
 /// Operator routes; floord wraps them in `require_operator`.
 pub fn operator_router(state: DataState) -> Router {
@@ -37,6 +44,13 @@ pub fn operator_router(state: DataState) -> Router {
             "/projects/{slug}/cache/rotate-password",
             post(rotate_cache_password),
         )
+        .route("/kv", get(kv_namespaces))
+        .route("/blobs", get(blob_store))
+        .route("/blobs/scan", post(blob_scan))
+        .route(
+            "/projects/{slug}/blob-rules",
+            get(get_blob_rules).put(set_blob_rules),
+        )
         .with_state(state)
 }
 
@@ -48,6 +62,38 @@ pub fn project_router(state: DataState) -> Router {
             get(database_connection),
         )
         .route("/projects/{slug}/cache/connection", get(cache_connection))
+        .route("/projects/{slug}/kv", get(kv_list))
+        .route(
+            "/projects/{slug}/kv/{*key}",
+            get(kv_get).put(kv_put).delete(kv_delete),
+        )
+        .route("/projects/{slug}/blobs", get(blob_list))
+        .route("/projects/{slug}/blobs/upload-url", post(blob_upload_url))
+        .route(
+            "/projects/{slug}/blobs/download-url",
+            post(blob_download_url),
+        )
+        .route(
+            "/projects/{slug}/blobs/objects/{*key}",
+            axum::routing::delete(blob_delete),
+        )
+        .route("/projects/{slug}/blobs/multipart", post(multipart_create))
+        .route(
+            "/projects/{slug}/blobs/multipart/sign",
+            post(multipart_sign),
+        )
+        .route(
+            "/projects/{slug}/blobs/multipart/parts",
+            post(multipart_parts),
+        )
+        .route(
+            "/projects/{slug}/blobs/multipart/complete",
+            post(multipart_complete),
+        )
+        .route(
+            "/projects/{slug}/blobs/multipart/abort",
+            post(multipart_abort),
+        )
         .with_state(state)
 }
 
@@ -173,4 +219,186 @@ async fn cache_connection(
 ) -> Result<Json<Connection>> {
     tracing::info!(project = %slug, actor = %p.actor(), "cache connection revealed");
     Ok(Json(caches::reveal(&s, &slug).await?))
+}
+
+// --- KV --------------------------------------------------------------------------------------
+
+async fn kv_namespaces(State(s): State<DataState>) -> Result<Json<Vec<KvNamespace>>> {
+    Ok(Json(kv::namespaces(&s).await?))
+}
+
+#[derive(Debug, Deserialize)]
+struct PageParams {
+    prefix: Option<String>,
+    after: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn kv_list(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Query(q): Query<PageParams>,
+) -> Result<Json<KvPage>> {
+    Ok(Json(
+        kv::list(&s, &slug, q.prefix.as_deref(), q.after.as_deref(), q.limit).await?,
+    ))
+}
+
+/// The raw value with its content type; `X-Floor-Expires-At` when it expires.
+async fn kv_get(
+    State(s): State<DataState>,
+    Path((slug, key)): Path<(String, String)>,
+) -> Result<Response> {
+    let e = kv::get(&s, &slug, &key).await?;
+    let mut res = e.value.into_response();
+    let headers = res.headers_mut();
+    if let Ok(ct) = HeaderValue::from_str(&e.content_type) {
+        headers.insert(CONTENT_TYPE, ct);
+    }
+    if let Some(at) = e.expires_at.and_then(|t| t.format(&Rfc3339).ok())
+        && let Ok(v) = HeaderValue::from_str(&at)
+    {
+        headers.insert("x-floor-expires-at", v);
+    }
+    Ok(res)
+}
+
+#[derive(Debug, Deserialize)]
+struct PutParams {
+    /// Seconds until the key expires.
+    ttl: Option<i64>,
+}
+
+/// The request body is the value; its `Content-Type` is stored with it.
+async fn kv_put(
+    State(s): State<DataState>,
+    Path((slug, key)): Path<(String, String)>,
+    Query(q): Query<PutParams>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<KvKey>> {
+    let ct = headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    Ok(Json(kv::put(&s, &slug, &key, &body, ct, q.ttl).await?))
+}
+
+async fn kv_delete(
+    State(s): State<DataState>,
+    Path((slug, key)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    kv::delete(&s, &slug, &key).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// --- blobs -----------------------------------------------------------------------------------
+
+async fn blob_store(State(s): State<DataState>) -> Result<Json<BlobStore>> {
+    Ok(Json(blob::store_info(&s).await?))
+}
+
+/// Count usage now instead of waiting for the next 15-minute pass.
+async fn blob_scan(State(s): State<DataState>) -> Result<Json<BlobStore>> {
+    blob::scan(&s).await?;
+    Ok(Json(blob::store_info(&s).await?))
+}
+
+async fn get_blob_rules(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<BlobRule>>> {
+    Ok(Json(blob::rules(&s, &slug).await?))
+}
+
+async fn set_blob_rules(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Path(slug): Path<String>,
+    Json(body): Json<Vec<BlobRule>>,
+) -> Result<Json<Vec<BlobRule>>> {
+    Ok(Json(blob::set_rules(&s, &slug, body, &p.actor()).await?))
+}
+
+#[derive(Debug, Deserialize)]
+struct BlobPageParams {
+    prefix: Option<String>,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn blob_list(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Query(q): Query<BlobPageParams>,
+) -> Result<Json<BlobPage>> {
+    Ok(Json(
+        blob::list(&s, &slug, q.prefix.as_deref(), q.after.as_deref(), q.limit).await?,
+    ))
+}
+
+async fn blob_upload_url(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Json(body): Json<UploadUrlRequest>,
+) -> Result<Json<SignedUrl>> {
+    Ok(Json(blob::upload_url(&s, &slug, body).await?))
+}
+
+async fn blob_download_url(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Json(body): Json<DownloadUrlRequest>,
+) -> Result<Json<SignedUrl>> {
+    Ok(Json(blob::download_url(&s, &slug, body).await?))
+}
+
+async fn blob_delete(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Path((slug, key)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    blob::delete(&s, &slug, &key, &p.actor()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn multipart_create(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Json(body): Json<CreateMultipart>,
+) -> Result<(StatusCode, Json<Multipart>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(blob::create_multipart(&s, &slug, body).await?),
+    ))
+}
+
+async fn multipart_sign(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Json(body): Json<SignParts>,
+) -> Result<Json<SignedParts>> {
+    Ok(Json(blob::sign_parts(&s, &slug, body).await?))
+}
+
+async fn multipart_parts(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Json(body): Json<MultipartRef>,
+) -> Result<Json<Vec<UploadedPart>>> {
+    Ok(Json(blob::list_parts(&s, &slug, body).await?))
+}
+
+async fn multipart_complete(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Json(body): Json<CompleteMultipart>,
+) -> Result<Json<BlobObject>> {
+    Ok(Json(blob::complete_multipart(&s, &slug, body).await?))
+}
+
+async fn multipart_abort(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Json(body): Json<MultipartRef>,
+) -> Result<StatusCode> {
+    blob::abort_multipart(&s, &slug, body).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

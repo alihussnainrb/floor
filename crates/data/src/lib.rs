@@ -4,12 +4,19 @@
 //!
 //! Floor creates them, keeps their passwords sealed under the master key, and hands the
 //! connection details to operators and to the project's own service clients.
+//!
+//! It also holds each project's durable KV namespace (in Floor's Postgres) and its blob prefix
+//! in one S3-compatible bucket.
 
+pub mod blob;
 pub mod caches;
 pub mod databases;
 pub mod http;
+pub mod kv;
 mod sql;
 
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -30,6 +37,11 @@ pub struct DataState {
     /// Admin connection to Valkey; `None` turns project caches off.
     pub valkey: Option<redis::Client>,
     pub valkey_host: String,
+    /// `None` turns blob storage off.
+    pub blob: Option<Arc<blob::Store>>,
+    kv_reads: Arc<kv::Reads>,
+    /// Keys per project prefix in Valkey, counted by the cache reconciler.
+    cache_keys: Arc<RwLock<Option<HashMap<String, i64>>>>,
 }
 
 pub struct DataConfig<'a> {
@@ -41,6 +53,7 @@ pub struct DataConfig<'a> {
     pub valkey_url: Option<&'a str>,
     /// Defaults to the host in `valkey_url`.
     pub valkey_host: Option<&'a str>,
+    pub blob: Option<blob::BlobConfig<'a>>,
 }
 
 impl DataState {
@@ -69,6 +82,12 @@ impl DataState {
             .map(str::to_owned)
             .or_else(|| cfg.valkey_url.map(url_host))
             .unwrap_or_default();
+        let blob = cfg
+            .blob
+            .as_ref()
+            .map(blob::Store::new)
+            .transpose()
+            .context("data.blob")?;
         Ok(Self {
             db,
             secrets,
@@ -77,7 +96,17 @@ impl DataState {
             postgres_host,
             valkey,
             valkey_host,
+            blob,
+            kv_reads: Arc::default(),
+            cache_keys: Arc::default(),
         })
+    }
+
+    /// Start the background work: cache users, expired KV entries, blob usage and lifecycle.
+    pub fn spawn_workers(&self) {
+        caches::spawn_reconciler(self.clone());
+        kv::spawn_sweeper(self.clone());
+        blob::spawn_workers(self.clone());
     }
 }
 

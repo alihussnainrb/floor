@@ -1,0 +1,592 @@
+//! `floor kv` and `floor blob`: each project's durable KV namespace and blob prefix.
+
+use std::io::{Read, Write};
+use std::path::PathBuf;
+
+use anyhow::{Context, bail};
+use clap::Subcommand;
+use floor_api::{
+    BlobObject, BlobPage, BlobRule, BlobStore, CreateMultipart, DownloadUrlRequest, KvKey,
+    KvNamespace, KvPage, Multipart, SignParts, SignedParts, SignedUrl, UploadUrlRequest,
+};
+use reqwest::Method;
+use serde_json::json;
+
+use crate::client::Client;
+use crate::{print_json, print_table};
+
+/// Files above this go up in parts (resumable); below, in one signed PUT.
+const MULTIPART_OVER: u64 = 64 * 1024 * 1024;
+const PART_SIZE: usize = 16 * 1024 * 1024;
+
+#[derive(Subcommand)]
+pub enum KvCmd {
+    /// Every project's namespace, with counts.
+    Namespaces,
+    /// Keys in a namespace.
+    List {
+        project: String,
+        #[arg(long)]
+        prefix: Option<String>,
+        #[arg(long, default_value_t = 100)]
+        limit: i64,
+    },
+    /// Print a value (raw bytes to stdout).
+    Get {
+        project: String,
+        key: String,
+    },
+    /// Store a value from --value, --file or stdin.
+    Put {
+        project: String,
+        key: String,
+        #[arg(long, conflicts_with = "file")]
+        value: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long, default_value = "text/plain; charset=utf-8")]
+        content_type: String,
+        /// Seconds until it expires.
+        #[arg(long)]
+        ttl: Option<i64>,
+    },
+    Delete {
+        project: String,
+        key: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum BlobCmd {
+    /// The store, with usage per project and lifecycle rules.
+    Info {
+        /// Count usage now instead of showing the last 15-minute count.
+        #[arg(long)]
+        scan: bool,
+    },
+    /// Objects under the project's prefix.
+    Ls {
+        project: String,
+        #[arg(long)]
+        prefix: Option<String>,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Upload a file (multipart above 64 MiB).
+    Put {
+        project: String,
+        file: PathBuf,
+        /// Defaults to the file name.
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long)]
+        content_type: Option<String>,
+    },
+    /// Download an object to a file (or stdout with `-o -`).
+    Get {
+        project: String,
+        key: String,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Print a signed download URL.
+    Url {
+        project: String,
+        key: String,
+        /// Seconds, up to 604800 (7 days).
+        #[arg(long, default_value_t = 3600)]
+        expires_in: u64,
+    },
+    Rm {
+        project: String,
+        key: String,
+    },
+    /// Show or replace lifecycle rules, e.g. `--rule photos/=90 --rule snapshots/=30`.
+    Rules {
+        project: String,
+        /// `<prefix>=<days>`; replaces all rules. `--clear` removes them.
+        #[arg(long = "rule")]
+        rules: Vec<String>,
+        #[arg(long, conflicts_with = "rules")]
+        clear: bool,
+    },
+}
+
+fn size(b: u64) -> String {
+    let b = b as f64;
+    match b {
+        b if b >= 1e9 => format!("{:.1} GB", b / 1e9),
+        b if b >= 1e6 => format!("{:.1} MB", b / 1e6),
+        b if b >= 1e3 => format!("{:.1} kB", b / 1e3),
+        b => format!("{b} B"),
+    }
+}
+
+/// Keys go into URL paths; keep `/` as is and escape the rest.
+fn path_key(key: &str) -> String {
+    key.split('/')
+        .map(|seg| {
+            seg.bytes()
+                .map(|b| match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                        (b as char).to_string()
+                    }
+                    _ => format!("%{b:02X}"),
+                })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn query(pairs: &[(&str, Option<String>)]) -> String {
+    let q: Vec<String> = pairs
+        .iter()
+        .filter_map(|(k, v)| {
+            v.as_ref()
+                .map(|v| format!("{k}={}", path_key(v).replace('/', "%2F")))
+        })
+        .collect();
+    if q.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", q.join("&"))
+    }
+}
+
+pub async fn kv(client: &Client, cmd: KvCmd, json: bool) -> anyhow::Result<()> {
+    match cmd {
+        KvCmd::Namespaces => {
+            let list: Vec<KvNamespace> = client.get("/v1/kv").await?;
+            if json {
+                return print_json(&list);
+            }
+            let rows: Vec<[String; 5]> = list
+                .iter()
+                .map(|n| {
+                    [
+                        n.project.clone(),
+                        n.keys.to_string(),
+                        size(n.bytes as u64),
+                        n.cached_keys.map_or("—".into(), |c| c.to_string()),
+                        n.reads_per_minute.to_string(),
+                    ]
+                })
+                .collect();
+            print_table(
+                [
+                    "NAMESPACE",
+                    "DURABLE KEYS",
+                    "SIZE",
+                    "CACHED KEYS",
+                    "READS/MIN",
+                ],
+                &rows,
+            );
+        }
+        KvCmd::List {
+            project,
+            prefix,
+            limit,
+        } => {
+            let page: KvPage = client
+                .get(&format!(
+                    "/v1/projects/{project}/kv{}",
+                    query(&[("prefix", prefix), ("limit", Some(limit.to_string()))])
+                ))
+                .await?;
+            if json {
+                return print_json(&page);
+            }
+            let rows: Vec<[String; 4]> = page
+                .keys
+                .iter()
+                .map(|k| {
+                    [
+                        k.key.clone(),
+                        size(k.size as u64),
+                        k.content_type.clone(),
+                        k.expires_at.map_or("never".into(), |t| {
+                            t.format(&time::format_description::well_known::Rfc3339)
+                                .unwrap_or_default()
+                        }),
+                    ]
+                })
+                .collect();
+            print_table(["KEY", "SIZE", "TYPE", "EXPIRES"], &rows);
+            if page.next.is_some() {
+                println!("… more; narrow with --prefix or raise --limit");
+            }
+        }
+        KvCmd::Get { project, key } => {
+            let (bytes, _) = client
+                .bytes(
+                    Method::GET,
+                    &format!("/v1/projects/{project}/kv/{}", path_key(&key)),
+                    None,
+                )
+                .await?;
+            std::io::stdout().write_all(&bytes)?;
+        }
+        KvCmd::Put {
+            project,
+            key,
+            value,
+            file,
+            content_type,
+            ttl,
+        } => {
+            let body = match (value, file) {
+                (Some(v), _) => v.into_bytes(),
+                (None, Some(f)) => {
+                    std::fs::read(&f).with_context(|| format!("reading {}", f.display()))?
+                }
+                (None, None) => {
+                    let mut b = Vec::new();
+                    std::io::stdin().read_to_end(&mut b)?;
+                    b
+                }
+            };
+            let (res, _) = client
+                .bytes(
+                    Method::PUT,
+                    &format!(
+                        "/v1/projects/{project}/kv/{}{}",
+                        path_key(&key),
+                        query(&[("ttl", ttl.map(|t| t.to_string()))])
+                    ),
+                    Some((body, &content_type)),
+                )
+                .await?;
+            let k: KvKey = serde_json::from_slice(&res)?;
+            if json {
+                return print_json(&k);
+            }
+            println!("Stored {} ({})", k.key, size(k.size as u64));
+        }
+        KvCmd::Delete { project, key } => {
+            client
+                .no_content::<()>(
+                    Method::DELETE,
+                    &format!("/v1/projects/{project}/kv/{}", path_key(&key)),
+                    None,
+                )
+                .await?;
+            println!("Deleted {key}");
+        }
+    }
+    Ok(())
+}
+
+fn store_http() -> anyhow::Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .user_agent(concat!("floor-cli/", env!("CARGO_PKG_VERSION")))
+        .build()?)
+}
+
+async fn upload(
+    client: &Client,
+    project: &str,
+    file: &PathBuf,
+    key: &str,
+    content_type: Option<String>,
+) -> anyhow::Result<BlobObject> {
+    let http = store_http()?;
+    let len = std::fs::metadata(file)
+        .with_context(|| format!("reading {}", file.display()))?
+        .len();
+    let base = format!("/v1/projects/{project}/blobs");
+    if len <= MULTIPART_OVER {
+        let signed: SignedUrl = client
+            .call(
+                Method::POST,
+                &format!("{base}/upload-url"),
+                &UploadUrlRequest {
+                    key: key.to_owned(),
+                    content_type: content_type.clone(),
+                    expires_in: Some(3600),
+                },
+            )
+            .await?;
+        let mut req = http.put(&signed.url).body(std::fs::read(file)?);
+        for (k, v) in &signed.headers {
+            req = req.header(k, v);
+        }
+        let res = req.send().await?;
+        if !res.status().is_success() {
+            bail!(
+                "the store refused the upload: {} {}",
+                res.status(),
+                res.text().await.unwrap_or_default()
+            );
+        }
+        return Ok(BlobObject {
+            key: key.to_owned(),
+            size: len,
+            last_modified: None,
+            etag: None,
+        });
+    }
+
+    // Large file: multipart, one signed URL per part.
+    let mp: Multipart = client
+        .call(
+            Method::POST,
+            &format!("{base}/multipart"),
+            &CreateMultipart {
+                key: key.to_owned(),
+                content_type,
+            },
+        )
+        .await?;
+    let parts = len.div_ceil(PART_SIZE as u64);
+    let numbers: Vec<u16> = (1..=parts)
+        .map(u16::try_from)
+        .collect::<Result<_, _>>()
+        .context("file too large for 10,000 parts")?;
+    let signed: SignedParts = client
+        .call(
+            Method::POST,
+            &format!("{base}/multipart/sign"),
+            &SignParts {
+                key: key.to_owned(),
+                upload_id: mp.upload_id.clone(),
+                part_numbers: numbers,
+                expires_in: Some(24 * 3600),
+            },
+        )
+        .await?;
+    let mut f = std::fs::File::open(file)?;
+    for part in &signed.parts {
+        let mut buf = vec![0u8; PART_SIZE];
+        let n = read_full(&mut f, &mut buf)?;
+        buf.truncate(n);
+        let res = http.put(&part.url).body(buf).send().await?;
+        if !res.status().is_success() {
+            bail!(
+                "part {} failed ({}); re-run to try again, or abort upload {}",
+                part.part_number,
+                res.status(),
+                mp.upload_id
+            );
+        }
+        eprint!("\rUploaded part {}/{}", part.part_number, parts);
+    }
+    eprintln!();
+    client
+        .call(
+            Method::POST,
+            &format!("{base}/multipart/complete"),
+            &json!({ "key": key, "upload_id": mp.upload_id }),
+        )
+        .await
+}
+
+fn read_full(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match f.read(&mut buf[n..])? {
+            0 => break,
+            k => n += k,
+        }
+    }
+    Ok(n)
+}
+
+pub async fn blob(client: &Client, cmd: BlobCmd, json: bool) -> anyhow::Result<()> {
+    match cmd {
+        BlobCmd::Info { scan } => {
+            let s: BlobStore = if scan {
+                client.post_empty("/v1/blobs/scan").await?
+            } else {
+                client.get("/v1/blobs").await?
+            };
+            if json {
+                return print_json(&s);
+            }
+            if !s.configured {
+                println!("Blob storage is off: floord has no data.blob settings");
+                return Ok(());
+            }
+            println!(
+                "{} · bucket {} · {}{}",
+                s.provider,
+                s.bucket,
+                s.endpoint,
+                if s.reachable { "" } else { " · UNREACHABLE" }
+            );
+            if let Some(e) = &s.error {
+                println!("  {e}");
+            }
+            match (s.total_bytes, s.total_objects) {
+                (Some(b), Some(o)) => println!("{} in {o} objects\n", size(b)),
+                _ => println!("Usage not counted yet (floor blob info --scan)\n"),
+            }
+            let rows: Vec<[String; 4]> = s
+                .prefixes
+                .iter()
+                .map(|p| {
+                    [
+                        format!("{}/", p.project),
+                        p.bytes.map_or("—".into(), size),
+                        p.objects.map_or("—".into(), |o| o.to_string()),
+                        p.rules
+                            .iter()
+                            .map(|r| format!("{} after {} d", r.prefix, r.delete_after_days))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ]
+                })
+                .collect();
+            print_table(["PREFIX", "SIZE", "OBJECTS", "LIFECYCLE"], &rows);
+        }
+        BlobCmd::Ls {
+            project,
+            prefix,
+            limit,
+        } => {
+            let page: BlobPage = client
+                .get(&format!(
+                    "/v1/projects/{project}/blobs{}",
+                    query(&[("prefix", prefix), ("limit", Some(limit.to_string()))])
+                ))
+                .await?;
+            if json {
+                return print_json(&page);
+            }
+            let rows: Vec<[String; 3]> = page
+                .objects
+                .iter()
+                .map(|o| {
+                    [
+                        o.key.clone(),
+                        size(o.size),
+                        o.last_modified.clone().unwrap_or_default(),
+                    ]
+                })
+                .collect();
+            print_table(["KEY", "SIZE", "MODIFIED"], &rows);
+            if page.next.is_some() {
+                println!("… more; narrow with --prefix or raise --limit");
+            }
+        }
+        BlobCmd::Put {
+            project,
+            file,
+            key,
+            content_type,
+        } => {
+            let key = match key {
+                Some(k) => k,
+                None => file
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .context("give --key for this file")?
+                    .to_owned(),
+            };
+            let o = upload(client, &project, &file, &key, content_type).await?;
+            if json {
+                return print_json(&o);
+            }
+            println!("Uploaded {project}/{} ({})", o.key, size(o.size));
+        }
+        BlobCmd::Get {
+            project,
+            key,
+            output,
+        } => {
+            let signed: SignedUrl = client
+                .call(
+                    Method::POST,
+                    &format!("/v1/projects/{project}/blobs/download-url"),
+                    &DownloadUrlRequest {
+                        key: key.clone(),
+                        expires_in: Some(3600),
+                    },
+                )
+                .await?;
+            let res = store_http()?.get(&signed.url).send().await?;
+            if !res.status().is_success() {
+                bail!("the store answered {}", res.status());
+            }
+            let bytes = res.bytes().await?;
+            match output.as_deref().and_then(|p| p.to_str()) {
+                Some("-") => std::io::stdout().write_all(&bytes)?,
+                _ => {
+                    let path = output.unwrap_or_else(|| {
+                        PathBuf::from(key.rsplit('/').next().unwrap_or("download"))
+                    });
+                    std::fs::write(&path, &bytes)?;
+                    println!("Saved {} ({})", path.display(), size(bytes.len() as u64));
+                }
+            }
+        }
+        BlobCmd::Url {
+            project,
+            key,
+            expires_in,
+        } => {
+            let signed: SignedUrl = client
+                .call(
+                    Method::POST,
+                    &format!("/v1/projects/{project}/blobs/download-url"),
+                    &DownloadUrlRequest {
+                        key,
+                        expires_in: Some(expires_in),
+                    },
+                )
+                .await?;
+            if json {
+                return print_json(&signed);
+            }
+            println!("{}", signed.url);
+        }
+        BlobCmd::Rm { project, key } => {
+            client
+                .no_content::<()>(
+                    Method::DELETE,
+                    &format!("/v1/projects/{project}/blobs/objects/{}", path_key(&key)),
+                    None,
+                )
+                .await?;
+            println!("Deleted {project}/{key}");
+        }
+        BlobCmd::Rules {
+            project,
+            rules,
+            clear,
+        } => {
+            let path = format!("/v1/projects/{project}/blob-rules");
+            let current: Vec<BlobRule> = if clear || !rules.is_empty() {
+                let parsed = rules
+                    .iter()
+                    .map(|r| {
+                        let (prefix, days) = r
+                            .rsplit_once('=')
+                            .with_context(|| format!("{r:?} is not <prefix>=<days>"))?;
+                        Ok(BlobRule {
+                            prefix: prefix.to_owned(),
+                            delete_after_days: days.parse().context("days must be a number")?,
+                        })
+                    })
+                    .collect::<anyhow::Result<Vec<_>>>()?;
+                client.call(Method::PUT, &path, &parsed).await?
+            } else {
+                client.get(&path).await?
+            };
+            if json {
+                return print_json(&current);
+            }
+            if current.is_empty() {
+                println!("No lifecycle rules: {project}'s objects are kept until deleted");
+            }
+            for r in current {
+                println!(
+                    "{project}/{}  delete after {} days",
+                    r.prefix, r.delete_after_days
+                );
+            }
+        }
+    }
+    Ok(())
+}

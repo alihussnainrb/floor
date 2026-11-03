@@ -11,6 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use floor_api::CreateProject;
 use floor_core::{CoreState, MIGRATOR, SecretBox};
+use floor_data::blob::BlobConfig;
 use floor_data::{DataConfig, DataState};
 use floor_identity::{AdminToken, IdentityState, require_operator, require_project_caller};
 use http_body_util::BodyExt;
@@ -22,11 +23,24 @@ use uuid::Uuid;
 const ADMIN: &str = "test-admin-token-test-admin-token-0000";
 const ISSUER: &str = "http://floor.test";
 
+/// `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, if set.
+fn s3_env() -> Option<[String; 5]> {
+    let get = |k: &str| std::env::var(k).ok();
+    Some([
+        get("S3_ENDPOINT")?,
+        get("S3_REGION").unwrap_or_else(|| "auto".into()),
+        get("S3_BUCKET")?,
+        get("S3_ACCESS_KEY_ID")?,
+        get("S3_SECRET_ACCESS_KEY")?,
+    ])
+}
+
 fn app(db: PgPool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
     let server = std::env::var("DATABASE_URL").expect("DATABASE_URL");
     let valkey = std::env::var("VALKEY_URL").ok();
+    let s3 = s3_env();
     let data = DataState::new(
         db.clone(),
         secrets.clone(),
@@ -35,6 +49,16 @@ fn app(db: PgPool) -> Router {
             postgres_host: None,
             valkey_url: valkey.as_deref(),
             valkey_host: None,
+            blob: s3.as_ref().map(|e| BlobConfig {
+                endpoint: &e[0],
+                public_endpoint: None,
+                region: &e[1],
+                bucket: &e[2],
+                access_key_id: &e[3],
+                secret_access_key: &e[4],
+                path_style: true,
+                provider: "test",
+            }),
         },
     )
     .unwrap();
@@ -52,6 +76,27 @@ fn app(db: PgPool) -> Router {
     Router::new()
         .merge(floor_identity::oidc::router(identity))
         .nest("/v1", v1)
+}
+
+async fn raw(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    content_type: &str,
+    body: Vec<u8>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", content_type)
+        .header("authorization", format!("Bearer {ADMIN}"))
+        .body(Body::from(body))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, bytes.to_vec())
 }
 
 async fn call(
@@ -79,6 +124,33 @@ async fn call(
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
+}
+
+fn test_state(db: &PgPool) -> DataState {
+    let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+    let server = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    let s3 = s3_env();
+    DataState::new(
+        db.clone(),
+        secrets,
+        DataConfig {
+            postgres_url: &server,
+            postgres_host: None,
+            valkey_url: None,
+            valkey_host: None,
+            blob: s3.as_ref().map(|e| BlobConfig {
+                endpoint: &e[0],
+                public_endpoint: None,
+                region: &e[1],
+                bucket: &e[2],
+                access_key_id: &e[3],
+                secret_access_key: &e[4],
+                path_style: true,
+                provider: "test",
+            }),
+        },
+    )
+    .unwrap()
 }
 
 /// A slug no other test run uses, e.g. `t3f9a0c1d`.
@@ -414,4 +486,276 @@ async fn cache_lifecycle(db: PgPool) {
         .await
         .unwrap();
     assert!(!users.contains(&slug));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn kv_lifecycle(db: PgPool) {
+    let app = app(db.clone());
+    let slug = project(&db).await;
+    let other = project(&db).await;
+    let base = format!("/v1/projects/{slug}/kv");
+
+    // Keys may contain slashes and spaces; values keep their content type.
+    let (status, _, body) = raw(
+        &app,
+        Method::PUT,
+        &format!("{base}/config/poles/SL%200142"),
+        "application/json",
+        br#"{"dim":40}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let meta: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(meta["key"], "config/poles/SL 0142");
+    assert_eq!(meta["size"], 10);
+
+    let (status, headers, body) = raw(
+        &app,
+        Method::GET,
+        &format!("{base}/config/poles/SL%200142"),
+        "",
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "application/json");
+    assert_eq!(body, br#"{"dim":40}"#);
+
+    // Namespaces are separate.
+    let (status, _, _) = raw(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{other}/kv/config/poles/SL%200142"),
+        "",
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    for k in ["a", "b", "c"] {
+        let (status, _, _) = raw(
+            &app,
+            Method::PUT,
+            &format!("{base}/list/{k}"),
+            "text/plain",
+            k.as_bytes().to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, page) = call(
+        &app,
+        Method::GET,
+        &format!("{base}?prefix=list/&limit=2"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["keys"].as_array().unwrap().len(), 2);
+    assert_eq!(page["next"], "list/b");
+    let (_, page) = call(
+        &app,
+        Method::GET,
+        &format!("{base}?prefix=list/&after=list/b"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(page["keys"][0]["key"], "list/c");
+    assert_eq!(page["next"], Value::Null);
+
+    // An expired key reads as missing.
+    let (status, _, _) = raw(
+        &app,
+        Method::PUT,
+        &format!("{base}/short?ttl=1"),
+        "text/plain",
+        b"x".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query(
+        "UPDATE data.kv_entries SET expires_at = now() - interval '1 second' WHERE key = 'short'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let (status, _, _) = raw(&app, Method::GET, &format!("{base}/short"), "", vec![]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _, _) = raw(&app, Method::DELETE, &format!("{base}/list/a"), "", vec![]).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, ns) = call(&app, Method::GET, "/v1/kv", Some(ADMIN), json!(null)).await;
+    let mine = ns
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["project"] == slug.as_str())
+        .unwrap();
+    assert_eq!(mine["keys"], 3);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn blob_uploads_and_lifecycle(db: PgPool) {
+    if s3_env().is_none() {
+        eprintln!("S3_* not set; skipping");
+        return;
+    }
+    let app = app(db.clone());
+    let slug = project(&db).await;
+    let http = reqwest::Client::new();
+
+    // Single upload through a signed URL, straight to the store.
+    let (status, signed) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/blobs/upload-url"),
+        Some(ADMIN),
+        json!({ "key": "photos/gate-1.jpg", "content_type": "image/jpeg" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{signed}");
+    let res = http
+        .put(signed["url"].as_str().unwrap())
+        .header("content-type", "image/jpeg")
+        .body(vec![7u8; 1234])
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.text().await.unwrap());
+
+    let (_, dl) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/blobs/download-url"),
+        Some(ADMIN),
+        json!({ "key": "photos/gate-1.jpg" }),
+    )
+    .await;
+    let got = http.get(dl["url"].as_str().unwrap()).send().await.unwrap();
+    assert_eq!(got.bytes().await.unwrap().len(), 1234);
+
+    // Escaping the project prefix is refused.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/blobs/upload-url"),
+        Some(ADMIN),
+        json!({ "key": "../other/x" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Multipart: two parts (5 MiB minimum except the last), resumed without keeping ETags.
+    let (status, mp) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/blobs/multipart"),
+        Some(ADMIN),
+        json!({ "key": "clips/cam1.mp4" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{mp}");
+    let upload_id = mp["upload_id"].as_str().unwrap().to_owned();
+    let (_, parts) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/blobs/multipart/sign"),
+        Some(ADMIN),
+        json!({ "key": "clips/cam1.mp4", "upload_id": upload_id, "part_numbers": [1, 2] }),
+    )
+    .await;
+    for (i, size) in [(0, 5 * 1024 * 1024), (1, 1000)] {
+        let res = http
+            .put(parts["parts"][i]["url"].as_str().unwrap())
+            .body(vec![1u8; size])
+            .send()
+            .await
+            .unwrap();
+        assert!(res.status().is_success());
+    }
+    let (status, done) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/blobs/multipart/complete"),
+        Some(ADMIN),
+        json!({ "key": "clips/cam1.mp4", "upload_id": upload_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["size"], 5 * 1024 * 1024 + 1000);
+
+    let (_, page) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/blobs"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    let keys: Vec<&str> = page["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["clips/cam1.mp4", "photos/gate-1.jpg"]);
+
+    // Usage is counted per project prefix.
+    let (status, store) = call(
+        &app,
+        Method::POST,
+        "/v1/blobs/scan",
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{store}");
+    let mine = store["prefixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["project"] == slug.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(mine["objects"], 2);
+
+    // A lifecycle rule removes old objects under its prefix only: two days on, the 1-day rule
+    // on photos/ takes the photo and leaves the clip.
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &format!("/v1/projects/{slug}/blob-rules"),
+        Some(ADMIN),
+        json!([{ "prefix": "photos/", "delete_after_days": 1 }]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let state = test_state(&db);
+    assert_eq!(floor_data::blob::sweep(&state).await.unwrap(), 0);
+    let later = time::OffsetDateTime::now_utc() + std::time::Duration::from_secs(2 * 86_400);
+    assert_eq!(floor_data::blob::sweep_at(&state, later).await.unwrap(), 1);
+    let (_, page) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/blobs"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(page["objects"].as_array().unwrap().len(), 1);
+    assert_eq!(page["objects"][0]["key"], "clips/cam1.mp4");
+
+    for key in ["clips/cam1.mp4"] {
+        let (status, _) = call(
+            &app,
+            Method::DELETE,
+            &format!("/v1/projects/{slug}/blobs/objects/{key}"),
+            Some(ADMIN),
+            json!(null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
 }

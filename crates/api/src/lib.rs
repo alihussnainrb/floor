@@ -657,6 +657,176 @@ pub struct Connection {
     pub namespace: String,
 }
 
+// --- data: KV and blob storage -----------------------------------------------------------------
+
+/// A key in a project's KV namespace (the value itself is fetched separately).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvKey {
+    pub key: String,
+    pub size: i64,
+    pub content_type: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KvPage {
+    pub keys: Vec<KvKey>,
+    /// Pass as `after` for the next page; `None` on the last one.
+    pub next: Option<String>,
+}
+
+/// A project's KV namespace with its durable keys, and the keys in its Valkey cache prefix.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvNamespace {
+    pub project: String,
+    pub keys: i64,
+    pub bytes: i64,
+    /// Reads in the last full minute, counted by this floord.
+    pub reads_per_minute: u64,
+    /// Keys under `<project>:` in Valkey, counted about once a minute; `None` when unknown.
+    pub cached_keys: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlobObject {
+    /// Relative to the project's prefix.
+    pub key: String,
+    pub size: u64,
+    pub last_modified: Option<String>,
+    pub etag: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlobPage {
+    pub objects: Vec<BlobObject>,
+    /// Pass as `after` for the next page; `None` on the last one.
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UploadUrlRequest {
+    pub key: String,
+    /// When set, the upload must send this exact `Content-Type`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    /// Seconds, 1 to 604800 (7 days). Default 900.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DownloadUrlRequest {
+    pub key: String,
+    /// Seconds, 1 to 604800 (7 days). Default 3600.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+}
+
+/// A presigned S3 request: send `method` to `url` with `headers`, no Floor credentials needed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignedUrl {
+    pub url: String,
+    pub method: String,
+    pub headers: std::collections::BTreeMap<String, String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// Start a resumable upload: S3 multipart, with each part (5 MiB or more, except the last)
+/// uploaded straight to storage through its own signed URL.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateMultipart {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Multipart {
+    pub key: String,
+    pub upload_id: String,
+}
+
+/// Signed URLs for parts `1..=parts` (or the ones listed in `part_numbers`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SignParts {
+    pub key: String,
+    pub upload_id: String,
+    pub part_numbers: Vec<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignedPart {
+    pub part_number: u16,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignedParts {
+    pub parts: Vec<SignedPart>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// What the store answered for an uploaded part (its `ETag` header).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UploadedPart {
+    pub part_number: u16,
+    pub etag: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CompleteMultipart {
+    pub key: String,
+    pub upload_id: String,
+    /// Omit to use every part the store has (lets a client resume without keeping ETags).
+    #[serde(default)]
+    pub parts: Vec<UploadedPart>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MultipartRef {
+    pub key: String,
+    pub upload_id: String,
+}
+
+/// Objects under `<project>/<prefix>` older than `delete_after_days` are deleted (hourly).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlobRule {
+    pub prefix: String,
+    pub delete_after_days: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlobPrefix {
+    pub project: String,
+    pub bytes: Option<u64>,
+    pub objects: Option<u64>,
+    pub rules: Vec<BlobRule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlobStore {
+    /// `false` when floord has no `data.blob` settings.
+    pub configured: bool,
+    pub provider: String,
+    pub bucket: String,
+    pub endpoint: String,
+    pub reachable: bool,
+    pub error: Option<String>,
+    pub total_bytes: Option<u64>,
+    pub total_objects: Option<u64>,
+    /// When usage was last counted (every 15 minutes, or on request).
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub scanned_at: Option<OffsetDateTime>,
+    pub prefixes: Vec<BlobPrefix>,
+}
+
 /// Lets `UpdateUser.org` tell an absent field (leave as is) from `null` (remove).
 mod double_option {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};

@@ -1,8 +1,11 @@
-# Project databases and caches
+# Project data: databases, caches, KV and files
 
-Each project can have a Postgres database and a Valkey cache user on Floor's shared servers.
-Products keep their current databases until they move to Floor; create these when a product is
-ready.
+Each project can have a Postgres database and a Valkey cache user on Floor's shared servers,
+and always has a durable KV namespace and a prefix in blob storage. Products keep their current
+databases until they move to Floor; create these when a product is ready.
+
+Everything a product's backend calls here works with an operator token or with one of the
+project's own service tokens (see the end of this page).
 
 ## Databases
 
@@ -52,6 +55,110 @@ floor cache delete sl --yes          # removes the user, its clients and every s
 Valkey keeps users in memory only. floord re-applies every project's user at startup and every
 minute, so after a Valkey restart caches show *Restoring* for up to a minute and then recover.
 
+## KV
+
+Durable key-value storage in Floor's Postgres, one namespace per project (its slug). Values are
+opaque bytes stored with their `Content-Type`, up to just under 1 MiB, and can expire. Use it
+for config, feature flags, device settings, small documents; use the cache for hot or throwaway
+data and blob storage for files.
+
+```http
+PUT {floor}/v1/projects/sl/kv/config/poles/SL-0142?ttl=3600   # ttl optional, in seconds
+Content-Type: application/json
+
+{"dim": 40}
+```
+
+```http
+GET    {floor}/v1/projects/sl/kv/config/poles/SL-0142   # the raw value, with its Content-Type
+DELETE {floor}/v1/projects/sl/kv/config/poles/SL-0142
+GET    {floor}/v1/projects/sl/kv?prefix=config/&limit=100&after=<last key>
+```
+
+Keys are 1-512 bytes and may contain `/`; escape other special characters in the URL. An
+expired key reads as missing (`404`) and is removed within five minutes. Deleting a project
+deletes its KV.
+
+```bash
+floor kv namespaces
+floor kv put sl config/dim --value '{"night":40}' --content-type application/json
+floor kv get sl config/dim
+floor kv list sl --prefix config/
+floor kv delete sl config/dim
+```
+
+## Blob storage
+
+One S3-compatible bucket (Cloudflare R2 in production, Garage when data must stay in Pakistan
+or for development) holds every project's files under `<project>/`. **File bytes never go
+through Floor**: Floor signs short-lived URLs and the client talks to the store directly, so
+uploads don't load the Floor server and R2 serves downloads with no egress fees.
+
+Keys are relative to the project's prefix (`photos/2026/11/gate-1.jpg` is stored as
+`sl/photos/2026/11/gate-1.jpg`): 1-900 bytes, no leading `/`, no `.` or `..` segments.
+
+### Small files (one request)
+
+```http
+POST {floor}/v1/projects/sl/blobs/upload-url
+{ "key": "photos/gate-1.jpg", "content_type": "image/jpeg", "expires_in": 900 }
+```
+
+```json
+{ "url": "https://…?X-Amz-Signature=…", "method": "PUT",
+  "headers": { "Content-Type": "image/jpeg" }, "expires_at": "…" }
+```
+
+Send the file as the body of a `PUT` to `url` with those headers. Downloads work the same way
+with `POST …/blobs/download-url { "key": … }` (default 1 hour, at most 7 days), which returns a
+`GET` URL you can also hand to a browser or a device.
+
+### Large or resumable files (multipart)
+
+For anything over about 100 MB, or uploads over unreliable links (camera clips, firmware
+bundles over 3G), use S3 multipart. Each part is 5 MiB or more (except the last) and is
+uploaded on its own, so a dropped connection costs one part, not the whole file.
+
+```http
+POST …/blobs/multipart            { "key": "clips/cam1.mp4", "content_type": "video/mp4" }
+  → { "key": "clips/cam1.mp4", "upload_id": "…" }
+POST …/blobs/multipart/sign       { "key": …, "upload_id": …, "part_numbers": [1, 2, 3] }
+  → { "parts": [{ "part_number": 1, "url": "…" }, …] }      PUT each part's bytes to its URL
+POST …/blobs/multipart/parts      { "key": …, "upload_id": … }   → the parts already stored
+POST …/blobs/multipart/complete   { "key": …, "upload_id": … }   → the finished object
+POST …/blobs/multipart/abort      { "key": …, "upload_id": … }
+```
+
+To resume, ask `multipart/parts` which parts the store has, sign and upload the rest, then
+complete (without `parts`, Floor uses every part the store has). In browsers,
+[Uppy](https://uppy.io/)'s S3 multipart plugin speaks this flow.
+
+Uploading from a browser needs a CORS rule on the bucket for the product's origin (set it in
+R2's dashboard, or with `PutBucketCors` on Garage).
+
+### Listing, deleting, lifecycle
+
+```http
+GET    …/blobs?prefix=photos/&limit=100&after=<next>
+DELETE …/blobs/objects/photos/gate-1.jpg
+```
+
+Operators can give a project lifecycle rules: files under a path older than N days are
+deleted, checked hourly. Floor counts each project's usage every 15 minutes (or on
+**Count now** in the console).
+
+```bash
+floor blob info --scan
+floor blob put sl ./firmware-3.0.11.bin --key firmware/3.0.11.bin   # multipart above 64 MiB
+floor blob ls sl --prefix firmware/
+floor blob get sl firmware/3.0.11.bin -o fw.bin
+floor blob url sl firmware/3.0.11.bin --expires-in 86400
+floor blob rm sl firmware/3.0.10.bin
+floor blob rules sl --rule photos/=90 --rule snapshots/=30
+```
+
+Deleting a project does not delete its files; remove them first if they must go.
+
 ## Fetching credentials from a product backend
 
 Instead of copying the URL into the product's env, a backend can fetch it at startup with one
@@ -92,6 +199,18 @@ postgres_host = "10.0.0.5:5432"
 # Valkey as its default (admin) user. Unset turns project caches off.
 valkey_url = "redis://:…@127.0.0.1:6379"
 valkey_host = "10.0.0.5:6379"
+```
+
+```toml
+[data.blob]
+provider = "Cloudflare R2"                       # shown in the console
+endpoint = "https://<account>.r2.cloudflarestorage.com"
+# public_endpoint = "…"                          # if clients reach the store elsewhere
+region = "auto"
+bucket = "floor-blobs"
+access_key_id = "…"
+secret_access_key = "…"                          # FLOORD_DATA__BLOB__SECRET_ACCESS_KEY
+# path_style = true                              # default; Garage needs it, R2 accepts it
 ```
 
 Floor keeps each password sealed under the master key (bound to the project), so operators and

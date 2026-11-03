@@ -102,6 +102,27 @@ impl Client {
         self.json(self.request(method, path).json(body)).await
     }
 
+    /// Raw bytes in and out (KV values), with the response's content type.
+    pub async fn bytes(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<(Vec<u8>, &str)>,
+    ) -> anyhow::Result<(Vec<u8>, Option<String>)> {
+        let req = self.request(method, path);
+        let req = match body {
+            Some((b, ct)) => req.header(reqwest::header::CONTENT_TYPE, ct).body(b),
+            None => req,
+        };
+        let res = self.send(req).await?;
+        let ct = res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        Ok((res.bytes().await?.to_vec(), ct))
+    }
+
     /// `(liveness, readiness)`. Readiness can be 503 with a body, so it is not an error here.
     pub async fn health(&self) -> anyhow::Result<(Health, Health)> {
         let live = self.json(self.request(Method::GET, "/healthz")).await?;

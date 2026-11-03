@@ -1,0 +1,673 @@
+//! Blob storage on any S3-compatible store (Cloudflare R2 in production, Garage when data must
+//! stay in Pakistan). One bucket; each project's objects live under `<project>/`.
+//!
+//! File bytes never pass through floord. Floor signs short-lived URLs (single PUT/GET, or one
+//! per part of an S3 multipart upload for large and resumable uploads) and clients talk to the
+//! store directly. Floor itself lists, deletes, counts usage every 15 minutes and applies
+//! per-prefix lifecycle rules every hour.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use anyhow::{Context, anyhow};
+use floor_api::{
+    BlobObject, BlobPage, BlobPrefix, BlobRule, BlobStore, CompleteMultipart, CreateMultipart,
+    DownloadUrlRequest, Multipart, MultipartRef, SignParts, SignedPart, SignedParts, SignedUrl,
+    UploadUrlRequest,
+};
+use floor_core::{Error, Result, projects};
+use reqwest::Url;
+use rusty_s3::actions::{
+    AbortMultipartUpload, CompleteMultipartUpload, CreateMultipartUpload, DeleteObject,
+    DeleteObjects, GetObject, HeadBucket, ListObjectsV2, ListParts, ObjectIdentifier, PutObject,
+    UploadPart,
+};
+use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
+use time::OffsetDateTime;
+
+use crate::DataState;
+
+const MAX_KEY_BYTES: usize = 900;
+const MAX_EXPIRES: u64 = 7 * 24 * 3600;
+const SERVER_SIGN: Duration = Duration::from_secs(60);
+const SCAN_EVERY: Duration = Duration::from_secs(15 * 60);
+const SWEEP_EVERY: Duration = Duration::from_secs(3600);
+
+pub struct BlobConfig<'a> {
+    /// Where floord reaches the store, e.g. `http://127.0.0.1:3900`.
+    pub endpoint: &'a str,
+    /// Where clients reach it (signed URLs are bound to this host); defaults to `endpoint`.
+    pub public_endpoint: Option<&'a str>,
+    pub region: &'a str,
+    pub bucket: &'a str,
+    pub access_key_id: &'a str,
+    pub secret_access_key: &'a str,
+    /// Path-style URLs (`host/bucket/key`); Garage and most self-hosted stores need them.
+    pub path_style: bool,
+    /// Shown in the console, e.g. `Cloudflare R2` or `Garage`.
+    pub provider: &'a str,
+}
+
+#[derive(Default, Clone)]
+struct Usage {
+    scanned_at: Option<OffsetDateTime>,
+    /// First path segment → (bytes, objects).
+    by_prefix: HashMap<String, (u64, u64)>,
+}
+
+pub struct Store {
+    bucket: Bucket,
+    public: Bucket,
+    creds: Credentials,
+    http: reqwest::Client,
+    provider: String,
+    usage: RwLock<Usage>,
+}
+
+impl Store {
+    pub fn new(cfg: &BlobConfig<'_>) -> anyhow::Result<Arc<Self>> {
+        let style = if cfg.path_style {
+            UrlStyle::Path
+        } else {
+            UrlStyle::VirtualHost
+        };
+        let bucket_at = |endpoint: &str| -> anyhow::Result<Bucket> {
+            let url: Url = endpoint.parse().context("blob endpoint is not a URL")?;
+            Bucket::new(url, style, cfg.bucket.to_owned(), cfg.region.to_owned())
+                .map_err(|e| anyhow!("blob bucket: {e}"))
+        };
+        Ok(Arc::new(Self {
+            bucket: bucket_at(cfg.endpoint)?,
+            public: bucket_at(cfg.public_endpoint.unwrap_or(cfg.endpoint))?,
+            creds: Credentials::new(cfg.access_key_id, cfg.secret_access_key),
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .connect_timeout(Duration::from_secs(5))
+                .build()?,
+            provider: cfg.provider.to_owned(),
+            usage: RwLock::default(),
+        }))
+    }
+
+    async fn send(&self, req: reqwest::RequestBuilder) -> Result<String> {
+        let res = req.send().await.map_err(|e| {
+            Error::Internal(anyhow::Error::from(e).context("talking to blob storage"))
+        })?;
+        let status = res.status();
+        let body = res.text().await.unwrap_or_default();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(Error::not_found("no such object or upload"));
+        }
+        if !status.is_success() {
+            let code = body
+                .split("<Code>")
+                .nth(1)
+                .and_then(|r| r.split("</Code>").next())
+                .unwrap_or("");
+            return Err(Error::Internal(anyhow!(
+                "blob storage answered {status} {code}"
+            )));
+        }
+        Ok(body)
+    }
+
+    async fn list(
+        &self,
+        prefix: &str,
+        token: Option<&str>,
+        max: usize,
+    ) -> Result<rusty_s3::actions::ListObjectsV2Response> {
+        let mut action = ListObjectsV2::new(&self.bucket, Some(&self.creds));
+        action.with_prefix(prefix);
+        action.with_max_keys(max);
+        if let Some(t) = token {
+            action.with_continuation_token(t);
+        }
+        let body = self.send(self.http.get(action.sign(SERVER_SIGN))).await?;
+        ListObjectsV2::parse_response(&body)
+            .map_err(|e| Error::Internal(anyhow!("unreadable list response: {e}")))
+    }
+
+    async fn delete_keys(&self, keys: Vec<String>) -> Result<()> {
+        for chunk in keys.chunks(1000) {
+            let ids: Vec<ObjectIdentifier> = chunk
+                .iter()
+                .map(|k| ObjectIdentifier::new(k.clone()))
+                .collect();
+            let mut action = DeleteObjects::new(&self.bucket, Some(&self.creds), ids.iter());
+            action.set_quiet(true);
+            let url = action.sign(SERVER_SIGN);
+            let (body, md5) = action.body_with_md5();
+            self.send(self.http.post(url).header("content-md5", md5).body(body))
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+fn store(s: &DataState) -> Result<&Arc<Store>> {
+    s.blob
+        .as_ref()
+        .ok_or_else(|| Error::conflict("blob storage is off: floord has no data.blob settings"))
+}
+
+/// Keys are relative to the project's prefix: 1-900 bytes, no control characters, no leading
+/// `/`, no `.`/`..` segments.
+fn check_key(key: &str) -> Result<()> {
+    let ok = !key.is_empty()
+        && key.len() <= MAX_KEY_BYTES
+        && !key.starts_with('/')
+        && !key.chars().any(char::is_control)
+        && !key.split('/').any(|seg| seg == "." || seg == "..");
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!(
+            "blob keys are 1-{MAX_KEY_BYTES} bytes, with no control characters, leading '/' or '.'/'..' segments"
+        )))
+    }
+}
+
+fn full_key(slug: &str, key: &str) -> Result<String> {
+    check_key(key)?;
+    Ok(format!("{slug}/{key}"))
+}
+
+fn expiry(requested: Option<u64>, default: u64) -> Result<(Duration, OffsetDateTime)> {
+    let secs = requested.unwrap_or(default);
+    if !(1..=MAX_EXPIRES).contains(&secs) {
+        return Err(Error::invalid("expires_in must be 1-604800 seconds"));
+    }
+    Ok((
+        Duration::from_secs(secs),
+        OffsetDateTime::now_utc() + Duration::from_secs(secs),
+    ))
+}
+
+async fn existing_project(s: &DataState, slug: &str) -> Result<()> {
+    projects::id_for_slug(&s.db, slug).await.map(|_| ())
+}
+
+pub async fn list(
+    s: &DataState,
+    slug: &str,
+    prefix: Option<&str>,
+    after: Option<&str>,
+    limit: Option<usize>,
+) -> Result<BlobPage> {
+    let st = store(s)?;
+    existing_project(s, slug).await?;
+    let base = format!("{slug}/");
+    let prefix = format!("{base}{}", prefix.unwrap_or(""));
+    let res = st
+        .list(&prefix, after, limit.unwrap_or(100).clamp(1, 1000))
+        .await?;
+    Ok(BlobPage {
+        objects: res
+            .contents
+            .into_iter()
+            .map(|o| BlobObject {
+                key: o.key.strip_prefix(&base).unwrap_or(&o.key).to_owned(),
+                size: o.size.unwrap_or(0),
+                last_modified: o.last_modified,
+                etag: o.etag,
+            })
+            .collect(),
+        next: res.next_continuation_token,
+    })
+}
+
+pub async fn upload_url(s: &DataState, slug: &str, req: UploadUrlRequest) -> Result<SignedUrl> {
+    let st = store(s)?;
+    existing_project(s, slug).await?;
+    let key = full_key(slug, &req.key)?;
+    let (ttl, expires_at) = expiry(req.expires_in, 900)?;
+    let mut action = PutObject::new(&st.public, Some(&st.creds), &key);
+    let mut headers = BTreeMap::new();
+    if let Some(ct) = req.content_type.as_deref().filter(|c| !c.is_empty()) {
+        action.headers_mut().insert("content-type", ct.to_owned());
+        headers.insert("Content-Type".to_owned(), ct.to_owned());
+    }
+    Ok(SignedUrl {
+        url: action.sign(ttl).to_string(),
+        method: "PUT".into(),
+        headers,
+        expires_at,
+    })
+}
+
+pub async fn download_url(s: &DataState, slug: &str, req: DownloadUrlRequest) -> Result<SignedUrl> {
+    let st = store(s)?;
+    existing_project(s, slug).await?;
+    let key = full_key(slug, &req.key)?;
+    let (ttl, expires_at) = expiry(req.expires_in, 3600)?;
+    Ok(SignedUrl {
+        url: GetObject::new(&st.public, Some(&st.creds), &key)
+            .sign(ttl)
+            .to_string(),
+        method: "GET".into(),
+        headers: BTreeMap::new(),
+        expires_at,
+    })
+}
+
+pub async fn delete(s: &DataState, slug: &str, key: &str, actor: &str) -> Result<()> {
+    let st = store(s)?;
+    existing_project(s, slug).await?;
+    let key = full_key(slug, key)?;
+    let url = DeleteObject::new(&st.bucket, Some(&st.creds), &key).sign(SERVER_SIGN);
+    st.send(st.http.delete(url)).await?;
+    tracing::info!(project = %slug, %key, %actor, "blob deleted");
+    Ok(())
+}
+
+pub async fn create_multipart(
+    s: &DataState,
+    slug: &str,
+    req: CreateMultipart,
+) -> Result<Multipart> {
+    let st = store(s)?;
+    existing_project(s, slug).await?;
+    let key = full_key(slug, &req.key)?;
+    let content_type = req.content_type.as_deref().filter(|c| !c.is_empty());
+    let mut action = CreateMultipartUpload::new(&st.bucket, Some(&st.creds), &key);
+    if let Some(ct) = content_type {
+        action.headers_mut().insert("content-type", ct.to_owned());
+    }
+    let mut post = st.http.post(action.sign(SERVER_SIGN));
+    if let Some(ct) = content_type {
+        post = post.header("content-type", ct);
+    }
+    let body = st.send(post).await?;
+    let res = CreateMultipartUpload::parse_response(&body)
+        .map_err(|e| Error::Internal(anyhow!("unreadable multipart response: {e}")))?;
+    Ok(Multipart {
+        key: req.key,
+        upload_id: res.upload_id().to_owned(),
+    })
+}
+
+pub async fn sign_parts(s: &DataState, slug: &str, req: SignParts) -> Result<SignedParts> {
+    let st = store(s)?;
+    existing_project(s, slug).await?;
+    let key = full_key(slug, &req.key)?;
+    let (ttl, expires_at) = expiry(req.expires_in, 3600)?;
+    if req.part_numbers.is_empty() || req.part_numbers.len() > 1000 {
+        return Err(Error::invalid("sign 1-1000 parts at a time"));
+    }
+    if req.part_numbers.iter().any(|n| !(1..=10_000).contains(n)) {
+        return Err(Error::invalid("part numbers are 1-10000"));
+    }
+    Ok(SignedParts {
+        parts: req
+            .part_numbers
+            .iter()
+            .map(|&n| SignedPart {
+                part_number: n,
+                url: UploadPart::new(&st.public, Some(&st.creds), &key, n, &req.upload_id)
+                    .sign(ttl)
+                    .to_string(),
+            })
+            .collect(),
+        expires_at,
+    })
+}
+
+/// The parts the store already has, in order (lets a client resume).
+async fn stored_parts(st: &Store, key: &str, upload_id: &str) -> Result<Vec<(u16, String, u64)>> {
+    let mut out = Vec::new();
+    let mut marker: Option<u16> = None;
+    loop {
+        let mut action = ListParts::new(&st.bucket, Some(&st.creds), key, upload_id);
+        if let Some(m) = marker {
+            action
+                .query_mut()
+                .insert("part-number-marker", m.to_string());
+        }
+        let body = st.send(st.http.get(action.sign(SERVER_SIGN))).await?;
+        let res = ListParts::parse_response(&body)
+            .map_err(|e| Error::Internal(anyhow!("unreadable parts response: {e}")))?;
+        out.extend(res.parts.into_iter().map(|p| (p.number, p.etag, p.size)));
+        match res.next_part_number_marker {
+            Some(m) if Some(m) != marker => marker = Some(m),
+            _ => break,
+        }
+    }
+    out.sort_by_key(|p| p.0);
+    Ok(out)
+}
+
+pub async fn list_parts(
+    s: &DataState,
+    slug: &str,
+    req: MultipartRef,
+) -> Result<Vec<floor_api::UploadedPart>> {
+    let st = store(s)?;
+    existing_project(s, slug).await?;
+    let key = full_key(slug, &req.key)?;
+    Ok(stored_parts(st, &key, &req.upload_id)
+        .await?
+        .into_iter()
+        .map(|(part_number, etag, _)| floor_api::UploadedPart { part_number, etag })
+        .collect())
+}
+
+pub async fn complete_multipart(
+    s: &DataState,
+    slug: &str,
+    req: CompleteMultipart,
+) -> Result<BlobObject> {
+    let st = store(s)?;
+    existing_project(s, slug).await?;
+    let key = full_key(slug, &req.key)?;
+    let mut parts: Vec<(u16, String)> = if req.parts.is_empty() {
+        stored_parts(st, &key, &req.upload_id)
+            .await?
+            .into_iter()
+            .map(|(n, e, _)| (n, e))
+            .collect()
+    } else {
+        req.parts
+            .into_iter()
+            .map(|p| (p.part_number, p.etag))
+            .collect()
+    };
+    parts.sort_by_key(|p| p.0);
+    // S3 numbers the ETags it is given 1..n, so the parts must be exactly that.
+    if parts.is_empty()
+        || parts
+            .iter()
+            .enumerate()
+            .any(|(i, p)| usize::from(p.0) != i + 1)
+    {
+        return Err(Error::invalid(
+            "parts must be numbered 1, 2, 3, … with none missing; upload the missing parts first",
+        ));
+    }
+    let action = CompleteMultipartUpload::new(
+        &st.bucket,
+        Some(&st.creds),
+        &key,
+        &req.upload_id,
+        parts.iter().map(|p| p.1.as_str()),
+    );
+    let url = action.sign(SERVER_SIGN);
+    st.send(st.http.post(url).body(action.body())).await?;
+    let size = list(s, slug, Some(&req.key), None, Some(1))
+        .await?
+        .objects
+        .into_iter()
+        .find(|o| o.key == req.key);
+    size.ok_or_else(|| Error::Internal(anyhow!("completed upload is not listed")))
+}
+
+pub async fn abort_multipart(s: &DataState, slug: &str, req: MultipartRef) -> Result<()> {
+    let st = store(s)?;
+    existing_project(s, slug).await?;
+    let key = full_key(slug, &req.key)?;
+    let url = AbortMultipartUpload::new(&st.bucket, Some(&st.creds), &key, &req.upload_id)
+        .sign(SERVER_SIGN);
+    st.send(st.http.delete(url)).await?;
+    Ok(())
+}
+
+// --- lifecycle rules -------------------------------------------------------------------------
+
+fn check_rule(r: &BlobRule) -> Result<()> {
+    if r.prefix.len() > 200 || r.prefix.starts_with('/') || r.prefix.chars().any(char::is_control) {
+        return Err(Error::invalid(format!(
+            "rule prefix {:?} must be up to 200 bytes with no leading '/'",
+            r.prefix
+        )));
+    }
+    if !(1..=3650).contains(&r.delete_after_days) {
+        return Err(Error::invalid("delete_after_days must be 1-3650"));
+    }
+    Ok(())
+}
+
+pub async fn rules(s: &DataState, slug: &str) -> Result<Vec<BlobRule>> {
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
+    let rows: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT prefix, delete_after_days FROM data.blob_rules WHERE project_id = $1 ORDER BY prefix",
+    )
+    .bind(project_id)
+    .fetch_all(&s.db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(prefix, delete_after_days)| BlobRule {
+            prefix,
+            delete_after_days,
+        })
+        .collect())
+}
+
+/// Replace the project's rules.
+pub async fn set_rules(
+    s: &DataState,
+    slug: &str,
+    rules_in: Vec<BlobRule>,
+    actor: &str,
+) -> Result<Vec<BlobRule>> {
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
+    for r in &rules_in {
+        check_rule(r)?;
+    }
+    let mut prefixes: Vec<&str> = rules_in.iter().map(|r| r.prefix.as_str()).collect();
+    prefixes.sort_unstable();
+    if prefixes.windows(2).any(|w| w[0] == w[1]) {
+        return Err(Error::invalid("each prefix may have one rule"));
+    }
+    let mut tx = s.db.begin().await?;
+    sqlx::query("DELETE FROM data.blob_rules WHERE project_id = $1")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    for r in &rules_in {
+        sqlx::query(
+            "INSERT INTO data.blob_rules (project_id, prefix, delete_after_days, created_by)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(project_id)
+        .bind(&r.prefix)
+        .bind(r.delete_after_days)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    tracing::info!(project = %slug, %actor, rules = rules_in.len(), "blob lifecycle rules set");
+    rules(s, slug).await
+}
+
+/// Delete objects older than their rule allows; returns how many went.
+pub async fn sweep(s: &DataState) -> Result<usize> {
+    sweep_at(s, OffsetDateTime::now_utc()).await
+}
+
+/// [`sweep`] as if it were `now` (tests move the clock forward).
+pub async fn sweep_at(s: &DataState, now: OffsetDateTime) -> Result<usize> {
+    let Some(st) = s.blob.as_ref() else {
+        return Ok(0);
+    };
+    let rows: Vec<(String, String, i32)> = sqlx::query_as(
+        "SELECT p.slug, r.prefix, r.delete_after_days
+         FROM data.blob_rules r JOIN core.projects p ON p.id = r.project_id",
+    )
+    .fetch_all(&s.db)
+    .await?;
+    let mut removed = 0;
+    for (slug, prefix, days) in rows {
+        let cutoff = now - Duration::from_secs(u64::from(days.unsigned_abs()) * 86_400);
+        let full = format!("{slug}/{prefix}");
+        let mut token: Option<String> = None;
+        loop {
+            let page = st.list(&full, token.as_deref(), 1000).await?;
+            let old: Vec<String> = page
+                .contents
+                .into_iter()
+                .filter(|o| {
+                    o.last_modified
+                        .as_deref()
+                        .and_then(|t| {
+                            OffsetDateTime::parse(t, &time::format_description::well_known::Rfc3339)
+                                .ok()
+                        })
+                        .is_some_and(|t| t < cutoff)
+                })
+                .map(|o| o.key)
+                .collect();
+            removed += old.len();
+            if !old.is_empty() {
+                st.delete_keys(old).await?;
+            }
+            match page.next_continuation_token {
+                Some(t) => token = Some(t),
+                None => break,
+            }
+        }
+    }
+    if removed > 0 {
+        tracing::info!(objects = removed, "blob lifecycle rules applied");
+    }
+    Ok(removed)
+}
+
+// --- usage -----------------------------------------------------------------------------------
+
+/// Count bytes and objects under every top-level prefix (one pass over the bucket).
+pub async fn scan(s: &DataState) -> Result<()> {
+    let st = store(s)?;
+    let mut by_prefix: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut token: Option<String> = None;
+    loop {
+        let page = st.list("", token.as_deref(), 1000).await?;
+        for o in page.contents {
+            let top = o.key.split('/').next().unwrap_or("").to_owned();
+            let e = by_prefix.entry(top).or_default();
+            e.0 += o.size.unwrap_or(0);
+            e.1 += 1;
+        }
+        match page.next_continuation_token {
+            Some(t) => token = Some(t),
+            None => break,
+        }
+    }
+    *st.usage.write().expect("usage lock") = Usage {
+        scanned_at: Some(OffsetDateTime::now_utc()),
+        by_prefix,
+    };
+    Ok(())
+}
+
+pub async fn store_info(s: &DataState) -> Result<BlobStore> {
+    let slugs: Vec<String> = sqlx::query_scalar("SELECT slug FROM core.projects ORDER BY slug")
+        .fetch_all(&s.db)
+        .await?;
+    let rule_rows: Vec<(String, String, i32)> = sqlx::query_as(
+        "SELECT p.slug, r.prefix, r.delete_after_days
+         FROM data.blob_rules r JOIN core.projects p ON p.id = r.project_id ORDER BY r.prefix",
+    )
+    .fetch_all(&s.db)
+    .await?;
+    let Some(st) = s.blob.as_ref() else {
+        return Ok(BlobStore {
+            configured: false,
+            provider: String::new(),
+            bucket: String::new(),
+            endpoint: String::new(),
+            reachable: false,
+            error: None,
+            total_bytes: None,
+            total_objects: None,
+            scanned_at: None,
+            prefixes: vec![],
+        });
+    };
+    let head = HeadBucket::new(&st.bucket, Some(&st.creds)).sign(SERVER_SIGN);
+    let (reachable, error) = match st.http.head(head).send().await {
+        Ok(r) if r.status().is_success() => (true, None),
+        Ok(r) => (
+            false,
+            Some(format!("the store answered {} for the bucket", r.status())),
+        ),
+        Err(e) => (false, Some(format!("{:#}", anyhow::Error::from(e)))),
+    };
+    let usage = st.usage.read().expect("usage lock").clone();
+    let scanned = usage.scanned_at.is_some();
+    let mut prefixes: Vec<BlobPrefix> = slugs
+        .into_iter()
+        .map(|slug| {
+            let u = usage.by_prefix.get(&slug).copied();
+            BlobPrefix {
+                rules: rule_rows
+                    .iter()
+                    .filter(|r| r.0 == slug)
+                    .map(|r| BlobRule {
+                        prefix: r.1.clone(),
+                        delete_after_days: r.2,
+                    })
+                    .collect(),
+                bytes: scanned.then(|| u.map_or(0, |u| u.0)),
+                objects: scanned.then(|| u.map_or(0, |u| u.1)),
+                project: slug,
+            }
+        })
+        .collect();
+    prefixes.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.project.cmp(&b.project)));
+    Ok(BlobStore {
+        configured: true,
+        provider: st.provider.clone(),
+        bucket: st.bucket.name().to_owned(),
+        endpoint: st.public.base_url().to_string(),
+        reachable,
+        error,
+        total_bytes: scanned.then(|| usage.by_prefix.values().map(|u| u.0).sum()),
+        total_objects: scanned.then(|| usage.by_prefix.values().map(|u| u.1).sum()),
+        scanned_at: usage.scanned_at,
+        prefixes,
+    })
+}
+
+/// Count usage every 15 minutes and apply lifecycle rules every hour.
+pub fn spawn_workers(s: DataState) {
+    if s.blob.is_none() {
+        return;
+    }
+    let scanner = s.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(SCAN_EVERY);
+        loop {
+            tick.tick().await;
+            if let Err(e) = scan(&scanner).await {
+                tracing::warn!(error = %e, "counting blob usage failed");
+            }
+        }
+    });
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(SWEEP_EVERY);
+        loop {
+            tick.tick().await;
+            if let Err(e) = sweep(&s).await {
+                tracing::warn!(error = %e, "applying blob lifecycle rules failed");
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_key;
+
+    #[test]
+    fn keys() {
+        for ok in ["photos/2026/11/a.jpg", "firmware/sl-gw-3.0.11.bin", "a"] {
+            assert!(check_key(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "/abs", "a/../b", "./x", "a\nb", &"k".repeat(901)] {
+            assert!(check_key(bad).is_err(), "{bad:?}");
+        }
+    }
+}

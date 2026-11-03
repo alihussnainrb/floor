@@ -370,6 +370,35 @@ pub async fn reconcile(s: &DataState) -> Result<usize> {
     Ok(rows.len())
 }
 
+/// Count keys per project prefix (`sl:...` counts for `sl`) in one pass over Valkey.
+pub async fn count_keys(s: &DataState) -> Result<()> {
+    let mut conn = connect(s).await?;
+    let mut counts: HashMap<String, i64> = HashMap::new();
+    let mut cursor: u64 = 0;
+    loop {
+        let (next, keys): (u64, Vec<Vec<u8>>) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("COUNT")
+            .arg(1000)
+            .query_async(&mut conn)
+            .await
+            .map_err(valkey_err)?;
+        for k in keys {
+            if let Some(i) = k.iter().position(|&b| b == b':') {
+                *counts
+                    .entry(String::from_utf8_lossy(&k[..i]).into_owned())
+                    .or_default() += 1;
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        cursor = next;
+    }
+    *s.cache_keys.write().expect("cache keys lock") = Some(counts);
+    Ok(())
+}
+
 /// Keep Valkey's users in line with Floor's records for as long as floord runs.
 pub fn spawn_reconciler(s: DataState) {
     if s.valkey.is_none() {
@@ -380,6 +409,7 @@ pub fn spawn_reconciler(s: DataState) {
         let mut healthy = true;
         loop {
             tick.tick().await;
+            let _ = count_keys(&s).await;
             match reconcile(&s).await {
                 Ok(n) => {
                     if !healthy {

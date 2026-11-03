@@ -82,9 +82,23 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             postgres_host: cfg.data.postgres_host.as_deref(),
             valkey_url: cfg.data.valkey_url.as_ref().map(|u| u.expose()),
             valkey_host: cfg.data.valkey_host.as_deref(),
+            blob: cfg
+                .data
+                .blob
+                .as_ref()
+                .map(|b| floor_data::blob::BlobConfig {
+                    endpoint: &b.endpoint,
+                    public_endpoint: b.public_endpoint.as_deref(),
+                    region: &b.region,
+                    bucket: &b.bucket,
+                    access_key_id: &b.access_key_id,
+                    secret_access_key: b.secret_access_key.expose(),
+                    path_style: b.path_style,
+                    provider: &b.provider,
+                }),
         },
     )?;
-    floor_data::caches::spawn_reconciler(data.clone());
+    data.spawn_workers();
 
     let app = server::app(
         server::AppParts {

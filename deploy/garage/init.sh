@@ -1,11 +1,15 @@
 #!/usr/bin/env sh
 # One-time dev setup: give the single Garage node a storage role, then create the
-# `floor-dev` bucket and an access key for it. Safe to re-run.
+# `floor-dev` bucket and import floord's fixed dev key for it. Safe to re-run.
+# DEV ONLY: the key below is public (it is also in deploy/floord.dev.toml).
 set -eu
 # Git Bash on Windows would rewrite "/garage" into a Windows path.
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 garage() { docker compose -f compose.yml exec -T garage /garage "$@"; }
+
+KEY_ID=GKf1007de7f1007de7f1007de7
+KEY_SECRET=f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7
 
 node_id=$(garage status 2>/dev/null | awk '/^[0-9a-f]{16}/ {print $1; exit}')
 if [ -z "$node_id" ]; then
@@ -19,9 +23,8 @@ if garage layout show 2>/dev/null | grep -q "No nodes currently have a role"; th
 fi
 
 garage bucket info floor-dev >/dev/null 2>&1 || garage bucket create floor-dev
-garage key info floor-dev >/dev/null 2>&1 || garage key create floor-dev
-garage bucket allow --read --write --owner floor-dev --key floor-dev
+garage key info "$KEY_ID" >/dev/null 2>&1 || garage key import --yes -n floord-dev "$KEY_ID" "$KEY_SECRET"
+garage bucket allow --read --write --owner floor-dev --key "$KEY_ID"
 
 echo
-echo "S3 endpoint: http://127.0.0.1:3900 (region: garage, bucket: floor-dev)"
-garage key info floor-dev --show-secret | grep -iE "key id|secret key"
+echo "S3 endpoint: http://127.0.0.1:3900 (region: garage, bucket: floor-dev, key: $KEY_ID)"
