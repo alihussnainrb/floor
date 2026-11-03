@@ -1,0 +1,37 @@
+# Dev MediaMTX: SRT in, WebRTC/WHEP out (the same shape SAC and STS run today), plus RTSP
+# for local testing. Anyone may publish/read in dev; Phase 1 switches to Floor JWT (JWKS).
+logLevel: info
+
+api: yes
+apiAddress: :9997
+metrics: yes
+metricsAddress: :9998
+
+rtsp: yes
+rtspAddress: :8554
+rtmp: no
+hls: no
+srt: yes
+srtAddress: :8890
+webrtc: yes
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+webrtcAdditionalHosts: [127.0.0.1]
+
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+      - action: read
+      - action: playback
+      - action: api
+      - action: metrics
+
+pathDefaults:
+  record: no
+
+paths:
+  all_others:

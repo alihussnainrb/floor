@@ -1,0 +1,37 @@
+[package]
+name = "floord"
+description = "The Floor platform server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+floor-api.workspace = true
+floor-core.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+clap.workspace = true
+figment.workspace = true
+getrandom.workspace = true
+humantime-serde.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+serde.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+figment = { workspace = true, features = ["test"] }
+
+[lints]
+workspace = true

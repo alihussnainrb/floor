@@ -1,0 +1,6 @@
+/target
+.env
+*.pem
+*.key
+/deploy/.data/
+floord.local.toml

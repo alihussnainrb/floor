@@ -1,0 +1,4 @@
+# Keep LF everywhere (matches .editorconfig); shell scripts break with CRLF.
+* text=auto eol=lf
+*.woff2 binary
+*.png binary

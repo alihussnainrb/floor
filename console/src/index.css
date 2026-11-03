@@ -1,0 +1,135 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/manrope";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+
+/*
+ * InLights theme for the Floor console. Values come from the approved "Floor Console" design
+ * (direction B, colours taken from inlights.ai). Tokens use shadcn/ui names where one exists.
+ */
+:root {
+  --background: #f7f8f8;
+  --foreground: #3f4a53;
+  --card: #ffffff;
+  --card-foreground: #3f4a53;
+  --popover: #ffffff;
+  --popover-foreground: #3f4a53;
+
+  /* Brand teal. White on --brand is only 3.7:1, so buttons use the darker --primary. */
+  --brand: #0e92ae;
+  --brand-light: #1aa8c6;
+  --primary: #0b7c94;
+  --primary-hover: #0a6a7e;
+  --primary-foreground: #ffffff;
+  --accent: #e7f5f8;
+  --accent-border: #cdebf1;
+  --accent-foreground: #0a6a7e;
+
+  --secondary: #ffffff;
+  --secondary-foreground: #272d37;
+  --muted: #f2f4f5;
+  --muted-foreground: #616b75;
+
+  /* Text ramp from inlights.ai */
+  --ink: #06121b;
+  --heading: #272d37;
+  --subtle: #52616d;
+  --navy: #050919;
+
+  --border: #e5eaee;
+  --divider: #eef2f4;
+  --input: #d5dce1;
+  --ring: #0e92ae;
+
+  --success: #067647;
+  --success-bg: #ecfdf3;
+  --success-border: #abefc6;
+  --warning: #b54708;
+  --warning-bg: #fffaeb;
+  --warning-border: #fedf89;
+  --warning-ink: #7a2e0e;
+  --destructive: #b42318;
+  --destructive-bg: #fef3f2;
+  --destructive-border: #fecdca;
+  --info: #175cd3;
+  --info-bg: #eff8ff;
+}
+
+@theme inline {
+  --font-sans: "Manrope Variable", "Manrope", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-brand: var(--brand);
+  --color-brand-light: var(--brand-light);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-border: var(--accent-border);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-ink: var(--ink);
+  --color-heading: var(--heading);
+  --color-subtle: var(--subtle);
+  --color-navy: var(--navy);
+  --color-border: var(--border);
+  --color-divider: var(--divider);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-success-border: var(--success-border);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-border: var(--warning-border);
+  --color-warning-ink: var(--warning-ink);
+  --color-destructive: var(--destructive);
+  --color-destructive-bg: var(--destructive-bg);
+  --color-destructive-border: var(--destructive-border);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+
+  /* Buttons and inputs 6px, nav items 8px, cards 12px (from the design). */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply text-heading;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+}

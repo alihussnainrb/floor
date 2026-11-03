@@ -1,0 +1,104 @@
+//! Input rules shared by the API and the database CHECK constraints in
+//! `migrations/*_core.sql`. Keep the two in sync.
+
+use crate::error::{Error, Result};
+
+/// 2–32 chars, lowercase letters, digits and `-`, starting with a letter and not ending with
+/// `-`. Short on purpose: the slug becomes the MQTT topic prefix on every device message.
+pub fn slug(s: &str) -> Result<()> {
+    let ok = (2..=32).contains(&s.len())
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && !s.ends_with('-')
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!(
+            "slug {s:?} must be 2-32 chars of a-z, 0-9 and '-', start with a letter and not end with '-'"
+        )))
+    }
+}
+
+pub fn project_name(s: &str) -> Result<()> {
+    let len = s.chars().count();
+    if (1..=100).contains(&len) && !s.trim().is_empty() {
+        Ok(())
+    } else {
+        Err(Error::invalid("name must be 1-100 characters"))
+    }
+}
+
+/// Lowercased DNS hostname, e.g. `street-lights.inlights.ai`. No wildcards, ports or schemes.
+pub fn hostname(s: &str) -> Result<()> {
+    let valid_label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    let labels: Vec<&str> = s.split('.').collect();
+    if s.len() <= 253 && labels.len() >= 2 && labels.iter().all(|l| valid_label(l)) {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!(
+            "hostname {s:?} must be a lowercase DNS name like app.example.com"
+        )))
+    }
+}
+
+/// `UPPER_SNAKE_CASE`, 1–64 chars, starting with a letter (like an environment variable).
+pub fn secret_name(s: &str) -> Result<()> {
+    let ok = (1..=64).contains(&s.len())
+        && s.starts_with(|c: char| c.is_ascii_uppercase())
+        && s.chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!(
+            "secret name {s:?} must be UPPER_SNAKE_CASE, 1-64 chars, starting with a letter"
+        )))
+    }
+}
+
+pub const MAX_SECRET_BYTES: usize = 64 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs() {
+        for ok in ["sl", "sac", "stc", "smart-parking", "a1"] {
+            assert!(slug(ok).is_ok(), "{ok}");
+        }
+        for bad in ["s", "Sl", "1sl", "sl-", "s_l", "", &"a".repeat(33)] {
+            assert!(slug(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn hostnames() {
+        assert!(hostname("street-lights.inlights.ai").is_ok());
+        for bad in [
+            "localhost",
+            "*.inlights.ai",
+            "Street.ai",
+            "a..b",
+            "-a.b",
+            "a.b:443",
+        ] {
+            assert!(hostname(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn secret_names() {
+        assert!(secret_name("OPENWA_API_KEY").is_ok());
+        for bad in ["lower", "_X", "1X", "X-Y", ""] {
+            assert!(secret_name(bad).is_err(), "{bad}");
+        }
+    }
+}

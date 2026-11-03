@@ -1,0 +1,138 @@
+//! Thin typed client for the floord admin API.
+
+use anyhow::{Context, bail};
+use floor_api::{CreateProject, ErrorBody, Health, Project, PutSecret, SecretInfo, UpdateProject};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+pub struct Client {
+    http: reqwest::Client,
+    endpoint: String,
+    token: Option<String>,
+}
+
+impl Client {
+    pub fn new(endpoint: &str, token: Option<String>) -> anyhow::Result<Self> {
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("floor-cli/", env!("CARGO_PKG_VERSION")))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?;
+        Ok(Self {
+            http,
+            endpoint: endpoint.trim_end_matches('/').to_owned(),
+            token,
+        })
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        let req = self
+            .http
+            .request(method, format!("{}{path}", self.endpoint));
+        match &self.token {
+            Some(t) => req.bearer_auth(t),
+            None => req,
+        }
+    }
+
+    async fn send(&self, req: RequestBuilder) -> anyhow::Result<Response> {
+        let res = req
+            .send()
+            .await
+            .with_context(|| format!("cannot reach floord at {}", self.endpoint))?;
+        if res.status().is_success() {
+            return Ok(res);
+        }
+        let status = res.status();
+        let text = res.text().await.unwrap_or_default();
+        match serde_json::from_str::<ErrorBody>(&text) {
+            Ok(body) if status == StatusCode::UNAUTHORIZED => {
+                bail!("{} (run `floor login`)", body.error.message)
+            }
+            Ok(body) => bail!("{}: {}", body.error.code, body.error.message),
+            Err(_) => bail!("floord returned {status}: {text}"),
+        }
+    }
+
+    async fn json<T: DeserializeOwned>(&self, req: RequestBuilder) -> anyhow::Result<T> {
+        Ok(self.send(req).await?.json().await?)
+    }
+
+    async fn json_body<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &B,
+    ) -> anyhow::Result<T> {
+        self.json(self.request(method, path).json(body)).await
+    }
+
+    /// `(liveness, readiness)`. Readiness can be 503 with a body, so it is not an error here.
+    pub async fn health(&self) -> anyhow::Result<(Health, Health)> {
+        let live = self.json(self.request(Method::GET, "/healthz")).await?;
+        let ready = self
+            .request(Method::GET, "/readyz")
+            .send()
+            .await
+            .with_context(|| format!("cannot reach floord at {}", self.endpoint))?
+            .json()
+            .await?;
+        Ok((live, ready))
+    }
+
+    pub async fn list_projects(&self) -> anyhow::Result<Vec<Project>> {
+        self.json(self.request(Method::GET, "/v1/projects")).await
+    }
+
+    pub async fn get_project(&self, slug: &str) -> anyhow::Result<Project> {
+        self.json(self.request(Method::GET, &format!("/v1/projects/{slug}")))
+            .await
+    }
+
+    pub async fn create_project(&self, body: &CreateProject) -> anyhow::Result<Project> {
+        self.json_body(Method::POST, "/v1/projects", body).await
+    }
+
+    pub async fn update_project(
+        &self,
+        slug: &str,
+        body: &UpdateProject,
+    ) -> anyhow::Result<Project> {
+        self.json_body(Method::PATCH, &format!("/v1/projects/{slug}"), body)
+            .await
+    }
+
+    pub async fn delete_project(&self, slug: &str) -> anyhow::Result<()> {
+        self.send(self.request(Method::DELETE, &format!("/v1/projects/{slug}")))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn list_secrets(&self, project: &str) -> anyhow::Result<Vec<SecretInfo>> {
+        self.json(self.request(Method::GET, &format!("/v1/projects/{project}/secrets")))
+            .await
+    }
+
+    pub async fn put_secret(
+        &self,
+        project: &str,
+        name: &str,
+        value: String,
+    ) -> anyhow::Result<SecretInfo> {
+        self.json_body(
+            Method::PUT,
+            &format!("/v1/projects/{project}/secrets/{name}"),
+            &PutSecret { value },
+        )
+        .await
+    }
+
+    pub async fn delete_secret(&self, project: &str, name: &str) -> anyhow::Result<()> {
+        self.send(self.request(
+            Method::DELETE,
+            &format!("/v1/projects/{project}/secrets/{name}"),
+        ))
+        .await?;
+        Ok(())
+    }
+}

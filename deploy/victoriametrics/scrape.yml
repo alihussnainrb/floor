@@ -1,0 +1,22 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: floord
+    static_configs:
+      # floord on the host (cargo run) or in compose (--profile app).
+      - targets: ["host.docker.internal:9464", "floord:9464"]
+  - job_name: emqx
+    metrics_path: /api/v5/prometheus/stats
+    static_configs:
+      - targets: ["emqx:18083"]
+  - job_name: mediamtx
+    static_configs:
+      - targets: ["mediamtx:9998"]
+  - job_name: garage
+    bearer_token: floor-dev-garage-metrics
+    static_configs:
+      - targets: ["garage:3903"]
+  - job_name: victoriametrics
+    static_configs:
+      - targets: ["localhost:8428"]

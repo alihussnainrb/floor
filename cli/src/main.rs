@@ -1,0 +1,323 @@
+mod client;
+mod settings;
+
+use std::io::{IsTerminal, Read};
+
+use anyhow::{Context, bail};
+use clap::{Args, Parser, Subcommand};
+use floor_api::{CreateProject, HealthStatus, Project, UpdateProject};
+
+use crate::client::Client;
+use crate::settings::{Credentials, DEFAULT_ENDPOINT};
+
+#[derive(Parser)]
+#[command(name = "floor", version, about = "Manage the Floor platform")]
+struct Cli {
+    /// floord URL (default: saved by `floor login`, else http://127.0.0.1:8080).
+    #[arg(long, env = "FLOOR_ENDPOINT", global = true)]
+    endpoint: Option<String>,
+    /// Admin token (default: saved by `floor login`).
+    #[arg(long, env = "FLOOR_TOKEN", global = true, hide_env_values = true)]
+    token: Option<String>,
+    /// Print JSON instead of tables.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Save the endpoint and token for later commands. Reads the token from stdin.
+    Login,
+    /// Show floord health.
+    Status,
+    /// Manage projects (one per product: sac, stc, sl, ...).
+    #[command(subcommand, alias = "project")]
+    Projects(ProjectsCmd),
+    /// Manage a project's encrypted secrets. Values are write-only.
+    #[command(subcommand, alias = "secret")]
+    Secrets(SecretsCmd),
+}
+
+#[derive(Subcommand)]
+enum ProjectsCmd {
+    List,
+    Show {
+        slug: String,
+    },
+    Create {
+        slug: String,
+        #[arg(long)]
+        name: String,
+        /// Hostname routed to this project; repeat for several.
+        #[arg(long = "host")]
+        hosts: Vec<String>,
+    },
+    Update {
+        slug: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Replaces all hostnames; repeat for several.
+        #[arg(long = "host")]
+        hosts: Option<Vec<String>>,
+    },
+    Delete {
+        slug: String,
+        /// Required: deleting a project deletes its secrets too.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SecretsCmd {
+    List {
+        project: String,
+    },
+    /// Set a secret. Without --value the value is read from stdin, keeping it out of shell
+    /// history.
+    Set(SetSecret),
+    Delete {
+        project: String,
+        name: String,
+    },
+}
+
+#[derive(Args)]
+struct SetSecret {
+    project: String,
+    name: String,
+    #[arg(long)]
+    value: Option<String>,
+}
+
+#[tokio::main]
+async fn main() {
+    if let Err(err) = run(Cli::parse()).await {
+        eprintln!("error: {err:#}");
+        std::process::exit(1);
+    }
+}
+
+async fn run(cli: Cli) -> anyhow::Result<()> {
+    let saved = Credentials::load()?;
+    let endpoint = cli
+        .endpoint
+        .clone()
+        .or(saved.endpoint.clone())
+        .unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned());
+
+    if let Command::Login = cli.command {
+        return login(endpoint).await;
+    }
+
+    let client = Client::new(&endpoint, cli.token.clone().or(saved.token))?;
+    match cli.command {
+        Command::Login => unreachable!(),
+        Command::Status => status(&client, &endpoint, cli.json).await,
+        Command::Projects(cmd) => projects(&client, cmd, cli.json).await,
+        Command::Secrets(cmd) => secrets(&client, cmd, cli.json).await,
+    }
+}
+
+async fn login(endpoint: String) -> anyhow::Result<()> {
+    if std::io::stdin().is_terminal() {
+        eprintln!("Paste the admin token for {endpoint}, then press Enter:");
+    }
+    let token = read_stdin_line()?;
+    if token.is_empty() {
+        bail!("no token given");
+    }
+    let client = Client::new(&endpoint, Some(token.clone()))?;
+    client.list_projects().await.context("token check failed")?;
+    let path = Credentials {
+        endpoint: Some(endpoint.clone()),
+        token: Some(token),
+    }
+    .save()?;
+    println!("Logged in to {endpoint} (saved to {})", path.display());
+    Ok(())
+}
+
+async fn status(client: &Client, endpoint: &str, json: bool) -> anyhow::Result<()> {
+    let (live, ready) = client.health().await?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&ready)?);
+        return Ok(());
+    }
+    println!("floord {} at {endpoint}", live.version);
+    for check in &ready.checks {
+        let mark = if check.ok { "ok  " } else { "FAIL" };
+        match &check.detail {
+            Some(d) => println!("  {mark} {} ({d})", check.name),
+            None => println!("  {mark} {}", check.name),
+        }
+    }
+    if ready.status != HealthStatus::Ok {
+        bail!("floord is degraded");
+    }
+    Ok(())
+}
+
+async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Result<()> {
+    match cmd {
+        ProjectsCmd::List => {
+            let list = client.list_projects().await?;
+            if json {
+                return print_json(&list);
+            }
+            if list.is_empty() {
+                println!(
+                    "No projects yet. Create one with `floor projects create <slug> --name <name>`."
+                );
+                return Ok(());
+            }
+            let rows: Vec<[String; 3]> = list
+                .iter()
+                .map(|p| [p.slug.clone(), p.name.clone(), p.hostnames.join(", ")])
+                .collect();
+            print_table(["SLUG", "NAME", "HOSTNAMES"], &rows);
+        }
+        ProjectsCmd::Show { slug } => show_project(&client.get_project(&slug).await?, json)?,
+        ProjectsCmd::Create { slug, name, hosts } => {
+            let p = client
+                .create_project(&CreateProject {
+                    slug,
+                    name,
+                    hostnames: hosts,
+                })
+                .await?;
+            show_project(&p, json)?;
+        }
+        ProjectsCmd::Update { slug, name, hosts } => {
+            let p = client
+                .update_project(
+                    &slug,
+                    &UpdateProject {
+                        name,
+                        hostnames: hosts,
+                    },
+                )
+                .await?;
+            show_project(&p, json)?;
+        }
+        ProjectsCmd::Delete { slug, yes } => {
+            if !yes {
+                bail!("deleting {slug:?} also deletes its secrets; re-run with --yes");
+            }
+            client.delete_project(&slug).await?;
+            println!("Deleted project {slug}");
+        }
+    }
+    Ok(())
+}
+
+async fn secrets(client: &Client, cmd: SecretsCmd, json: bool) -> anyhow::Result<()> {
+    match cmd {
+        SecretsCmd::List { project } => {
+            let list = client.list_secrets(&project).await?;
+            if json {
+                return print_json(&list);
+            }
+            let rows: Vec<[String; 3]> = list
+                .iter()
+                .map(|s| {
+                    [
+                        s.name.clone(),
+                        s.version.to_string(),
+                        fmt_time(s.updated_at),
+                    ]
+                })
+                .collect();
+            print_table(["NAME", "VERSION", "UPDATED"], &rows);
+        }
+        SecretsCmd::Set(SetSecret {
+            project,
+            name,
+            value,
+        }) => {
+            let value = match value {
+                Some(v) => v,
+                None => {
+                    if std::io::stdin().is_terminal() {
+                        eprintln!("Enter the value for {name}, then press Enter:");
+                    }
+                    read_stdin_line()?
+                }
+            };
+            let info = client.put_secret(&project, &name, value).await?;
+            println!("Set {project}/{} (version {})", info.name, info.version);
+        }
+        SecretsCmd::Delete { project, name } => {
+            client.delete_secret(&project, &name).await?;
+            println!("Deleted {project}/{name}");
+        }
+    }
+    Ok(())
+}
+
+fn show_project(p: &Project, json: bool) -> anyhow::Result<()> {
+    if json {
+        return print_json(p);
+    }
+    println!("{} ({})", p.name, p.slug);
+    println!("  id:        {}", p.id);
+    let hosts = if p.hostnames.is_empty() {
+        "-".to_owned()
+    } else {
+        p.hostnames.join(", ")
+    };
+    println!("  hostnames: {hosts}");
+    println!(
+        "  prefixes:  mqtt {0}/  media {0}/  blob {0}/  kv {0}",
+        p.slug
+    );
+    println!("  created:   {}", fmt_time(p.created_at));
+    Ok(())
+}
+
+/// `2026-11-03 16:32 UTC`
+fn fmt_time(t: time::OffsetDateTime) -> String {
+    const FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
+        time::macros::format_description!("[year]-[month]-[day] [hour]:[minute] UTC");
+    t.to_offset(time::UtcOffset::UTC)
+        .format(FORMAT)
+        .unwrap_or_else(|_| t.to_string())
+}
+
+fn print_json<T: serde::Serialize>(value: &T) -> anyhow::Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+fn print_table<const N: usize>(header: [&str; N], rows: &[[String; N]]) {
+    let mut widths = header.map(str::len);
+    for row in rows {
+        for (w, cell) in widths.iter_mut().zip(row) {
+            *w = (*w).max(cell.chars().count());
+        }
+    }
+    let line = |cells: Vec<&str>| {
+        let parts: Vec<String> = cells
+            .iter()
+            .zip(widths)
+            .map(|(c, w)| format!("{c:<w$}"))
+            .collect();
+        println!("{}", parts.join("  ").trim_end());
+    };
+    line(header.to_vec());
+    for row in rows {
+        line(row.iter().map(String::as_str).collect());
+    }
+}
+
+fn read_stdin_line() -> anyhow::Result<String> {
+    let mut buf = String::new();
+    if std::io::stdin().is_terminal() {
+        std::io::stdin().read_line(&mut buf)?;
+    } else {
+        std::io::stdin().read_to_string(&mut buf)?;
+    }
+    Ok(buf.trim_end_matches(['\r', '\n']).to_owned())
+}

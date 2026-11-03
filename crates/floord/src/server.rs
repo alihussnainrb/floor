@@ -1,0 +1,226 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::http::header::AUTHORIZATION;
+use axum::http::{HeaderName, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::{Json, Router, middleware};
+use floor_api::{Health, HealthCheck, HealthStatus};
+use floor_core::{CoreState, Error};
+use metrics_exporter_prometheus::PrometheusHandle;
+use sqlx::PgPool;
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tower::ServiceBuilder;
+use tower_http::catch_panic::CatchPanicLayer;
+use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
+use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::timeout::TimeoutLayer;
+use tower_http::trace::TraceLayer;
+
+use crate::auth::{AdminToken, require_admin};
+use crate::config::ServerConfig;
+use crate::telemetry;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const MAX_BODY_BYTES: usize = 1024 * 1024;
+const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+
+pub struct AppParts {
+    pub core: CoreState,
+    pub admin_token: AdminToken,
+    pub console_dir: Option<PathBuf>,
+}
+
+pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
+    let db = parts.core.db.clone();
+    let v1 = floor_core::http::router(parts.core)
+        .layer(middleware::from_fn_with_state(
+            parts.admin_token,
+            require_admin,
+        ))
+        // Unknown API paths answer JSON, never the console's index.html.
+        .fallback(|| async { Error::not_found("no such API endpoint") });
+
+    let router = Router::new()
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz).with_state(db))
+        .nest("/v1", v1)
+        .route_layer(middleware::from_fn(telemetry::track_http));
+
+    // The console is a single-page app: unknown paths get index.html so client-side routes
+    // (e.g. /projects/sl) survive a reload.
+    let router = match parts.console_dir {
+        Some(dir) => {
+            let index = dir.join("index.html");
+            if index.is_file() {
+                tracing::info!(dir = %dir.display(), "serving console");
+            } else {
+                tracing::warn!(
+                    path = %index.display(),
+                    "server.console_dir has no index.html; build the console (bun run build)"
+                );
+            }
+            router.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)))
+        }
+        None => router,
+    };
+
+    router.layer(
+            ServiceBuilder::new()
+                .layer(SetSensitiveRequestHeadersLayer::new([AUTHORIZATION]))
+                .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
+                .layer(TraceLayer::new_for_http().make_span_with(
+                    |req: &axum::http::Request<_>| {
+                        let request_id = req
+                            .headers()
+                            .get(REQUEST_ID)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("-");
+                        tracing::info_span!("http", method = %req.method(), uri = %req.uri(), %request_id)
+                    },
+                ))
+                .layer(PropagateRequestIdLayer::new(REQUEST_ID))
+                .layer(CatchPanicLayer::new())
+                .layer(TimeoutLayer::with_status_code(
+                    StatusCode::REQUEST_TIMEOUT,
+                    request_timeout,
+                ))
+                .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES)),
+        )
+}
+
+/// Liveness: the process is up and serving.
+async fn healthz() -> Json<Health> {
+    Json(Health {
+        status: HealthStatus::Ok,
+        version: VERSION.into(),
+        checks: vec![],
+    })
+}
+
+/// Readiness: dependencies are reachable. Load balancers and `floor status` use this.
+async fn readyz(State(db): State<PgPool>) -> impl IntoResponse {
+    let postgres = match tokio::time::timeout(
+        Duration::from_secs(2),
+        sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&db),
+    )
+    .await
+    {
+        Ok(Ok(_)) => HealthCheck {
+            name: "postgres".into(),
+            ok: true,
+            detail: None,
+        },
+        Ok(Err(e)) => HealthCheck {
+            name: "postgres".into(),
+            ok: false,
+            detail: Some(e.to_string()),
+        },
+        Err(_) => HealthCheck {
+            name: "postgres".into(),
+            ok: false,
+            detail: Some("timed out after 2s".into()),
+        },
+    };
+    let ok = postgres.ok;
+    let body = Health {
+        status: if ok {
+            HealthStatus::Ok
+        } else {
+            HealthStatus::Degraded
+        },
+        version: VERSION.into(),
+        checks: vec![postgres],
+    };
+    let status = if ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status, Json(body))
+}
+
+/// Serve the API (and metrics, if enabled) until SIGTERM / Ctrl-C, then drain for up to
+/// `shutdown_grace`.
+pub async fn serve(
+    cfg: &ServerConfig,
+    app: Router,
+    metrics: Option<PrometheusHandle>,
+) -> anyhow::Result<()> {
+    let (stop_tx, stop_rx) = watch::channel(false);
+
+    let api_listener = TcpListener::bind(cfg.listen).await?;
+    tracing::info!(addr = %cfg.listen, "api listening");
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(run(api_listener, app, stop_rx.clone()));
+
+    if let (Some(addr), Some(handle)) = (cfg.metrics_listen, metrics) {
+        let listener = TcpListener::bind(addr).await?;
+        tracing::info!(%addr, "metrics listening");
+        let metrics_app =
+            Router::new().route("/metrics", get(move || async move { handle.render() }));
+        tasks.spawn(run(listener, metrics_app, stop_rx.clone()));
+    }
+
+    tokio::select! {
+        _ = shutdown_signal() => tracing::info!("shutdown signal received, draining"),
+        Some(res) = tasks.join_next() => {
+            // A listener exited on its own: that is a failure, take the process down.
+            res??;
+            anyhow::bail!("a listener stopped unexpectedly");
+        }
+    }
+    let _ = stop_tx.send(true);
+
+    let drain = async {
+        while let Some(res) = tasks.join_next().await {
+            res??;
+        }
+        anyhow::Ok(())
+    };
+    match tokio::time::timeout(cfg.shutdown_grace, drain).await {
+        Ok(res) => res?,
+        Err(_) => tracing::warn!(grace = ?cfg.shutdown_grace, "drain timed out, exiting"),
+    }
+    tracing::info!("stopped");
+    Ok(())
+}
+
+async fn run(
+    listener: TcpListener,
+    app: Router,
+    mut stop: watch::Receiver<bool>,
+) -> anyhow::Result<()> {
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = stop.wait_for(|stopped| *stopped).await;
+        })
+        .await?;
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+}

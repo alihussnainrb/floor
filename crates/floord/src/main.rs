@@ -1,0 +1,104 @@
+mod auth;
+mod config;
+mod server;
+mod telemetry;
+
+use std::path::PathBuf;
+
+use anyhow::Context;
+use base64::Engine;
+use clap::{Parser, Subcommand};
+use floor_core::{CoreState, SecretBox};
+use sqlx::postgres::PgPoolOptions;
+
+use crate::auth::AdminToken;
+use crate::config::Config;
+
+#[derive(Parser)]
+#[command(name = "floord", version, about = "The Floor platform server")]
+struct Cli {
+    /// Config file (default: ./floord.toml if present). `FLOORD_*` env vars override it.
+    #[arg(long, short, env = "FLOORD_CONFIG", global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the server (default).
+    Serve,
+    /// Apply pending database migrations and exit.
+    Migrate,
+    /// Print a new random master key for `security.master_key`.
+    Keygen,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    match cli.command.unwrap_or(Command::Serve) {
+        Command::Keygen => keygen(),
+        Command::Migrate => {
+            let cfg = Config::load(cli.config.as_deref())?;
+            telemetry::init_logging(&cfg.log);
+            let db = connect(&cfg).await?;
+            migrate(&db).await
+        }
+        Command::Serve => {
+            let cfg = Config::load(cli.config.as_deref())?;
+            telemetry::init_logging(&cfg.log);
+            serve(cfg).await
+        }
+    }
+}
+
+async fn serve(cfg: Config) -> anyhow::Result<()> {
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "floord starting");
+    let metrics = cfg
+        .server
+        .metrics_listen
+        .map(|_| telemetry::init_metrics())
+        .transpose()?;
+    let secrets =
+        SecretBox::from_base64(cfg.security.master_key.expose()).context("security.master_key")?;
+    let db = connect(&cfg).await?;
+    if cfg.database.run_migrations {
+        migrate(&db).await?;
+    }
+
+    let app = server::app(
+        server::AppParts {
+            core: CoreState { db, secrets },
+            admin_token: AdminToken::new(cfg.security.admin_token.expose()),
+            console_dir: cfg.server.console_dir.clone(),
+        },
+        cfg.server.request_timeout,
+    );
+    server::serve(&cfg.server, app, metrics).await
+}
+
+async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {
+    PgPoolOptions::new()
+        .max_connections(cfg.database.max_connections)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .connect(cfg.database.url.expose())
+        .await
+        .context("connecting to postgres (database.url)")
+}
+
+async fn migrate(db: &sqlx::PgPool) -> anyhow::Result<()> {
+    floor_core::MIGRATOR
+        .run(db)
+        .await
+        .context("running migrations")?;
+    tracing::info!("migrations up to date");
+    Ok(())
+}
+
+fn keygen() -> anyhow::Result<()> {
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|e| anyhow::anyhow!("os rng: {e}"))?;
+    println!("{}", base64::engine::general_purpose::STANDARD.encode(key));
+    Ok(())
+}

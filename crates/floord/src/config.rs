@@ -1,0 +1,195 @@
+//! floord configuration: built-in defaults, then `floord.toml` (optional), then `FLOORD_*`
+//! environment variables, with `__` separating sections, e.g. `FLOORD_DATABASE__URL`.
+//! Secrets (`security.*`) should come from the environment, not the file.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use figment::Figment;
+use figment::providers::{Env, Format, Toml};
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+pub struct Config {
+    #[serde(default)]
+    pub server: ServerConfig,
+    pub database: DatabaseConfig,
+    pub security: SecurityConfig,
+    #[serde(default)]
+    pub log: LogConfig,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    /// Public API listener.
+    pub listen: SocketAddr,
+    /// Prometheus `/metrics` listener; keep it off the public interface. `None` disables it.
+    pub metrics_listen: Option<SocketAddr>,
+    #[serde(with = "humantime_serde")]
+    pub request_timeout: Duration,
+    /// How long in-flight requests get to finish after SIGTERM / Ctrl-C.
+    #[serde(with = "humantime_serde")]
+    pub shutdown_grace: Duration,
+    /// Built console (`console/dist`) to serve at `/`. `None` serves the API only.
+    pub console_dir: Option<PathBuf>,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            listen: ([0, 0, 0, 0], 8080).into(),
+            metrics_listen: Some(([127, 0, 0, 1], 9464).into()),
+            request_timeout: Duration::from_secs(30),
+            shutdown_grace: Duration::from_secs(20),
+            console_dir: None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DatabaseConfig {
+    pub url: Redacted,
+    #[serde(default = "default_max_connections")]
+    pub max_connections: u32,
+    /// Apply pending migrations at startup. Turn off when migrations run as a separate
+    /// deploy step (`floord migrate`).
+    #[serde(default = "default_true")]
+    pub run_migrations: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SecurityConfig {
+    /// 32 random bytes, base64. Generate with `floord keygen`.
+    pub master_key: Redacted,
+    /// Bootstrap bearer token for the admin API until `identity` lands (Phase 1).
+    pub admin_token: Redacted,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct LogConfig {
+    pub format: LogFormat,
+    /// `tracing` filter directive; `RUST_LOG` overrides it when set.
+    pub filter: String,
+}
+
+impl Default for LogConfig {
+    fn default() -> Self {
+        Self {
+            format: LogFormat::Pretty,
+            filter: "info".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    #[default]
+    Pretty,
+    Json,
+}
+
+/// A string that never prints its value.
+#[derive(Clone, Deserialize)]
+#[serde(transparent)]
+pub struct Redacted(String);
+
+impl Redacted {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+fn default_max_connections() -> u32 {
+    10
+}
+
+fn default_true() -> bool {
+    true
+}
+
+pub const MIN_ADMIN_TOKEN_LEN: usize = 32;
+
+impl Config {
+    pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
+        let mut figment = Figment::new();
+        match path {
+            Some(p) => {
+                if !p.exists() {
+                    bail!("config file {} does not exist", p.display());
+                }
+                figment = figment.merge(Toml::file_exact(p));
+            }
+            None => figment = figment.merge(Toml::file("floord.toml")),
+        }
+        let config: Config = figment
+            .merge(Env::prefixed("FLOORD_").split("__"))
+            .extract()
+            .context("invalid floord configuration")?;
+        config.check()?;
+        Ok(config)
+    }
+
+    fn check(&self) -> anyhow::Result<()> {
+        if self.security.admin_token.expose().len() < MIN_ADMIN_TOKEN_LEN {
+            bail!("security.admin_token must be at least {MIN_ADMIN_TOKEN_LEN} characters");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::result_large_err)] // figment::Jail closures return figment::Error
+mod tests {
+    use super::*;
+    use figment::Jail;
+
+    #[test]
+    fn env_overrides_file_and_defaults_apply() {
+        Jail::expect_with(|jail| {
+            jail.create_file(
+                "floord.toml",
+                r#"
+                [database]
+                url = "postgres://file"
+                [security]
+                master_key = "k"
+                admin_token = "from-file-from-file-from-file-0000"
+                "#,
+            )?;
+            jail.set_env("FLOORD_DATABASE__URL", "postgres://env");
+            let config = Config::load(None).expect("config loads");
+            assert_eq!(config.database.url.expose(), "postgres://env");
+            assert_eq!(config.server.listen.port(), 8080);
+            assert!(config.database.run_migrations);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn short_admin_token_rejected() {
+        Jail::expect_with(|jail| {
+            jail.set_env("FLOORD_DATABASE__URL", "postgres://x");
+            jail.set_env("FLOORD_SECURITY__MASTER_KEY", "k");
+            jail.set_env("FLOORD_SECURITY__ADMIN_TOKEN", "short");
+            assert!(Config::load(None).is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn redacted_never_prints() {
+        let r = Redacted("hunter2".into());
+        assert_eq!(format!("{r:?}"), "<redacted>");
+    }
+}

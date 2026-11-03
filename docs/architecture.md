@@ -1,0 +1,259 @@
+# Floor architecture
+
+Floor is the shared platform for InLights products (Smart Access Control, Smart Traffic System,
+street-lights, and next Smart Parking and Safer). It is a single-region "mini-Cloudflare" in Rust.
+Products keep their domain logic and use Floor for everything every product needs: identity,
+devices, firmware updates, data, realtime, video, messaging, observability.
+
+Products stay on their current servers until Floor is ready for them, then move one at a time.
+
+## Processes
+
+```
+                      Internet (dashboards, mobile apps, devices, cameras)
+                                         │
+                ┌────────────────────────┴───────────────────────┐
+                │ floord (one Rust binary)                       │
+                │  gateway · core · identity · devices · runtime │
+                │  db · kv · blob · jobs · realtime · ingest     │
+                │  media · notify                                │
+                └──┬──────┬──────┬───────┬──────┬───────┬───────┘
+                   │      │      │       │      │       │
+              Postgres  Valkey  EMQX  MediaMTX OpenWA  S3 (R2 / Garage)
+            (Timescale,                            │
+             PostGIS,          ai worker (Rust + ONNX)   Vector → VictoriaMetrics,
+             pgvector)                                    VictoriaLogs → Grafana
+```
+
+- **floord** holds every Floor module in one process, which keeps memory small (about
+  100–200 MB) and deploys simple.
+- **Reused daemons**: Postgres, Valkey, EMQX, MediaMTX and OpenWA. Floor wraps each with a Rust
+  control plane instead of rewriting it.
+- **Portability**: no AWS-only services. Storage is reached through the S3 API and Postgres by
+  URL, both set in config, so Floor can move to a Pakistani data centre by restoring a backup
+  on a new server and switching DNS.
+
+## Tenancy: projects
+
+Each product is a **project** with a short slug (`sac`, `stc`, `sl`). The slug is the tenancy
+key everywhere:
+
+| Resource | Per project |
+|---|---|
+| Hostnames | Rows in `core.project_hostnames`; the gateway routes by these |
+| Database | Its own Postgres database and role |
+| MQTT | Topic prefix `<slug>/` |
+| Video | MediaMTX path prefix `<slug>/` |
+| Object storage | Key prefix `<slug>/` |
+| KV | Namespace `<slug>` |
+| Secrets | Encrypted rows in `core.secrets` (XChaCha20-Poly1305 under the server master key) |
+| Identity | OIDC clients and a role set |
+| Webhooks | Endpoints that receive Floor events |
+
+Each module owns one Postgres schema in Floor's own database (`core`, `identity`, `devices`,
+`notify`, …). All migrations live in `/migrations`.
+
+## What lives in Floor vs. in each product
+
+| Concern | Floor owns | Product keeps |
+|---|---|---|
+| Users and login | Accounts, passwords, MFA, sessions, SSO, invites and resets, API keys, service accounts, signing keys (JWKS) | Domain permissions (which junctions a warden sees, which person a SAC user is) |
+| Edge devices | Registry, claim and onboarding, device keys and tokens, MQTT/MediaMTX auth, config, commands, presence and health | Device app logic; what the telemetry means |
+| Firmware and model updates | Artifact storage, signature check, channels, staged rollout, per-device status | Building and signing firmware in CI; the install mechanism on the device |
+| Email | Sending, templates, queue and retries, bounce list | What to send and when |
+| WhatsApp | Numbers, onboarding, OpenWA sessions, pacing, send/receive, message log | Conversation and bot logic |
+
+## Identity (`identity`, Phase 1)
+
+- **Floor is an OIDC provider.** It hosts a login page branded per project. Dashboards and
+  Expo apps use the authorization-code flow with PKCE; product backends use client
+  credentials.
+- **Model.** An **org** is a customer (a city, an authority, a housing society). Users belong to
+  orgs through **memberships** that carry roles per project. Each project declares its own
+  role set:
+  - `sac`: admin, guard, user
+  - `stc`: operator, admin, warden
+  - `sl`: operator, admin, viewer
+
+  InLights staff are platform operators across all orgs.
+- **Separate user groups** get their own OIDC client with its own audience and roles, e.g.
+  STS ambulance crews (`stc-responder`).
+- **Tokens.**
+  - Access tokens are ES256 JWTs valid for 15 minutes, carrying `sub`, `org`, `project`,
+    `roles` and `aud`.
+  - Refresh tokens rotate and are stored hashed; sessions can be revoked.
+  - Products verify tokens offline against `/.well-known/jwks.json`. The `@inlights/floor`
+    (TypeScript) and `floor-sdk` (Rust) helpers do this in a few lines.
+- **Passwords** are argon2id. Existing users are imported with their current hashes
+  (bcrypt from STS and street-lights, scrypt from SAC's Better Auth) and upgraded to argon2id
+  on their next login, so nobody is forced to reset.
+- **API keys** (the inlights-maps style: server, browser and public keys) are stored as
+  SHA-256 hashes and scoped to a project.
+
+## Devices, firmware and edge models (`devices`, Phase 1 and Phase 7)
+
+### Onboarding and credentials
+
+Based on street-lights' flow, the most complete of the three products:
+
+1. The device generates a P-256 key pair on first boot.
+2. It calls `POST /v1/devices/claim` with its claim code (printed label or QR), public key
+   and hardware fingerprint. Floor records it as **pending**.
+3. An operator approves it in the product UI (which calls Floor's API), or Floor approves it
+   automatically if the claim code was pre-registered for that site.
+4. The device signs a short assertion with its private key. Floor answers with a 1-hour
+   device token (ES256) whose claims list the MQTT topics and media paths it may use.
+5. EMQX and MediaMTX check that token against Floor's JWKS, with the ACL taken from the token,
+   so per-product ACL files go away.
+
+Revoking a device stops token renewal and publishes to its `revoke` topic.
+
+### Topics
+
+```
+<project>/<device>/status        presence; MQTT last-will sets it offline
+<project>/<device>/health        RSSI, uptime, temperature, firmware and model versions
+<project>/<device>/state         reported config
+<project>/<device>/telemetry     product data (ingest rules route it to Timescale or a worker)
+<project>/<device>/events
+<project>/<device>/logs
+<project>/<device>/config        desired config (retained), set through Floor's API
+<project>/<device>/cmd           commands; acknowledgements on cmd/ack
+<project>/<device>/ota           update offers; progress on ota/status
+<project>/<device>/app/...       anything product-specific
+```
+
+Floor keeps desired vs. reported config per device, tracks commands until acknowledged or
+timed out, and sends `device.online`, `device.offline` and `device.claimed` events to products
+by webhook. Gateways with child nodes (street-lights' LoRa switches) are registered as parent
+and children; the radio protocol stays in the product.
+
+### Firmware and model updates
+
+1. Product CI builds and signs as it does today, then runs `floor releases upload`.
+   - The signing key stays offline or in CI secrets, never on Floor and never in git.
+   - Floor verifies the signature against the public key registered for that device type
+     before accepting the artifact.
+2. Floor stores the artifact in object storage with its version, SHA-256, size and device type.
+3. A **rollout** targets a channel (stable or beta) and can be narrowed by site labels and
+   maintenance windows. It advances through rings (for example 5% → 25% → 100%) and pauses
+   itself if the failure rate crosses a threshold.
+4. Devices get an offer on their `ota` topic, download through a short-lived URL, verify the
+   signature, install with their own A/B mechanism (RAUC on the Pi, ESP32 OTA partitions,
+   Jetson release bundles) and report progress on `ota/status`.
+
+Edge AI models (ONNX, TensorRT engines, NCNN) are another artifact kind per device type and
+roll out the same way. Inference stays on the device; results come back over MQTT.
+
+### On the device
+
+- `floor-agent` (Rust) runs on Linux devices (Jetson, Pi) and handles claim, token refresh,
+  the MQTT connection, config, commands and updates (handing installs to RAUC or systemd).
+- A small C++ component speaks the same protocol inside the ESP32 firmware.
+- Product firmware keeps its own app logic.
+
+## Messaging (`notify`, Phase 4)
+
+One API for every channel:
+
+```
+POST /v1/projects/{project}/messages
+{
+  "channel": "whatsapp" | "email",
+  "to": "+923001234567",
+  "text": "…" | "template": { "name": "visitor_pass", "vars": { … } } | "media": { … },
+  "idempotency_key": "…"
+}
+→ 202 { "id": "…", "status": "queued" }
+```
+
+Floor queues the message, sends it, and tracks it through
+`queued → sent → delivered → read`, or `failed`. Products get status changes as
+`message.status` webhooks and inbound messages as `message.received`.
+
+### WhatsApp through OpenWA
+
+OpenWA runs as an internal sidecar on its Baileys engine (about 30–80 MB per connected number).
+It is never exposed to the internet. Floor drives it through its REST API and receives its
+HMAC-signed webhooks.
+
+**Number onboarding** (Floor console, or a product through the API):
+
+1. "Add number": choose the project, a label and the purpose (alerts, OTP, bot).
+2. Floor creates an OpenWA session and shows the QR code or pairing code live in the console.
+3. The phone owner links it under WhatsApp → Linked devices.
+4. The number moves through its lifecycle:
+
+```
+pending_link → connected → warming → active
+                              │         │
+                              └─────────┴──→ disconnected (auto-reconnect, alert)
+                                        └──→ logged_out / banned (alert, fail over to backup)
+```
+
+- **Warming**: the daily send cap starts low and ramps up over about two weeks.
+- **Pacing**: random gaps between sends per number, and per-recipient limits.
+- **Backup numbers**: a project can have a primary and backups; Floor fails over when the
+  primary is banned or logged out.
+- **Session state** (Baileys credentials) is persisted and backed up, so restarts don't need a
+  re-link.
+
+**Receiving**: OpenWA → Floor (signature checked) → the project that owns the number →
+`message.received` webhook. Inbound media is stored in object storage and handed over as a
+short-lived URL.
+
+**Risk**: unofficial clients break WhatsApp's terms, so numbers can be banned. Dedicated
+numbers, warm-up, pacing, opted-in recipients and backup numbers keep that risk down. Products
+only see Floor's API, so OpenWA can later be swapped (for a Rust client or Meta's official API)
+without product changes.
+
+### Email
+
+- Sent through an SMTP relay (`lettre`), so the provider can be swapped (SES, Brevo, Zoho, …).
+- Each project gets its own sender domain with SPF, DKIM and DMARC.
+- Templates are HTML plus plain text, in English and Urdu.
+- Retries with backoff, and a suppression list for bounces and complaints.
+- `identity` uses it for invites, password resets and MFA codes.
+
+## Webhooks to products (`core`)
+
+Shared by `notify`, `devices` and `identity`:
+
+- Per-project endpoints with event filters.
+- Every request is signed: `Floor-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.body">`.
+- Retries with exponential backoff for up to 24 hours, then dead-lettered.
+- Delivery log and a redeliver action in the console and API.
+
+## Console
+
+The console (`console/`) is a React + Vite + Tailwind + shadcn app in the InLights theme, built
+from the approved "Floor Console" artboards. floord serves the built files at `/` (set
+`server.console_dir`), so production stays one process; in development Vite runs on :5173 and
+proxies `/v1`, `/healthz` and `/readyz` to floord.
+
+Each section's screens are built in the phase that ships its backend module, so no screen
+shows placeholder data; until then the section shows what it will do and which phase brings it.
+Sign-in uses the floord admin token until `identity` replaces it with InLights accounts.
+
+## Observability
+
+- floord logs JSON to stdout and exposes Prometheus metrics on a private listener
+  (`floor_http_requests_total`, `floor_http_request_duration_seconds`, `floor_build_info`).
+- Vector ships container logs to VictoriaLogs; VictoriaMetrics scrapes floord, EMQX, MediaMTX
+  and Garage; Grafana reads both.
+- Alert rules notify through `notify` (WhatsApp, email).
+
+## Phase status
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Workspace, floord skeleton, `core` (projects, secrets), `floor` CLI, dev compose, CI | Done |
+| 0b | Console foundation: InLights theme, shell, sign-in, Overview, Projects, Secrets; served by floord | Done |
+| 1 | `identity`, `devices` onboarding, EMQX and MediaMTX on Floor JWKS | Next |
+| 2 | `db`, `kv`, `blob`, `jobs`, backups | |
+| 3 | `realtime`, `ingest` | |
+| 4 | `notify` (OpenWA, SMTP, Expo), webhooks | |
+| 5 | `gateway` (Pingora) | |
+| 6 | `runtime` (Rust workers on Wasmtime) | |
+| 7 | `media`, `ai`, firmware and model rollout | |
+| 8 | Console views for Observability and Settings; the first product on Floor | |

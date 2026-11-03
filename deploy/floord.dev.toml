@@ -1,0 +1,20 @@
+# Dev config for `cargo run -p floord -- --config deploy/floord.dev.toml`.
+# DEV ONLY: the key and token below are public. Production sets them via FLOORD_SECURITY__*.
+
+[server]
+listen = "127.0.0.1:8080"
+metrics_listen = "0.0.0.0:9464"
+# Serve the built console at http://127.0.0.1:8080 (cd console && bun run build).
+# For console development use `bun run dev` instead (http://127.0.0.1:5173).
+console_dir = "console/dist"
+
+[database]
+url = "postgres://floor:floor@localhost:5432/floor"
+
+[security]
+master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="
+admin_token = "floor-dev-admin-token-change-me-0000"
+
+[log]
+format = "pretty"
+filter = "info,floord=debug,floor_core=debug,tower_http=info"

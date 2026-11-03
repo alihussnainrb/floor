@@ -1,0 +1,148 @@
+# Floor dev data plane. Everything binds to 127.0.0.1; dev-only credentials.
+#   docker compose -f deploy/compose.yml up -d             # data plane
+#   docker compose -f deploy/compose.yml --profile app up  # + floord in a container
+#   sh deploy/garage/init.sh                               # once: dev bucket + key
+name: floor
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *restart
+    # Postgres 17 with TimescaleDB, PostGIS and pgvector in one image.
+    image: timescale/timescaledb-ha:pg17
+    environment:
+      POSTGRES_USER: floor
+      POSTGRES_PASSWORD: floor
+      POSTGRES_DB: floor
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["pgdata:/home/postgres/pgdata"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U floor -d floor"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    <<: *restart
+    image: valkey/valkey:8.1
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb"]
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  emqx:
+    <<: *restart
+    # Same broker and version the products run today. Anonymous in dev; Phase 1 switches
+    # authentication to Floor's JWKS.
+    image: emqx/emqx:5.8.6
+    environment:
+      EMQX_NODE__NAME: emqx@127.0.0.1
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: floor-dev
+    ports:
+      - "127.0.0.1:1883:1883"   # MQTT
+      - "127.0.0.1:8083:8083"   # MQTT over WebSocket
+      - "127.0.0.1:18083:18083" # dashboard (admin / floor-dev)
+    volumes: ["emqx-data:/opt/emqx/data"]
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  mediamtx:
+    <<: *restart
+    image: bluenviron/mediamtx:1.21.2
+    volumes: ["./mediamtx/mediamtx.yml:/mediamtx.yml:ro"]
+    ports:
+      - "127.0.0.1:8554:8554"     # RTSP
+      - "127.0.0.1:8890:8890/udp" # SRT ingest
+      - "127.0.0.1:8889:8889"     # WebRTC / WHEP
+      - "127.0.0.1:8189:8189/udp" # WebRTC ICE
+      - "127.0.0.1:9997:9997"     # control API
+      - "127.0.0.1:9998:9998"     # metrics
+
+  garage:
+    <<: *restart
+    # S3-compatible object storage (Rust). Production uses R2 behind the same S3 API.
+    image: dxflrs/garage:v2.1.0
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:-5d2a1e0b9c8f7a6e5d4c3b2a19087f6e5d4c3b2a19087f6e5d4c3b2a1908aa11}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:-floor-dev-garage-admin}
+      GARAGE_METRICS_TOKEN: ${GARAGE_METRICS_TOKEN:-floor-dev-garage-metrics}
+    volumes:
+      - "./garage/garage.toml:/etc/garage.toml:ro"
+      - "garage-meta:/var/lib/garage/meta"
+      - "garage-data:/var/lib/garage/data"
+    ports:
+      - "127.0.0.1:3900:3900" # S3 API
+      - "127.0.0.1:3903:3903" # admin API
+
+  victoriametrics:
+    <<: *restart
+    image: victoriametrics/victoria-metrics:v1.128.0
+    command:
+      - -promscrape.config=/etc/vm/scrape.yml
+      - -retentionPeriod=30d
+    volumes:
+      - "./victoriametrics/scrape.yml:/etc/vm/scrape.yml:ro"
+      - "vm-data:/victoria-metrics-data"
+    ports: ["127.0.0.1:8428:8428"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  victorialogs:
+    <<: *restart
+    image: victoriametrics/victoria-logs:v1.37.0
+    command: ["-retentionPeriod=14d"]
+    volumes: ["vl-data:/victoria-logs-data"]
+    ports: ["127.0.0.1:9428:9428"]
+
+  vector:
+    <<: *restart
+    # Ships every container's logs to VictoriaLogs.
+    image: timberio/vector:0.50.0-alpine
+    volumes:
+      - "./vector/vector.yaml:/etc/vector/vector.yaml:ro"
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+    depends_on: [victorialogs]
+
+  grafana:
+    <<: *restart
+    image: grafana/grafana:12.2.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: floor-dev
+      GF_PLUGINS_PREINSTALL: victoriametrics-logs-datasource
+    volumes:
+      - "./grafana/provisioning:/etc/grafana/provisioning:ro"
+      - "grafana-data:/var/lib/grafana"
+    ports: ["127.0.0.1:3000:3000"] # admin / floor-dev
+    depends_on: [victoriametrics, victorialogs]
+
+  floord:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: deploy/floord.Dockerfile
+    environment:
+      FLOORD_DATABASE__URL: postgres://floor:floor@postgres:5432/floor
+      FLOORD_SECURITY__MASTER_KEY: ${FLOORD_SECURITY__MASTER_KEY:-Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE=}
+      FLOORD_SECURITY__ADMIN_TOKEN: ${FLOORD_SECURITY__ADMIN_TOKEN:-floor-dev-admin-token-change-me-0000}
+      FLOORD_SERVER__METRICS_LISTEN: 0.0.0.0:9464
+      FLOORD_LOG__FORMAT: json
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  emqx-data:
+  garage-meta:
+  garage-data:
+  vm-data:
+  vl-data:
+  grafana-data:

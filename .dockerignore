@@ -1,0 +1,10 @@
+target
+.git
+# The builder image pins its own Rust; the toolchain file would make rustup fetch another.
+rust-toolchain.toml
+deploy/.data
+**/*.pem
+**/*.key
+.env
+console/node_modules
+console/dist

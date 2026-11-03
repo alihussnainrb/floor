@@ -1,0 +1,173 @@
+use floor_api::{CreateProject, Project, UpdateProject};
+use sqlx::{PgPool, Postgres, Transaction};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::error::{Error, Result};
+use crate::validate;
+
+#[derive(sqlx::FromRow)]
+struct ProjectRow {
+    id: Uuid,
+    slug: String,
+    name: String,
+    hostnames: Vec<String>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
+}
+
+impl From<ProjectRow> for Project {
+    fn from(r: ProjectRow) -> Self {
+        Self {
+            id: r.id,
+            slug: r.slug,
+            name: r.name,
+            hostnames: r.hostnames,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+/// Projects with their hostnames aggregated; `$tail` adds the WHERE / GROUP BY / ORDER BY.
+macro_rules! select_projects {
+    ($tail:literal) => {
+        concat!(
+            "SELECT p.id, p.slug, p.name, p.created_at, p.updated_at,
+                    COALESCE(array_agg(h.hostname ORDER BY h.hostname)
+                             FILTER (WHERE h.hostname IS NOT NULL), '{}') AS hostnames
+             FROM core.projects p
+             LEFT JOIN core.project_hostnames h ON h.project_id = p.id ",
+            $tail
+        )
+    };
+}
+
+pub async fn list(db: &PgPool) -> Result<Vec<Project>> {
+    let rows: Vec<ProjectRow> = sqlx::query_as(select_projects!("GROUP BY p.id ORDER BY p.slug"))
+        .fetch_all(db)
+        .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+pub async fn get(db: &PgPool, slug: &str) -> Result<Project> {
+    let row: Option<ProjectRow> =
+        sqlx::query_as(select_projects!("WHERE p.slug = $1 GROUP BY p.id"))
+            .bind(slug)
+            .fetch_optional(db)
+            .await?;
+    row.map(Into::into)
+        .ok_or_else(|| Error::not_found(format!("project {slug:?} not found")))
+}
+
+pub async fn id_for_slug(db: &PgPool, slug: &str) -> Result<Uuid> {
+    sqlx::query_scalar("SELECT id FROM core.projects WHERE slug = $1")
+        .bind(slug)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| Error::not_found(format!("project {slug:?} not found")))
+}
+
+pub async fn create(db: &PgPool, input: CreateProject) -> Result<Project> {
+    validate::slug(&input.slug)?;
+    validate::project_name(&input.name)?;
+    let hostnames = normalize_hostnames(input.hostnames)?;
+
+    let id = Uuid::now_v7();
+    let mut tx = db.begin().await?;
+    sqlx::query("INSERT INTO core.projects (id, slug, name) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(&input.slug)
+        .bind(input.name.trim())
+        .execute(&mut *tx)
+        .await
+        .map_err(conflict_on_unique)?;
+    insert_hostnames(&mut tx, id, &hostnames).await?;
+    tx.commit().await?;
+
+    tracing::info!(slug = %input.slug, %id, "project created");
+    get(db, &input.slug).await
+}
+
+pub async fn update(db: &PgPool, slug: &str, input: UpdateProject) -> Result<Project> {
+    if let Some(name) = &input.name {
+        validate::project_name(name)?;
+    }
+    let hostnames = input.hostnames.map(normalize_hostnames).transpose()?;
+
+    let mut tx = db.begin().await?;
+    let id: Uuid = sqlx::query_scalar(
+        "UPDATE core.projects SET name = COALESCE($2, name), updated_at = now()
+         WHERE slug = $1 RETURNING id",
+    )
+    .bind(slug)
+    .bind(input.name.as_deref().map(str::trim))
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| Error::not_found(format!("project {slug:?} not found")))?;
+
+    if let Some(hostnames) = hostnames {
+        sqlx::query("DELETE FROM core.project_hostnames WHERE project_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        insert_hostnames(&mut tx, id, &hostnames).await?;
+    }
+    tx.commit().await?;
+    get(db, slug).await
+}
+
+pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
+    let done = sqlx::query("DELETE FROM core.projects WHERE slug = $1")
+        .bind(slug)
+        .execute(db)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::not_found(format!("project {slug:?} not found")));
+    }
+    tracing::info!(%slug, "project deleted");
+    Ok(())
+}
+
+async fn insert_hostnames(
+    tx: &mut Transaction<'_, Postgres>,
+    project_id: Uuid,
+    hostnames: &[String],
+) -> Result<()> {
+    if hostnames.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO core.project_hostnames (hostname, project_id)
+         SELECT unnest($1::text[]), $2",
+    )
+    .bind(hostnames)
+    .bind(project_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(conflict_on_unique)?;
+    Ok(())
+}
+
+fn normalize_hostnames(raw: Vec<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = raw
+        .into_iter()
+        .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
+        .collect();
+    out.sort();
+    out.dedup();
+    out.iter().try_for_each(|h| validate::hostname(h))?;
+    Ok(out)
+}
+
+fn conflict_on_unique(err: sqlx::Error) -> Error {
+    match err.as_database_error().and_then(|e| e.constraint()) {
+        Some("projects_slug_key") => {
+            Error::Conflict("a project with this slug already exists".into())
+        }
+        Some("project_hostnames_pkey") => {
+            Error::Conflict("a hostname is already assigned to another project".into())
+        }
+        _ => err.into(),
+    }
+}
