@@ -176,6 +176,8 @@ async fn me(
         Principal::Operator { user_id, .. } => Me::User {
             user: users::get(&s.db, user_id).await?,
         },
+        // Operator routes never see service tokens.
+        Principal::Service { .. } => return Err(floor_core::Error::Unauthorized),
     }))
 }
 

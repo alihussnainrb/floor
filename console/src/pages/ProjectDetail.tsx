@@ -21,6 +21,8 @@ import {
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { ApiError, errorMessage, type Project } from '@/lib/api'
 import {
+  useCacheServer,
+  useDatabaseServer,
   useDeleteProject,
   useDeleteSecret,
   useProject,
@@ -374,6 +376,37 @@ function SecretsCard({ slug }: { slug: string }) {
   )
 }
 
+/** The project's database or cache, or a link to create it. */
+function DataLink({ slug, kind }: { slug: string; kind: 'database' | 'cache' }) {
+  const dbs = useDatabaseServer()
+  const caches = useCacheServer()
+  const found =
+    kind === 'database'
+      ? dbs.data?.databases.find((d) => d.project === slug)
+      : caches.data?.caches.find((c) => c.project === slug)
+  const loading = kind === 'database' ? dbs.isPending : caches.isPending
+  if (loading) return <span className="text-muted-foreground">…</span>
+  if (!found)
+    return (
+      <Link to="/data" className="text-[13px] font-semibold no-underline">
+        None yet · create in Data
+      </Link>
+    )
+  return (
+    <Link to="/data" className="no-underline">
+      {'role' in found ? (
+        <>
+          <Mono>{found.name}</Mono> <span className="text-muted-foreground">· role {found.role}</span>
+        </>
+      ) : (
+        <>
+          <Mono>{found.key_prefix}*</Mono> <span className="text-muted-foreground">· user {found.username}</span>
+        </>
+      )}
+    </Link>
+  )
+}
+
 function ComingCard({ title, phase, children }: { title: string; phase: number; children: React.ReactNode }) {
   return (
     <Card className="border-dashed">
@@ -485,7 +518,13 @@ export function ProjectDetail() {
                 <Mono>{p.slug}</Mono>
               </dd>
               <dt className="text-muted-foreground">Database</dt>
-              <dd className="m-0 text-muted-foreground">Provisioned by Data in Phase 2</dd>
+              <dd className="m-0">
+                <DataLink slug={p.slug} kind="database" />
+              </dd>
+              <dt className="text-muted-foreground">Cache</dt>
+              <dd className="m-0">
+                <DataLink slug={p.slug} kind="cache" />
+              </dd>
               <dt className="text-muted-foreground">Created</dt>
               <dd className="m-0 text-heading">{formatDate(p.created_at)}</dd>
             </dl>
@@ -553,7 +592,7 @@ export function ProjectDetail() {
         <div className="flex-[1_1_300px]">
           <h2 className="m-0 text-base font-bold">Delete this project</h2>
           <p className="m-0 mt-0.5 text-subtle">
-            Removes the project, its hostnames and all its secrets. This can't be undone.
+            Removes the project, its hostnames and all its secrets. Delete its database and cache first. This can't be undone.
           </p>
         </div>
         <Button variant="danger-outline" onClick={() => setDeleting(true)}>

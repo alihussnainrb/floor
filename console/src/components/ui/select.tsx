@@ -33,9 +33,12 @@ function Select({
   className?: string
   'aria-label'?: string
 }) {
+  // "" is a real choice only when an option has it; otherwise it means nothing chosen yet, and
+  // Radix shows the placeholder for "".
+  const emptyIsOption = options.some((o) => o.value === '')
   return (
     <SelectPrimitive.Root
-      value={value === '' ? EMPTY : value}
+      value={value === '' && emptyIsOption ? EMPTY : value}
       onValueChange={(v) => onValueChange(v === EMPTY ? '' : v)}
       disabled={disabled}
     >

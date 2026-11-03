@@ -1,0 +1,100 @@
+//! Floor data module: each project gets its own Postgres database and role (on the one server
+//! that runs TimescaleDB, PostGIS and pgvector) and its own Valkey user, confined to keys and
+//! channels that start with `<project>:`.
+//!
+//! Floor creates them, keeps their passwords sealed under the master key, and hands the
+//! connection details to operators and to the project's own service clients.
+
+pub mod caches;
+pub mod databases;
+pub mod http;
+mod sql;
+
+use std::time::Duration;
+
+use anyhow::Context;
+use floor_core::SecretBox;
+use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+#[derive(Clone)]
+pub struct DataState {
+    /// Floor's own database (records of what was provisioned).
+    pub db: PgPool,
+    pub secrets: SecretBox,
+    /// Admin connection to the Postgres server that holds project databases.
+    pub postgres: PgPool,
+    postgres_options: PgConnectOptions,
+    /// `host:port` products use to reach that server.
+    pub postgres_host: String,
+    /// Admin connection to Valkey; `None` turns project caches off.
+    pub valkey: Option<redis::Client>,
+    pub valkey_host: String,
+}
+
+pub struct DataConfig<'a> {
+    /// A role with CREATEDB and CREATEROLE; installing extensions needs a superuser.
+    pub postgres_url: &'a str,
+    /// Defaults to the host in `postgres_url`.
+    pub postgres_host: Option<&'a str>,
+    /// `redis://:password@host:port` as the `default` (admin) user.
+    pub valkey_url: Option<&'a str>,
+    /// Defaults to the host in `valkey_url`.
+    pub valkey_host: Option<&'a str>,
+}
+
+impl DataState {
+    pub fn new(db: PgPool, secrets: SecretBox, cfg: DataConfig<'_>) -> anyhow::Result<Self> {
+        let postgres_options: PgConnectOptions =
+            cfg.postgres_url.parse().context("data.postgres_url")?;
+        // Connect lazily: floord starts even if that server is down, and says so in the console.
+        let postgres = PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(3))
+            .connect_lazy_with(postgres_options.clone());
+        let postgres_host = cfg.postgres_host.map(str::to_owned).unwrap_or_else(|| {
+            format!(
+                "{}:{}",
+                postgres_options.get_host(),
+                postgres_options.get_port()
+            )
+        });
+        let valkey = cfg
+            .valkey_url
+            .map(redis::Client::open)
+            .transpose()
+            .context("data.valkey_url")?;
+        let valkey_host = cfg
+            .valkey_host
+            .map(str::to_owned)
+            .or_else(|| cfg.valkey_url.map(url_host))
+            .unwrap_or_default();
+        Ok(Self {
+            db,
+            secrets,
+            postgres,
+            postgres_options,
+            postgres_host,
+            valkey,
+            valkey_host,
+        })
+    }
+}
+
+/// `host:port` of a URL, without credentials or path.
+fn url_host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
+    rest.split(['/', '?']).next().unwrap_or_default().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::url_host;
+
+    #[test]
+    fn hosts_drop_credentials_and_paths() {
+        assert_eq!(url_host("redis://:p@ss@127.0.0.1:6379/0"), "127.0.0.1:6379");
+        assert_eq!(url_host("redis://valkey:6379"), "valkey:6379");
+    }
+}

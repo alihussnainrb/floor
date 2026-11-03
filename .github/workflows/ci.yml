@@ -27,8 +27,11 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       DATABASE_URL: postgres://floor:floor@localhost:5432/floor
+      VALKEY_URL: redis://:floor-test@localhost:6379
     steps:
       - uses: actions/checkout@v5
+      # Service containers can't take a command, and Valkey needs an admin password.
+      - run: docker run -d -p 6379:6379 valkey/valkey:8.1 valkey-server --requirepass floor-test
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

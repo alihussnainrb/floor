@@ -22,7 +22,8 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
-use floor_identity::{IdentityState, require_operator};
+use floor_data::DataState;
+use floor_identity::{IdentityState, require_operator, require_project_caller};
 
 use crate::config::ServerConfig;
 use crate::telemetry;
@@ -34,6 +35,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 pub struct AppParts {
     pub core: CoreState,
     pub identity: IdentityState,
+    pub data: DataState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -41,15 +43,21 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     let db = parts.core.db.clone();
     let identity = parts.identity;
     let identity_root = identity.clone();
-    // Everything under /v1 needs a platform operator (or the admin token), except sign-in and
-    // one-time links, which are merged in after the auth layer.
+    // Everything under /v1 needs a platform operator (or the admin token), except routes a
+    // project's own service clients may call, and sign-in, one-time links and device calls,
+    // which are merged in after the auth layer.
+    let project_api = floor_data::http::project_router(parts.data.clone()).layer(
+        middleware::from_fn_with_state(identity.clone(), require_project_caller),
+    );
     let v1 = floor_core::http::router(parts.core)
         .merge(floor_identity::http::operator_router(identity.clone()))
         .merge(floor_devices::http::operator_router(identity.clone()))
+        .merge(floor_data::http::operator_router(parts.data))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
             require_operator,
         ))
+        .merge(project_api)
         .merge(floor_identity::http::public_router(identity.clone()))
         .merge(floor_devices::http::device_router(identity))
         // Unknown API paths answer JSON, never the console's index.html.

@@ -6,8 +6,9 @@ KV, queues, realtime, video, WhatsApp and email, Rust workers, logs and metrics,
 keep only their own domain logic.
 
 See [docs/architecture.md](docs/architecture.md) for the design, and
-[docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts, and
-[docs/devices.md](docs/devices.md) for onboarding devices.
+[docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts,
+[docs/devices.md](docs/devices.md) for onboarding devices, and
+[docs/data.md](docs/data.md) for project databases and caches.
 
 ## Layout
 
@@ -16,6 +17,7 @@ crates/api      floor-api: wire types shared by the server and the CLI
 crates/core     floor-core: projects, encrypted secrets, errors, migrations
 crates/identity floor-identity: orgs, users, roles, sessions, links, OIDC provider
 crates/devices  floor-devices: device registry, claim codes, device tokens
+crates/data     floor-data: a Postgres database and a Valkey user per project
 crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme
@@ -110,16 +112,24 @@ variables, with `__` between sections:
 | `log.format` | `FLOORD_LOG__FORMAT` | `pretty` (`json` in containers) |
 | `server.public_url` | `FLOORD_SERVER__PUBLIC_URL` | `http://127.0.0.1:8080`; the OIDC issuer |
 | `server.console_dir` | `FLOORD_SERVER__CONSOLE_DIR` | none (the image sets `/usr/share/floor/console`) |
+| `data.postgres_url` | `FLOORD_DATA__POSTGRES_URL` | `database.url`; server for project databases (superuser) |
+| `data.postgres_host` | `FLOORD_DATA__POSTGRES_HOST` | the URL's host; what products connect to |
+| `data.valkey_url` | `FLOORD_DATA__VALKEY_URL` | none (project caches off) |
+| `data.valkey_host` | `FLOORD_DATA__VALKEY_HOST` | the URL's host; what products connect to |
 
 Set production secrets through the environment, never in a committed file.
 
 ## Tests
 
-The API tests need a Postgres where the user can create databases. The dev compose one works:
+The API tests need a Postgres superuser (they create databases and roles) and, for the cache
+tests, Valkey's admin user. The dev compose ones work:
 
 ```bash
-DATABASE_URL=postgres://floor:floor@localhost:5432/floor cargo test --workspace
+DATABASE_URL=postgres://floor:floor@127.0.0.1:5432/floor VALKEY_URL=redis://:floor-dev@127.0.0.1:6379 cargo test --workspace
 ```
+
+Use `127.0.0.1`, not `localhost`: on Windows `localhost` tries IPv6 first and every new
+connection waits about 2 seconds for that to fail. Without `VALKEY_URL` the cache tests skip.
 
 CI runs `cargo fmt --check`, `cargo clippy -D warnings` and the tests against the same
 Postgres image, typechecks, lints and builds the console, then builds the floord container

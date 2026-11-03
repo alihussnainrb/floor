@@ -166,6 +166,86 @@ export interface AuthRequestInfo {
   expires_at: string
 }
 
+// Data ----------------------------------------------------------------------------------------
+
+export interface Database {
+  project: string
+  name: string
+  role: string
+  host: string
+  extensions: string[]
+  connection_limit: number
+  size_bytes: number | null
+  connections: number | null
+  /** false: Floor has a record but the database is gone from the server. null: unknown. */
+  present: boolean | null
+  created_at: string
+  created_by: string
+  password_rotated_at: string | null
+}
+
+export interface CreateDatabase {
+  extensions: string[]
+  connection_limit?: number
+}
+
+export interface UpdateDatabase {
+  add_extensions?: string[]
+  connection_limit?: number
+}
+
+export interface Extension {
+  name: string
+  label: string
+  /** null when the server can't install it. */
+  version: string | null
+}
+
+export interface DatabaseServer {
+  host: string
+  reachable: boolean
+  error: string | null
+  version: string | null
+  connections: number | null
+  max_connections: number | null
+  extensions: Extension[]
+  databases: Database[]
+  platform: { name: string; size_bytes: number; connections: number } | null
+}
+
+export interface Cache {
+  project: string
+  username: string
+  key_prefix: string
+  host: string
+  clients: number | null
+  present: boolean | null
+  created_at: string
+  created_by: string
+  password_rotated_at: string | null
+}
+
+export interface CacheServer {
+  configured: boolean
+  host: string
+  reachable: boolean
+  error: string | null
+  version: string | null
+  used_memory_bytes: number | null
+  max_memory_bytes: number | null
+  clients: number | null
+  caches: Cache[]
+}
+
+export interface Connection {
+  url: string
+  host: string
+  username: string
+  password: string
+  /** The database name, or the Valkey key prefix. */
+  namespace: string
+}
+
 // Devices -------------------------------------------------------------------------------------
 
 export type DeviceStatus = 'pending' | 'active' | 'revoked'
@@ -385,6 +465,25 @@ export const api = {
     ),
   deleteClaimCode: (slug: string, id: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/claim-codes/${enc(id)}`),
+  databaseServer: () => request<DatabaseServer>('GET', '/v1/databases'),
+  createDatabase: (slug: string, body: CreateDatabase) =>
+    request<Database>('POST', `/v1/projects/${enc(slug)}/database`, body),
+  updateDatabase: (slug: string, body: UpdateDatabase) =>
+    request<Database>('PATCH', `/v1/projects/${enc(slug)}/database`, body),
+  deleteDatabase: (slug: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/database?confirm=${enc(slug)}`),
+  databaseConnection: (slug: string) =>
+    request<Connection>('GET', `/v1/projects/${enc(slug)}/database/connection`),
+  rotateDatabasePassword: (slug: string) =>
+    request<Connection>('POST', `/v1/projects/${enc(slug)}/database/rotate-password`),
+  cacheServer: () => request<CacheServer>('GET', '/v1/caches'),
+  createCache: (slug: string) => request<Cache>('POST', `/v1/projects/${enc(slug)}/cache`),
+  deleteCache: (slug: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/cache?confirm=${enc(slug)}`),
+  cacheConnection: (slug: string) =>
+    request<Connection>('GET', `/v1/projects/${enc(slug)}/cache/connection`),
+  rotateCachePassword: (slug: string) =>
+    request<Connection>('POST', `/v1/projects/${enc(slug)}/cache/rotate-password`),
 }
 
 export function errorMessage(err: unknown) {

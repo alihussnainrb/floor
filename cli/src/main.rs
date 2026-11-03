@@ -1,5 +1,6 @@
 mod client;
 mod clients;
+mod data;
 mod devices;
 mod identity;
 mod settings;
@@ -13,6 +14,7 @@ use reqwest::Method;
 
 use crate::client::Client;
 use crate::clients::ClientsCmd;
+use crate::data::{CacheCmd, DbCmd};
 use crate::devices::{CodesCmd, DevicesCmd};
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
@@ -71,6 +73,12 @@ enum Command {
     /// Manage a project's encrypted secrets. Values are write-only.
     #[command(subcommand, alias = "secret")]
     Secrets(SecretsCmd),
+    /// Manage each project's Postgres database.
+    #[command(subcommand, alias = "database")]
+    Db(DbCmd),
+    /// Manage each project's Valkey cache user.
+    #[command(subcommand)]
+    Cache(CacheCmd),
 }
 
 #[derive(Subcommand)]
@@ -158,6 +166,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Clients(cmd) => clients::clients(&client, &endpoint, cmd, cli.json).await,
         Command::Devices(cmd) => devices::devices(&client, &endpoint, cmd, cli.json).await,
         Command::ClaimCodes(cmd) => devices::codes(&client, cmd, cli.json).await,
+        Command::Db(cmd) => data::db(&client, cmd, cli.json).await,
+        Command::Cache(cmd) => data::cache(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

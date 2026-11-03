@@ -11,7 +11,13 @@ metrics_listen = "0.0.0.0:9464"
 console_dir = "console/dist"
 
 [database]
-url = "postgres://floor:floor@localhost:5432/floor"
+# 127.0.0.1, not localhost: on Windows localhost tries IPv6 first and each new connection
+# waits ~2s for it to fail.
+url = "postgres://floor:floor@127.0.0.1:5432/floor"
+
+[data]
+# Project databases go on the same dev Postgres (as the floor superuser); caches on dev Valkey.
+valkey_url = "redis://:floor-dev@127.0.0.1:6379"
 
 [security]
 master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="

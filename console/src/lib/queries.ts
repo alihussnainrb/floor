@@ -4,6 +4,8 @@ import {
   api,
   type CreateClaimCodes,
   type CreateClient,
+  type CreateDatabase,
+  type UpdateDatabase,
   type UpdateDevice,
   type CreateInvite,
   type CreateProject,
@@ -29,6 +31,8 @@ export const keys = {
   devices: ['devices'] as const,
   device: (id: string) => ['devices', id] as const,
   claimCodes: (slug: string) => ['projects', slug, 'claim-codes'] as const,
+  databases: ['databases'] as const,
+  caches: ['caches'] as const,
 }
 
 export function useReady() {
@@ -294,4 +298,52 @@ export function useCreateClaimCodes() {
       api.createClaimCodes(slug, body),
     onSuccess: (_, { slug }) => qc.invalidateQueries({ queryKey: keys.claimCodes(slug) }),
   })
+}
+
+export function useDatabaseServer() {
+  return useQuery({ queryKey: keys.databases, queryFn: api.databaseServer, refetchInterval: 15_000 })
+}
+
+export function useCacheServer() {
+  return useQuery({ queryKey: keys.caches, queryFn: api.cacheServer, refetchInterval: 15_000 })
+}
+
+function useDataMutation<V, R>(key: readonly string[], fn: (vars: V) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => qc.invalidateQueries({ queryKey: key }),
+  })
+}
+
+export function useCreateDatabase() {
+  return useDataMutation(keys.databases, (v: { slug: string; body: CreateDatabase }) =>
+    api.createDatabase(v.slug, v.body),
+  )
+}
+
+export function useUpdateDatabase() {
+  return useDataMutation(keys.databases, (v: { slug: string; body: UpdateDatabase }) =>
+    api.updateDatabase(v.slug, v.body),
+  )
+}
+
+export function useDeleteDatabase() {
+  return useDataMutation(keys.databases, (slug: string) => api.deleteDatabase(slug))
+}
+
+export function useRotateDatabasePassword() {
+  return useDataMutation(keys.databases, (slug: string) => api.rotateDatabasePassword(slug))
+}
+
+export function useCreateCache() {
+  return useDataMutation(keys.caches, (slug: string) => api.createCache(slug))
+}
+
+export function useDeleteCache() {
+  return useDataMutation(keys.caches, (slug: string) => api.deleteCache(slug))
+}
+
+export function useRotateCachePassword() {
+  return useDataMutation(keys.caches, (slug: string) => api.rotateCachePassword(slug))
 }

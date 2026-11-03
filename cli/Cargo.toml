@@ -24,6 +24,7 @@ reqwest.workspace = true
 rpassword = "7.5.4"
 rumqttc = { version = "0.25.1", default-features = false }
 serde.workspace = true
+sqlx.workspace = true
 serde_json.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio.workspace = true

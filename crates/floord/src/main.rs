@@ -69,8 +69,26 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         .await
         .context("creating the token signing key")?;
 
+    let data = floor_data::DataState::new(
+        db.clone(),
+        secrets.clone(),
+        floor_data::DataConfig {
+            postgres_url: cfg
+                .data
+                .postgres_url
+                .as_ref()
+                .unwrap_or(&cfg.database.url)
+                .expose(),
+            postgres_host: cfg.data.postgres_host.as_deref(),
+            valkey_url: cfg.data.valkey_url.as_ref().map(|u| u.expose()),
+            valkey_host: cfg.data.valkey_host.as_deref(),
+        },
+    )?;
+    floor_data::caches::spawn_reconciler(data.clone());
+
     let app = server::app(
         server::AppParts {
+            data,
             identity: IdentityState::new(
                 db.clone(),
                 AdminToken::new(cfg.security.admin_token.expose()),

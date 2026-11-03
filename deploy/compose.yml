@@ -27,10 +27,12 @@ services:
   valkey:
     <<: *restart
     image: valkey/valkey:8.1
-    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb"]
+    # The default user is Floor's admin; each project gets its own ACL user from Floor.
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb",
+              "--requirepass", "floor-dev"]
     ports: ["127.0.0.1:6379:6379"]
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test: ["CMD", "valkey-cli", "-a", "floor-dev", "--no-auth-warning", "ping"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -141,6 +143,9 @@ services:
       dockerfile: deploy/floord.Dockerfile
     environment:
       FLOORD_DATABASE__URL: postgres://floor:floor@postgres:5432/floor
+      FLOORD_DATA__POSTGRES_HOST: 127.0.0.1:5432
+      FLOORD_DATA__VALKEY_URL: redis://:floor-dev@valkey:6379
+      FLOORD_DATA__VALKEY_HOST: 127.0.0.1:6379
       FLOORD_SECURITY__MASTER_KEY: ${FLOORD_SECURITY__MASTER_KEY:-Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE=}
       FLOORD_SECURITY__ADMIN_TOKEN: ${FLOORD_SECURITY__ADMIN_TOKEN:-floor-dev-admin-token-change-me-0000}
       FLOORD_SERVER__METRICS_LISTEN: 0.0.0.0:9464

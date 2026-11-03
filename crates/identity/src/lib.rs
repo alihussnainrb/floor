@@ -20,7 +20,7 @@ pub mod validate;
 
 use std::sync::Arc;
 
-pub use auth::{AdminToken, Principal, require_operator};
+pub use auth::{AdminToken, Principal, require_operator, require_project_caller};
 use floor_core::SecretBox;
 use limiter::LoginLimiter;
 use sqlx::PgPool;

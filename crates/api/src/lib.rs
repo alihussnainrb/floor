@@ -542,6 +542,121 @@ pub struct DeviceToken {
     pub media_path: String,
 }
 
+// --- data: project databases and caches --------------------------------------------------------
+
+/// A project's Postgres database and the role its product connects as.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Database {
+    pub project: String,
+    pub name: String,
+    pub role: String,
+    /// `host:port` products connect to.
+    pub host: String,
+    pub extensions: Vec<String>,
+    pub connection_limit: i32,
+    /// Live figures; `None` when the server couldn't be reached or the database is gone.
+    pub size_bytes: Option<i64>,
+    pub connections: Option<i64>,
+    /// `false` when Floor has a record but the database no longer exists on the server.
+    pub present: Option<bool>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    pub created_by: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub password_rotated_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateDatabase {
+    /// From `DatabaseServer.extensions`, e.g. `timescaledb`, `postgis`, `vector`.
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_limit: Option<i32>,
+}
+
+/// Extensions are only ever added; Floor doesn't drop them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateDatabase {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add_extensions: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_limit: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Extension {
+    pub name: String,
+    pub label: String,
+    /// Version the server can install; `None` when it isn't available there.
+    pub version: Option<String>,
+}
+
+/// Floor's own database, on the server Floor itself uses.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlatformDatabase {
+    pub name: String,
+    pub size_bytes: i64,
+    pub connections: i64,
+}
+
+/// The Postgres server holding project databases.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DatabaseServer {
+    pub host: String,
+    pub reachable: bool,
+    pub error: Option<String>,
+    pub version: Option<String>,
+    pub connections: Option<i64>,
+    pub max_connections: Option<i64>,
+    pub extensions: Vec<Extension>,
+    pub databases: Vec<Database>,
+    pub platform: Option<PlatformDatabase>,
+}
+
+/// A project's Valkey user. Its keys and pub/sub channels must start with `key_prefix`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cache {
+    pub project: String,
+    pub username: String,
+    pub key_prefix: String,
+    pub host: String,
+    pub clients: Option<i64>,
+    /// `false` when Valkey lost the user (e.g. a restart); Floor recreates it within a minute.
+    pub present: Option<bool>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    pub created_by: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub password_rotated_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CacheServer {
+    /// `false` when floord has no `data.valkey_url`.
+    pub configured: bool,
+    pub host: String,
+    pub reachable: bool,
+    pub error: Option<String>,
+    pub version: Option<String>,
+    pub used_memory_bytes: Option<i64>,
+    /// 0 means no limit.
+    pub max_memory_bytes: Option<i64>,
+    pub clients: Option<i64>,
+    pub caches: Vec<Cache>,
+}
+
+/// How a product connects. Shown on request; Floor keeps the password sealed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Connection {
+    pub url: String,
+    pub host: String,
+    pub username: String,
+    pub password: String,
+    /// The database name, or the Valkey key prefix.
+    pub namespace: String,
+}
+
 /// Lets `UpdateUser.org` tell an absent field (leave as is) from `null` (remove).
 mod double_option {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};

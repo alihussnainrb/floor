@@ -77,3 +77,10 @@ export function formatWhen(iso: string, now = new Date()) {
 export function daysUntil(iso: string, now = new Date()) {
   return Math.max(0, Math.ceil((new Date(iso).getTime() - now.getTime()) / 86_400_000))
 }
+
+/** `3.1 GB`, `18.7 MB`, `640 kB` (decimal units, as Postgres and Valkey report). */
+export function formatBytes(bytes: number) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1e3))} kB`
+}

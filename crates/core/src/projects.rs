@@ -121,7 +121,14 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
     let done = sqlx::query("DELETE FROM core.projects WHERE slug = $1")
         .bind(slug)
         .execute(db)
-        .await?;
+        .await
+        .map_err(|e| match &e {
+            // Data the project still owns (its database or cache) holds it in place.
+            sqlx::Error::Database(d) if d.code().as_deref() == Some("23503") => Error::conflict(
+                format!("project {slug:?} still has a database or cache; delete those first"),
+            ),
+            _ => e.into(),
+        })?;
     if done.rows_affected() == 0 {
         return Err(Error::not_found(format!("project {slug:?} not found")));
     }

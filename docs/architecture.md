@@ -262,7 +262,10 @@ Operators sign in with their InLights account (email and password); the floord a
 | 1a | `identity`: orgs, users, per-project roles, operator sign-in (console and CLI), invite and reset links, activity log | Done |
 | 1b | OIDC provider for products: hosted sign-in, code + PKCE, rotating refresh tokens, client credentials, JWKS; sign-in clients in console and CLI ([docs/oidc.md](oidc.md)) | Done |
 | 1c | `devices`: registry, claim codes, approval queue, 1-hour device tokens; EMQX and MediaMTX check them against Floor's JWKS ([docs/devices.md](devices.md)) | Done |
-| 2 | `db`, `kv`, `blob`, `jobs`, backups | |
+| 2a | `data`: a Postgres database and role per project, a Valkey user per project, service tokens on project routes ([docs/data.md](data.md)) | Done |
+| 2b | `kv` and `blob` | |
+| 2c | `jobs`: queues, retries and cron | |
+| 2d | WAL-G backups and a restore drill | |
 | 3 | `realtime`, `ingest` | |
 | 4 | `notify` (OpenWA, SMTP, Expo), webhooks | |
 | 5 | `gateway` (Pingora) | |

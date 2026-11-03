@@ -1,0 +1,33 @@
+[package]
+name = "floor-data"
+description = "Floor data module: a Postgres database and a Valkey cache user per project"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+floor-api.workspace = true
+floor-core.workspace = true
+floor-identity.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+redis.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+serde_json.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

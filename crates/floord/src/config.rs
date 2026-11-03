@@ -18,6 +18,8 @@ pub struct Config {
     pub database: DatabaseConfig,
     pub security: SecurityConfig,
     #[serde(default)]
+    pub data: DataConfig,
+    #[serde(default)]
     pub log: LogConfig,
 }
 
@@ -70,6 +72,22 @@ pub struct SecurityConfig {
     pub master_key: Redacted,
     /// Bootstrap bearer token for the admin API until `identity` lands (Phase 1).
     pub admin_token: Redacted,
+}
+
+/// Where project databases and caches live.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct DataConfig {
+    /// Postgres server for project databases, as a superuser (it creates roles and databases and
+    /// installs extensions). Defaults to `database.url`.
+    pub postgres_url: Option<Redacted>,
+    /// `host:port` products reach that server at; defaults to the host in the URL.
+    pub postgres_host: Option<String>,
+    /// Valkey as its admin (`default`) user, e.g. `redis://:password@127.0.0.1:6379`. Unset turns
+    /// project caches off.
+    pub valkey_url: Option<Redacted>,
+    /// `host:port` products reach Valkey at; defaults to the host in the URL.
+    pub valkey_host: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
