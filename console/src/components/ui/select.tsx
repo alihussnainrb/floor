@@ -1,24 +1,82 @@
-import { ChevronDownIcon } from 'lucide-react'
+import { CheckIcon, ChevronDownIcon } from 'lucide-react'
+import { Select as SelectPrimitive } from 'radix-ui'
 import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
-/** Native select styled like the inputs; keeps keyboard and screen-reader behaviour free. */
-function Select({ className, children, ...props }: React.ComponentProps<'select'>) {
+// Radix doesn't allow an empty item value; "" (None / All / No access) maps to this.
+const EMPTY = '__empty__'
+
+export interface SelectOption {
+  value: string
+  label: React.ReactNode
+  disabled?: boolean
+}
+
+/** Designed dropdown (Radix Select) in the InLights theme. `""` is a valid option value. */
+function Select({
+  value,
+  onValueChange,
+  options,
+  id,
+  placeholder,
+  disabled,
+  className,
+  'aria-label': ariaLabel,
+}: {
+  value: string
+  onValueChange: (value: string) => void
+  options: SelectOption[]
+  id?: string
+  placeholder?: string
+  disabled?: boolean
+  className?: string
+  'aria-label'?: string
+}) {
   return (
-    <div className={cn('relative inline-flex', className)}>
-      <select
-        data-slot="select"
-        className="min-h-10 w-full cursor-pointer appearance-none rounded-sm border border-input bg-white py-2 pr-9 pl-3 text-heading disabled:cursor-not-allowed disabled:opacity-60"
-        {...props}
+    <SelectPrimitive.Root
+      value={value === '' ? EMPTY : value}
+      onValueChange={(v) => onValueChange(v === EMPTY ? '' : v)}
+      disabled={disabled}
+    >
+      <SelectPrimitive.Trigger
+        id={id}
+        aria-label={ariaLabel}
+        data-slot="select-trigger"
+        className={cn(
+          'inline-flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-sm border border-input bg-white px-3 py-2 text-left whitespace-nowrap text-heading data-[placeholder]:text-muted-foreground hover:border-[#A7B0B7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 data-[state=open]:border-brand [&>span]:truncate',
+          className,
+        )}
       >
-        {children}
-      </select>
-      <ChevronDownIcon
-        className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground"
-        aria-hidden="true"
-      />
-    </div>
+        <SelectPrimitive.Value placeholder={placeholder} />
+        <SelectPrimitive.Icon asChild>
+          <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </SelectPrimitive.Icon>
+      </SelectPrimitive.Trigger>
+      <SelectPrimitive.Portal>
+        <SelectPrimitive.Content
+          position="popper"
+          sideOffset={4}
+          className="z-[60] max-h-[min(320px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-md border border-border bg-white p-1 shadow-lg data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-1"
+        >
+          <SelectPrimitive.Viewport>
+            {options.map((o) => (
+              <SelectPrimitive.Item
+                key={o.value}
+                value={o.value === '' ? EMPTY : o.value}
+                disabled={o.disabled}
+                className="relative flex cursor-pointer items-center rounded-sm py-2 pr-8 pl-2.5 text-heading outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[state=checked]:font-semibold"
+              >
+                <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
+                <SelectPrimitive.ItemIndicator className="absolute right-2.5 inline-flex">
+                  <CheckIcon className="size-4 text-brand" aria-hidden="true" />
+                </SelectPrimitive.ItemIndicator>
+              </SelectPrimitive.Item>
+            ))}
+          </SelectPrimitive.Viewport>
+        </SelectPrimitive.Content>
+      </SelectPrimitive.Portal>
+    </SelectPrimitive.Root>
   )
 }
 

@@ -5,7 +5,8 @@ builds on. Floor provides identity, device onboarding and firmware updates, data
 KV, queues, realtime, video, WhatsApp and email, Rust workers, logs and metrics, so products
 keep only their own domain logic.
 
-See [docs/architecture.md](docs/architecture.md) for the design.
+See [docs/architecture.md](docs/architecture.md) for the design, and
+[docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts.
 
 ## Layout
 
@@ -105,6 +106,7 @@ variables, with `__` between sections:
 | `security.master_key` | `FLOORD_SECURITY__MASTER_KEY` | required; `floord keygen` makes one |
 | `security.admin_token` | `FLOORD_SECURITY__ADMIN_TOKEN` | required, 32+ characters |
 | `log.format` | `FLOORD_LOG__FORMAT` | `pretty` (`json` in containers) |
+| `server.public_url` | `FLOORD_SERVER__PUBLIC_URL` | `http://127.0.0.1:8080`; the OIDC issuer |
 | `server.console_dir` | `FLOORD_SERVER__CONSOLE_DIR` | none (the image sets `/usr/share/floor/console`) |
 
 Set production secrets through the environment, never in a committed file.

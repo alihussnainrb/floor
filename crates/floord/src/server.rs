@@ -40,6 +40,7 @@ pub struct AppParts {
 pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     let db = parts.core.db.clone();
     let identity = parts.identity;
+    let identity_root = identity.clone();
     // Everything under /v1 needs a platform operator (or the admin token), except sign-in and
     // one-time links, which are merged in after the auth layer.
     let v1 = floor_core::http::router(parts.core)
@@ -53,6 +54,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .fallback(|| async { Error::not_found("no such API endpoint") });
 
     let router = Router::new()
+        // OIDC discovery, JWKS and /oauth/* live at the root, where products expect them.
+        .merge(floor_identity::oidc::router(identity_root))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz).with_state(db))
         .nest("/v1", v1)

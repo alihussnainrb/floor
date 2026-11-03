@@ -72,22 +72,26 @@ export function UsersTab() {
             onChange={(e) => setQuery(e.target.value)}
             className="max-w-[320px] flex-[1_1_240px]"
           />
-          <Select aria-label="Organization" value={org} onChange={(e) => setOrg(e.target.value)}>
-            <option value="">All organizations</option>
-            {orgs.data?.map((o) => (
-              <option key={o.slug} value={o.slug}>
-                {o.name}
-              </option>
-            ))}
-          </Select>
-          <Select aria-label="Project" value={project} onChange={(e) => setProject(e.target.value)}>
-            <option value="">All projects</option>
-            {projects.data?.map((p) => (
-              <option key={p.slug} value={p.slug}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
+          <Select
+            aria-label="Organization"
+            value={org}
+            onValueChange={setOrg}
+            className="min-w-48"
+            options={[
+              { value: '', label: 'All organizations' },
+              ...(orgs.data ?? []).map((o) => ({ value: o.slug, label: o.name })),
+            ]}
+          />
+          <Select
+            aria-label="Project"
+            value={project}
+            onValueChange={setProject}
+            className="min-w-44"
+            options={[
+              { value: '', label: 'All projects' },
+              ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
+            ]}
+          />
         </div>
 
         <Card className="overflow-hidden">

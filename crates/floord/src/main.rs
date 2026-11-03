@@ -65,12 +65,17 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     if cfg.database.run_migrations {
         migrate(&db).await?;
     }
+    floor_identity::keys::ensure_active(&db, &secrets)
+        .await
+        .context("creating the token signing key")?;
 
     let app = server::app(
         server::AppParts {
             identity: IdentityState::new(
                 db.clone(),
                 AdminToken::new(cfg.security.admin_token.expose()),
+                secrets.clone(),
+                &cfg.server.public_url,
             ),
             core: CoreState { db, secrets },
             console_dir: cfg.server.console_dir.clone(),

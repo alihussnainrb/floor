@@ -4,6 +4,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router'
 
 import { AuthLayout, PasswordInput } from '@/components/AuthLayout'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input, Label } from '@/components/ui/input'
 import { ApiError, api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -114,15 +115,12 @@ export function Login() {
           </p>
         ) : null}
 
-        <label className="flex cursor-pointer items-center gap-2.5 text-foreground">
-          <input
-            type="checkbox"
-            checked={remember}
-            onChange={(e) => setRemember(e.target.checked)}
-            className="m-0 size-[18px] accent-primary"
-          />
-          Keep me signed in on this device
-        </label>
+        <div className="flex items-center gap-2.5 text-foreground">
+          <Checkbox id="login-remember" checked={remember} onCheckedChange={(c) => setRemember(c === true)} />
+          <label htmlFor="login-remember" className="cursor-pointer">
+            Keep me signed in on this device
+          </label>
+        </div>
 
         <Button type="submit" size="lg" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}

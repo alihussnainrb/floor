@@ -70,7 +70,7 @@ pub async fn require_operator(
     let principal = match bearer(&req) {
         Some(t) if state.admin.matches(t) => Ok(Principal::AdminToken),
         Some(t) if t.starts_with(tokens::SESSION_PREFIX) => {
-            match sessions::authenticate(&state.db, t).await {
+            match sessions::authenticate(&state.db, t, sessions::Kind::Console).await {
                 Ok(Some(s)) if s.operator => Ok(Principal::Operator {
                     user_id: s.user_id,
                     email: s.email,

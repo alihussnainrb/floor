@@ -72,6 +72,51 @@ pub fn role_description(d: &str) -> Result<()> {
     }
 }
 
+/// Global client ID, e.g. `sl-dashboard`: 3-64 chars of a-z, 0-9 and '-'.
+pub fn client_id(c: &str) -> Result<()> {
+    let ok = (3..=64).contains(&c.len())
+        && c.starts_with(|ch: char| ch.is_ascii_lowercase())
+        && !c.ends_with('-')
+        && c.chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!(
+            "client ID {c:?} must be 3-64 chars of a-z, 0-9 and '-', starting with a letter"
+        )))
+    }
+}
+
+/// Exact-match redirect URIs: https anywhere, http only for localhost, and custom schemes
+/// (e.g. `inlights-sl://auth/callback`) only for native apps. No fragments.
+pub fn redirect_uri(uri: &str, kind: floor_api::ClientKind) -> Result<()> {
+    let bad = |why: &str| Err(Error::invalid(format!("redirect URI {uri:?} {why}")));
+    if uri.contains('#') {
+        return bad("can't contain a fragment (#)");
+    }
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return bad("must be an absolute URI");
+    };
+    if rest.is_empty() || uri.chars().any(char::is_whitespace) {
+        return bad("is incomplete");
+    }
+    let host = rest.split(['/', ':', '?']).next().unwrap_or("");
+    match scheme {
+        "https" if !host.is_empty() => Ok(()),
+        "http" if matches!(host, "localhost" | "127.0.0.1" | "[") => Ok(()),
+        "http" => bad("must use https (http is only allowed for localhost)"),
+        s if kind == floor_api::ClientKind::Native
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c))
+            && s.starts_with(|c: char| c.is_ascii_lowercase()) =>
+        {
+            Ok(())
+        }
+        _ => bad("must use https (or a custom scheme for native apps)"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +147,23 @@ mod tests {
     fn passwords() {
         assert!(password("short").is_err());
         assert!(password("long enough!").is_ok());
+    }
+
+    #[test]
+    fn redirect_uris() {
+        use floor_api::ClientKind::{Native, Web};
+        assert!(redirect_uri("https://street-lights.inlights.ai/auth/callback", Web).is_ok());
+        assert!(redirect_uri("http://localhost:5173/callback", Web).is_ok());
+        assert!(redirect_uri("inlights-sl://auth/callback", Native).is_ok());
+        for bad in [
+            "http://evil.example.com/cb",
+            "inlights-sl://auth/callback",
+            "https://a.pk/cb#frag",
+            "/relative",
+        ] {
+            assert!(redirect_uri(bad, Web).is_err(), "{bad}");
+        }
+        assert!(client_id("sl-dashboard").is_ok());
+        assert!(client_id("SL").is_err());
     }
 }

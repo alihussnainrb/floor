@@ -15,11 +15,14 @@ use tower::ServiceExt;
 const ADMIN: &str = "test-admin-token-test-admin-token-0000";
 
 fn app(db: PgPool) -> Router {
-    let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN));
-    let core = CoreState {
-        db,
-        secrets: SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap(),
-    };
+    let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        secrets.clone(),
+        "http://floor.test",
+    );
+    let core = CoreState { db, secrets };
     floor_core::http::router(core)
         .merge(floor_identity::http::operator_router(identity.clone()))
         .layer(axum::middleware::from_fn_with_state(

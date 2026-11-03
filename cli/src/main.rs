@@ -1,4 +1,5 @@
 mod client;
+mod clients;
 mod identity;
 mod settings;
 
@@ -10,6 +11,7 @@ use floor_api::{CreateProject, HealthStatus, LoginRequest, LoginResponse, Projec
 use reqwest::Method;
 
 use crate::client::Client;
+use crate::clients::ClientsCmd;
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 
@@ -50,6 +52,9 @@ enum Command {
     /// Manage the roles each project defines.
     #[command(subcommand, alias = "role")]
     Roles(RolesCmd),
+    /// Manage a project's sign-in clients (OIDC apps and service accounts).
+    #[command(subcommand, alias = "client")]
+    Clients(ClientsCmd),
     /// Invite someone: creates their account and prints a link to set a password.
     Invite(InviteArgs),
     /// Manage projects (one per product: sac, stc, sl, ...).
@@ -142,6 +147,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Users(cmd) => identity::users(&client, &endpoint, cmd, cli.json).await,
         Command::Orgs(cmd) => identity::orgs(&client, cmd, cli.json).await,
         Command::Roles(cmd) => identity::roles(&client, cmd, cli.json).await,
+        Command::Clients(cmd) => clients::clients(&client, &endpoint, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

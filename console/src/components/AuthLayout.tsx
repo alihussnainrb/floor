@@ -37,7 +37,19 @@ function GridArt() {
 }
 
 /** Navy brand panel + form panel, shared by sign-in and the invite / reset page. */
-export function AuthLayout({ children }: { children: React.ReactNode }) {
+export function AuthLayout({
+  children,
+  badge = 'Floor console',
+  headline = 'One platform under every InLights product.',
+  body = 'Projects, devices, messaging, video and data for Smart Access Control, Smart Traffic, Street Lights and what comes next.',
+  footer = 'Floor · the InLights platform',
+}: {
+  children: React.ReactNode
+  badge?: React.ReactNode
+  headline?: string
+  body?: string
+  footer?: string
+}) {
   return (
     <div className="flex min-h-screen bg-white">
       <section
@@ -52,18 +64,13 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
           </span>
         </div>
         <div className="relative flex max-w-[440px] flex-col gap-4">
-          <span className="self-start rounded-full border border-white/16 bg-white/8 px-3 py-1 text-[13px] font-semibold">
-            Floor console
+          <span className="inline-flex items-center gap-2 self-start rounded-full border border-white/16 bg-white/8 px-3 py-1 text-[13px] font-semibold">
+            {badge}
           </span>
-          <p className="m-0 text-[32px] leading-[1.2] font-extrabold text-white">
-            One platform under every InLights product.
-          </p>
-          <p className="m-0 text-[#A7B0B7]">
-            Projects, devices, messaging, video and data for Smart Access Control, Smart Traffic,
-            Street Lights and what comes next.
-          </p>
+          <p className="m-0 text-[32px] leading-[1.2] font-extrabold text-white">{headline}</p>
+          <p className="m-0 text-[#A7B0B7]">{body}</p>
         </div>
-        <div className="relative text-[13px] text-[#A7B0B7]">Floor · the InLights platform</div>
+        <div className="relative text-[13px] text-[#A7B0B7]">{footer}</div>
       </section>
       <section className="flex flex-1 items-center justify-center px-6 py-12 sm:px-14">
         {children}

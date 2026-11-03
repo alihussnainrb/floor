@@ -4,6 +4,7 @@ import type * as React from 'react'
 import { LinkResult } from '@/components/identity/LinkResult'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -103,14 +104,15 @@ export function InviteDialog({
                 />
               </Field>
               <Field label="Organization" htmlFor="inv-org">
-                <Select id="inv-org" value={org} onChange={(e) => setOrg(e.target.value)}>
-                  <option value="">None</option>
-                  {orgs.data?.map((o) => (
-                    <option key={o.slug} value={o.slug}>
-                      {o.name}
-                    </option>
-                  ))}
-                </Select>
+                <Select
+                  id="inv-org"
+                  value={org}
+                  onValueChange={setOrg}
+                  options={[
+                    { value: '', label: 'None' },
+                    ...(orgs.data ?? []).map((o) => ({ value: o.slug, label: o.name })),
+                  ]}
+                />
               </Field>
             </div>
             <Field label="Email" htmlFor="inv-email" error={touched ? errors.email : null}>
@@ -140,16 +142,13 @@ export function InviteDialog({
                         <Select
                           id={`inv-${p.slug}`}
                           value={access[p.slug] ?? ''}
-                          onChange={(e) => setAccess({ ...access, [p.slug]: e.target.value })}
+                          onValueChange={(v) => setAccess({ ...access, [p.slug]: v })}
                           disabled={defs.length === 0}
-                        >
-                          <option value="">{defs.length ? 'No access' : 'No roles defined'}</option>
-                          {defs.map((d) => (
-                            <option key={d.role} value={d.role}>
-                              {d.role}
-                            </option>
-                          ))}
-                        </Select>
+                          options={[
+                            { value: '', label: defs.length ? 'No access' : 'No roles defined' },
+                            ...defs.map((d) => ({ value: d.role, label: d.role })),
+                          ]}
+                        />
                       </div>
                     )
                   })}
@@ -157,21 +156,21 @@ export function InviteDialog({
               )}
             </fieldset>
 
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
+            <div className="flex items-start gap-2.5">
+              <Checkbox
+                id="inv-operator"
                 checked={operator}
-                onChange={(e) => setOperator(e.target.checked)}
-                className="m-0 mt-0.5 size-[18px] accent-primary"
+                onCheckedChange={(c) => setOperator(c === true)}
+                className="mt-0.5"
               />
-              <span>
+              <label htmlFor="inv-operator" className="cursor-pointer">
                 <span className="font-semibold text-heading">Platform operator</span>
                 <br />
                 <span className="text-[13px] text-muted-foreground">
                   InLights staff: can sign in to this console and manage every project.
                 </span>
-              </span>
-            </label>
+              </label>
+            </div>
 
             {invite.error ? (
               <p className="m-0 text-[13px] text-destructive" role="alert">

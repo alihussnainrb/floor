@@ -6,15 +6,17 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use floor_api::{
-    CreateInvite, CreateOrg, CreateUser, Invited, Link, LinkInfo, LoginRequest, LoginResponse, Me,
-    Org, RoleDef, SessionInfo, SetPassword, SetRoleDefs, SetRoles, UpdateOrg, UpdateUser, UseLink,
-    User, UserEvent, UserStatus,
+    ClientSecret, CreateClient, CreateInvite, CreateOrg, CreateUser, CreatedClient, Invited, Link,
+    LinkInfo, LoginRequest, LoginResponse, Me, OidcClient, Org, RoleDef, SessionInfo, SetPassword,
+    SetRoleDefs, SetRoles, UpdateOrg, UpdateUser, UseLink, User, UserEvent, UserStatus,
 };
 use floor_core::{Error, Result};
 use uuid::Uuid;
 
 use crate::auth::Principal;
-use crate::{IdentityState, events, links, orgs, password, roles, sessions, users, validate};
+use crate::{
+    IdentityState, clients, events, links, orgs, password, roles, sessions, users, validate,
+};
 
 /// Routes for platform operators. floord wraps these in `require_operator`.
 pub fn operator_router(state: IdentityState) -> Router {
@@ -41,28 +43,78 @@ pub fn operator_router(state: IdentityState) -> Router {
         .route("/users/{id}/events", get(list_events))
         .route("/invites", post(invite))
         .route("/projects/{slug}/roles", get(list_roles).put(set_role_defs))
+        .route(
+            "/projects/{slug}/clients",
+            get(list_clients).post(create_client),
+        )
+        .route(
+            "/projects/{slug}/clients/{client_id}",
+            axum::routing::delete(delete_client),
+        )
+        .route(
+            "/projects/{slug}/clients/{client_id}/secret",
+            post(rotate_client_secret),
+        )
         .with_state(state)
 }
 
-/// Routes anyone can call: sign-in and one-time links.
+/// Routes anyone can call: sign-in, one-time links and the hosted product sign-in page.
 pub fn public_router(state: IdentityState) -> Router {
     Router::new()
         .route("/auth/login", post(login))
         .route("/auth/links/{token}", get(link_info).post(redeem_link))
-        .with_state(state)
+        .with_state(state.clone())
+        .merge(crate::oidc::signin_router(state))
 }
 
-async fn login(
+async fn list_clients(
     State(s): State<IdentityState>,
-    headers: HeaderMap,
-    Json(body): Json<LoginRequest>,
-) -> Result<Json<LoginResponse>> {
-    let email = validate::normalize_email(&body.email);
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<OidcClient>>> {
+    Ok(Json(clients::list(&s.db, &slug).await?))
+}
+
+async fn create_client(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+    Json(body): Json<CreateClient>,
+) -> Result<(StatusCode, Json<CreatedClient>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(clients::create(&s.db, &slug, body).await?),
+    ))
+}
+
+async fn delete_client(
+    State(s): State<IdentityState>,
+    Path((slug, client_id)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    clients::delete(&s.db, &slug, &client_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn rotate_client_secret(
+    State(s): State<IdentityState>,
+    Path((slug, client_id)): Path<(String, String)>,
+) -> Result<Json<ClientSecret>> {
+    Ok(Json(ClientSecret {
+        secret: clients::rotate_secret(&s.db, &slug, &client_id).await?,
+    }))
+}
+
+/// Check an email and password, with throttling, and return the active account behind them.
+/// Wrong, unknown and not-yet-activated accounts all look the same: 401.
+pub(crate) async fn check_password(
+    s: &IdentityState,
+    raw_email: &str,
+    password_plain: String,
+) -> Result<(String, users::Credentials)> {
+    let email = validate::normalize_email(raw_email);
     s.limiter.check(&email)?;
 
     let creds = users::credentials(&s.db, &email).await?;
     let hash = creds.as_ref().and_then(|c| c.password_hash.clone());
-    let ok = password::verify_blocking(body.password, hash).await;
+    let ok = password::verify_blocking(password_plain, hash).await;
     let creds = match creds {
         Some(c) if ok => c,
         _ => {
@@ -75,16 +127,32 @@ async fn login(
         UserStatus::Disabled => return Err(Error::forbidden("this account is disabled")),
         UserStatus::Invited => return Err(Error::Unauthorized),
     }
+    s.limiter.clear(&email);
+    Ok((email, creds))
+}
+
+async fn login(
+    State(s): State<IdentityState>,
+    headers: HeaderMap,
+    Json(body): Json<LoginRequest>,
+) -> Result<Json<LoginResponse>> {
+    let (email, creds) = check_password(&s, &body.email, body.password).await?;
     if !creds.operator {
         return Err(Error::forbidden(
             "this account isn't a platform operator, so it can't use the Floor console",
         ));
     }
-    s.limiter.clear(&email);
 
     let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok());
     let mut tx = s.db.begin().await?;
-    let session = sessions::create(&mut tx, creds.id, body.remember, user_agent).await?;
+    let session = sessions::create(
+        &mut tx,
+        creds.id,
+        sessions::Kind::Console,
+        body.remember,
+        user_agent,
+    )
+    .await?;
     sqlx::query("UPDATE identity.users SET last_sign_in_at = now() WHERE id = $1")
         .bind(creds.id)
         .execute(&mut *tx)

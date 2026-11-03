@@ -4,6 +4,7 @@ import type * as React from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { ClientsCard } from '@/components/identity/ClientsCard'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
 import { Badge } from '@/components/ui/badge'
@@ -542,9 +543,7 @@ export function ProjectDetail() {
           Signed events from Floor to this product (devices, messages, rollouts), with retries and a
           delivery log.
         </ComingCard>
-        <ComingCard title="Sign-in clients (OIDC)" phase={1}>
-          Dashboards, mobile apps and backends sign users in with InLights accounts.
-        </ComingCard>
+        <ClientsCard slug={p.slug} host={primary} />
         <ComingCard title="API keys" phase={1}>
           Server and browser keys scoped to this project.
         </ComingCard>

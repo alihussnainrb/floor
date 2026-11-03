@@ -2,6 +2,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 
 import {
   api,
+  type CreateClient,
   type CreateInvite,
   type CreateProject,
   type ProjectRole,
@@ -22,6 +23,7 @@ export const keys = {
   user: (id: string) => ['users', id] as const,
   sessions: (id: string) => ['users', id, 'sessions'] as const,
   events: (id: string) => ['users', id, 'events'] as const,
+  clients: (slug: string) => ['projects', slug, 'clients'] as const,
 }
 
 export function useReady() {
@@ -213,5 +215,35 @@ export function useInvite() {
         qc.invalidateQueries({ queryKey: keys.users }),
         qc.invalidateQueries({ queryKey: keys.orgs }),
       ]),
+  })
+}
+
+// Sign-in clients -----------------------------------------------------------------------------
+
+export function useClients(slug: string) {
+  return useQuery({ queryKey: keys.clients(slug), queryFn: () => api.listClients(slug) })
+}
+
+export function useCreateClient(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: CreateClient) => api.createClient(slug, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.clients(slug) }),
+  })
+}
+
+export function useDeleteClient(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (clientId: string) => api.deleteClient(slug, clientId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.clients(slug) }),
+  })
+}
+
+export function useRotateClientSecret(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (clientId: string) => api.rotateClientSecret(slug, clientId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.clients(slug) }),
   })
 }

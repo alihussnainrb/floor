@@ -14,6 +14,7 @@ import { Login } from '@/pages/Login'
 import { NotFound } from '@/pages/NotFound'
 import { Overview } from '@/pages/Overview'
 import { ProjectDetail } from '@/pages/ProjectDetail'
+import { ProductSignIn } from '@/pages/ProductSignIn'
 import { ProjectsList } from '@/pages/ProjectsList'
 import { Welcome } from '@/pages/Welcome'
 
@@ -29,6 +30,7 @@ export function App() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/welcome/:token" element={<Welcome />} />
+      <Route path="/signin" element={<ProductSignIn />} />
       <Route
         element={
           <RequireAuth>

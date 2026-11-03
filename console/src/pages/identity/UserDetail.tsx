@@ -176,20 +176,17 @@ function RolesCard({ user }: { user: User }) {
                       <Select
                         id={`ud-role-${p.slug}`}
                         value={role}
-                        onChange={(e) => {
-                          setDraft({ ...roles, [p.slug]: e.target.value })
+                        onValueChange={(v) => {
+                          setDraft({ ...roles, [p.slug]: v })
                           setRoles.reset()
                         }}
                         disabled={defs.length === 0}
-                        className="min-w-36"
-                      >
-                        <option value="">{defs.length ? 'No access' : 'No roles defined'}</option>
-                        {defs.map((d) => (
-                          <option key={d.role} value={d.role}>
-                            {d.role}
-                          </option>
-                        ))}
-                      </Select>
+                        className="min-w-40"
+                        options={[
+                          { value: '', label: defs.length ? 'No access' : 'No roles defined' },
+                          ...defs.map((d) => ({ value: d.role, label: d.role })),
+                        ]}
+                      />
                     </td>
                     <td className="py-3 text-subtle">{role ? desc || '—' : ''}</td>
                   </tr>
@@ -233,16 +230,13 @@ function ProfileCard({ user, isSelf }: { user: User; isSelf: boolean }) {
             <Select
               id="ud-org"
               value={user.org?.slug ?? ''}
-              onChange={(e) => update.mutate({ org: e.target.value || null })}
+              onValueChange={(v) => update.mutate({ org: v || null })}
               className="w-full"
-            >
-              <option value="">None</option>
-              {orgs.data?.map((o) => (
-                <option key={o.slug} value={o.slug}>
-                  {o.name}
-                </option>
-              ))}
-            </Select>
+              options={[
+                { value: '', label: 'None' },
+                ...(orgs.data ?? []).map((o) => ({ value: o.slug, label: o.name })),
+              ]}
+            />
           </dd>
           <dt className="text-muted-foreground">Console access</dt>
           <dd className="m-0 flex items-center gap-2.5">
@@ -301,13 +295,14 @@ function SessionsCard({ user }: { user: User }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-2.5">
         {list.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">No active console sessions.</p>
+          <p className="m-0 text-[13px] text-subtle">No active sessions.</p>
         ) : (
           list.map((s) => (
             <div key={s.id} className="rounded-lg border border-divider px-3 py-2.5 text-[13px]">
               <div className="font-bold text-heading">{describeAgent(s.user_agent)}</div>
               <div className="text-muted-foreground">
-                Floor console · last active {formatWhen(s.last_seen_at)} · ends{' '}
+                {s.kind === 'sso' ? 'InLights sign-in (products)' : 'Floor console'} · last active{' '}
+                {formatWhen(s.last_seen_at)} · ends{' '}
                 {formatDate(s.expires_at)}
               </div>
             </div>
@@ -318,7 +313,7 @@ function SessionsCard({ user }: { user: User }) {
         open={confirming}
         onOpenChange={setConfirming}
         title={`Sign ${user.name} out everywhere?`}
-        description="Every console session for this account ends now. They can sign in again with their password."
+        description="Every console and product session for this account ends now, including refresh tokens. They can sign in again with their password."
         confirmLabel="Sign out all"
         onConfirm={() => revoke.mutateAsync(undefined)}
       />

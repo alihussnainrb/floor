@@ -120,6 +120,7 @@ export type Me = { kind: 'admin_token' } | { kind: 'user'; user: User }
 
 export interface SessionInfo {
   id: string
+  kind: 'console' | 'sso'
   user_agent: string | null
   created_at: string
   last_seen_at: string
@@ -131,6 +132,38 @@ export interface UserEvent {
   kind: string
   detail: string
   actor: string
+}
+
+// Sign-in clients (OIDC) ---------------------------------------------------------------------
+
+export type ClientKind = 'web' | 'native' | 'service'
+
+export interface OidcClient {
+  id: string
+  client_id: string
+  name: string
+  kind: ClientKind
+  redirect_uris: string[]
+  post_logout_redirect_uris: string[]
+  has_secret: boolean
+  created_at: string
+  secret_rotated_at: string | null
+}
+
+export interface CreateClient {
+  client_id: string
+  name: string
+  kind: ClientKind
+  redirect_uris: string[]
+  post_logout_redirect_uris: string[]
+}
+
+export interface AuthRequestInfo {
+  client_name: string
+  project_slug: string
+  project_name: string
+  return_host: string
+  expires_at: string
 }
 
 interface ErrorBody {
@@ -253,6 +286,34 @@ export const api = {
   listEvents: (id: string) => request<UserEvent[]>('GET', `/v1/users/${enc(id)}/events`),
   invite: (body: CreateInvite) =>
     request<{ user: User; link: Link }>('POST', '/v1/invites', body),
+
+  listClients: (slug: string) => request<OidcClient[]>('GET', `/v1/projects/${enc(slug)}/clients`),
+  createClient: (slug: string, body: CreateClient) =>
+    request<{ client: OidcClient; secret?: string }>(
+      'POST',
+      `/v1/projects/${enc(slug)}/clients`,
+      body,
+    ),
+  deleteClient: (slug: string, clientId: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/clients/${enc(clientId)}`),
+  rotateClientSecret: (slug: string, clientId: string) =>
+    request<{ secret: string }>(
+      'POST',
+      `/v1/projects/${enc(slug)}/clients/${enc(clientId)}/secret`,
+    ),
+
+  /** Hosted product sign-in (public). */
+  authRequest: (id: string) =>
+    request<AuthRequestInfo>('GET', `/v1/oidc/requests/${enc(id)}`, undefined, {
+      anonymous: true,
+    }),
+  authRequestLogin: (id: string, email: string, password: string, remember: boolean) =>
+    request<{ redirect: string }>(
+      'POST',
+      `/v1/oidc/requests/${enc(id)}/login`,
+      { email, password, remember },
+      { anonymous: true },
+    ),
 }
 
 export function errorMessage(err: unknown) {

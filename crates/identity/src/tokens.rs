@@ -8,6 +8,12 @@ use sha2::{Digest, Sha256};
 pub const SESSION_PREFIX: &str = "fls_";
 /// One-time invite / password-reset link tokens.
 pub const LINK_PREFIX: &str = "flk_";
+/// SSO sessions held in the hosted sign-in cookie.
+pub const SSO_PREFIX: &str = "fss_";
+/// One-time OIDC authorization codes.
+pub const CODE_PREFIX: &str = "flc_";
+/// Rotating OIDC refresh tokens.
+pub const REFRESH_PREFIX: &str = "flr_";
 
 pub fn generate(prefix: &str) -> anyhow::Result<String> {
     let mut bytes = [0u8; 32];

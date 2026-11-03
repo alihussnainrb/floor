@@ -303,6 +303,8 @@ pub enum Me {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub id: Uuid,
+    /// `console` (Floor console / CLI) or `sso` (InLights sign-in used by products).
+    pub kind: String,
     pub user_agent: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -319,6 +321,87 @@ pub struct UserEvent {
     pub kind: String,
     pub detail: String,
     pub actor: String,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sign-in clients (OIDC)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientKind {
+    /// Browser dashboard: authorization code + PKCE, no secret.
+    Web,
+    /// Mobile / desktop app: authorization code + PKCE, no secret, custom-scheme redirects.
+    Native,
+    /// Product backend: client credentials with a secret, no users involved.
+    Service,
+}
+
+/// An app that signs users in through Floor (or, for `service`, calls with its own identity).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OidcClient {
+    pub id: Uuid,
+    pub client_id: String,
+    pub name: String,
+    pub kind: ClientKind,
+    pub redirect_uris: Vec<String>,
+    pub post_logout_redirect_uris: Vec<String>,
+    pub has_secret: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub secret_rotated_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateClient {
+    pub client_id: String,
+    pub name: String,
+    pub kind: ClientKind,
+    #[serde(default)]
+    pub redirect_uris: Vec<String>,
+    #[serde(default)]
+    pub post_logout_redirect_uris: Vec<String>,
+}
+
+/// `secret` is shown once, on creation of a service client or a rotation; Floor keeps a hash.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatedClient {
+    pub client: OidcClient,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientSecret {
+    pub secret: String,
+}
+
+/// What the hosted sign-in page shows for a pending authorization.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthRequestInfo {
+    pub client_name: String,
+    pub project_slug: String,
+    pub project_name: String,
+    /// Host the user returns to, e.g. `street-lights.inlights.ai`.
+    pub return_host: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OidcLogin {
+    pub email: String,
+    pub password: String,
+    #[serde(default)]
+    pub remember: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OidcLoginResponse {
+    /// Where the browser goes next: the product's redirect URI with `code` and `state`.
+    pub redirect: String,
 }
 
 /// Lets `UpdateUser.org` tell an absent field (leave as is) from `null` (remove).

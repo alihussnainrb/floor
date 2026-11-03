@@ -3,6 +3,8 @@
 
 [server]
 listen = "127.0.0.1:8080"
+# Where browsers and products reach floord; also the OIDC issuer.
+public_url = "http://127.0.0.1:8080"
 metrics_listen = "0.0.0.0:9464"
 # Serve the built console at http://127.0.0.1:8080 (cd console && bun run build).
 # For console development use `bun run dev` instead (http://127.0.0.1:5173).

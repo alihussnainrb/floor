@@ -72,8 +72,8 @@ signed in"; 10 failed attempts lock an email for 15 minutes), one-time invite li
 and password-reset links (24 hours) that operators copy until email exists, and an account
 activity log. The admin API accepts an operator session or the bootstrap admin token.
 
-**Next (Phase 1b):** the OIDC provider below, so product users sign in to SAC, STS and
-street-lights with the same accounts.
+**Built (Phase 1b):** the OIDC provider below. Products integrate as described in
+[docs/oidc.md](oidc.md).
 
 - **Floor is an OIDC provider.** It hosts a login page branded per project. Dashboards and
   Expo apps use the authorization-code flow with PKCE; product backends use client
@@ -260,8 +260,8 @@ Operators sign in with their InLights account (email and password); the floord a
 | 0 | Workspace, floord skeleton, `core` (projects, secrets), `floor` CLI, dev compose, CI | Done |
 | 0b | Console foundation: InLights theme, shell, sign-in, Overview, Projects, Secrets; served by floord | Done |
 | 1a | `identity`: orgs, users, per-project roles, operator sign-in (console and CLI), invite and reset links, activity log | Done |
-| 1b | OIDC sign-in for products (hosted login page, tokens, JWKS) | Next |
-| 1c | `devices`: onboarding, device tokens, EMQX and MediaMTX on Floor JWKS | |
+| 1b | OIDC provider for products: hosted sign-in, code + PKCE, rotating refresh tokens, client credentials, JWKS; sign-in clients in console and CLI ([docs/oidc.md](oidc.md)) | Done |
+| 1c | `devices`: onboarding, device tokens, EMQX and MediaMTX on Floor JWKS | Next |
 | 2 | `db`, `kv`, `blob`, `jobs`, backups | |
 | 3 | `realtime`, `ingest` | |
 | 4 | `notify` (OpenWA, SMTP, Expo), webhooks | |
