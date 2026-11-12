@@ -1130,12 +1130,40 @@ async fn received(s: &NotifyState, number: Uuid, d: &Value) -> Result<()> {
     {
         return Ok(());
     }
-    let from = d["senderPhone"]
+    let raw_from = d["from"].as_str().unwrap_or_default();
+    if raw_from.ends_with("@broadcast")
+        || raw_from.ends_with("@g.us")
+        || raw_from.ends_with("@newsletter")
+    {
+        return Ok(());
+    }
+    // The sender's number: given outright, in the chat id, or (for WhatsApp's private
+    // `…@lid` ids) looked up through OpenWA. A sender we can't put a number to is kept under
+    // its id rather than dropped.
+    let mut from = d["senderPhone"]
         .as_str()
         .and_then(|p| normalize_phone(p).ok())
-        .or_else(|| d["from"].as_str().and_then(openwa::phone_of))
+        .or_else(|| openwa::phone_of(raw_from))
         .map(|p| format!("+{p}"));
-    let Some(from) = from else { return Ok(()) };
+    if from.is_none() && raw_from.ends_with("@lid") {
+        let session: String =
+            sqlx::query_scalar("SELECT session_id FROM notify.wa_numbers WHERE id = $1")
+                .bind(number)
+                .fetch_one(&s.db)
+                .await?;
+        from = match wa(s)?.client.phone_for(&session, raw_from).await {
+            Ok(Some(p)) => Some(format!("+{p}")),
+            Ok(None) => Some(raw_from.to_owned()),
+            Err(e) => {
+                tracing::debug!(sender = %raw_from, error = %e, "resolving a WhatsApp id to a number");
+                Some(raw_from.to_owned())
+            }
+        };
+    }
+    let Some(from) = from else {
+        tracing::debug!(sender = %raw_from, "ignoring a message from a non-person sender");
+        return Ok(());
+    };
     let wa_id = d["id"].as_str().unwrap_or_default().to_owned();
     if !wa_id.is_empty() {
         let seen: bool = sqlx::query_scalar(

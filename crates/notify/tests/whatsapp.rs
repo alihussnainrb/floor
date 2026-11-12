@@ -125,6 +125,13 @@ async fn fake_openwa() -> (String, Fake) {
             }),
         )
         .route(
+            "/api/sessions/{id}/contacts/{contact}/phone",
+            get(|Path((_, contact)): Path<(String, String)>| async move {
+                let phone = (contact == "60322899562543@lid").then_some("923001234567");
+                axum::Json(json!({ "contactId": contact, "phone": phone }))
+            }),
+        )
+        .route(
             "/api/sessions/{id}/messages/send-text",
             post(|State(f): State<Fake>, Path(id): Path<String>, axum::Json(b): axum::Json<Value>| async move {
                 let mut f = f.lock().unwrap();
@@ -517,15 +524,25 @@ async fn link_warm_up_send_and_receive(db: PgPool) {
         SECRET,
     )
     .await;
+    // WhatsApp's private ids: OpenWA knows this one's number; an unknown one is kept as is.
+    openwa_event(&app, "message.received", &session, json!({ "id": "IN2", "from": "60322899562543@lid", "body": "Test", "type": "text", "fromMe": false, "isGroup": false }), SECRET).await;
+    openwa_event(&app, "message.received", &session, json!({ "id": "IN3", "from": "99999999999999@lid", "body": "Who am I", "type": "text", "fromMe": false, "isGroup": false }), SECRET).await;
+    // WhatsApp's own notices (from 0@c.us) aren't replies.
+    openwa_event(&app, "message.received", &session, json!({ "id": "IN4", "from": "0@c.us", "body": "Edit your sent messages", "type": "text", "fromMe": false, "isGroup": false }), SECRET).await;
     let (_, inbox) = call(&app, Method::GET, "/v1/messages?status=received", json!({})).await;
-    assert_eq!(inbox.as_array().unwrap().len(), 1, "{inbox}");
-    assert_eq!(inbox[0]["from"], "+923001234567");
-    assert_eq!(inbox[0]["from_name"], "Imran (crew)");
-    assert_eq!(inbox[0]["direction"], "in");
-    let received = events(&db, "message.received", 1).await;
-    assert_eq!(received.len(), 1);
+    // Newest first: the unknown id, the resolved one, then the crew's reply.
+    assert_eq!(inbox.as_array().unwrap().len(), 3, "{inbox}");
+    assert_eq!(inbox[0]["from"], "99999999999999@lid");
+    assert_eq!(inbox[1]["from"], "+923001234567");
+    assert_eq!(inbox[1]["preview"], "Test");
+    assert_eq!(inbox[2]["from"], "+923001234567");
+    assert_eq!(inbox[2]["from_name"], "Imran (crew)");
+    assert_eq!(inbox[2]["direction"], "in");
+    let received = events(&db, "message.received", 3).await;
+    assert_eq!(received.len(), 3);
     assert_eq!(received[0]["text"], "OK, crew on the way");
     assert_eq!(received[0]["number"]["label"], "SL fault alerts");
+    assert_eq!(received[1]["from"], "+923001234567");
     let (_, n) = call(
         &app,
         Method::GET,
@@ -535,7 +552,7 @@ async fn link_warm_up_send_and_receive(db: PgPool) {
     .await;
     assert_eq!(n[0]["sent_today"], 1);
     assert_eq!(n[0]["delivered_7d"], 1);
-    assert_eq!(n[0]["replies_7d"], 1);
+    assert_eq!(n[0]["replies_7d"], 3);
 
     // Someone without WhatsApp fails at once.
     sqlx::query("UPDATE notify.wa_numbers SET next_send_at = now() - interval '1 second'")

@@ -290,7 +290,11 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             }
             println!("Sent by   {}", m.sent_by);
             if let Some(r) = &d.provider_ref {
-                let what = if m.channel == Channel::Whatsapp { "WhatsApp" } else { "Relay" };
+                let what = if m.channel == Channel::Whatsapp {
+                    "WhatsApp"
+                } else {
+                    "Relay"
+                };
                 println!("{what:<10}{r}");
             }
             println!();

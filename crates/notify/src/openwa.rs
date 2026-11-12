@@ -228,6 +228,24 @@ impl Openwa {
         Ok(())
     }
 
+    /// The phone number behind a contact id such as `60322899562543@lid` (WhatsApp's private
+    /// ids), when OpenWA has learned it.
+    pub async fn phone_for(&self, id: &str, contact: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Resolved {
+            phone: Option<String>,
+        }
+        let r: Resolved = self
+            .call(
+                Method::GET,
+                &format!("/api/sessions/{id}/contacts/{contact}/phone"),
+                None,
+            )
+            .await?;
+        Ok(r.phone
+            .filter(|p| p.len() >= 8 && p.chars().all(|c| c.is_ascii_digit())))
+    }
+
     /// Whether `phone` (digits) has WhatsApp.
     pub async fn exists(&self, id: &str, phone: &str) -> Result<bool> {
         let c: NumberCheck = self
@@ -309,7 +327,8 @@ pub fn phone_of(chat_id: &str) -> Option<String> {
         .strip_suffix("@c.us")
         .or_else(|| chat_id.strip_suffix("@s.whatsapp.net"))?;
     let digits = digits.split(':').next().unwrap_or(digits);
-    (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| digits.to_owned())
+    // Real numbers only: WhatsApp's own notices come from `0@c.us`.
+    (digits.len() >= 8 && digits.chars().all(|c| c.is_ascii_digit())).then(|| digits.to_owned())
 }
 
 #[cfg(test)]
@@ -337,5 +356,6 @@ mod tests {
         );
         assert_eq!(phone_of("12036302@g.us"), None);
         assert_eq!(phone_of("1234@lid"), None);
+        assert_eq!(phone_of("0@c.us"), None, "WhatsApp's own notices");
     }
 }
