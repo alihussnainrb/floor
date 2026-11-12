@@ -7,6 +7,8 @@ import {
   type BlobRule,
   type CreateDatabase,
   type JobState,
+  type PatchConfig,
+  type SendCommand,
   type PutCron,
   type UpdateDatabase,
   type UpdateDevice,
@@ -467,4 +469,37 @@ export function useBackups() {
 
 export function useStartBackup() {
   return useDataMutation(keys.backups, (kind?: 'full' | 'diff') => api.startBackup(kind))
+}
+
+export function useDeviceConfig(slug: string, hw: string) {
+  return useQuery({
+    queryKey: ['device-config', slug, hw],
+    queryFn: () => api.deviceConfig(slug, hw),
+    refetchInterval: 5_000,
+  })
+}
+
+export function useDeviceCommands(slug: string, hw: string) {
+  return useQuery({
+    queryKey: ['device-commands', slug, hw],
+    queryFn: () => api.deviceCommands(slug, hw),
+    // Follow waiting commands closely.
+    refetchInterval: (q) => (q.state.data?.some((c) => c.status === 'sent') ? 1_000 : 10_000),
+  })
+}
+
+export function usePatchDeviceConfig(slug: string, hw: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: PatchConfig) => api.patchDeviceConfig(slug, hw, body),
+    onSuccess: (c) => qc.setQueryData(['device-config', slug, hw], c),
+  })
+}
+
+export function useSendCommand(slug: string, hw: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: SendCommand) => api.sendCommand(slug, hw, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['device-commands', slug, hw] }),
+  })
 }

@@ -312,3 +312,164 @@ async fn users_listen_and_backends_publish(db: PgPool) {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn config_and_commands(db: PgPool) {
+    use floor_devices::control;
+
+    project(&db, "sl").await;
+    device(&db, "sl", "SL-GW-1").await;
+    let ident = identity(&db);
+    let state = RealtimeState::new(ident.clone());
+    let routes = floor_realtime::control::router(state).layer(
+        axum::middleware::from_fn_with_state(ident, floor_identity::require_project_caller),
+    );
+    let app = Router::new().nest("/v1", routes);
+    let base = "/v1/projects/sl/devices/SL-GW-1";
+
+    // Desired config is saved even with no broker connection (it goes out on reconnect).
+    let req = Request::builder()
+        .method(Method::PATCH)
+        .uri(format!("{base}/config"))
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {ADMIN}"))
+        .body(Body::from(
+            json!({ "set": { "telemetry_interval_s": 60, "schedule_version": 14 } }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let c: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(c["version"], 1);
+    assert!(c["pending_since"].is_string());
+    let all = control::all_desired(&db).await.unwrap();
+    assert_eq!(all[0].0, "sl/SL-GW-1/config");
+    assert_eq!(all[0].1["config"]["schedule_version"], 14);
+
+    // The device reports one setting behind.
+    control::set_reported(
+        &db,
+        "sl",
+        "SL-GW-1",
+        &json!({ "version": 1, "config": { "telemetry_interval_s": 60, "schedule_version": 13 } }),
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .unwrap();
+    let c = control::config(&db, "sl", "SL-GW-1").await.unwrap();
+    assert_eq!(c.settings.iter().filter(|s| !s.in_sync).count(), 1);
+    control::set_reported(
+        &db,
+        "sl",
+        "SL-GW-1",
+        &json!({ "telemetry_interval_s": 60, "schedule_version": 14 }),
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        control::config(&db, "sl", "SL-GW-1")
+            .await
+            .unwrap()
+            .pending_since
+            .is_none()
+    );
+
+    // Commands need the device online...
+    let (status, _) = post(
+        &app,
+        &format!("{base}/commands"),
+        ADMIN,
+        json!({ "name": "reboot" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    presence::connected(&db, "sl:SL-GW-1", OffsetDateTime::now_utc(), None)
+        .await
+        .unwrap();
+    // ...and a broker connection: without one the command is marked failed, not left waiting.
+    let (status, _) = post(
+        &app,
+        &format!("{base}/commands"),
+        ADMIN,
+        json!({ "name": "reboot" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let list = control::commands(&db, "sl", "SL-GW-1", None).await.unwrap();
+    assert_eq!(list[0].status, floor_api::CommandStatus::Failed);
+
+    // Acks match the command and the device; others are ignored.
+    let (cmd, topic, msg) = control::create_command(
+        &db,
+        "sl",
+        "SL-GW-1",
+        floor_api::SendCommand {
+            name: "relay.set".into(),
+            args: json!({ "switch": 3 }),
+            timeout_secs: Some(1),
+        },
+        "test",
+    )
+    .await
+    .unwrap();
+    assert_eq!(topic, "sl/SL-GW-1/cmd");
+    assert_eq!(msg["name"], "relay.set");
+    let now = OffsetDateTime::now_utc();
+    let wrong = json!({ "id": Uuid::now_v7(), "ok": true });
+    assert!(
+        control::ack(&db, "sl", "SL-GW-1", &wrong, now)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let acked = control::ack(
+        &db,
+        "sl",
+        "SL-GW-1",
+        &json!({ "id": cmd.id, "ok": true, "result": { "on": true } }),
+        now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(acked.status, floor_api::CommandStatus::Acked);
+    assert_eq!(acked.result, Some(json!({ "on": true })));
+    // A second ack for the same command changes nothing.
+    assert!(
+        control::ack(
+            &db,
+            "sl",
+            "SL-GW-1",
+            &json!({ "id": cmd.id, "ok": false }),
+            now
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+
+    // Unanswered commands time out.
+    let (late, _, _) = control::create_command(
+        &db,
+        "sl",
+        "SL-GW-1",
+        floor_api::SendCommand {
+            name: "lora.discover".into(),
+            args: Value::Null,
+            timeout_secs: Some(1),
+        },
+        "test",
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE devices.commands SET sent_at = now() - interval '5 seconds' WHERE id = $1")
+        .bind(late.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let expired = control::expire_commands(&db).await.unwrap();
+    assert_eq!(expired.len(), 1);
+    assert_eq!(expired[0].1.status, floor_api::CommandStatus::TimedOut);
+}

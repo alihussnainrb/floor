@@ -6,7 +6,7 @@ SAC and street-lights, Socket.IO in STS, SSE in maps). Dashboards and backends s
 
 | Channel | What arrives |
 |---|---|
-| `devices` | `device.online`, `device.offline` (with EMQX's reason) and `device.health` for the project's devices |
+| `devices` | `device.online`, `device.offline` (with EMQX's reason), `device.health`, `device.config` (desired or reported changed) and `device.command` (sent, then answered or timed out) for the project's devices |
 | `mqtt:<topic filter>` | messages devices publish, e.g. `mqtt:sl/+/telemetry` or `mqtt:sl/SL-GW-0142/#`; the filter must start with the project's prefix |
 | `app:<name>` | whatever the product's backend publishes, e.g. `app:alerts` |
 
@@ -99,6 +99,28 @@ Try it without hardware:
 ```bash
 floor realtime watch sl --channels 'devices,mqtt:sl/+/health' &
 floor devices simulate sl --hardware-id SL-GW-TEST --stay 60 --health-every 5
+```
+
+## Device configuration and commands
+
+Backends (service tokens) and operators manage devices through Floor, which publishes over MQTT
+for them; the protocol on the device side is in [devices.md](devices.md).
+
+```http
+GET   /v1/projects/sl/devices/SL-GW-0142/config      # desired, reported, per-setting in sync
+PATCH /v1/projects/sl/devices/SL-GW-0142/config      {"set": {"schedule_version": 15}, "remove": []}
+POST  /v1/projects/sl/devices/SL-GW-0142/commands    {"name": "relay.set", "args": {...}, "timeout_secs": 30}
+GET   /v1/projects/sl/devices/SL-GW-0142/commands    # recent commands with their answers
+```
+
+Desired config is saved even while floord is reconnecting to the broker, and floord publishes
+every device's desired config again whenever it reconnects (EMQX keeps retained messages in
+memory). Commands need the device online and are kept 30 days.
+
+```bash
+floor devices config sl/SL-GW-0142 --set schedule_version=15 --set dimming_profile=night-70
+floor devices command sl/SL-GW-0142 relay.set --args '{"switch":3,"on":true}'
+floor devices commands sl/SL-GW-0142
 ```
 
 ## Operating

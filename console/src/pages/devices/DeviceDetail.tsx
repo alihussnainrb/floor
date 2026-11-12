@@ -3,13 +3,14 @@ import type * as React from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { CommandsCard, ConfigCard, SendCommandDialog } from '@/components/devices/Control'
 import { ConnectionBar, connectionSummary, HealthTiles, reportedAgo } from '@/components/devices/Health'
 import { DeviceStatusBadge, site } from '@/components/devices/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, Input } from '@/components/ui/input'
-import { ApiError, type Device, errorMessage } from '@/lib/api'
+import { ApiError, api, type Device, errorMessage } from '@/lib/api'
 import {
   useApproveDevice,
   useDeleteDevice,
@@ -113,6 +114,8 @@ export function DeviceDetail() {
   const del = useDeleteDevice()
   const [revoking, setRevoking] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [commanding, setCommanding] = useState(false)
+  const [rebooting, setRebooting] = useState(false)
 
   if (device.isPending) return <p className="text-muted-foreground">Loading device…</p>
   if (device.error) {
@@ -160,6 +163,16 @@ export function DeviceDetail() {
             <Button onClick={() => approve.mutate(d.id)} disabled={approve.isPending}>
               Approve
             </Button>
+          ) : null}
+          {d.status === 'active' ? (
+            <>
+              <Button variant="secondary" disabled={!d.online} onClick={() => setRebooting(true)}>
+                Reboot
+              </Button>
+              <Button disabled={!d.online} onClick={() => setCommanding(true)}>
+                Send command
+              </Button>
+            </>
           ) : null}
         </div>
       </div>
@@ -217,10 +230,12 @@ export function DeviceDetail() {
 
         <DetailsCard key={`${d.name}|${d.kind}|${site(d)}`} device={d} />
 
-        <ComingCard title="Configuration and commands" phase="3b">
-          Desired vs reported config on <span className="font-mono">{d.project}/{d.hardware_id}/config</span>, and
-          commands with acknowledgements.
-        </ComingCard>
+        {d.status === 'active' ? (
+          <>
+            <ConfigCard device={d} />
+            <CommandsCard device={d} />
+          </>
+        ) : null}
         <ComingCard title="Update history" phase="7">
           Firmware and edge-model updates this device installed, from staged rollouts.
         </ComingCard>
@@ -246,6 +261,15 @@ export function DeviceDetail() {
         description="It can't get new tokens; its current token stops working within the hour. To return, it must claim again and be approved."
         confirmLabel={d.status === 'pending' ? 'Reject device' : 'Revoke device'}
         onConfirm={() => revoke.mutateAsync(d.id)}
+      />
+      <SendCommandDialog device={d} open={commanding} onOpenChange={setCommanding} />
+      <ConfirmDialog
+        open={rebooting}
+        onOpenChange={setRebooting}
+        title={`Reboot ${d.hardware_id}?`}
+        description="Sends the reboot command. The device goes offline for as long as it takes to restart."
+        confirmLabel="Reboot"
+        onConfirm={() => api.sendCommand(d.project, d.hardware_id, { name: 'reboot', timeout_secs: 60 })}
       />
       <ConfirmDialog
         open={deleting}

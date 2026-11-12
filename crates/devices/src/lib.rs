@@ -9,6 +9,7 @@
 //! Presence (online, last seen, connection history) and health come from floord's MQTT bridge.
 
 pub mod codes;
+pub mod control;
 pub mod http;
 pub mod presence;
 pub mod protocol;

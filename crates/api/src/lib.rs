@@ -460,6 +460,84 @@ pub struct Device {
     pub health_at: Option<OffsetDateTime>,
 }
 
+/// One setting, desired by Floor and reported by the device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigSetting {
+    pub key: String,
+    pub desired: Option<serde_json::Value>,
+    pub reported: Option<serde_json::Value>,
+    /// Desired and reported agree (settings only the device reports count as in sync).
+    pub in_sync: bool,
+}
+
+/// A device's configuration: what Floor wants (published retained on `<project>/<device>/config`)
+/// and what the device last reported (on `<project>/<device>/state`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceConfig {
+    pub device: String,
+    pub version: i32,
+    pub desired: serde_json::Map<String, serde_json::Value>,
+    pub reported: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub desired_at: Option<OffsetDateTime>,
+    pub desired_by: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub reported_at: Option<OffsetDateTime>,
+    pub settings: Vec<ConfigSetting>,
+    /// When the device fell behind the desired config, if it has.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub pending_since: Option<OffsetDateTime>,
+}
+
+/// Change some desired settings; others stay as they are.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PatchConfig {
+    #[serde(default)]
+    pub set: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SendCommand {
+    /// e.g. `reboot`, `relay.set`, `lora.discover`.
+    pub name: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+    /// Seconds to wait for the device's ack, 1-3600 (default 30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandStatus {
+    /// Published; waiting for the device's ack.
+    Sent,
+    Acked,
+    /// The device answered that it couldn't do it.
+    Failed,
+    TimedOut,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Command {
+    pub id: Uuid,
+    pub device: String,
+    pub name: String,
+    pub args: serde_json::Value,
+    pub status: CommandStatus,
+    pub timeout_secs: i32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub sent_at: OffsetDateTime,
+    pub sent_by: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub answered_at: Option<OffsetDateTime>,
+    /// What the device sent back with its ack.
+    pub result: Option<serde_json::Value>,
+    pub error: Option<String>,
+}
+
 /// One stretch of being connected or not.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectionSegment {

@@ -10,8 +10,9 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use clap::Subcommand;
 use floor_api::{
-    ClaimCode, CreateClaimCodes, CreatedClaimCodes, Device, DeviceClaim, DeviceClaimResponse,
-    DeviceStatus, DeviceToken, DeviceTokenRequest,
+    ClaimCode, Command, CommandStatus, CreateClaimCodes, CreatedClaimCodes, Device, DeviceClaim,
+    DeviceClaimResponse, DeviceConfig, DeviceStatus, DeviceToken, DeviceTokenRequest, PatchConfig,
+    SendCommand,
 };
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
@@ -33,6 +34,30 @@ pub enum DevicesCmd {
     },
     /// Show a device (ID or project/HARDWARE-ID).
     Show { device: String },
+    /// Show the device's desired and reported config, or change desired settings.
+    Config {
+        device: String,
+        /// `key=value`; the value is read as JSON when it parses (60, true, "x", {...}).
+        #[arg(long = "set")]
+        set: Vec<String>,
+        #[arg(long = "remove")]
+        remove: Vec<String>,
+    },
+    /// Send a command and wait for the device's answer.
+    Command {
+        device: String,
+        name: String,
+        /// JSON arguments.
+        #[arg(long, default_value = "{}")]
+        args: String,
+        #[arg(long, default_value_t = 30)]
+        timeout: u32,
+        /// Don't wait for the answer.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Recent commands and their answers.
+    Commands { device: String },
     /// Approve a pending device.
     Approve { device: String },
     /// Reject a pending device or revoke an active one.
@@ -97,6 +122,32 @@ fn status_label(s: DeviceStatus) -> &'static str {
         DeviceStatus::Pending => "pending",
         DeviceStatus::Active => "active",
         DeviceStatus::Revoked => "revoked",
+    }
+}
+
+fn describe_command(c: &Command) -> String {
+    let took = c
+        .answered_at
+        .map(|a| {
+            let secs = (a - c.sent_at).as_seconds_f64();
+            if secs < 1.0 {
+                format!("{} ms", (secs * 1000.0).round())
+            } else {
+                format!("{secs:.1} s")
+            }
+        })
+        .unwrap_or_default();
+    match c.status {
+        CommandStatus::Sent => "sent · waiting for ack".into(),
+        CommandStatus::Acked => format!(
+            "acked in {took}{}",
+            c.result
+                .as_ref()
+                .map(|r| format!(" · {r}"))
+                .unwrap_or_default()
+        ),
+        CommandStatus::Failed => format!("failed: {}", c.error.clone().unwrap_or_default()),
+        CommandStatus::TimedOut => format!("timed out after {} s", c.timeout_secs),
     }
 }
 
@@ -174,6 +225,145 @@ pub async fn devices(
             print_table(["DEVICE", "STATUS", "TYPE", "FIRMWARE", "KEY"], &rows);
         }
         DevicesCmd::Show { device } => show(&resolve(client, &device).await?, json)?,
+        DevicesCmd::Config {
+            device,
+            set,
+            remove,
+        } => {
+            let d = resolve(client, &device).await?;
+            let path = format!(
+                "/v1/projects/{}/devices/{}/config",
+                d.project, d.hardware_id
+            );
+            let c: DeviceConfig = if set.is_empty() && remove.is_empty() {
+                client.get(&path).await?
+            } else {
+                let mut patch = PatchConfig {
+                    remove,
+                    ..PatchConfig::default()
+                };
+                for kv in set {
+                    let (k, v) = kv
+                        .split_once('=')
+                        .with_context(|| format!("{kv:?} is not key=value"))?;
+                    let value = serde_json::from_str(v)
+                        .unwrap_or_else(|_| serde_json::Value::String(v.to_owned()));
+                    patch.set.insert(k.to_owned(), value);
+                }
+                client.call(Method::PATCH, &path, &patch).await?
+            };
+            if json {
+                return print_json(&c);
+            }
+            println!(
+                "Config v{} of {}/{}{}",
+                c.version,
+                d.project,
+                d.hardware_id,
+                if c.pending_since.is_some() {
+                    " · changes pending"
+                } else {
+                    ""
+                }
+            );
+            let rows: Vec<[String; 4]> = c
+                .settings
+                .iter()
+                .map(|s| {
+                    let show = |v: &Option<serde_json::Value>| {
+                        v.as_ref().map_or("—".to_owned(), ToString::to_string)
+                    };
+                    [
+                        s.key.clone(),
+                        show(&s.desired),
+                        show(&s.reported),
+                        if s.in_sync {
+                            "in sync".into()
+                        } else {
+                            "PENDING".into()
+                        },
+                    ]
+                })
+                .collect();
+            print_table(["SETTING", "DESIRED", "REPORTED", "STATE"], &rows);
+        }
+        DevicesCmd::Command {
+            device,
+            name,
+            args,
+            timeout,
+            no_wait,
+        } => {
+            let d = resolve(client, &device).await?;
+            let base = format!(
+                "/v1/projects/{}/devices/{}/commands",
+                d.project, d.hardware_id
+            );
+            let args: serde_json::Value =
+                serde_json::from_str(&args).context("--args must be JSON")?;
+            let sent: Command = client
+                .call(
+                    Method::POST,
+                    &base,
+                    &SendCommand {
+                        name,
+                        args,
+                        timeout_secs: Some(timeout),
+                    },
+                )
+                .await?;
+            if no_wait {
+                if json {
+                    return print_json(&sent);
+                }
+                println!("Sent {}", sent.id);
+                return Ok(());
+            }
+            let deadline = std::time::Instant::now() + Duration::from_secs(u64::from(timeout) + 10);
+            let done = loop {
+                let list: Vec<Command> = client.get(&format!("{base}?limit=50")).await?;
+                if let Some(c) = list
+                    .into_iter()
+                    .find(|c| c.id == sent.id && c.status != CommandStatus::Sent)
+                {
+                    break c;
+                }
+                if std::time::Instant::now() > deadline {
+                    bail!("no answer recorded for {}", sent.id);
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            };
+            if json {
+                return print_json(&done);
+            }
+            println!("{}", describe_command(&done));
+        }
+        DevicesCmd::Commands { device } => {
+            let d = resolve(client, &device).await?;
+            let list: Vec<Command> = client
+                .get(&format!(
+                    "/v1/projects/{}/devices/{}/commands",
+                    d.project, d.hardware_id
+                ))
+                .await?;
+            if json {
+                return print_json(&list);
+            }
+            let rows: Vec<[String; 4]> = list
+                .iter()
+                .map(|c| {
+                    [
+                        format!("{} {}", c.name, c.args),
+                        c.sent_by.clone(),
+                        c.sent_at
+                            .format(&time::format_description::well_known::Rfc3339)
+                            .unwrap_or_default(),
+                        describe_command(c),
+                    ]
+                })
+                .collect();
+            print_table(["COMMAND", "BY", "SENT", "STATUS"], &rows);
+        }
         DevicesCmd::Approve { device } => {
             let d = resolve(client, &device).await?;
             let d: Device = client
@@ -473,10 +663,15 @@ async fn simulate(
     }
     if stay > 0 {
         println!(
-            "5. Staying connected {stay} s: health every {health_every} s on {project}/{hw}/health"
+            "5. Staying connected {stay} s: health every {health_every} s, following config and commands"
         );
         let health_topic = format!("{project}/{hw}/health");
         let telemetry_topic = format!("{project}/{hw}/telemetry");
+        let config_topic = format!("{project}/{hw}/config");
+        let state_topic = format!("{project}/{hw}/state");
+        let ack_topic = format!("{project}/{hw}/cmd/ack");
+        // `own` (…/cmd) is already subscribed; the desired config arrives retained on subscribe.
+        client.subscribe(&config_topic, QoS::AtLeastOnce).await?;
         let started = std::time::Instant::now();
         let deadline = tokio::time::sleep(Duration::from_secs(stay));
         tokio::pin!(deadline);
@@ -498,8 +693,27 @@ async fn simulate(
                     let telemetry = json!({ "lux": 20 + (n * 7) % 80, "lamps_on": n % 9 });
                     client.publish(&telemetry_topic, QoS::AtMostOnce, false, telemetry.to_string()).await?;
                 }
-                ev = events.poll() => if let Err(e) = ev {
-                    bail!("connection lost: {e}");
+                ev = events.poll() => match ev {
+                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == config_topic => {
+                        // Apply the desired config and report what now runs.
+                        let desired: serde_json::Value = serde_json::from_slice(&p.payload).unwrap_or_default();
+                        println!("  config v{} received: {}", desired["version"], desired["config"]);
+                        client.publish(&state_topic, QoS::AtLeastOnce, true, desired.to_string()).await?;
+                    }
+                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == own => {
+                        let cmd: serde_json::Value = serde_json::from_slice(&p.payload).unwrap_or_default();
+                        let name = cmd["name"].as_str().unwrap_or("");
+                        println!("  command {name} {}", cmd["args"]);
+                        let ack = match name {
+                            // For trying out timeouts and failures.
+                            "ignore" => continue,
+                            "fail" => json!({ "id": cmd["id"], "ok": false, "error": "simulated failure" }),
+                            _ => json!({ "id": cmd["id"], "ok": true, "result": { "done": name, "args": cmd["args"] } }),
+                        };
+                        client.publish(&ack_topic, QoS::AtLeastOnce, false, ack.to_string()).await?;
+                    }
+                    Ok(_) => {}
+                    Err(e) => bail!("connection lost: {e}"),
                 },
             }
         }

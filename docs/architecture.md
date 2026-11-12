@@ -267,7 +267,7 @@ Operators sign in with their InLights account (email and password); the floord a
 | 2c | `jobs`: per-project queues (leases, retries with backoff, long-poll claims), cron in Asia/Karachi time, a log of Floor's own background tasks ([docs/jobs.md](jobs.md)) | Done |
 | 2d | Backups with pgBackRest (in the Postgres image, used instead of WAL-G): WAL archived continuously, daily full/differential backups scheduled by floord, encrypted, point-in-time restore, a restore drill script ([docs/backups.md](backups.md)) | Done |
 | 3a | `realtime`: floord's MQTT bridge (device presence from EMQX events, reconciled every minute; last seen; health), connection history, one WebSocket/SSE hub with `devices`, `mqtt:` and `app:` channels for users, backends and operators ([docs/realtime.md](realtime.md)) | Done |
-| 3b | Device configuration (desired vs reported) and commands with acks | |
+| 3b | Device configuration (desired published retained, reported on `state`, compared per setting; republished when the broker restarts) and commands with acks, failures and timeouts | Done |
 | 3c | `ingest`: rules from MQTT topics into Timescale | |
 | 4 | `notify` (OpenWA, SMTP, Expo), webhooks | |
 | 5 | `gateway` (Pingora) | |

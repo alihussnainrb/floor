@@ -94,8 +94,8 @@ Topic conventions (from [architecture.md](architecture.md)):
 <project>/<device>/health      JSON: rssi_dbm, uptime_s, free_heap_kb, temp_c, firmware… (shown in the console)
 <project>/<device>/telemetry   product data
 <project>/<device>/events, logs
-<project>/<device>/config      desired config (retained, from Floor)
-<project>/<device>/cmd         commands (acks on cmd/ack)
+<project>/<device>/config      desired config (retained, from Floor); the device reports on state
+<project>/<device>/cmd         commands from Floor; the device answers on cmd/ack
 <project>/<device>/ota         update offers (progress on ota/status)
 <project>/<device>/app/...     anything product-specific
 ```
@@ -104,6 +104,42 @@ Topic conventions (from [architecture.md](architecture.md)):
 `sl/SL-GW-0142/cam1`, passing the token as `?jwt=<token>` (SRT: in the stream ID,
 `publish:sl/SL-GW-0142/cam1:jwt:<token>`; WHIP: `Authorization: Bearer <token>`). Other paths
 are refused.
+
+## Configuration
+
+Floor keeps a **desired** config per device and publishes it **retained** on
+`<project>/<device>/config`, so the device gets it on every connect:
+
+```json
+{ "version": 14, "config": { "telemetry_interval_s": 60, "dimming_profile": "night-70" } }
+```
+
+Subscribe to `<project>/<device>/config`, apply what you can, and publish what you now run on
+`<project>/<device>/state` (retained), either the settings object itself or the same
+`{"version", "config"}` shape. The console compares the two setting by setting ("In sync" or
+"Pending"). Products change desired settings with
+`PATCH /v1/projects/<project>/devices/<device>/config {"set": {...}, "remove": [...]}`.
+
+## Commands
+
+Commands arrive on `<project>/<device>/cmd`:
+
+```json
+{ "id": "01a1…", "name": "relay.set", "args": { "switch": 3, "on": true },
+  "sent_at": 1794476520, "expires_at": 1794476550 }
+```
+
+Answer on `<project>/<device>/cmd/ack` with the same `id`:
+
+```json
+{ "id": "01a1…", "ok": true, "result": { "state": "on" } }
+{ "id": "01a1…", "ok": false, "error": "switch 3 not answering" }
+```
+
+Ignore commands past `expires_at` (Floor has already marked them timed out). Products send them
+with `POST /v1/projects/<project>/devices/<device>/commands {"name", "args", "timeout_secs"}`;
+the device must be online. `floor devices simulate --stay 60` answers commands (and fails on
+`fail`, ignores `ignore`) and applies config, as a reference.
 
 ## Presence and health
 

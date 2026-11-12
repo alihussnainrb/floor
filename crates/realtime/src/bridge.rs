@@ -3,7 +3,8 @@
 //! floord signs in as `floor` with a token it mints itself (signed by the same key as device
 //! tokens, so EMQX checks it against Floor's JWKS), renewed on every reconnect. It subscribes to
 //! every topic and to EMQX's client connect/disconnect events, and turns them into device
-//! presence, last-seen times, health, and messages on the realtime hub.
+//! presence, last-seen times, health, reported config, command acks, and messages on the realtime
+//! hub. It also publishes desired config (retained) and commands to devices.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -13,6 +14,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use floor_core::{Error, Result};
+use floor_devices::control;
 use floor_devices::presence::{self, Change};
 use floor_identity::keys;
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
@@ -45,6 +47,28 @@ pub struct BridgeStatus {
     pub last_error: Mutex<Option<String>>,
     /// Devices that sent something since the last flush: (project, hardware_id) → when.
     seen: Mutex<HashMap<(String, String), OffsetDateTime>>,
+    /// The live connection, for publishing to devices.
+    client: Mutex<Option<AsyncClient>>,
+}
+
+impl BridgeStatus {
+    /// Publish to a device (QoS 1). Fails when floord isn't connected to the broker.
+    pub async fn publish(&self, topic: &str, payload: &Value, retain: bool) -> Result<()> {
+        let client = self
+            .client
+            .lock()
+            .expect("bridge lock")
+            .clone()
+            .ok_or_else(|| {
+                Error::conflict(
+                    "Floor isn't connected to the MQTT broker right now; try again shortly",
+                )
+            })?;
+        client
+            .publish(topic, QoS::AtLeastOnce, retain, payload.to_string())
+            .await
+            .map_err(|e| Error::Internal(anyhow::anyhow!("publishing to {topic}: {e}")))
+    }
 }
 
 /// A token for floord's own broker login: read every topic and EMQX's client events.
@@ -60,6 +84,8 @@ async fn mint(s: &RealtimeState) -> Result<String> {
             "acl": [
                 { "permission": "allow", "action": "subscribe", "topic": "#" },
                 { "permission": "allow", "action": "subscribe", "topic": "$SYS/brokers/+/clients/#" },
+                { "permission": "allow", "action": "publish", "topic": "+/+/config" },
+                { "permission": "allow", "action": "publish", "topic": "+/+/cmd" },
             ],
         }),
     )
@@ -143,25 +169,11 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8]) {
         .lock()
         .expect("seen lock")
         .insert((project.to_owned(), hw.to_owned()), now);
-    if levels.next() == Some("health")
-        && let Ok(health) = serde_json::from_slice::<Value>(payload)
-        && health.is_object()
-    {
-        let (s, project, hw) = (s.clone(), project.to_owned(), hw.to_owned());
-        tokio::spawn(async move {
-            match presence::set_health(&s.identity.db, &project, &hw, &health, now).await {
-                Ok(Some(id)) => {
-                    s.hub.publish(
-                        &project,
-                        "devices".into(),
-                        json!({ "type": "device.health", "device": hw, "device_id": id,
-                                "at": now.unix_timestamp(), "health": health }),
-                    );
-                }
-                Ok(None) => {}
-                Err(e) => tracing::warn!(error = %e, "saving device health failed"),
-            }
-        });
+    match levels.next() {
+        Some("health") => on_health(s, project, hw, payload, now),
+        Some("state") => on_state(s, project, hw, payload, now),
+        Some("cmd/ack") => on_ack(s, project, hw, payload, now),
+        _ => {}
     }
     if s.hub.listening(project) {
         s.hub.publish(
@@ -170,6 +182,87 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8]) {
             json!({ "topic": topic, "payload": payload_value(payload) }),
         );
     }
+}
+
+fn on_health(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: OffsetDateTime) {
+    let Ok(health) = serde_json::from_slice::<Value>(payload) else {
+        return;
+    };
+    if !health.is_object() {
+        return;
+    }
+    let (s, project, hw) = (s.clone(), project.to_owned(), hw.to_owned());
+    tokio::spawn(async move {
+        match presence::set_health(&s.identity.db, &project, &hw, &health, now).await {
+            Ok(Some(id)) => {
+                s.hub.publish(
+                    &project,
+                    "devices".into(),
+                    json!({ "type": "device.health", "device": hw, "device_id": id,
+                            "at": now.unix_timestamp(), "health": health }),
+                );
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "saving device health failed"),
+        }
+    });
+}
+
+/// The device reported the config it runs (`<project>/<device>/state`).
+fn on_state(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: OffsetDateTime) {
+    let Ok(state) = serde_json::from_slice::<Value>(payload) else {
+        return;
+    };
+    let (s, project, hw) = (s.clone(), project.to_owned(), hw.to_owned());
+    tokio::spawn(async move {
+        match control::set_reported(&s.identity.db, &project, &hw, &state, now).await {
+            Ok(Some(id)) => {
+                s.hub.publish(
+                    &project,
+                    "devices".into(),
+                    json!({ "type": "device.config", "device": hw, "device_id": id,
+                            "at": now.unix_timestamp() }),
+                );
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "saving reported config failed"),
+        }
+    });
+}
+
+fn announce_command(s: &RealtimeState, project: &str, c: &floor_api::Command) {
+    s.hub.publish(
+        project,
+        "devices".into(),
+        json!({ "type": "device.command", "command": c }),
+    );
+}
+
+/// The device answered a command (`<project>/<device>/cmd/ack`).
+fn on_ack(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: OffsetDateTime) {
+    let Ok(ack) = serde_json::from_slice::<Value>(payload) else {
+        return;
+    };
+    let (s, project, hw) = (s.clone(), project.to_owned(), hw.to_owned());
+    tokio::spawn(async move {
+        match control::ack(&s.identity.db, &project, &hw, &ack, now).await {
+            Ok(Some(c)) => {
+                tracing::info!(device = %hw, command = %c.name, status = ?c.status, "command answered");
+                announce_command(&s, &project, &c);
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "saving a command ack failed"),
+        }
+    });
+}
+
+/// Publish every device's desired config again (the broker may have lost retained messages).
+async fn republish_config(s: &RealtimeState) -> Result<usize> {
+    let all = control::all_desired(&s.identity.db).await?;
+    for (topic, message) in &all {
+        s.bridge.publish(topic, message, true).await?;
+    }
+    Ok(all.len())
 }
 
 /// Usernames of every client connected to the broker, from EMQX's REST API.
@@ -285,10 +378,31 @@ pub fn spawn(s: RealtimeState, cfg: BridgeConfig) {
         loop {
             tick.tick().await;
             floor_jobs::platform::run(&pruner.identity.db, "devices.history", "hourly", async {
-                let n = presence::prune(&pruner.identity.db).await?;
-                Ok((n > 0).then(|| format!("{n} old presence events removed")))
+                let events = presence::prune(&pruner.identity.db).await?;
+                let commands = control::prune(&pruner.identity.db).await?;
+                Ok((events + commands > 0).then(|| {
+                    format!(
+                        "{events} presence events and {commands} commands over 30 days old removed"
+                    )
+                }))
             })
             .await;
+        }
+    });
+
+    let expirer = s.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            tick.tick().await;
+            match control::expire_commands(&expirer.identity.db).await {
+                Ok(expired) => {
+                    for (project, c) in &expired {
+                        announce_command(&expirer, project, c);
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "timing out commands failed"),
+            }
         }
     });
 
@@ -303,6 +417,7 @@ pub fn spawn(s: RealtimeState, cfg: BridgeConfig) {
                 }
             }
             s.bridge.connected.store(false, Ordering::Relaxed);
+            *s.bridge.client.lock().expect("bridge lock") = None;
             tokio::time::sleep(backoff).await;
             backoff = (backoff * 2).min(Duration::from_secs(30));
         }
@@ -333,7 +448,16 @@ async fn run_once(s: &RealtimeState, host: &str, port: u16) -> Result<()> {
                     .subscribe("#", QoS::AtMostOnce)
                     .await
                     .map_err(|e| Error::Internal(e.into()))?;
+                *s.bridge.client.lock().expect("bridge lock") = Some(client.clone());
                 s.bridge.connected.store(true, Ordering::Relaxed);
+                let republisher = s.clone();
+                tokio::spawn(async move {
+                    match republish_config(&republisher).await {
+                        Ok(n) if n > 0 => tracing::info!(devices = n, "desired configs published"),
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!(error = %e, "publishing desired configs failed"),
+                    }
+                });
                 *s.bridge.since.lock().expect("bridge lock") = Some(OffsetDateTime::now_utc());
                 *s.bridge.last_error.lock().expect("bridge lock") = None;
                 tracing::info!(%host, port, "MQTT bridge connected");

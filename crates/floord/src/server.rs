@@ -52,6 +52,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     // which are merged in after the auth layer.
     let project_api = floor_data::http::project_router(parts.data.clone())
         .merge(floor_jobs::http::project_router(parts.jobs.clone()))
+        .merge(floor_realtime::control::router(parts.realtime.clone()))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
             require_project_caller,

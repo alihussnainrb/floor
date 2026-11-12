@@ -460,6 +460,52 @@ export interface Device {
   health_at: string | null
 }
 
+export interface ConfigSetting {
+  key: string
+  desired: unknown
+  reported: unknown
+  in_sync: boolean
+}
+
+export interface DeviceConfig {
+  device: string
+  version: number
+  desired: Record<string, unknown>
+  reported: Record<string, unknown> | null
+  desired_at: string | null
+  desired_by: string | null
+  reported_at: string | null
+  settings: ConfigSetting[]
+  pending_since: string | null
+}
+
+export interface PatchConfig {
+  set?: Record<string, unknown>
+  remove?: string[]
+}
+
+export type CommandStatus = 'sent' | 'acked' | 'failed' | 'timed_out'
+
+export interface DeviceCommand {
+  id: string
+  device: string
+  name: string
+  args: unknown
+  status: CommandStatus
+  timeout_secs: number
+  sent_at: string
+  sent_by: string
+  answered_at: string | null
+  result: unknown
+  error: string | null
+}
+
+export interface SendCommand {
+  name: string
+  args?: unknown
+  timeout_secs?: number
+}
+
 export interface ConnectionHistory {
   from: string
   to: string
@@ -662,6 +708,14 @@ export const api = {
     return request<Device[]>('GET', `/v1/devices${q.size ? `?${q}` : ''}`)
   },
   getDevice: (id: string) => request<Device>('GET', `/v1/devices/${enc(id)}`),
+  deviceConfig: (slug: string, hw: string) =>
+    request<DeviceConfig>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/config`),
+  patchDeviceConfig: (slug: string, hw: string, body: PatchConfig) =>
+    request<DeviceConfig>('PATCH', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/config`, body),
+  deviceCommands: (slug: string, hw: string) =>
+    request<DeviceCommand[]>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`),
+  sendCommand: (slug: string, hw: string, body: SendCommand) =>
+    request<DeviceCommand>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`, body),
   deviceConnection: (id: string, hours = 24) =>
     request<ConnectionHistory>('GET', `/v1/devices/${enc(id)}/connection?hours=${hours}`),
   updateDevice: (id: string, body: UpdateDevice) =>
