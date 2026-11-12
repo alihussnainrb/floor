@@ -228,11 +228,11 @@ pub fn spawn_sweeper(s: DataState) {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
         loop {
             tick.tick().await;
-            match sweep(&s).await {
-                Ok(n) if n > 0 => tracing::debug!(entries = n, "expired KV entries removed"),
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "removing expired KV entries failed"),
-            }
+            floor_jobs::platform::run(&s.db, "kv.expire", "every 5 min", async {
+                let n = sweep(&s).await?;
+                Ok((n > 0).then(|| format!("{n} expired keys removed")))
+            })
+            .await;
         }
     });
 }

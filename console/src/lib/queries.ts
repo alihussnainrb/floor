@@ -6,6 +6,8 @@ import {
   type CreateClient,
   type BlobRule,
   type CreateDatabase,
+  type JobState,
+  type PutCron,
   type UpdateDatabase,
   type UpdateDevice,
   type CreateInvite,
@@ -38,6 +40,9 @@ export const keys = {
   kvKeys: (slug: string, prefix: string) => ['kv', slug, prefix] as const,
   blobs: ['blobs'] as const,
   blobObjects: (slug: string, prefix: string) => ['blobs', slug, prefix] as const,
+  queues: ['queues'] as const,
+  jobs: (slug: string, queue: string, state: string) => ['queues', slug, queue, state] as const,
+  cron: ['cron'] as const,
 }
 
 export function useReady() {
@@ -395,4 +400,48 @@ export function useSetBlobRules() {
   return useDataMutation(keys.blobs, (v: { slug: string; rules: BlobRule[] }) =>
     api.setBlobRules(v.slug, v.rules),
   )
+}
+
+export function useQueues() {
+  return useQuery({ queryKey: keys.queues, queryFn: api.queues, refetchInterval: 10_000 })
+}
+
+export function useJobs(slug: string, queue: string, state: JobState) {
+  return useQuery({
+    queryKey: keys.jobs(slug, queue, state),
+    queryFn: () => api.listJobs(slug, queue, { state, limit: 100 }),
+  })
+}
+
+export function useRetryJob() {
+  return useDataMutation(keys.queues, (v: { slug: string; id: string }) => api.retryJob(v.slug, v.id))
+}
+
+export function useDeleteJob() {
+  return useDataMutation(keys.queues, (v: { slug: string; id: string }) => api.deleteJob(v.slug, v.id))
+}
+
+export function useCron() {
+  return useQuery({ queryKey: keys.cron, queryFn: api.cron, refetchInterval: 15_000 })
+}
+
+export function usePutCron() {
+  return useDataMutation(keys.cron, (v: { slug: string; name: string; body: PutCron }) =>
+    api.putCron(v.slug, v.name, v.body),
+  )
+}
+
+export function useRunCron() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { slug: string; name: string }) => api.runCron(v.slug, v.name),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.cron })
+      void qc.invalidateQueries({ queryKey: keys.queues })
+    },
+  })
+}
+
+export function useDeleteCron() {
+  return useDataMutation(keys.cron, (v: { slug: string; name: string }) => api.deleteCron(v.slug, v.name))
 }

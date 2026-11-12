@@ -316,6 +316,72 @@ export interface BlobStore {
   prefixes: BlobPrefix[]
 }
 
+export type JobState = 'waiting' | 'running' | 'done' | 'failed'
+
+export interface Job {
+  id: string
+  project: string
+  queue: string
+  state: JobState
+  payload: unknown
+  attempts: number
+  max_attempts: number
+  run_at: string
+  lease_until: string | null
+  last_error: string | null
+  dedupe_key: string | null
+  source: string
+  created_at: string
+  finished_at: string | null
+}
+
+export interface QueueStats {
+  project: string
+  queue: string
+  waiting: number
+  scheduled: number
+  running: number
+  oldest_waiting_secs: number | null
+  done_24h: number
+  failed: number
+}
+
+export interface CronEntry {
+  project: string
+  name: string
+  schedule: string
+  timezone: string
+  queue: string
+  payload: unknown
+  enabled: boolean
+  next_run_at: string | null
+  last_run_at: string | null
+  last_job_state: JobState | null
+  last_job_error: string | null
+}
+
+export interface PutCron {
+  schedule: string
+  timezone?: string
+  queue: string
+  payload: unknown
+  enabled: boolean
+}
+
+export interface PlatformTask {
+  name: string
+  every: string
+  last_finished_at: string | null
+  last_duration_ms: number | null
+  ok: boolean | null
+  note: string | null
+}
+
+export interface CronOverview {
+  entries: CronEntry[]
+  platform: PlatformTask[]
+}
+
 // Devices -------------------------------------------------------------------------------------
 
 export type DeviceStatus = 'pending' | 'active' | 'revoked'
@@ -589,6 +655,21 @@ export const api = {
     request<void>('DELETE', `/v1/projects/${enc(slug)}/blobs/objects/${encKey(key)}`),
   setBlobRules: (slug: string, rules: BlobRule[]) =>
     request<BlobRule[]>('PUT', `/v1/projects/${enc(slug)}/blob-rules`, rules),
+
+  queues: () => request<QueueStats[]>('GET', '/v1/queues'),
+  listJobs: (slug: string, queue: string, params: { state?: JobState; limit?: number } = {}) =>
+    request<Job[]>('GET', `/v1/projects/${enc(slug)}/queues/${enc(queue)}/jobs${qs(params)}`),
+  retryJob: (slug: string, id: string) =>
+    request<Job>('POST', `/v1/projects/${enc(slug)}/jobs/${enc(id)}/retry`),
+  deleteJob: (slug: string, id: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/jobs/${enc(id)}`),
+  cron: () => request<CronOverview>('GET', '/v1/cron'),
+  putCron: (slug: string, name: string, body: PutCron) =>
+    request<CronEntry>('PUT', `/v1/projects/${enc(slug)}/cron/${enc(name)}`, body),
+  runCron: (slug: string, name: string) =>
+    request<unknown>('POST', `/v1/projects/${enc(slug)}/cron/${enc(name)}/run`),
+  deleteCron: (slug: string, name: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/cron/${enc(name)}`),
 }
 
 export function errorMessage(err: unknown) {

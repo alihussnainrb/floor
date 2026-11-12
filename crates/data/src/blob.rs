@@ -641,18 +641,22 @@ pub fn spawn_workers(s: DataState) {
         let mut tick = tokio::time::interval(SCAN_EVERY);
         loop {
             tick.tick().await;
-            if let Err(e) = scan(&scanner).await {
-                tracing::warn!(error = %e, "counting blob usage failed");
-            }
+            floor_jobs::platform::run(&scanner.db, "blob.usage", "every 15 min", async {
+                scan(&scanner).await?;
+                Ok(None)
+            })
+            .await;
         }
     });
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
         loop {
             tick.tick().await;
-            if let Err(e) = sweep(&s).await {
-                tracing::warn!(error = %e, "applying blob lifecycle rules failed");
-            }
+            floor_jobs::platform::run(&s.db, "blob.lifecycle", "hourly", async {
+                let n = sweep(&s).await?;
+                Ok((n > 0).then(|| format!("{n} old files deleted")))
+            })
+            .await;
         }
     });
 }

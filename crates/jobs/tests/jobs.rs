@@ -1,0 +1,356 @@
+//! Queues and cron against a real Postgres (`DATABASE_URL`, see crates/core/tests/api.rs).
+
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use floor_api::CreateProject;
+use floor_core::{CoreState, MIGRATOR, SecretBox};
+use floor_identity::{AdminToken, IdentityState, require_operator, require_project_caller};
+use floor_jobs::JobsState;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-test-admin-token-0000";
+
+fn app(db: PgPool, jobs: JobsState) -> Router {
+    let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        secrets.clone(),
+        "http://floor.test",
+    );
+    let project_api = floor_jobs::http::project_router(jobs.clone()).layer(
+        axum::middleware::from_fn_with_state(identity.clone(), require_project_caller),
+    );
+    let v1 = floor_core::http::router(CoreState { db, secrets })
+        .merge(floor_jobs::http::operator_router(jobs))
+        .layer(axum::middleware::from_fn_with_state(
+            identity,
+            require_operator,
+        ))
+        .merge(project_api);
+    Router::new().nest("/v1", v1)
+}
+
+async fn call(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {ADMIN}"))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn setup(db: &PgPool) -> (Router, JobsState) {
+    floor_core::projects::create(
+        db,
+        CreateProject {
+            slug: "sl".into(),
+            name: "Street Lights".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let jobs = JobsState::new(db.clone());
+    (app(db.clone(), jobs.clone()), jobs)
+}
+
+/// Make every waiting job ready now (skip backoff).
+async fn ready_now(db: &PgPool) {
+    sqlx::query("UPDATE jobs.jobs SET run_at = now() WHERE state = 'waiting'")
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn claim_complete_fail_retry(db: PgPool) {
+    let (app, _) = setup(&db).await;
+    let q = "/v1/projects/sl/queues/schedules";
+
+    let (status, a) = call(
+        &app,
+        Method::POST,
+        &format!("{q}/jobs"),
+        json!({ "payload": { "pole": "SL-1" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{a}");
+    let (_, b) = call(
+        &app,
+        Method::POST,
+        &format!("{q}/jobs"),
+        json!({ "payload": { "pole": "SL-2" }, "max_attempts": 2, "dedupe_key": "sl-2" }),
+    )
+    .await;
+    // The same dedupe key while the job is live returns it instead of adding another.
+    let (status, again) = call(
+        &app,
+        Method::POST,
+        &format!("{q}/jobs"),
+        json!({ "payload": { "pole": "SL-2" }, "dedupe_key": "sl-2" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["created"], false);
+    assert_eq!(again["job"]["id"], b["job"]["id"]);
+
+    // Jobs come out oldest first, one per claim here.
+    let (_, claimed) = call(
+        &app,
+        Method::POST,
+        &format!("{q}/claim"),
+        json!({ "lease_secs": 30 }),
+    )
+    .await;
+    let first = &claimed[0];
+    assert_eq!(first["id"], a["job"]["id"]);
+    assert_eq!(first["attempt"], 1);
+    let id = first["id"].as_str().unwrap();
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/sl/jobs/{id}/complete"),
+        json!({ "lease_token": "00000000-0000-0000-0000-000000000000" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, done) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/sl/jobs/{id}/complete"),
+        json!({ "lease_token": first["lease_token"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["state"], "done");
+
+    // Failing retries with backoff, then fails for good on the last attempt.
+    let (_, claimed) = call(&app, Method::POST, &format!("{q}/claim"), json!({})).await;
+    let job = &claimed[0];
+    let id = job["id"].as_str().unwrap().to_owned();
+    let (_, after) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/sl/jobs/{id}/fail"),
+        json!({ "lease_token": job["lease_token"], "error": "pole offline" }),
+    )
+    .await;
+    assert_eq!(after["state"], "waiting");
+    assert_eq!(after["last_error"], "pole offline");
+    let (_, none) = call(&app, Method::POST, &format!("{q}/claim"), json!({})).await;
+    assert_eq!(none, json!([]), "backoff keeps it out of reach for a while");
+
+    ready_now(&db).await;
+    let (_, claimed) = call(&app, Method::POST, &format!("{q}/claim"), json!({})).await;
+    assert_eq!(claimed[0]["attempt"], 2);
+    let (_, after) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/sl/jobs/{id}/fail"),
+        json!({ "lease_token": claimed[0]["lease_token"], "error": "still offline" }),
+    )
+    .await;
+    assert_eq!(after["state"], "failed");
+
+    let (_, stats) = call(&app, Method::GET, "/v1/queues", json!(null)).await;
+    assert_eq!(stats[0]["queue"], "schedules");
+    assert_eq!(stats[0]["done_24h"], 1);
+    assert_eq!(stats[0]["failed"], 1);
+
+    let (_, failed) = call(
+        &app,
+        Method::GET,
+        &format!("{q}/jobs?state=failed"),
+        json!(null),
+    )
+    .await;
+    assert_eq!(failed.as_array().unwrap().len(), 1);
+    let (status, retried) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/sl/jobs/{id}/retry"),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retried["state"], "waiting");
+    assert_eq!(retried["attempts"], 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn expired_leases_go_back(db: PgPool) {
+    let (app, jobs) = setup(&db).await;
+    let q = "/v1/projects/sl/queues/ota";
+    call(
+        &app,
+        Method::POST,
+        &format!("{q}/jobs"),
+        json!({ "payload": {} }),
+    )
+    .await;
+    let (_, claimed) = call(
+        &app,
+        Method::POST,
+        &format!("{q}/claim"),
+        json!({ "lease_secs": 5 }),
+    )
+    .await;
+    let stale = claimed[0].clone();
+
+    sqlx::query("UPDATE jobs.jobs SET lease_until = now() - interval '1 second'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(floor_jobs::queues::expire_leases(&jobs).await.unwrap(), 1);
+
+    // Another worker takes it; the first worker's late answer is refused.
+    let (_, again) = call(&app, Method::POST, &format!("{q}/claim"), json!({})).await;
+    assert_eq!(again[0]["id"], stale["id"]);
+    assert_eq!(again[0]["attempt"], 2);
+    let (status, err) = call(
+        &app,
+        Method::POST,
+        &format!(
+            "/v1/projects/sl/jobs/{}/complete",
+            stale["id"].as_str().unwrap()
+        ),
+        json!({ "lease_token": stale["lease_token"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+
+    // Extending keeps a long job's lease alive.
+    let (status, extended) = call(
+        &app,
+        Method::POST,
+        &format!(
+            "/v1/projects/sl/jobs/{}/extend",
+            again[0]["id"].as_str().unwrap()
+        ),
+        json!({ "lease_token": again[0]["lease_token"], "lease_secs": 600 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(extended["lease_until"], again[0]["lease_until"]);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn long_poll_wakes_on_enqueue(db: PgPool) {
+    let (app, _) = setup(&db).await;
+    let q = "/v1/projects/sl/queues/events";
+    let waiter = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let (_, jobs) = call(
+                &app,
+                Method::POST,
+                &format!("{q}/claim"),
+                json!({ "wait_secs": 10 }),
+            )
+            .await;
+            (jobs, started.elapsed())
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    call(
+        &app,
+        Method::POST,
+        &format!("{q}/jobs"),
+        json!({ "payload": { "n": 1 } }),
+    )
+    .await;
+    let (jobs, took) = waiter.await.unwrap();
+    assert_eq!(jobs.as_array().unwrap().len(), 1);
+    assert!(took < Duration::from_secs(3), "woke after {took:?}");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn cron_enqueues_on_schedule(db: PgPool) {
+    let (app, jobs) = setup(&db).await;
+    let c = "/v1/projects/sl/cron";
+
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &format!("{c}/sweep"),
+        json!({ "schedule": "every minute", "queue": "schedules" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &format!("{c}/sweep"),
+        json!({ "schedule": "* * * * *", "timezone": "Mars/Olympus", "queue": "schedules" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, entry) = call(
+        &app,
+        Method::PUT,
+        &format!("{c}/sweep"),
+        json!({ "schedule": "* * * * *", "queue": "schedules", "payload": { "kind": "sweep" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{entry}");
+    assert_eq!(entry["timezone"], "Asia/Karachi");
+    assert!(entry["next_run_at"].is_string());
+
+    // Not due yet: nothing happens.
+    assert_eq!(floor_jobs::cron::run_due(&jobs).await.unwrap(), 0);
+    sqlx::query("UPDATE jobs.cron SET next_run_at = now() - interval '1 second'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(floor_jobs::cron::run_due(&jobs).await.unwrap(), 1);
+    assert_eq!(floor_jobs::cron::run_due(&jobs).await.unwrap(), 0);
+
+    let (_, queued) = call(
+        &app,
+        Method::GET,
+        "/v1/projects/sl/queues/schedules/jobs",
+        json!(null),
+    )
+    .await;
+    assert_eq!(queued[0]["source"], "cron:sweep");
+    assert_eq!(queued[0]["payload"]["kind"], "sweep");
+
+    let (_, overview) = call(&app, Method::GET, "/v1/cron", json!(null)).await;
+    assert_eq!(overview["entries"][0]["last_job_state"], "waiting");
+
+    let (status, ran) = call(&app, Method::POST, &format!("{c}/sweep/run"), json!(null)).await;
+    assert_eq!(status, StatusCode::CREATED, "{ran}");
+    assert_eq!(ran["job"]["source"], "cron:sweep (run now)");
+
+    // Paused entries don't run.
+    let (_, paused) = call(
+        &app,
+        Method::PUT,
+        &format!("{c}/sweep"),
+        json!({ "schedule": "* * * * *", "queue": "schedules", "enabled": false }),
+    )
+    .await;
+    assert_eq!(paused["enabled"], false);
+    assert_eq!(paused["next_run_at"], Value::Null);
+
+    let (status, _) = call(&app, Method::DELETE, &format!("{c}/sweep"), json!(null)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}

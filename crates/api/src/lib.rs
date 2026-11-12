@@ -827,6 +827,187 @@ pub struct BlobStore {
     pub prefixes: Vec<BlobPrefix>,
 }
 
+// --- jobs: queues, cron and platform tasks ----------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobState {
+    /// Ready, or scheduled for `run_at`.
+    Waiting,
+    /// Claimed by a worker until `lease_until`.
+    Running,
+    Done,
+    /// Out of attempts; kept 30 days for a look and a retry.
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Job {
+    pub id: Uuid,
+    pub project: String,
+    pub queue: String,
+    pub state: JobState,
+    pub payload: serde_json::Value,
+    pub attempts: i32,
+    pub max_attempts: i32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub run_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub lease_until: Option<OffsetDateTime>,
+    pub last_error: Option<String>,
+    pub dedupe_key: Option<String>,
+    /// `api`, or `cron:<name>` for scheduled jobs.
+    pub source: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Enqueue {
+    /// Any JSON, up to 256 KiB.
+    #[serde(default)]
+    pub payload: serde_json::Value,
+    /// Run no earlier than this many seconds from now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_secs: Option<u64>,
+    /// Attempts before the job counts as failed (default 5, at most 50).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_attempts: Option<i32>,
+    /// While a job with this key is waiting or running in the queue, enqueueing again returns
+    /// that job instead of adding another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dedupe_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Enqueued {
+    pub job: Job,
+    /// `false` when `dedupe_key` matched a job already queued.
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Claim {
+    /// 1-100, default 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// How long the worker has before the job goes back to the queue: 5-3600, default 60.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_secs: Option<u32>,
+    /// Wait up to this long (0-20 s) for a job when the queue is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_secs: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClaimedJob {
+    pub id: Uuid,
+    pub queue: String,
+    pub payload: serde_json::Value,
+    /// This attempt's number, from 1.
+    pub attempt: i32,
+    pub max_attempts: i32,
+    /// Present it to complete, fail or extend; a stale worker's token stops working.
+    pub lease_token: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    pub lease_until: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Lease {
+    pub lease_token: Uuid,
+    /// For extend: seconds from now, 5-3600.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_secs: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailJob {
+    pub lease_token: Uuid,
+    pub error: String,
+    /// Retry after this many seconds instead of the default backoff (10 s, doubling, up to
+    /// an hour). Ignored on the last attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_in_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueueStats {
+    pub project: String,
+    pub queue: String,
+    /// Ready to run now.
+    pub waiting: i64,
+    /// Waiting for their `run_at`.
+    pub scheduled: i64,
+    pub running: i64,
+    pub oldest_waiting_secs: Option<i64>,
+    pub done_24h: i64,
+    pub failed: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CronEntry {
+    pub project: String,
+    pub name: String,
+    /// Five-field cron (`*/5 * * * *`, `15 2 * * *`) or `@hourly` / `@daily`.
+    pub schedule: String,
+    /// IANA zone the schedule is read in, e.g. `Asia/Karachi`.
+    pub timezone: String,
+    /// The queue each run's job goes to.
+    pub queue: String,
+    pub payload: serde_json::Value,
+    pub enabled: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub next_run_at: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_run_at: Option<OffsetDateTime>,
+    /// The state of the job the last run created.
+    pub last_job_state: Option<JobState>,
+    pub last_job_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PutCron {
+    pub schedule: String,
+    /// Default `Asia/Karachi`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    pub queue: String,
+    #[serde(default)]
+    pub payload: serde_json::Value,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
+/// Floor's own background work (KV expiry, blob usage, lifecycle, cache users, job retention).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlatformTask {
+    pub name: String,
+    pub every: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_finished_at: Option<OffsetDateTime>,
+    pub last_duration_ms: Option<i64>,
+    pub ok: Option<bool>,
+    /// What the last run did, or why it failed.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CronOverview {
+    pub entries: Vec<CronEntry>,
+    pub platform: Vec<PlatformTask>,
+}
+
 /// Lets `UpdateUser.org` tell an absent field (leave as is) from `null` (remove).
 mod double_option {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};

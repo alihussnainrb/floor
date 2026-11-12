@@ -406,24 +406,14 @@ pub fn spawn_reconciler(s: DataState) {
     }
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(RECONCILE_EVERY);
-        let mut healthy = true;
         loop {
             tick.tick().await;
-            let _ = count_keys(&s).await;
-            match reconcile(&s).await {
-                Ok(n) => {
-                    if !healthy {
-                        tracing::info!(users = n, "valkey reachable again; cache users applied");
-                    }
-                    healthy = true;
-                }
-                Err(e) => {
-                    if healthy {
-                        tracing::warn!(error = %e, "can't apply cache users to valkey; retrying every minute");
-                    }
-                    healthy = false;
-                }
-            }
+            floor_jobs::platform::run(&s.db, "cache.users", "every minute", async {
+                let n = reconcile(&s).await?;
+                count_keys(&s).await?;
+                Ok(Some(format!("{n} project users applied")))
+            })
+            .await;
         }
     });
 }

@@ -7,8 +7,9 @@ keep only their own domain logic.
 
 See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts,
-[docs/devices.md](docs/devices.md) for onboarding devices, and
-[docs/data.md](docs/data.md) for project databases, caches, KV and files.
+[docs/devices.md](docs/devices.md) for onboarding devices,
+[docs/data.md](docs/data.md) for project databases, caches, KV and files, and
+[docs/jobs.md](docs/jobs.md) for job queues and cron.
 
 ## Layout
 
@@ -18,6 +19,7 @@ crates/core     floor-core: projects, encrypted secrets, errors, migrations
 crates/identity floor-identity: orgs, users, roles, sessions, links, OIDC provider
 crates/devices  floor-devices: device registry, claim codes, device tokens
 crates/data     floor-data: per-project database, cache, KV and blob storage
+crates/jobs     floor-jobs: per-project job queues, cron, platform task log
 crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme

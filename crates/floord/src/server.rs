@@ -24,6 +24,7 @@ use tower_http::trace::TraceLayer;
 
 use floor_data::DataState;
 use floor_identity::{IdentityState, require_operator, require_project_caller};
+use floor_jobs::JobsState;
 
 use crate::config::ServerConfig;
 use crate::telemetry;
@@ -36,6 +37,7 @@ pub struct AppParts {
     pub core: CoreState,
     pub identity: IdentityState,
     pub data: DataState,
+    pub jobs: JobsState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -46,13 +48,17 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     // Everything under /v1 needs a platform operator (or the admin token), except routes a
     // project's own service clients may call, and sign-in, one-time links and device calls,
     // which are merged in after the auth layer.
-    let project_api = floor_data::http::project_router(parts.data.clone()).layer(
-        middleware::from_fn_with_state(identity.clone(), require_project_caller),
-    );
+    let project_api = floor_data::http::project_router(parts.data.clone())
+        .merge(floor_jobs::http::project_router(parts.jobs.clone()))
+        .layer(middleware::from_fn_with_state(
+            identity.clone(),
+            require_project_caller,
+        ));
     let v1 = floor_core::http::router(parts.core)
         .merge(floor_identity::http::operator_router(identity.clone()))
         .merge(floor_devices::http::operator_router(identity.clone()))
         .merge(floor_data::http::operator_router(parts.data))
+        .merge(floor_jobs::http::operator_router(parts.jobs))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
             require_operator,

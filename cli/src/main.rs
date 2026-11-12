@@ -3,6 +3,7 @@ mod clients;
 mod data;
 mod devices;
 mod identity;
+mod jobs;
 mod settings;
 mod storage;
 
@@ -18,6 +19,7 @@ use crate::clients::ClientsCmd;
 use crate::data::{CacheCmd, DbCmd};
 use crate::devices::{CodesCmd, DevicesCmd};
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
+use crate::jobs::{CronCmd, JobsCmd};
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
 
@@ -87,6 +89,12 @@ enum Command {
     /// Upload, download and manage each project's files in blob storage.
     #[command(subcommand, alias = "blobs")]
     Blob(BlobCmd),
+    /// Queue jobs for a project's workers, inspect and retry them, or act as a worker.
+    #[command(subcommand, alias = "job")]
+    Jobs(JobsCmd),
+    /// Schedules that enqueue jobs, and Floor's own background tasks.
+    #[command(subcommand)]
+    Cron(CronCmd),
 }
 
 #[derive(Subcommand)]
@@ -178,6 +186,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Cache(cmd) => data::cache(&client, cmd, cli.json).await,
         Command::Kv(cmd) => storage::kv(&client, cmd, cli.json).await,
         Command::Blob(cmd) => storage::blob(&client, cmd, cli.json).await,
+        Command::Jobs(cmd) => jobs::jobs(&client, cmd, cli.json).await,
+        Command::Cron(cmd) => jobs::cron(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

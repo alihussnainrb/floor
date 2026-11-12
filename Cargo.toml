@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/api", "crates/core", "crates/identity", "crates/devices", "crates/data", "crates/floord", "cli"]
+members = ["crates/api", "crates/core", "crates/identity", "crates/devices", "crates/data", "crates/jobs", "crates/floord", "cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,12 +16,15 @@ floor-core = { path = "crates/core" }
 floor-identity = { path = "crates/identity" }
 floor-devices = { path = "crates/devices" }
 floor-data = { path = "crates/data" }
+floor-jobs = { path = "crates/jobs" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"
 axum = "0.8.9"
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
+croner = { version = "4.0.2", default-features = false, features = ["jiff"] }
+jiff = "0.2.39"
 clap = { version = "4.6.7", features = ["derive", "env"] }
 dirs = "7.0.0"
 figment = { version = "0.10.19", features = ["toml", "env"] }

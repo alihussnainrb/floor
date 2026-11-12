@@ -99,10 +99,13 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         },
     )?;
     data.spawn_workers();
+    let jobs = floor_jobs::JobsState::new(db.clone());
+    jobs.spawn_workers();
 
     let app = server::app(
         server::AppParts {
             data,
+            jobs,
             identity: IdentityState::new(
                 db.clone(),
                 AdminToken::new(cfg.security.admin_token.expose()),

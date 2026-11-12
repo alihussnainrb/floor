@@ -264,7 +264,7 @@ Operators sign in with their InLights account (email and password); the floord a
 | 1c | `devices`: registry, claim codes, approval queue, 1-hour device tokens; EMQX and MediaMTX check them against Floor's JWKS ([docs/devices.md](devices.md)) | Done |
 | 2a | `data`: a Postgres database and role per project, a Valkey user per project, service tokens on project routes ([docs/data.md](data.md)) | Done |
 | 2b | `kv` (durable, in Postgres) and `blob` (signed URLs and multipart on R2/Garage, usage, lifecycle rules) ([docs/data.md](data.md)) | Done |
-| 2c | `jobs`: queues, retries and cron | |
+| 2c | `jobs`: per-project queues (leases, retries with backoff, long-poll claims), cron in Asia/Karachi time, a log of Floor's own background tasks ([docs/jobs.md](jobs.md)) | Done |
 | 2d | WAL-G backups and a restore drill | |
 | 3 | `realtime`, `ingest` | |
 | 4 | `notify` (OpenWA, SMTP, Expo), webhooks | |

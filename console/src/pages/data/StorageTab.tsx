@@ -1,7 +1,9 @@
-import { EllipsisIcon, RefreshCwIcon } from 'lucide-react'
+import { EllipsisIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
 import { useState } from 'react'
 
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { BlobBrowserDialog, LifecycleDialog } from '@/components/data/BlobDialogs'
+import { NewCronDialog, QueueJobsDialog } from '@/components/data/JobDialogs'
 import { projectColor } from '@/components/ProjectAvatar'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -10,6 +12,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
@@ -20,8 +23,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { type BlobPrefix, errorMessage } from '@/lib/api'
-import { useBlobStore, useScanBlobs } from '@/lib/queries'
+import { type BlobPrefix, type CronEntry, errorMessage, type QueueStats } from '@/lib/api'
+import { describeCron } from '@/lib/cron'
+import {
+  useBlobStore,
+  useCron,
+  useDeleteCron,
+  usePutCron,
+  useQueues,
+  useRunCron,
+  useScanBlobs,
+} from '@/lib/queries'
 import { formatBytes, formatWhen } from '@/lib/utils'
 
 /** R2 charges $0.015 per GB-month after the first 10 GB. */
@@ -158,14 +170,229 @@ function BlobCard() {
   )
 }
 
-function Coming({ title, body }: { title: string; body: string }) {
+function QueuesCard() {
+  const queues = useQueues()
+  const [open, setOpen] = useState<QueueStats | null>(null)
+  const list = queues.data ?? []
+
   return (
-    <Card className="gap-1.5 px-5 py-4">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="m-0 text-base font-bold text-heading">{title}</h2>
-        <span className="text-[12px] font-semibold text-subtle">Phase 2c</span>
+    <Card aria-labelledby="ds-queues" className="min-w-0 overflow-hidden">
+      <div className="px-5 pt-4 pb-1.5">
+        <h2 id="ds-queues" className="m-0 text-base font-bold text-heading">
+          Queues
+        </h2>
       </div>
-      <p className="m-0 text-[13px] text-subtle">{body}</p>
+      {queues.error ? (
+        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(queues.error)}</p>
+      ) : queues.isPending ? (
+        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading queues…</p>
+      ) : list.length === 0 ? (
+        <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+          No jobs yet. Products add them with{' '}
+          <span className="font-mono">POST /v1/projects/&lt;project&gt;/queues/&lt;queue&gt;/jobs</span>{' '}
+          and their workers claim them; schedules below add them on time.
+        </p>
+      ) : (
+        <Table className="min-w-[460px] text-[13px]">
+          <TableHeader>
+            <tr>
+              <TableHead>Queue</TableHead>
+              <TableHead>Waiting</TableHead>
+              <TableHead>Done 24 h</TableHead>
+              <TableHead>Failed</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </tr>
+          </TableHeader>
+          <TableBody>
+            {list.map((q) => (
+              <TableRow key={`${q.project}/${q.queue}`}>
+                <TableCell className="font-mono">
+                  <span style={{ color: projectColor(q.project) }}>{q.project}</span>
+                  <span className="text-heading">/{q.queue}</span>
+                </TableCell>
+                <TableCell>
+                  {q.waiting}
+                  <span className="text-muted-foreground">
+                    {q.oldest_waiting_secs !== null && q.waiting > 0
+                      ? ` · oldest ${formatAge(q.oldest_waiting_secs)}`
+                      : q.running > 0
+                        ? ` · ${q.running} in flight`
+                        : q.scheduled > 0
+                          ? ` · ${q.scheduled} later`
+                          : ''}
+                  </span>
+                </TableCell>
+                <TableCell>{q.done_24h.toLocaleString()}</TableCell>
+                <TableCell className={q.failed > 0 ? 'font-semibold text-destructive' : ''}>{q.failed}</TableCell>
+                <TableCell className="w-12 py-1.5 text-right">
+                  <Button variant="ghost" size="sm" onClick={() => setOpen(q)}>
+                    Jobs
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <QueueJobsDialog queue={open} onOpenChange={(o) => !o && setOpen(null)} />
+    </Card>
+  )
+}
+
+function formatAge(secs: number) {
+  if (secs < 60) return `${secs} s`
+  if (secs < 3600) return `${Math.round(secs / 60)} min`
+  return `${Math.round(secs / 3600)} h`
+}
+
+function lastRunTone(state: CronEntry['last_job_state']) {
+  if (state === 'failed') return 'text-destructive'
+  if (state === 'done') return 'text-success'
+  return 'text-heading'
+}
+
+function CronCard() {
+  const cron = useCron()
+  const put = usePutCron()
+  const run = useRunCron()
+  const remove = useDeleteCron()
+  const [creating, setCreating] = useState(false)
+  const [deleting, setDeleting] = useState<CronEntry | null>(null)
+  const error = put.error ?? run.error
+  const data = cron.data
+
+  function toggle(c: CronEntry) {
+    put.mutate({
+      slug: c.project,
+      name: c.name,
+      body: { schedule: c.schedule, timezone: c.timezone, queue: c.queue, payload: c.payload, enabled: !c.enabled },
+    })
+  }
+
+  return (
+    <Card aria-labelledby="ds-cron" className="min-w-0 overflow-hidden">
+      <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-1.5">
+        <h2 id="ds-cron" className="m-0 text-base font-bold text-heading">
+          Cron
+        </h2>
+        <Button size="sm" variant="secondary" onClick={() => setCreating(true)}>
+          <PlusIcon className="size-4" aria-hidden="true" />
+          New schedule
+        </Button>
+      </div>
+      {error ? (
+        <p className="m-0 px-5 pb-2 text-[13px] text-destructive" role="alert">
+          {errorMessage(error)}
+        </p>
+      ) : null}
+      {cron.error ? (
+        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(cron.error)}</p>
+      ) : !data ? (
+        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading schedules…</p>
+      ) : (
+        <Table className="min-w-[460px] text-[13px]">
+          <TableHeader>
+            <tr>
+              <TableHead>Job</TableHead>
+              <TableHead>When</TableHead>
+              <TableHead>Last run</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </tr>
+          </TableHeader>
+          <TableBody>
+            {data.entries.map((c) => (
+              <TableRow key={`${c.project}/${c.name}`} className={c.enabled ? '' : 'opacity-60'}>
+                <TableCell>
+                  <div className="font-mono text-heading">{c.name}</div>
+                  <div className="text-muted-foreground">
+                    <span style={{ color: projectColor(c.project) }}>{c.project}</span> → {c.queue}
+                  </div>
+                </TableCell>
+                <TableCell>
+                  {c.enabled ? describeCron(c.schedule) : 'Paused'}
+                  {c.enabled && c.timezone !== 'Asia/Karachi' ? (
+                    <div className="text-muted-foreground">{c.timezone}</div>
+                  ) : null}
+                </TableCell>
+                <TableCell>
+                  {c.last_run_at ? (
+                    <>
+                      <span className={`font-semibold ${lastRunTone(c.last_job_state)}`}>
+                        {formatWhen(c.last_run_at)}
+                      </span>
+                      {c.last_job_state ? <span className="text-muted-foreground"> · {c.last_job_state}</span> : null}
+                      {c.last_job_error ? <div className="text-destructive">{c.last_job_error}</div> : null}
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">Not yet</span>
+                  )}
+                </TableCell>
+                <TableCell className="w-12 py-1.5 text-right">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" aria-label={`Actions for ${c.project}/${c.name}`}>
+                        <EllipsisIcon className="size-[18px]" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                      <DropdownMenuItem onSelect={() => run.mutate({ slug: c.project, name: c.name })}>
+                        Run now
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => toggle(c)}>{c.enabled ? 'Pause' : 'Resume'}</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem tone="danger" onSelect={() => setDeleting(c)}>
+                        Delete schedule…
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>
+            ))}
+            {data.platform.map((t) => (
+              <TableRow key={t.name}>
+                <TableCell>
+                  <div className="font-mono text-heading">{t.name}</div>
+                  <div className="text-muted-foreground">platform</div>
+                </TableCell>
+                <TableCell>{t.every.charAt(0).toUpperCase() + t.every.slice(1)}</TableCell>
+                <TableCell>
+                  {t.last_finished_at ? (
+                    <>
+                      <span className={`font-semibold ${t.ok === false ? 'text-destructive' : 'text-success'}`}>
+                        {formatWhen(t.last_finished_at)}
+                      </span>
+                      {t.last_duration_ms !== null ? (
+                        <span className="text-muted-foreground"> · {t.last_duration_ms} ms</span>
+                      ) : null}
+                      {t.note ? (
+                        <div className={t.ok === false ? 'text-destructive' : 'text-muted-foreground'}>{t.note}</div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">Not yet</span>
+                  )}
+                </TableCell>
+                <TableCell />
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <NewCronDialog open={creating} onOpenChange={setCreating} />
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={`Delete ${deleting?.project}/${deleting?.name}?`}
+        description={<p className="m-0">It stops adding jobs. Jobs it already queued stay in the queue.</p>}
+        confirmLabel="Delete schedule"
+        onConfirm={async () => {
+          if (deleting) await remove.mutateAsync({ slug: deleting.project, name: deleting.name })
+        }}
+      />
     </Card>
   )
 }
@@ -174,15 +401,9 @@ export function StorageTab() {
   return (
     <>
       <BlobCard />
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(480px,100%),1fr))] gap-4">
-        <Coming
-          title="Queues"
-          body="Job queues in Postgres with retries and a dead-letter list: WhatsApp and email sends, webhook deliveries, OTA rollouts."
-        />
-        <Coming
-          title="Cron"
-          body="Schedules for workers and platform jobs, replacing per-product scheduler sidecars like street-lights' scheduler."
-        />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(480px,100%),1fr))] items-start gap-4">
+        <QueuesCard />
+        <CronCard />
       </div>
     </>
   )
