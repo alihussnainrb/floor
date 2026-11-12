@@ -1,0 +1,610 @@
+import { EllipsisIcon, PlusIcon, XIcon } from 'lucide-react'
+import { useState } from 'react'
+import type * as React from 'react'
+
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { MessagingHeader } from '@/components/messaging/shared'
+import { projectColor } from '@/components/ProjectAvatar'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Field, Input, Textarea } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
+import {
+  errorMessage,
+  type MessageTemplate,
+  type PutTemplate,
+  type TemplateContent,
+  type TemplateVariable,
+} from '@/lib/api'
+import {
+  useDeleteTemplate,
+  useProjects,
+  usePutTemplate,
+  useTemplates,
+  useTestTemplate,
+} from '@/lib/queries'
+import { cn, formatDate } from '@/lib/utils'
+
+const LANGS = [
+  { code: 'en', label: 'English' },
+  { code: 'ur', label: 'Urdu' },
+] as const
+
+/** Same rules as floor-notify: `{{ name }}` markers, unknown ones empty. */
+function fill(body: string, vars: Record<string, string>) {
+  return body.replace(/\{\{\s*([^}]*?)\s*\}\}/g, (_, name: string) => vars[name] ?? '')
+}
+
+function markers(...bodies: (string | null | undefined)[]) {
+  const out: string[] = []
+  for (const b of bodies)
+    for (const m of (b ?? '').matchAll(/\{\{\s*([^}]*?)\s*\}\}/g)) if (m[1] && !out.includes(m[1])) out.push(m[1])
+  return out
+}
+
+function samples(vars: TemplateVariable[]) {
+  return Object.fromEntries(vars.map((v) => [v.name, v.sample]))
+}
+
+type Draft = PutTemplate
+
+function draftOf(t: MessageTemplate): Draft {
+  return {
+    channel: t.channel,
+    description: t.description,
+    content: structuredClone(t.content),
+    variables: structuredClone(t.variables),
+  }
+}
+
+/** The email as a reader sees it, from the sample values. */
+function EmailPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars: Record<string, string> }) {
+  const ur = lang === 'ur'
+  return (
+    <div
+      lang={ur ? 'ur' : undefined}
+      dir={ur ? 'rtl' : undefined}
+      className={cn(
+        'rounded-lg border border-border bg-background px-3 py-2.5 text-[13px] break-words text-heading',
+        ur ? 'font-urdu leading-[2.1]' : '',
+      )}
+    >
+      <div className="font-bold">{fill(c.subject ?? '', vars) || '(no subject)'}</div>
+      <div className="whitespace-pre-wrap">{fill(c.text, vars)}</div>
+      {c.html ? (
+        <div dir="ltr" className="mt-1 font-sans text-[11px] text-muted-foreground">
+          + HTML version
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function LanguageEditor({
+  code,
+  label,
+  c,
+  onChange,
+  onRemove,
+  vars,
+  canRemove,
+}: {
+  code: string
+  label: string
+  c: TemplateContent
+  onChange: (c: TemplateContent) => void
+  onRemove: () => void
+  vars: Record<string, string>
+  canRemove: boolean
+}) {
+  const ur = code === 'ur'
+  const [html, setHtml] = useState(!!c.html)
+  const rtl = ur ? { lang: 'ur', dir: 'rtl' as const } : {}
+  const urduText = ur ? 'font-urdu text-[15px] leading-[2.1]' : ''
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold text-heading">
+          {label}{' '}
+          {ur ? (
+            <span lang="ur" className="font-urdu font-normal">
+              اردو
+            </span>
+          ) : null}
+        </span>
+        {canRemove ? (
+          <Button variant="ghost" size="sm" onClick={onRemove}>
+            Remove {label}
+          </Button>
+        ) : null}
+      </div>
+      <Field label="Subject" htmlFor={`tpl-${code}-subject`}>
+        <Input
+          id={`tpl-${code}-subject`}
+          {...rtl}
+          value={c.subject ?? ''}
+          onChange={(e) => onChange({ ...c, subject: e.target.value })}
+          className={urduText}
+        />
+      </Field>
+      <Field label="Text" htmlFor={`tpl-${code}-text`}>
+        <Textarea
+          id={`tpl-${code}-text`}
+          {...rtl}
+          rows={5}
+          value={c.text}
+          onChange={(e) => onChange({ ...c, text: e.target.value })}
+          className={cn('font-sans text-[14px]', urduText)}
+        />
+      </Field>
+      {html ? (
+        <Field label="HTML version" htmlFor={`tpl-${code}-html`} hint="Variables are HTML-escaped here.">
+          <Textarea
+            id={`tpl-${code}-html`}
+            rows={4}
+            value={c.html ?? ''}
+            onChange={(e) => onChange({ ...c, html: e.target.value || null })}
+          />
+        </Field>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setHtml(true)}
+          className="cursor-pointer self-start border-0 bg-transparent p-0 text-[13px] font-semibold text-primary hover:text-primary-hover"
+        >
+          Add an HTML version
+        </button>
+      )}
+      <EmailPreview c={c} lang={code} vars={vars} />
+    </div>
+  )
+}
+
+function VariablesEditor({
+  value,
+  onChange,
+  detected,
+}: {
+  value: TemplateVariable[]
+  onChange: (v: TemplateVariable[]) => void
+  detected: string[]
+}) {
+  const missing = detected.filter((n) => !value.some((v) => v.name === n))
+  const set = (i: number, patch: Partial<TemplateVariable>) =>
+    onChange(value.map((v, j) => (j === i ? { ...v, ...patch } : v)))
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="m-0 text-[14px] font-bold">Variables</h3>
+      {value.length ? (
+        <div className="flex flex-col gap-2">
+          {value.map((v, i) => (
+            <div key={i} className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] items-end gap-2 rounded-lg border border-divider p-2.5 sm:border-0 sm:p-0">
+              <Field label={i === 0 ? 'Name' : ''} htmlFor={`var-${i}-name`}>
+                <Input
+                  id={`var-${i}-name`}
+                  aria-label="Variable name"
+                  value={v.name}
+                  onChange={(e) => set(i, { name: e.target.value.trim() })}
+                  className="font-mono"
+                />
+              </Field>
+              <Field label={i === 0 ? 'Sample' : ''} htmlFor={`var-${i}-sample`}>
+                <Input
+                  id={`var-${i}-sample`}
+                  aria-label="Sample value"
+                  value={v.sample}
+                  onChange={(e) => set(i, { sample: e.target.value })}
+                />
+              </Field>
+              <div className="flex min-h-10 items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id={`var-${i}-required`}
+                    checked={v.required}
+                    onCheckedChange={(on) => set(i, { required: on === true })}
+                  />
+                  <label htmlFor={`var-${i}-required`} className="cursor-pointer text-[13px]">
+                    Required
+                  </label>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Remove ${v.name || 'variable'}`}
+                  onClick={() => onChange(value.filter((_, j) => j !== i))}
+                >
+                  <XIcon className="size-4" />
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="m-0 text-[13px] text-subtle">No variables. Mark them in the text as {'{{name}}'}.</p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => onChange([...value, { name: '', required: true, sample: '' }])}
+        >
+          <PlusIcon className="size-4" />
+          Add variable
+        </Button>
+        {missing.length ? (
+          <span className="text-[13px] text-warning">
+            Used in the text but not listed: <span className="font-mono">{missing.join(', ')}</span>{' '}
+            <button
+              type="button"
+              onClick={() => onChange([...value, ...missing.map((name) => ({ name, required: true, sample: '' }))])}
+              className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-primary hover:text-primary-hover"
+            >
+              Add them
+            </button>
+          </span>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function TestDialog({ t, open, onOpenChange }: { t: MessageTemplate; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const test = useTestTemplate()
+  const [to, setTo] = useState('')
+  const langs = Object.keys(t.content)
+  const [lang, setLang] = useState(langs[0] ?? 'en')
+  const [sent, setSent] = useState(false)
+  const valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle>Send a test of {t.name}</DialogTitle>
+          <DialogDescription>Uses each variable&apos;s sample value. It shows in the message log.</DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4"
+          noValidate
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (!valid) return
+            setSent(false)
+            const ok = await test.mutateAsync({ slug: t.project, name: t.name, to, lang }).then(() => true).catch(() => false)
+            setSent(ok)
+          }}
+        >
+          <Field label="To" htmlFor="tpl-test-to">
+            <Input id="tpl-test-to" value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder="you@inlights.com.pk" />
+          </Field>
+          {langs.length > 1 ? (
+            <Field label="Language" htmlFor="tpl-test-lang">
+              <Select
+                id="tpl-test-lang"
+                value={lang}
+                onValueChange={setLang}
+                options={langs.map((l) => ({ value: l, label: l === 'ur' ? 'Urdu' : 'English' }))}
+              />
+            </Field>
+          ) : null}
+          {test.error ? <Alert tone="danger">{errorMessage(test.error)}</Alert> : null}
+          {sent ? <Alert tone="info">Queued. Check the message log for its progress.</Alert> : null}
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>Close</Button>
+            <Button type="submit" disabled={!valid || test.isPending}>{test.isPending ? 'Sending…' : 'Send test'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function TemplateEditor({ t }: { t: MessageTemplate }) {
+  const put = usePutTemplate()
+  const remove = useDeleteTemplate()
+  const [draft, setDraft] = useState<Draft>(() => draftOf(t))
+  const [testing, setTesting] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const changed = JSON.stringify(draft) !== JSON.stringify(draftOf(t))
+  const vars = samples(draft.variables)
+  const detected = markers(...Object.values(draft.content).flatMap((c) => [c.subject, c.text, c.html]))
+  const langs = LANGS.filter((l) => draft.content[l.code])
+  const missingLangs = LANGS.filter((l) => !draft.content[l.code])
+  const setContent = (code: string, c: TemplateContent | null) => {
+    const content = { ...draft.content }
+    if (c) content[code] = c
+    else delete content[code]
+    setDraft({ ...draft, content })
+  }
+  const example = {
+    channel: t.channel,
+    to: t.channel === 'email' ? 'crew@example.com' : '+923005550731',
+    template: t.name,
+    ...(langs.length > 1 ? { lang: 'ur' } : {}),
+    vars,
+  }
+
+  return (
+    <section
+      aria-labelledby="mt-title"
+      className="flex min-w-0 flex-[999_1_640px] flex-col gap-4 rounded-xl border border-border bg-white px-5 py-[18px]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id="mt-title" className="m-0 font-mono text-lg font-extrabold break-all">
+            {t.name}
+          </h2>
+          <div className="text-[13px] text-muted-foreground">
+            {t.project} · email · sent {t.sent_today} today · v{t.version}, edited {formatDate(t.updated_at)} by {t.updated_by}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => setTesting(true)} disabled={changed} title={changed ? 'Save first' : undefined}>
+            Send test
+          </Button>
+          <Button
+            disabled={!changed || put.isPending}
+            onClick={() => put.mutate({ slug: t.project, name: t.name, body: draft })}
+          >
+            {put.isPending ? 'Saving…' : `Save as v${t.version + 1}`}
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label="Template actions">
+                <EllipsisIcon className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {changed ? <DropdownMenuItem onSelect={() => setDraft(draftOf(t))}>Discard changes</DropdownMenuItem> : null}
+              <DropdownMenuItem tone="danger" onSelect={() => setDeleting(true)}>
+                Delete template
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+
+      <Field label="Description" htmlFor="tpl-desc">
+        <Input
+          id="tpl-desc"
+          value={draft.description}
+          onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+          placeholder="What this message is for"
+        />
+      </Field>
+
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
+        {langs.map((l) => (
+          <LanguageEditor
+            key={l.code}
+            code={l.code}
+            label={l.label}
+            c={draft.content[l.code]}
+            onChange={(c) => setContent(l.code, c)}
+            onRemove={() => setContent(l.code, null)}
+            canRemove={langs.length > 1}
+            vars={vars}
+          />
+        ))}
+      </div>
+      {missingLangs.length ? (
+        <div>
+          {missingLangs.map((l) => (
+            <Button
+              key={l.code}
+              variant="secondary"
+              size="sm"
+              onClick={() => setContent(l.code, { subject: '', text: '' })}
+            >
+              <PlusIcon className="size-4" />
+              Add {l.label} version
+            </Button>
+          ))}
+        </div>
+      ) : null}
+
+      <VariablesEditor
+        value={draft.variables}
+        onChange={(variables) => setDraft({ ...draft, variables })}
+        detected={detected}
+      />
+
+      {put.error ? <Alert tone="danger">{errorMessage(put.error)}</Alert> : null}
+
+      <code className="rounded-lg bg-[#06121B] px-3.5 py-3 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E5EAEE]">
+        {`POST /v1/projects/${t.project}/messages  ${JSON.stringify(example)}`}
+      </code>
+
+      <TestDialog key={`${t.id}-test`} t={t} open={testing} onOpenChange={setTesting} />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete ${t.name}?`}
+        description={<>Products sending with this template get an error until it exists again. Sent messages stay in the log.</>}
+        confirmLabel="Delete template"
+        onConfirm={() => remove.mutateAsync({ slug: t.project, name: t.name })}
+      />
+    </section>
+  )
+}
+
+function NewTemplateDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean
+  onOpenChange: (o: boolean) => void
+  onCreated: (id: string) => void
+}) {
+  const projects = useProjects()
+  const put = usePutTemplate()
+  const [project, setProject] = useState('')
+  const [name, setName] = useState('')
+  const [subject, setSubject] = useState('')
+  const [text, setText] = useState('')
+  const nameOk = /^[a-z0-9][a-z0-9_]{0,63}$/.test(name)
+  const ready = project && nameOk && subject.trim() && text.trim()
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!ready) return
+    const t = await put
+      .mutateAsync({
+        slug: project,
+        name,
+        body: {
+          channel: 'email',
+          description: '',
+          content: { en: { subject, text } },
+          variables: markers(subject, text).map((n) => ({ name: n, required: true, sample: '' })),
+        },
+      })
+      .catch(() => null)
+    if (t) {
+      onOpenChange(false)
+      onCreated(t.id)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-[560px]">
+        <DialogHeader>
+          <DialogTitle>New template</DialogTitle>
+          <DialogDescription>
+            An email template. Start with English; add Urdu, HTML and sample values next. WhatsApp
+            templates come with Floor&apos;s WhatsApp numbers.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+            <Field label="Project" htmlFor="nt-project">
+              <Select
+                id="nt-project"
+                value={project}
+                onValueChange={setProject}
+                placeholder="Choose…"
+                options={(projects.data ?? []).map((p) => ({ value: p.slug, label: `${p.slug} · ${p.name}` }))}
+              />
+            </Field>
+            <Field label="Name" htmlFor="nt-name" error={name && !nameOk ? 'Lowercase letters, digits and _' : null}>
+              <Input id="nt-name" value={name} onChange={(e) => setName(e.target.value.trim())} placeholder="sl_fault_alert" className="font-mono" />
+            </Field>
+          </div>
+          <Field label="Subject" htmlFor="nt-subject">
+            <Input id="nt-subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Fault at {{device}}" />
+          </Field>
+          <Field label="Text" htmlFor="nt-text" hint="Mark variables as {{name}}; they're listed for you.">
+            <Textarea
+              id="nt-text"
+              rows={5}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              className="font-sans text-[14px]"
+              placeholder="Switch {{switch}} at {{device}} is not responding."
+            />
+          </Field>
+          {put.error ? <Alert tone="danger">{errorMessage(put.error)}</Alert> : null}
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit" disabled={!ready || put.isPending}>{put.isPending ? 'Creating…' : 'Create template'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function TemplatesTab() {
+  const templates = useTemplates()
+  const [picked, setPicked] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [createKey, setCreateKey] = useState(0)
+  const list = templates.data ?? []
+  const selected = list.find((t) => t.id === picked) ?? list[0]
+  const openCreate = () => {
+    setCreateKey((k) => k + 1)
+    setCreating(true)
+  }
+
+  return (
+    <>
+      <MessagingHeader
+        title="Templates"
+        description="Products send by template name; Floor fills the variables and picks English or Urdu per message."
+        actions={
+          <Button onClick={openCreate}>
+            <PlusIcon className="size-4" />
+            New template
+          </Button>
+        }
+      />
+      {templates.error ? <Alert tone="danger">{errorMessage(templates.error)}</Alert> : null}
+      {templates.isSuccess && list.length === 0 ? (
+        <Card className="flex flex-col items-start gap-3 px-6 py-8">
+          <h2 className="m-0 text-base font-bold">No templates yet</h2>
+          <p className="m-0 max-w-[560px] text-subtle">
+            A template keeps a message&apos;s wording in Floor, in English and Urdu, so products only send
+            its name and the values.
+          </p>
+          <Button onClick={openCreate}>
+            <PlusIcon className="size-4" />
+            New template
+          </Button>
+        </Card>
+      ) : null}
+
+      {list.length ? (
+        <div className="flex flex-wrap items-start gap-4">
+          <section aria-label="Template list" className="min-w-0 flex-[1_1_280px] rounded-xl border border-border bg-white p-2">
+            <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+              {list.map((t) => {
+                const on = selected?.id === t.id
+                return (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      aria-current={on ? 'true' : undefined}
+                      onClick={() => setPicked(t.id)}
+                      className={cn(
+                        'block w-full cursor-pointer rounded-lg border-0 px-3 py-2.5 text-left',
+                        on ? 'bg-accent' : 'bg-transparent hover:bg-muted',
+                      )}
+                    >
+                      <div className={cn('font-mono font-medium break-all', on ? 'text-accent-foreground' : 'text-heading')}>
+                        {t.name}
+                      </div>
+                      <div className="text-[12px] text-subtle">
+                        <span style={{ color: projectColor(t.project) }}>{t.project}</span> · Email ·{' '}
+                        {Object.keys(t.content).map((l) => l.toUpperCase()).join(', ')} · v{t.version}
+                      </div>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+          {selected ? <TemplateEditor key={`${selected.id}-${selected.version}`} t={selected} /> : null}
+        </div>
+      ) : null}
+
+      <NewTemplateDialog key={createKey} open={creating} onOpenChange={setCreating} onCreated={setPicked} />
+    </>
+  )
+}

@@ -1,0 +1,38 @@
+[package]
+name = "floor-notify"
+description = "Floor notify module: email over SMTP (later WhatsApp and push), templates, message log"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+floor-api.workspace = true
+floor-core.workspace = true
+floor-identity.workspace = true
+floor-jobs.workspace = true
+floor-webhooks.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+hickory-resolver.workspace = true
+lettre.workspace = true
+rand_core.workspace = true
+rsa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tokio = { workspace = true, features = ["io-util"] }
+tower.workspace = true
+
+[lints]
+workspace = true

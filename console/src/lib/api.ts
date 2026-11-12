@@ -636,6 +636,140 @@ export interface WebhookDeliveryDetail extends WebhookDelivery {
   last_response?: string | null
 }
 
+// Messaging -----------------------------------------------------------------------------------
+
+export type Channel = 'email' | 'whatsapp'
+export type MessageStatus = 'queued' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'received'
+
+export interface MessageEvent {
+  status: MessageStatus
+  at: string
+  note?: string | null
+}
+
+export interface Message {
+  id: string
+  project?: string | null
+  channel: Channel
+  direction: 'out' | 'in'
+  status: MessageStatus
+  to: string
+  from: string
+  from_name: string
+  template?: string | null
+  template_version?: number | null
+  lang?: string | null
+  subject?: string | null
+  preview: string
+  attempts: number
+  error?: string | null
+  next_attempt_at?: string | null
+  sent_by: string
+  idempotency_key?: string | null
+  created_at: string
+  updated_at: string
+  events: MessageEvent[]
+}
+
+export interface MessageDetail extends Message {
+  text: string
+  html?: string | null
+  provider_ref?: string | null
+}
+
+export interface MessageStats {
+  total: number
+  queued: number
+  sent: number
+  delivered: number
+  read: number
+  failed: number
+  received: number
+}
+
+export interface TemplateVariable {
+  name: string
+  required: boolean
+  sample: string
+}
+
+export interface TemplateContent {
+  subject?: string | null
+  text: string
+  html?: string | null
+}
+
+export interface MessageTemplate {
+  id: string
+  project: string
+  name: string
+  channel: Channel
+  description: string
+  content: Record<string, TemplateContent>
+  variables: TemplateVariable[]
+  version: number
+  updated_at: string
+  updated_by: string
+  sent_today: number
+}
+
+export interface PutTemplate {
+  channel: Channel
+  description: string
+  content: Record<string, TemplateContent>
+  variables: TemplateVariable[]
+}
+
+export interface DnsRecord {
+  purpose: 'SPF' | 'DKIM' | 'DMARC'
+  kind: string
+  name: string
+  value: string
+  ok: boolean
+}
+
+export interface EmailDomain {
+  id: string
+  project?: string | null
+  domain: string
+  spf: 'pass' | 'missing' | 'mismatch'
+  dkim: 'pass' | 'missing' | 'mismatch'
+  dmarc?: string | null
+  checked_at?: string | null
+  check_error?: string | null
+  can_send: boolean
+  records: DnsRecord[]
+  senders: string[]
+}
+
+export interface EmailSender {
+  id: string
+  project?: string | null
+  address: string
+  name: string
+  domain: string
+  can_send: boolean
+}
+
+export interface Suppression {
+  address: string
+  reason: 'bounce' | 'complaint' | 'manual'
+  detail: string
+  created_at: string
+  created_by: string
+}
+
+export interface EmailOverview {
+  configured: boolean
+  relay: string
+  enforce_dns: boolean
+  sent_today: number
+  bounce_rate_30d: number
+  suppressed: number
+  domains: EmailDomain[]
+  senders: EmailSender[]
+}
+
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
@@ -889,6 +1023,31 @@ export const api = {
     ),
   redeliverFailed: () =>
     request<{ requeued: number }>('POST', '/v1/webhooks/deliveries/redeliver-failed'),
+  messages: (params: { status?: string; project?: string; limit?: number } = {}) =>
+    request<Message[]>('GET', `/v1/messages${qs(params)}`),
+  messageStats: () => request<MessageStats>('GET', '/v1/messages/stats'),
+  message: (id: string) => request<MessageDetail>('GET', `/v1/messages/${enc(id)}`),
+  retryMessage: (id: string) => request<Message>('POST', `/v1/messages/${enc(id)}/retry`),
+  templates: () => request<MessageTemplate[]>('GET', '/v1/templates'),
+  putTemplate: (slug: string, name: string, body: PutTemplate) =>
+    request<MessageTemplate>('PUT', `/v1/projects/${enc(slug)}/templates/${enc(name)}`, body),
+  deleteTemplate: (slug: string, name: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/templates/${enc(name)}`),
+  testTemplate: (slug: string, name: string, body: { to: string; lang?: string }) =>
+    request<Message>('POST', `/v1/projects/${enc(slug)}/templates/${enc(name)}/test`, body),
+  email: () => request<EmailOverview>('GET', '/v1/email'),
+  addEmailDomain: (body: { domain: string; project?: string }) =>
+    request<EmailDomain>('POST', '/v1/email/domains', body),
+  checkEmailDomain: (id: string) => request<EmailDomain>('POST', `/v1/email/domains/${enc(id)}/check`),
+  removeEmailDomain: (id: string) => request<void>('DELETE', `/v1/email/domains/${enc(id)}`),
+  addEmailSender: (body: { address: string; name: string; project?: string }) =>
+    request<EmailSender>('POST', '/v1/email/senders', body),
+  removeEmailSender: (id: string) => request<void>('DELETE', `/v1/email/senders/${enc(id)}`),
+  suppressions: () => request<Suppression[]>('GET', '/v1/email/suppressions'),
+  addSuppression: (body: { address: string; detail: string }) =>
+    request<void>('POST', '/v1/email/suppressions', body),
+  removeSuppression: (address: string) =>
+    request<void>('DELETE', `/v1/email/suppressions/${enc(address)}`),
   ingestRules: () => request<IngestRule[]>('GET', '/v1/ingest'),
   putIngestRule: (slug: string, name: string, body: PutIngestRule) =>
     request<IngestRule>('PUT', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`, body),

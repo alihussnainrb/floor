@@ -8,6 +8,9 @@ import { ComingSoon } from '@/pages/ComingSoon'
 import { DatabasesTab } from '@/pages/data/DatabasesTab'
 import { DataLayout } from '@/pages/data/DataLayout'
 import { StorageTab } from '@/pages/data/StorageTab'
+import { EmailTab } from '@/pages/messaging/EmailTab'
+import { MessageLogTab } from '@/pages/messaging/MessageLogTab'
+import { TemplatesTab } from '@/pages/messaging/TemplatesTab'
 import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
 import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
 import { DeviceDetail } from '@/pages/devices/DeviceDetail'
@@ -60,6 +63,9 @@ export function App() {
           <Route index element={<DatabasesTab />} />
           <Route path="storage" element={<StorageTab />} />
         </Route>
+        <Route path="messaging" element={<TemplatesTab />} />
+        <Route path="messaging/log" element={<MessageLogTab />} />
+        <Route path="messaging/email" element={<EmailTab />} />
         <Route path="webhooks" element={<EndpointsTab />} />
         <Route path="webhooks/deliveries" element={<DeliveriesTab />} />
         {sections

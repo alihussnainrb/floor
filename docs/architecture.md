@@ -220,7 +220,8 @@ without product changes.
 ### Email
 
 - Sent through an SMTP relay (`lettre`), so the provider can be swapped (SES, Brevo, Zoho, …).
-- Each project gets its own sender domain with SPF, DKIM and DMARC.
+- Each project gets its own sender domain with SPF, DKIM and DMARC; Floor signs with the
+  domain's DKIM key and holds mail until SPF and DKIM pass ([docs/messaging.md](messaging.md)).
 - Templates are HTML plus plain text, in English and Urdu.
 - Retries with backoff, and a suppression list for bounces and complaints.
 - `identity` uses it for invites, password resets and MFA codes.
@@ -272,7 +273,8 @@ Operators sign in with their InLights account (email and password); the floord a
 | 3b | Device configuration (desired published retained, reported on `state`, compared per setting; republished when the broker restarts) and commands with acks, failures and timeouts | Done |
 | 3c | `ingest`: rules that write device messages into a project's own database (table created owned by the project's role, hypertable and retention with TimescaleDB), batched every second, with row and rejection counts ([docs/ingest.md](ingest.md)) | Done |
 | 4a | `webhooks`: per-project endpoints and event filters, signed deliveries retried for 24 hours, delivery log and redelivery; device presence and command results go out as events ([docs/webhooks.md](webhooks.md)) | Done |
-| 4b–4c | `notify`: email over SMTP, WhatsApp through OpenWA, Expo push | |
+| 4b | `notify` email: one send API, templates in English and Urdu with versions, DKIM-signed mail through any SMTP relay, sending domains with SPF/DKIM/DMARC checks (mail held until they pass), retries, suppression list, message log, `message.status` webhooks; Messaging console tabs ([docs/messaging.md](messaging.md)) | Done |
+| 4c | `notify` WhatsApp through OpenWA, Expo push | |
 | 5 | `gateway` (Pingora) | |
 | 6 | `runtime` (Rust workers on Wasmtime) | |
 | 7 | `media`, `ai`, firmware and model rollout | |

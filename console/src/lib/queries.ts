@@ -16,6 +16,7 @@ import {
   type CreateInvite,
   type CreateProject,
   type CreateWebhook,
+  type PutTemplate,
   type DeliveryStatus,
   type UpdateWebhook,
   type ProjectRole,
@@ -52,6 +53,13 @@ export const keys = {
   backups: ['backups'] as const,
   ingest: ['ingest'] as const,
   webhooks: ['webhooks'] as const,
+  messaging: ['messaging'] as const,
+  messages: (status: string) => ['messaging', 'messages', status] as const,
+  message: (id: string) => ['messaging', 'message', id] as const,
+  messageStats: ['messaging', 'stats'] as const,
+  templates: ['messaging', 'templates'] as const,
+  email: ['messaging', 'email'] as const,
+  suppressions: ['messaging', 'suppressions'] as const,
   deliveries: (status: string) => ['webhooks', 'deliveries', status] as const,
   delivery: (id: string) => ['webhooks', 'delivery', id] as const,
 }
@@ -580,4 +588,86 @@ export function useRedeliver() {
 
 export function useRedeliverFailed() {
   return useDataMutation(keys.webhooks, () => api.redeliverFailed())
+}
+
+export function useMessages(status: string) {
+  return useQuery({
+    queryKey: keys.messages(status),
+    queryFn: () => api.messages({ status: status || undefined, limit: 200 }),
+    refetchInterval: 5_000,
+  })
+}
+
+export function useMessageStats() {
+  return useQuery({ queryKey: keys.messageStats, queryFn: api.messageStats, refetchInterval: 10_000 })
+}
+
+export function useMessage(id: string | undefined) {
+  return useQuery({
+    queryKey: keys.message(id ?? ''),
+    queryFn: () => api.message(id ?? ''),
+    enabled: !!id,
+    refetchInterval: 5_000,
+  })
+}
+
+export function useTemplates() {
+  return useQuery({ queryKey: keys.templates, queryFn: api.templates })
+}
+
+export function useEmail() {
+  return useQuery({ queryKey: keys.email, queryFn: api.email, refetchInterval: 15_000 })
+}
+
+export function useSuppressions(enabled: boolean) {
+  return useQuery({ queryKey: keys.suppressions, queryFn: api.suppressions, enabled })
+}
+
+// Messaging mutations refresh everything under 'messaging'.
+export function useRetryMessage() {
+  return useDataMutation(keys.messaging, (id: string) => api.retryMessage(id))
+}
+
+export function usePutTemplate() {
+  return useDataMutation(keys.messaging, (v: { slug: string; name: string; body: PutTemplate }) =>
+    api.putTemplate(v.slug, v.name, v.body),
+  )
+}
+
+export function useDeleteTemplate() {
+  return useDataMutation(keys.messaging, (v: { slug: string; name: string }) => api.deleteTemplate(v.slug, v.name))
+}
+
+export function useTestTemplate() {
+  return useDataMutation(keys.messaging, (v: { slug: string; name: string; to: string; lang?: string }) =>
+    api.testTemplate(v.slug, v.name, { to: v.to, lang: v.lang }),
+  )
+}
+
+export function useAddEmailDomain() {
+  return useDataMutation(keys.messaging, (v: { domain: string; project?: string }) => api.addEmailDomain(v))
+}
+
+export function useCheckEmailDomain() {
+  return useDataMutation(keys.messaging, (id: string) => api.checkEmailDomain(id))
+}
+
+export function useRemoveEmailDomain() {
+  return useDataMutation(keys.messaging, (id: string) => api.removeEmailDomain(id))
+}
+
+export function useAddEmailSender() {
+  return useDataMutation(keys.messaging, (v: { address: string; name: string }) => api.addEmailSender(v))
+}
+
+export function useRemoveEmailSender() {
+  return useDataMutation(keys.messaging, (id: string) => api.removeEmailSender(id))
+}
+
+export function useAddSuppression() {
+  return useDataMutation(keys.messaging, (v: { address: string; detail: string }) => api.addSuppression(v))
+}
+
+export function useRemoveSuppression() {
+  return useDataMutation(keys.messaging, (address: string) => api.removeSuppression(address))
 }

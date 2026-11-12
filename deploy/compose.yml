@@ -62,6 +62,16 @@ services:
       timeout: 3s
       retries: 20
 
+  mailpit:
+    <<: *restart
+    # Development SMTP sink: floord sends here (port 1025); the web UI on 8025 shows each email
+    # with its headers, including Floor's DKIM signature. Nothing leaves the machine.
+    image: axllent/mailpit:v1.27
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+
   emqx:
     <<: *restart
     # Same broker and version the products run today. Devices sign in with a Floor device
@@ -182,6 +192,9 @@ services:
       FLOORD_REALTIME__EMQX_API_KEY: floor-dev
       FLOORD_REALTIME__EMQX_API_SECRET: floor-dev-emqx-api-secret-change-me
       FLOORD_DATA__BACKUPS__REPOSITORY: Dev volume pgbackrest-repo (encrypted)
+      FLOORD_NOTIFY__SMTP_URL: smtp://mailpit:1025
+      FLOORD_NOTIFY__RELAY: Mailpit (dev)
+      FLOORD_NOTIFY__ENFORCE_DNS: "false"
       FLOORD_DATA__BLOB__PROVIDER: Garage
       FLOORD_DATA__BLOB__ENDPOINT: http://garage:3900
       FLOORD_DATA__BLOB__PUBLIC_ENDPOINT: http://127.0.0.1:3900

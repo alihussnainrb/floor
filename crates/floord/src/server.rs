@@ -25,6 +25,7 @@ use tower_http::trace::TraceLayer;
 use floor_data::DataState;
 use floor_identity::{IdentityState, require_operator, require_project_caller};
 use floor_jobs::JobsState;
+use floor_notify::NotifyState;
 use floor_realtime::RealtimeState;
 use floor_webhooks::WebhooksState;
 
@@ -42,6 +43,7 @@ pub struct AppParts {
     pub jobs: JobsState,
     pub realtime: RealtimeState,
     pub webhooks: WebhooksState,
+    pub notify: NotifyState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -56,6 +58,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_jobs::http::project_router(parts.jobs.clone()))
         .merge(floor_realtime::control::router(parts.realtime.clone()))
         .merge(floor_webhooks::http::project_router(parts.webhooks.clone()))
+        .merge(floor_notify::http::project_router(parts.notify.clone()))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
             require_project_caller,
@@ -66,6 +69,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_data::http::operator_router(parts.data))
         .merge(floor_jobs::http::operator_router(parts.jobs))
         .merge(floor_webhooks::http::operator_router(parts.webhooks))
+        .merge(floor_notify::http::operator_router(parts.notify))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))

@@ -38,6 +38,13 @@ bucket = "floor-dev"
 access_key_id = "GKf1007de7f1007de7f1007de7"
 secret_access_key = "f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7"
 
+# Email goes to Mailpit (http://127.0.0.1:8025 shows what was sent). Test domains have no DNS,
+# so mail isn't held for SPF/DKIM here; production leaves enforce_dns on.
+[notify]
+smtp_url = "smtp://127.0.0.1:1025"
+relay = "Mailpit (dev)"
+enforce_dns = false
+
 [security]
 master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="
 admin_token = "floor-dev-admin-token-change-me-0000"

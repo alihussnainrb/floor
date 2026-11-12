@@ -136,7 +136,7 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
                   <TableCell>
                     <PresenceBadge present={d.present} missing="Missing on server" />
                   </TableCell>
-                  <TableCell className="w-12 py-1.5 text-right">
+                  <TableCell data-actions className="w-12 py-1.5 text-right">
                     <RowMenu label={`Actions for the ${d.name} database`}>
                       <DropdownMenuItem onSelect={() => onShow({ kind: 'database', slug: d.project })}>
                         Connection details
@@ -276,7 +276,7 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
                       <span className="text-muted-foreground">None</span>
                     )}
                   </TableCell>
-                  <TableCell className="w-12 py-1.5 text-right">
+                  <TableCell data-actions className="w-12 py-1.5 text-right">
                     <RowMenu label={`Actions for the ${n.project} namespace`}>
                       <DropdownMenuItem onSelect={() => setBrowsing(n.project)}>Browse keys</DropdownMenuItem>
                       {cache ? (

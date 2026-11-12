@@ -140,7 +140,7 @@ function BlobCard() {
                   <TableCell>{p.bytes === null ? '—' : formatBytes(p.bytes)}</TableCell>
                   <TableCell>{p.objects === null ? '—' : p.objects.toLocaleString()}</TableCell>
                   <TableCell>{lifecycle(p)}</TableCell>
-                  <TableCell className="w-12 py-1.5 text-right">
+                  <TableCell data-actions className="w-12 py-1.5 text-right">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" aria-label={`Actions for ${p.project}/`}>
@@ -226,7 +226,7 @@ function QueuesCard() {
                 </TableCell>
                 <TableCell>{q.done_24h.toLocaleString()}</TableCell>
                 <TableCell className={q.failed > 0 ? 'font-semibold text-destructive' : ''}>{q.failed}</TableCell>
-                <TableCell className="w-12 py-1.5 text-right">
+                <TableCell data-actions className="w-12 py-1.5 text-right">
                   <Button variant="ghost" size="sm" onClick={() => setOpen(q)}>
                     Jobs
                   </Button>
@@ -331,7 +331,7 @@ function CronCard() {
                     <span className="text-muted-foreground">Not yet</span>
                   )}
                 </TableCell>
-                <TableCell className="w-12 py-1.5 text-right">
+                <TableCell data-actions className="w-12 py-1.5 text-right">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" aria-label={`Actions for ${c.project}/${c.name}`}>

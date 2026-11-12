@@ -1,0 +1,592 @@
+//! `floor messages`, `floor templates` and `floor email`: sending, the message log, templates,
+//! sending domains, senders and the suppression list.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, bail};
+use clap::Subcommand;
+use floor_api::{
+    AddSuppression, Channel, CreateEmailDomain, CreateEmailSender, EmailDomain, EmailOverview,
+    EmailSender, Message, MessageDetail, MessageStats, PutTemplate, SendMessage, Suppression,
+    Template, TestTemplate,
+};
+use reqwest::Method;
+use serde_json::Value;
+use time::format_description::well_known::Rfc3339;
+
+use crate::client::Client;
+use crate::{print_json, print_table};
+
+#[derive(Subcommand)]
+pub enum MessagesCmd {
+    /// Send an email: a template with variables, or a subject and text.
+    Send {
+        project: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        template: Option<String>,
+        /// `en` or `ur`.
+        #[arg(long)]
+        lang: Option<String>,
+        /// A template variable, `name=value`; repeat for several.
+        #[arg(long = "var", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+        #[arg(long)]
+        subject: Option<String>,
+        #[arg(long)]
+        text: Option<String>,
+        /// A file with the HTML body.
+        #[arg(long)]
+        html_file: Option<PathBuf>,
+        /// A sender address of the project; defaults to its first.
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long)]
+        idempotency_key: Option<String>,
+    },
+    /// The message log, newest first.
+    List {
+        #[arg(long)]
+        project: Option<String>,
+        /// queued, sent, delivered, read, failed or received.
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+    },
+    /// One message with its timeline and bodies.
+    Show { id: String },
+    /// Send a failed message again.
+    Retry { id: String },
+    /// Counts by status over 30 days.
+    Stats {
+        #[arg(long)]
+        project: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TemplatesCmd {
+    List {
+        #[arg(long)]
+        project: Option<String>,
+    },
+    Show {
+        project: String,
+        name: String,
+    },
+    /// Create a template or save its next version from a JSON file:
+    /// {"channel": "email", "content": {"en": {"subject", "text", "html"}, "ur": {…}},
+    ///  "variables": [{"name", "required", "sample"}]}
+    Put {
+        project: String,
+        name: String,
+        #[arg(long)]
+        file: PathBuf,
+    },
+    /// Send the template with its sample values.
+    Test {
+        project: String,
+        name: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        lang: Option<String>,
+    },
+    Delete {
+        project: String,
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum EmailCmd {
+    /// The relay, today's numbers, domains (with their DNS checks) and senders.
+    Status,
+    /// Add a sending domain (Floor makes its DKIM key) and print the DNS records it needs.
+    AddDomain {
+        domain: String,
+        /// Leave out for the platform's own domain.
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Check a domain's SPF, DKIM and DMARC records now.
+    CheckDomain {
+        domain: String,
+    },
+    RemoveDomain {
+        domain: String,
+    },
+    /// Add a From address on one of the sending domains.
+    AddSender {
+        address: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        project: Option<String>,
+    },
+    RemoveSender {
+        address: String,
+    },
+    /// Addresses Floor won't send to.
+    Suppressions,
+    Suppress {
+        address: String,
+        #[arg(long, default_value = "")]
+        detail: String,
+    },
+    Unsuppress {
+        address: String,
+    },
+}
+
+fn parse_var(s: &str) -> Result<(String, String), String> {
+    s.split_once('=')
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .ok_or_else(|| "use name=value".to_owned())
+}
+
+fn when(t: time::OffsetDateTime) -> String {
+    t.format(&Rfc3339).unwrap_or_default()
+}
+
+fn status_word<T: serde::Serialize>(s: &T) -> String {
+    serde_json::to_value(s)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn message_rows(list: &[Message]) {
+    let rows: Vec<[String; 6]> = list
+        .iter()
+        .map(|m| {
+            [
+                m.id.to_string(),
+                when(m.created_at),
+                m.project.clone().unwrap_or_else(|| "platform".into()),
+                m.to.clone(),
+                m.template
+                    .clone()
+                    .or_else(|| m.subject.clone())
+                    .unwrap_or_default(),
+                match &m.error {
+                    Some(e) => format!("{} · {e}", status_word(&m.status)),
+                    None => status_word(&m.status),
+                },
+            ]
+        })
+        .collect();
+    print_table(
+        [
+            "ID",
+            "CREATED",
+            "PROJECT",
+            "TO",
+            "TEMPLATE / SUBJECT",
+            "STATUS",
+        ],
+        &rows,
+    );
+}
+
+pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::Result<()> {
+    match cmd {
+        MessagesCmd::Send {
+            project,
+            to,
+            template,
+            lang,
+            vars,
+            subject,
+            text,
+            html_file,
+            from,
+            idempotency_key,
+        } => {
+            let html = match html_file {
+                Some(p) => Some(
+                    std::fs::read_to_string(&p)
+                        .with_context(|| format!("reading {}", p.display()))?,
+                ),
+                None => None,
+            };
+            let m: Message = client
+                .call(
+                    Method::POST,
+                    &format!("/v1/projects/{project}/messages"),
+                    &SendMessage {
+                        channel: Some(Channel::Email),
+                        to,
+                        from,
+                        template,
+                        lang,
+                        vars: vars
+                            .into_iter()
+                            .map(|(k, v)| (k, Value::String(v)))
+                            .collect(),
+                        subject,
+                        text,
+                        html,
+                        idempotency_key,
+                    },
+                )
+                .await?;
+            if json {
+                return print_json(&m);
+            }
+            println!("{} {} → {}", status_word(&m.status), m.id, m.to);
+            if let Some(e) = &m.error {
+                println!("  {e}");
+            }
+        }
+        MessagesCmd::List {
+            project,
+            status,
+            limit,
+        } => {
+            let mut path = format!("/v1/messages?limit={limit}");
+            if let Some(p) = &project {
+                path.push_str(&format!("&project={p}"));
+            }
+            if let Some(s) = &status {
+                path.push_str(&format!("&status={s}"));
+            }
+            let list: Vec<Message> = client.get(&path).await?;
+            if json {
+                return print_json(&list);
+            }
+            message_rows(&list);
+        }
+        MessagesCmd::Show { id } => {
+            let d: MessageDetail = client.get(&format!("/v1/messages/{id}")).await?;
+            if json {
+                return print_json(&d);
+            }
+            let m = &d.message;
+            println!("Message   {}", m.id);
+            println!("Status    {}", status_word(&m.status));
+            println!("From      {} <{}>", m.from_name, m.from);
+            println!("To        {}", m.to);
+            if let Some(t) = &m.template {
+                println!(
+                    "Template  {t} v{} · {}",
+                    m.template_version.unwrap_or_default(),
+                    m.lang.as_deref().unwrap_or("en")
+                );
+            }
+            println!("Subject   {}", m.subject.as_deref().unwrap_or_default());
+            println!("Sent by   {}", m.sent_by);
+            if let Some(r) = &d.provider_ref {
+                println!("Relay     {r}");
+            }
+            println!();
+            for e in &m.events {
+                println!(
+                    "  {}  {}{}",
+                    when(e.at),
+                    status_word(&e.status),
+                    e.note
+                        .as_ref()
+                        .map(|n| format!(" · {n}"))
+                        .unwrap_or_default()
+                );
+            }
+            println!("\n{}", d.text);
+        }
+        MessagesCmd::Retry { id } => {
+            let m: Message = client
+                .post_empty(&format!("/v1/messages/{id}/retry"))
+                .await?;
+            println!("{} queued again", m.id);
+        }
+        MessagesCmd::Stats { project } => {
+            let path = match &project {
+                Some(p) => format!("/v1/messages/stats?project={p}"),
+                None => "/v1/messages/stats".into(),
+            };
+            let s: MessageStats = client.get(&path).await?;
+            if json {
+                return print_json(&s);
+            }
+            println!(
+                "{} messages in 30 days: {} queued, {} sent, {} delivered, {} read, {} failed, {} received",
+                s.total, s.queued, s.sent, s.delivered, s.read, s.failed, s.received
+            );
+        }
+    }
+    Ok(())
+}
+
+pub async fn templates(client: &Client, cmd: TemplatesCmd, json: bool) -> anyhow::Result<()> {
+    match cmd {
+        TemplatesCmd::List { project } => {
+            let path = match &project {
+                Some(p) => format!("/v1/projects/{p}/templates"),
+                None => "/v1/templates".into(),
+            };
+            let list: Vec<Template> = client.get(&path).await?;
+            if json {
+                return print_json(&list);
+            }
+            let rows: Vec<[String; 5]> = list
+                .iter()
+                .map(|t| {
+                    [
+                        t.project.clone(),
+                        t.name.clone(),
+                        status_word(&t.channel),
+                        t.content.keys().cloned().collect::<Vec<_>>().join(", "),
+                        format!("v{} · {} today", t.version, t.sent_today),
+                    ]
+                })
+                .collect();
+            print_table(
+                ["PROJECT", "TEMPLATE", "CHANNEL", "LANGUAGES", "VERSION"],
+                &rows,
+            );
+        }
+        TemplatesCmd::Show { project, name } => {
+            let t: Template = client
+                .get(&format!("/v1/projects/{project}/templates/{name}"))
+                .await?;
+            print_json(&t)?;
+        }
+        TemplatesCmd::Put {
+            project,
+            name,
+            file,
+        } => {
+            let raw = std::fs::read_to_string(&file)
+                .with_context(|| format!("reading {}", file.display()))?;
+            let body: PutTemplate = serde_json::from_str(&raw)
+                .context("the file isn't a template (see floor templates put --help)")?;
+            let t: Template = client
+                .call(
+                    Method::PUT,
+                    &format!("/v1/projects/{project}/templates/{name}"),
+                    &body,
+                )
+                .await?;
+            if json {
+                return print_json(&t);
+            }
+            println!("Saved {}/{} v{}", t.project, t.name, t.version);
+        }
+        TemplatesCmd::Test {
+            project,
+            name,
+            to,
+            lang,
+        } => {
+            let m: Message = client
+                .call(
+                    Method::POST,
+                    &format!("/v1/projects/{project}/templates/{name}/test"),
+                    &TestTemplate { to, lang },
+                )
+                .await?;
+            println!("Queued test {} → {}", m.id, m.to);
+        }
+        TemplatesCmd::Delete { project, name } => {
+            client
+                .no_content::<()>(
+                    Method::DELETE,
+                    &format!("/v1/projects/{project}/templates/{name}"),
+                    None,
+                )
+                .await?;
+            println!("Deleted {project}/{name}");
+        }
+    }
+    Ok(())
+}
+
+fn print_domain(d: &EmailDomain) {
+    println!(
+        "{} ({}) · SPF {} · DKIM {} · DMARC {}{}",
+        d.domain,
+        d.project.as_deref().unwrap_or("platform"),
+        d.spf,
+        d.dkim,
+        d.dmarc
+            .as_deref()
+            .map(|p| format!("p={p}"))
+            .unwrap_or_else(|| "missing".into()),
+        if d.can_send { "" } else { " · sending paused" }
+    );
+    for r in d.records.iter().filter(|r| !r.ok) {
+        println!(
+            "  add {} {} {}\n      {}",
+            r.purpose, r.kind, r.name, r.value
+        );
+    }
+}
+
+async fn domain_id(client: &Client, domain: &str) -> anyhow::Result<uuid::Uuid> {
+    let o: EmailOverview = client.get("/v1/email").await?;
+    o.domains
+        .iter()
+        .find(|d| d.domain == domain.to_ascii_lowercase())
+        .map(|d| d.id)
+        .with_context(|| format!("{domain} isn't a sending domain"))
+}
+
+pub async fn email(client: &Client, cmd: EmailCmd, json: bool) -> anyhow::Result<()> {
+    match cmd {
+        EmailCmd::Status => {
+            let o: EmailOverview = client.get("/v1/email").await?;
+            if json {
+                return print_json(&o);
+            }
+            if !o.configured {
+                println!("Email is off: floord has no notify.smtp_url");
+            }
+            println!(
+                "Relay {} · {} sent today · {:.1}% failed over 30 days · {} suppressed{}",
+                o.relay,
+                o.sent_today,
+                o.bounce_rate_30d,
+                o.suppressed,
+                if o.enforce_dns {
+                    ""
+                } else {
+                    " · DNS not enforced"
+                }
+            );
+            println!();
+            for d in &o.domains {
+                print_domain(d);
+            }
+            if !o.senders.is_empty() {
+                println!();
+                let rows: Vec<[String; 3]> = o
+                    .senders
+                    .iter()
+                    .map(|s| {
+                        [
+                            s.address.clone(),
+                            s.name.clone(),
+                            s.project.clone().unwrap_or_else(|| "platform".into()),
+                        ]
+                    })
+                    .collect();
+                print_table(["SENDER", "NAME", "PROJECT"], &rows);
+            }
+        }
+        EmailCmd::AddDomain { domain, project } => {
+            let d: EmailDomain = client
+                .call(
+                    Method::POST,
+                    "/v1/email/domains",
+                    &CreateEmailDomain { domain, project },
+                )
+                .await?;
+            if json {
+                return print_json(&d);
+            }
+            print_domain(&d);
+        }
+        EmailCmd::CheckDomain { domain } => {
+            let id = domain_id(client, &domain).await?;
+            let d: EmailDomain = client
+                .post_empty(&format!("/v1/email/domains/{id}/check"))
+                .await?;
+            if json {
+                return print_json(&d);
+            }
+            print_domain(&d);
+        }
+        EmailCmd::RemoveDomain { domain } => {
+            let id = domain_id(client, &domain).await?;
+            client
+                .no_content::<()>(Method::DELETE, &format!("/v1/email/domains/{id}"), None)
+                .await?;
+            println!("Removed {domain} and its senders");
+        }
+        EmailCmd::AddSender {
+            address,
+            name,
+            project,
+        } => {
+            let s: EmailSender = client
+                .call(
+                    Method::POST,
+                    "/v1/email/senders",
+                    &CreateEmailSender {
+                        address,
+                        name,
+                        project,
+                    },
+                )
+                .await?;
+            println!(
+                "Added {} <{}>{}",
+                s.name,
+                s.address,
+                if s.can_send {
+                    ""
+                } else {
+                    " (paused until its domain's DNS passes)"
+                }
+            );
+        }
+        EmailCmd::RemoveSender { address } => {
+            let o: EmailOverview = client.get("/v1/email").await?;
+            let Some(s) = o
+                .senders
+                .iter()
+                .find(|s| s.address == address.to_ascii_lowercase())
+            else {
+                bail!("{address} isn't a sender");
+            };
+            client
+                .no_content::<()>(Method::DELETE, &format!("/v1/email/senders/{}", s.id), None)
+                .await?;
+            println!("Removed {address}");
+        }
+        EmailCmd::Suppressions => {
+            let list: Vec<Suppression> = client.get("/v1/email/suppressions").await?;
+            if json {
+                return print_json(&list);
+            }
+            let rows: Vec<[String; 4]> = list
+                .iter()
+                .map(|s| {
+                    [
+                        s.address.clone(),
+                        s.reason.clone(),
+                        when(s.created_at),
+                        s.detail.clone(),
+                    ]
+                })
+                .collect();
+            print_table(["ADDRESS", "REASON", "SINCE", "DETAIL"], &rows);
+        }
+        EmailCmd::Suppress { address, detail } => {
+            client
+                .no_content(
+                    Method::POST,
+                    "/v1/email/suppressions",
+                    Some(&AddSuppression {
+                        address: address.clone(),
+                        detail,
+                    }),
+                )
+                .await?;
+            println!("Floor won't send to {address}");
+        }
+        EmailCmd::Unsuppress { address } => {
+            client
+                .no_content::<()>(
+                    Method::DELETE,
+                    &format!("/v1/email/suppressions/{address}"),
+                    None,
+                )
+                .await?;
+            println!("Removed {address} from the suppression list");
+        }
+    }
+    Ok(())
+}

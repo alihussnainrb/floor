@@ -22,6 +22,8 @@ pub struct Config {
     /// floord's MQTT bridge (device presence, MQTT channels on the realtime hub).
     pub realtime: Option<RealtimeConfig>,
     #[serde(default)]
+    pub notify: NotifyConfig,
+    #[serde(default)]
     pub log: LogConfig,
 }
 
@@ -86,6 +88,35 @@ pub struct RealtimeConfig {
     pub emqx_api: Option<String>,
     pub emqx_api_key: Option<String>,
     pub emqx_api_secret: Option<Redacted>,
+}
+
+/// Messaging: email through an SMTP relay.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct NotifyConfig {
+    /// `smtps://user:pass@host:465` or `smtp://user:pass@host:587?tls=required`; in development
+    /// `smtp://127.0.0.1:1025` (Mailpit). Unset turns email off.
+    pub smtp_url: Option<Redacted>,
+    /// How the relay is shown in the console, e.g. `Amazon SES · ap-southeast-1`.
+    pub relay: String,
+    /// Hold mail from domains whose SPF or DKIM don't pass. Turn off only in development.
+    pub enforce_dns: bool,
+    /// The relay's SPF include (`amazonses.com`), for the SPF record domains are asked to add.
+    pub spf_include: Option<String>,
+    /// Where DMARC reports go, for the suggested DMARC record.
+    pub dmarc_rua: Option<String>,
+}
+
+impl Default for NotifyConfig {
+    fn default() -> Self {
+        Self {
+            smtp_url: None,
+            relay: String::new(),
+            enforce_dns: true,
+            spf_include: None,
+            dmarc_rua: None,
+        }
+    }
 }
 
 /// Where project databases and caches live.

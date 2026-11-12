@@ -1,0 +1,283 @@
+import { CheckIcon, CopyIcon } from 'lucide-react'
+import { useState } from 'react'
+
+import { LangText, MessageBadge, MessagingHeader, maskRecipient } from '@/components/messaging/shared'
+import { projectColor } from '@/components/ProjectAvatar'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { errorMessage, type Message, type MessageStats } from '@/lib/api'
+import { useMessage, useMessageStats, useMessages, useRetryMessage } from '@/lib/queries'
+import { cn, formatClock } from '@/lib/utils'
+
+const FILTERS: { value: string; label: string; count: (s: MessageStats) => number }[] = [
+  { value: '', label: 'All', count: (s) => s.total },
+  { value: 'queued', label: 'Queued', count: (s) => s.queued },
+  { value: 'sent', label: 'Sent', count: (s) => s.sent },
+  { value: 'delivered', label: 'Delivered', count: (s) => s.delivered },
+  { value: 'read', label: 'Read', count: (s) => s.read },
+  { value: 'failed', label: 'Failed', count: (s) => s.failed },
+  { value: 'received', label: 'Received', count: (s) => s.received },
+]
+
+function channelLabel(m: Message) {
+  return m.channel === 'email' ? 'Email' : 'WhatsApp'
+}
+
+/** "↑ sl_fault_alert · Urdu → crew@…" */
+function headline(m: Message) {
+  const arrow = m.direction === 'in' ? '↓' : '↑'
+  const what = m.template
+    ? `${m.channel === 'email' ? 'Email · ' : ''}${m.template}${m.lang ? ` · ${m.lang === 'ur' ? 'Urdu' : 'English'}` : ''}`
+    : `${channelLabel(m)} · ${m.subject ?? 'message'}`
+  return `${arrow} ${what} → ${maskRecipient(m.to)}`
+}
+
+/** The request a product would make to send this again. */
+function requestFor(m: Message) {
+  const body: Record<string, unknown> = { channel: m.channel, to: m.to }
+  if (m.template) {
+    body.template = m.template
+    if (m.lang) body.lang = m.lang
+    body.vars = {}
+  } else {
+    body.subject = m.subject
+    body.text = m.preview
+  }
+  return `POST /v1/projects/${m.project ?? '<project>'}/messages\n${JSON.stringify(body, null, 2)}`
+}
+
+function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
+  const detail = useMessage(m.id)
+  const retry = useRetryMessage()
+  const [copied, setCopied] = useState(false)
+  const full = detail.data
+  return (
+    <aside
+      aria-labelledby="ml-detail"
+      className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5 rounded-xl border border-border bg-white px-5 py-[18px]"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 id="ml-detail" className="m-0 text-base font-bold break-words text-heading">
+            {m.template ?? m.subject ?? channelLabel(m)}
+          </h2>
+          <div className="font-mono text-[13px] break-all text-muted-foreground">{m.id}</div>
+        </div>
+        <MessageBadge status={m.status} />
+      </div>
+
+      <dl className="m-0 grid grid-cols-[80px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
+        <dt className="text-muted-foreground">To</dt>
+        <dd className="m-0 font-mono break-all">{m.to}</dd>
+        <dt className="text-muted-foreground">From</dt>
+        <dd className="m-0 break-all">
+          {m.from_name ? `${m.from_name} · ` : ''}
+          {m.from}
+        </dd>
+        <dt className="text-muted-foreground">Sent by</dt>
+        <dd className="m-0 break-words">{m.sent_by}</dd>
+        {m.template ? (
+          <>
+            <dt className="text-muted-foreground">Template</dt>
+            <dd className="m-0">
+              {m.template} v{m.template_version} · {m.lang === 'ur' ? 'Urdu' : 'English'}
+            </dd>
+          </>
+        ) : null}
+        {m.subject ? (
+          <>
+            <dt className="text-muted-foreground">Subject</dt>
+            <dd className="m-0 break-words">
+              <LangText lang={m.lang}>{m.subject}</LangText>
+            </dd>
+          </>
+        ) : null}
+      </dl>
+
+      <ol className="m-0 flex list-none flex-col gap-2.5 border-l-2 border-border py-0 pr-0 pl-3.5 text-[13px]">
+        {m.events.map((e, i) => (
+          <li key={i}>
+            <div
+              className={cn(
+                'font-semibold',
+                e.status === 'failed' ? 'text-destructive' : 'text-heading',
+              )}
+            >
+              {e.status === 'sent' && m.channel === 'email' ? 'Handed to the relay' : e.status.charAt(0).toUpperCase() + e.status.slice(1)}
+            </div>
+            <div className="break-words text-muted-foreground">
+              {formatClock(e.at)}
+              {e.note ? ` · ${e.note}` : ''}
+            </div>
+          </li>
+        ))}
+        {m.status === 'queued' && m.error ? (
+          <li>
+            <div className="font-semibold text-warning">Waiting</div>
+            <div className="break-words text-muted-foreground">
+              {m.error}
+              {m.next_attempt_at ? ` · next try ${formatClock(m.next_attempt_at)}` : ''}
+            </div>
+          </li>
+        ) : null}
+      </ol>
+
+      <div>
+        <div className="mb-1 text-[13px] font-semibold text-heading">Text</div>
+        <div className="max-h-[220px] overflow-y-auto rounded-lg border border-border bg-background px-3 py-2.5 text-[13px] whitespace-pre-wrap break-words text-heading">
+          {full ? <LangText lang={m.lang}>{full.text}</LangText> : 'Loading…'}
+        </div>
+      </div>
+
+      <div className="rounded-lg bg-background px-3 py-2.5 text-[13px] text-subtle">
+        {m.project ? (
+          <>
+            The {m.project} backend gets every change as a{' '}
+            <span className="font-mono">message.status</span> webhook.
+          </>
+        ) : (
+          'Platform mail (invites, password resets) has no product webhook.'
+        )}
+      </div>
+
+      {retry.error ? <Alert tone="danger">{errorMessage(retry.error)}</Alert> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          className="flex-1"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(requestFor(m))
+              setCopied(true)
+              setTimeout(() => setCopied(false), 2000)
+            } catch {
+              // clipboard blocked
+            }
+          }}
+        >
+          {copied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
+          {copied ? 'Copied' : 'Copy request'}
+        </Button>
+        {m.status === 'failed' ? (
+          <Button
+            className="flex-1"
+            disabled={retry.isPending}
+            onClick={() => {
+              pin()
+              retry.mutate(m.id)
+            }}
+          >
+            {retry.isPending ? 'Queueing…' : 'Retry'}
+          </Button>
+        ) : null}
+      </div>
+    </aside>
+  )
+}
+
+export function MessageLogTab() {
+  const [status, setStatus] = useState('')
+  const [picked, setPicked] = useState<string | null>(null)
+  const stats = useMessageStats()
+  const messages = useMessages(status)
+  const list = messages.data ?? []
+  const selected =
+    list.find((m) => m.id === picked) ?? list.find((m) => m.status === 'failed') ?? list[0]
+
+  return (
+    <>
+      <MessagingHeader
+        title="Message log"
+        description="Every email (and, with Phase 4c, WhatsApp message) Floor queued, sent or received for a product. Kept 30 days."
+      />
+
+      <div role="group" aria-label="Status filter" className="flex flex-wrap gap-2">
+        {FILTERS.map((f) => {
+          const on = status === f.value
+          const n = stats.data ? f.count(stats.data) : undefined
+          return (
+            <button
+              key={f.value || 'all'}
+              type="button"
+              aria-pressed={on}
+              onClick={() => {
+                setStatus(f.value)
+                setPicked(null)
+              }}
+              className={cn(
+                'min-h-9 cursor-pointer rounded-full border px-3.5 font-[inherit]',
+                on
+                  ? 'border-accent-border bg-accent font-bold text-accent-foreground'
+                  : 'border-input bg-white text-foreground hover:bg-muted',
+              )}
+            >
+              {f.label}
+              {n !== undefined ? ` · ${n.toLocaleString('en-US')}` : ''}
+            </button>
+          )
+        })}
+      </div>
+
+      {messages.error ? <Alert tone="danger">{errorMessage(messages.error)}</Alert> : null}
+      {messages.isSuccess && list.length === 0 ? (
+        <Card className="px-6 py-8 text-subtle">
+          {status
+            ? `No ${status} messages in the last 30 days.`
+            : 'No messages yet. Products send with POST /v1/projects/<project>/messages; a template test shows here too.'}
+        </Card>
+      ) : null}
+
+      {list.length ? (
+        <div className="flex flex-wrap items-start gap-4">
+          <Card aria-label="Messages" className="min-w-0 flex-[999_1_580px] overflow-hidden">
+            <Table stackBelow={600} className="text-[13px]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Time</TableHead>
+                  <TableHead>Message</TableHead>
+                  <TableHead>Project</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {list.map((m) => (
+                  <TableRow
+                    key={m.id}
+                    aria-selected={selected?.id === m.id}
+                    onClick={() => setPicked(m.id)}
+                    className={cn('cursor-pointer', selected?.id === m.id ? 'bg-[#F3FAFC]' : '')}
+                  >
+                    <TableCell className="font-mono">{formatClock(m.created_at)}</TableCell>
+                    <TableCell data-span="full" className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setPicked(m.id)}
+                        className="cursor-pointer border-0 bg-transparent p-0 text-left text-heading"
+                      >
+                        {headline(m)}
+                      </button>
+                      <LangText lang={m.lang} className="block text-muted-foreground">
+                        {m.status === 'queued' && m.error ? m.error : m.preview || m.subject}
+                      </LangText>
+                    </TableCell>
+                    <TableCell className="font-mono" style={{ color: m.project ? projectColor(m.project) : undefined }}>
+                      {m.project ?? 'platform'}
+                    </TableCell>
+                    <TableCell>
+                      <MessageBadge status={m.status} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
+          {selected ? (
+            <MessageDetailPanel key={selected.id} m={selected} pin={() => setPicked(selected.id)} />
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  )
+}

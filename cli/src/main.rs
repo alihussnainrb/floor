@@ -6,6 +6,7 @@ mod devices;
 mod identity;
 mod ingest;
 mod jobs;
+mod messaging;
 mod realtime;
 mod settings;
 mod storage;
@@ -26,6 +27,7 @@ use crate::devices::{CodesCmd, DevicesCmd};
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::ingest::IngestCmd;
 use crate::jobs::{CronCmd, JobsCmd};
+use crate::messaging::{EmailCmd, MessagesCmd, TemplatesCmd};
 use crate::realtime::RealtimeCmd;
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
@@ -115,6 +117,15 @@ enum Command {
     /// Signed callbacks to each project's backend: endpoints, the delivery log, redelivery.
     #[command(subcommand, alias = "webhook")]
     Webhooks(WebhooksCmd),
+    /// Send email, and read the message log.
+    #[command(subcommand, alias = "message")]
+    Messages(MessagesCmd),
+    /// Message templates in English and Urdu.
+    #[command(subcommand, alias = "template")]
+    Templates(TemplatesCmd),
+    /// Sending domains (SPF, DKIM, DMARC), sender addresses and the suppression list.
+    #[command(subcommand)]
+    Email(EmailCmd),
 }
 
 #[derive(Subcommand)]
@@ -212,6 +223,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Realtime(cmd) => realtime::realtime(&client, cmd, cli.json).await,
         Command::Ingest(cmd) => ingest::ingest(&client, cmd, cli.json).await,
         Command::Webhooks(cmd) => webhooks::webhooks(&client, cmd, cli.json).await,
+        Command::Messages(cmd) => messaging::messages(&client, cmd, cli.json).await,
+        Command::Templates(cmd) => messaging::templates(&client, cmd, cli.json).await,
+        Command::Email(cmd) => messaging::email(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

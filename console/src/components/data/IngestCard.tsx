@@ -315,7 +315,7 @@ export function IngestCard() {
                     <Badge tone="success">Writing</Badge>
                   )}
                 </TableCell>
-                <TableCell className="w-12 py-1.5 text-right">
+                <TableCell data-actions className="w-12 py-1.5 text-right">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" aria-label={`Actions for ${r.project}/${r.name}`}>

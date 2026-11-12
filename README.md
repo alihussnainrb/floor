@@ -12,7 +12,8 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/jobs.md](docs/jobs.md) for job queues and cron,
 [docs/realtime.md](docs/realtime.md) for realtime channels and device presence,
 [docs/ingest.md](docs/ingest.md) for writing device telemetry into project databases,
-[docs/webhooks.md](docs/webhooks.md) for signed events to product backends, and
+[docs/webhooks.md](docs/webhooks.md) for signed events to product backends,
+[docs/messaging.md](docs/messaging.md) for email (templates, sending domains, the message log), and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout
@@ -26,6 +27,7 @@ crates/data     floor-data: per-project database, cache, KV and blob storage
 crates/jobs     floor-jobs: per-project job queues, cron, platform task log
 crates/realtime floor-realtime: MQTT bridge, device presence, WebSocket/SSE hub
 crates/webhooks floor-webhooks: signed callbacks to products, retries, delivery log
+crates/notify   floor-notify: email over SMTP, templates, message log (WhatsApp in 4c)
 crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme
@@ -39,7 +41,7 @@ docs            architecture and runbooks
 You need Rust (stable), Bun (for the console) and Docker.
 
 1. Start the data plane: Postgres (TimescaleDB, PostGIS, pgvector), Valkey, EMQX, MediaMTX,
-   Garage, Vector, VictoriaMetrics, VictoriaLogs and Grafana. Everything binds to 127.0.0.1.
+   Garage, Mailpit, Vector, VictoriaMetrics, VictoriaLogs and Grafana. Everything binds to 127.0.0.1.
 
    ```bash
    docker compose -f deploy/compose.yml up -d
@@ -102,7 +104,8 @@ You need Rust (stable), Bun (for the console) and Docker.
 
 Dev endpoints: floord `http://127.0.0.1:8080` (health at `/healthz` and `/readyz`, metrics at
 `:9464/metrics`), Grafana `http://127.0.0.1:3000` (admin / floor-dev), EMQX dashboard
-`http://127.0.0.1:18083` (admin / floor-dev), S3 `http://127.0.0.1:3900`.
+`http://127.0.0.1:18083` (admin / floor-dev), S3 `http://127.0.0.1:3900`, Mailpit (every email
+floord sends in development) `http://127.0.0.1:8025`.
 
 ## Configuration
 
@@ -126,6 +129,8 @@ variables, with `__` between sections:
 | `data.valkey_host` | `FLOORD_DATA__VALKEY_HOST` | the URL's host; what products connect to |
 | `realtime.mqtt` | `FLOORD_REALTIME__MQTT` | none (no presence or MQTT channels); EMQX `host:port` |
 | `realtime.emqx_api`, `…_key`, `…_secret` | `FLOORD_REALTIME__EMQX_API`, `…__EMQX_API_KEY`, `…__EMQX_API_SECRET` | none; EMQX REST API to reconcile presence |
+| `notify.smtp_url` | `FLOORD_NOTIFY__SMTP_URL` | none (email off, messages stay queued); see [docs/messaging.md](docs/messaging.md) |
+| `notify.relay`, `…spf_include`, `…dmarc_rua`, `…enforce_dns` | `FLOORD_NOTIFY__RELAY`, … | how the relay is shown; the SPF include and DMARC address for suggested records; `enforce_dns` defaults to true |
 | `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |
 | `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 

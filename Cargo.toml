@@ -1,6 +1,18 @@
 [workspace]
 resolver = "3"
-members = ["crates/api", "crates/core", "crates/identity", "crates/devices", "crates/data", "crates/jobs", "crates/realtime", "crates/webhooks", "crates/floord", "cli"]
+members = [
+    "crates/api",
+    "crates/core",
+    "crates/identity",
+    "crates/devices",
+    "crates/data",
+    "crates/jobs",
+    "crates/realtime",
+    "crates/webhooks",
+    "crates/notify",
+    "crates/floord",
+    "cli",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,6 +31,7 @@ floor-data = { path = "crates/data" }
 floor-jobs = { path = "crates/jobs" }
 floor-realtime = { path = "crates/realtime" }
 floor-webhooks = { path = "crates/webhooks" }
+floor-notify = { path = "crates/notify" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"
@@ -33,6 +46,10 @@ futures-util = { version = "0.3.34", default-features = false }
 figment = { version = "0.10.19", features = ["toml", "env"] }
 getrandom = "0.4.3"
 hex = "0.4.3"
+hickory-resolver = "0.25.2"
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+rsa = { version = "0.9.10", features = ["pem"] }
+lettre = { version = "0.11.23", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "dkim"] }
 hmac = "0.13.0"
 humantime-serde = "1.1.1"
 metrics = "0.24.6"
@@ -68,3 +85,10 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
+
+# DKIM keys are 2048-bit RSA: generating one unoptimised takes many seconds.
+[profile.dev.package.rsa]
+opt-level = 3
+
+[profile.dev.package.num-bigint-dig]
+opt-level = 3

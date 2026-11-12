@@ -1039,6 +1039,268 @@ pub struct WebhookDeliveryDetail {
     pub last_response: Option<String>,
 }
 
+// --- notify: messages, templates, email ------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    Email,
+    Whatsapp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageStatus {
+    Queued,
+    Sending,
+    /// The relay (or WhatsApp) accepted it.
+    Sent,
+    Delivered,
+    Read,
+    Failed,
+    /// An inbound message.
+    Received,
+}
+
+/// `POST /v1/projects/{slug}/messages`: a template with variables, or a subject and text.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SendMessage {
+    pub channel: Option<Channel>,
+    pub to: String,
+    /// A sender address of the project; defaults to its first sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    /// `en` or `ur`; defaults to English, else the template's only language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub vars: serde_json::Map<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    /// The same key again within the log's 30 days returns the first message instead of a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+}
+
+/// One step in a message's life.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageEvent {
+    pub status: MessageStatus,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Message {
+    pub id: Uuid,
+    /// None for the platform's own mail.
+    pub project: Option<String>,
+    pub channel: Channel,
+    /// `out` or `in`.
+    pub direction: String,
+    pub status: MessageStatus,
+    pub to: String,
+    pub from: String,
+    pub from_name: String,
+    pub template: Option<String>,
+    pub template_version: Option<i32>,
+    pub lang: Option<String>,
+    pub subject: Option<String>,
+    /// The start of the text body.
+    pub preview: String,
+    pub attempts: i32,
+    pub error: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub next_attempt_at: Option<OffsetDateTime>,
+    pub sent_by: String,
+    pub idempotency_key: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+    pub events: Vec<MessageEvent>,
+}
+
+/// A message with its full bodies.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageDetail {
+    #[serde(flatten)]
+    pub message: Message,
+    pub text: String,
+    pub html: Option<String>,
+    pub provider_ref: Option<String>,
+}
+
+/// Message counts by status over the log's 30 days, and today's sends.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MessageStats {
+    pub total: i64,
+    pub queued: i64,
+    pub sent: i64,
+    pub delivered: i64,
+    pub read: i64,
+    pub failed: i64,
+    pub received: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TemplateVariable {
+    pub name: String,
+    #[serde(default)]
+    pub required: bool,
+    /// Used for test sends and previews.
+    #[serde(default)]
+    pub sample: String,
+}
+
+/// One language of a template. `{{name}}` marks a variable.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TemplateContent {
+    /// Email only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    pub text: String,
+    /// Email only; without it the email is plain text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Template {
+    pub id: Uuid,
+    pub project: String,
+    pub name: String,
+    pub channel: Channel,
+    pub description: String,
+    /// By language: `en`, `ur`.
+    pub content: std::collections::BTreeMap<String, TemplateContent>,
+    pub variables: Vec<TemplateVariable>,
+    /// Goes up by one on every save.
+    pub version: i32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+    pub updated_by: String,
+    pub sent_today: i64,
+}
+
+/// Create a template, or save a new version of it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PutTemplate {
+    pub channel: Channel,
+    #[serde(default)]
+    pub description: String,
+    pub content: std::collections::BTreeMap<String, TemplateContent>,
+    #[serde(default)]
+    pub variables: Vec<TemplateVariable>,
+}
+
+/// Send a template with its sample variables.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestTemplate {
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+}
+
+/// One DNS record a sending domain needs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DnsRecord {
+    /// `SPF`, `DKIM` or `DMARC`.
+    pub purpose: String,
+    pub kind: String,
+    pub name: String,
+    pub value: String,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmailDomain {
+    pub id: Uuid,
+    /// None for the platform's own domain.
+    pub project: Option<String>,
+    pub domain: String,
+    /// `pass`, `missing` or `mismatch`.
+    pub spf: String,
+    pub dkim: String,
+    /// The DMARC policy found (`none`, `quarantine`, `reject`), or None without a record.
+    pub dmarc: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub checked_at: Option<OffsetDateTime>,
+    pub check_error: Option<String>,
+    /// SPF and DKIM pass (or floord doesn't require them): mail from it goes out.
+    pub can_send: bool,
+    pub records: Vec<DnsRecord>,
+    pub senders: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateEmailDomain {
+    pub domain: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmailSender {
+    pub id: Uuid,
+    pub project: Option<String>,
+    pub address: String,
+    pub name: String,
+    pub domain: String,
+    pub can_send: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateEmailSender {
+    pub address: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Suppression {
+    pub address: String,
+    /// `bounce`, `complaint` or `manual`.
+    pub reason: String,
+    pub detail: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    pub created_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddSuppression {
+    pub address: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// The Email senders page: the relay, today's numbers, domains and senders.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmailOverview {
+    /// An SMTP relay is configured.
+    pub configured: bool,
+    /// How the relay is described in the console, e.g. `Amazon SES · ap-southeast-1`.
+    pub relay: String,
+    /// Mail only goes out from domains whose SPF and DKIM pass.
+    pub enforce_dns: bool,
+    pub sent_today: i64,
+    /// Failed share of finished emails over 30 days, in percent.
+    pub bounce_rate_30d: f64,
+    pub suppressed: i64,
+    pub domains: Vec<EmailDomain>,
+    pub senders: Vec<EmailSender>,
+}
+
 // --- data: telemetry ingest ----------------------------------------------------------------
 
 /// One column an ingest rule fills from the message payload.

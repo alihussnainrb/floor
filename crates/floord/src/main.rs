@@ -110,6 +110,19 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     );
     let webhooks = floor_webhooks::WebhooksState::new(db.clone(), secrets.clone())?;
     webhooks.spawn_worker();
+    let notify = floor_notify::NotifyState::new(
+        db.clone(),
+        secrets.clone(),
+        floor_notify::EmailConfig {
+            smtp_url: cfg.notify.smtp_url.as_ref().map(|u| u.expose().to_owned()),
+            relay: cfg.notify.relay.clone(),
+            enforce_dns: cfg.notify.enforce_dns,
+            spf_include: cfg.notify.spf_include.clone(),
+            dmarc_rua: cfg.notify.dmarc_rua.clone(),
+        },
+    )?
+    .with_webhooks(webhooks.clone());
+    notify.spawn_workers();
     let realtime = floor_realtime::RealtimeState::new(identity.clone())
         .with_ingest(data.clone())
         .with_webhooks(webhooks.clone());
@@ -126,6 +139,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             jobs,
             realtime,
             webhooks,
+            notify,
             identity,
             core: CoreState { db, secrets },
             console_dir: cfg.server.console_dir.clone(),
