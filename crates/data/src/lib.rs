@@ -8,6 +8,7 @@
 //! It also holds each project's durable KV namespace (in Floor's Postgres) and its blob prefix
 //! in one S3-compatible bucket.
 
+pub mod backups;
 pub mod blob;
 pub mod caches;
 pub mod databases;
@@ -39,6 +40,8 @@ pub struct DataState {
     pub valkey_host: String,
     /// `None` turns blob storage off.
     pub blob: Option<Arc<blob::Store>>,
+    /// `None` turns backups off.
+    pub backups: Option<Arc<backups::Backups>>,
     kv_reads: Arc<kv::Reads>,
     /// Keys per project prefix in Valkey, counted by the cache reconciler.
     cache_keys: Arc<RwLock<Option<HashMap<String, i64>>>>,
@@ -54,6 +57,8 @@ pub struct DataConfig<'a> {
     /// Defaults to the host in `valkey_url`.
     pub valkey_host: Option<&'a str>,
     pub blob: Option<blob::BlobConfig<'a>>,
+    /// Where pgBackRest keeps backups, as shown in the console; `None` turns backups off.
+    pub backup_repository: Option<&'a str>,
 }
 
 impl DataState {
@@ -97,16 +102,19 @@ impl DataState {
             valkey,
             valkey_host,
             blob,
+            backups: cfg.backup_repository.map(backups::Backups::new),
             kv_reads: Arc::default(),
             cache_keys: Arc::default(),
         })
     }
 
-    /// Start the background work: cache users, expired KV entries, blob usage and lifecycle.
+    /// Start the background work: cache users, expired KV entries, blob usage and lifecycle,
+    /// scheduled backups.
     pub fn spawn_workers(&self) {
         caches::spawn_reconciler(self.clone());
         kv::spawn_sweeper(self.clone());
         blob::spawn_workers(self.clone());
+        backups::spawn_scheduler(self.clone());
     }
 }
 

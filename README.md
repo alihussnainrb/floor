@@ -8,8 +8,9 @@ keep only their own domain logic.
 See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts,
 [docs/devices.md](docs/devices.md) for onboarding devices,
-[docs/data.md](docs/data.md) for project databases, caches, KV and files, and
-[docs/jobs.md](docs/jobs.md) for job queues and cron.
+[docs/data.md](docs/data.md) for project databases, caches, KV and files,
+[docs/jobs.md](docs/jobs.md) for job queues and cron, and
+[docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout
 
@@ -118,6 +119,7 @@ variables, with `__` between sections:
 | `data.postgres_host` | `FLOORD_DATA__POSTGRES_HOST` | the URL's host; what products connect to |
 | `data.valkey_url` | `FLOORD_DATA__VALKEY_URL` | none (project caches off) |
 | `data.valkey_host` | `FLOORD_DATA__VALKEY_HOST` | the URL's host; what products connect to |
+| `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |
 | `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 
 Set production secrets through the environment, never in a committed file.

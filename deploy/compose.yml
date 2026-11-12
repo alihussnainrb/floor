@@ -8,16 +8,41 @@ x-restart: &restart
   restart: unless-stopped
 
 services:
+  # Docker creates the backup volume owned by root; hand it to the postgres user (uid 1000).
+  pgbackrest-init:
+    image: timescale/timescaledb-ha:pg17
+    user: root
+    entrypoint: ["chown", "1000:1000", "/home/postgres/pgbackrest-repo"]
+    volumes: ["pgbackrest-repo:/home/postgres/pgbackrest-repo"]
+
   postgres:
     <<: *restart
     # Postgres 17 with TimescaleDB, PostGIS and pgvector in one image.
     image: timescale/timescaledb-ha:pg17
+    # Every WAL segment goes to the pgBackRest repository, and at least once a minute, so a
+    # restore loses at most about a minute. floord runs the base backups (docs/backups.md).
+    command:
+      - postgres
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=floor archive-push %p
+      - -c
+      - archive_timeout=60
     environment:
       POSTGRES_USER: floor
       POSTGRES_PASSWORD: floor
       POSTGRES_DB: floor
+      PGBACKREST_CONFIG: /etc/floor/pgbackrest.conf
+      PGBACKREST_STANZA: floor
+    depends_on:
+      pgbackrest-init:
+        condition: service_completed_successfully
     ports: ["127.0.0.1:5432:5432"]
-    volumes: ["pgdata:/home/postgres/pgdata"]
+    volumes:
+      - "pgdata:/home/postgres/pgdata"
+      - "pgbackrest-repo:/home/postgres/pgbackrest-repo"
+      - "./pgbackrest/pgbackrest.conf:/etc/floor/pgbackrest.conf:ro"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U floor -d floor"]
       interval: 5s
@@ -146,6 +171,7 @@ services:
       FLOORD_DATA__POSTGRES_HOST: 127.0.0.1:5432
       FLOORD_DATA__VALKEY_URL: redis://:floor-dev@valkey:6379
       FLOORD_DATA__VALKEY_HOST: 127.0.0.1:6379
+      FLOORD_DATA__BACKUPS__REPOSITORY: Dev volume pgbackrest-repo (encrypted)
       FLOORD_DATA__BLOB__PROVIDER: Garage
       FLOORD_DATA__BLOB__ENDPOINT: http://garage:3900
       FLOORD_DATA__BLOB__PUBLIC_ENDPOINT: http://127.0.0.1:3900
@@ -164,6 +190,7 @@ services:
 
 volumes:
   pgdata:
+  pgbackrest-repo:
   emqx-data:
   garage-meta:
   garage-data:

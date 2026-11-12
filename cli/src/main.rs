@@ -1,3 +1,4 @@
+mod backups;
 mod client;
 mod clients;
 mod data;
@@ -14,6 +15,7 @@ use clap::{Args, Parser, Subcommand};
 use floor_api::{CreateProject, HealthStatus, LoginRequest, LoginResponse, Project, UpdateProject};
 use reqwest::Method;
 
+use crate::backups::BackupsCmd;
 use crate::client::Client;
 use crate::clients::ClientsCmd;
 use crate::data::{CacheCmd, DbCmd};
@@ -95,6 +97,9 @@ enum Command {
     /// Schedules that enqueue jobs, and Floor's own background tasks.
     #[command(subcommand)]
     Cron(CronCmd),
+    /// Backups of the Postgres server, and restore drills.
+    #[command(subcommand, alias = "backup")]
+    Backups(BackupsCmd),
 }
 
 #[derive(Subcommand)]
@@ -188,6 +193,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Blob(cmd) => storage::blob(&client, cmd, cli.json).await,
         Command::Jobs(cmd) => jobs::jobs(&client, cmd, cli.json).await,
         Command::Cron(cmd) => jobs::cron(&client, cmd, cli.json).await,
+        Command::Backups(cmd) => backups::backups(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

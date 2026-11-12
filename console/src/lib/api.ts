@@ -382,6 +382,54 @@ export interface CronOverview {
   platform: PlatformTask[]
 }
 
+export interface Backup {
+  label: string
+  kind: string
+  started_at: string
+  finished_at: string
+  database_bytes: number
+  stored_bytes: number
+}
+
+export interface BackupRun {
+  kind: string
+  started_at: string
+  finished_at: string | null
+  ok: boolean | null
+  message: string | null
+}
+
+export interface RestoreDrill {
+  at: string
+  ok: boolean
+  duration_secs: number
+  backup_label: string | null
+  target: string
+  notes: string | null
+  recorded_by: string
+}
+
+export interface BackupStatus {
+  configured: boolean
+  repository: string
+  ok: boolean
+  error: string | null
+  backups: Backup[]
+  restore_from: string | null
+  archiving: {
+    enabled: boolean
+    last_archived_wal: string | null
+    last_archived_at: string | null
+    failed_count: number
+    last_failed_wal: string | null
+    last_failed_at: string | null
+  } | null
+  running: BackupRun | null
+  last_run: BackupRun | null
+  next_run_at: string | null
+  drills: RestoreDrill[]
+}
+
 // Devices -------------------------------------------------------------------------------------
 
 export type DeviceStatus = 'pending' | 'active' | 'revoked'
@@ -656,6 +704,8 @@ export const api = {
   setBlobRules: (slug: string, rules: BlobRule[]) =>
     request<BlobRule[]>('PUT', `/v1/projects/${enc(slug)}/blob-rules`, rules),
 
+  backups: () => request<BackupStatus>('GET', '/v1/backups'),
+  startBackup: (kind?: 'full' | 'diff') => request<BackupRun>('POST', '/v1/backups', { kind }),
   queues: () => request<QueueStats[]>('GET', '/v1/queues'),
   listJobs: (slug: string, queue: string, params: { state?: JobState; limit?: number } = {}) =>
     request<Job[]>('GET', `/v1/projects/${enc(slug)}/queues/${enc(queue)}/jobs${qs(params)}`),

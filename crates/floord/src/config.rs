@@ -90,6 +90,16 @@ pub struct DataConfig {
     pub valkey_host: Option<String>,
     /// S3-compatible blob storage; unset turns it off.
     pub blob: Option<BlobConfig>,
+    /// Backups of the Postgres server with pgBackRest; unset turns them off.
+    pub backups: Option<BackupsConfig>,
+}
+
+/// pgBackRest itself is configured in the Postgres container (deploy/pgbackrest); floord runs
+/// it, schedules it and reports on it.
+#[derive(Debug, Deserialize)]
+pub struct BackupsConfig {
+    /// Where the repository is, as shown in the console, e.g. `Cloudflare R2 · floor-backups`.
+    pub repository: String,
 }
 
 /// One bucket on R2, Garage or any S3-compatible store; projects get `<project>/` in it.

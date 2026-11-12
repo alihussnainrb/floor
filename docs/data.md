@@ -34,8 +34,8 @@ floor db delete sl --yes             # drops the database and its role
 
 A project with a database or cache can't be deleted; delete those first.
 
-Backups (continuous WAL to R2, point-in-time restore, restore drills) arrive in Phase 2d. Until
-then, use `pg_dump`.
+Every database on the server is backed up continuously with point-in-time restore over the last
+7-14 days; see [backups.md](backups.md).
 
 ## Caches
 

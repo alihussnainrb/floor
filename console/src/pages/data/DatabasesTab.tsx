@@ -2,6 +2,7 @@ import { EllipsisIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { BackupsCard } from '@/components/data/BackupsCard'
 import { ConnectionDialog } from '@/components/data/ConnectionDialog'
 import { CreateCacheDialog } from '@/components/data/CreateCacheDialog'
 import { CreateDatabaseDialog, EditDatabaseDialog } from '@/components/data/DatabaseDialogs'
@@ -317,24 +318,6 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
         onCreated={(slug) => onShow({ kind: 'cache', slug })}
       />
       <KvBrowserDialog slug={browsing} onOpenChange={(o) => !o && setBrowsing(null)} />
-    </Card>
-  )
-}
-
-function BackupsCard() {
-  return (
-    <Card aria-labelledby="db-backup" className="flex-[1_1_360px] gap-2.5 px-5 py-4">
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="db-backup" className="m-0 text-base font-bold text-heading">
-          Backups
-        </h2>
-        <span className="text-[12px] font-semibold text-subtle">Phase 2d</span>
-      </div>
-      <p className="m-0 text-[13px] text-subtle">
-        Continuous WAL shipping to Cloudflare R2, restore to any point in the last 7 days, and a
-        monthly restore drill onto a fresh server. Until then, back up with{' '}
-        <span className="font-mono">pg_dump</span>.
-      </p>
     </Card>
   )
 }

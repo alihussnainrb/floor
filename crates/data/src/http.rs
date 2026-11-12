@@ -8,17 +8,18 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use floor_api::{
-    BlobObject, BlobPage, BlobRule, BlobStore, Cache, CacheServer, CompleteMultipart, Connection,
-    CreateDatabase, CreateMultipart, Database, DatabaseServer, DownloadUrlRequest, KvKey,
-    KvNamespace, KvPage, Multipart, MultipartRef, SignParts, SignedParts, SignedUrl,
-    UpdateDatabase, UploadUrlRequest, UploadedPart,
+    BackupRun, BackupStatus, BlobObject, BlobPage, BlobRule, BlobStore, Cache, CacheServer,
+    CompleteMultipart, Connection, CreateDatabase, CreateMultipart, Database, DatabaseServer,
+    DownloadUrlRequest, KvKey, KvNamespace, KvPage, Multipart, MultipartRef, ReportDrill,
+    RestoreDrill, SignParts, SignedParts, SignedUrl, StartBackup, UpdateDatabase, UploadUrlRequest,
+    UploadedPart,
 };
 use floor_core::{Error, Result};
 use floor_identity::Principal;
 use serde::Deserialize;
 use time::format_description::well_known::Rfc3339;
 
-use crate::{DataState, blob, caches, databases, kv};
+use crate::{DataState, backups, blob, caches, databases, kv};
 
 /// Operator routes; floord wraps them in `require_operator`.
 pub fn operator_router(state: DataState) -> Router {
@@ -44,6 +45,8 @@ pub fn operator_router(state: DataState) -> Router {
             "/projects/{slug}/cache/rotate-password",
             post(rotate_cache_password),
         )
+        .route("/backups", get(backup_status).post(start_backup))
+        .route("/backups/drills", post(report_drill))
         .route("/kv", get(kv_namespaces))
         .route("/blobs", get(blob_store))
         .route("/blobs/scan", post(blob_scan))
@@ -401,4 +404,44 @@ async fn multipart_abort(
 ) -> Result<StatusCode> {
     blob::abort_multipart(&s, &slug, body).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// --- backups ---------------------------------------------------------------------------------
+
+async fn backup_status(State(s): State<DataState>) -> Result<Json<BackupStatus>> {
+    Ok(Json(backups::status(&s).await?))
+}
+
+/// Starts a backup in the background (202); follow it in the status.
+async fn start_backup(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Json(body): Json<StartBackup>,
+) -> Result<(StatusCode, Json<BackupRun>)> {
+    let kind = match body.kind.as_deref() {
+        Some(k) => backups::Kind::parse(k)?,
+        None => {
+            let none_yet = backups::status(&s).await?.backups.is_empty();
+            if none_yet {
+                backups::Kind::Full
+            } else {
+                backups::Kind::Diff
+            }
+        }
+    };
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(backups::start(&s, kind, &p.actor())?),
+    ))
+}
+
+async fn report_drill(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Json(body): Json<ReportDrill>,
+) -> Result<(StatusCode, Json<RestoreDrill>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(backups::record_drill(&s, body, &p.actor()).await?),
+    ))
 }

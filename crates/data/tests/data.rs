@@ -59,6 +59,7 @@ fn app(db: PgPool) -> Router {
                 path_style: true,
                 provider: "test",
             }),
+            backup_repository: None,
         },
     )
     .unwrap();
@@ -148,6 +149,7 @@ fn test_state(db: &PgPool) -> DataState {
                 path_style: true,
                 provider: "test",
             }),
+            backup_repository: None,
         },
     )
     .unwrap()
@@ -758,4 +760,47 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
         .await;
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn backups_off_and_drill_reports(db: PgPool) {
+    let app = app(db.clone());
+    // This test app has no data.backups settings.
+    let (status, s) = call(&app, Method::GET, "/v1/backups", Some(ADMIN), json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert_eq!(s["configured"], false);
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/v1/backups",
+        Some(ADMIN),
+        json!({ "kind": "full" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Drill results are recorded either way (the drill runs outside floord).
+    let (status, d) = call(
+        &app,
+        Method::POST,
+        "/v1/backups/drills",
+        Some(ADMIN),
+        json!({ "ok": true, "duration_secs": 14, "backup_label": "20261112-075310F",
+                "notes": "restored projects [sac,sl]" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    assert_eq!(d["target"], "latest");
+    assert_eq!(d["recorded_by"], "admin token");
+    let (_, s) = call(&app, Method::GET, "/v1/backups", Some(ADMIN), json!(null)).await;
+    assert_eq!(s["drills"][0]["duration_secs"], 14);
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/v1/backups/drills",
+        Some(ADMIN),
+        json!({ "ok": true, "duration_secs": -1 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }

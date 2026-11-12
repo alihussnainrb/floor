@@ -96,6 +96,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
                     path_style: b.path_style,
                     provider: &b.provider,
                 }),
+            backup_repository: cfg.data.backups.as_ref().map(|b| b.repository.as_str()),
         },
     )?;
     data.spawn_workers();

@@ -265,7 +265,7 @@ Operators sign in with their InLights account (email and password); the floord a
 | 2a | `data`: a Postgres database and role per project, a Valkey user per project, service tokens on project routes ([docs/data.md](data.md)) | Done |
 | 2b | `kv` (durable, in Postgres) and `blob` (signed URLs and multipart on R2/Garage, usage, lifecycle rules) ([docs/data.md](data.md)) | Done |
 | 2c | `jobs`: per-project queues (leases, retries with backoff, long-poll claims), cron in Asia/Karachi time, a log of Floor's own background tasks ([docs/jobs.md](jobs.md)) | Done |
-| 2d | WAL-G backups and a restore drill | |
+| 2d | Backups with pgBackRest (in the Postgres image, used instead of WAL-G): WAL archived continuously, daily full/differential backups scheduled by floord, encrypted, point-in-time restore, a restore drill script ([docs/backups.md](backups.md)) | Done |
 | 3 | `realtime`, `ingest` | |
 | 4 | `notify` (OpenWA, SMTP, Expo), webhooks | |
 | 5 | `gateway` (Pingora) | |

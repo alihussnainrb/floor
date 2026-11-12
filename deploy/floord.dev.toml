@@ -19,6 +19,10 @@ url = "postgres://floor:floor@127.0.0.1:5432/floor"
 # Project databases go on the same dev Postgres (as the floor superuser); caches on dev Valkey.
 valkey_url = "redis://:floor-dev@127.0.0.1:6379"
 
+# pgBackRest runs in the Postgres container (deploy/pgbackrest); floord schedules and reports.
+[data.backups]
+repository = "Dev volume pgbackrest-repo (encrypted)"
+
 # Dev Garage (sh deploy/garage/init.sh imports this key). Production points at R2.
 [data.blob]
 provider = "Garage"

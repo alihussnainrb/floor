@@ -827,6 +827,102 @@ pub struct BlobStore {
     pub prefixes: Vec<BlobPrefix>,
 }
 
+// --- data: backups -------------------------------------------------------------------------
+
+/// One pgBackRest backup of the whole Postgres server (Floor's and every project's database).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Backup {
+    pub label: String,
+    /// `full`, `diff` (changes since the last full) or `incr`.
+    pub kind: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub finished_at: OffsetDateTime,
+    /// Size of the databases it covers.
+    pub database_bytes: i64,
+    /// What it takes in the repository (compressed, encrypted, only the changes for diffs).
+    pub stored_bytes: i64,
+}
+
+/// WAL archiving: every change, shipped to the repository at least once a minute.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Archiving {
+    pub enabled: bool,
+    pub last_archived_wal: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_archived_at: Option<OffsetDateTime>,
+    pub failed_count: i64,
+    pub last_failed_wal: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_failed_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupRun {
+    pub kind: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub finished_at: Option<OffsetDateTime>,
+    pub ok: Option<bool>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RestoreDrill {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub ok: bool,
+    pub duration_secs: i64,
+    pub backup_label: Option<String>,
+    /// `latest`, or the point in time restored to.
+    pub target: String,
+    pub notes: Option<String>,
+    pub recorded_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupStatus {
+    /// `false` when floord has no `data.backups` settings.
+    pub configured: bool,
+    /// Where backups go, e.g. `Cloudflare R2 · floor-backups`.
+    pub repository: String,
+    pub ok: bool,
+    pub error: Option<String>,
+    /// Newest first.
+    pub backups: Vec<Backup>,
+    /// The earliest point a restore can go back to.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub restore_from: Option<OffsetDateTime>,
+    pub archiving: Option<Archiving>,
+    pub running: Option<BackupRun>,
+    pub last_run: Option<BackupRun>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub next_run_at: Option<OffsetDateTime>,
+    /// Newest first.
+    pub drills: Vec<RestoreDrill>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StartBackup {
+    /// `full` or `diff`; default `diff` (`full` when there is none yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportDrill {
+    pub ok: bool,
+    pub duration_secs: i64,
+    #[serde(default)]
+    pub backup_label: Option<String>,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
 // --- jobs: queues, cron and platform tasks ----------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

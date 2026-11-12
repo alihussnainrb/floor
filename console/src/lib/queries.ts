@@ -43,6 +43,7 @@ export const keys = {
   queues: ['queues'] as const,
   jobs: (slug: string, queue: string, state: string) => ['queues', slug, queue, state] as const,
   cron: ['cron'] as const,
+  backups: ['backups'] as const,
 }
 
 export function useReady() {
@@ -444,4 +445,17 @@ export function useRunCron() {
 
 export function useDeleteCron() {
   return useDataMutation(keys.cron, (v: { slug: string; name: string }) => api.deleteCron(v.slug, v.name))
+}
+
+export function useBackups() {
+  return useQuery({
+    queryKey: keys.backups,
+    queryFn: api.backups,
+    // Follow a running backup closely, otherwise check now and then.
+    refetchInterval: (q) => (q.state.data?.running ? 3_000 : 30_000),
+  })
+}
+
+export function useStartBackup() {
+  return useDataMutation(keys.backups, (kind?: 'full' | 'diff') => api.startBackup(kind))
 }
