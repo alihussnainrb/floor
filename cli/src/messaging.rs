@@ -285,10 +285,13 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
                     m.lang.as_deref().unwrap_or("en")
                 );
             }
-            println!("Subject   {}", m.subject.as_deref().unwrap_or_default());
+            if let Some(s) = &m.subject {
+                println!("Subject   {s}");
+            }
             println!("Sent by   {}", m.sent_by);
             if let Some(r) = &d.provider_ref {
-                println!("Relay     {r}");
+                let what = if m.channel == Channel::Whatsapp { "WhatsApp" } else { "Relay" };
+                println!("{what:<10}{r}");
             }
             println!();
             for e in &m.events {
