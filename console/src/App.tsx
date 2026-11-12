@@ -10,6 +10,7 @@ import { DataLayout } from '@/pages/data/DataLayout'
 import { StorageTab } from '@/pages/data/StorageTab'
 import { EmailTab } from '@/pages/messaging/EmailTab'
 import { MessageLogTab } from '@/pages/messaging/MessageLogTab'
+import { NumbersTab } from '@/pages/messaging/NumbersTab'
 import { TemplatesTab } from '@/pages/messaging/TemplatesTab'
 import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
 import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
@@ -63,7 +64,8 @@ export function App() {
           <Route index element={<DatabasesTab />} />
           <Route path="storage" element={<StorageTab />} />
         </Route>
-        <Route path="messaging" element={<TemplatesTab />} />
+        <Route path="messaging" element={<NumbersTab />} />
+        <Route path="messaging/templates" element={<TemplatesTab />} />
         <Route path="messaging/log" element={<MessageLogTab />} />
         <Route path="messaging/email" element={<EmailTab />} />
         <Route path="webhooks" element={<EndpointsTab />} />

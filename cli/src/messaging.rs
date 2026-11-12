@@ -19,11 +19,15 @@ use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
 pub enum MessagesCmd {
-    /// Send an email: a template with variables, or a subject and text.
+    /// Send an email or WhatsApp message: a template with variables, or (a subject and) text.
     Send {
         project: String,
+        /// An email address, or a phone number with --whatsapp.
         #[arg(long)]
         to: String,
+        /// Send on WhatsApp instead of email.
+        #[arg(long)]
+        whatsapp: bool,
         #[arg(long)]
         template: Option<String>,
         /// `en` or `ur`.
@@ -196,6 +200,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
         MessagesCmd::Send {
             project,
             to,
+            whatsapp,
             template,
             lang,
             vars,
@@ -217,7 +222,11 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
                     Method::POST,
                     &format!("/v1/projects/{project}/messages"),
                     &SendMessage {
-                        channel: Some(Channel::Email),
+                        channel: Some(if whatsapp {
+                            Channel::Whatsapp
+                        } else {
+                            Channel::Email
+                        }),
                         to,
                         from,
                         template,

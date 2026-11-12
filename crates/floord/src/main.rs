@@ -120,6 +120,15 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             spf_include: cfg.notify.spf_include.clone(),
             dmarc_rua: cfg.notify.dmarc_rua.clone(),
         },
+        cfg.notify
+            .whatsapp
+            .as_ref()
+            .map(|w| floor_notify::WhatsappConfig {
+                openwa_url: w.openwa_url.clone(),
+                api_key: w.api_key.expose().to_owned(),
+                webhook_secret: w.webhook_secret.expose().to_owned(),
+                callback_url: w.callback_url.clone(),
+            }),
     )?
     .with_webhooks(webhooks.clone());
     notify.spawn_workers();

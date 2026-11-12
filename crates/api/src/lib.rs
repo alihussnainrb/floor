@@ -1122,6 +1122,8 @@ pub struct Message {
     pub next_attempt_at: Option<OffsetDateTime>,
     pub sent_by: String,
     pub idempotency_key: Option<String>,
+    /// The WhatsApp number it went out on or came in to.
+    pub number_id: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -1299,6 +1301,148 @@ pub struct EmailOverview {
     pub suppressed: i64,
     pub domains: Vec<EmailDomain>,
     pub senders: Vec<EmailSender>,
+}
+
+/// A WhatsApp number's state as the console shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberStatus {
+    /// Waiting for the phone to scan the QR code or type the pairing code.
+    PendingLink,
+    /// Linked; warm-up not started yet (sends up to the first day's cap).
+    Connected,
+    Warming,
+    Active,
+    /// Linked, but sending is paused (by hand, or after too many failures).
+    Paused,
+    /// The phone dropped off; Floor is reconnecting (up to 5 tries).
+    Reconnecting,
+    /// Reconnecting gave up; check the phone, then reconnect.
+    Disconnected,
+    /// WhatsApp unlinked Floor; link the phone again.
+    LoggedOut,
+    /// WhatsApp restricted the number.
+    Banned,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhatsappNumber {
+    pub id: Uuid,
+    /// None until it's assigned to a project.
+    pub project: Option<String>,
+    pub label: String,
+    pub purpose: String,
+    /// `primary` or `backup`.
+    pub role: String,
+    /// `+923455550977` once linked.
+    pub phone: Option<String>,
+    pub push_name: Option<String>,
+    pub status: NumberStatus,
+    /// OpenWA's own session status.
+    pub link_status: String,
+    pub session: String,
+    pub last_error: Option<String>,
+    pub paused_reason: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub linked_at: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub disconnected_at: Option<OffsetDateTime>,
+    pub reconnect_attempts: i32,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub warmup_starts_at: Option<OffsetDateTime>,
+    /// Day of the 14-day warm-up (1-based), while warming.
+    pub warmup_day: Option<i32>,
+    pub warmup_days: i32,
+    /// Today's cap (Pakistan time), and what's been sent against it.
+    pub cap_today: i32,
+    pub sent_today: i64,
+    pub full_cap: i32,
+    /// Only 08:00 to 22:00 Pakistan time.
+    pub quiet_hours: bool,
+    /// Pause when more than 2% of a day's sends fail.
+    pub pause_on_failures: bool,
+    /// Over 7 days: sends, how many were delivered (or read), replies received, failures.
+    pub sent_7d: i64,
+    pub delivered_7d: i64,
+    pub replies_7d: i64,
+    pub failed_7d: i64,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_activity_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateWhatsappNumber {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub purpose: String,
+    /// `primary` (default) or `backup`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateWhatsappNumber {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    /// A project slug, or "" to unassign.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_hours: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_on_failures: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_cap: Option<i32>,
+}
+
+/// Where linking stands, polled by the console while the QR code is up.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NumberLink {
+    pub status: NumberStatus,
+    pub link_status: String,
+    /// A PNG data URL while OpenWA has a code to scan.
+    pub qr: Option<String>,
+    pub phone: Option<String>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RequestPairingCode {
+    /// The number on the SIM, e.g. `+92 345 5550977`.
+    pub phone: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairingCode {
+    /// Eight characters, typed on the phone.
+    pub code: String,
+}
+
+/// Step 3 of adding a number.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StartWarmup {
+    /// `midnight` (tonight at 00:00 Pakistan time, the default) or `now`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_hours: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_on_failures: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PauseNumber {
+    pub paused: bool,
 }
 
 // --- data: telemetry ingest ----------------------------------------------------------------

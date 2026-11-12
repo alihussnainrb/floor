@@ -69,7 +69,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_data::http::operator_router(parts.data))
         .merge(floor_jobs::http::operator_router(parts.jobs))
         .merge(floor_webhooks::http::operator_router(parts.webhooks))
-        .merge(floor_notify::http::operator_router(parts.notify))
+        .merge(floor_notify::http::operator_router(parts.notify.clone()))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))
@@ -82,6 +82,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_realtime::http::router(parts.realtime))
         .merge(floor_identity::http::public_router(identity.clone()))
         .merge(floor_devices::http::device_router(identity))
+        // OpenWA's events carry an HMAC signature instead of a token.
+        .merge(floor_notify::http::public_router(parts.notify))
         // Unknown API paths answer JSON, never the console's index.html.
         .fallback(|| async { Error::not_found("no such API endpoint") });
 

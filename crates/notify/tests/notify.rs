@@ -151,6 +151,7 @@ async fn setup(db: &PgPool, enforce_dns: bool) -> (Router, NotifyState, Arc<Rela
             spf_include: Some("relay.example".into()),
             dmarc_rua: None,
         },
+        None,
     )
     .unwrap()
     .with_webhooks(
@@ -481,6 +482,7 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
             enforce_dns: true,
             ..Default::default()
         },
+        None,
     )
     .unwrap();
     let (_, m) = call(

@@ -666,6 +666,7 @@ export interface Message {
   next_attempt_at?: string | null
   sent_by: string
   idempotency_key?: string | null
+  number_id?: string | null
   created_at: string
   updated_at: string
   events: MessageEvent[]
@@ -768,6 +769,64 @@ export interface EmailOverview {
   suppressed: number
   domains: EmailDomain[]
   senders: EmailSender[]
+}
+
+export type NumberStatus =
+  | 'pending_link'
+  | 'connected'
+  | 'warming'
+  | 'active'
+  | 'paused'
+  | 'reconnecting'
+  | 'disconnected'
+  | 'logged_out'
+  | 'banned'
+
+export interface WhatsappNumber {
+  id: string
+  project?: string | null
+  label: string
+  purpose: string
+  role: 'primary' | 'backup'
+  phone?: string | null
+  push_name?: string | null
+  status: NumberStatus
+  link_status: string
+  session: string
+  last_error?: string | null
+  paused_reason?: string | null
+  linked_at?: string | null
+  disconnected_at?: string | null
+  reconnect_attempts: number
+  warmup_starts_at?: string | null
+  warmup_day?: number | null
+  warmup_days: number
+  cap_today: number
+  sent_today: number
+  full_cap: number
+  quiet_hours: boolean
+  pause_on_failures: boolean
+  sent_7d: number
+  delivered_7d: number
+  replies_7d: number
+  failed_7d: number
+  last_activity_at?: string | null
+  created_at: string
+}
+
+export interface NumberLink {
+  status: NumberStatus
+  link_status: string
+  qr?: string | null
+  phone?: string | null
+  last_error?: string | null
+}
+
+export interface StartWarmup {
+  start: 'midnight' | 'now'
+  quiet_hours: boolean
+  pause_on_failures: boolean
+  role: 'primary' | 'backup'
 }
 
 export class ApiError extends Error {
@@ -1048,6 +1107,24 @@ export const api = {
     request<void>('POST', '/v1/email/suppressions', body),
   removeSuppression: (address: string) =>
     request<void>('DELETE', `/v1/email/suppressions/${enc(address)}`),
+  numbers: () => request<WhatsappNumber[]>('GET', '/v1/whatsapp/numbers'),
+  addNumber: (body: { label: string; project?: string; purpose: string; role: 'primary' | 'backup' }) =>
+    request<WhatsappNumber>('POST', '/v1/whatsapp/numbers', body),
+  updateNumber: (
+    id: string,
+    body: Partial<{ label: string; purpose: string; project: string; role: string; quiet_hours: boolean; pause_on_failures: boolean; full_cap: number }>,
+  ) => request<WhatsappNumber>('PATCH', `/v1/whatsapp/numbers/${enc(id)}`, body),
+  removeNumber: (id: string) => request<void>('DELETE', `/v1/whatsapp/numbers/${enc(id)}`),
+  numberLink: (id: string) => request<NumberLink>('GET', `/v1/whatsapp/numbers/${enc(id)}/link`),
+  pairingCode: (id: string, phone: string) =>
+    request<{ code: string }>('POST', `/v1/whatsapp/numbers/${enc(id)}/pairing-code`, { phone }),
+  startWarmup: (id: string, body: StartWarmup) =>
+    request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/warmup`, body),
+  skipWarmup: (id: string) => request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/skip-warmup`),
+  pauseNumber: (id: string, paused: boolean) =>
+    request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/pause`, { paused }),
+  reconnectNumber: (id: string) => request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/reconnect`),
+  relinkNumber: (id: string) => request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/relink`),
   ingestRules: () => request<IngestRule[]>('GET', '/v1/ingest'),
   putIngestRule: (slug: string, name: string, body: PutIngestRule) =>
     request<IngestRule>('PUT', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`, body),

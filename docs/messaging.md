@@ -1,9 +1,11 @@
 # Messaging: email
 
+(WhatsApp: [whatsapp.md](whatsapp.md).)
+
 Products send email through Floor instead of each running its own mailer. Floor keeps the
 wording in templates (English and Urdu), signs every message with the sending domain's DKIM
 key, hands it to one SMTP relay, retries what can be retried, and logs everything for 30 days.
-WhatsApp (through OpenWA) joins the same API in Phase 4c.
+WhatsApp (through OpenWA) uses the same API and log; see [whatsapp.md](whatsapp.md).
 
 ## Sending
 

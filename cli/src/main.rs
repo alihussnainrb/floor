@@ -11,6 +11,7 @@ mod realtime;
 mod settings;
 mod storage;
 mod webhooks;
+mod whatsapp;
 
 use std::io::{IsTerminal, Read};
 
@@ -32,6 +33,7 @@ use crate::realtime::RealtimeCmd;
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
 use crate::webhooks::WebhooksCmd;
+use crate::whatsapp::WhatsappCmd;
 
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]
@@ -126,6 +128,9 @@ enum Command {
     /// Sending domains (SPF, DKIM, DMARC), sender addresses and the suppression list.
     #[command(subcommand)]
     Email(EmailCmd),
+    /// WhatsApp numbers linked through OpenWA: link phones, warm-up, pause, reconnect.
+    #[command(subcommand, alias = "wa")]
+    Whatsapp(WhatsappCmd),
 }
 
 #[derive(Subcommand)]
@@ -226,6 +231,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Messages(cmd) => messaging::messages(&client, cmd, cli.json).await,
         Command::Templates(cmd) => messaging::templates(&client, cmd, cli.json).await,
         Command::Email(cmd) => messaging::email(&client, cmd, cli.json).await,
+        Command::Whatsapp(cmd) => whatsapp::whatsapp(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

@@ -45,6 +45,14 @@ smtp_url = "smtp://127.0.0.1:1025"
 relay = "Mailpit (dev)"
 enforce_dns = false
 
+# WhatsApp through the dev OpenWA container (deploy/compose.yml). OpenWA reaches floord on the
+# host through host.docker.internal. DEV ONLY values.
+[notify.whatsapp]
+openwa_url = "http://127.0.0.1:2785"
+api_key = "floor-dev-openwa-key-change-me-0000"
+webhook_secret = "floor-dev-openwa-webhook-secret-0000"
+callback_url = "http://host.docker.internal:8080/v1/whatsapp/openwa-events"
+
 [security]
 master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="
 admin_token = "floor-dev-admin-token-change-me-0000"

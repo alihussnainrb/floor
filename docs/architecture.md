@@ -274,7 +274,8 @@ Operators sign in with their InLights account (email and password); the floord a
 | 3c | `ingest`: rules that write device messages into a project's own database (table created owned by the project's role, hypertable and retention with TimescaleDB), batched every second, with row and rejection counts ([docs/ingest.md](ingest.md)) | Done |
 | 4a | `webhooks`: per-project endpoints and event filters, signed deliveries retried for 24 hours, delivery log and redelivery; device presence and command results go out as events ([docs/webhooks.md](webhooks.md)) | Done |
 | 4b | `notify` email: one send API, templates in English and Urdu with versions, DKIM-signed mail through any SMTP relay, sending domains with SPF/DKIM/DMARC checks (mail held until they pass), retries, suppression list, message log, `message.status` webhooks; Messaging console tabs ([docs/messaging.md](messaging.md)) | Done |
-| 4c | `notify` WhatsApp through OpenWA, Expo push | |
+| 4c | `notify` WhatsApp through OpenWA (Baileys): numbers linked by QR or pairing code, followed every 15 s (reconnects, logouts, bans), 14-day warm-up and daily caps, pacing, quiet hours, failure guard, primary/backup failover, the same send API and log as email, acks and replies as `message.status` / `message.received` webhooks; Numbers console tab ([docs/whatsapp.md](whatsapp.md)) | Done |
+| 4d | Expo push | |
 | 5 | `gateway` (Pingora) | |
 | 6 | `runtime` (Rust workers on Wasmtime) | |
 | 7 | `media`, `ai`, firmware and model rollout | |

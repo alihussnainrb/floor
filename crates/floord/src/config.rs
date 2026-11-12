@@ -105,6 +105,19 @@ pub struct NotifyConfig {
     pub spf_include: Option<String>,
     /// Where DMARC reports go, for the suggested DMARC record.
     pub dmarc_rua: Option<String>,
+    /// WhatsApp through the OpenWA sidecar; unset turns WhatsApp off.
+    pub whatsapp: Option<WhatsappConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WhatsappConfig {
+    /// OpenWA's API, e.g. `http://openwa:2785`.
+    pub openwa_url: String,
+    pub api_key: Redacted,
+    /// Signs OpenWA's webhooks to floord; 16 characters or more.
+    pub webhook_secret: Redacted,
+    /// floord's events URL as OpenWA reaches it, e.g. `http://floord:8080/v1/whatsapp/openwa-events`.
+    pub callback_url: String,
 }
 
 impl Default for NotifyConfig {
@@ -115,6 +128,7 @@ impl Default for NotifyConfig {
             enforce_dns: true,
             spf_include: None,
             dmarc_rua: None,
+            whatsapp: None,
         }
     }
 }

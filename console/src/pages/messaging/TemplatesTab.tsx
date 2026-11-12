@@ -26,6 +26,7 @@ import {
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import {
+  type Channel,
   errorMessage,
   type MessageTemplate,
   type PutTemplate,
@@ -96,6 +97,31 @@ function EmailPreview({ c, lang, vars }: { c: TemplateContent; lang: string; var
   )
 }
 
+/** The message as it shows in WhatsApp, from the sample values. */
+function WhatsappPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars: Record<string, string> }) {
+  const ur = lang === 'ur'
+  // The bubble's time: now, fixed when it first shows.
+  const [time] = useState(() =>
+    new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Karachi' }).format(new Date()),
+  )
+  return (
+    <div
+      lang={ur ? 'ur' : undefined}
+      dir={ur ? 'rtl' : undefined}
+      className={cn(
+        'max-w-[92%] self-end px-2.5 py-2 text-[13px] break-words whitespace-pre-wrap text-[#111B21]',
+        'bg-[#D9FDD3]',
+        ur ? 'rounded-[10px_10px_10px_2px] font-urdu text-[14px] leading-[2.1]' : 'rounded-[10px_10px_2px_10px]',
+      )}
+    >
+      {fill(c.text, vars) || '(empty)'}
+      <div dir="ltr" className="text-right font-sans text-[11px] text-subtle">
+        {time} ✓✓
+      </div>
+    </div>
+  )
+}
+
 function LanguageEditor({
   code,
   label,
@@ -104,6 +130,7 @@ function LanguageEditor({
   onRemove,
   vars,
   canRemove,
+  channel,
 }: {
   code: string
   label: string
@@ -112,7 +139,9 @@ function LanguageEditor({
   onRemove: () => void
   vars: Record<string, string>
   canRemove: boolean
+  channel: Channel
 }) {
+  const email = channel === 'email'
   const ur = code === 'ur'
   const [html, setHtml] = useState(!!c.html)
   const rtl = ur ? { lang: 'ur', dir: 'rtl' as const } : {}
@@ -134,15 +163,17 @@ function LanguageEditor({
           </Button>
         ) : null}
       </div>
-      <Field label="Subject" htmlFor={`tpl-${code}-subject`}>
-        <Input
-          id={`tpl-${code}-subject`}
-          {...rtl}
-          value={c.subject ?? ''}
-          onChange={(e) => onChange({ ...c, subject: e.target.value })}
-          className={urduText}
-        />
-      </Field>
+      {email ? (
+        <Field label="Subject" htmlFor={`tpl-${code}-subject`}>
+          <Input
+            id={`tpl-${code}-subject`}
+            {...rtl}
+            value={c.subject ?? ''}
+            onChange={(e) => onChange({ ...c, subject: e.target.value })}
+            className={urduText}
+          />
+        </Field>
+      ) : null}
       <Field label="Text" htmlFor={`tpl-${code}-text`}>
         <Textarea
           id={`tpl-${code}-text`}
@@ -153,7 +184,7 @@ function LanguageEditor({
           className={cn('font-sans text-[14px]', urduText)}
         />
       </Field>
-      {html ? (
+      {!email ? null : html ? (
         <Field label="HTML version" htmlFor={`tpl-${code}-html`} hint="Variables are HTML-escaped here.">
           <Textarea
             id={`tpl-${code}-html`}
@@ -171,7 +202,7 @@ function LanguageEditor({
           Add an HTML version
         </button>
       )}
-      <EmailPreview c={c} lang={code} vars={vars} />
+      {email ? <EmailPreview c={c} lang={code} vars={vars} /> : <WhatsappPreview c={c} lang={code} vars={vars} />}
     </div>
   )
 }
@@ -350,7 +381,7 @@ function TemplateEditor({ t }: { t: MessageTemplate }) {
             {t.name}
           </h2>
           <div className="text-[13px] text-muted-foreground">
-            {t.project} · email · sent {t.sent_today} today · v{t.version}, edited {formatDate(t.updated_at)} by {t.updated_by}
+            {t.project} · {t.channel === 'email' ? 'email' : 'WhatsApp'} · sent {t.sent_today} today · v{t.version}, edited {formatDate(t.updated_at)} by {t.updated_by}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -398,6 +429,7 @@ function TemplateEditor({ t }: { t: MessageTemplate }) {
             onChange={(c) => setContent(l.code, c)}
             onRemove={() => setContent(l.code, null)}
             canRemove={langs.length > 1}
+            channel={t.channel}
             vars={vars}
           />
         ))}
@@ -409,7 +441,7 @@ function TemplateEditor({ t }: { t: MessageTemplate }) {
               key={l.code}
               variant="secondary"
               size="sm"
-              onClick={() => setContent(l.code, { subject: '', text: '' })}
+              onClick={() => setContent(l.code, t.channel === 'email' ? { subject: '', text: '' } : { text: '' })}
             >
               <PlusIcon className="size-4" />
               Add {l.label} version
@@ -455,11 +487,12 @@ function NewTemplateDialog({
   const projects = useProjects()
   const put = usePutTemplate()
   const [project, setProject] = useState('')
+  const [channel, setChannel] = useState<Channel>('whatsapp')
   const [name, setName] = useState('')
   const [subject, setSubject] = useState('')
   const [text, setText] = useState('')
   const nameOk = /^[a-z0-9][a-z0-9_]{0,63}$/.test(name)
-  const ready = project && nameOk && subject.trim() && text.trim()
+  const ready = project && nameOk && (channel === 'whatsapp' || subject.trim()) && text.trim()
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -469,10 +502,10 @@ function NewTemplateDialog({
         slug: project,
         name,
         body: {
-          channel: 'email',
+          channel,
           description: '',
-          content: { en: { subject, text } },
-          variables: markers(subject, text).map((n) => ({ name: n, required: true, sample: '' })),
+          content: { en: channel === 'email' ? { subject, text } : { text } },
+          variables: markers(channel === 'email' ? subject : '', text).map((n) => ({ name: n, required: true, sample: '' })),
         },
       })
       .catch(() => null)
@@ -488,8 +521,7 @@ function NewTemplateDialog({
         <DialogHeader>
           <DialogTitle>New template</DialogTitle>
           <DialogDescription>
-            An email template. Start with English; add Urdu, HTML and sample values next. WhatsApp
-            templates come with Floor&apos;s WhatsApp numbers.
+            Start with English; add Urdu (and for email, an HTML version) and sample values next.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
@@ -507,9 +539,22 @@ function NewTemplateDialog({
               <Input id="nt-name" value={name} onChange={(e) => setName(e.target.value.trim())} placeholder="sl_fault_alert" className="font-mono" />
             </Field>
           </div>
-          <Field label="Subject" htmlFor="nt-subject">
-            <Input id="nt-subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Fault at {{device}}" />
+          <Field label="Channel" htmlFor="nt-channel">
+            <Select
+              id="nt-channel"
+              value={channel}
+              onValueChange={(v) => setChannel(v as Channel)}
+              options={[
+                { value: 'whatsapp', label: 'WhatsApp' },
+                { value: 'email', label: 'Email' },
+              ]}
+            />
           </Field>
+          {channel === 'email' ? (
+            <Field label="Subject" htmlFor="nt-subject">
+              <Input id="nt-subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Fault at {{device}}" />
+            </Field>
+          ) : null}
           <Field label="Text" htmlFor="nt-text" hint="Mark variables as {{name}}; they're listed for you.">
             <Textarea
               id="nt-text"
@@ -591,7 +636,8 @@ export function TemplatesTab() {
                         {t.name}
                       </div>
                       <div className="text-[12px] text-subtle">
-                        <span style={{ color: projectColor(t.project) }}>{t.project}</span> · Email ·{' '}
+                        <span style={{ color: projectColor(t.project) }}>{t.project}</span> ·{' '}
+                        {t.channel === 'email' ? 'Email' : 'WhatsApp'} ·{' '}
                         {Object.keys(t.content).map((l) => l.toUpperCase()).join(', ')} · v{t.version}
                       </div>
                     </button>

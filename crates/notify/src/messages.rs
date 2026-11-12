@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::email::{self, Outgoing};
-use crate::{NotifyState, templates};
+use crate::{NotifyState, templates, whatsapp};
 
 /// Wait before attempt n+1 after a transient failure; 6 attempts over about 4 hours.
 const BACKOFF: [u64; 5] = [60, 300, 900, 3600, 10_800];
@@ -25,18 +25,18 @@ const BATCH: i64 = 16;
 const PAUSED_RECHECK: u64 = 600;
 const KEEP_DAYS: i32 = 30;
 
-pub fn status(s: &str) -> MessageStatus {
+pub(crate) fn status(s: &str) -> MessageStatus {
     serde_json::from_value(Value::String(s.to_owned())).unwrap_or(MessageStatus::Queued)
 }
 
-fn status_str(s: MessageStatus) -> String {
+pub(crate) fn status_str(s: MessageStatus) -> String {
     serde_json::to_value(s)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default()
 }
 
-fn event(status: MessageStatus, note: Option<String>) -> Value {
+pub(crate) fn event(status: MessageStatus, note: Option<String>) -> Value {
     json!([{ "status": status, "at": OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339).unwrap_or_default(), "note": note }])
 }
@@ -63,6 +63,7 @@ struct Row {
     next_attempt_at: Option<OffsetDateTime>,
     error: Option<String>,
     provider_ref: Option<String>,
+    number_id: Option<Uuid>,
     events: Json<Vec<MessageEvent>>,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
@@ -95,6 +96,7 @@ impl Row {
             next_attempt_at: self.next_attempt_at,
             sent_by: self.sent_by.clone(),
             idempotency_key: self.idempotency_key.clone(),
+            number_id: self.number_id,
             created_at: self.created_at,
             updated_at: self.updated_at,
             events: self.events.0.clone(),
@@ -105,7 +107,7 @@ impl Row {
 const SELECT: &str = "SELECT m.id, p.slug AS project, m.channel, m.direction, m.status, m.to_addr,
         m.from_addr, m.from_name, m.template, m.template_version, m.lang, m.subject, m.body_text,
         m.body_html, m.idempotency_key, m.sent_by, m.attempts, m.next_attempt_at, m.error,
-        m.provider_ref, m.events, m.created_at, m.updated_at
+        m.provider_ref, m.number_id, m.events, m.created_at, m.updated_at
      FROM notify.messages m LEFT JOIN core.projects p ON p.id = m.project_id";
 
 async fn row(s: &NotifyState, id: Uuid) -> Result<Row> {
@@ -125,11 +127,6 @@ pub async fn send(
     actor: &str,
 ) -> Result<(Message, bool)> {
     let project_id = projects::id_for_slug(&s.db, slug).await?;
-    if input.channel.unwrap_or(Channel::Email) == Channel::Whatsapp {
-        return Err(Error::invalid(
-            "WhatsApp sending arrives with Floor's WhatsApp numbers (Phase 4c)",
-        ));
-    }
     if let Some(key) = &input.idempotency_key {
         if key.is_empty() || key.len() > 200 {
             return Err(Error::invalid("idempotency_key is 1 to 200 characters"));
@@ -144,6 +141,9 @@ pub async fn send(
         if let Some(id) = earlier {
             return Ok((row(s, id).await?.message(), false));
         }
+    }
+    if input.channel == Some(Channel::Whatsapp) {
+        return send_whatsapp(s, slug, project_id, input, actor).await;
     }
     let (to, _) = email::parse_address(&input.to)?;
 
@@ -262,6 +262,92 @@ pub async fn send(
         s.wake.notify_one();
     }
     Ok((message, true))
+}
+
+/// Queue a WhatsApp message; the sender picks the number when it goes out.
+async fn send_whatsapp(
+    s: &NotifyState,
+    slug: &str,
+    project_id: Uuid,
+    input: SendMessage,
+    actor: &str,
+) -> Result<(Message, bool)> {
+    let to = format!("+{}", whatsapp::normalize_phone(&input.to)?);
+    if !whatsapp::has_numbers(s, project_id).await? {
+        return Err(Error::invalid(format!(
+            "no WhatsApp number is assigned to {slug}; add one under Messaging → Numbers"
+        )));
+    }
+    let (template, rendered) = match &input.template {
+        Some(name) => {
+            let t = templates::get(s, slug, name).await?;
+            if t.channel != Channel::Whatsapp {
+                return Err(Error::invalid(format!("{name} is an email template")));
+            }
+            let r =
+                templates::render(&t.content, &t.variables, input.lang.as_deref(), &input.vars)?;
+            (Some((t.name, t.version)), r)
+        }
+        None => {
+            let Some(text) = input.text.clone().filter(|x| !x.trim().is_empty()) else {
+                return Err(Error::invalid("send a template, or text"));
+            };
+            let lang = input.lang.clone().unwrap_or_else(|| "en".into());
+            (
+                None,
+                templates::Rendered {
+                    lang,
+                    subject: None,
+                    text,
+                    html: None,
+                },
+            )
+        }
+    };
+    if rendered.text.chars().count() > 4096 {
+        return Err(Error::invalid(
+            "a WhatsApp message is at most 4,096 characters",
+        ));
+    }
+    let id = Uuid::now_v7();
+    let events = event(
+        MessageStatus::Queued,
+        input
+            .idempotency_key
+            .as_ref()
+            .map(|k| format!("idempotency key {k}")),
+    );
+    let inserted = sqlx::query(
+        "INSERT INTO notify.messages
+            (id, project_id, channel, status, to_addr, from_addr, template, template_version, lang,
+             body_text, idempotency_key, sent_by, next_attempt_at, events)
+         VALUES ($1, $2, 'whatsapp', 'queued', $3, '', $4, $5, $6, $7, $8, $9, now(), $10)
+         ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING",
+    )
+    .bind(id)
+    .bind(project_id)
+    .bind(&to)
+    .bind(template.as_ref().map(|t| t.0.clone()))
+    .bind(template.as_ref().map(|t| t.1))
+    .bind(&rendered.lang)
+    .bind(&rendered.text)
+    .bind(&input.idempotency_key)
+    .bind(actor)
+    .bind(Json(&events))
+    .execute(&s.db)
+    .await?;
+    if inserted.rows_affected() == 0 {
+        let earlier: Uuid = sqlx::query_scalar(
+            "SELECT id FROM notify.messages WHERE project_id = $1 AND idempotency_key = $2",
+        )
+        .bind(project_id)
+        .bind(&input.idempotency_key)
+        .fetch_one(&s.db)
+        .await?;
+        return Ok((row(s, earlier).await?.message(), false));
+    }
+    s.wa_wake.notify_one();
+    Ok((row(s, id).await?.message(), true))
 }
 
 /// Tell the project's backend (`message.status`).
@@ -446,7 +532,7 @@ async fn attempt(s: &NotifyState, r: Row) -> Result<()> {
     finish(s, r.id).await
 }
 
-async fn finish(s: &NotifyState, id: Uuid) -> Result<()> {
+pub(crate) async fn finish(s: &NotifyState, id: Uuid) -> Result<()> {
     announce(s, &row(s, id).await?.message());
     Ok(())
 }

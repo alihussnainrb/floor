@@ -17,19 +17,24 @@ floor-webhooks.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
+hex.workspace = true
 hickory-resolver.workspace = true
+hmac.workspace = true
 lettre.workspace = true
 rand_core.workspace = true
+reqwest.workspace = true
 rsa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
-time.workspace = true
+time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+floor-webhooks.workspace = true
 http-body-util = "0.1.5"
 tokio = { workspace = true, features = ["io-util"] }
 tower.workspace = true

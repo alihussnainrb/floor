@@ -17,6 +17,7 @@ import {
   type CreateProject,
   type CreateWebhook,
   type PutTemplate,
+  type StartWarmup,
   type DeliveryStatus,
   type UpdateWebhook,
   type ProjectRole,
@@ -60,6 +61,8 @@ export const keys = {
   templates: ['messaging', 'templates'] as const,
   email: ['messaging', 'email'] as const,
   suppressions: ['messaging', 'suppressions'] as const,
+  numbers: ['messaging', 'numbers'] as const,
+  numberLink: (id: string) => ['messaging', 'numbers', id, 'link'] as const,
   deliveries: (status: string) => ['webhooks', 'deliveries', status] as const,
   delivery: (id: string) => ['webhooks', 'delivery', id] as const,
 }
@@ -670,4 +673,62 @@ export function useAddSuppression() {
 
 export function useRemoveSuppression() {
   return useDataMutation(keys.messaging, (address: string) => api.removeSuppression(address))
+}
+
+export function useNumbers() {
+  return useQuery({ queryKey: keys.numbers, queryFn: api.numbers, refetchInterval: 10_000 })
+}
+
+/** Polled while linking: the QR code changes about every 20 seconds. */
+export function useNumberLink(id: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.numberLink(id ?? ''),
+    queryFn: () => api.numberLink(id ?? ''),
+    enabled: !!id && enabled,
+    refetchInterval: 3_000,
+  })
+}
+
+export function useAddNumber() {
+  return useDataMutation(keys.messaging, (v: { label: string; project?: string; purpose: string; role: 'primary' | 'backup' }) =>
+    api.addNumber(v),
+  )
+}
+
+export function useUpdateNumber() {
+  return useDataMutation(keys.messaging, (v: { id: string; body: Parameters<typeof api.updateNumber>[1] }) =>
+    api.updateNumber(v.id, v.body),
+  )
+}
+
+export function useRemoveNumber() {
+  return useDataMutation(keys.messaging, (id: string) => api.removeNumber(id))
+}
+
+export function usePairingCode() {
+  return useMutation({ mutationFn: (v: { id: string; phone: string }) => api.pairingCode(v.id, v.phone) })
+}
+
+export function useStartWarmup() {
+  return useDataMutation(keys.messaging, (v: { id: string; body: StartWarmup }) => api.startWarmup(v.id, v.body))
+}
+
+export function useNumberAction() {
+  return useDataMutation(
+    keys.messaging,
+    (v: { id: string; action: 'skip' | 'pause' | 'resume' | 'reconnect' | 'relink' }) => {
+      switch (v.action) {
+        case 'skip':
+          return api.skipWarmup(v.id)
+        case 'pause':
+          return api.pauseNumber(v.id, true)
+        case 'resume':
+          return api.pauseNumber(v.id, false)
+        case 'reconnect':
+          return api.reconnectNumber(v.id)
+        case 'relink':
+          return api.relinkNumber(v.id)
+      }
+    },
+  )
 }

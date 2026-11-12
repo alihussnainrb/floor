@@ -9,7 +9,9 @@
 pub mod email;
 pub mod http;
 pub mod messages;
+pub mod openwa;
 pub mod templates;
+pub mod whatsapp;
 
 use std::sync::Arc;
 
@@ -18,6 +20,8 @@ use floor_webhooks::WebhooksState;
 use lettre::{AsyncSmtpTransport, Tokio1Executor};
 use sqlx::PgPool;
 use tokio::sync::Notify;
+
+pub use whatsapp::WhatsappConfig;
 
 /// How floord reaches its SMTP relay.
 #[derive(Debug, Clone, Default)]
@@ -43,12 +47,20 @@ pub struct NotifyState {
     pub email: Arc<EmailConfig>,
     mailer: Option<AsyncSmtpTransport<Tokio1Executor>>,
     webhooks: Option<WebhooksState>,
-    /// Wakes the sender when messages are queued.
+    /// OpenWA, when WhatsApp is configured.
+    whatsapp: Option<Arc<whatsapp::Whatsapp>>,
+    /// Wake the email and WhatsApp senders when messages are queued.
     wake: Arc<Notify>,
+    wa_wake: Arc<Notify>,
 }
 
 impl NotifyState {
-    pub fn new(db: PgPool, secrets: SecretBox, email: EmailConfig) -> anyhow::Result<Self> {
+    pub fn new(
+        db: PgPool,
+        secrets: SecretBox,
+        email: EmailConfig,
+        whatsapp: Option<WhatsappConfig>,
+    ) -> anyhow::Result<Self> {
         let mailer = match &email.smtp_url {
             Some(url) => Some(AsyncSmtpTransport::<Tokio1Executor>::from_url(url)?.build()),
             None => None,
@@ -59,7 +71,12 @@ impl NotifyState {
             email: Arc::new(email),
             mailer,
             webhooks: None,
+            whatsapp: whatsapp
+                .map(whatsapp::Whatsapp::new)
+                .transpose()?
+                .map(Arc::new),
             wake: Arc::default(),
+            wa_wake: Arc::default(),
         })
     }
 
@@ -75,5 +92,6 @@ impl NotifyState {
         }
         messages::spawn(self.clone());
         email::spawn_checks(self.clone());
+        whatsapp::spawn(self.clone());
     }
 }

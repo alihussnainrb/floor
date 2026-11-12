@@ -67,7 +67,7 @@ function Tab({ to, end, label }: { to: string; end?: boolean; label: string }) {
   )
 }
 
-/** Each tab's own title and action, then the Messaging tabs. WhatsApp numbers join in 4c. */
+/** Each tab's own title and action, then the Messaging tabs. */
 export function MessagingHeader({
   title,
   description,
@@ -81,7 +81,8 @@ export function MessagingHeader({
     <>
       <PageHeader title={title} description={description} actions={actions} />
       <nav aria-label="Messaging sections" className="-mt-1 flex flex-wrap gap-x-6 border-b border-border">
-        <Tab to="/messaging" end label="Templates" />
+        <Tab to="/messaging" end label="Numbers" />
+        <Tab to="/messaging/templates" label="Templates" />
         <Tab to="/messaging/log" label="Message log" />
         <Tab to="/messaging/email" label="Email senders" />
       </nav>
