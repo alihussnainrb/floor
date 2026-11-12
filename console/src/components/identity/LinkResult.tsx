@@ -28,7 +28,7 @@ export function LinkResult({ link, email }: { link: Link; email: string }) {
           : `Send this password-reset link to ${email}. Their current sessions end when they use it.`}
       </p>
       <div className="flex items-stretch overflow-hidden rounded-md border border-input">
-        <code className="min-w-0 flex-1 overflow-x-auto bg-background px-3 py-2.5 font-mono text-[13px] whitespace-nowrap text-heading select-all">
+        <code className="min-w-0 flex-1 bg-background px-3 py-2.5 font-mono text-[13px] break-all text-heading select-all">
           {url}
         </code>
         <Button

@@ -1,10 +1,68 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
-function Table({ className, ...props }: React.ComponentProps<'table'>) {
+/** Copy each column's header text onto its cells, for the stacked layout's labels. */
+function labelCells(table: HTMLTableElement) {
+  // Visible header text only: a visually hidden "Action" header doesn't label its cells.
+  const heads = [...table.querySelectorAll(':scope > thead > tr > th')].map((th) => {
+    const copy = th.cloneNode(true) as HTMLElement
+    for (const hidden of copy.querySelectorAll('.sr-only')) hidden.remove()
+    return (copy.textContent ?? '').trim()
+  })
+  for (const row of table.querySelectorAll<HTMLTableRowElement>(':scope > tbody > tr')) {
+    let col = 0
+    for (const cell of row.cells) {
+      const label = cell.colSpan > 1 ? '' : (heads[col] ?? '')
+      if (cell.dataset.label === undefined || cell.dataset.auto === '1') {
+        if (label) {
+          cell.dataset.label = label
+          cell.dataset.auto = '1'
+        } else if (cell.dataset.auto === '1') {
+          delete cell.dataset.label
+        }
+      }
+      col += cell.colSpan
+    }
+  }
+}
+
+/**
+ * A table that never scrolls sideways. Below `stackBelow` pixels of its own width (not the
+ * window's: a table beside a detail panel counts its own room) rows stack into labelled blocks.
+ * Pick it from the column count: about 150 px per column the design shows side by side.
+ */
+function Table({
+  className,
+  stackBelow = 640,
+  ...props
+}: React.ComponentProps<'table'> & { stackBelow?: number }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [stacked, setStacked] = useState(false)
+
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const measure = () => setStacked(el.clientWidth < stackBelow)
+    measure()
+    const resize = new ResizeObserver(measure)
+    resize.observe(el)
+    return () => resize.disconnect()
+  }, [stackBelow])
+
+  // Rows come and go with polling; keep their labels in step with the header.
+  useLayoutEffect(() => {
+    const table = box.current?.querySelector('table')
+    if (!table) return
+    labelCells(table)
+    const watch = new MutationObserver(() => labelCells(table))
+    watch.observe(table, { childList: true, subtree: true })
+    return () => watch.disconnect()
+  }, [])
+
   return (
-    <div className="overflow-x-auto">
+    <div ref={box} className="ftable min-w-0" data-stacked={stacked ? '' : undefined}>
       <table className={cn('w-full border-collapse', className)} {...props} />
     </div>
   )
@@ -33,7 +91,12 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
 }
 
 function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
-  return <td className={cn('px-3 py-3.5 first:pl-5 last:pr-5', className)} {...props} />
+  return (
+    <td
+      className={cn('px-3 py-3.5 break-words first:pl-5 last:pr-5', className)}
+      {...props}
+    />
+  )
 }
 
 export { Table, TableBody, TableCell, TableHead, TableHeader, TableRow }

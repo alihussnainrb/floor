@@ -61,7 +61,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
         </div>
       </div>
       {error ? <p className="m-0 px-5 pt-3 text-[13px] text-destructive">{errorMessage(error)}</p> : null}
-      <Table className="min-w-[860px] text-[13px]">
+      <Table stackBelow={860} className="text-[13px]">
         <TableHeader className="bg-white">
           <tr>
             <TableHead>Device</TableHead>
@@ -225,7 +225,7 @@ export function DevicesFleet() {
         ) : rows.length === 0 ? (
           <p className="m-0 p-5 text-subtle">No approved devices match these filters.</p>
         ) : (
-          <Table className="min-w-[900px] text-[13px]">
+          <Table stackBelow={900} className="text-[13px]">
             <TableHeader>
               <tr>
                 <TableHead>Device</TableHead>

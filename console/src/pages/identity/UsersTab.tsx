@@ -112,7 +112,7 @@ export function UsersTab() {
           ) : rows.length === 0 ? (
             <p className="m-0 p-5 text-subtle">No users match these filters.</p>
           ) : (
-            <Table className="min-w-[720px] text-[13px]">
+            <Table stackBelow={720} className="text-[13px]">
               <TableHeader>
                 <tr>
                   <TableHead>User</TableHead>

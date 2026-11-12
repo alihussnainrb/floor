@@ -70,7 +70,7 @@ function RestoreDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
                 <div className="font-semibold text-heading">{s.title}</div>
                 {s.body ? <p className="m-0 text-[13px] text-subtle">{s.body}</p> : null}
                 {s.code ? (
-                  <pre className="m-0 mt-1.5 overflow-x-auto rounded-md border border-border bg-background px-3 py-2 font-mono text-[12px] text-heading">
+                  <pre className="m-0 mt-1.5 rounded-md whitespace-pre-wrap break-all border border-border bg-background px-3 py-2 font-mono text-[12px] text-heading">
                     {s.code}
                   </pre>
                 ) : null}

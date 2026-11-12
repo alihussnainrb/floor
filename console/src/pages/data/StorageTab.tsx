@@ -119,7 +119,7 @@ function BlobCard() {
               </div>
             </div>
           ) : null}
-          <Table className="min-w-[640px] text-[13px]">
+          <Table stackBelow={640} className="text-[13px]">
             <TableHeader>
               <tr>
                 <TableHead>Prefix</TableHead>
@@ -189,11 +189,11 @@ function QueuesCard() {
       ) : list.length === 0 ? (
         <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
           No jobs yet. Products add them with{' '}
-          <span className="font-mono">POST /v1/projects/&lt;project&gt;/queues/&lt;queue&gt;/jobs</span>{' '}
+          <span className="font-mono break-all">POST /v1/projects/&lt;project&gt;/queues/&lt;queue&gt;/jobs</span>{' '}
           and their workers claim them; schedules below add them on time.
         </p>
       ) : (
-        <Table className="min-w-[460px] text-[13px]">
+        <Table stackBelow={460} className="text-[13px]">
           <TableHeader>
             <tr>
               <TableHead>Queue</TableHead>
@@ -292,7 +292,7 @@ function CronCard() {
       ) : !data ? (
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading schedules…</p>
       ) : (
-        <Table className="min-w-[460px] text-[13px]">
+        <Table stackBelow={460} className="text-[13px]">
           <TableHeader>
             <tr>
               <TableHead>Job</TableHead>

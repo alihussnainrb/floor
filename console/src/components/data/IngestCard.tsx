@@ -269,7 +269,7 @@ export function IngestCard() {
           product&apos;s own MQTT-to-database worker.
         </p>
       ) : (
-        <Table className="min-w-[760px] text-[13px]">
+        <Table stackBelow={760} className="text-[13px]">
           <TableHeader>
             <tr>
               <TableHead>Rule</TableHead>

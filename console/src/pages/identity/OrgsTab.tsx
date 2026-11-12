@@ -39,7 +39,7 @@ export function OrgsTab() {
         ) : orgs.isPending ? (
           <p className="m-0 p-5 text-muted-foreground">Loading organizations…</p>
         ) : (
-          <Table className="min-w-[640px]">
+          <Table stackBelow={640}>
             <TableHeader>
               <tr>
                 <TableHead>Organization</TableHead>

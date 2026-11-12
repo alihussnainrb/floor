@@ -133,3 +133,47 @@
     @apply outline-2 outline-offset-2 outline-ring;
   }
 }
+
+/*
+ * Tables never scroll sideways. <Table> measures its own width and, when it is narrower than the
+ * table's `stackBelow`, sets data-stacked: rows become blocks, the first cell is the row's title
+ * and every other cell shows its column name (data-label, copied from the header) above the
+ * value. Unlayered, so these win over the cells' padding utilities.
+ */
+.ftable[data-stacked] > table,
+.ftable[data-stacked] > table > tbody {
+  display: block;
+}
+.ftable[data-stacked] > table > thead {
+  display: none;
+}
+.ftable[data-stacked] > table > tbody > tr {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: 0.625rem 1rem;
+  padding: 0.875rem 1.25rem;
+}
+.ftable[data-stacked] > table > tbody > tr > td {
+  display: block;
+  min-width: 0;
+  padding: 0;
+}
+.ftable[data-stacked] > table > tbody > tr > td:first-child,
+.ftable[data-stacked] > table > tbody > tr > td[colspan],
+.ftable[data-stacked] > table > tbody > tr > td[data-span='full'] {
+  grid-column: 1 / -1;
+}
+.ftable[data-stacked] > table > tbody > tr > td:empty {
+  display: none;
+}
+.ftable[data-stacked] > table > tbody > tr > td[data-label]:not(:first-child)::before {
+  content: attr(data-label);
+  display: block;
+  margin-bottom: 1px;
+  font-family: "Manrope Variable", "Manrope", system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--muted-foreground);
+}

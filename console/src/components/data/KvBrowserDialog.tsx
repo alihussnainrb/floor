@@ -84,7 +84,7 @@ export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; o
           <DialogTitle>{slug} KV namespace</DialogTitle>
           <DialogDescription>
             Durable keys in Floor&apos;s Postgres. Products read and write them with{' '}
-            <span className="font-mono">/v1/projects/{slug}/kv/&lt;key&gt;</span>.
+            <span className="font-mono break-all">/v1/projects/{slug}/kv/&lt;key&gt;</span>.
           </DialogDescription>
         </DialogHeader>
         <label htmlFor="kv-prefix" className="sr-only">

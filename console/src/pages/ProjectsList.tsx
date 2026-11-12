@@ -79,7 +79,7 @@ export function ProjectsList() {
             ) : null}
           </div>
         ) : (
-          <Table className="min-w-[720px]">
+          <Table stackBelow={720}>
             <TableHeader>
               <tr>
                 <TableHead>Project</TableHead>

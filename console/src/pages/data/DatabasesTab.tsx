@@ -100,7 +100,7 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
               </Alert>
             </div>
           ) : null}
-          <Table className="min-w-[860px] text-[13px]">
+          <Table stackBelow={860} className="text-[13px]">
             <TableHeader>
               <tr>
                 <TableHead>Database</TableHead>
@@ -242,7 +242,7 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
       ) : namespaces.isPending ? (
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading namespaces…</p>
       ) : (
-        <Table className="min-w-[600px] text-[13px]">
+        <Table stackBelow={600} className="text-[13px]">
           <TableHeader>
             <tr>
               <TableHead>Namespace</TableHead>

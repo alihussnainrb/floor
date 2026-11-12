@@ -252,8 +252,8 @@ export function EndpointsTab() {
 
       {list.length ? (
         <div className="flex flex-wrap items-start gap-4">
-          <Card aria-label="Endpoints" className="min-w-0 flex-[999_1_600px] overflow-x-auto">
-            <Table className="min-w-[640px]">
+          <Card aria-label="Endpoints" className="min-w-0 flex-[999_1_600px] overflow-hidden">
+            <Table stackBelow={640}>
               <TableHeader>
                 <TableRow>
                   <TableHead>Endpoint</TableHead>

@@ -243,8 +243,8 @@ export function DeliveriesTab() {
 
       {list.length ? (
         <div className="flex flex-wrap items-start gap-4">
-          <Card aria-label="Deliveries" className="min-w-0 flex-[999_1_560px] overflow-x-auto">
-            <Table className="min-w-[620px]">
+          <Card aria-label="Deliveries" className="min-w-0 flex-[999_1_560px] overflow-hidden">
+            <Table stackBelow={620}>
               <TableHeader>
                 <TableRow>
                   <TableHead>Time</TableHead>

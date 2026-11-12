@@ -69,7 +69,7 @@ export function BlobBrowserDialog({
           <DialogTitle>{slug}/ files</DialogTitle>
           <DialogDescription>
             Products upload and download through short-lived signed URLs from{' '}
-            <span className="font-mono">/v1/projects/{slug}/blobs</span>; the files go straight
+            <span className="font-mono break-all">/v1/projects/{slug}/blobs</span>; the files go straight
             to storage, not through Floor.
           </DialogDescription>
         </DialogHeader>

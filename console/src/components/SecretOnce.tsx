@@ -9,7 +9,7 @@ export function SecretOnce({ secret, note }: { secret: string; note: string }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-stretch overflow-hidden rounded-md border border-input">
-        <code className="min-w-0 flex-1 overflow-x-auto bg-background px-3 py-2.5 font-mono text-[13px] whitespace-nowrap text-heading select-all">
+        <code className="min-w-0 flex-1 bg-background px-3 py-2.5 font-mono text-[13px] break-all text-heading select-all">
           {secret}
         </code>
         <Button
