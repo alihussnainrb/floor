@@ -1,6 +1,6 @@
 # Messaging: email
 
-(WhatsApp: [whatsapp.md](whatsapp.md).)
+(WhatsApp: [whatsapp.md](whatsapp.md). Push notifications: [push.md](push.md).)
 
 Products send email through Floor instead of each running its own mailer. Floor keeps the
 wording in templates (English and Urdu), signs every message with the sending domain's DKIM

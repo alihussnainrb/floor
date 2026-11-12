@@ -14,7 +14,8 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/ingest.md](docs/ingest.md) for writing device telemetry into project databases,
 [docs/webhooks.md](docs/webhooks.md) for signed events to product backends,
 [docs/messaging.md](docs/messaging.md) for email (templates, sending domains, the message log),
-[docs/whatsapp.md](docs/whatsapp.md) for WhatsApp numbers through OpenWA, and
+[docs/whatsapp.md](docs/whatsapp.md) for WhatsApp numbers through OpenWA,
+[docs/push.md](docs/push.md) for push notifications through Expo, and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout
@@ -28,7 +29,7 @@ crates/data     floor-data: per-project database, cache, KV and blob storage
 crates/jobs     floor-jobs: per-project job queues, cron, platform task log
 crates/realtime floor-realtime: MQTT bridge, device presence, WebSocket/SSE hub
 crates/webhooks floor-webhooks: signed callbacks to products, retries, delivery log
-crates/notify   floor-notify: email over SMTP, WhatsApp through OpenWA, templates, message log
+crates/notify   floor-notify: email over SMTP, WhatsApp through OpenWA, Expo push, templates, message log
 crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme
@@ -133,6 +134,7 @@ variables, with `__` between sections:
 | `notify.smtp_url` | `FLOORD_NOTIFY__SMTP_URL` | none (email off, messages stay queued); see [docs/messaging.md](docs/messaging.md) |
 | `notify.relay`, `…spf_include`, `…dmarc_rua`, `…enforce_dns` | `FLOORD_NOTIFY__RELAY`, … | how the relay is shown; the SPF include and DMARC address for suggested records; `enforce_dns` defaults to true |
 | `notify.whatsapp.*` | `FLOORD_NOTIFY__WHATSAPP__OPENWA_URL`, `…__API_KEY`, `…__WEBHOOK_SECRET`, `…__CALLBACK_URL` | none (WhatsApp off); see [docs/whatsapp.md](docs/whatsapp.md) |
+| `notify.push.*` | `FLOORD_NOTIFY__PUSH__EXPO_URL`, `…__ACCESS_TOKEN` | none (push off); see [docs/push.md](docs/push.md) |
 | `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |
 | `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 

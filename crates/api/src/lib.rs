@@ -1046,6 +1046,8 @@ pub struct WebhookDeliveryDetail {
 pub enum Channel {
     Email,
     Whatsapp,
+    /// Expo push notifications to a person's devices.
+    Push,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1086,6 +1088,9 @@ pub struct SendMessage {
     /// The same key again within the log's 30 days returns the first message instead of a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
+    /// Push only: JSON handed to the app with the notification (about 4 KB at most).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 /// One step in a message's life.
@@ -1139,6 +1144,56 @@ pub struct MessageDetail {
     pub text: String,
     pub html: Option<String>,
     pub provider_ref: Option<String>,
+    /// Push: the JSON data sent with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+    /// Push: each device it went to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<PushDelivery>,
+}
+
+/// A push message on one device: `sent` (Expo took it), `delivered` (Apple or Google took it
+/// from Expo) or `failed`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushDelivery {
+    pub token: String,
+    pub device: String,
+    pub platform: Option<String>,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+/// A product's app on one device, as registered by its backend.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushToken {
+    pub id: Uuid,
+    pub project: String,
+    /// `ExponentPushToken[…]`.
+    pub token: String,
+    /// The product's id for the person; send to `user:<user>`.
+    pub user: String,
+    pub platform: Option<String>,
+    pub device: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_seen_at: OffsetDateTime,
+    /// Set when the app was removed from the device; it gets no more pushes.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub disabled_at: Option<OffsetDateTime>,
+    pub disabled_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterPushToken {
+    pub token: String,
+    pub user: String,
+    /// `ios`, `android` or `web`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    /// A name for the device, e.g. `Pixel 8`.
+    #[serde(default)]
+    pub device: String,
 }
 
 /// Message counts by status over the log's 30 days, and today's sends.

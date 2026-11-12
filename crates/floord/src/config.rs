@@ -107,6 +107,20 @@ pub struct NotifyConfig {
     pub dmarc_rua: Option<String>,
     /// WhatsApp through the OpenWA sidecar; unset turns WhatsApp off.
     pub whatsapp: Option<WhatsappConfig>,
+    /// Push notifications through Expo; unset turns push off.
+    pub push: Option<PushConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PushConfig {
+    #[serde(default = "default_expo_url")]
+    pub expo_url: String,
+    /// Expo's access token, when the Expo project requires one.
+    pub access_token: Option<Redacted>,
+}
+
+fn default_expo_url() -> String {
+    "https://exp.host".into()
 }
 
 #[derive(Debug, Deserialize)]
@@ -129,6 +143,7 @@ impl Default for NotifyConfig {
             spf_include: None,
             dmarc_rua: None,
             whatsapp: None,
+            push: None,
         }
     }
 }

@@ -7,6 +7,7 @@ mod identity;
 mod ingest;
 mod jobs;
 mod messaging;
+mod push;
 mod realtime;
 mod settings;
 mod storage;
@@ -29,6 +30,7 @@ use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::ingest::IngestCmd;
 use crate::jobs::{CronCmd, JobsCmd};
 use crate::messaging::{EmailCmd, MessagesCmd, TemplatesCmd};
+use crate::push::PushCmd;
 use crate::realtime::RealtimeCmd;
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
@@ -131,6 +133,9 @@ enum Command {
     /// WhatsApp numbers linked through OpenWA: link phones, warm-up, pause, reconnect.
     #[command(subcommand, alias = "wa")]
     Whatsapp(WhatsappCmd),
+    /// Expo push tokens registered by a project's app.
+    #[command(subcommand)]
+    Push(PushCmd),
 }
 
 #[derive(Subcommand)]
@@ -232,6 +237,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Templates(cmd) => messaging::templates(&client, cmd, cli.json).await,
         Command::Email(cmd) => messaging::email(&client, cmd, cli.json).await,
         Command::Whatsapp(cmd) => whatsapp::whatsapp(&client, cmd, cli.json).await,
+        Command::Push(cmd) => push::push(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

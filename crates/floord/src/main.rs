@@ -131,6 +131,14 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             }),
     )?
     .with_webhooks(webhooks.clone());
+    let notify = match &cfg.notify.push {
+        Some(p) => notify.with_push(floor_notify::PushConfig {
+            expo_url: p.expo_url.clone(),
+            access_token: p.access_token.as_ref().map(|t| t.expose().to_owned()),
+            ..Default::default()
+        })?,
+        None => notify,
+    };
     notify.spawn_workers();
     let realtime = floor_realtime::RealtimeState::new(identity.clone())
         .with_ingest(data.clone())

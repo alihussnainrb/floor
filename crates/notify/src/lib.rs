@@ -10,6 +10,7 @@ pub mod email;
 pub mod http;
 pub mod messages;
 pub mod openwa;
+pub mod push;
 pub mod templates;
 pub mod whatsapp;
 
@@ -21,6 +22,7 @@ use lettre::{AsyncSmtpTransport, Tokio1Executor};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
+pub use push::PushConfig;
 pub use whatsapp::WhatsappConfig;
 
 /// How floord reaches its SMTP relay.
@@ -49,9 +51,12 @@ pub struct NotifyState {
     webhooks: Option<WebhooksState>,
     /// OpenWA, when WhatsApp is configured.
     whatsapp: Option<Arc<whatsapp::Whatsapp>>,
+    /// Expo, when push is configured.
+    push: Option<Arc<push::Push>>,
     /// Wake the email and WhatsApp senders when messages are queued.
     wake: Arc<Notify>,
     wa_wake: Arc<Notify>,
+    push_wake: Arc<Notify>,
 }
 
 impl NotifyState {
@@ -77,7 +82,15 @@ impl NotifyState {
                 .map(Arc::new),
             wake: Arc::default(),
             wa_wake: Arc::default(),
+            push: None,
+            push_wake: Arc::default(),
         })
+    }
+
+    /// Send push notifications through Expo.
+    pub fn with_push(mut self, cfg: PushConfig) -> anyhow::Result<Self> {
+        self.push = Some(Arc::new(push::Push::new(cfg)?));
+        Ok(self)
     }
 
     /// Tell products about status changes (`message.status`).
@@ -93,5 +106,6 @@ impl NotifyState {
         messages::spawn(self.clone());
         email::spawn_checks(self.clone());
         whatsapp::spawn(self.clone());
+        push::spawn(self.clone());
     }
 }

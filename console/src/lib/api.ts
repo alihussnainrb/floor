@@ -638,7 +638,7 @@ export interface WebhookDeliveryDetail extends WebhookDelivery {
 
 // Messaging -----------------------------------------------------------------------------------
 
-export type Channel = 'email' | 'whatsapp'
+export type Channel = 'email' | 'whatsapp' | 'push'
 export type MessageStatus = 'queued' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'received'
 
 export interface MessageEvent {
@@ -676,6 +676,9 @@ export interface MessageDetail extends Message {
   text: string
   html?: string | null
   provider_ref?: string | null
+  data?: Record<string, unknown> | null
+  /** Push: each device it went to. */
+  devices?: { token: string; device: string; platform?: string | null; status: 'sent' | 'delivered' | 'failed'; error?: string | null }[]
 }
 
 export interface MessageStats {

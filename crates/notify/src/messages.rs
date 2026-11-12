@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::email::{self, Outgoing};
-use crate::{NotifyState, templates, whatsapp};
+use crate::{NotifyState, push, templates, whatsapp};
 
 /// Wait before attempt n+1 after a transient failure; 6 attempts over about 4 hours.
 const BACKOFF: [u64; 5] = [60, 300, 900, 3600, 10_800];
@@ -64,6 +64,7 @@ struct Row {
     error: Option<String>,
     provider_ref: Option<String>,
     number_id: Option<Uuid>,
+    data: Option<Json<Value>>,
     events: Json<Vec<MessageEvent>>,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
@@ -107,7 +108,7 @@ impl Row {
 const SELECT: &str = "SELECT m.id, p.slug AS project, m.channel, m.direction, m.status, m.to_addr,
         m.from_addr, m.from_name, m.template, m.template_version, m.lang, m.subject, m.body_text,
         m.body_html, m.idempotency_key, m.sent_by, m.attempts, m.next_attempt_at, m.error,
-        m.provider_ref, m.number_id, m.events, m.created_at, m.updated_at
+        m.provider_ref, m.number_id, m.data, m.events, m.created_at, m.updated_at
      FROM notify.messages m LEFT JOIN core.projects p ON p.id = m.project_id";
 
 async fn row(s: &NotifyState, id: Uuid) -> Result<Row> {
@@ -144,6 +145,9 @@ pub async fn send(
     }
     if input.channel == Some(Channel::Whatsapp) {
         return send_whatsapp(s, slug, project_id, input, actor).await;
+    }
+    if input.channel == Some(Channel::Push) {
+        return send_push(s, slug, project_id, input, actor).await;
     }
     let (to, _) = email::parse_address(&input.to)?;
 
@@ -262,6 +266,99 @@ pub async fn send(
         s.wake.notify_one();
     }
     Ok((message, true))
+}
+
+/// Queue a push notification for a person's devices (`user:<id>`) or one Expo token.
+async fn send_push(
+    s: &NotifyState,
+    slug: &str,
+    project_id: Uuid,
+    input: SendMessage,
+    actor: &str,
+) -> Result<(Message, bool)> {
+    let to = input.to.trim().to_owned();
+    push::check_recipient(s, project_id, &to).await?;
+    let (template, rendered) = match &input.template {
+        Some(name) => {
+            let t = templates::get(s, slug, name).await?;
+            if t.channel != Channel::Push {
+                return Err(Error::invalid(format!("{name} isn't a push template")));
+            }
+            let r =
+                templates::render(&t.content, &t.variables, input.lang.as_deref(), &input.vars)?;
+            (Some((t.name, t.version)), r)
+        }
+        None => {
+            let Some(text) = input.text.clone().filter(|x| !x.trim().is_empty()) else {
+                return Err(Error::invalid(
+                    "send a template, or text (and a subject for the title)",
+                ));
+            };
+            let lang = input.lang.clone().unwrap_or_else(|| "en".into());
+            let subject = input.subject.clone().filter(|x| !x.trim().is_empty());
+            (
+                None,
+                templates::Rendered {
+                    lang,
+                    subject,
+                    text,
+                    html: None,
+                },
+            )
+        }
+    };
+    let size = rendered.text.len()
+        + rendered.subject.as_ref().map_or(0, String::len)
+        + input.data.as_ref().map_or(0, |d| d.to_string().len());
+    if size > 3800 {
+        return Err(Error::invalid(
+            "a push notification is at most about 4 KB, title, text and data together",
+        ));
+    }
+    if input.data.as_ref().is_some_and(|d| !d.is_object()) {
+        return Err(Error::invalid("data must be a JSON object"));
+    }
+    let id = Uuid::now_v7();
+    let events = event(
+        MessageStatus::Queued,
+        input
+            .idempotency_key
+            .as_ref()
+            .map(|k| format!("idempotency key {k}")),
+    );
+    let inserted = sqlx::query(
+        "INSERT INTO notify.messages
+            (id, project_id, channel, status, to_addr, from_addr, template, template_version, lang,
+             subject, body_text, data, idempotency_key, sent_by, next_attempt_at, events)
+         VALUES ($1, $2, 'push', 'queued', $3, '', $4, $5, $6, $7, $8, $9, $10, $11, now(), $12)
+         ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING",
+    )
+    .bind(id)
+    .bind(project_id)
+    .bind(&to)
+    .bind(template.as_ref().map(|t| t.0.clone()))
+    .bind(template.as_ref().map(|t| t.1))
+    .bind(&rendered.lang)
+    .bind(&rendered.subject)
+    .bind(&rendered.text)
+    .bind(input.data.as_ref().map(Json))
+    .bind(&input.idempotency_key)
+    .bind(actor)
+    .bind(Json(&events))
+    .execute(&s.db)
+    .await?;
+    if inserted.rows_affected() == 0 {
+        let earlier: Uuid = sqlx::query_scalar(
+            "SELECT id FROM notify.messages WHERE project_id = $1 AND idempotency_key = $2",
+        )
+        .bind(project_id)
+        .bind(&input.idempotency_key)
+        .fetch_one(&s.db)
+        .await?;
+        return Ok((row(s, earlier).await?.message(), false));
+    }
+    s.push_wake.notify_one();
+    Ok((row(s, id).await?.message(), true))
 }
 
 /// Queue a WhatsApp message; the sender picks the number when it goes out.
@@ -659,11 +756,18 @@ pub async fn detail(s: &NotifyState, slug: Option<&str>, id: Uuid) -> Result<Mes
     if slug.is_some() && r.project.as_deref() != slug {
         return Err(Error::not_found("no such message"));
     }
+    let devices = if r.channel == "push" {
+        push::deliveries(s, id).await?
+    } else {
+        Vec::new()
+    };
     Ok(MessageDetail {
         message: r.message(),
         text: r.body_text,
         html: r.body_html,
-        provider_ref: r.provider_ref,
+        provider_ref: r.provider_ref.clone(),
+        data: r.data.clone().map(|d| d.0),
+        devices,
     })
 }
 

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { LangText, MessageBadge, MessagingHeader, maskRecipient } from '@/components/messaging/shared'
 import { projectColor } from '@/components/ProjectAvatar'
 import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -22,7 +23,7 @@ const FILTERS: { value: string; label: string; count: (s: MessageStats) => numbe
 ]
 
 function channelLabel(m: Message) {
-  return m.channel === 'email' ? 'Email' : 'WhatsApp'
+  return m.channel === 'email' ? 'Email' : m.channel === 'push' ? 'Push' : 'WhatsApp'
 }
 
 /** "↑ sl_fault_alert · Urdu → crew@…" */
@@ -130,6 +131,28 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
           {full ? <LangText lang={m.lang}>{full.text}</LangText> : 'Loading…'}
         </div>
       </div>
+
+      {full?.devices?.length ? (
+        <div>
+          <div className="mb-1 text-[13px] font-semibold text-heading">Devices</div>
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
+            {full.devices.map((d) => (
+              <li key={d.token} className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-heading">
+                    {d.device || 'Device'}
+                    {d.platform ? <span className="text-muted-foreground"> · {d.platform}</span> : null}
+                  </div>
+                  {d.error ? <div className="break-words text-muted-foreground">{d.error}</div> : null}
+                </div>
+                <Badge tone={d.status === 'delivered' ? 'success' : d.status === 'failed' ? 'danger' : 'info'}>
+                  {d.status === 'delivered' ? 'Delivered' : d.status === 'failed' ? 'Failed' : 'Sent'}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="rounded-lg bg-background px-3 py-2.5 text-[13px] text-subtle">
         {m.project ? (

@@ -53,6 +53,11 @@ api_key = "floor-dev-openwa-key-change-me-0000"
 webhook_secret = "floor-dev-openwa-webhook-secret-0000"
 callback_url = "http://host.docker.internal:8080/v1/whatsapp/openwa-events"
 
+# Push notifications through Expo's service (nothing is sent until a product registers a
+# device token and sends to it).
+[notify.push]
+expo_url = "https://exp.host"
+
 [security]
 master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="
 admin_token = "floor-dev-admin-token-change-me-0000"

@@ -9,15 +9,15 @@ use axum::{Extension, Json, Router};
 use floor_api::{
     AddSuppression, CreateEmailDomain, CreateEmailSender, CreateWhatsappNumber, EmailDomain,
     EmailOverview, EmailSender, Message, MessageDetail, MessageStats, NumberLink, PairingCode,
-    PauseNumber, PutTemplate, RequestPairingCode, SendMessage, StartWarmup, Suppression, Template,
-    TestTemplate, UpdateWhatsappNumber, WhatsappNumber,
+    PauseNumber, PushToken, PutTemplate, RegisterPushToken, RequestPairingCode, SendMessage,
+    StartWarmup, Suppression, Template, TestTemplate, UpdateWhatsappNumber, WhatsappNumber,
 };
 use floor_core::Result;
 use floor_identity::Principal;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{NotifyState, email, messages, templates, whatsapp};
+use crate::{NotifyState, email, messages, push, templates, whatsapp};
 
 /// Operator routes; floord wraps them in `require_operator`.
 pub fn operator_router(state: NotifyState) -> Router {
@@ -77,6 +77,14 @@ pub fn project_router(state: NotifyState) -> Router {
             post(test_template),
         )
         .route("/projects/{slug}/whatsapp/numbers", get(project_numbers))
+        .route(
+            "/projects/{slug}/push/tokens",
+            get(push_tokens).put(register_push_token),
+        )
+        .route(
+            "/projects/{slug}/push/tokens/{token}",
+            delete(unregister_push_token),
+        )
         .with_state(state)
 }
 
@@ -401,5 +409,34 @@ async fn openwa_events(
         .get("x-openwa-signature")
         .and_then(|v| v.to_str().ok());
     whatsapp::openwa_event(&s, sig, &body).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+struct TokenParams {
+    user: Option<String>,
+}
+
+async fn push_tokens(
+    State(s): State<NotifyState>,
+    Path(slug): Path<String>,
+    Query(q): Query<TokenParams>,
+) -> Result<Json<Vec<PushToken>>> {
+    Ok(Json(push::tokens(&s, &slug, q.user.as_deref()).await?))
+}
+
+async fn register_push_token(
+    State(s): State<NotifyState>,
+    Path(slug): Path<String>,
+    Json(body): Json<RegisterPushToken>,
+) -> Result<Json<PushToken>> {
+    Ok(Json(push::register(&s, &slug, body).await?))
+}
+
+async fn unregister_push_token(
+    State(s): State<NotifyState>,
+    Path((slug, token)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    push::unregister(&s, &slug, &token).await?;
     Ok(StatusCode::NO_CONTENT)
 }

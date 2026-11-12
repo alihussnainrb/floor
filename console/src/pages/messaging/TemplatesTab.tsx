@@ -42,6 +42,10 @@ import {
 } from '@/lib/queries'
 import { cn, formatDate } from '@/lib/utils'
 
+function channelName(c: Channel) {
+  return c === 'email' ? 'Email' : c === 'push' ? 'Push' : 'WhatsApp'
+}
+
 const LANGS = [
   { code: 'en', label: 'English' },
   { code: 'ur', label: 'Urdu' },
@@ -97,6 +101,28 @@ function EmailPreview({ c, lang, vars }: { c: TemplateContent; lang: string; var
   )
 }
 
+/** The notification as a phone shows it, from the sample values. */
+function PushPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars: Record<string, string> }) {
+  const ur = lang === 'ur'
+  return (
+    <div
+      lang={ur ? 'ur' : undefined}
+      dir={ur ? 'rtl' : undefined}
+      className={cn(
+        'rounded-2xl border border-border bg-white px-3.5 py-2.5 text-[13px] break-words text-heading shadow-sm',
+        ur ? 'font-urdu leading-[2.1]' : '',
+      )}
+    >
+      <div dir="ltr" className="mb-0.5 flex justify-between font-sans text-[11px] text-muted-foreground">
+        <span>The product&apos;s app</span>
+        <span>now</span>
+      </div>
+      {c.subject ? <div className="font-bold">{fill(c.subject, vars)}</div> : null}
+      <div className="whitespace-pre-wrap">{fill(c.text, vars) || '(empty)'}</div>
+    </div>
+  )
+}
+
 /** The message as it shows in WhatsApp, from the sample values. */
 function WhatsappPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars: Record<string, string> }) {
   const ur = lang === 'ur'
@@ -142,6 +168,7 @@ function LanguageEditor({
   channel: Channel
 }) {
   const email = channel === 'email'
+  const pushed = channel === 'push'
   const ur = code === 'ur'
   const [html, setHtml] = useState(!!c.html)
   const rtl = ur ? { lang: 'ur', dir: 'rtl' as const } : {}
@@ -163,8 +190,8 @@ function LanguageEditor({
           </Button>
         ) : null}
       </div>
-      {email ? (
-        <Field label="Subject" htmlFor={`tpl-${code}-subject`}>
+      {email || pushed ? (
+        <Field label={pushed ? 'Title' : 'Subject'} htmlFor={`tpl-${code}-subject`}>
           <Input
             id={`tpl-${code}-subject`}
             {...rtl}
@@ -202,7 +229,13 @@ function LanguageEditor({
           Add an HTML version
         </button>
       )}
-      {email ? <EmailPreview c={c} lang={code} vars={vars} /> : <WhatsappPreview c={c} lang={code} vars={vars} />}
+      {email ? (
+        <EmailPreview c={c} lang={code} vars={vars} />
+      ) : pushed ? (
+        <PushPreview c={c} lang={code} vars={vars} />
+      ) : (
+        <WhatsappPreview c={c} lang={code} vars={vars} />
+      )}
     </div>
   )
 }
@@ -364,7 +397,7 @@ function TemplateEditor({ t }: { t: MessageTemplate }) {
   }
   const example = {
     channel: t.channel,
-    to: t.channel === 'email' ? 'crew@example.com' : '+923005550731',
+    to: t.channel === 'email' ? 'crew@example.com' : t.channel === 'push' ? 'user:42' : '+923005550731',
     template: t.name,
     ...(langs.length > 1 ? { lang: 'ur' } : {}),
     vars,
@@ -381,7 +414,7 @@ function TemplateEditor({ t }: { t: MessageTemplate }) {
             {t.name}
           </h2>
           <div className="text-[13px] text-muted-foreground">
-            {t.project} · {t.channel === 'email' ? 'email' : 'WhatsApp'} · sent {t.sent_today} today · v{t.version}, edited {formatDate(t.updated_at)} by {t.updated_by}
+            {t.project} · {channelName(t.channel).toLowerCase()} · sent {t.sent_today} today · v{t.version}, edited {formatDate(t.updated_at)} by {t.updated_by}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -492,7 +525,7 @@ function NewTemplateDialog({
   const [subject, setSubject] = useState('')
   const [text, setText] = useState('')
   const nameOk = /^[a-z0-9][a-z0-9_]{0,63}$/.test(name)
-  const ready = project && nameOk && (channel === 'whatsapp' || subject.trim()) && text.trim()
+  const ready = project && nameOk && (channel !== 'email' || subject.trim()) && text.trim()
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -504,8 +537,8 @@ function NewTemplateDialog({
         body: {
           channel,
           description: '',
-          content: { en: channel === 'email' ? { subject, text } : { text } },
-          variables: markers(channel === 'email' ? subject : '', text).map((n) => ({ name: n, required: true, sample: '' })),
+          content: { en: channel === 'whatsapp' || !subject.trim() ? { text } : { subject, text } },
+          variables: markers(channel === 'whatsapp' ? '' : subject, text).map((n) => ({ name: n, required: true, sample: '' })),
         },
       })
       .catch(() => null)
@@ -546,12 +579,13 @@ function NewTemplateDialog({
               onValueChange={(v) => setChannel(v as Channel)}
               options={[
                 { value: 'whatsapp', label: 'WhatsApp' },
+                { value: 'push', label: 'Push notification' },
                 { value: 'email', label: 'Email' },
               ]}
             />
           </Field>
-          {channel === 'email' ? (
-            <Field label="Subject" htmlFor="nt-subject">
+          {channel !== 'whatsapp' ? (
+            <Field label={channel === 'push' ? 'Title' : 'Subject'} htmlFor="nt-subject">
               <Input id="nt-subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Fault at {{device}}" />
             </Field>
           ) : null}
@@ -637,7 +671,7 @@ export function TemplatesTab() {
                       </div>
                       <div className="text-[12px] text-subtle">
                         <span style={{ color: projectColor(t.project) }}>{t.project}</span> ·{' '}
-                        {t.channel === 'email' ? 'Email' : 'WhatsApp'} ·{' '}
+                        {channelName(t.channel)} ·{' '}
                         {Object.keys(t.content).map((l) => l.toUpperCase()).join(', ')} · v{t.version}
                       </div>
                     </button>

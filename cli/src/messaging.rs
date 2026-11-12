@@ -18,16 +18,24 @@ use crate::client::Client;
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)] // parsed once from the command line
 pub enum MessagesCmd {
-    /// Send an email or WhatsApp message: a template with variables, or (a subject and) text.
+    /// Send an email, WhatsApp message or push notification: a template with variables, or
+    /// (a subject and) text.
     Send {
         project: String,
         /// An email address, or a phone number with --whatsapp.
         #[arg(long)]
         to: String,
         /// Send on WhatsApp instead of email.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "push")]
         whatsapp: bool,
+        /// Send a push notification: --to user:<id> or an Expo push token; --subject is the title.
+        #[arg(long)]
+        push: bool,
+        /// Push only: JSON data for the app.
+        #[arg(long)]
+        data: Option<String>,
         #[arg(long)]
         template: Option<String>,
         /// `en` or `ur`.
@@ -201,6 +209,8 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             project,
             to,
             whatsapp,
+            push,
+            data,
             template,
             lang,
             vars,
@@ -224,6 +234,8 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
                     &SendMessage {
                         channel: Some(if whatsapp {
                             Channel::Whatsapp
+                        } else if push {
+                            Channel::Push
                         } else {
                             Channel::Email
                         }),
@@ -239,6 +251,11 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
                         text,
                         html,
                         idempotency_key,
+                        data: data
+                            .as_deref()
+                            .map(serde_json::from_str)
+                            .transpose()
+                            .context("--data must be JSON")?,
                     },
                 )
                 .await?;
