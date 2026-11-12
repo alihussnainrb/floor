@@ -430,6 +430,37 @@ export interface BackupStatus {
   drills: RestoreDrill[]
 }
 
+export interface IngestColumn {
+  name: string
+  type: string
+  field?: string | null
+}
+
+export interface IngestRule {
+  project: string
+  name: string
+  topic: string
+  table: string
+  columns: IngestColumn[]
+  time_field: string | null
+  retention_days: number | null
+  enabled: boolean
+  rows: number
+  last_row_at: string | null
+  rejected: number
+  last_error: string | null
+  last_error_at: string | null
+}
+
+export interface PutIngestRule {
+  topic: string
+  table: string
+  columns: IngestColumn[]
+  time_field?: string
+  retention_days?: number
+  enabled: boolean
+}
+
 // Devices -------------------------------------------------------------------------------------
 
 export type DeviceStatus = 'pending' | 'active' | 'revoked'
@@ -774,6 +805,11 @@ export const api = {
   setBlobRules: (slug: string, rules: BlobRule[]) =>
     request<BlobRule[]>('PUT', `/v1/projects/${enc(slug)}/blob-rules`, rules),
 
+  ingestRules: () => request<IngestRule[]>('GET', '/v1/ingest'),
+  putIngestRule: (slug: string, name: string, body: PutIngestRule) =>
+    request<IngestRule>('PUT', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`, body),
+  deleteIngestRule: (slug: string, name: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`),
   backups: () => request<BackupStatus>('GET', '/v1/backups'),
   startBackup: (kind?: 'full' | 'diff') => request<BackupRun>('POST', '/v1/backups', { kind }),
   queues: () => request<QueueStats[]>('GET', '/v1/queues'),

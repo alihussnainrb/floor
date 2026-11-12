@@ -4,6 +4,7 @@ mod clients;
 mod data;
 mod devices;
 mod identity;
+mod ingest;
 mod jobs;
 mod realtime;
 mod settings;
@@ -22,6 +23,7 @@ use crate::clients::ClientsCmd;
 use crate::data::{CacheCmd, DbCmd};
 use crate::devices::{CodesCmd, DevicesCmd};
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
+use crate::ingest::IngestCmd;
 use crate::jobs::{CronCmd, JobsCmd};
 use crate::realtime::RealtimeCmd;
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
@@ -105,6 +107,9 @@ enum Command {
     /// Watch a project's realtime channels, publish to them, and check the MQTT bridge.
     #[command(subcommand)]
     Realtime(RealtimeCmd),
+    /// Rules that turn device messages into rows in a project's database.
+    #[command(subcommand)]
+    Ingest(IngestCmd),
 }
 
 #[derive(Subcommand)]
@@ -200,6 +205,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Cron(cmd) => jobs::cron(&client, cmd, cli.json).await,
         Command::Backups(cmd) => backups::backups(&client, cmd, cli.json).await,
         Command::Realtime(cmd) => realtime::realtime(&client, cmd, cli.json).await,
+        Command::Ingest(cmd) => ingest::ingest(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

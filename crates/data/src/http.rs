@@ -10,16 +10,16 @@ use axum::{Extension, Json, Router};
 use floor_api::{
     BackupRun, BackupStatus, BlobObject, BlobPage, BlobRule, BlobStore, Cache, CacheServer,
     CompleteMultipart, Connection, CreateDatabase, CreateMultipart, Database, DatabaseServer,
-    DownloadUrlRequest, KvKey, KvNamespace, KvPage, Multipart, MultipartRef, ReportDrill,
-    RestoreDrill, SignParts, SignedParts, SignedUrl, StartBackup, UpdateDatabase, UploadUrlRequest,
-    UploadedPart,
+    DownloadUrlRequest, IngestRule, KvKey, KvNamespace, KvPage, Multipart, MultipartRef,
+    PutIngestRule, ReportDrill, RestoreDrill, SignParts, SignedParts, SignedUrl, StartBackup,
+    TestIngest, UpdateDatabase, UploadUrlRequest, UploadedPart,
 };
 use floor_core::{Error, Result};
 use floor_identity::Principal;
 use serde::Deserialize;
 use time::format_description::well_known::Rfc3339;
 
-use crate::{DataState, backups, blob, caches, databases, kv};
+use crate::{DataState, backups, blob, caches, databases, ingest, kv};
 
 /// Operator routes; floord wraps them in `require_operator`.
 pub fn operator_router(state: DataState) -> Router {
@@ -47,6 +47,7 @@ pub fn operator_router(state: DataState) -> Router {
         )
         .route("/backups", get(backup_status).post(start_backup))
         .route("/backups/drills", post(report_drill))
+        .route("/ingest", get(all_ingest))
         .route("/kv", get(kv_namespaces))
         .route("/blobs", get(blob_store))
         .route("/blobs/scan", post(blob_scan))
@@ -65,6 +66,12 @@ pub fn project_router(state: DataState) -> Router {
             get(database_connection),
         )
         .route("/projects/{slug}/cache/connection", get(cache_connection))
+        .route("/projects/{slug}/ingest", get(project_ingest))
+        .route(
+            "/projects/{slug}/ingest/{name}",
+            get(get_ingest).put(put_ingest).delete(delete_ingest),
+        )
+        .route("/projects/{slug}/ingest/{name}/test", post(test_ingest))
         .route("/projects/{slug}/kv", get(kv_list))
         .route(
             "/projects/{slug}/kv/{*key}",
@@ -444,4 +451,52 @@ async fn report_drill(
         StatusCode::CREATED,
         Json(backups::record_drill(&s, body, &p.actor()).await?),
     ))
+}
+
+// --- ingest ----------------------------------------------------------------------------------
+
+async fn all_ingest(State(s): State<DataState>) -> Result<Json<Vec<IngestRule>>> {
+    Ok(Json(ingest::list(&s, None).await?))
+}
+
+async fn project_ingest(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<IngestRule>>> {
+    Ok(Json(ingest::list(&s, Some(&slug)).await?))
+}
+
+async fn get_ingest(
+    State(s): State<DataState>,
+    Path((slug, name)): Path<(String, String)>,
+) -> Result<Json<IngestRule>> {
+    Ok(Json(ingest::get(&s, &slug, &name).await?))
+}
+
+/// Creates the table (or adds missing columns) and saves the rule.
+async fn put_ingest(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Path((slug, name)): Path<(String, String)>,
+    Json(body): Json<PutIngestRule>,
+) -> Result<Json<IngestRule>> {
+    Ok(Json(ingest::put(&s, &slug, &name, body, &p.actor()).await?))
+}
+
+/// Stops ingesting; the table and its rows stay.
+async fn delete_ingest(
+    State(s): State<DataState>,
+    Path((slug, name)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    ingest::delete(&s, &slug, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The row a payload would become, without writing it.
+async fn test_ingest(
+    State(s): State<DataState>,
+    Path((slug, name)): Path<(String, String)>,
+    Json(body): Json<TestIngest>,
+) -> Result<Json<serde_json::Value>> {
+    Ok(Json(ingest::test(&s, &slug, &name, body).await?))
 }

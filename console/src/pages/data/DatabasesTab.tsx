@@ -6,6 +6,7 @@ import { BackupsCard } from '@/components/data/BackupsCard'
 import { ConnectionDialog } from '@/components/data/ConnectionDialog'
 import { CreateCacheDialog } from '@/components/data/CreateCacheDialog'
 import { CreateDatabaseDialog, EditDatabaseDialog } from '@/components/data/DatabaseDialogs'
+import { IngestCard } from '@/components/data/IngestCard'
 import { KvBrowserDialog } from '@/components/data/KvBrowserDialog'
 import { projectColor } from '@/components/ProjectAvatar'
 import { Alert } from '@/components/ui/alert'
@@ -351,6 +352,7 @@ export function DatabasesTab() {
   return (
     <>
       <DatabasesCard onShow={setShown} onAsk={ask} />
+      <IngestCard />
       <div className="flex flex-wrap items-start gap-4">
         <BackupsCard />
         <KvCard onShow={setShown} onAsk={ask} />

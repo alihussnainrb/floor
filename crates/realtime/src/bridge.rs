@@ -169,6 +169,9 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8]) {
         .lock()
         .expect("seen lock")
         .insert((project.to_owned(), hw.to_owned()), now);
+    if let Some(data) = &s.data {
+        floor_data::ingest::offer(data, project, topic, payload, now);
+    }
     match levels.next() {
         Some("health") => on_health(s, project, hw, payload, now),
         Some("state") => on_state(s, project, hw, payload, now),

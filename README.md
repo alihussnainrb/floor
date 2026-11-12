@@ -10,7 +10,8 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/devices.md](docs/devices.md) for onboarding devices,
 [docs/data.md](docs/data.md) for project databases, caches, KV and files,
 [docs/jobs.md](docs/jobs.md) for job queues and cron,
-[docs/realtime.md](docs/realtime.md) for realtime channels and device presence, and
+[docs/realtime.md](docs/realtime.md) for realtime channels and device presence,
+[docs/ingest.md](docs/ingest.md) for writing device telemetry into project databases, and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout

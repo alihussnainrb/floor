@@ -112,34 +112,13 @@ impl Pattern {
     }
 }
 
-/// MQTT filter matching: `+` is one level, `#` (last) is any number of levels, including none.
-pub fn topic_matches(filter: &str, topic: &str) -> bool {
-    let mut f = filter.split('/');
-    let mut t = topic.split('/');
-    loop {
-        match (f.next(), t.next()) {
-            (Some("#"), _) => return true,
-            (Some("+"), Some(_)) => {}
-            (Some(a), Some(b)) if a == b => {}
-            (None, None) => return true,
-            _ => return false,
-        }
-    }
-}
+pub use floor_core::mqtt::topic_matches;
+use floor_core::mqtt::valid_filter;
 
 fn valid_name(s: &str) -> bool {
     (1..=64).contains(&s.len())
         && s.chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
-}
-
-fn valid_filter(f: &str) -> bool {
-    let levels: Vec<&str> = f.split('/').collect();
-    levels.iter().enumerate().all(|(i, l)| match *l {
-        "#" => i == levels.len() - 1,
-        "+" => true,
-        l => !l.is_empty() && !l.contains(['+', '#']),
-    })
 }
 
 /// One channel name a client may subscribe to in project `slug`.

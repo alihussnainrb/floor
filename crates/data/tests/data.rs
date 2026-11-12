@@ -804,3 +804,134 @@ async fn backups_off_and_drill_reports(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ingest_writes_rows_into_the_project_database(db: PgPool) {
+    use floor_data::ingest;
+
+    let app = app(db.clone());
+    let slug = project(&db).await;
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/database"),
+        Some(ADMIN),
+        json!({ "extensions": ["timescaledb"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let rule = json!({
+        "topic": format!("{slug}/+/telemetry"), "table": "readings",
+        "columns": [
+            { "name": "lux", "type": "double" },
+            { "name": "temp_c", "type": "double", "field": "sensors.temp" }
+        ],
+        "time_field": "ts", "retention_days": 30
+    });
+    let (status, r) = call(
+        &app,
+        Method::PUT,
+        &format!("/v1/projects/{slug}/ingest/telemetry"),
+        Some(ADMIN),
+        rule,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &format!("/v1/projects/{slug}/ingest/bad"),
+        Some(ADMIN),
+        json!({ "topic": "other/+/x", "table": "t", "columns": [{ "name": "a", "type": "double" }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let s = test_state(&db);
+    let now = time::OffsetDateTime::now_utc();
+    let topic = format!("{slug}/GW-1/telemetry");
+    ingest::flush(&s).await.unwrap(); // loads the rules
+    ingest::offer(
+        &s,
+        &slug,
+        &topic,
+        br#"{"lux": 31.5, "sensors": {"temp": 40.1}, "ts": 1794000000}"#,
+        now,
+    );
+    ingest::offer(&s, &slug, &topic, br#"{"lux": "32"}"#, now);
+    ingest::offer(&s, &slug, &topic, b"not json", now);
+    ingest::offer(&s, &slug, &topic, b"[1, 2]", now);
+    ingest::offer(
+        &s,
+        &slug,
+        &format!("{slug}/GW-1/health"),
+        br#"{"lux": 1}"#,
+        now,
+    );
+    assert_eq!(ingest::flush(&s).await.unwrap(), 2);
+
+    let (_, conn) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/database/connection"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    let mut c = PgConnection::connect(conn["url"].as_str().unwrap())
+        .await
+        .unwrap();
+    let rows: Vec<(String, Option<f64>, Option<f64>, i64)> = sqlx::query_as(
+        "SELECT device, lux, temp_c, extract(epoch FROM time)::bigint FROM readings ORDER BY lux",
+    )
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0],
+        ("GW-1".to_owned(), Some(31.5), Some(40.1), 1_794_000_000)
+    );
+    assert_eq!(rows[1].1, Some(32.0));
+    let hyper: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM timescaledb_information.hypertables WHERE hypertable_name = 'readings')",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert!(hyper);
+    c.close().await.unwrap();
+
+    let (_, r) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/ingest/telemetry"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(r["rows"], 2);
+    assert_eq!(r["rejected"], 2);
+    assert!(r["last_error"].is_string());
+
+    // Deleting the rule keeps the table; then the database can go.
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("/v1/projects/{slug}/ingest/telemetry"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("/v1/projects/{slug}/database?confirm={slug}"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}

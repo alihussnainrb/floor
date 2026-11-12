@@ -21,6 +21,8 @@ pub struct RealtimeState {
     pub identity: IdentityState,
     pub hub: Arc<hub::Hub>,
     pub bridge: Arc<bridge::BridgeStatus>,
+    /// Where bridged messages go for telemetry ingest.
+    pub data: Option<floor_data::DataState>,
 }
 
 impl RealtimeState {
@@ -29,7 +31,14 @@ impl RealtimeState {
             identity,
             hub: Arc::default(),
             bridge: Arc::default(),
+            data: None,
         }
+    }
+
+    /// Hand every bridged device message to telemetry ingest too.
+    pub fn with_ingest(mut self, data: floor_data::DataState) -> Self {
+        self.data = Some(data);
+        self
     }
 
     /// Start the MQTT bridge (when configured).

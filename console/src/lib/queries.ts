@@ -8,6 +8,7 @@ import {
   type CreateDatabase,
   type JobState,
   type PatchConfig,
+  type PutIngestRule,
   type SendCommand,
   type PutCron,
   type UpdateDatabase,
@@ -46,6 +47,7 @@ export const keys = {
   jobs: (slug: string, queue: string, state: string) => ['queues', slug, queue, state] as const,
   cron: ['cron'] as const,
   backups: ['backups'] as const,
+  ingest: ['ingest'] as const,
 }
 
 export function useReady() {
@@ -502,4 +504,18 @@ export function useSendCommand(slug: string, hw: string) {
     mutationFn: (body: SendCommand) => api.sendCommand(slug, hw, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['device-commands', slug, hw] }),
   })
+}
+
+export function useIngestRules() {
+  return useQuery({ queryKey: keys.ingest, queryFn: api.ingestRules, refetchInterval: 10_000 })
+}
+
+export function usePutIngestRule() {
+  return useDataMutation(keys.ingest, (v: { slug: string; name: string; body: PutIngestRule }) =>
+    api.putIngestRule(v.slug, v.name, v.body),
+  )
+}
+
+export function useDeleteIngestRule() {
+  return useDataMutation(keys.ingest, (v: { slug: string; name: string }) => api.deleteIngestRule(v.slug, v.name))
 }

@@ -942,6 +942,67 @@ pub struct BlobStore {
     pub prefixes: Vec<BlobPrefix>,
 }
 
+// --- data: telemetry ingest ----------------------------------------------------------------
+
+/// One column an ingest rule fills from the message payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IngestColumn {
+    /// Column name: lowercase letters, digits and `_`.
+    pub name: String,
+    /// `double`, `bigint`, `integer`, `boolean`, `text`, `jsonb` or `timestamptz`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Where in the JSON payload, as a dotted path (`lux`, `sensors.temp_c`); default the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+}
+
+/// Messages on `topic` (an MQTT filter in the project's prefix) become rows in `table` of the
+/// project's database. Every row also gets `time` and `device` (the topic's second level).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PutIngestRule {
+    pub topic: String,
+    pub table: String,
+    pub columns: Vec<IngestColumn>,
+    /// Payload field holding the reading's time (epoch seconds/ms or RFC 3339); default the time
+    /// Floor received it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_field: Option<String>,
+    /// Drop rows older than this (a TimescaleDB retention policy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention_days: Option<i32>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IngestRule {
+    pub project: String,
+    pub name: String,
+    pub topic: String,
+    pub table: String,
+    pub columns: Vec<IngestColumn>,
+    pub time_field: Option<String>,
+    pub retention_days: Option<i32>,
+    pub enabled: bool,
+    /// Rows written since the rule was created.
+    pub rows: i64,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_row_at: Option<OffsetDateTime>,
+    /// Messages that matched but couldn't be written (bad JSON, failed inserts).
+    pub rejected: i64,
+    pub last_error: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_error_at: Option<OffsetDateTime>,
+}
+
+/// Try a payload against a rule without writing anything.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestIngest {
+    pub topic: String,
+    pub payload: serde_json::Value,
+}
+
 // --- data: backups -------------------------------------------------------------------------
 
 /// One pgBackRest backup of the whole Postgres server (Floor's and every project's database).

@@ -13,6 +13,7 @@ pub mod blob;
 pub mod caches;
 pub mod databases;
 pub mod http;
+pub mod ingest;
 pub mod kv;
 mod sql;
 
@@ -43,6 +44,7 @@ pub struct DataState {
     /// `None` turns backups off.
     pub backups: Option<Arc<backups::Backups>>,
     kv_reads: Arc<kv::Reads>,
+    ingest: Arc<ingest::Ingest>,
     /// Keys per project prefix in Valkey, counted by the cache reconciler.
     cache_keys: Arc<RwLock<Option<HashMap<String, i64>>>>,
 }
@@ -104,17 +106,19 @@ impl DataState {
             blob,
             backups: cfg.backup_repository.map(backups::Backups::new),
             kv_reads: Arc::default(),
+            ingest: Arc::default(),
             cache_keys: Arc::default(),
         })
     }
 
     /// Start the background work: cache users, expired KV entries, blob usage and lifecycle,
-    /// scheduled backups.
+    /// scheduled backups, the ingest writer.
     pub fn spawn_workers(&self) {
         caches::spawn_reconciler(self.clone());
         kv::spawn_sweeper(self.clone());
         blob::spawn_workers(self.clone());
         backups::spawn_scheduler(self.clone());
+        ingest::spawn_writer(self.clone());
     }
 }
 

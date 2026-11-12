@@ -108,7 +108,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         secrets.clone(),
         &cfg.server.public_url,
     );
-    let realtime = floor_realtime::RealtimeState::new(identity.clone());
+    let realtime = floor_realtime::RealtimeState::new(identity.clone()).with_ingest(data.clone());
     realtime.spawn_bridge(cfg.realtime.as_ref().map(|r| floor_realtime::BridgeConfig {
         mqtt: r.mqtt.clone(),
         emqx_api: r.emqx_api.clone(),
