@@ -284,6 +284,8 @@ function WarmupChart({ day }: { day?: number | null }) {
 }
 
 function WarmupStep({ n, onDone }: { n: WhatsappNumber; onDone: () => void }) {
+  const projects = useProjects()
+  const projectName = projects.data?.find((p) => p.slug === n.project)?.name ?? n.project
   const start = useStartWarmup()
   const [when, setWhen] = useState<'midnight' | 'now'>('midnight')
   const [quiet, setQuiet] = useState(n.quiet_hours)
@@ -329,7 +331,7 @@ function WarmupStep({ n, onDone }: { n: WhatsappNumber; onDone: () => void }) {
         <div className="flex items-start gap-2.5">
           <Checkbox id="wa-backup" className="mt-0.5" checked={backup} onCheckedChange={(v) => setBackup(v === true)} />
           <label htmlFor="wa-backup" className="cursor-pointer">
-            Use as backup for {n.project}&apos;s primary number
+            Use as backup for {projectName}&apos;s primary number
           </label>
         </div>
       ) : null}
@@ -388,7 +390,11 @@ export function AddNumberSheet({
         <DialogHeader>
           <DialogTitle>{existing ? (step === 'warmup' ? 'Warm-up plan' : 'Link the phone') : 'Add a WhatsApp number'}</DialogTitle>
           <DialogDescription id="wa-sheet-desc">
-            Link a phone through OpenWA. Use a dedicated SIM: unofficial clients can get a number banned.
+            {step === 'warmup'
+              ? `How fast ${formatPhone(n?.phone) ?? n?.label ?? 'the number'} starts sending.`
+              : step === 'linked'
+                ? 'The phone is linked; next, its warm-up.'
+                : 'Link a phone through OpenWA. Use a dedicated SIM: unofficial clients can get a number banned.'}
           </DialogDescription>
         </DialogHeader>
         <Steps current={stepIndex as 0 | 1 | 2} />
