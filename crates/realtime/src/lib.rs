@@ -23,6 +23,8 @@ pub struct RealtimeState {
     pub bridge: Arc<bridge::BridgeStatus>,
     /// Where bridged messages go for telemetry ingest.
     pub data: Option<floor_data::DataState>,
+    /// Where device events go out to products (device.online, device.offline, device.command).
+    pub webhooks: Option<floor_webhooks::WebhooksState>,
 }
 
 impl RealtimeState {
@@ -32,6 +34,23 @@ impl RealtimeState {
             hub: Arc::default(),
             bridge: Arc::default(),
             data: None,
+            webhooks: None,
+        }
+    }
+
+    /// Send device events to the project's webhook endpoints too.
+    pub fn with_webhooks(mut self, webhooks: floor_webhooks::WebhooksState) -> Self {
+        self.webhooks = Some(webhooks);
+        self
+    }
+
+    /// Queue a webhook event without waiting on it.
+    pub(crate) fn webhook(&self, project: &str, kind: &'static str, data: serde_json::Value) {
+        if let Some(w) = &self.webhooks {
+            let (w, project) = (w.clone(), project.to_owned());
+            tokio::spawn(async move {
+                w.emit(&project, kind, data).await;
+            });
         }
     }
 

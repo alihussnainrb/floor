@@ -942,6 +942,103 @@ pub struct BlobStore {
     pub prefixes: Vec<BlobPrefix>,
 }
 
+// --- webhooks ------------------------------------------------------------------------------
+
+/// A product URL Floor sends events to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookEndpoint {
+    pub id: Uuid,
+    pub project: String,
+    pub url: String,
+    pub description: String,
+    /// Event types or patterns (`device.*`); empty means every event.
+    pub events: Vec<String>,
+    pub enabled: bool,
+    /// Last characters of the signing secret, to tell secrets apart.
+    pub secret_hint: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    pub created_by: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_delivery_at: Option<OffsetDateTime>,
+    /// Finished deliveries in the last 24 hours, and how many of them succeeded.
+    pub deliveries_24h: i64,
+    pub delivered_24h: i64,
+    /// Deliveries that ran out of attempts and wait for a redelivery.
+    pub failed: i64,
+    pub retrying: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateWebhook {
+    pub url: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub events: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateWebhook {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// The signing secret, shown once (when the endpoint is created or the secret rotated).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookSecret {
+    pub endpoint: WebhookEndpoint,
+    pub secret: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryStatus {
+    Pending,
+    Delivered,
+    Retrying,
+    /// Out of attempts (8 over 24 hours); redeliver by hand.
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookDelivery {
+    pub id: Uuid,
+    pub event_id: Uuid,
+    pub event: String,
+    pub project: String,
+    pub endpoint_id: Uuid,
+    pub url: String,
+    pub status: DeliveryStatus,
+    pub attempts: i32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub next_attempt_at: Option<OffsetDateTime>,
+    pub last_status_code: Option<i32>,
+    pub last_error: Option<String>,
+    pub last_latency_ms: Option<i32>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub delivered_at: Option<OffsetDateTime>,
+}
+
+/// One delivery with what was sent and what came back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookDeliveryDetail {
+    #[serde(flatten)]
+    pub delivery: WebhookDelivery,
+    /// The JSON body Floor posts.
+    pub body: serde_json::Value,
+    /// Response body of the last attempt (first 2 KB).
+    pub last_response: Option<String>,
+}
+
 // --- data: telemetry ingest ----------------------------------------------------------------
 
 /// One column an ingest rule fills from the message payload.

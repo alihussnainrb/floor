@@ -26,6 +26,7 @@ use floor_data::DataState;
 use floor_identity::{IdentityState, require_operator, require_project_caller};
 use floor_jobs::JobsState;
 use floor_realtime::RealtimeState;
+use floor_webhooks::WebhooksState;
 
 use crate::config::ServerConfig;
 use crate::telemetry;
@@ -40,6 +41,7 @@ pub struct AppParts {
     pub data: DataState,
     pub jobs: JobsState,
     pub realtime: RealtimeState,
+    pub webhooks: WebhooksState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -53,6 +55,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     let project_api = floor_data::http::project_router(parts.data.clone())
         .merge(floor_jobs::http::project_router(parts.jobs.clone()))
         .merge(floor_realtime::control::router(parts.realtime.clone()))
+        .merge(floor_webhooks::http::project_router(parts.webhooks.clone()))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
             require_project_caller,
@@ -62,6 +65,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_devices::http::operator_router(identity.clone()))
         .merge(floor_data::http::operator_router(parts.data))
         .merge(floor_jobs::http::operator_router(parts.jobs))
+        .merge(floor_webhooks::http::operator_router(parts.webhooks))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))

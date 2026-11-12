@@ -91,13 +91,6 @@ export const sections: Section[] = [
     path: '/webhooks',
     group: 'build',
     icon: 'M13 2 4 14h7l-1 8 9-12h-7z',
-    phase: 4,
-    summary: 'Signed events from Floor to each product, with retries and a delivery log.',
-    bullets: [
-      'Per-project endpoints and event filters',
-      'Retries for 24 hours, then dead-lettered',
-      'Delivery log with redeliver',
-    ],
   },
   {
     id: 'media',

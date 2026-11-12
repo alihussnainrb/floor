@@ -1,0 +1,361 @@
+import { EllipsisIcon, PlusIcon } from 'lucide-react'
+import { useState } from 'react'
+
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { projectColor } from '@/components/ProjectAvatar'
+import {
+  AddEndpointDialog,
+  EditEndpointDialog,
+  SecretDialog,
+} from '@/components/webhooks/EndpointDialogs'
+import {
+  EventPicker,
+  WebhooksHeader,
+  endpointHealth,
+  eventsLabel,
+  formatRate,
+  shortUrl,
+  successRate,
+} from '@/components/webhooks/shared'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { errorMessage, type WebhookEndpoint, type WebhookSecret } from '@/lib/api'
+import {
+  useDeleteWebhook,
+  useRotateWebhookSecret,
+  useTestWebhook,
+  useUpdateWebhook,
+  useWebhooks,
+} from '@/lib/queries'
+import { cn, formatTime, formatWhen } from '@/lib/utils'
+
+function EndpointDetail({
+  endpoint: e,
+  onEdit,
+  onRotated,
+}: {
+  endpoint: WebhookEndpoint
+  onEdit: () => void
+  onRotated: (r: WebhookSecret) => void
+}) {
+  const update = useUpdateWebhook()
+  const test = useTestWebhook()
+  const rotate = useRotateWebhookSecret()
+  const remove = useDeleteWebhook()
+  const [asking, setAsking] = useState<'rotate' | 'delete' | null>(null)
+  const [tested, setTested] = useState(false)
+  const health = endpointHealth(e)
+  const error = update.error ?? test.error
+
+  const subtitle =
+    e.failed > 0 ? (
+      <div className="text-[13px] font-semibold text-destructive">
+        {e.failed} {e.failed === 1 ? 'delivery' : 'deliveries'} failed after 8 attempts; redeliver
+        them from the delivery log
+      </div>
+    ) : e.retrying > 0 ? (
+      <div className="text-[13px] font-semibold text-warning">
+        {e.retrying} {e.retrying === 1 ? 'delivery' : 'deliveries'} retrying
+      </div>
+    ) : (
+      <div className="text-[13px] text-subtle">
+        {e.description || 'No description'} · added by {e.created_by}
+      </div>
+    )
+
+  return (
+    <aside
+      aria-labelledby="we-detail"
+      className="flex flex-[1_1_340px] flex-col gap-3.5 rounded-xl border border-border bg-white px-5 py-[18px]"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 id="we-detail" className="m-0 text-base font-bold break-all text-heading">
+            {shortUrl(e.url)}
+          </h2>
+          {subtitle}
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="Endpoint actions">
+              <EllipsisIcon className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={onEdit}>Edit URL and description</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem tone="danger" onSelect={() => setAsking('delete')}>
+              Delete endpoint
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[13px] font-semibold text-heading">Signing secret</span>
+        <div className="flex gap-2">
+          <code className="flex-1 rounded-md border border-border bg-background px-2.5 py-2 font-mono text-[13px]">
+            whsec_••••••••{e.secret_hint}
+          </code>
+          <Button variant="secondary" onClick={() => setAsking('rotate')}>
+            Rotate
+          </Button>
+        </div>
+        <span className="text-[12px] text-muted-foreground">
+          Verify the <span className="font-mono">Floor-Signature</span> header with HMAC-SHA256.
+        </span>
+      </div>
+
+      <EventPicker
+        idPrefix={`we-${e.id}`}
+        value={e.events}
+        disabled={update.isPending}
+        onChange={(events) =>
+          update.mutate({ slug: e.project, id: e.id, body: { events } })
+        }
+      />
+
+      <div className="rounded-lg bg-background px-3 py-2.5 text-[13px] text-subtle">
+        Retries with backoff for 24 hours (8 attempts). After that the delivery is marked failed and
+        can be redelivered by hand.
+      </div>
+
+      {error ? <Alert tone="danger">{errorMessage(error)}</Alert> : null}
+      {tested && !test.error ? (
+        <Alert tone="info">Test event queued. It shows in the delivery log in a moment.</Alert>
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          className="flex-1"
+          disabled={!e.enabled || test.isPending}
+          title={e.enabled ? undefined : 'Enable the endpoint to send a test'}
+          onClick={async () => {
+            setTested(false)
+            const ok = await test.mutateAsync({ slug: e.project, id: e.id }).catch(() => null)
+            if (ok) setTested(true)
+          }}
+        >
+          {test.isPending ? 'Sending…' : 'Send test event'}
+        </Button>
+        <Button
+          className="flex-1"
+          variant={e.enabled ? 'danger-outline' : 'secondary'}
+          disabled={update.isPending}
+          onClick={() =>
+            update.mutate({ slug: e.project, id: e.id, body: { enabled: !e.enabled } })
+          }
+        >
+          {e.enabled ? 'Disable' : 'Enable'}
+        </Button>
+      </div>
+      <p className="m-0 text-[12px] text-muted-foreground">
+        Status: {health.label}. Created {formatWhen(e.created_at)}.
+      </p>
+
+      <ConfirmDialog
+        open={asking === 'rotate'}
+        onOpenChange={(open) => (open ? null : setAsking(null))}
+        title="Rotate the signing secret?"
+        description={
+          <>
+            The current secret stops working at once: requests signed with the new one fail
+            verification until the {e.project} backend has it.
+          </>
+        }
+        confirmLabel="Rotate secret"
+        onConfirm={async () => {
+          const r = await rotate.mutateAsync({ slug: e.project, id: e.id })
+          onRotated(r)
+        }}
+      />
+      <ConfirmDialog
+        open={asking === 'delete'}
+        onOpenChange={(open) => (open ? null : setAsking(null))}
+        title="Delete this endpoint?"
+        description={
+          <>
+            Floor stops sending events to <span className="font-mono">{shortUrl(e.url)}</span> and
+            drops its delivery log, including deliveries still retrying.
+          </>
+        }
+        confirmLabel="Delete endpoint"
+        onConfirm={() => remove.mutateAsync({ slug: e.project, id: e.id })}
+      />
+    </aside>
+  )
+}
+
+export function EndpointsTab() {
+  const endpoints = useWebhooks()
+  const [picked, setPicked] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [addKey, setAddKey] = useState(0)
+  const [editing, setEditing] = useState<WebhookEndpoint | null>(null)
+  const [secret, setSecret] = useState<{ result: WebhookSecret; rotated: boolean } | null>(null)
+  const [secretOpen, setSecretOpen] = useState(false)
+  const list = endpoints.data ?? []
+  const openAdd = () => {
+    setAddKey((k) => k + 1)
+    setAdding(true)
+  }
+  // Default to the endpoint that needs attention, else the first.
+  const selected =
+    list.find((e) => e.id === picked) ??
+    list.find((e) => e.enabled && e.failed > 0) ??
+    list[0]
+
+  return (
+    <>
+      <WebhooksHeader
+        description="Floor tells products what happened: device events now, incoming messages and alerts as they ship. Every request is signed, retried for 24 hours and logged."
+        actions={
+          <Button onClick={openAdd}>
+            <PlusIcon className="size-4" />
+            Add endpoint
+          </Button>
+        }
+      />
+
+      {endpoints.error ? <Alert tone="danger">{errorMessage(endpoints.error)}</Alert> : null}
+
+      {endpoints.isSuccess && list.length === 0 ? (
+        <Card className="flex flex-col items-start gap-3 px-6 py-8">
+          <h2 className="m-0 text-base font-bold">No endpoints yet</h2>
+          <p className="m-0 max-w-[560px] text-subtle">
+            Add a product backend&apos;s URL and Floor will post device events to it, signed and
+            retried. Use <span className="font-mono">floor webhooks receive</span> to try it locally.
+          </p>
+          <Button onClick={openAdd}>
+            <PlusIcon className="size-4" />
+            Add endpoint
+          </Button>
+        </Card>
+      ) : null}
+
+      {list.length ? (
+        <div className="flex flex-wrap items-start gap-4">
+          <Card aria-label="Endpoints" className="min-w-0 flex-[999_1_600px] overflow-x-auto">
+            <Table className="min-w-[640px]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Endpoint</TableHead>
+                  <TableHead>Events</TableHead>
+                  <TableHead>Success, 24 h</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {list.map((e) => {
+                  const health = endpointHealth(e)
+                  const rate = successRate(e)
+                  const active = selected?.id === e.id
+                  return (
+                    <TableRow
+                      key={e.id}
+                      aria-selected={active}
+                      onClick={() => setPicked(e.id)}
+                      className={cn(
+                        'cursor-pointer',
+                        active ? 'bg-[#F3FAFC]' : health.tone === 'danger' ? 'bg-[#FFFBFA]' : '',
+                      )}
+                    >
+                      <TableCell>
+                        <button
+                          type="button"
+                          onClick={() => setPicked(e.id)}
+                          className={cn(
+                            'cursor-pointer border-0 bg-transparent p-0 text-left font-mono break-all',
+                            e.enabled ? 'text-heading' : 'text-subtle',
+                          )}
+                        >
+                          {shortUrl(e.url)}
+                        </button>
+                        <div className="text-muted-foreground">
+                          <span className="font-mono" style={{ color: projectColor(e.project) }}>
+                            {e.project}
+                          </span>{' '}
+                          ·{' '}
+                          {e.last_delivery_at
+                            ? `last ${formatTime(e.last_delivery_at)}`
+                            : 'never delivered'}
+                        </div>
+                      </TableCell>
+                      <TableCell className={e.enabled ? '' : 'text-subtle'}>
+                        {eventsLabel(e.events)}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          rate !== null && rate < 95 ? 'font-semibold text-destructive' : '',
+                          rate === null ? 'text-muted-foreground' : '',
+                        )}
+                      >
+                        {formatRate(rate)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge tone={health.tone}>{health.label}</Badge>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </Card>
+          {selected ? (
+            <EndpointDetail
+              key={selected.id}
+              endpoint={selected}
+              onEdit={() => setEditing(selected)}
+              onRotated={(result) => {
+                setSecret({ result, rotated: true })
+                setSecretOpen(true)
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      <AddEndpointDialog
+        key={addKey}
+        open={adding}
+        onOpenChange={setAdding}
+        onCreated={(result) => {
+          setPicked(result.endpoint.id)
+          setSecret({ result, rotated: false })
+          setSecretOpen(true)
+        }}
+      />
+      <EditEndpointDialog endpoint={editing} onOpenChange={(open) => (open ? null : setEditing(null))} />
+      <SecretDialog
+        open={secretOpen}
+        result={secret?.result ?? null}
+        title={secret?.rotated ? 'New signing secret' : 'Endpoint added'}
+        description={
+          secret?.rotated
+            ? 'The previous secret stopped working. Update the product backend now.'
+            : secret
+              ? `Floor will post ${eventsLabel(secret.result.endpoint.events).toLowerCase()} for ${secret.result.endpoint.project} to ${shortUrl(secret.result.endpoint.url)}. Copy the signing secret now.`
+              : ''
+        }
+        onClose={() => setSecretOpen(false)}
+      />
+    </>
+  )
+}

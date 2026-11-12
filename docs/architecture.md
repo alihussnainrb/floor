@@ -225,14 +225,16 @@ without product changes.
 - Retries with backoff, and a suppression list for bounces and complaints.
 - `identity` uses it for invites, password resets and MFA codes.
 
-## Webhooks to products (`core`)
+## Webhooks to products (`webhooks`)
 
-Shared by `notify`, `devices` and `identity`:
+Shared by `devices` (presence and commands today), and `notify` and `identity` as they ship:
 
-- Per-project endpoints with event filters.
-- Every request is signed: `Floor-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.body">`.
-- Retries with exponential backoff for up to 24 hours, then dead-lettered.
-- Delivery log and a redeliver action in the console and API.
+- Per-project endpoints with event filters (`device.offline`, `device.*`, or every event).
+- Every request is signed: `Floor-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.body">`, with
+  a secret per endpoint, sealed under the master key.
+- 8 attempts with backoff over about 24 hours, then failed until redelivered.
+- Delivery log, redeliver and redeliver-all-failed in the console, CLI and API
+  ([docs/webhooks.md](webhooks.md)).
 
 ## Console
 
@@ -269,7 +271,8 @@ Operators sign in with their InLights account (email and password); the floord a
 | 3a | `realtime`: floord's MQTT bridge (device presence from EMQX events, reconciled every minute; last seen; health), connection history, one WebSocket/SSE hub with `devices`, `mqtt:` and `app:` channels for users, backends and operators ([docs/realtime.md](realtime.md)) | Done |
 | 3b | Device configuration (desired published retained, reported on `state`, compared per setting; republished when the broker restarts) and commands with acks, failures and timeouts | Done |
 | 3c | `ingest`: rules that write device messages into a project's own database (table created owned by the project's role, hypertable and retention with TimescaleDB), batched every second, with row and rejection counts ([docs/ingest.md](ingest.md)) | Done |
-| 4 | `notify` (OpenWA, SMTP, Expo), webhooks | |
+| 4a | `webhooks`: per-project endpoints and event filters, signed deliveries retried for 24 hours, delivery log and redelivery; device presence and command results go out as events ([docs/webhooks.md](webhooks.md)) | Done |
+| 4b–4c | `notify`: email over SMTP, WhatsApp through OpenWA, Expo push | |
 | 5 | `gateway` (Pingora) | |
 | 6 | `runtime` (Rust workers on Wasmtime) | |
 | 7 | `media`, `ai`, firmware and model rollout | |

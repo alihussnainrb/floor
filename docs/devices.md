@@ -148,6 +148,10 @@ nothing extra for online/offline. Publish a JSON object on `<project>/<device>/h
 minute is plenty) to show signal, uptime, memory and temperature in the console. See
 [realtime.md](realtime.md).
 
+A product backend hears about presence and command results through webhooks
+(`device.online`, `device.offline`, `device.command`; see [webhooks.md](webhooks.md)), or live
+over the realtime hub.
+
 ## Operators
 
 ```bash

@@ -15,6 +15,9 @@ import {
   type UpdateDevice,
   type CreateInvite,
   type CreateProject,
+  type CreateWebhook,
+  type DeliveryStatus,
+  type UpdateWebhook,
   type ProjectRole,
   type RoleDef,
   type UpdateProject,
@@ -48,6 +51,9 @@ export const keys = {
   cron: ['cron'] as const,
   backups: ['backups'] as const,
   ingest: ['ingest'] as const,
+  webhooks: ['webhooks'] as const,
+  deliveries: (status: string) => ['webhooks', 'deliveries', status] as const,
+  delivery: (id: string) => ['webhooks', 'delivery', id] as const,
 }
 
 export function useReady() {
@@ -518,4 +524,60 @@ export function usePutIngestRule() {
 
 export function useDeleteIngestRule() {
   return useDataMutation(keys.ingest, (v: { slug: string; name: string }) => api.deleteIngestRule(v.slug, v.name))
+}
+
+export function useWebhooks() {
+  return useQuery({ queryKey: keys.webhooks, queryFn: api.webhooks, refetchInterval: 10_000 })
+}
+
+export function useDeliveries(status: DeliveryStatus | '') {
+  return useQuery({
+    queryKey: keys.deliveries(status),
+    queryFn: () => api.deliveries({ status: status || undefined, limit: 200 }),
+    refetchInterval: 5_000,
+  })
+}
+
+export function useDelivery(slug: string | undefined, id: string | undefined) {
+  return useQuery({
+    queryKey: keys.delivery(id ?? ''),
+    queryFn: () => api.delivery(slug ?? '', id ?? ''),
+    enabled: !!slug && !!id,
+    refetchInterval: 5_000,
+  })
+}
+
+// Webhook mutations refresh endpoints, the log and open details (all keyed under 'webhooks').
+export function useCreateWebhook() {
+  return useDataMutation(keys.webhooks, (v: { slug: string; body: CreateWebhook }) =>
+    api.createWebhook(v.slug, v.body),
+  )
+}
+
+export function useUpdateWebhook() {
+  return useDataMutation(keys.webhooks, (v: { slug: string; id: string; body: UpdateWebhook }) =>
+    api.updateWebhook(v.slug, v.id, v.body),
+  )
+}
+
+export function useDeleteWebhook() {
+  return useDataMutation(keys.webhooks, (v: { slug: string; id: string }) => api.deleteWebhook(v.slug, v.id))
+}
+
+export function useRotateWebhookSecret() {
+  return useDataMutation(keys.webhooks, (v: { slug: string; id: string }) =>
+    api.rotateWebhookSecret(v.slug, v.id),
+  )
+}
+
+export function useTestWebhook() {
+  return useDataMutation(keys.webhooks, (v: { slug: string; id: string }) => api.testWebhook(v.slug, v.id))
+}
+
+export function useRedeliver() {
+  return useDataMutation(keys.webhooks, (v: { slug: string; id: string }) => api.redeliver(v.slug, v.id))
+}
+
+export function useRedeliverFailed() {
+  return useDataMutation(keys.webhooks, () => api.redeliverFailed())
 }

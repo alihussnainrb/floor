@@ -574,6 +574,68 @@ interface ErrorBody {
   error: { code: string; message: string }
 }
 
+// Webhooks ------------------------------------------------------------------------------------
+
+export interface WebhookEndpoint {
+  id: string
+  project: string
+  url: string
+  description: string
+  /** Event types or patterns (`device.*`); empty means every event. */
+  events: string[]
+  enabled: boolean
+  secret_hint: string
+  created_at: string
+  created_by: string
+  last_delivery_at?: string | null
+  deliveries_24h: number
+  delivered_24h: number
+  failed: number
+  retrying: number
+}
+
+export interface CreateWebhook {
+  url: string
+  description?: string
+  events: string[]
+}
+
+export interface UpdateWebhook {
+  url?: string
+  description?: string
+  events?: string[]
+  enabled?: boolean
+}
+
+export interface WebhookSecret {
+  endpoint: WebhookEndpoint
+  secret: string
+}
+
+export type DeliveryStatus = 'pending' | 'delivered' | 'retrying' | 'failed'
+
+export interface WebhookDelivery {
+  id: string
+  event_id: string
+  event: string
+  project: string
+  endpoint_id: string
+  url: string
+  status: DeliveryStatus
+  attempts: number
+  created_at: string
+  next_attempt_at?: string | null
+  last_status_code?: number | null
+  last_error?: string | null
+  last_latency_ms?: number | null
+  delivered_at?: string | null
+}
+
+export interface WebhookDeliveryDetail extends WebhookDelivery {
+  body: unknown
+  last_response?: string | null
+}
+
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
@@ -805,6 +867,28 @@ export const api = {
   setBlobRules: (slug: string, rules: BlobRule[]) =>
     request<BlobRule[]>('PUT', `/v1/projects/${enc(slug)}/blob-rules`, rules),
 
+  webhooks: () => request<WebhookEndpoint[]>('GET', '/v1/webhooks'),
+  createWebhook: (slug: string, body: CreateWebhook) =>
+    request<WebhookSecret>('POST', `/v1/projects/${enc(slug)}/webhooks`, body),
+  updateWebhook: (slug: string, id: string, body: UpdateWebhook) =>
+    request<WebhookEndpoint>('PATCH', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}`, body),
+  deleteWebhook: (slug: string, id: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}`),
+  rotateWebhookSecret: (slug: string, id: string) =>
+    request<WebhookSecret>('POST', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}/secret`),
+  testWebhook: (slug: string, id: string) =>
+    request<{ delivery: string }>('POST', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}/test`),
+  deliveries: (params: { status?: DeliveryStatus; project?: string; limit?: number } = {}) =>
+    request<WebhookDelivery[]>('GET', `/v1/webhooks/deliveries${qs(params)}`),
+  delivery: (slug: string, id: string) =>
+    request<WebhookDeliveryDetail>('GET', `/v1/projects/${enc(slug)}/webhook-deliveries/${enc(id)}`),
+  redeliver: (slug: string, id: string) =>
+    request<{ requeued: number }>(
+      'POST',
+      `/v1/projects/${enc(slug)}/webhook-deliveries/${enc(id)}/redeliver`,
+    ),
+  redeliverFailed: () =>
+    request<{ requeued: number }>('POST', '/v1/webhooks/deliveries/redeliver-failed'),
   ingestRules: () => request<IngestRule[]>('GET', '/v1/ingest'),
   putIngestRule: (slug: string, name: string, body: PutIngestRule) =>
     request<IngestRule>('PUT', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`, body),

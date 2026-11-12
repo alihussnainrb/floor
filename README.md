@@ -11,7 +11,8 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/data.md](docs/data.md) for project databases, caches, KV and files,
 [docs/jobs.md](docs/jobs.md) for job queues and cron,
 [docs/realtime.md](docs/realtime.md) for realtime channels and device presence,
-[docs/ingest.md](docs/ingest.md) for writing device telemetry into project databases, and
+[docs/ingest.md](docs/ingest.md) for writing device telemetry into project databases,
+[docs/webhooks.md](docs/webhooks.md) for signed events to product backends, and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout
@@ -24,6 +25,7 @@ crates/devices  floor-devices: device registry, claim codes, device tokens
 crates/data     floor-data: per-project database, cache, KV and blob storage
 crates/jobs     floor-jobs: per-project job queues, cron, platform task log
 crates/realtime floor-realtime: MQTT bridge, device presence, WebSocket/SSE hub
+crates/webhooks floor-webhooks: signed callbacks to products, retries, delivery log
 crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme

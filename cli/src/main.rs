@@ -9,6 +9,7 @@ mod jobs;
 mod realtime;
 mod settings;
 mod storage;
+mod webhooks;
 
 use std::io::{IsTerminal, Read};
 
@@ -28,6 +29,7 @@ use crate::jobs::{CronCmd, JobsCmd};
 use crate::realtime::RealtimeCmd;
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
+use crate::webhooks::WebhooksCmd;
 
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]
@@ -110,6 +112,9 @@ enum Command {
     /// Rules that turn device messages into rows in a project's database.
     #[command(subcommand)]
     Ingest(IngestCmd),
+    /// Signed callbacks to each project's backend: endpoints, the delivery log, redelivery.
+    #[command(subcommand, alias = "webhook")]
+    Webhooks(WebhooksCmd),
 }
 
 #[derive(Subcommand)]
@@ -206,6 +211,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Backups(cmd) => backups::backups(&client, cmd, cli.json).await,
         Command::Realtime(cmd) => realtime::realtime(&client, cmd, cli.json).await,
         Command::Ingest(cmd) => ingest::ingest(&client, cmd, cli.json).await,
+        Command::Webhooks(cmd) => webhooks::webhooks(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

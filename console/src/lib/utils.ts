@@ -83,6 +83,21 @@ export function formatWhen(iso: string, now = new Date()) {
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: PKT }).format(d)
 }
 
+/** `14:27:02` in Pakistan time, with the day in front when it isn't today. */
+export function formatClock(iso: string, now = new Date()) {
+  const d = new Date(iso)
+  const time = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone: PKT,
+  }).format(d)
+  if (pktDay(d) === pktDay(now)) return time
+  const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: PKT }).format(d)
+  return `${day} ${time}`
+}
+
 /** Whole days from now until `iso` (0 if already past). */
 export function daysUntil(iso: string, now = new Date()) {
   return Math.max(0, Math.ceil((new Date(iso).getTime() - now.getTime()) / 86_400_000))

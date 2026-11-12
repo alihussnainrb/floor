@@ -108,7 +108,11 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         secrets.clone(),
         &cfg.server.public_url,
     );
-    let realtime = floor_realtime::RealtimeState::new(identity.clone()).with_ingest(data.clone());
+    let webhooks = floor_webhooks::WebhooksState::new(db.clone(), secrets.clone())?;
+    webhooks.spawn_worker();
+    let realtime = floor_realtime::RealtimeState::new(identity.clone())
+        .with_ingest(data.clone())
+        .with_webhooks(webhooks.clone());
     realtime.spawn_bridge(cfg.realtime.as_ref().map(|r| floor_realtime::BridgeConfig {
         mqtt: r.mqtt.clone(),
         emqx_api: r.emqx_api.clone(),
@@ -121,6 +125,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             data,
             jobs,
             realtime,
+            webhooks,
             identity,
             core: CoreState { db, secrets },
             console_dir: cfg.server.console_dir.clone(),

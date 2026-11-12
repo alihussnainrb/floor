@@ -107,8 +107,18 @@ fn presence_event(c: &Change) -> Value {
 
 fn announce(s: &RealtimeState, changes: &[Change]) {
     for c in changes {
-        s.hub
-            .publish(&c.project, "devices".into(), presence_event(c));
+        let event = presence_event(c);
+        s.webhook(
+            &c.project,
+            if c.online {
+                "device.online"
+            } else {
+                "device.offline"
+            },
+            json!({ "device": c.hardware_id, "device_id": c.device_id,
+                    "at": c.at.unix_timestamp(), "reason": c.reason }),
+        );
+        s.hub.publish(&c.project, "devices".into(), event);
     }
 }
 
@@ -234,6 +244,10 @@ fn on_state(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: Off
 }
 
 fn announce_command(s: &RealtimeState, project: &str, c: &floor_api::Command) {
+    // Products hear about a command once it is answered or timed out.
+    if c.status != floor_api::CommandStatus::Sent {
+        s.webhook(project, "device.command", json!({ "command": c }));
+    }
     s.hub.publish(
         project,
         "devices".into(),
