@@ -276,7 +276,7 @@ Operators sign in with their InLights account (email and password); the floord a
 | 4b | `notify` email: one send API, templates in English and Urdu with versions, DKIM-signed mail through any SMTP relay, sending domains with SPF/DKIM/DMARC checks (mail held until they pass), retries, suppression list, message log, `message.status` webhooks; Messaging console tabs ([docs/messaging.md](messaging.md)) | Done |
 | 4c | `notify` WhatsApp through OpenWA (Baileys): numbers linked by QR or pairing code, followed every 15 s (reconnects, logouts, bans), 14-day warm-up and daily caps, pacing, quiet hours, failure guard, primary/backup failover, the same send API and log as email, acks and replies as `message.status` / `message.received` webhooks; Numbers console tab ([docs/whatsapp.md](whatsapp.md)) | Done |
 | 4d | Expo push: devices registered per person by the product's backend, `"channel": "push"` on the same send API (to a person's devices or one token), Expo tickets and receipts per device, devices retired when the app is gone, push templates ([docs/push.md](push.md)) | Done |
-| 5 | `gateway` (Pingora) | |
+| 5 | `gateway` in floord (hyper + rustls; Pingora's rustls backend can't pick certificates per hostname): HTTPS with per-hostname Let's Encrypt certificates (ACME HTTP-01, renewed 30 days ahead; self-signed in development), routes by hostname and path to upstreams, floord, MediaMTX (WHEP) or redirects, MQTTS on 8883 to EMQX, per-client rate limits, access log, recent requests and per-route traffic ([docs/gateway.md](gateway.md)) | Done |
 | 6 | `runtime` (Rust workers on Wasmtime) | |
 | 7 | `media`, `ai`, firmware and model rollout | |
 | 8 | Console views for Observability and Settings; the first product on Floor | |

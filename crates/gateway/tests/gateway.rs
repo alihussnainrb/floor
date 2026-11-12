@@ -1,0 +1,490 @@
+//! The gateway end to end against a real Postgres (`DATABASE_URL`, see crates/core/tests/api.rs):
+//! real HTTP, HTTPS and MQTTS listeners with self-signed certificates, a local upstream that
+//! echoes what it received, and a TCP echo server standing in for the MQTT broker.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use floor_api::CreateProject;
+use floor_core::{MIGRATOR, SecretBox};
+use floor_gateway::{GatewayConfig, GatewayState};
+use floor_identity::{AdminToken, IdentityState, require_operator};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-test-admin-token-0000";
+const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+
+fn api(db: PgPool, gw: GatewayState) -> Router {
+    let secrets = SecretBox::from_base64(KEY).unwrap();
+    let identity = IdentityState::new(db, AdminToken::new(ADMIN), secrets, "http://floor.test");
+    let v1 = floor_gateway::http::operator_router(gw).layer(axum::middleware::from_fn_with_state(
+        identity,
+        require_operator,
+    ));
+    Router::new().nest("/v1", v1)
+}
+
+async fn call(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {ADMIN}"))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+fn free_port() -> SocketAddr {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    l.local_addr().unwrap()
+}
+
+/// An upstream that answers with the path and headers it got.
+async fn upstream() -> String {
+    async fn echo(req: Request<Body>) -> axum::Json<Value> {
+        let headers: &HeaderMap = req.headers();
+        let h = |n: &str| {
+            headers
+                .get(n)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        axum::Json(json!({
+            "path": req.uri().path_and_query().map(|p| p.as_str()),
+            "host": h("host"),
+            "xff": h("x-forwarded-for"),
+            "proto": h("x-forwarded-proto"),
+            "real_ip": h("x-real-ip"),
+            "request_id": h("x-request-id"),
+            "secret": h("x-secret"),
+        }))
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().fallback(echo))
+            .await
+            .unwrap()
+    });
+    url
+}
+
+/// A "broker" that echoes bytes back.
+async fn tcp_echo() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                while let Ok(n) = s.read(&mut buf).await {
+                    if n == 0 || s.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    addr
+}
+
+struct Ports {
+    http: SocketAddr,
+    https: SocketAddr,
+    mqtts: SocketAddr,
+}
+
+fn client(ports: &Ports) -> reqwest::Client {
+    let mut b = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10));
+    for host in [
+        "sl.test",
+        "floor.test",
+        "old.test",
+        "mqtt.test",
+        "nowhere.test",
+    ] {
+        b = b.resolve(host, ports.https).resolve(host, ports.http);
+    }
+    b.build().unwrap()
+}
+
+async fn wait_for_certs(app: &Router, n: usize) {
+    for _ in 0..100 {
+        let (_, certs) = call(app, Method::GET, "/v1/gateway/certificates", Value::Null).await;
+        let active = certs
+            .as_array()
+            .map(|a| a.iter().filter(|c| c["status"] == "active").count())
+            .unwrap_or(0);
+        if active >= n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("certificates were not issued");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn routes_tls_limits_and_mqtts(db: PgPool) {
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sl".into(),
+            name: "Street Lights".into(),
+            hostnames: vec!["sl.test".into(), "old.test".into()],
+        },
+    )
+    .await
+    .unwrap();
+    let up = upstream().await;
+    let broker = tcp_echo().await;
+    let ports = Ports {
+        http: free_port(),
+        https: free_port(),
+        mqtts: free_port(),
+    };
+    let mut config = GatewayConfig::off(up.clone());
+    config.http = Some(ports.http);
+    config.https = Some(ports.https);
+    config.mqtts = Some(ports.mqtts);
+    config.mqtt_upstream = Some(broker);
+    config.upstream_timeout = Duration::from_secs(5);
+    let gw = GatewayState::new(db.clone(), SecretBox::from_base64(KEY).unwrap(), config).unwrap();
+    let app = api(db.clone(), gw.clone());
+
+    // Validation.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/v1/gateway/routes",
+        json!({"hostname": "sl.test", "kind": "upstream", "upstreams": [up]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("belongs to sl")
+    );
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/v1/gateway/routes",
+        json!({"hostname": "other.test", "project": "sl", "kind": "upstream", "upstreams": [up]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // sl.test → the upstream, /api limited to 2 a minute and stripped.
+    let (status, route) = call(
+        &app,
+        Method::POST,
+        "/v1/gateway/routes",
+        json!({"hostname": "sl.test", "project": "sl", "kind": "upstream", "upstreams": [up]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{route}");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/v1/gateway/routes",
+        json!({"hostname": "sl.test", "path_prefix": "/api", "project": "sl", "kind": "upstream",
+               "upstreams": [up], "strip_prefix": true, "rate_limit": 2}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/v1/gateway/routes",
+        json!({"hostname": "sl.test", "path_prefix": "/api", "project": "sl", "kind": "upstream",
+               "upstreams": [up]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // old.test redirects; floor.test is floord itself (here: the same echo server); mqtt.test.
+    for body in [
+        json!({"hostname": "old.test", "project": "sl", "kind": "redirect",
+               "redirect_to": "https://sl.test/"}),
+        json!({"hostname": "floor.test", "kind": "floor"}),
+        json!({"hostname": "mqtt.test", "kind": "mqtt"}),
+    ] {
+        let (status, r) = call(&app, Method::POST, "/v1/gateway/routes", body).await;
+        assert_eq!(status, StatusCode::CREATED, "{r}");
+    }
+
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    gw.spawn_workers();
+    let server = tokio::spawn(gw.clone().serve(stop_rx));
+    wait_for_certs(&app, 4).await;
+    let (_, certs) = call(&app, Method::GET, "/v1/gateway/certificates", Value::Null).await;
+    assert_eq!(certs[0]["issuer"], "self-signed (development)");
+
+    let c = client(&ports);
+    let https = |host: &str, path: &str| format!("https://{host}:{}{path}", ports.https.port());
+    let http = |host: &str, path: &str| format!("http://{host}:{}{path}", ports.http.port());
+
+    // Proxied over HTTPS (HTTP/2 through ALPN), with forwarding headers; spoofed ones replaced.
+    let res = c
+        .get(https("sl.test", "/hello?x=1"))
+        .header("x-forwarded-for", "6.6.6.6")
+        .header("x-secret", "kept")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.version(), reqwest::Version::HTTP_2);
+    let rid = res.headers()["x-request-id"].to_str().unwrap().to_owned();
+    let seen: Value = res.json().await.unwrap();
+    assert_eq!(seen["path"], "/hello?x=1");
+    assert_eq!(seen["proto"], "https");
+    assert_eq!(seen["xff"], "127.0.0.1");
+    assert_eq!(seen["real_ip"], "127.0.0.1");
+    assert_eq!(seen["secret"], "kept");
+    assert_eq!(seen["request_id"], rid.as_str());
+    assert!(seen["host"].as_str().unwrap().starts_with("sl.test"));
+
+    // Prefix stripped; then the rate limit.
+    let seen: Value = c
+        .get(https("sl.test", "/api/v1/x"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(seen["path"], "/v1/x");
+    assert_eq!(
+        c.get(https("sl.test", "/api"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let limited = c.get(https("sl.test", "/api")).send().await.unwrap();
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(limited.headers().contains_key("retry-after"));
+    // Other paths aren't limited.
+    assert_eq!(
+        c.get(https("sl.test", "/x")).send().await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    // HTTP redirects to HTTPS; challenge paths answer even without a token.
+    let res = c.get(http("sl.test", "/a?b=c")).send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(
+        res.headers()["location"],
+        format!("https://sl.test:{}/a?b=c", ports.https.port()).as_str()
+    );
+    let res = c
+        .get(http("sl.test", "/.well-known/acme-challenge/nope"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    // Redirect routes, floor routes, unknown hosts, MQTT hosts over HTTP.
+    let res = c.get(https("old.test", "/x?y=1")).send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(res.headers()["location"], "https://sl.test/x?y=1");
+    assert_eq!(
+        c.get(https("floor.test", "/v1/x"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert!(
+        c.get(https("nowhere.test", "/")).send().await.is_err(),
+        "no certificate, no TLS"
+    );
+    assert_eq!(
+        c.get(http("nowhere.test", "/"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        c.get(https("mqtt.test", "/"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // An upstream that's down: 502, and the health check notices.
+    let dead = format!("http://{}", free_port());
+    let id = route["id"].as_str().unwrap();
+    let (status, _) = call(
+        &app,
+        Method::PATCH,
+        &format!("/v1/gateway/routes/{id}"),
+        json!({"upstreams": [dead]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        c.get(https("sl.test", "/")).send().await.unwrap().status(),
+        StatusCode::BAD_GATEWAY
+    );
+    let (_, r) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/gateway/routes/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r["healthy"], json!([]));
+
+    // MQTTS: TLS for mqtt.test reaches the broker; another hostname's TLS is cut.
+    let chain: String = sqlx::query_scalar(
+        "SELECT chain_pem FROM gateway.certificates WHERE hostname = 'mqtt.test'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let echoed = mqtts(ports.mqtts, "mqtt.test", &chain).await.unwrap();
+    assert_eq!(echoed, b"\x10\x0cMQTT-ish");
+    let sl_chain: String =
+        sqlx::query_scalar("SELECT chain_pem FROM gateway.certificates WHERE hostname = 'sl.test'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(mqtts(ports.mqtts, "sl.test", &sl_chain).await.is_err());
+
+    // The access log and overview.
+    let (_, recent) = call(
+        &app,
+        Method::GET,
+        "/v1/gateway/requests?host=sl.test",
+        Value::Null,
+    )
+    .await;
+    let recent = recent.as_array().unwrap();
+    assert!(recent.iter().any(|r| r["status"] == 429));
+    assert!(
+        recent
+            .iter()
+            .any(|r| r["request_id"] == rid.as_str() && r["bytes_out"].as_u64().unwrap() > 0)
+    );
+    let (_, errors) = call(
+        &app,
+        Method::GET,
+        "/v1/gateway/requests?errors=true",
+        Value::Null,
+    )
+    .await;
+    assert!(
+        errors
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"].as_u64().unwrap() >= 400)
+    );
+    let (_, overview) = call(&app, Method::GET, "/v1/gateway", Value::Null).await;
+    assert_eq!(overview["routes"], 5);
+    assert_eq!(overview["certificates_active"], 4);
+    assert_eq!(overview["certificates"], "self_signed");
+
+    // A hostname leaving the project takes its routes out of service.
+    floor_core::projects::update(
+        &db,
+        "sl",
+        floor_api::UpdateProject {
+            hostnames: Some(vec!["sl.test".into()]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    gw.reload().await.unwrap();
+    let (_, routes) = call(
+        &app,
+        Method::GET,
+        "/v1/gateway/routes?project=sl",
+        Value::Null,
+    )
+    .await;
+    let old = routes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["hostname"] == "old.test")
+        .unwrap();
+    assert!(old["problem"].as_str().unwrap().contains("no longer"));
+    assert_eq!(
+        c.get(https("old.test", "/")).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // Shutdown writes the minute totals.
+    stop_tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let requests: i64 =
+        sqlx::query_scalar("SELECT coalesce(sum(requests), 0)::bigint FROM gateway.traffic")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(requests >= 8, "{requests}");
+    let (_, series) = call(
+        &app,
+        Method::GET,
+        "/v1/gateway/traffic?hours=1",
+        Value::Null,
+    )
+    .await;
+    assert!(!series.as_array().unwrap().is_empty());
+}
+
+/// Connect over TLS (trusting `chain`) with `sni`, send a few bytes, read the echo.
+async fn mqtts(addr: SocketAddr, sni: &str, chain: &str) -> anyhow::Result<Vec<u8>> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, ServerName};
+    let mut roots = rustls::RootCertStore::empty();
+    for c in CertificateDer::pem_slice_iter(chain.as_bytes()) {
+        roots.add(c?)?;
+    }
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let tcp = tokio::net::TcpStream::connect(addr).await?;
+    let mut tls = tokio_rustls::TlsConnector::from(Arc::new(cfg))
+        .connect(ServerName::try_from(sni.to_owned())?, tcp)
+        .await?;
+    tls.write_all(b"\x10\x0cMQTT-ish").await?;
+    let mut buf = vec![0u8; 10];
+    tokio::time::timeout(Duration::from_secs(3), tls.read_exact(&mut buf)).await??;
+    Ok(buf)
+}

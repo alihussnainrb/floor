@@ -232,10 +232,43 @@ services:
       FLOORD_SECURITY__ADMIN_TOKEN: ${FLOORD_SECURITY__ADMIN_TOKEN:-floor-dev-admin-token-change-me-0000}
       FLOORD_SERVER__METRICS_LISTEN: 0.0.0.0:9464
       FLOORD_LOG__FORMAT: json
-    ports: ["127.0.0.1:8080:8080"]
+      # The gateway on high ports with self-signed certificates (production: 80/443/8883 and
+      # [gateway.acme], docs/gateway.md).
+      FLOORD_GATEWAY__HTTP: 0.0.0.0:8081
+      FLOORD_GATEWAY__HTTPS: 0.0.0.0:8443
+      FLOORD_GATEWAY__MQTTS: 0.0.0.0:8883
+      FLOORD_GATEWAY__MEDIA_UPSTREAM: http://mediamtx:8889
+      FLOORD_GATEWAY__MQTT_UPSTREAM: emqx:1883
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:8883:8883"
     depends_on:
       postgres:
         condition: service_healthy
+
+  # A local ACME CA (Let's Encrypt's Pebble) to try certificate issuance end to end:
+  #   docker compose -f deploy/compose.yml --profile acme up -d pebble
+  # then run floord with FLOORD_GATEWAY__ACME__DIRECTORY=https://127.0.0.1:14000/dir and
+  # FLOORD_GATEWAY__ACME__CA_PEM=deploy/pebble/pebble.minica.pem. Pebble resolves every name to
+  # the host (PEBBLE_HOST_IP; Docker Desktop's is 192.168.65.254, Linux's usually 172.17.0.1)
+  # and fetches HTTP-01 challenges from the gateway's port 8081.
+  challtestsrv:
+    profiles: ["acme"]
+    image: ghcr.io/letsencrypt/pebble-challtestsrv:latest
+    command: ["-defaultIPv4", "${PEBBLE_HOST_IP:-192.168.65.254}", "-defaultIPv6", "",
+              "-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", ""]
+
+  pebble:
+    profiles: ["acme"]
+    image: ghcr.io/letsencrypt/pebble:latest
+    command: ["-config", "/config.json", "-dnsserver", "challtestsrv:8053"]
+    environment:
+      PEBBLE_VA_NOSLEEP: "1"
+    volumes: ["./pebble/pebble-config.json:/config.json:ro"]
+    ports: ["127.0.0.1:14000:14000"]
+    depends_on: [challtestsrv]
 
 volumes:
   pgdata:

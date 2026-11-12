@@ -58,6 +58,17 @@ callback_url = "http://host.docker.internal:8080/v1/whatsapp/openwa-events"
 [notify.push]
 expo_url = "https://exp.host"
 
+# The gateway on high ports with self-signed certificates. *.localhost names resolve to
+# 127.0.0.1 in browsers and curl: route floor.localhost to floord, then open
+# https://floor.localhost:8443 (accept the self-signed certificate). Production listens on
+# 80/443/8883 with [gateway.acme] (docs/gateway.md).
+[gateway]
+http = "127.0.0.1:8081"
+https = "127.0.0.1:8443"
+mqtts = "127.0.0.1:8883"
+media_upstream = "http://127.0.0.1:8889"
+mqtt_upstream = "127.0.0.1:1883"
+
 [security]
 master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="
 admin_token = "floor-dev-admin-token-change-me-0000"

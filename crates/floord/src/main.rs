@@ -150,8 +150,13 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         emqx_api_secret: r.emqx_api_secret.as_ref().map(|s| s.expose().to_owned()),
     }));
 
+    let gateway =
+        floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?;
+    gateway.spawn_workers();
+
     let app = server::app(
         server::AppParts {
+            gateway: gateway.clone(),
             data,
             jobs,
             realtime,
@@ -163,7 +168,40 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         },
         cfg.server.request_timeout,
     );
-    server::serve(&cfg.server, app, metrics).await
+    server::serve(&cfg.server, app, metrics, gateway).await
+}
+
+fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> {
+    let listen = cfg.server.listen;
+    let local_api = if listen.ip().is_unspecified() {
+        format!("http://127.0.0.1:{}", listen.port())
+    } else {
+        format!("http://{listen}")
+    };
+    let Some(g) = &cfg.gateway else {
+        return Ok(floor_gateway::GatewayConfig::off(local_api));
+    };
+    Ok(floor_gateway::GatewayConfig {
+        http: g.http,
+        https: g.https,
+        mqtts: g.mqtts,
+        floor_upstream: g.floor_upstream.clone().unwrap_or(local_api),
+        media_upstream: g.media_upstream.clone(),
+        mqtt_upstream: g.mqtt_upstream.clone(),
+        mqtt_proxy_protocol: g.mqtt_proxy_protocol,
+        redirect_http: g.redirect_http,
+        trusted_proxies: floor_gateway::parse_trusted(&g.trusted_proxies)
+            .context("gateway.trusted_proxies")?,
+        upstream_timeout: g.upstream_timeout,
+        acme: g.acme.as_ref().map(|a| floor_gateway::AcmeConfig {
+            directory: a
+                .directory
+                .clone()
+                .unwrap_or_else(|| floor_gateway::LETS_ENCRYPT.to_owned()),
+            contact: a.contact.clone(),
+            ca_pem: a.ca_pem.clone(),
+        }),
+    })
 }
 
 async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {

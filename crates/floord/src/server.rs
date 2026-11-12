@@ -23,6 +23,7 @@ use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
 use floor_data::DataState;
+use floor_gateway::GatewayState;
 use floor_identity::{IdentityState, require_operator, require_project_caller};
 use floor_jobs::JobsState;
 use floor_notify::NotifyState;
@@ -44,6 +45,7 @@ pub struct AppParts {
     pub realtime: RealtimeState,
     pub webhooks: WebhooksState,
     pub notify: NotifyState,
+    pub gateway: GatewayState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -70,6 +72,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_jobs::http::operator_router(parts.jobs))
         .merge(floor_webhooks::http::operator_router(parts.webhooks))
         .merge(floor_notify::http::operator_router(parts.notify.clone()))
+        .merge(floor_gateway::http::operator_router(parts.gateway))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))
@@ -194,6 +197,7 @@ pub async fn serve(
     cfg: &ServerConfig,
     app: Router,
     metrics: Option<PrometheusHandle>,
+    gateway: GatewayState,
 ) -> anyhow::Result<()> {
     let (stop_tx, stop_rx) = watch::channel(false);
 
@@ -201,6 +205,8 @@ pub async fn serve(
     tracing::info!(addr = %cfg.listen, "api listening");
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn(run(api_listener, app, stop_rx.clone()));
+    // The gateway binds its own listeners (80/443/8883) and stops with the rest.
+    tasks.spawn(gateway.serve(stop_rx.clone()));
 
     if let (Some(addr), Some(handle)) = (cfg.metrics_listen, metrics) {
         let listener = TcpListener::bind(addr).await?;

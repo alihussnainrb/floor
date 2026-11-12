@@ -3,6 +3,7 @@ mod client;
 mod clients;
 mod data;
 mod devices;
+mod gateway;
 mod identity;
 mod ingest;
 mod jobs;
@@ -26,6 +27,7 @@ use crate::client::Client;
 use crate::clients::ClientsCmd;
 use crate::data::{CacheCmd, DbCmd};
 use crate::devices::{CodesCmd, DevicesCmd};
+use crate::gateway::GatewayCmd;
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::ingest::IngestCmd;
 use crate::jobs::{CronCmd, JobsCmd};
@@ -136,6 +138,9 @@ enum Command {
     /// Expo push tokens registered by a project's app.
     #[command(subcommand)]
     Push(PushCmd),
+    /// The gateway: routes by hostname, TLS certificates, recent requests.
+    #[command(subcommand, alias = "gw")]
+    Gateway(GatewayCmd),
 }
 
 #[derive(Subcommand)]
@@ -238,6 +243,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Email(cmd) => messaging::email(&client, cmd, cli.json).await,
         Command::Whatsapp(cmd) => whatsapp::whatsapp(&client, cmd, cli.json).await,
         Command::Push(cmd) => push::push(&client, cmd, cli.json).await,
+        Command::Gateway(cmd) => gateway::gateway(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

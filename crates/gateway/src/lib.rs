@@ -1,0 +1,602 @@
+//! Floor gateway: the front door of a Floor server.
+//!
+//! - **HTTP (80)** answers ACME challenges and redirects to HTTPS.
+//! - **HTTPS (443)** ends TLS with the hostname's certificate (HTTP/1.1 and HTTP/2) and passes
+//!   each request on by its route: a product's upstream servers (round robin, health checked),
+//!   floord itself (API, console, sign-in), MediaMTX (WHEP playback, a project's paths only), or a
+//!   redirect. Websockets pass through.
+//! - **MQTTS (8883)** ends TLS for MQTT hostnames and passes the connection to EMQX.
+//!
+//! Certificates come from Let's Encrypt (any ACME CA) over HTTP-01, or are self-signed when no
+//! ACME directory is configured (development). Routes can carry a per-client rate limit. Every
+//! request goes to the access log, metrics, the recent-requests list and per-minute traffic.
+//!
+//! Built on hyper and rustls inside floord rather than Pingora: Pingora 0.8's rustls backend
+//! can't pick a certificate per hostname, and its other TLS backends need native OpenSSL or
+//! BoringSSL builds. See docs/gateway.md.
+
+pub mod certs;
+pub mod http;
+mod limit;
+mod mqtts;
+mod proxy;
+pub mod routes;
+mod table;
+pub mod traffic;
+
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicI64;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use anyhow::Context;
+use floor_api::{GatewayOverview, RouteKind};
+use floor_core::{Result, SecretBox};
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::server::conn::auto;
+use hyper_util::server::graceful::GracefulShutdown;
+use ipnet::IpNet;
+use rustls::crypto::CryptoProvider;
+use sqlx::PgPool;
+use tokio::net::TcpListener;
+use tokio::sync::{Notify, watch};
+use tokio_rustls::TlsAcceptor;
+
+use crate::certs::CertStore;
+use crate::limit::Limiter;
+use crate::proxy::{Conn, ProxyBody};
+use crate::table::{RouteTable, Upstream};
+use crate::traffic::Traffic;
+
+#[derive(Debug, Clone)]
+pub struct GatewayConfig {
+    /// Plain HTTP: ACME challenges and redirects (`0.0.0.0:80`). `None` turns it off.
+    pub http: Option<SocketAddr>,
+    /// HTTPS (`0.0.0.0:443`).
+    pub https: Option<SocketAddr>,
+    /// MQTT over TLS (`0.0.0.0:8883`).
+    pub mqtts: Option<SocketAddr>,
+    /// floord's own API listener, for `floor` routes, e.g. `http://127.0.0.1:8080`.
+    pub floor_upstream: String,
+    /// MediaMTX's WebRTC listener, for `media` routes, e.g. `http://127.0.0.1:8889`.
+    pub media_upstream: Option<String>,
+    /// EMQX's plain MQTT listener, `127.0.0.1:1883`.
+    pub mqtt_upstream: Option<String>,
+    /// Send a PROXY protocol v2 header to EMQX (its listener must expect it).
+    pub mqtt_proxy_protocol: bool,
+    /// Redirect plain HTTP to HTTPS. Off only in development.
+    pub redirect_http: bool,
+    /// Proxies whose `CF-Connecting-IP` / `X-Forwarded-For` are believed (Cloudflare's ranges).
+    pub trusted_proxies: Vec<IpNet>,
+    /// How long an upstream gets to start answering.
+    pub upstream_timeout: Duration,
+    /// Let's Encrypt (or another ACME CA); `None` makes self-signed certificates.
+    pub acme: Option<AcmeConfig>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AcmeConfig {
+    /// `https://acme-v02.api.letsencrypt.org/directory`.
+    pub directory: String,
+    /// `mailto:ops@inlights.ai`.
+    pub contact: Vec<String>,
+    /// Trust this root for the ACME server (Pebble in tests).
+    pub ca_pem: Option<PathBuf>,
+}
+
+pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
+
+/// Cloudflare's published edge ranges (https://www.cloudflare.com/ips/).
+const CLOUDFLARE: &[&str] = &[
+    "173.245.48.0/20",
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "141.101.64.0/18",
+    "108.162.192.0/18",
+    "190.93.240.0/20",
+    "188.114.96.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+    "162.158.0.0/15",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "172.64.0.0/13",
+    "131.0.72.0/22",
+    "2400:cb00::/32",
+    "2606:4700::/32",
+    "2803:f800::/32",
+    "2405:b500::/32",
+    "2405:8100::/32",
+    "2a06:98c0::/29",
+    "2c0f:f248::/32",
+];
+
+/// Parse `trusted_proxies`: CIDRs, single addresses, or `cloudflare` for Cloudflare's ranges.
+pub fn parse_trusted(list: &[String]) -> anyhow::Result<Vec<IpNet>> {
+    let mut out = Vec::new();
+    for item in list {
+        let item = item.trim();
+        if item.eq_ignore_ascii_case("cloudflare") {
+            out.extend(
+                CLOUDFLARE
+                    .iter()
+                    .map(|c| c.parse::<IpNet>().expect("valid range")),
+            );
+        } else if let Ok(net) = item.parse::<IpNet>() {
+            out.push(net);
+        } else {
+            let ip: IpAddr = item
+                .parse()
+                .with_context(|| format!("trusted proxy {item:?} is not a CIDR or address"))?;
+            out.push(IpNet::from(ip));
+        }
+    }
+    Ok(out)
+}
+
+impl GatewayConfig {
+    /// Listeners off: routes can be edited, nothing is served.
+    pub fn off(floor_upstream: String) -> Self {
+        Self {
+            http: None,
+            https: None,
+            mqtts: None,
+            floor_upstream,
+            media_upstream: None,
+            mqtt_upstream: None,
+            mqtt_proxy_protocol: false,
+            redirect_http: true,
+            trusted_proxies: vec![],
+            upstream_timeout: Duration::from_secs(60),
+            acme: None,
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.http.is_some() || self.https.is_some() || self.mqtts.is_some()
+    }
+}
+
+type HttpClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, ProxyBody>;
+
+#[derive(Clone)]
+pub struct GatewayState {
+    pub db: PgPool,
+    pub secrets: SecretBox,
+    pub config: Arc<GatewayConfig>,
+    table: Arc<RwLock<Arc<RouteTable>>>,
+    certs: Arc<CertStore>,
+    /// HTTP-01 token → key authorization, while an order is open.
+    challenges: Arc<Mutex<HashMap<String, String>>>,
+    traffic: Arc<Traffic>,
+    limiter: Arc<Limiter>,
+    /// Upstream URL → answered the last health check.
+    health: Arc<RwLock<HashMap<String, bool>>>,
+    /// Wakes the certificate worker.
+    wake: Arc<Notify>,
+    acme_account: Arc<tokio::sync::Mutex<Option<instant_acme::Account>>>,
+    mqtt_open: Arc<AtomicI64>,
+    floor: Upstream,
+    media: Option<Upstream>,
+    client: HttpClient,
+    provider: Arc<CryptoProvider>,
+}
+
+impl GatewayState {
+    pub fn new(db: PgPool, secrets: SecretBox, config: GatewayConfig) -> anyhow::Result<Self> {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        // Floor links both ring and aws-lc-rs, so rustls can't pick a process default on its own,
+        // and instant-acme's HTTP client asks for one. A no-op if floord already set it.
+        let _ = CryptoProvider::install_default(rustls::crypto::aws_lc_rs::default_provider());
+        let floor = Upstream::parse(&config.floor_upstream)
+            .map_err(|e| anyhow::anyhow!("gateway.floor_upstream: {e}"))?;
+        let media = config
+            .media_upstream
+            .as_deref()
+            .map(Upstream::parse)
+            .transpose()
+            .map_err(|e| anyhow::anyhow!("gateway.media_upstream: {e}"))?;
+        let mut http = HttpConnector::new();
+        http.set_connect_timeout(Some(Duration::from_secs(5)));
+        http.set_nodelay(true);
+        http.enforce_http(false);
+        let https = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_provider_and_webpki_roots(provider.clone())?
+            .https_or_http()
+            .enable_http1()
+            .wrap_connector(http);
+        let client = Client::builder(TokioExecutor::new())
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(32)
+            .build(https);
+        Ok(Self {
+            db,
+            secrets,
+            config: Arc::new(config),
+            table: Arc::default(),
+            certs: Arc::new(CertStore::new(provider.clone())),
+            challenges: Arc::default(),
+            traffic: Arc::default(),
+            limiter: Arc::default(),
+            health: Arc::default(),
+            wake: Arc::default(),
+            acme_account: Arc::default(),
+            mqtt_open: Arc::default(),
+            floor,
+            media,
+            client,
+            provider,
+        })
+    }
+
+    pub(crate) fn table(&self) -> Arc<RouteTable> {
+        self.table.read().expect("table lock").clone()
+    }
+
+    pub(crate) fn is_healthy(&self, url: &str) -> bool {
+        self.health
+            .read()
+            .expect("health lock")
+            .get(url)
+            .copied()
+            .unwrap_or(true)
+    }
+
+    pub(crate) fn mark_down(&self, url: &str) {
+        let was = self
+            .health
+            .write()
+            .expect("health lock")
+            .insert(url.to_owned(), false);
+        if was != Some(false) {
+            tracing::warn!(upstream = %url, "upstream unreachable");
+        }
+    }
+
+    pub(crate) fn trusts(&self, peer: IpAddr) -> bool {
+        self.config
+            .trusted_proxies
+            .iter()
+            .any(|n| n.contains(&peer))
+    }
+
+    /// Rebuild the routing table from the database and wake the certificate worker.
+    pub async fn reload(&self) -> anyhow::Result<()> {
+        let rows = routes::rows(&self.db, "", None).await?;
+        let list = rows
+            .iter()
+            .filter_map(|r| routes::to_route(self, r))
+            .collect();
+        *self.table.write().expect("table lock") = Arc::new(RouteTable::new(list));
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    pub(crate) async fn reload_or_log(&self) {
+        if let Err(e) = self.reload().await {
+            tracing::warn!(error = %e, "reloading gateway routes failed");
+        }
+    }
+
+    /// Background work: certificates, upstream health, traffic totals. Nothing when the gateway
+    /// has no listeners.
+    pub fn spawn_workers(&self) {
+        if !self.config.enabled() {
+            return;
+        }
+        certs::spawn(self.clone());
+        let state = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(10));
+            loop {
+                tick.tick().await;
+                // Also picks up hostnames that left a project.
+                state.reload_or_log().await;
+                check_health(&state).await;
+            }
+        });
+        let state = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(15));
+            let mut n: u64 = 0;
+            loop {
+                tick.tick().await;
+                n += 1;
+                if let Err(e) = state.traffic.flush(&state.db, false).await {
+                    tracing::warn!(error = %e, "writing gateway traffic failed");
+                }
+                let now = time::OffsetDateTime::now_utc().unix_timestamp().max(0) as u64;
+                state.limiter.sweep(now);
+                if n % 240 == 1
+                    && let Err(e) = traffic::prune(&state.db).await
+                {
+                    tracing::warn!(error = %e, "pruning gateway traffic failed");
+                }
+            }
+        });
+    }
+
+    /// Run the listeners until `stop`, then let open requests finish.
+    pub async fn serve(self, mut stop: watch::Receiver<bool>) -> anyhow::Result<()> {
+        if !self.config.enabled() {
+            let _ = stop.wait_for(|s| *s).await;
+            return Ok(());
+        }
+        self.reload().await.context("loading gateway routes")?;
+        certs::load_all(&self)
+            .await
+            .context("loading certificates")?;
+        let mut tasks = tokio::task::JoinSet::new();
+        if let Some(addr) = self.config.http {
+            let listener = bind(addr, "http").await?;
+            tasks.spawn(serve_http(self.clone(), listener, None, stop.clone()));
+        }
+        if let Some(addr) = self.config.https {
+            let listener = bind(addr, "https").await?;
+            let acceptor = self.acceptor(vec![b"h2".to_vec(), b"http/1.1".to_vec()])?;
+            tasks.spawn(serve_http(
+                self.clone(),
+                listener,
+                Some(acceptor),
+                stop.clone(),
+            ));
+        }
+        if let (Some(addr), Some(_)) = (self.config.mqtts, &self.config.mqtt_upstream) {
+            let listener = bind(addr, "mqtts").await?;
+            let acceptor = self.acceptor(vec![])?;
+            tasks.spawn(mqtts::serve(self.clone(), listener, acceptor, stop.clone()));
+        }
+        while let Some(res) = tasks.join_next().await {
+            res??;
+        }
+        self.traffic.flush(&self.db, true).await?;
+        Ok(())
+    }
+
+    fn acceptor(&self, alpn: Vec<Vec<u8>>) -> anyhow::Result<TlsAcceptor> {
+        let mut cfg = rustls::ServerConfig::builder_with_provider(self.provider.clone())
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_cert_resolver(self.certs.clone());
+        cfg.alpn_protocols = alpn;
+        Ok(TlsAcceptor::from(Arc::new(cfg)))
+    }
+
+    /// The listeners and certificate summary for the console.
+    pub async fn overview(&self) -> Result<GatewayOverview> {
+        let (routes, hostnames): (i64, i64) = sqlx::query_as(
+            "SELECT count(*), count(DISTINCT hostname) FROM gateway.routes WHERE enabled",
+        )
+        .fetch_one(&self.db)
+        .await?;
+        let (active, failing, expiring): (i64, i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE status = 'active' AND not_after > now()),
+                    count(*) FILTER (WHERE status = 'failed' OR last_error IS NOT NULL),
+                    count(*) FILTER (WHERE status = 'active'
+                                       AND not_after < now() + interval '14 days')
+               FROM gateway.certificates c
+              WHERE EXISTS (SELECT 1 FROM gateway.routes r
+                             WHERE r.hostname = c.hostname AND r.enabled)",
+        )
+        .fetch_one(&self.db)
+        .await?;
+        let (requests, errors): (i64, i64) = sqlx::query_as(
+            "SELECT coalesce(sum(requests), 0)::bigint,
+                    coalesce(sum(client_errors + server_errors), 0)::bigint
+               FROM gateway.traffic WHERE minute >= now() - interval '24 hours'",
+        )
+        .fetch_one(&self.db)
+        .await?;
+        let c = &self.config;
+        Ok(GatewayOverview {
+            enabled: c.enabled(),
+            http: c.http.map(|a| a.to_string()),
+            https: c.https.map(|a| a.to_string()),
+            mqtts: c
+                .mqtts
+                .filter(|_| c.mqtt_upstream.is_some())
+                .map(|a| a.to_string()),
+            certificates: if c.acme.is_some() {
+                "acme".into()
+            } else {
+                "self_signed".into()
+            },
+            acme_directory: c.acme.as_ref().map(|a| a.directory.clone()),
+            redirect_http: c.redirect_http,
+            routes,
+            hostnames,
+            certificates_active: active,
+            certificates_failing: failing,
+            certificates_expiring: expiring,
+            requests_24h: requests,
+            errors_24h: errors,
+            mqtt_connections: self.mqtt_open.load(std::sync::atomic::Ordering::Relaxed),
+        })
+    }
+
+    /// Recent requests through the gateway, newest first.
+    pub fn recent_requests(
+        &self,
+        host: Option<&str>,
+        project: Option<&str>,
+        errors_only: bool,
+        limit: usize,
+    ) -> Vec<floor_api::GatewayRequest> {
+        self.traffic.recent(host, project, errors_only, limit)
+    }
+}
+
+/// Resolves once floord is shutting down.
+pub(crate) async fn stopped(stop: &mut watch::Receiver<bool>) {
+    let _ = stop.wait_for(|s| *s).await;
+}
+
+async fn bind(addr: SocketAddr, what: &str) -> anyhow::Result<TcpListener> {
+    let l = TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("binding the gateway {what} listener on {addr}"))?;
+    tracing::info!(%addr, "gateway {what} listening");
+    Ok(l)
+}
+
+async fn serve_http(
+    state: GatewayState,
+    listener: TcpListener,
+    tls: Option<TlsAcceptor>,
+    mut stop: watch::Receiver<bool>,
+) -> anyhow::Result<()> {
+    let graceful = GracefulShutdown::new();
+    loop {
+        let (tcp, peer) = tokio::select! {
+            r = listener.accept() => match r {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!(error = %e, "gateway accept failed");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            },
+            () = stopped(&mut stop) => break,
+        };
+        let _ = tcp.set_nodelay(true);
+        let watcher = graceful.watcher();
+        let state = state.clone();
+        let tls = tls.clone();
+        tokio::spawn(async move {
+            let conn = Conn {
+                peer,
+                tls: tls.is_some(),
+            };
+            let svc =
+                hyper::service::service_fn(move |req| proxy::handle(state.clone(), conn, req));
+            let builder = auto::Builder::new(TokioExecutor::new());
+            let result = match tls {
+                Some(acceptor) => {
+                    let stream =
+                        match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp))
+                            .await
+                        {
+                            Ok(Ok(s)) => s,
+                            Ok(Err(e)) => {
+                                tracing::debug!(%peer, error = %e, "TLS handshake failed");
+                                return;
+                            }
+                            Err(_) => return,
+                        };
+                    watcher
+                        .watch(
+                            builder
+                                .serve_connection_with_upgrades(TokioIo::new(stream), svc)
+                                .into_owned(),
+                        )
+                        .await
+                }
+                None => {
+                    watcher
+                        .watch(
+                            builder
+                                .serve_connection_with_upgrades(TokioIo::new(tcp), svc)
+                                .into_owned(),
+                        )
+                        .await
+                }
+            };
+            if let Err(e) = result {
+                tracing::debug!(%peer, error = %e, "gateway connection ended");
+            }
+        });
+    }
+    graceful.shutdown().await;
+    Ok(())
+}
+
+/// TCP-connect to every upstream in use; remember who answered.
+async fn check_health(state: &GatewayState) {
+    let table = state.table();
+    let mut targets: HashSet<(String, String)> = HashSet::new();
+    for r in table.routes() {
+        match r.kind {
+            RouteKind::Upstream => {
+                for u in &r.upstreams {
+                    targets.insert((u.url.clone(), u.socket_addr()));
+                }
+            }
+            RouteKind::Floor => {
+                targets.insert((state.floor.url.clone(), state.floor.socket_addr()));
+            }
+            RouteKind::Media => {
+                if let Some(m) = &state.media {
+                    targets.insert((m.url.clone(), m.socket_addr()));
+                }
+            }
+            RouteKind::Mqtt | RouteKind::Redirect => {}
+        }
+    }
+    let checks = targets.into_iter().map(|(url, addr)| async move {
+        let ok = matches!(
+            tokio::time::timeout(Duration::from_secs(2), tokio::net::TcpStream::connect(addr))
+                .await,
+            Ok(Ok(_))
+        );
+        (url, ok)
+    });
+    let results = futures_join_all(checks).await;
+    let mut health = state.health.write().expect("health lock");
+    for (url, ok) in results {
+        let was = health.insert(url.clone(), ok);
+        match (was, ok) {
+            (Some(false), true) => tracing::info!(upstream = %url, "upstream is back"),
+            (Some(true) | None, false) => tracing::warn!(upstream = %url, "upstream unreachable"),
+            _ => {}
+        }
+    }
+}
+
+/// Run futures concurrently and collect their outputs.
+async fn futures_join_all<F: std::future::Future + Send + 'static>(
+    futs: impl Iterator<Item = F>,
+) -> Vec<F::Output>
+where
+    F::Output: Send + 'static,
+{
+    let mut set = tokio::task::JoinSet::new();
+    for f in futs {
+        set.spawn(f);
+    }
+    let mut out = Vec::new();
+    while let Some(r) = set.join_next().await {
+        if let Ok(v) = r {
+            out.push(v);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trusted_proxies_parse() {
+        let nets =
+            parse_trusted(&["cloudflare".into(), "10.0.0.0/8".into(), "::1".into()]).unwrap();
+        assert!(
+            nets.iter()
+                .any(|n| n.contains(&"104.16.1.1".parse::<IpAddr>().unwrap()))
+        );
+        assert!(
+            nets.iter()
+                .any(|n| n.contains(&"10.2.3.4".parse::<IpAddr>().unwrap()))
+        );
+        assert!(
+            nets.iter()
+                .any(|n| n.contains(&"::1".parse::<IpAddr>().unwrap()))
+        );
+        assert!(parse_trusted(&["nope".into()]).is_err());
+    }
+}

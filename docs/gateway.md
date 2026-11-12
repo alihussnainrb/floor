@@ -1,0 +1,163 @@
+# Gateway
+
+The gateway is Floor's front door, built into floord. It ends TLS for every hostname Floor
+serves, routes each request by hostname and path, and passes MQTT over TLS to the broker.
+
+| Listener | Production | Does |
+|---|---|---|
+| HTTP | `:80` | Answers ACME challenges; redirects everything else to HTTPS |
+| HTTPS | `:443` | HTTP/1.1 and HTTP/2; each request goes where its route says |
+| MQTTS | `:8883` | TLS for MQTT hostnames, then the bytes go to EMQX's plain listener |
+
+floord's own API listener (`server.listen`, `:8080`) stays on 127.0.0.1 behind it.
+
+## Routes
+
+A route is a hostname, a path prefix (`/` by default) and where requests go. The longest
+matching prefix wins; `/api` covers `/api` and `/api/x`, not `/apix`.
+
+| Kind | Goes to |
+|---|---|
+| `upstream` | The route's servers (`http://10.0.0.5:3000`, `https://…`). Requests take turns; a server that fails a TCP check (every 10 s) or a connection is skipped while others answer |
+| `floor` | floord itself: API, console, OIDC sign-in, realtime |
+| `media` | MediaMTX's WebRTC listener (WHEP playback). On a project's hostname only that project's paths (`/sl/…`) pass |
+| `mqtt` | No HTTP; marks the hostname for the MQTTS listener |
+| `redirect` | `308` to `redirect_to` plus the request's path and query |
+
+```bash
+floor gateway add floor.inlights.ai --kind floor
+floor gateway add street-lights.inlights.ai --project sl --upstream http://10.0.0.5:3000
+floor gateway add street-lights.inlights.ai --project sl --path /api --upstream http://10.0.0.6:4000 --strip-prefix --rate-limit 600
+floor gateway add media.inlights.ai --kind media
+floor gateway add mqtt.inlights.ai --kind mqtt
+floor gateway routes
+```
+
+- **Hostnames and projects.** A project's route must use one of the project's hostnames
+  (`floor projects update sl --host …`). If the hostname later leaves the project, the route
+  stops serving and says why. Hostnames of no project are Floor's own (`floor`, `media`, `mqtt`).
+- **Options.**
+  - `--strip-prefix` removes the prefix before passing the path on.
+  - `--rate-limit N` allows N requests per clock minute from one client address, then answers
+    `429` with `Retry-After`.
+  - `floor gateway update <id> --enabled false` takes a route out of service without deleting it.
+- **What upstreams receive.**
+  - The original `Host`.
+  - `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Real-IP`.
+  - `X-Request-Id`, also returned to the client.
+  - Spoofed forwarding headers from clients are replaced.
+  - Websockets pass through (HTTP/1.1 upgrade).
+- **Timeouts and failures.** An upstream has 60 s (`upstream_timeout`) to start answering
+  (`504` otherwise); an unreachable one is `502`.
+
+## Certificates
+
+Every hostname with an enabled route gets its own certificate, issued as soon as the route
+exists and renewed 30 days before it expires:
+
+- **Production**: Let's Encrypt through ACME HTTP-01. Let's Encrypt fetches
+  `http://<hostname>/.well-known/acme-challenge/…` from the gateway, so the hostname's DNS must
+  point at this server and port 80 must be open.
+- **Development** (no `[gateway.acme]`): self-signed, 90 days.
+
+Keys are sealed under the master key in `gateway.certificates`; new certificates are served at
+once, without a restart. A failed request is retried after 5 min, 30 min, 2 h, 6 h, then daily
+(Let's Encrypt allows 5 failed validations per hostname per hour). A failing renewal keeps the
+current certificate serving.
+
+```bash
+floor gateway certs                         # status, issuer, expiry, next renewal or the last error
+floor gateway renew street-lights.inlights.ai   # ask again now (after fixing DNS, say)
+```
+
+**Cloudflare DNS:**
+
+- **MQTT and media hostnames** must be DNS-only (grey cloud). Cloudflare doesn't proxy port
+  8883, and WebRTC media goes straight to MediaMTX.
+- **Web hostnames** can be proxied (orange cloud) with SSL mode *Full (strict)*. Keep "Always
+  Use HTTPS" off for them until the first certificate is issued, so the HTTP-01 challenge
+  reaches the gateway.
+- **Client addresses:** add `trusted_proxies = ["cloudflare"]` so rate limits and logs use the
+  visitor's address (`CF-Connecting-IP`), not Cloudflare's.
+
+## MQTT over TLS
+
+Devices connect to `mqtt.inlights.ai:8883`, check the certificate as usual (Let's Encrypt is in
+every trust store, ESP-IDF's bundle included), and sign in to EMQX with their Floor device token.
+
+- **Hostname check.** The gateway only accepts TLS for hostnames with an `mqtt` route.
+- **Broker connection.** It connects to `mqtt_upstream` and passes the bytes both ways.
+- **Device addresses.** With `mqtt_proxy_protocol = true` (and `proxy_protocol = true` on that
+  EMQX listener), EMQX sees each device's real address.
+- **Status.** `floor gateway status` shows open connections.
+
+## Access logs and traffic
+
+Every request is recorded in four places:
+
+- **floord's log**, as one line with target `floor_gateway::access`: host, method, path (never
+  the query), status, milliseconds, bytes, client, project, upstream and request id. Vector ships
+  it to VictoriaLogs.
+- **Metrics**: `floor_gateway_requests_total{host,status}`,
+  `floor_gateway_request_duration_seconds{host}` and `floor_gateway_mqtt_connections`.
+- **Recent requests**: the last 1,000, in memory. `GET /v1/gateway/requests?host=&project=&errors=true`
+  or `floor gateway logs [--errors] [--follow]`.
+- **Per-route totals** per minute in `gateway.traffic`, kept 14 days:
+  `GET /v1/gateway/traffic?hours=24`. Each route also shows its last 24 hours.
+
+## Configuration
+
+```toml
+[server]
+listen = "127.0.0.1:8080"          # behind the gateway
+
+[gateway]
+http = "0.0.0.0:80"
+https = "0.0.0.0:443"
+mqtts = "0.0.0.0:8883"
+media_upstream = "http://127.0.0.1:8889"
+mqtt_upstream = "127.0.0.1:1883"
+# mqtt_proxy_protocol = true
+# floor_upstream = "http://127.0.0.1:8080"   # defaults to server.listen
+# redirect_http = true
+# upstream_timeout = "60s"
+trusted_proxies = ["cloudflare"]
+
+[gateway.acme]
+contact = ["mailto:ops@inlights.ai"]
+# directory = "https://acme-staging-v02.api.letsencrypt.org/directory"   # default: production
+```
+
+Without `[gateway]` floord serves only its API listener; routes can still be prepared. Binding
+80 and 443 as a non-root user needs `CAP_NET_BIND_SERVICE` (systemd `AmbientCapabilities`).
+
+**Development** (`deploy/floord.dev.toml`): the gateway listens on 8081, 8443 and 8883 with
+self-signed certificates.
+
+- `*.localhost` names resolve to 127.0.0.1, so routes like `floor.localhost` work with
+  `curl -k https://floor.localhost:8443/healthz`.
+- To try real ACME issuance, run Pebble (Let's Encrypt's test CA) with
+  `docker compose -f deploy/compose.yml --profile acme up -d pebble`. Then start floord with
+  `FLOORD_GATEWAY__ACME__DIRECTORY=https://127.0.0.1:14000/dir` and
+  `FLOORD_GATEWAY__ACME__CA_PEM=deploy/pebble/pebble.minica.pem`. Pebble validates against the
+  gateway's port 8081.
+
+## Why not Pingora
+
+The plan named Pingora. Its 0.8 release can't serve one certificate per hostname with rustls:
+the rustls backend loads a single certificate from files, and the per-hostname resolver exists
+only in unreleased code. Its OpenSSL and BoringSSL backends need native builds. Pingora also
+runs its own process model with its own runtimes and signal handling.
+
+The gateway instead uses hyper and rustls, the same stack as axum, inside floord's runtime,
+with instant-acme for ACME. Routing, certificates and logs live behind `floor-gateway`'s
+narrow interface, so swapping the proxy engine later wouldn't touch the API, CLI or data.
+
+## Not built yet
+
+- **Console screens**: routes, certificates and traffic are in the API and CLI; the screens
+  need a design first.
+- **Load-balancing options**: weights, sticky sessions, retries on another upstream, and
+  active HTTP health checks (the check is TCP connect).
+- **More certificate options**: DNS-01 (wildcards), uploaded certificates, and HSTS.
+- **Wider limits**: rate limits per project or per API key, rather than per client address.

@@ -15,7 +15,8 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/webhooks.md](docs/webhooks.md) for signed events to product backends,
 [docs/messaging.md](docs/messaging.md) for email (templates, sending domains, the message log),
 [docs/whatsapp.md](docs/whatsapp.md) for WhatsApp numbers through OpenWA,
-[docs/push.md](docs/push.md) for push notifications through Expo, and
+[docs/push.md](docs/push.md) for push notifications through Expo,
+[docs/gateway.md](docs/gateway.md) for HTTPS, routes, certificates and MQTTS, and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout
@@ -135,6 +136,10 @@ variables, with `__` between sections:
 | `notify.relay`, `…spf_include`, `…dmarc_rua`, `…enforce_dns` | `FLOORD_NOTIFY__RELAY`, … | how the relay is shown; the SPF include and DMARC address for suggested records; `enforce_dns` defaults to true |
 | `notify.whatsapp.*` | `FLOORD_NOTIFY__WHATSAPP__OPENWA_URL`, `…__API_KEY`, `…__WEBHOOK_SECRET`, `…__CALLBACK_URL` | none (WhatsApp off); see [docs/whatsapp.md](docs/whatsapp.md) |
 | `notify.push.*` | `FLOORD_NOTIFY__PUSH__EXPO_URL`, `…__ACCESS_TOKEN` | none (push off); see [docs/push.md](docs/push.md) |
+| `gateway.http`, `…https`, `…mqtts` | `FLOORD_GATEWAY__HTTP`, `…__HTTPS`, `…__MQTTS` | none (gateway off, API listener only); production `0.0.0.0:80`, `:443`, `:8883`; see [docs/gateway.md](docs/gateway.md) |
+| `gateway.media_upstream`, `…mqtt_upstream`, `…floor_upstream` | `FLOORD_GATEWAY__MEDIA_UPSTREAM`, … | none, none, `server.listen`; where `media`, `mqtt` and `floor` routes go |
+| `gateway.trusted_proxies`, `…redirect_http`, `…upstream_timeout`, `…mqtt_proxy_protocol` | `FLOORD_GATEWAY__TRUSTED_PROXIES`, … | `[]` (`cloudflare` for Cloudflare's ranges), true, `60s`, false |
+| `gateway.acme.*` | `FLOORD_GATEWAY__ACME__CONTACT`, `…__DIRECTORY`, `…__CA_PEM` | none (self-signed certificates); directory defaults to Let's Encrypt |
 | `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |
 | `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 

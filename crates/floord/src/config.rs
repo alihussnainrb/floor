@@ -23,8 +23,57 @@ pub struct Config {
     pub realtime: Option<RealtimeConfig>,
     #[serde(default)]
     pub notify: NotifyConfig,
+    /// The gateway in front of everything (HTTPS with certificates, host routing, MQTTS). Unset:
+    /// floord serves only its API listener.
+    pub gateway: Option<GatewayConfig>,
     #[serde(default)]
     pub log: LogConfig,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GatewayConfig {
+    /// `0.0.0.0:80`: ACME challenges and redirects to HTTPS.
+    pub http: Option<SocketAddr>,
+    /// `0.0.0.0:443`.
+    pub https: Option<SocketAddr>,
+    /// `0.0.0.0:8883`: MQTT over TLS, passed to `mqtt_upstream`.
+    pub mqtts: Option<SocketAddr>,
+    /// floord's API as the gateway reaches it; defaults to `server.listen` on 127.0.0.1.
+    pub floor_upstream: Option<String>,
+    /// MediaMTX's WebRTC listener, e.g. `http://127.0.0.1:8889`, for `media` routes.
+    pub media_upstream: Option<String>,
+    /// EMQX's plain MQTT listener, e.g. `127.0.0.1:1883`.
+    pub mqtt_upstream: Option<String>,
+    /// Tell EMQX the device's address with a PROXY protocol v2 header (EMQX's listener needs
+    /// `proxy_protocol = true`).
+    #[serde(default)]
+    pub mqtt_proxy_protocol: bool,
+    /// Redirect plain HTTP to HTTPS; turn off only in development.
+    #[serde(default = "default_true")]
+    pub redirect_http: bool,
+    /// CIDRs (or `cloudflare`) whose `CF-Connecting-IP` / `X-Forwarded-For` are believed.
+    #[serde(default)]
+    pub trusted_proxies: Vec<String>,
+    #[serde(default = "default_upstream_timeout", with = "humantime_serde")]
+    pub upstream_timeout: Duration,
+    /// Certificates from Let's Encrypt (or another ACME CA). Unset: self-signed, for development.
+    pub acme: Option<AcmeConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AcmeConfig {
+    /// Defaults to Let's Encrypt production. Staging:
+    /// `https://acme-staging-v02.api.letsencrypt.org/directory`.
+    pub directory: Option<String>,
+    /// `mailto:` addresses Let's Encrypt writes to about expiring certificates.
+    #[serde(default)]
+    pub contact: Vec<String>,
+    /// Trust this root for the ACME server itself (Pebble in tests).
+    pub ca_pem: Option<PathBuf>,
+}
+
+fn default_upstream_timeout() -> Duration {
+    Duration::from_secs(60)
 }
 
 #[derive(Debug, Deserialize)]

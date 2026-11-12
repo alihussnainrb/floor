@@ -1856,6 +1856,198 @@ mod double_option {
     }
 }
 
+// --- gateway -------------------------------------------------------------------------------
+
+/// What a route does with a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteKind {
+    /// Proxy to the route's upstream servers (a product's backend).
+    Upstream,
+    /// floord itself: the API, the console and sign-in.
+    Floor,
+    /// MediaMTX's WebRTC endpoints (WHEP playback); a project's route only reaches its own paths.
+    Media,
+    /// MQTT over TLS on the gateway's MQTTS port, passed to the broker. No HTTP.
+    Mqtt,
+    /// Permanent redirect to another URL.
+    Redirect,
+}
+
+/// A hostname (and path prefix) and where its requests go.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GatewayRoute {
+    pub id: Uuid,
+    pub hostname: String,
+    /// `/` for the whole hostname; longer prefixes win.
+    pub path_prefix: String,
+    /// The project the hostname belongs to; `None` for Floor's own hostnames.
+    pub project: Option<String>,
+    pub kind: RouteKind,
+    /// `http://10.0.0.5:3000` or `https://…`; requests take turns among healthy ones.
+    pub upstreams: Vec<String>,
+    pub redirect_to: Option<String>,
+    /// Remove `path_prefix` before passing the path on.
+    pub strip_prefix: bool,
+    /// Requests per minute from one client address; `None` is unlimited.
+    pub rate_limit: Option<i32>,
+    pub enabled: bool,
+    pub note: String,
+    /// Why an enabled route isn't serving, e.g. its hostname left the project.
+    pub problem: Option<String>,
+    /// Upstreams that answered the last health check.
+    pub healthy: Vec<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+    /// Last 24 hours.
+    pub requests_24h: i64,
+    pub errors_24h: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateRoute {
+    pub hostname: String,
+    #[serde(default = "default_path_prefix")]
+    pub path_prefix: String,
+    /// Project slug; the hostname must be one of the project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    pub kind: RouteKind,
+    #[serde(default)]
+    pub upstreams: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_to: Option<String>,
+    #[serde(default)]
+    pub strip_prefix: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit: Option<i32>,
+    #[serde(default)]
+    pub note: String,
+}
+
+fn default_path_prefix() -> String {
+    "/".into()
+}
+
+/// Partial update; `None` leaves a field unchanged. `rate_limit: 0` removes the limit.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateRoute {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstreams: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip_prefix: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CertificateStatus {
+    /// Waiting to be requested.
+    Pending,
+    /// The certificate authority is checking the hostname.
+    Issuing,
+    Active,
+    /// Never issued; see `last_error`. Retried with backoff.
+    Failed,
+    Expired,
+}
+
+/// The TLS certificate of one hostname.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Certificate {
+    pub hostname: String,
+    pub status: CertificateStatus,
+    /// `Let's Encrypt`, `Pebble`, `self-signed (development)`.
+    pub issuer: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub not_before: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub not_after: Option<OffsetDateTime>,
+    /// When Floor next requests one: renewal 30 days before expiry, or the next retry.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub next_attempt_at: Option<OffsetDateTime>,
+    pub attempts: i32,
+    /// The last failure; on an active certificate, a renewal that is failing.
+    pub last_error: Option<String>,
+    /// Routes using the hostname; 0 means the certificate is no longer needed.
+    pub routes: i64,
+}
+
+/// One request through the gateway (the most recent ones are kept in memory).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GatewayRequest {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub hostname: String,
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+    pub duration_ms: u64,
+    pub bytes_out: u64,
+    pub client: String,
+    pub project: Option<String>,
+    pub route_id: Option<Uuid>,
+    /// The upstream that answered, `floord`, `mediamtx`, or why none did.
+    pub upstream: Option<String>,
+    pub request_id: String,
+}
+
+/// Requests per route per bucket.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouteTraffic {
+    pub route_id: Uuid,
+    pub hostname: String,
+    pub path_prefix: String,
+    pub project: Option<String>,
+    pub points: Vec<TrafficPoint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrafficPoint {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub requests: i64,
+    pub client_errors: i64,
+    pub server_errors: i64,
+    /// Turned away by the route's rate limit (counted in `client_errors` too).
+    pub limited: i64,
+    pub bytes_out: i64,
+    pub avg_ms: i64,
+    pub slowest_ms: i64,
+}
+
+/// What the gateway listens on and how certificates are made.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GatewayOverview {
+    pub enabled: bool,
+    pub http: Option<String>,
+    pub https: Option<String>,
+    pub mqtts: Option<String>,
+    /// `acme` or `self_signed`.
+    pub certificates: String,
+    pub acme_directory: Option<String>,
+    pub redirect_http: bool,
+    pub routes: i64,
+    pub hostnames: i64,
+    pub certificates_active: i64,
+    pub certificates_failing: i64,
+    /// Certificates that expire within 14 days.
+    pub certificates_expiring: i64,
+    pub requests_24h: i64,
+    pub errors_24h: i64,
+    /// Open MQTTS connections.
+    pub mqtt_connections: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
