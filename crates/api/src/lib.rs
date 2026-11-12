@@ -446,6 +446,43 @@ pub struct Device {
     pub token_count: i64,
     /// MQTT topic filter the device may use, e.g. `sl/SL-GW-0142/#`.
     pub mqtt_topics: String,
+    /// Connected to the broker now (from EMQX, through floord's bridge).
+    pub online: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub connected_at: Option<OffsetDateTime>,
+    /// The last message the device sent (or its last connect).
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_seen_at: Option<OffsetDateTime>,
+    pub client_ip: Option<String>,
+    /// The latest JSON the device published on `<project>/<device>/health`.
+    pub health: Option<serde_json::Value>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub health_at: Option<OffsetDateTime>,
+}
+
+/// One stretch of being connected or not.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectionSegment {
+    #[serde(with = "time::serde::rfc3339")]
+    pub from: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    pub online: bool,
+    /// Why it went offline, as EMQX reported it (`keepalive_timeout`, `normal`, …).
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectionHistory {
+    #[serde(with = "time::serde::rfc3339")]
+    pub from: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    pub segments: Vec<ConnectionSegment>,
+    /// Share of the window spent connected, 0-1.
+    pub connected_ratio: f64,
+    /// Times it went offline in the window.
+    pub drops: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

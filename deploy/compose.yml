@@ -80,11 +80,17 @@ services:
       # Drop EMQX's default file rules (they end in allow-all), so only the token's ACL applies.
       EMQX_AUTHORIZATION__SOURCES: "[]"
       EMQX_AUTHORIZATION__NO_MATCH: deny
+      # floord lists connected clients with this key to reconcile device presence (the open-source
+      # edition has no read-only API roles, so keep the key in floord's environment only).
+      # DEV ONLY: the key in deploy/emqx/api_keys.conf is public.
+      EMQX_API_KEY__BOOTSTRAP_FILE: /opt/emqx/etc/floor_api_keys.conf
     ports:
       - "127.0.0.1:1883:1883"   # MQTT
       - "127.0.0.1:8083:8083"   # MQTT over WebSocket
       - "127.0.0.1:18083:18083" # dashboard (admin / floor-dev)
-    volumes: ["emqx-data:/opt/emqx/data"]
+    volumes:
+      - "emqx-data:/opt/emqx/data"
+      - "./emqx/api_keys.conf:/opt/emqx/etc/floor_api_keys.conf:ro"
     healthcheck:
       test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
       interval: 10s
@@ -171,6 +177,10 @@ services:
       FLOORD_DATA__POSTGRES_HOST: 127.0.0.1:5432
       FLOORD_DATA__VALKEY_URL: redis://:floor-dev@valkey:6379
       FLOORD_DATA__VALKEY_HOST: 127.0.0.1:6379
+      FLOORD_REALTIME__MQTT: emqx:1883
+      FLOORD_REALTIME__EMQX_API: http://emqx:18083
+      FLOORD_REALTIME__EMQX_API_KEY: floor-dev
+      FLOORD_REALTIME__EMQX_API_SECRET: floor-dev-emqx-api-secret-change-me
       FLOORD_DATA__BACKUPS__REPOSITORY: Dev volume pgbackrest-repo (encrypted)
       FLOORD_DATA__BLOB__PROVIDER: Garage
       FLOORD_DATA__BLOB__ENDPOINT: http://garage:3900

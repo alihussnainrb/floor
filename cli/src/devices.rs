@@ -58,6 +58,13 @@ pub enum DevicesCmd {
         /// Print the device token as JSON and stop (skip the MQTT check).
         #[arg(long)]
         token_only: bool,
+        /// After the checks, stay connected this many seconds publishing health and telemetry
+        /// (0 = disconnect straight away).
+        #[arg(long, default_value_t = 0)]
+        stay: u64,
+        /// Seconds between health reports while staying.
+        #[arg(long, default_value_t = 10)]
+        health_every: u64,
     },
 }
 
@@ -198,6 +205,8 @@ pub async fn devices(
             mqtt,
             wait,
             token_only,
+            stay,
+            health_every,
         } => {
             simulate(
                 endpoint,
@@ -207,6 +216,8 @@ pub async fn devices(
                 &mqtt,
                 wait,
                 token_only,
+                stay,
+                health_every,
             )
             .await?
         }
@@ -334,6 +345,7 @@ fn assertion(key: &SigningKey, iss: &str, aud: &str) -> String {
     format!("{input}.{}", b64(&sig.to_bytes()))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn simulate(
     endpoint: &str,
     project: &str,
@@ -342,6 +354,8 @@ async fn simulate(
     mqtt: &str,
     wait: u64,
     token_only: bool,
+    stay: u64,
+    health_every: u64,
 ) -> anyhow::Result<()> {
     let anon = Client::new(endpoint, None)?;
     // With --token-only, progress goes to stderr so stdout is just the JSON.
@@ -457,7 +471,42 @@ async fn simulate(
             break;
         }
     }
+    if stay > 0 {
+        println!(
+            "5. Staying connected {stay} s: health every {health_every} s on {project}/{hw}/health"
+        );
+        let health_topic = format!("{project}/{hw}/health");
+        let telemetry_topic = format!("{project}/{hw}/telemetry");
+        let started = std::time::Instant::now();
+        let deadline = tokio::time::sleep(Duration::from_secs(stay));
+        tokio::pin!(deadline);
+        let mut tick = tokio::time::interval(Duration::from_secs(health_every.max(1)));
+        let mut n: u64 = 0;
+        loop {
+            tokio::select! {
+                () = &mut deadline => break,
+                _ = tick.tick() => {
+                    n += 1;
+                    let health = json!({
+                        "rssi_dbm": -60 - (n % 15) as i64,
+                        "uptime_s": started.elapsed().as_secs(),
+                        "free_heap_kb": 140 + (n % 7),
+                        "temp_c": 38 + (n % 5),
+                        "firmware": "sim-1.0.0",
+                    });
+                    client.publish(&health_topic, QoS::AtMostOnce, false, health.to_string()).await?;
+                    let telemetry = json!({ "lux": 20 + (n * 7) % 80, "lamps_on": n % 9 });
+                    client.publish(&telemetry_topic, QoS::AtMostOnce, false, telemetry.to_string()).await?;
+                }
+                ev = events.poll() => if let Err(e) = ev {
+                    bail!("connection lost: {e}");
+                },
+            }
+        }
+    }
     client.disconnect().await.ok();
+    // Let the DISCONNECT reach the broker before the process exits.
+    let _ = tokio::time::timeout(Duration::from_millis(500), events.poll()).await;
     println!(
         "Done: the device can use only {} on the broker.",
         token.mqtt_topics

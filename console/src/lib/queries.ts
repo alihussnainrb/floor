@@ -275,7 +275,16 @@ export function useDevices() {
 }
 
 export function useDevice(id: string) {
-  return useQuery({ queryKey: keys.device(id), queryFn: () => api.getDevice(id) })
+  // Presence and health change while the page is open.
+  return useQuery({ queryKey: keys.device(id), queryFn: () => api.getDevice(id), refetchInterval: 5_000 })
+}
+
+export function useDeviceConnection(id: string) {
+  return useQuery({
+    queryKey: [...keys.device(id), 'connection'],
+    queryFn: () => api.deviceConnection(id),
+    refetchInterval: 30_000,
+  })
 }
 
 function useDeviceMutation<V, R>(fn: (vars: V) => Promise<R>) {

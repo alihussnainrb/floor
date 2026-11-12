@@ -1,0 +1,362 @@
+//! floord's own MQTT connection to EMQX.
+//!
+//! floord signs in as `floor` with a token it mints itself (signed by the same key as device
+//! tokens, so EMQX checks it against Floor's JWKS), renewed on every reconnect. It subscribes to
+//! every topic and to EMQX's client connect/disconnect events, and turns them into device
+//! presence, last-seen times, health, and messages on the realtime hub.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use floor_core::{Error, Result};
+use floor_devices::presence::{self, Change};
+use floor_identity::keys;
+use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::RealtimeState;
+
+const TOKEN_TTL: i64 = 3600;
+const FLUSH_SEEN_EVERY: Duration = Duration::from_secs(15);
+const RECONCILE_EVERY: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone)]
+pub struct BridgeConfig {
+    /// `host:port` of the broker's MQTT listener.
+    pub mqtt: String,
+    /// EMQX's REST API (`http://host:18083`) and an API key, to reconcile presence.
+    pub emqx_api: Option<String>,
+    pub emqx_api_key: Option<String>,
+    pub emqx_api_secret: Option<String>,
+}
+
+#[derive(Default)]
+pub struct BridgeStatus {
+    pub configured: AtomicBool,
+    pub connected: AtomicBool,
+    pub messages: AtomicU64,
+    pub since: Mutex<Option<OffsetDateTime>>,
+    pub last_error: Mutex<Option<String>>,
+    /// Devices that sent something since the last flush: (project, hardware_id) → when.
+    seen: Mutex<HashMap<(String, String), OffsetDateTime>>,
+}
+
+/// A token for floord's own broker login: read every topic and EMQX's client events.
+async fn mint(s: &RealtimeState) -> Result<String> {
+    let key = keys::active(&s.identity.db, &s.identity.secrets).await?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    keys::sign(
+        &key,
+        &json!({
+            "iss": s.identity.issuer, "sub": "floor:bridge", "aud": "floor-mqtt",
+            "iat": now, "exp": now + TOKEN_TTL, "jti": Uuid::now_v7(), "token_use": "bridge",
+            "mqtt_username": "floor",
+            "acl": [
+                { "permission": "allow", "action": "subscribe", "topic": "#" },
+                { "permission": "allow", "action": "subscribe", "topic": "$SYS/brokers/+/clients/#" },
+            ],
+        }),
+    )
+}
+
+fn ms(v: &Value) -> Option<OffsetDateTime> {
+    let n = v.as_i64()?;
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(n) * 1_000_000).ok()
+}
+
+/// The hub message for a presence change.
+fn presence_event(c: &Change) -> Value {
+    json!({
+        "type": if c.online { "device.online" } else { "device.offline" },
+        "device": c.hardware_id, "device_id": c.device_id,
+        "at": c.at.unix_timestamp(), "reason": c.reason,
+    })
+}
+
+fn announce(s: &RealtimeState, changes: &[Change]) {
+    for c in changes {
+        s.hub
+            .publish(&c.project, "devices".into(), presence_event(c));
+    }
+}
+
+/// A broker message as JSON for the hub: parsed JSON, else text, else base64.
+fn payload_value(bytes: &[u8]) -> Value {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned())),
+        Err(_) => json!({ "base64": STANDARD.encode(bytes) }),
+    }
+}
+
+/// EMQX's `$SYS/brokers/<node>/clients/<clientid>/connected|disconnected`.
+async fn client_event(s: &RealtimeState, connected: bool, payload: &[u8]) -> Result<()> {
+    let v: Value = serde_json::from_slice(payload).map_err(|e| Error::Internal(e.into()))?;
+    let Some(username) = v["username"].as_str() else {
+        return Ok(());
+    };
+    let db = &s.identity.db;
+    let change = if connected {
+        let at = ms(&v["connected_at"])
+            .or_else(|| ms(&v["ts"]))
+            .unwrap_or_else(OffsetDateTime::now_utc);
+        presence::connected(db, username, at, v["ipaddress"].as_str()).await?
+    } else {
+        let at = ms(&v["disconnected_at"])
+            .or_else(|| ms(&v["ts"]))
+            .unwrap_or_else(OffsetDateTime::now_utc);
+        presence::disconnected(db, username, at, v["reason"].as_str()).await?
+    };
+    if let Some(c) = change {
+        tracing::info!(device = %c.hardware_id, project = %c.project, online = c.online, "device presence");
+        announce(s, &[c]);
+    }
+    Ok(())
+}
+
+fn on_message(s: &RealtimeState, topic: &str, payload: &[u8]) {
+    s.bridge.messages.fetch_add(1, Ordering::Relaxed);
+    if let Some(rest) = topic.strip_prefix("$SYS/brokers/") {
+        let connected = rest.ends_with("/connected");
+        if connected || rest.ends_with("/disconnected") {
+            let (s, payload) = (s.clone(), payload.to_vec());
+            tokio::spawn(async move {
+                if let Err(e) = client_event(&s, connected, &payload).await {
+                    tracing::warn!(error = %e, "handling a client event failed");
+                }
+            });
+        }
+        return;
+    }
+    let mut levels = topic.splitn(3, '/');
+    let (Some(project), Some(hw)) = (levels.next(), levels.next()) else {
+        return;
+    };
+    let now = OffsetDateTime::now_utc();
+    s.bridge
+        .seen
+        .lock()
+        .expect("seen lock")
+        .insert((project.to_owned(), hw.to_owned()), now);
+    if levels.next() == Some("health")
+        && let Ok(health) = serde_json::from_slice::<Value>(payload)
+        && health.is_object()
+    {
+        let (s, project, hw) = (s.clone(), project.to_owned(), hw.to_owned());
+        tokio::spawn(async move {
+            match presence::set_health(&s.identity.db, &project, &hw, &health, now).await {
+                Ok(Some(id)) => {
+                    s.hub.publish(
+                        &project,
+                        "devices".into(),
+                        json!({ "type": "device.health", "device": hw, "device_id": id,
+                                "at": now.unix_timestamp(), "health": health }),
+                    );
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!(error = %e, "saving device health failed"),
+            }
+        });
+    }
+    if s.hub.listening(project) {
+        s.hub.publish(
+            project,
+            format!("mqtt:{topic}"),
+            json!({ "topic": topic, "payload": payload_value(payload) }),
+        );
+    }
+}
+
+/// Usernames of every client connected to the broker, from EMQX's REST API.
+async fn connected_usernames(cfg: &BridgeConfig) -> Result<Option<HashSet<String>>> {
+    let (Some(api), Some(key), Some(secret)) =
+        (&cfg.emqx_api, &cfg.emqx_api_key, &cfg.emqx_api_secret)
+    else {
+        return Ok(None);
+    };
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| Error::Internal(e.into()))?;
+    let mut names = HashSet::new();
+    for page in 1..=1000 {
+        let res = http
+            .get(format!(
+                "{}/api/v5/clients?limit=1000&page={page}&conn_state=connected",
+                api.trim_end_matches('/')
+            ))
+            .basic_auth(key, Some(secret))
+            .send()
+            .await
+            .map_err(|e| Error::Internal(anyhow::Error::from(e).context("EMQX API")))?;
+        if !res.status().is_success() {
+            return Err(Error::Internal(anyhow::anyhow!(
+                "EMQX API answered {}",
+                res.status()
+            )));
+        }
+        let body: Value = res.json().await.map_err(|e| Error::Internal(e.into()))?;
+        for c in body["data"].as_array().into_iter().flatten() {
+            if let Some(u) = c["username"].as_str() {
+                names.insert(u.to_owned());
+            }
+        }
+        if body["meta"]["hasnext"] != true {
+            break;
+        }
+    }
+    Ok(Some(names))
+}
+
+async fn reconcile(s: &RealtimeState, cfg: &BridgeConfig) -> Result<Option<String>> {
+    let Some(names) = connected_usernames(cfg).await? else {
+        return Ok(None);
+    };
+    let changes = presence::reconcile(&s.identity.db, &names).await?;
+    announce(s, &changes);
+    let devices = names
+        .iter()
+        .filter(|n| presence::parse_username(n).is_some())
+        .count();
+    Ok(Some(if changes.is_empty() {
+        format!("{devices} devices connected")
+    } else {
+        format!("{devices} devices connected; corrected {}", changes.len())
+    }))
+}
+
+async fn flush_seen(s: &RealtimeState) -> Result<()> {
+    let batch: Vec<(String, String, OffsetDateTime)> = {
+        let mut seen = s.bridge.seen.lock().expect("seen lock");
+        seen.drain().map(|((p, h), at)| (p, h, at)).collect()
+    };
+    presence::touch(&s.identity.db, &batch).await
+}
+
+/// Connect, and reconnect for as long as floord runs.
+pub fn spawn(s: RealtimeState, cfg: BridgeConfig) {
+    s.bridge.configured.store(true, Ordering::Relaxed);
+    let (host, port) = match cfg
+        .mqtt
+        .rsplit_once(':')
+        .and_then(|(h, p)| Some((h.to_owned(), p.parse::<u16>().ok()?)))
+    {
+        Some(hp) => hp,
+        None => {
+            tracing::error!(mqtt = %cfg.mqtt, "realtime.mqtt must be host:port; the MQTT bridge is off");
+            return;
+        }
+    };
+
+    let flusher = s.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(FLUSH_SEEN_EVERY);
+        loop {
+            tick.tick().await;
+            if let Err(e) = flush_seen(&flusher).await {
+                tracing::warn!(error = %e, "saving last-seen times failed");
+            }
+        }
+    });
+
+    let (reconciler, rcfg) = (s.clone(), cfg.clone());
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(RECONCILE_EVERY);
+        loop {
+            tick.tick().await;
+            floor_jobs::platform::run(
+                &reconciler.identity.db,
+                "devices.presence",
+                "every minute",
+                async { reconcile(&reconciler, &rcfg).await },
+            )
+            .await;
+        }
+    });
+
+    let pruner = s.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            floor_jobs::platform::run(&pruner.identity.db, "devices.history", "hourly", async {
+                let n = presence::prune(&pruner.identity.db).await?;
+                Ok((n > 0).then(|| format!("{n} old presence events removed")))
+            })
+            .await;
+        }
+    });
+
+    tokio::spawn(async move {
+        let mut backoff = Duration::from_secs(1);
+        loop {
+            match run_once(&s, &host, port).await {
+                Ok(()) => backoff = Duration::from_secs(1),
+                Err(e) => {
+                    tracing::warn!(error = %e, "MQTT bridge disconnected; reconnecting");
+                    *s.bridge.last_error.lock().expect("bridge lock") = Some(e.to_string());
+                }
+            }
+            s.bridge.connected.store(false, Ordering::Relaxed);
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(30));
+        }
+    });
+}
+
+/// One connection, until the broker drops it (the token expires after an hour, for one).
+async fn run_once(s: &RealtimeState, host: &str, port: u16) -> Result<()> {
+    let token = mint(s).await?;
+    let mut opts = MqttOptions::new(format!("floord-{}", Uuid::now_v7().simple()), host, port);
+    opts.set_credentials("floor", token);
+    opts.set_keep_alive(Duration::from_secs(30));
+    opts.set_max_packet_size(1024 * 1024, 1024 * 1024);
+    opts.set_clean_session(true);
+    let (client, mut events) = AsyncClient::new(opts, 100);
+    loop {
+        match events.poll().await {
+            Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                client
+                    .subscribe("$SYS/brokers/+/clients/+/connected", QoS::AtMostOnce)
+                    .await
+                    .map_err(|e| Error::Internal(e.into()))?;
+                client
+                    .subscribe("$SYS/brokers/+/clients/+/disconnected", QoS::AtMostOnce)
+                    .await
+                    .map_err(|e| Error::Internal(e.into()))?;
+                client
+                    .subscribe("#", QoS::AtMostOnce)
+                    .await
+                    .map_err(|e| Error::Internal(e.into()))?;
+                s.bridge.connected.store(true, Ordering::Relaxed);
+                *s.bridge.since.lock().expect("bridge lock") = Some(OffsetDateTime::now_utc());
+                *s.bridge.last_error.lock().expect("bridge lock") = None;
+                tracing::info!(%host, port, "MQTT bridge connected");
+            }
+            Ok(Event::Incoming(Packet::Publish(p))) => on_message(s, &p.topic, &p.payload),
+            Ok(_) => {}
+            Err(e) => return Err(Error::Internal(anyhow::anyhow!("{e}"))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payloads_become_json() {
+        assert_eq!(payload_value(br#"{"lux":40}"#), json!({ "lux": 40 }));
+        assert_eq!(payload_value(b"online"), json!("online"));
+        assert_eq!(payload_value(&[0xff, 0x00]), json!({ "base64": "/wA=" }));
+        assert_eq!(
+            ms(&json!(1_794_000_000_123_i64)).unwrap().unix_timestamp(),
+            1_794_000_000
+        );
+    }
+}

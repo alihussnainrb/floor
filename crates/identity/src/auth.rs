@@ -2,7 +2,8 @@
 //! - the bootstrap admin token from floord's config (break-glass, CLI in CI),
 //! - console session tokens (`fls_…`) of platform operators, and
 //! - on project routes only, service tokens a product's backend gets with `client_credentials`,
-//!   which reach only that project.
+//!   which reach only that project, and (on realtime routes) the access tokens of a project's
+//!   signed-in users.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,6 +51,11 @@ pub enum Principal {
         client_id: String,
         project: String,
     },
+    /// A signed-in user of a product (an OIDC access token), on realtime routes only.
+    User {
+        user_id: Uuid,
+        project: String,
+    },
 }
 
 impl Principal {
@@ -59,6 +65,7 @@ impl Principal {
             Self::AdminToken => "admin token".into(),
             Self::Operator { email, .. } => email.clone(),
             Self::Service { client_id, .. } => format!("service {client_id}"),
+            Self::User { user_id, .. } => format!("user {user_id}"),
         }
     }
 }
@@ -92,33 +99,82 @@ async fn operator(state: &IdentityState, token: Option<&str>) -> Result<Principa
     }
 }
 
-/// A service token whose client still exists and still belongs to its project.
-async fn service(state: &IdentityState, token: &str) -> Result<Principal, Error> {
+/// A product token: a service token whose client still exists and still belongs to its project,
+/// or (with `users`) the access token of an active user.
+async fn product_token(
+    state: &IdentityState,
+    token: &str,
+    users: bool,
+) -> Result<Principal, Error> {
     let claims = keys::verify(&state.db, token, &state.issuer)
         .await
         .map_err(|_| Error::Unauthorized)?;
-    if claims["token_use"] != "service" {
-        return Err(Error::Unauthorized);
-    }
-    let (Some(client_id), Some(project)) =
-        (claims["client_id"].as_str(), claims["project"].as_str())
-    else {
+    let Some(project) = claims["project"].as_str() else {
         return Err(Error::Unauthorized);
     };
-    let current: Option<String> = sqlx::query_scalar(
-        "SELECT p.slug FROM identity.oidc_clients c JOIN core.projects p ON p.id = c.project_id
-         WHERE c.client_id = $1 AND c.kind = 'service'",
-    )
-    .bind(client_id)
-    .fetch_optional(&state.db)
-    .await?;
-    if current.as_deref() != Some(project) {
-        return Err(Error::Unauthorized);
+    match claims["token_use"].as_str() {
+        Some("service") => {
+            let Some(client_id) = claims["client_id"].as_str() else {
+                return Err(Error::Unauthorized);
+            };
+            let current: Option<String> = sqlx::query_scalar(
+                "SELECT p.slug FROM identity.oidc_clients c JOIN core.projects p ON p.id = c.project_id
+                 WHERE c.client_id = $1 AND c.kind = 'service'",
+            )
+            .bind(client_id)
+            .fetch_optional(&state.db)
+            .await?;
+            if current.as_deref() != Some(project) {
+                return Err(Error::Unauthorized);
+            }
+            Ok(Principal::Service {
+                client_id: client_id.to_owned(),
+                project: project.to_owned(),
+            })
+        }
+        Some("access") if users => {
+            let user_id = claims["sub"]
+                .as_str()
+                .and_then(|s| s.parse::<Uuid>().ok())
+                .ok_or(Error::Unauthorized)?;
+            let active: Option<bool> =
+                sqlx::query_scalar("SELECT status = 'active' FROM identity.users WHERE id = $1")
+                    .bind(user_id)
+                    .fetch_optional(&state.db)
+                    .await?;
+            if active != Some(true) {
+                return Err(Error::Unauthorized);
+            }
+            Ok(Principal::User {
+                user_id,
+                project: project.to_owned(),
+            })
+        }
+        _ => Err(Error::Unauthorized),
     }
-    Ok(Principal::Service {
-        client_id: client_id.to_owned(),
-        project: project.to_owned(),
-    })
+}
+
+/// Who may use project `slug`: an operator or the admin token, a service token of that project,
+/// or (with `users`) a signed-in user of that project.
+pub async fn project_access(
+    state: &IdentityState,
+    token: Option<&str>,
+    slug: &str,
+    users: bool,
+) -> Result<Principal, Error> {
+    match token {
+        Some(t) if !state.admin.matches(t) && !t.starts_with(tokens::SESSION_PREFIX) => {
+            match product_token(state, t, users).await? {
+                Principal::Service { project, .. } | Principal::User { project, .. }
+                    if project != slug =>
+                {
+                    Err(Error::forbidden("this token belongs to another project"))
+                }
+                p => Ok(p),
+            }
+        }
+        _ => operator(state, token).await,
+    }
 }
 
 /// Middleware for every operator-only route.
@@ -144,21 +200,8 @@ pub async fn require_project_caller(
     mut req: Request,
     next: Next,
 ) -> Response {
-    let token = bearer(&req);
-    let principal = match token {
-        Some(t) if !state.admin.matches(t) && !t.starts_with(tokens::SESSION_PREFIX) => {
-            match service(&state, t).await {
-                Ok(Principal::Service { project, .. }) if params.get("slug") != Some(&project) => {
-                    Err(Error::forbidden(
-                        "this service token belongs to another project",
-                    ))
-                }
-                other => other,
-            }
-        }
-        _ => operator(&state, token).await,
-    };
-    match principal {
+    let slug = params.get("slug").map(String::as_str).unwrap_or_default();
+    match project_access(&state, bearer(&req), slug, false).await {
         Ok(p) => {
             req.extensions_mut().insert(p);
             next.run(req).await

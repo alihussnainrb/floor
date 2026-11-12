@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { ConnectionBar, connectionSummary, HealthTiles, reportedAgo } from '@/components/devices/Health'
 import { DeviceStatusBadge, site } from '@/components/devices/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -13,13 +14,14 @@ import {
   useApproveDevice,
   useDeleteDevice,
   useDevice,
+  useDeviceConnection,
   useProjects,
   useRevokeDevice,
   useUpdateDevice,
 } from '@/lib/queries'
 import { formatDate, formatWhen } from '@/lib/utils'
 
-function ComingCard({ title, phase, children }: { title: string; phase: number; children: React.ReactNode }) {
+function ComingCard({ title, phase, children }: { title: string; phase: string; children: React.ReactNode }) {
   return (
     <Card className="border-dashed">
       <CardHeader>
@@ -80,6 +82,27 @@ function DetailsCard({ device }: { device: Device }) {
   )
 }
 
+function ConnectionCard({ id }: { id: string }) {
+  const history = useDeviceConnection(id)
+  return (
+    <Card aria-labelledby="dd-uptime" className="gap-2 px-5 py-4">
+      <div className="flex flex-wrap justify-between gap-2">
+        <h2 id="dd-uptime" className="m-0 text-base font-bold text-heading">
+          Connection, last 24 h
+        </h2>
+        {history.data ? <span className="text-[13px] text-subtle">{connectionSummary(history.data)}</span> : null}
+      </div>
+      {history.error ? (
+        <p className="m-0 text-[13px] text-destructive">{errorMessage(history.error)}</p>
+      ) : history.data ? (
+        <ConnectionBar history={history.data} />
+      ) : (
+        <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+      )}
+    </Card>
+  )
+}
+
 export function DeviceDetail() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
@@ -121,7 +144,7 @@ export function DeviceDetail() {
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="m-0 font-mono text-[28px] font-extrabold tracking-[-0.01em]">{d.hardware_id}</h1>
-            <DeviceStatusBadge device={d} />
+            <DeviceStatusBadge device={d} detail />
           </div>
           <div className="mt-0.5 text-subtle">
             {[projectName, d.kind, site(d), d.name].filter(Boolean).join(' · ')}
@@ -141,6 +164,17 @@ export function DeviceDetail() {
         </div>
       </div>
       {error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(error)}</p> : null}
+
+      {d.status === 'active' ? (
+        <>
+          <div className="-mb-2 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="m-0 text-base font-bold text-heading">Health</h2>
+            <span className="text-[13px] text-subtle">{reportedAgo(d)}</span>
+          </div>
+          <HealthTiles device={d} />
+          <ConnectionCard id={d.id} />
+        </>
+      ) : null}
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(460px,100%),1fr))] gap-4">
         <Card aria-labelledby="dd-ident">
@@ -183,15 +217,11 @@ export function DeviceDetail() {
 
         <DetailsCard key={`${d.name}|${d.kind}|${site(d)}`} device={d} />
 
-        <ComingCard title="Health and connection" phase={3}>
-          Signal, uptime, memory and a 24-hour connection timeline, from the device's health and
-          status messages.
-        </ComingCard>
-        <ComingCard title="Configuration and commands" phase={3}>
+        <ComingCard title="Configuration and commands" phase="3b">
           Desired vs reported config on <span className="font-mono">{d.project}/{d.hardware_id}/config</span>, and
           commands with acknowledgements.
         </ComingCard>
-        <ComingCard title="Update history" phase={7}>
+        <ComingCard title="Update history" phase="7">
           Firmware and edge-model updates this device installed, from staged rollouts.
         </ComingCard>
       </div>

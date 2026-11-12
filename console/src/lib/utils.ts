@@ -29,6 +29,16 @@ export function formatDateTime(iso: string) {
   }).format(new Date(iso))
 }
 
+/** `14:20` in Pakistan time. */
+export function formatTime(iso: string) {
+  return new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: PKT,
+  }).format(new Date(iso))
+}
+
 /** `Tuesday 3 November, 14:27 PKT` */
 export function formatNowPkt(now = new Date()) {
   const day = new Intl.DateTimeFormat('en-GB', {
@@ -84,4 +94,23 @@ export function formatBytes(bytes: number) {
   if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`
   if (bytes >= 1e3) return `${Math.round(bytes / 1e3)} kB`
   return `${bytes} B`
+}
+
+/** `47 min`, `3 h 12 min`, `5 days`. */
+export function formatDuration(secs: number) {
+  const s = Math.max(0, Math.round(secs))
+  if (s < 60) return `${s} s`
+  if (s < 3600) return `${Math.round(s / 60)} min`
+  if (s < 86_400) {
+    const h = Math.floor(s / 3600)
+    const m = Math.round((s % 3600) / 60)
+    return m ? `${h} h ${m} min` : `${h} h`
+  }
+  const d = Math.round(s / 86_400)
+  return `${d} day${d === 1 ? '' : 's'}`
+}
+
+/** Seconds since an ISO time (0 for the future). */
+export function secondsSince(iso: string, now = Date.now()) {
+  return Math.max(0, (now - new Date(iso).getTime()) / 1000)
 }

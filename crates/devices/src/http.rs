@@ -5,15 +5,15 @@ use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use floor_api::{
-    ClaimCode, CreateClaimCodes, CreatedClaimCodes, Device, DeviceClaim, DeviceClaimResponse,
-    DeviceToken, DeviceTokenRequest, UpdateDevice,
+    ClaimCode, ConnectionHistory, CreateClaimCodes, CreatedClaimCodes, Device, DeviceClaim,
+    DeviceClaimResponse, DeviceToken, DeviceTokenRequest, UpdateDevice,
 };
 use floor_core::Result;
 use floor_identity::{IdentityState, Principal};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{codes, protocol, registry};
+use crate::{codes, presence, protocol, registry};
 
 /// Operator routes; floord wraps them in `require_operator`.
 pub fn operator_router(state: IdentityState) -> Router {
@@ -24,6 +24,7 @@ pub fn operator_router(state: IdentityState) -> Router {
             get(get_device).patch(update_device).delete(delete_device),
         )
         .route("/devices/{id}/approve", post(approve))
+        .route("/devices/{id}/connection", get(connection))
         .route("/devices/{id}/revoke", post(revoke))
         .route(
             "/projects/{slug}/claim-codes",
@@ -128,4 +129,20 @@ async fn token(
     Json(body): Json<DeviceTokenRequest>,
 ) -> Result<Json<DeviceToken>> {
     Ok(Json(protocol::token(&s, body).await?))
+}
+
+#[derive(Debug, Deserialize)]
+struct HistoryParams {
+    hours: Option<i64>,
+}
+
+/// Online and offline stretches, for the connection bar (default the last 24 hours).
+async fn connection(
+    State(s): State<IdentityState>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<HistoryParams>,
+) -> Result<Json<ConnectionHistory>> {
+    Ok(Json(
+        presence::history(&s.db, id, q.hours.unwrap_or(24)).await?,
+    ))
 }

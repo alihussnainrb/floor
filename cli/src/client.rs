@@ -102,6 +102,15 @@ impl Client {
         self.json(self.request(method, path).json(body)).await
     }
 
+    /// A long-lived GET (server-sent events): no overall timeout, read with `chunk()`.
+    pub async fn stream(&self, path: &str) -> anyhow::Result<Response> {
+        let req = self
+            .request(Method::GET, path)
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+            .timeout(std::time::Duration::from_secs(365 * 24 * 3600));
+        self.send(req).await
+    }
+
     /// Raw bytes in and out (KV values), with the response's content type.
     pub async fn bytes(
         &self,

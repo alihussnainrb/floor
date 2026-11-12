@@ -1,0 +1,354 @@
+//! Device presence and health, fed by floord's MQTT bridge.
+//!
+//! EMQX reports every client connect and disconnect; devices sign in as `<project>:<hardware_id>`,
+//! so each event maps to one device. The bridge also reconciles against EMQX's list of connected
+//! clients at startup and every minute, so a missed event (floord restarting, say) heals itself.
+//! Every change between online and offline is kept for 30 days for the connection history.
+
+use std::collections::HashSet;
+
+use floor_api::{ConnectionHistory, ConnectionSegment};
+use floor_core::{Error, Result};
+use sqlx::PgPool;
+use sqlx::types::Json;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+const KEEP_DAYS: i32 = 30;
+
+/// A device went online or offline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub device_id: Uuid,
+    pub project: String,
+    pub hardware_id: String,
+    pub online: bool,
+    pub at: OffsetDateTime,
+    pub reason: Option<String>,
+}
+
+/// `sl:SL-GW-0142` → (`sl`, `SL-GW-0142`); other usernames aren't devices.
+pub fn parse_username(username: &str) -> Option<(&str, &str)> {
+    let (project, hw) = username.split_once(':')?;
+    (!project.is_empty() && !hw.is_empty()).then_some((project, hw))
+}
+
+async fn record(db: &PgPool, c: &Change) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO devices.presence_events (device_id, at, online, reason) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(c.device_id)
+    .bind(c.at)
+    .bind(c.online)
+    .bind(c.reason.as_deref())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A client signed in. Returns the change if the device wasn't already online.
+pub async fn connected(
+    db: &PgPool,
+    username: &str,
+    at: OffsetDateTime,
+    ip: Option<&str>,
+) -> Result<Option<Change>> {
+    let Some((project, hw)) = parse_username(username) else {
+        return Ok(None);
+    };
+    let row: Option<(Uuid, bool)> = sqlx::query_as(
+        "UPDATE devices.devices d SET online = true, connected_at = $3,
+                last_seen_at = greatest(d.last_seen_at, $3), client_ip = $4
+         FROM core.projects p, devices.devices old
+         WHERE p.id = d.project_id AND old.id = d.id AND p.slug = $1 AND d.hardware_id = $2
+         RETURNING d.id, old.online",
+    )
+    .bind(project)
+    .bind(hw)
+    .bind(at)
+    .bind(ip)
+    .fetch_optional(db)
+    .await?;
+    let Some((device_id, was_online)) = row else {
+        return Ok(None);
+    };
+    if was_online {
+        return Ok(None);
+    }
+    let c = Change {
+        device_id,
+        project: project.to_owned(),
+        hardware_id: hw.to_owned(),
+        online: true,
+        at,
+        reason: None,
+    };
+    record(db, &c).await?;
+    Ok(Some(c))
+}
+
+/// A client went away. Ignored when it is older than the device's current connection (EMQX
+/// can report a replaced session's disconnect after the new connect).
+pub async fn disconnected(
+    db: &PgPool,
+    username: &str,
+    at: OffsetDateTime,
+    reason: Option<&str>,
+) -> Result<Option<Change>> {
+    let Some((project, hw)) = parse_username(username) else {
+        return Ok(None);
+    };
+    if matches!(reason, Some("takenover" | "discarded")) {
+        return Ok(None);
+    }
+    let row: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE devices.devices d SET online = false
+         FROM core.projects p
+         WHERE p.id = d.project_id AND p.slug = $1 AND d.hardware_id = $2 AND d.online
+           AND (d.connected_at IS NULL OR d.connected_at <= $3)
+         RETURNING d.id",
+    )
+    .bind(project)
+    .bind(hw)
+    .bind(at)
+    .fetch_optional(db)
+    .await?;
+    let Some(device_id) = row else {
+        return Ok(None);
+    };
+    let c = Change {
+        device_id,
+        project: project.to_owned(),
+        hardware_id: hw.to_owned(),
+        online: false,
+        at,
+        reason: reason.map(str::to_owned),
+    };
+    record(db, &c).await?;
+    Ok(Some(c))
+}
+
+/// Devices that sent something: (project, hardware_id, when). Written in one statement.
+pub async fn touch(db: &PgPool, seen: &[(String, String, OffsetDateTime)]) -> Result<()> {
+    if seen.is_empty() {
+        return Ok(());
+    }
+    let projects: Vec<&str> = seen.iter().map(|s| s.0.as_str()).collect();
+    let hws: Vec<&str> = seen.iter().map(|s| s.1.as_str()).collect();
+    let ats: Vec<OffsetDateTime> = seen.iter().map(|s| s.2).collect();
+    sqlx::query(
+        "UPDATE devices.devices d SET last_seen_at = greatest(d.last_seen_at, s.at)
+         FROM unnest($1::text[], $2::text[], $3::timestamptz[]) AS s(project, hw, at)
+         JOIN core.projects p ON p.slug = s.project
+         WHERE d.project_id = p.id AND d.hardware_id = s.hw",
+    )
+    .bind(&projects)
+    .bind(&hws)
+    .bind(&ats)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Keep the device's latest health report. Returns its id if the device exists.
+pub async fn set_health(
+    db: &PgPool,
+    project: &str,
+    hw: &str,
+    health: &serde_json::Value,
+    at: OffsetDateTime,
+) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "UPDATE devices.devices d SET health = $3, health_at = $4,
+                last_seen_at = greatest(d.last_seen_at, $4)
+         FROM core.projects p
+         WHERE p.id = d.project_id AND p.slug = $1 AND d.hardware_id = $2
+         RETURNING d.id",
+    )
+    .bind(project)
+    .bind(hw)
+    .bind(Json(health))
+    .bind(at)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Make the database agree with the broker's list of connected usernames.
+pub async fn reconcile(db: &PgPool, connected: &HashSet<String>) -> Result<Vec<Change>> {
+    let rows: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
+        "SELECT d.id, p.slug, d.hardware_id, d.online
+         FROM devices.devices d JOIN core.projects p ON p.id = d.project_id",
+    )
+    .fetch_all(db)
+    .await?;
+    let now = OffsetDateTime::now_utc();
+    let mut changes = Vec::new();
+    for (device_id, project, hardware_id, online) in rows {
+        let is_connected = connected.contains(&format!("{project}:{hardware_id}"));
+        if is_connected == online {
+            continue;
+        }
+        sqlx::query(
+            "UPDATE devices.devices SET online = $2,
+                    connected_at = CASE WHEN $2 THEN $3 ELSE connected_at END,
+                    last_seen_at = CASE WHEN $2 THEN greatest(last_seen_at, $3) ELSE last_seen_at END
+             WHERE id = $1",
+        )
+        .bind(device_id)
+        .bind(is_connected)
+        .bind(now)
+        .execute(db)
+        .await?;
+        let c = Change {
+            device_id,
+            project,
+            hardware_id,
+            online: is_connected,
+            at: now,
+            reason: Some("reconciled with the broker".into()),
+        };
+        record(db, &c).await?;
+        changes.push(c);
+    }
+    Ok(changes)
+}
+
+/// Online and offline stretches over the last `hours`.
+pub async fn history(db: &PgPool, id: Uuid, hours: i64) -> Result<ConnectionHistory> {
+    if !(1..=24 * 30).contains(&hours) {
+        return Err(Error::invalid("hours must be 1-720"));
+    }
+    let to = OffsetDateTime::now_utc();
+    let row: Option<(bool, OffsetDateTime)> =
+        sqlx::query_as("SELECT online, claimed_at FROM devices.devices WHERE id = $1")
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    let (online_now, claimed_at) = row.ok_or_else(|| Error::not_found("device not found"))?;
+    // Nothing to show from before the device existed.
+    let from = (to - time::Duration::hours(hours)).max(claimed_at);
+    // The state at the start of the window is the last event before it.
+    let before: Option<bool> = sqlx::query_scalar(
+        "SELECT online FROM devices.presence_events WHERE device_id = $1 AND at < $2
+         ORDER BY at DESC, id DESC LIMIT 1",
+    )
+    .bind(id)
+    .bind(from)
+    .fetch_optional(db)
+    .await?;
+    let events: Vec<(OffsetDateTime, bool, Option<String>)> = sqlx::query_as(
+        "SELECT at, online, reason FROM devices.presence_events
+         WHERE device_id = $1 AND at >= $2 ORDER BY at, id",
+    )
+    .bind(id)
+    .bind(from)
+    .fetch_all(db)
+    .await?;
+    Ok(build_history(from, to, before, &events, online_now))
+}
+
+fn build_history(
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+    before: Option<bool>,
+    events: &[(OffsetDateTime, bool, Option<String>)],
+    online_now: bool,
+) -> ConnectionHistory {
+    // With no history at all, assume the current state held for the whole window.
+    let mut state = before.unwrap_or_else(|| events.first().map_or(online_now, |e| !e.1));
+    let mut start = from;
+    let mut reason: Option<String> = None;
+    let mut segments: Vec<ConnectionSegment> = Vec::new();
+    let mut drops = 0;
+    for (at, online, why) in events {
+        if *online == state {
+            continue;
+        }
+        if *at > start {
+            segments.push(ConnectionSegment {
+                from: start,
+                to: *at,
+                online: state,
+                reason: reason.take(),
+            });
+        }
+        if !online {
+            drops += 1;
+            reason = why.clone();
+        } else {
+            reason = None;
+        }
+        state = *online;
+        start = (*at).max(from);
+    }
+    segments.push(ConnectionSegment {
+        from: start,
+        to,
+        online: state,
+        reason,
+    });
+    let total = (to - from).as_seconds_f64();
+    let up: f64 = segments
+        .iter()
+        .filter(|s| s.online)
+        .map(|s| (s.to - s.from).as_seconds_f64())
+        .sum();
+    ConnectionHistory {
+        from,
+        to,
+        connected_ratio: if total > 0.0 { up / total } else { 0.0 },
+        segments,
+        drops,
+    }
+}
+
+/// Drop presence events older than 30 days.
+pub async fn prune(db: &PgPool) -> Result<u64> {
+    let done = sqlx::query(
+        "DELETE FROM devices.presence_events WHERE at < now() - make_interval(days => $1)",
+    )
+    .bind(KEEP_DAYS)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(min: i64) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(1_794_000_000 + min * 60).unwrap()
+    }
+
+    #[test]
+    fn usernames() {
+        assert_eq!(parse_username("sl:SL-GW-0142"), Some(("sl", "SL-GW-0142")));
+        assert_eq!(parse_username("floor"), None);
+        assert_eq!(parse_username(":x"), None);
+    }
+
+    #[test]
+    fn history_splits_into_segments() {
+        // Online all along, one 10-minute drop in a 100-minute window.
+        let events = vec![
+            (t(30), false, Some("keepalive_timeout".to_owned())),
+            (t(40), true, None),
+        ];
+        let h = build_history(t(0), t(100), Some(true), &events, true);
+        assert_eq!(h.drops, 1);
+        assert_eq!(h.segments.len(), 3);
+        assert_eq!(h.segments[1].reason.as_deref(), Some("keepalive_timeout"));
+        assert!((h.connected_ratio - 0.9).abs() < 1e-9);
+
+        // No events at all: the current state for the whole window.
+        let h = build_history(t(0), t(100), None, &[], false);
+        assert_eq!(h.segments.len(), 1);
+        assert_eq!(h.connected_ratio, 0.0);
+
+        // First event is a connect: offline before it.
+        let h = build_history(t(0), t(100), None, &[(t(50), true, None)], true);
+        assert!((h.connected_ratio - 0.5).abs() < 1e-9);
+        assert_eq!(h.drops, 0);
+    }
+}

@@ -102,17 +102,26 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     data.spawn_workers();
     let jobs = floor_jobs::JobsState::new(db.clone());
     jobs.spawn_workers();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(cfg.security.admin_token.expose()),
+        secrets.clone(),
+        &cfg.server.public_url,
+    );
+    let realtime = floor_realtime::RealtimeState::new(identity.clone());
+    realtime.spawn_bridge(cfg.realtime.as_ref().map(|r| floor_realtime::BridgeConfig {
+        mqtt: r.mqtt.clone(),
+        emqx_api: r.emqx_api.clone(),
+        emqx_api_key: r.emqx_api_key.clone(),
+        emqx_api_secret: r.emqx_api_secret.as_ref().map(|s| s.expose().to_owned()),
+    }));
 
     let app = server::app(
         server::AppParts {
             data,
             jobs,
-            identity: IdentityState::new(
-                db.clone(),
-                AdminToken::new(cfg.security.admin_token.expose()),
-                secrets.clone(),
-                &cfg.server.public_url,
-            ),
+            realtime,
+            identity,
             core: CoreState { db, secrets },
             console_dir: cfg.server.console_dir.clone(),
         },

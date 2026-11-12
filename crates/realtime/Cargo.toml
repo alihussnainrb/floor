@@ -1,0 +1,36 @@
+[package]
+name = "floor-realtime"
+description = "Floor realtime module: the MQTT bridge, device presence and the WebSocket/SSE hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+floor-api.workspace = true
+floor-core.workspace = true
+floor-devices.workspace = true
+floor-identity.workspace = true
+floor-jobs.workspace = true
+
+anyhow.workspace = true
+axum = { workspace = true, features = ["ws"] }
+base64.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+rumqttc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tower.workspace = true
+
+[lints]
+workspace = true

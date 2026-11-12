@@ -13,6 +13,7 @@ floor-core.workspace = true
 floor-devices.workspace = true
 floor-data.workspace = true
 floor-jobs.workspace = true
+floor-realtime.workspace = true
 floor-identity.workspace = true
 
 anyhow.workspace = true

@@ -452,6 +452,20 @@ export interface Device {
   last_token_at: string | null
   token_count: number
   mqtt_topics: string
+  online: boolean
+  connected_at: string | null
+  last_seen_at: string | null
+  client_ip: string | null
+  health: Record<string, unknown> | null
+  health_at: string | null
+}
+
+export interface ConnectionHistory {
+  from: string
+  to: string
+  segments: { from: string; to: string; online: boolean; reason: string | null }[]
+  connected_ratio: number
+  drops: number
 }
 
 export interface UpdateDevice {
@@ -648,6 +662,8 @@ export const api = {
     return request<Device[]>('GET', `/v1/devices${q.size ? `?${q}` : ''}`)
   },
   getDevice: (id: string) => request<Device>('GET', `/v1/devices/${enc(id)}`),
+  deviceConnection: (id: string, hours = 24) =>
+    request<ConnectionHistory>('GET', `/v1/devices/${enc(id)}/connection?hours=${hours}`),
   updateDevice: (id: string, body: UpdateDevice) =>
     request<Device>('PATCH', `/v1/devices/${enc(id)}`, body),
   approveDevice: (id: string) => request<Device>('POST', `/v1/devices/${enc(id)}/approve`),

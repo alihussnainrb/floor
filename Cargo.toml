@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/api", "crates/core", "crates/identity", "crates/devices", "crates/data", "crates/jobs", "crates/floord", "cli"]
+members = ["crates/api", "crates/core", "crates/identity", "crates/devices", "crates/data", "crates/jobs", "crates/realtime", "crates/floord", "cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,7 @@ floor-identity = { path = "crates/identity" }
 floor-devices = { path = "crates/devices" }
 floor-data = { path = "crates/data" }
 floor-jobs = { path = "crates/jobs" }
+floor-realtime = { path = "crates/realtime" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"
@@ -27,11 +28,13 @@ croner = { version = "4.0.2", default-features = false, features = ["jiff"] }
 jiff = "0.2.39"
 clap = { version = "4.6.7", features = ["derive", "env"] }
 dirs = "7.0.0"
+futures-util = { version = "0.3.34", default-features = false }
 figment = { version = "0.10.19", features = ["toml", "env"] }
 getrandom = "0.4.3"
 humantime-serde = "1.1.1"
 metrics = "0.24.6"
 rusty-s3 = "0.11.0"
+rumqttc = { version = "0.25.1", default-features = false }
 redis = { version = "1.8.1", default-features = false, features = ["tokio-comp", "acl"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
 metrics-exporter-prometheus = { version = "0.18.3", default-features = false }

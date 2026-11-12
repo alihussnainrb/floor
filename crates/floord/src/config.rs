@@ -19,6 +19,8 @@ pub struct Config {
     pub security: SecurityConfig,
     #[serde(default)]
     pub data: DataConfig,
+    /// floord's MQTT bridge (device presence, MQTT channels on the realtime hub).
+    pub realtime: Option<RealtimeConfig>,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -72,6 +74,18 @@ pub struct SecurityConfig {
     pub master_key: Redacted,
     /// Bootstrap bearer token for the admin API until `identity` lands (Phase 1).
     pub admin_token: Redacted,
+}
+
+/// The broker floord bridges from. EMQX must accept Floor's JWKS (deploy/compose.yml).
+#[derive(Debug, Deserialize)]
+pub struct RealtimeConfig {
+    /// `host:port` of EMQX's MQTT listener.
+    pub mqtt: String,
+    /// EMQX's REST API, e.g. `http://127.0.0.1:18083`, and an API key to list connected clients,
+    /// so device presence heals after a restart. Without them presence relies on events only.
+    pub emqx_api: Option<String>,
+    pub emqx_api_key: Option<String>,
+    pub emqx_api_secret: Option<Redacted>,
 }
 
 /// Where project databases and caches live.

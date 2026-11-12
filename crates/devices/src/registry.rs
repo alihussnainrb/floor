@@ -43,6 +43,12 @@ struct DeviceRow {
     approved_by: Option<String>,
     last_token_at: Option<OffsetDateTime>,
     token_count: i64,
+    online: bool,
+    connected_at: Option<OffsetDateTime>,
+    last_seen_at: Option<OffsetDateTime>,
+    client_ip: Option<String>,
+    health: Option<Json<serde_json::Value>>,
+    health_at: Option<OffsetDateTime>,
 }
 
 impl From<DeviceRow> for Device {
@@ -66,6 +72,12 @@ impl From<DeviceRow> for Device {
             last_token_at: r.last_token_at,
             token_count: r.token_count,
             mqtt_topics,
+            online: r.online,
+            connected_at: r.connected_at,
+            last_seen_at: r.last_seen_at,
+            client_ip: r.client_ip,
+            health: r.health.map(|h| h.0),
+            health_at: r.health_at,
         }
     }
 }
@@ -76,7 +88,8 @@ macro_rules! select_devices {
             "SELECT d.id, p.slug AS project, d.hardware_id, d.name, d.kind, d.status, d.public_key,
                     d.labels, d.claim_code_hint, d.claim_code_id IS NOT NULL AS claim_code_registered,
                     d.firmware_version, d.claimed_at, d.approved_at, d.approved_by, d.last_token_at,
-                    d.token_count
+                    d.token_count, d.online, d.connected_at, d.last_seen_at, d.client_ip,
+                    d.health, d.health_at
              FROM devices.devices d JOIN core.projects p ON p.id = d.project_id ",
             $tail
         )

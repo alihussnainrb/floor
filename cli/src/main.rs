@@ -5,6 +5,7 @@ mod data;
 mod devices;
 mod identity;
 mod jobs;
+mod realtime;
 mod settings;
 mod storage;
 
@@ -22,6 +23,7 @@ use crate::data::{CacheCmd, DbCmd};
 use crate::devices::{CodesCmd, DevicesCmd};
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::jobs::{CronCmd, JobsCmd};
+use crate::realtime::RealtimeCmd;
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
 
@@ -100,6 +102,9 @@ enum Command {
     /// Backups of the Postgres server, and restore drills.
     #[command(subcommand, alias = "backup")]
     Backups(BackupsCmd),
+    /// Watch a project's realtime channels, publish to them, and check the MQTT bridge.
+    #[command(subcommand)]
+    Realtime(RealtimeCmd),
 }
 
 #[derive(Subcommand)]
@@ -194,6 +199,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Jobs(cmd) => jobs::jobs(&client, cmd, cli.json).await,
         Command::Cron(cmd) => jobs::cron(&client, cmd, cli.json).await,
         Command::Backups(cmd) => backups::backups(&client, cmd, cli.json).await,
+        Command::Realtime(cmd) => realtime::realtime(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

@@ -9,7 +9,8 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts,
 [docs/devices.md](docs/devices.md) for onboarding devices,
 [docs/data.md](docs/data.md) for project databases, caches, KV and files,
-[docs/jobs.md](docs/jobs.md) for job queues and cron, and
+[docs/jobs.md](docs/jobs.md) for job queues and cron,
+[docs/realtime.md](docs/realtime.md) for realtime channels and device presence, and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout
@@ -21,6 +22,7 @@ crates/identity floor-identity: orgs, users, roles, sessions, links, OIDC provid
 crates/devices  floor-devices: device registry, claim codes, device tokens
 crates/data     floor-data: per-project database, cache, KV and blob storage
 crates/jobs     floor-jobs: per-project job queues, cron, platform task log
+crates/realtime floor-realtime: MQTT bridge, device presence, WebSocket/SSE hub
 crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme
@@ -119,6 +121,8 @@ variables, with `__` between sections:
 | `data.postgres_host` | `FLOORD_DATA__POSTGRES_HOST` | the URL's host; what products connect to |
 | `data.valkey_url` | `FLOORD_DATA__VALKEY_URL` | none (project caches off) |
 | `data.valkey_host` | `FLOORD_DATA__VALKEY_HOST` | the URL's host; what products connect to |
+| `realtime.mqtt` | `FLOORD_REALTIME__MQTT` | none (no presence or MQTT channels); EMQX `host:port` |
+| `realtime.emqx_api`, `…_key`, `…_secret` | `FLOORD_REALTIME__EMQX_API`, `…__EMQX_API_KEY`, `…__EMQX_API_SECRET` | none; EMQX REST API to reconcile presence |
 | `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |
 | `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 

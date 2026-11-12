@@ -90,8 +90,8 @@ EMQX disconnects the client when the token expires, so fetch a new token a few m
 Topic conventions (from [architecture.md](architecture.md)):
 
 ```
-<project>/<device>/status      presence (set an MQTT last will of "offline")
-<project>/<device>/health      RSSI, uptime, temperature, firmware/model versions
+<project>/<device>/status      optional; Floor tracks online/offline from the broker itself
+<project>/<device>/health      JSON: rssi_dbm, uptime_s, free_heap_kb, temp_c, firmware… (shown in the console)
 <project>/<device>/telemetry   product data
 <project>/<device>/events, logs
 <project>/<device>/config      desired config (retained, from Floor)
@@ -104,6 +104,13 @@ Topic conventions (from [architecture.md](architecture.md)):
 `sl/SL-GW-0142/cam1`, passing the token as `?jwt=<token>` (SRT: in the stream ID,
 `publish:sl/SL-GW-0142/cam1:jwt:<token>`; WHIP: `Authorization: Bearer <token>`). Other paths
 are refused.
+
+## Presence and health
+
+Floor knows when a device connects and disconnects from the broker itself, so firmware needs
+nothing extra for online/offline. Publish a JSON object on `<project>/<device>/health` (every
+minute is plenty) to show signal, uptime, memory and temperature in the console. See
+[realtime.md](realtime.md).
 
 ## Operators
 

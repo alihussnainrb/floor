@@ -25,6 +25,7 @@ use tower_http::trace::TraceLayer;
 use floor_data::DataState;
 use floor_identity::{IdentityState, require_operator, require_project_caller};
 use floor_jobs::JobsState;
+use floor_realtime::RealtimeState;
 
 use crate::config::ServerConfig;
 use crate::telemetry;
@@ -38,6 +39,7 @@ pub struct AppParts {
     pub identity: IdentityState,
     pub data: DataState,
     pub jobs: JobsState,
+    pub realtime: RealtimeState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -59,11 +61,16 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_devices::http::operator_router(identity.clone()))
         .merge(floor_data::http::operator_router(parts.data))
         .merge(floor_jobs::http::operator_router(parts.jobs))
+        .merge(floor_realtime::http::operator_router(
+            parts.realtime.clone(),
+        ))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
             require_operator,
         ))
         .merge(project_api)
+        // Realtime authenticates in its handlers (browsers pass ?access_token=).
+        .merge(floor_realtime::http::router(parts.realtime))
         .merge(floor_identity::http::public_router(identity.clone()))
         .merge(floor_devices::http::device_router(identity))
         // Unknown API paths answer JSON, never the console's index.html.

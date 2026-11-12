@@ -21,10 +21,17 @@ import { type Device, errorMessage } from '@/lib/api'
 import { useApproveDevice, useDevices, useProjects, useRevokeDevice } from '@/lib/queries'
 import { formatWhen } from '@/lib/utils'
 
-function Chip({ tone, children }: { tone: 'plain' | 'success' | 'brand' | 'neutral'; children: React.ReactNode }) {
+function Chip({
+  tone,
+  children,
+}: {
+  tone: 'plain' | 'success' | 'warning' | 'brand' | 'neutral'
+  children: React.ReactNode
+}) {
   const styles = {
     plain: 'border-border bg-white text-heading',
     success: 'border-success-border bg-success-bg text-success',
+    warning: 'border-warning-border bg-warning-bg text-warning',
     brand: 'border-accent-border bg-accent text-accent-foreground',
     neutral: 'border-border bg-muted text-foreground',
   }
@@ -148,12 +155,14 @@ export function DevicesFleet() {
 
       <div className="flex flex-wrap items-center gap-2">
         <Chip tone="plain">{all.length} devices</Chip>
-        <Chip tone="success">{all.filter((d) => d.status === 'active').length} active</Chip>
+        <Chip tone="success">{all.filter((d) => d.status === 'active' && d.online).length} online</Chip>
+        {all.some((d) => d.status === 'active' && !d.online) ? (
+          <Chip tone="warning">{all.filter((d) => d.status === 'active' && !d.online).length} offline</Chip>
+        ) : null}
         {pending.length ? <Chip tone="brand">{pending.length} waiting for approval</Chip> : null}
         {all.some((d) => d.status === 'revoked') ? (
           <Chip tone="neutral">{all.filter((d) => d.status === 'revoked').length} revoked</Chip>
         ) : null}
-        <span className="px-1 text-[13px] text-subtle">Online status arrives with telemetry in Phase 3.</span>
       </div>
 
       {pending.length ? <ApprovalQueue pending={pending} /> : null}
@@ -225,7 +234,7 @@ export function DevicesFleet() {
                 <TableHead>Site</TableHead>
                 <TableHead>Firmware</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Last token</TableHead>
+                <TableHead>Last seen</TableHead>
               </tr>
             </TableHeader>
             <TableBody>
@@ -246,7 +255,7 @@ export function DevicesFleet() {
                     <DeviceStatusBadge device={d} />
                   </TableCell>
                   <TableCell className="text-subtle">
-                    {d.last_token_at ? formatWhen(d.last_token_at) : 'Never'}
+                    {d.online ? 'now' : d.last_seen_at ? formatWhen(d.last_seen_at) : 'Never'}
                   </TableCell>
                 </TableRow>
               ))}
