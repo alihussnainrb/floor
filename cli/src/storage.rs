@@ -13,7 +13,7 @@ use floor_api::{
 use reqwest::Method;
 use serde_json::json;
 
-use crate::client::Client;
+use crate::client::{Client, cli_error};
 use crate::{print_json, print_table};
 
 /// Files above this go up in parts (resumable); below, in one signed PUT.
@@ -191,11 +191,12 @@ pub async fn kv(client: &Client, cmd: KvCmd, json: bool) -> anyhow::Result<()> {
             limit,
         } => {
             let page: KvPage = client
-                .get(&format!(
-                    "/v1/projects/{project}/kv{}",
-                    query(&[("prefix", prefix), ("limit", Some(limit.to_string()))])
-                ))
-                .await?;
+                .floor()
+                .project(&project)
+                .kv()
+                .list(prefix.as_deref(), None, Some(limit.clamp(1, 10_000) as u32))
+                .await
+                .map_err(cli_error)?;
             if json {
                 return print_json(&page);
             }
@@ -220,14 +221,17 @@ pub async fn kv(client: &Client, cmd: KvCmd, json: bool) -> anyhow::Result<()> {
             }
         }
         KvCmd::Get { project, key } => {
-            let (bytes, _) = client
-                .bytes(
-                    Method::GET,
-                    &format!("/v1/projects/{project}/kv/{}", path_key(&key)),
-                    None,
-                )
-                .await?;
-            std::io::stdout().write_all(&bytes)?;
+            let Some(v) = client
+                .floor()
+                .project(&project)
+                .kv()
+                .get(&key)
+                .await
+                .map_err(cli_error)?
+            else {
+                bail!("{project} has no key {key}");
+            };
+            std::io::stdout().write_all(&v.bytes)?;
         }
         KvCmd::Put {
             project,
@@ -248,18 +252,13 @@ pub async fn kv(client: &Client, cmd: KvCmd, json: bool) -> anyhow::Result<()> {
                     b
                 }
             };
-            let (res, _) = client
-                .bytes(
-                    Method::PUT,
-                    &format!(
-                        "/v1/projects/{project}/kv/{}{}",
-                        path_key(&key),
-                        query(&[("ttl", ttl.map(|t| t.to_string()))])
-                    ),
-                    Some((body, &content_type)),
-                )
-                .await?;
-            let k: KvKey = serde_json::from_slice(&res)?;
+            let k: KvKey = client
+                .floor()
+                .project(&project)
+                .kv()
+                .put(&key, body, &content_type, ttl.map(|t| t as u64))
+                .await
+                .map_err(cli_error)?;
             if json {
                 return print_json(&k);
             }
@@ -267,12 +266,12 @@ pub async fn kv(client: &Client, cmd: KvCmd, json: bool) -> anyhow::Result<()> {
         }
         KvCmd::Delete { project, key } => {
             client
-                .no_content::<()>(
-                    Method::DELETE,
-                    &format!("/v1/projects/{project}/kv/{}", path_key(&key)),
-                    None,
-                )
-                .await?;
+                .floor()
+                .project(&project)
+                .kv()
+                .delete(&key)
+                .await
+                .map_err(cli_error)?;
             println!("Deleted {key}");
         }
     }

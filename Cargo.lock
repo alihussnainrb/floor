@@ -1593,6 +1593,7 @@ dependencies = [
  "dirs",
  "flate2",
  "floor-api",
+ "floor-client",
  "getrandom 0.4.3",
  "hex",
  "hmac",
@@ -1610,6 +1611,27 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml 1.1.8+spec-1.1.0",
+ "uuid",
+]
+
+[[package]]
+name = "floor-client"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "floor-api",
+ "futures-util",
+ "hex",
+ "hmac",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
  "uuid",
 ]
 

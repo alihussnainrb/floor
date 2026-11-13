@@ -22,6 +22,7 @@ members = [
     "crates/deploys",
     "crates/maps",
     "crates/mcp",
+    "crates/client",
     "crates/floord",
     "cli",
 ]
@@ -53,6 +54,7 @@ floor-ops = { path = "crates/ops" }
 floor-deploys = { path = "crates/deploys" }
 floor-maps = { path = "crates/maps" }
 floor-mcp = { path = "crates/mcp" }
+floor-client = { path = "crates/client" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"

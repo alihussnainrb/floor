@@ -1,0 +1,177 @@
+import { describe, expect, test } from 'bun:test'
+
+import { Floor, FloorError, serviceToken, signWebhook, verifyToken, verifyWebhook, WebhookError } from '../src'
+import { sseData } from '../src/realtime'
+
+/** A fake floord: records requests, answers from `route`. */
+function fake(route: (req: Request) => Response | Promise<Response>) {
+  const seen: Request[] = []
+  const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    seen.push(req.clone())
+    return route(req)
+  }) as typeof fetch
+  return { fetch: f, seen }
+}
+
+const json = (v: unknown, status = 200) =>
+  new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } })
+
+describe('webhooks', () => {
+  test('signatures match what floord sends', async () => {
+    // The same vector as floor-webhooks' Rust test (HMAC-SHA256("key", "1700000000.{}")).
+    expect(await signWebhook('key', 1_700_000_000, '{}')).toBe(
+      't=1700000000,v1=9d713ed406bb7076d4123f0dc2c39d2df5c654ed4b0cd56b52c8b4c940bd63ae',
+    )
+  })
+
+  test('verify accepts a good one and refuses the rest', async () => {
+    const body = JSON.stringify({ id: 'e1', type: 'device.offline', project: 'sl', created_at: '2026-11-13T00:00:00Z', data: { device: 'SL-GW-1' } })
+    const now = 1_800_000_000
+    const header = await signWebhook('whsec_test', now, body)
+    const ev = await verifyWebhook('whsec_test', header, body, { now })
+    expect(ev.type).toBe('device.offline')
+    expect(ev.data.device).toBe('SL-GW-1')
+    // Two v1s (a secret rotation): either may match.
+    expect((await verifyWebhook('whsec_test', `${header},v1=00`, body, { now })).id).toBe('e1')
+
+    await expect(verifyWebhook('whsec_other', header, body, { now })).rejects.toBeInstanceOf(WebhookError)
+    await expect(verifyWebhook('whsec_test', header, body + ' ', { now })).rejects.toBeInstanceOf(WebhookError)
+    await expect(verifyWebhook('whsec_test', header, body, { now: now + 301 })).rejects.toThrow('too old')
+    await expect(verifyWebhook('whsec_test', null, body, { now })).rejects.toThrow('no Floor-Signature')
+  })
+})
+
+describe('client', () => {
+  test('KV: keys with slashes, text and JSON values, 404 as null, TTL', async () => {
+    const store = new Map<string, { body: string; type: string }>()
+    const f = fake(async (req) => {
+      const u = new URL(req.url)
+      expect(req.headers.get('authorization')).toBe('Bearer tok')
+      const key = decodeURIComponent(u.pathname.replace('/v1/projects/sl/kv/', ''))
+      if (req.method === 'PUT') {
+        store.set(key, { body: await req.text(), type: req.headers.get('content-type')! })
+        return json({ key, size: 1, content_type: req.headers.get('content-type'), expires_at: null, updated_at: 'now' })
+      }
+      const v = store.get(key)
+      if (!v) return json({ error: { code: 'not_found', message: 'no such key' } }, 404)
+      return new Response(v.body, { headers: { 'content-type': v.type } })
+    })
+    const floor = new Floor({ url: 'https://floor.test/', project: 'sl', token: () => 'tok', fetch: f.fetch })
+
+    await floor.kv.put('sites/lahore', { lights: 12 }, { ttlSecs: 60 })
+    await floor.kv.put('note', 'hello')
+    expect(new URL(f.seen[0].url).pathname).toBe('/v1/projects/sl/kv/sites/lahore')
+    expect(new URL(f.seen[0].url).searchParams.get('ttl')).toBe('60')
+    expect(f.seen[0].headers.get('content-type')).toBe('application/json')
+    expect(await floor.kv.getJson<{ lights: number }>('sites/lahore')).toEqual({ lights: 12 })
+    expect(await floor.kv.getText('note')).toBe('hello')
+    expect(await floor.kv.get('missing')).toBeNull()
+  })
+
+  test('errors carry floord’s code and message', async () => {
+    const f = fake(() => json({ error: { code: 'forbidden', message: 'this token belongs to another project' } }, 403))
+    const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'x', fetch: f.fetch })
+    const e = await floor.messages.send({ to: 'crew@example.com', template: 't' }).catch((e) => e)
+    expect(e).toBeInstanceOf(FloorError)
+    expect(e.status).toBe(403)
+    expect(e.code).toBe('forbidden')
+    expect(e.retryable).toBe(false)
+  })
+
+  test('jobs: enqueue options and the worker loop completes or fails each job', async () => {
+    let claims = 0
+    const done: string[] = []
+    const failed: { id: string; error: string }[] = []
+    const stop = new AbortController()
+    const f = fake(async (req) => {
+      const path = new URL(req.url).pathname
+      if (path.endsWith('/queues/alerts/jobs')) {
+        const b = await req.json()
+        expect(b).toEqual({ payload: { n: 1 }, delay_secs: 5, dedupe_key: 'k' })
+        return json({ job: { id: 'j0' }, created: true }, 201)
+      }
+      if (path.endsWith('/claim')) {
+        claims++
+        if (claims > 1) {
+          stop.abort()
+          return json([])
+        }
+        return json([
+          { id: 'j1', queue: 'alerts', payload: { ok: true }, attempt: 1, max_attempts: 5, lease_token: 'l1', lease_until: '' },
+          { id: 'j2', queue: 'alerts', payload: { ok: false }, attempt: 1, max_attempts: 5, lease_token: 'l2', lease_until: '' },
+        ])
+      }
+      const [, id, action] = path.match(/\/jobs\/([^/]+)\/(\w+)$/)!
+      const b = (await req.json()) as { lease_token: string; error?: string }
+      if (action === 'complete') done.push(`${id}:${b.lease_token}`)
+      if (action === 'fail') failed.push({ id, error: b.error! })
+      return json({ id })
+    })
+    const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'x', fetch: f.fetch })
+    expect((await floor.jobs.enqueue('alerts', { n: 1 }, { delaySecs: 5, dedupeKey: 'k' })).created).toBe(true)
+    await floor.jobs.work<{ ok: boolean }>(
+      'alerts',
+      (p) => {
+        if (!p.ok) throw new Error('boom')
+      },
+      { concurrency: 2, signal: stop.signal },
+    )
+    expect(done).toEqual(['j1:l1'])
+    expect(failed).toEqual([{ id: 'j2', error: 'boom' }])
+  })
+
+  test('realtime SSE is split into its data lines', async () => {
+    const chunks = ['data: {"channel":"_ready","data":{"channels":1}}\n\n:keep', '-alive\n\ndata: {"channel":"app:x",', '"data":1}\r\n\r\n']
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (const s of chunks) c.enqueue(new TextEncoder().encode(s))
+        c.close()
+      },
+    })
+    const out: string[] = []
+    for await (const d of sseData(body)) out.push(d)
+    expect(out.map((d) => JSON.parse(d).channel)).toEqual(['_ready', 'app:x'])
+  })
+})
+
+describe('auth', () => {
+  test('serviceToken caches until near expiry and sends client credentials', async () => {
+    let n = 0
+    const f = fake(async (req) => {
+      n++
+      expect(req.headers.get('authorization')).toBe(`Basic ${btoa('sl-backend:s3cret')}`)
+      expect(await req.text()).toBe('grant_type=client_credentials')
+      return json({ access_token: `t${n}`, token_type: 'Bearer', expires_in: 900 })
+    })
+    const token = serviceToken({ url: 'https://floor.test', clientId: 'sl-backend', clientSecret: 's3cret', fetch: f.fetch })
+    const [a, b] = await Promise.all([token(), token()])
+    expect([a, b, await token()]).toEqual(['t1', 't1', 't1'])
+    expect(n).toBe(1)
+  })
+
+  test('verifyToken checks an ES256 token against the JWKS', async () => {
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
+    const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1', alg: 'ES256', use: 'sig' }
+    const b64 = (s: string | Uint8Array) =>
+      btoa(typeof s === 'string' ? s : String.fromCharCode(...s)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    const sign = async (claims: object, kid = 'k1') => {
+      const head = `${b64(JSON.stringify({ alg: 'ES256', typ: 'JWT', kid }))}.${b64(JSON.stringify(claims))}`
+      const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, new TextEncoder().encode(head)))
+      return `${head}.${b64(sig)}`
+    }
+    const f = fake(() => json({ keys: [jwk] }))
+    const now = Math.floor(Date.now() / 1000)
+    const good = { iss: 'https://id.floor.test', sub: 'u1', aud: 'sl-dash', exp: now + 600, iat: now, project: 'sl', token_use: 'access', roles: ['viewer'] }
+    const issuer = 'https://id.floor.test'
+
+    const claims = await verifyToken(await sign(good), { issuer, project: 'sl', fetch: f.fetch })
+    expect(claims.roles).toEqual(['viewer'])
+    await expect(verifyToken(await sign(good), { issuer, project: 'stc', fetch: f.fetch })).rejects.toThrow('not stc')
+    await expect(verifyToken(await sign({ ...good, exp: now - 120 }), { issuer, fetch: f.fetch })).rejects.toThrow('expired')
+    await expect(verifyToken(await sign({ ...good, iss: 'https://evil.test' }), { issuer, fetch: f.fetch })).rejects.toThrow('issued by')
+    const tampered = (await sign(good)).replace(/\.([^.]+)\./, (_, p) => `.${p.slice(0, -2)}AA.`)
+    await expect(verifyToken(tampered, { issuer, fetch: f.fetch })).rejects.toBeInstanceOf(FloorError)
+    await expect(verifyToken(await sign(good, 'gone'), { issuer, fetch: f.fetch })).rejects.toThrow('no longer publishes')
+  })
+})

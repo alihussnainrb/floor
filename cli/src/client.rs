@@ -1,65 +1,51 @@
-//! Thin typed client for the floord admin API.
+//! The CLI's connection to floord: `floor-client` underneath, with errors worded for a
+//! terminal (and a hint to sign in again when the token stopped working).
 
-use anyhow::{Context, bail};
-use floor_api::{CreateProject, ErrorBody, Health, Project, PutSecret, SecretInfo, UpdateProject};
-use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use anyhow::anyhow;
+use floor_api::{CreateProject, Health, Project, PutSecret, SecretInfo, UpdateProject};
+use reqwest::{Method, Response};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub struct Client {
-    http: reqwest::Client,
-    endpoint: String,
-    token: Option<String>,
+    inner: floor_client::Client,
+}
+
+/// `floor_client::Error` for the terminal.
+pub fn cli_error(e: floor_client::Error) -> anyhow::Error {
+    match e {
+        floor_client::Error::Api {
+            status, message, ..
+        } if status == reqwest::StatusCode::UNAUTHORIZED => {
+            anyhow!("{message} (run `floor login`)")
+        }
+        floor_client::Error::Api { code, message, .. } => anyhow!("{code}: {message}"),
+        other => anyhow!(other),
+    }
 }
 
 impl Client {
     pub fn new(endpoint: &str, token: Option<String>) -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("floor-cli/", env!("CARGO_PKG_VERSION")))
-            .timeout(std::time::Duration::from_secs(30))
-            .build()?;
+        let inner = floor_client::Client::with_user_agent(
+            endpoint,
+            concat!("floor-cli/", env!("CARGO_PKG_VERSION")),
+        )
+        .map_err(cli_error)?;
         Ok(Self {
-            http,
-            endpoint: endpoint.trim_end_matches('/').to_owned(),
-            token,
+            inner: match token {
+                Some(t) => inner.with_token(t),
+                None => inner,
+            },
         })
     }
 
-    fn request(&self, method: Method, path: &str) -> RequestBuilder {
-        let req = self
-            .http
-            .request(method, format!("{}{path}", self.endpoint));
-        match &self.token {
-            Some(t) => req.bearer_auth(t),
-            None => req,
-        }
-    }
-
-    async fn send(&self, req: RequestBuilder) -> anyhow::Result<Response> {
-        let res = req
-            .send()
-            .await
-            .with_context(|| format!("cannot reach floord at {}", self.endpoint))?;
-        if res.status().is_success() {
-            return Ok(res);
-        }
-        let status = res.status();
-        let text = res.text().await.unwrap_or_default();
-        match serde_json::from_str::<ErrorBody>(&text) {
-            Ok(body) if status == StatusCode::UNAUTHORIZED => {
-                bail!("{} (run `floor login`)", body.error.message)
-            }
-            Ok(body) => bail!("{}: {}", body.error.code, body.error.message),
-            Err(_) => bail!("floord returned {status}: {text}"),
-        }
-    }
-
-    async fn json<T: DeserializeOwned>(&self, req: RequestBuilder) -> anyhow::Result<T> {
-        Ok(self.send(req).await?.json().await?)
+    /// The typed client, for the APIs it covers (KV, jobs, realtime, messages, …).
+    pub fn floor(&self) -> &floor_client::Client {
+        &self.inner
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
-        self.json(self.request(Method::GET, path)).await
+        self.inner.get(path).await.map_err(cli_error)
     }
 
     /// Any method with a JSON body and a JSON response.
@@ -69,12 +55,12 @@ impl Client {
         path: &str,
         body: &B,
     ) -> anyhow::Result<T> {
-        self.json_body(method, path, body).await
+        self.inner.call(method, path, body).await.map_err(cli_error)
     }
 
     /// POST without a body, JSON response.
     pub async fn post_empty<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
-        self.json(self.request(Method::POST, path)).await
+        self.inner.post_empty(path).await.map_err(cli_error)
     }
 
     /// A request whose response has no body (204).
@@ -84,31 +70,15 @@ impl Client {
         path: &str,
         body: Option<&B>,
     ) -> anyhow::Result<()> {
-        let req = self.request(method, path);
-        let req = match body {
-            Some(b) => req.json(b),
-            None => req,
-        };
-        self.send(req).await?;
-        Ok(())
-    }
-
-    async fn json_body<B: Serialize, T: DeserializeOwned>(
-        &self,
-        method: Method,
-        path: &str,
-        body: &B,
-    ) -> anyhow::Result<T> {
-        self.json(self.request(method, path).json(body)).await
+        self.inner
+            .no_content(method, path, body)
+            .await
+            .map_err(cli_error)
     }
 
     /// A long-lived GET (server-sent events): no overall timeout, read with `chunk()`.
     pub async fn stream(&self, path: &str) -> anyhow::Result<Response> {
-        let req = self
-            .request(Method::GET, path)
-            .header(reqwest::header::ACCEPT, "text/event-stream")
-            .timeout(std::time::Duration::from_secs(365 * 24 * 3600));
-        self.send(req).await
+        self.inner.stream(path).await.map_err(cli_error)
     }
 
     /// Raw bytes in and out (KV values), with the response's content type.
@@ -118,44 +88,29 @@ impl Client {
         path: &str,
         body: Option<(Vec<u8>, &str)>,
     ) -> anyhow::Result<(Vec<u8>, Option<String>)> {
-        let req = self.request(method, path);
-        let req = match body {
-            Some((b, ct)) => req.header(reqwest::header::CONTENT_TYPE, ct).body(b),
-            None => req,
-        };
-        let res = self.send(req).await?;
-        let ct = res
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        Ok((res.bytes().await?.to_vec(), ct))
+        let (b, ct, _) = self
+            .inner
+            .bytes(method, path, body)
+            .await
+            .map_err(cli_error)?;
+        Ok((b, ct))
     }
 
     /// `(liveness, readiness)`. Readiness can be 503 with a body, so it is not an error here.
     pub async fn health(&self) -> anyhow::Result<(Health, Health)> {
-        let live = self.json(self.request(Method::GET, "/healthz")).await?;
-        let ready = self
-            .request(Method::GET, "/readyz")
-            .send()
-            .await
-            .with_context(|| format!("cannot reach floord at {}", self.endpoint))?
-            .json()
-            .await?;
-        Ok((live, ready))
+        self.inner.health().await.map_err(cli_error)
     }
 
     pub async fn list_projects(&self) -> anyhow::Result<Vec<Project>> {
-        self.json(self.request(Method::GET, "/v1/projects")).await
+        self.get("/v1/projects").await
     }
 
     pub async fn get_project(&self, slug: &str) -> anyhow::Result<Project> {
-        self.json(self.request(Method::GET, &format!("/v1/projects/{slug}")))
-            .await
+        self.get(&format!("/v1/projects/{slug}")).await
     }
 
     pub async fn create_project(&self, body: &CreateProject) -> anyhow::Result<Project> {
-        self.json_body(Method::POST, "/v1/projects", body).await
+        self.call(Method::POST, "/v1/projects", body).await
     }
 
     pub async fn update_project(
@@ -163,19 +118,17 @@ impl Client {
         slug: &str,
         body: &UpdateProject,
     ) -> anyhow::Result<Project> {
-        self.json_body(Method::PATCH, &format!("/v1/projects/{slug}"), body)
+        self.call(Method::PATCH, &format!("/v1/projects/{slug}"), body)
             .await
     }
 
     pub async fn delete_project(&self, slug: &str) -> anyhow::Result<()> {
-        self.send(self.request(Method::DELETE, &format!("/v1/projects/{slug}")))
-            .await?;
-        Ok(())
+        self.no_content::<()>(Method::DELETE, &format!("/v1/projects/{slug}"), None)
+            .await
     }
 
     pub async fn list_secrets(&self, project: &str) -> anyhow::Result<Vec<SecretInfo>> {
-        self.json(self.request(Method::GET, &format!("/v1/projects/{project}/secrets")))
-            .await
+        self.get(&format!("/v1/projects/{project}/secrets")).await
     }
 
     pub async fn put_secret(
@@ -184,7 +137,7 @@ impl Client {
         name: &str,
         value: String,
     ) -> anyhow::Result<SecretInfo> {
-        self.json_body(
+        self.call(
             Method::PUT,
             &format!("/v1/projects/{project}/secrets/{name}"),
             &PutSecret { value },
@@ -193,11 +146,11 @@ impl Client {
     }
 
     pub async fn delete_secret(&self, project: &str, name: &str) -> anyhow::Result<()> {
-        self.send(self.request(
+        self.no_content::<()>(
             Method::DELETE,
             &format!("/v1/projects/{project}/secrets/{name}"),
-        ))
-        .await?;
-        Ok(())
+            None,
+        )
+        .await
     }
 }
