@@ -14,6 +14,7 @@ mod settings;
 mod storage;
 mod webhooks;
 mod whatsapp;
+mod workers;
 
 use std::io::{IsTerminal, Read};
 
@@ -38,6 +39,7 @@ use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
 use crate::webhooks::WebhooksCmd;
 use crate::whatsapp::WhatsappCmd;
+use crate::workers::{DeployArgs, WorkersCmd};
 
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]
@@ -141,6 +143,11 @@ enum Command {
     /// The gateway: routes by hostname, TLS certificates, recent requests.
     #[command(subcommand, alias = "gw")]
     Gateway(GatewayCmd),
+    /// Workers: WebAssembly components floord runs for HTTP routes and queue jobs.
+    #[command(subcommand, alias = "worker")]
+    Workers(WorkersCmd),
+    /// Build and deploy the workers described in floor.toml.
+    Deploy(DeployArgs),
 }
 
 #[derive(Subcommand)]
@@ -244,6 +251,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Whatsapp(cmd) => whatsapp::whatsapp(&client, cmd, cli.json).await,
         Command::Push(cmd) => push::push(&client, cmd, cli.json).await,
         Command::Gateway(cmd) => gateway::gateway(&client, cmd, cli.json).await,
+        Command::Workers(cmd) => workers::workers(&client, cmd, cli.json).await,
+        Command::Deploy(args) => workers::deploy(&client, args, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

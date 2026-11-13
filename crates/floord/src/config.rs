@@ -27,7 +27,28 @@ pub struct Config {
     /// floord serves only its API listener.
     pub gateway: Option<GatewayConfig>,
     #[serde(default)]
+    pub runtime: RuntimeConfig,
+    #[serde(default)]
     pub log: LogConfig,
+}
+
+/// Workers (WebAssembly components) run inside floord.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct RuntimeConfig {
+    /// Most memory one invocation may be given.
+    pub max_memory_mb: i32,
+    /// Let workers call private and loopback addresses (floord's neighbours) over HTTP.
+    pub allow_private_http: bool,
+}
+
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            max_memory_mb: 512,
+            allow_private_http: false,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -26,6 +26,8 @@ pub enum Kind {
     Mqtt,
     /// A permanent redirect (--redirect-to).
     Redirect,
+    /// A worker of the project (--worker).
+    Worker,
 }
 
 impl From<Kind> for RouteKind {
@@ -36,6 +38,7 @@ impl From<Kind> for RouteKind {
             Kind::Media => RouteKind::Media,
             Kind::Mqtt => RouteKind::Mqtt,
             Kind::Redirect => RouteKind::Redirect,
+            Kind::Worker => RouteKind::Worker,
         }
     }
 }
@@ -67,6 +70,9 @@ pub enum GatewayCmd {
         strip_prefix: bool,
         #[arg(long)]
         redirect_to: Option<String>,
+        /// For --kind worker: the worker's name.
+        #[arg(long)]
+        worker: Option<String>,
         /// Requests per minute from one client address.
         #[arg(long)]
         rate_limit: Option<i32>,
@@ -128,6 +134,7 @@ fn kind_name(k: RouteKind) -> &'static str {
         RouteKind::Media => "media",
         RouteKind::Mqtt => "mqtt",
         RouteKind::Redirect => "redirect",
+        RouteKind::Worker => "worker",
     }
 }
 
@@ -149,6 +156,7 @@ fn target(r: &GatewayRoute) -> String {
         RouteKind::Media => "MediaMTX".into(),
         RouteKind::Mqtt => "EMQX".into(),
         RouteKind::Redirect => r.redirect_to.clone().unwrap_or_default(),
+        RouteKind::Worker => format!("worker {}", r.worker.as_deref().unwrap_or("?")),
     }
 }
 
@@ -273,6 +281,7 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
             path,
             strip_prefix,
             redirect_to,
+            worker,
             rate_limit,
             note,
         } => {
@@ -287,6 +296,7 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
                         kind: kind.into(),
                         upstreams,
                         redirect_to,
+                        worker,
                         strip_prefix,
                         rate_limit,
                         note,
@@ -313,6 +323,7 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
                     &format!("/v1/gateway/routes/{id}"),
                     &UpdateRoute {
                         upstreams,
+                        worker: None,
                         redirect_to,
                         strip_prefix,
                         rate_limit,

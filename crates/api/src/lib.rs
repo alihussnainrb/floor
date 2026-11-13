@@ -1872,6 +1872,8 @@ pub enum RouteKind {
     Mqtt,
     /// Permanent redirect to another URL.
     Redirect,
+    /// A worker of the route's project (`worker`).
+    Worker,
 }
 
 /// A hostname (and path prefix) and where its requests go.
@@ -1887,6 +1889,8 @@ pub struct GatewayRoute {
     /// `http://10.0.0.5:3000` or `https://…`; requests take turns among healthy ones.
     pub upstreams: Vec<String>,
     pub redirect_to: Option<String>,
+    /// For `worker` routes: the worker's name in the route's project.
+    pub worker: Option<String>,
     /// Remove `path_prefix` before passing the path on.
     pub strip_prefix: bool,
     /// Requests per minute from one client address; `None` is unlimited.
@@ -1919,6 +1923,8 @@ pub struct CreateRoute {
     pub upstreams: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
     #[serde(default)]
     pub strip_prefix: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1936,6 +1942,8 @@ fn default_path_prefix() -> String {
 pub struct UpdateRoute {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstreams: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect_to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2046,6 +2054,110 @@ pub struct GatewayOverview {
     pub errors_24h: i64,
     /// Open MQTTS connections.
     pub mqtt_connections: i64,
+}
+
+// --- workers -------------------------------------------------------------------------------
+
+/// A project's worker: a WebAssembly component floord runs for HTTP requests and queue jobs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Worker {
+    pub id: Uuid,
+    pub project: String,
+    pub name: String,
+    /// Memory a single invocation may use.
+    pub memory_mb: i32,
+    /// Longest an invocation may run.
+    pub timeout_secs: i32,
+    /// Invocations at once; more wait up to 5 s, then get `503`.
+    pub concurrency: i32,
+    /// Variables the worker reads with `config::get` (project secrets fill in the rest).
+    pub vars: std::collections::BTreeMap<String, String>,
+    /// The job queue it takes jobs from, if it exports `jobs`.
+    pub queue: Option<String>,
+    pub enabled: bool,
+    pub active_version: Option<i32>,
+    /// What the active version exports: `http`, `jobs`.
+    pub exports: Vec<String>,
+    /// Why it isn't running as expected, e.g. a queue but no `jobs` export.
+    pub problem: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+    pub invocations_24h: i64,
+    pub errors_24h: i64,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_invocation_at: Option<OffsetDateTime>,
+}
+
+/// Create or change a worker; `None` leaves a setting as it is (or its default, when new).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PutWorker {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concurrency: Option<i32>,
+    /// Replaces all variables.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vars: Option<std::collections::BTreeMap<String, String>>,
+    /// An empty string removes the queue trigger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkerVersion {
+    pub number: i32,
+    pub sha256: String,
+    pub size_bytes: i64,
+    pub exports: Vec<String>,
+    pub message: String,
+    pub deployed_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkerDetail {
+    #[serde(flatten)]
+    pub worker: Worker,
+    /// Newest first; the last 20 are kept.
+    pub versions: Vec<WorkerVersion>,
+}
+
+/// One run of a worker.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkerInvocation {
+    pub id: Uuid,
+    pub version: i32,
+    /// `http` (through the gateway), `invoke` (the API) or `job`.
+    pub trigger: String,
+    /// `ok`, `error`, `timeout`, `memory` or `busy`.
+    pub outcome: String,
+    /// The HTTP status it answered with.
+    pub status: Option<i32>,
+    pub duration_ms: i64,
+    pub error: Option<String>,
+    /// `GET /path`, or the job id.
+    pub detail: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+}
+
+/// A line from a worker: its `log` calls, standard output and error.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkerLog {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    /// `debug`, `info`, `warn`, `error`; standard output is `info`, standard error `warn`.
+    pub level: String,
+    pub message: String,
+    pub invocation_id: Uuid,
 }
 
 #[cfg(test)]

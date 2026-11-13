@@ -1,5 +1,7 @@
 [workspace]
 resolver = "3"
+# Built for wasm32-wasip2 on their own.
+exclude = ["crates/floor-sdk", "examples"]
 members = [
     "crates/api",
     "crates/core",
@@ -11,6 +13,7 @@ members = [
     "crates/webhooks",
     "crates/notify",
     "crates/gateway",
+    "crates/runtime",
     "crates/floord",
     "cli",
 ]
@@ -18,7 +21,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.97"
 license = "UNLICENSED"
 publish = false
 repository = "https://github.com/inlights/floor"
@@ -34,6 +37,7 @@ floor-realtime = { path = "crates/realtime" }
 floor-webhooks = { path = "crates/webhooks" }
 floor-notify = { path = "crates/notify" }
 floor-gateway = { path = "crates/gateway" }
+floor-runtime = { path = "crates/runtime" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"
@@ -61,6 +65,9 @@ rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs"
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 x509-parser = "0.18.1"
+wasmtime = { version = "50.0.1", default-features = false, features = ["cranelift", "component-model", "async", "runtime", "std", "parallel-compilation", "addr2line", "demangle", "gc", "gc-drc", "threads", "pooling-allocator"] }
+wasmtime-wasi = "50.0.1"
+wasmtime-wasi-http = "50.0.1"
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 rsa = { version = "0.9.10", features = ["pem"] }
 lettre = { version = "0.11.23", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "dkim"] }
@@ -99,6 +106,11 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
+
+# Dependencies without debug info: it was most of a 100 GB target folder. Floor's own crates
+# keep it, so backtraces and debuggers still work where it matters.
+[profile.dev.package."*"]
+debug = false
 
 # DKIM keys are 2048-bit RSA: generating one unoptimised takes many seconds.
 [profile.dev.package.rsa]

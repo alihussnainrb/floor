@@ -150,13 +150,28 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         emqx_api_secret: r.emqx_api_secret.as_ref().map(|s| s.expose().to_owned()),
     }));
 
+    let runtime = floor_runtime::RuntimeState::new(
+        db.clone(),
+        secrets.clone(),
+        floor_runtime::RuntimeConfig {
+            max_memory_mb: cfg.runtime.max_memory_mb,
+            allow_private_http: cfg.runtime.allow_private_http,
+        },
+    )?
+    .with_data(data.clone())
+    .with_jobs(jobs.clone())
+    .with_hub(realtime.hub.clone());
+    runtime.start().await.context("starting workers")?;
+
     let gateway =
-        floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?;
+        floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?
+            .with_workers(std::sync::Arc::new(runtime.clone()));
     gateway.spawn_workers();
 
     let app = server::app(
         server::AppParts {
             gateway: gateway.clone(),
+            runtime,
             data,
             jobs,
             realtime,

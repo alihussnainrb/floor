@@ -48,7 +48,8 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::certs::CertStore;
 use crate::limit::Limiter;
-use crate::proxy::{Conn, ProxyBody};
+use crate::proxy::Conn;
+pub use crate::proxy::{BoxError, ProxyBody};
 use crate::table::{RouteTable, Upstream};
 use crate::traffic::Traffic;
 
@@ -162,6 +163,19 @@ impl GatewayConfig {
     }
 }
 
+/// Runs `worker` routes: floord gives the gateway its workers runtime.
+pub trait WorkerHandler: Send + Sync + 'static {
+    /// Serve `req` with `worker` of `project`. The path has the route's prefix stripped (when the
+    /// route says so) and forwarding headers set.
+    fn handle(
+        &self,
+        project: String,
+        worker: String,
+        https: bool,
+        req: ::http::Request<hyper::body::Incoming>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ::http::Response<ProxyBody>> + Send>>;
+}
+
 type HttpClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, ProxyBody>;
 
 #[derive(Clone)]
@@ -185,6 +199,7 @@ pub struct GatewayState {
     media: Option<Upstream>,
     client: HttpClient,
     provider: Arc<CryptoProvider>,
+    workers: Option<Arc<dyn WorkerHandler>>,
 }
 
 impl GatewayState {
@@ -231,7 +246,14 @@ impl GatewayState {
             media,
             client,
             provider,
+            workers: None,
         })
+    }
+
+    /// Let `worker` routes run on `workers`.
+    pub fn with_workers(mut self, workers: Arc<dyn WorkerHandler>) -> Self {
+        self.workers = Some(workers);
+        self
     }
 
     pub(crate) fn table(&self) -> Arc<RouteTable> {
@@ -534,7 +556,7 @@ async fn check_health(state: &GatewayState) {
                     targets.insert((m.url.clone(), m.socket_addr()));
                 }
             }
-            RouteKind::Mqtt | RouteKind::Redirect => {}
+            RouteKind::Mqtt | RouteKind::Redirect | RouteKind::Worker => {}
         }
     }
     let checks = targets.into_iter().map(|(url, addr)| async move {

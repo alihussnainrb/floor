@@ -1,0 +1,18 @@
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+floor-sdk = { path = "../../../crates/floor-sdk", features = ["jobs"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+[lib]
+crate-type = ["cdylib"]

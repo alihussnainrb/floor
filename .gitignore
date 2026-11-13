@@ -1,6 +1,10 @@
 /target
+# Workers and the SDK build on their own (wasm32-wasip2).
+target/
 .env
 *.pem
+# Pebble's public test root (Let's Encrypt's test CA), for trying ACME locally.
+!deploy/pebble/pebble.minica.pem
 *.key
 /deploy/.data/
 floord.local.toml

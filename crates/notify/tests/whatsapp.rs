@@ -503,12 +503,14 @@ async fn link_warm_up_send_and_receive(db: PgPool) {
     .await;
     let (_, d) = call(&app, Method::GET, &format!("/v1/messages/{mid}"), json!({})).await;
     assert_eq!(d["status"], "read");
-    let statuses: Vec<String> = events(&db, "message.status", 2)
+    let mut statuses: Vec<String> = events(&db, "message.status", 2)
         .await
         .iter()
         .map(|e| e["status"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(statuses, vec!["sent", "read"]);
+    // Queued from separate tasks, so under load they can land in either order.
+    statuses.sort();
+    assert_eq!(statuses, vec!["read", "sent"]);
 
     // A reply comes in once, however often OpenWA delivers it, and reaches the product.
     let reply = json!({ "id": "false_923001234567@c.us_IN1", "from": "923001234567@c.us", "to": "923455550977@c.us",

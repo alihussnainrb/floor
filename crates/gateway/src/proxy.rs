@@ -23,8 +23,9 @@ use crate::GatewayState;
 use crate::table::{Route, Upstream, request_host};
 use crate::traffic::Traffic;
 
-pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
-pub(crate) type ProxyBody = UnsyncBoxBody<Bytes, BoxError>;
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+/// The body type of responses the gateway sends.
+pub type ProxyBody = UnsyncBoxBody<Bytes, BoxError>;
 
 pub(crate) const CHALLENGE_PREFIX: &str = "/.well-known/acme-challenge/";
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
@@ -239,6 +240,40 @@ async fn route(
                     );
                 }
             }
+        }
+        RouteKind::Worker => {
+            let name = route.worker.clone().unwrap_or_default();
+            log.entry.upstream = Some(format!("worker:{name}"));
+            let (Some(handler), Some(project)) = (&state.workers, route.project.clone()) else {
+                return text(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Workers aren't running on this Floor.",
+                );
+            };
+            let path = route.forwarded_path(path).into_owned();
+            let pq = match req.uri().query() {
+                Some(q) => format!("{path}?{q}"),
+                None => path,
+            };
+            let host_header = req.headers().get(header::HOST).cloned().or_else(|| {
+                req.uri()
+                    .authority()
+                    .and_then(|a| HeaderValue::from_str(a.as_str()).ok())
+            });
+            let (mut parts, body) = req.into_parts();
+            strip_hop_by_hop(&mut parts.headers, false);
+            forwarded_headers(state, conn, client, request_id, &mut parts.headers);
+            if let Some(h) = host_header {
+                parts.headers.insert(header::HOST, h);
+            }
+            let Ok(uri) = pq.parse::<Uri>() else {
+                return text(StatusCode::BAD_REQUEST, "Malformed request path.");
+            };
+            parts.uri = uri;
+            parts.version = Version::HTTP_11;
+            return handler
+                .handle(project, name, conn.tls, Request::from_parts(parts, body))
+                .await;
         }
         RouteKind::Floor => state.floor.clone(),
         RouteKind::Upstream => match route.pick(|u| state.is_healthy(u)) {

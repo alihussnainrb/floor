@@ -15,7 +15,6 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tower::ServiceBuilder;
 use tower_http::catch_panic::CatchPanicLayer;
-use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use tower_http::services::{ServeDir, ServeFile};
@@ -28,6 +27,7 @@ use floor_identity::{IdentityState, require_operator, require_project_caller};
 use floor_jobs::JobsState;
 use floor_notify::NotifyState;
 use floor_realtime::RealtimeState;
+use floor_runtime::RuntimeState;
 use floor_webhooks::WebhooksState;
 
 use crate::config::ServerConfig;
@@ -46,6 +46,7 @@ pub struct AppParts {
     pub webhooks: WebhooksState,
     pub notify: NotifyState,
     pub gateway: GatewayState,
+    pub runtime: RuntimeState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -60,6 +61,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_jobs::http::project_router(parts.jobs.clone()))
         .merge(floor_realtime::control::router(parts.realtime.clone()))
         .merge(floor_webhooks::http::project_router(parts.webhooks.clone()))
+        .merge(floor_runtime::http::project_router(parts.runtime.clone()))
         .merge(floor_notify::http::project_router(parts.notify.clone()))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
@@ -73,6 +75,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_webhooks::http::operator_router(parts.webhooks))
         .merge(floor_notify::http::operator_router(parts.notify.clone()))
         .merge(floor_gateway::http::operator_router(parts.gateway))
+        .merge(floor_runtime::http::operator_router(parts.runtime))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))
@@ -136,7 +139,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
                     StatusCode::REQUEST_TIMEOUT,
                     request_timeout,
                 ))
-                .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES)),
+                // Extractors read at most this; a route can allow more (worker deploys).
+                .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES)),
         )
 }
 
