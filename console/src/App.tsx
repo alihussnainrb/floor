@@ -22,6 +22,11 @@ import { RolesTab } from '@/pages/identity/RolesTab'
 import { UserDetail } from '@/pages/identity/UserDetail'
 import { UsersTab } from '@/pages/identity/UsersTab'
 import { Login } from '@/pages/Login'
+import { MediaCameras } from '@/pages/media/MediaCameras'
+import { ReleaseRollout } from '@/pages/releases/ReleaseRollout'
+import { ReleasesList } from '@/pages/releases/ReleasesList'
+import { WorkerDetail } from '@/pages/workers/WorkerDetail'
+import { WorkersList } from '@/pages/workers/WorkersList'
 import { NotFound } from '@/pages/NotFound'
 import { Overview } from '@/pages/Overview'
 import { ProjectDetail } from '@/pages/ProjectDetail'
@@ -70,6 +75,11 @@ export function App() {
         <Route path="messaging/email" element={<EmailTab />} />
         <Route path="webhooks" element={<EndpointsTab />} />
         <Route path="webhooks/deliveries" element={<DeliveriesTab />} />
+        <Route path="workers" element={<WorkersList />} />
+        <Route path="workers/:slug/:name" element={<WorkerDetail />} />
+        <Route path="media" element={<MediaCameras />} />
+        <Route path="releases" element={<ReleasesList />} />
+        <Route path="releases/:slug/:id" element={<ReleaseRollout />} />
         {sections
           .filter((s) => s.phase)
           .map((s) => (

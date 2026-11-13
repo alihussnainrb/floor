@@ -18,6 +18,9 @@ import {
   type CreateWebhook,
   type PutTemplate,
   type StartWarmup,
+  type StartRollout,
+  type PutWorker,
+  type UpdateCamera,
   type DeliveryStatus,
   type UpdateWebhook,
   type ProjectRole,
@@ -730,5 +733,136 @@ export function useNumberAction() {
           return api.relinkNumber(v.id)
       }
     },
+  )
+}
+
+// Workers ----------------------------------------------------------------------------------
+
+export function useWorkers() {
+  return useQuery({ queryKey: ['workers'], queryFn: api.workers, refetchInterval: 15_000 })
+}
+
+export function useWorker(slug: string, name: string) {
+  return useQuery({
+    queryKey: ['workers', slug, name],
+    queryFn: () => api.worker(slug, name),
+    refetchInterval: 15_000,
+  })
+}
+
+export function useWorkerInvocations(slug: string, name: string) {
+  return useQuery({
+    queryKey: ['workers', slug, name, 'invocations'],
+    queryFn: () => api.workerInvocations(slug, name, 200),
+    refetchInterval: 5_000,
+  })
+}
+
+export function useWorkerLogs(slug: string, name: string) {
+  return useQuery({
+    queryKey: ['workers', slug, name, 'logs'],
+    queryFn: () => api.workerLogs(slug, name, { limit: 200 }),
+    refetchInterval: 3_000,
+  })
+}
+
+export function useGatewayRoutes() {
+  return useQuery({ queryKey: ['gateway', 'routes'], queryFn: api.gatewayRoutes, staleTime: 30_000 })
+}
+
+export function useCronEntries() {
+  return useQuery({ queryKey: keys.cron, queryFn: api.cron, staleTime: 30_000 })
+}
+
+export function usePutWorker() {
+  return useDataMutation(['workers'], (v: { slug: string; name: string; body: PutWorker }) =>
+    api.putWorker(v.slug, v.name, v.body),
+  )
+}
+
+export function useActivateWorkerVersion() {
+  return useDataMutation(['workers'], (v: { slug: string; name: string; number: number }) =>
+    api.activateWorkerVersion(v.slug, v.name, v.number),
+  )
+}
+
+export function useInvokeWorker() {
+  return useDataMutation(
+    ['workers'],
+    (v: { slug: string; name: string; method: string; path: string; body?: string }) =>
+      api.invokeWorker(v.slug, v.name, v),
+  )
+}
+
+// Media ------------------------------------------------------------------------------------
+
+export function useMediaOverview() {
+  return useQuery({ queryKey: ['media', 'overview'], queryFn: api.mediaOverview, refetchInterval: 5_000 })
+}
+
+export function useCameras() {
+  return useQuery({ queryKey: ['media', 'cameras'], queryFn: api.cameras, refetchInterval: 5_000 })
+}
+
+export function useViewerLeases() {
+  return useQuery({ queryKey: ['media', 'leases'], queryFn: api.viewerLeases, refetchInterval: 5_000 })
+}
+
+export function useUpdateCamera() {
+  return useDataMutation(['media'], (v: { slug: string; name: string; body: UpdateCamera }) =>
+    api.updateCamera(v.slug, v.name, v.body),
+  )
+}
+
+// Releases ---------------------------------------------------------------------------------
+
+export function useReleases() {
+  return useQuery({ queryKey: ['releases'], queryFn: api.releases, refetchInterval: 10_000 })
+}
+
+export function useRelease(slug: string, id: string) {
+  return useQuery({
+    queryKey: ['releases', slug, id],
+    queryFn: () => api.release(slug, id),
+    refetchInterval: 5_000,
+  })
+}
+
+export function useSigningKeys(slugs: string[]) {
+  return useQueries({
+    queries: slugs.map((slug) => ({
+      queryKey: ['releases', 'keys', slug],
+      queryFn: () => api.signingKeys(slug),
+    })),
+  })
+}
+
+export function useStartRollout() {
+  return useDataMutation(['releases'], (v: { slug: string; id: string; body: StartRollout }) =>
+    api.startRollout(v.slug, v.id, v.body),
+  )
+}
+
+export function useRolloutAction() {
+  return useDataMutation(
+    ['releases'],
+    (v: { slug: string; id: string; action: 'pause' | 'resume' | 'abort' | 'advance'; reason?: string }) =>
+      api.rolloutAction(v.slug, v.id, v.action, v.reason),
+  )
+}
+
+export function useDeleteRelease() {
+  return useDataMutation(['releases'], (v: { slug: string; id: string }) => api.deleteRelease(v.slug, v.id))
+}
+
+export function useAddSigningKey() {
+  return useDataMutation(['releases'], (v: { slug: string; name: string; public_key: string }) =>
+    api.addSigningKey(v.slug, { name: v.name, public_key: v.public_key }),
+  )
+}
+
+export function useRevokeSigningKey() {
+  return useDataMutation(['releases'], (v: { slug: string; name: string }) =>
+    api.revokeSigningKey(v.slug, v.name),
   )
 }

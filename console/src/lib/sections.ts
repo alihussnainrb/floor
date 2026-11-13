@@ -62,13 +62,6 @@ export const sections: Section[] = [
     path: '/releases',
     group: 'build',
     icon: 'M12 3v12M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
-    phase: 7,
-    summary: 'Signed firmware and edge-model updates, rolled out in stages.',
-    bullets: [
-      'Firmware for ESP32, RAUC bundles for the Pi, Jetson releases, and edge AI models',
-      'Signature check on upload',
-      'Rollouts by channel and site, 5% → 25% → 100%, pausing on failures',
-    ],
   },
   {
     id: 'messaging',
@@ -90,13 +83,6 @@ export const sections: Section[] = [
     path: '/media',
     group: 'build',
     icon: 'M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM16 10l6-3v10l-6-3',
-    phase: 7,
-    summary: 'Cameras and live video on the shared MediaMTX.',
-    bullets: [
-      'Camera paths per project, with viewer tokens',
-      'Cameras push only while someone is watching',
-      'Snapshots and optional recording to storage',
-    ],
   },
   {
     id: 'data',
@@ -111,13 +97,6 @@ export const sections: Section[] = [
     path: '/workers',
     group: 'build',
     icon: 'M8 8l-4 4 4 4M16 8l4 4-4 4M14 4l-4 16',
-    phase: 6,
-    summary: 'Rust functions deployed with `floor deploy`, run on Wasmtime.',
-    bullets: [
-      'HTTP, MQTT, cron and queue triggers',
-      'Bindings for KV, SQL, storage, messaging and AI',
-      'Deploy history and per-worker logs',
-    ],
   },
   {
     id: 'observability',

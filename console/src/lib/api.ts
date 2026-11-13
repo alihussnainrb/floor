@@ -1149,6 +1149,344 @@ export const api = {
     request<unknown>('POST', `/v1/projects/${enc(slug)}/cron/${enc(name)}/run`),
   deleteCron: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/cron/${enc(name)}`),
+
+  gatewayRoutes: () => request<GatewayRoute[]>('GET', '/v1/gateway/routes'),
+
+  workers: () => request<Worker[]>('GET', '/v1/workers'),
+  worker: (slug: string, name: string) =>
+    request<WorkerDetail>('GET', `/v1/projects/${enc(slug)}/workers/${enc(name)}`),
+  putWorker: (slug: string, name: string, body: PutWorker) =>
+    request<Worker>('PUT', `/v1/projects/${enc(slug)}/workers/${enc(name)}`, body),
+  activateWorkerVersion: (slug: string, name: string, number: number) =>
+    request<Worker>(
+      'POST',
+      `/v1/projects/${enc(slug)}/workers/${enc(name)}/versions/${number}/activate`,
+    ),
+  workerInvocations: (slug: string, name: string, limit = 200) =>
+    request<WorkerInvocation[]>(
+      'GET',
+      `/v1/projects/${enc(slug)}/workers/${enc(name)}/invocations${qs({ limit })}`,
+    ),
+  workerLogs: (slug: string, name: string, params: { invocation?: string; limit?: number } = {}) =>
+    request<WorkerLog[]>('GET', `/v1/projects/${enc(slug)}/workers/${enc(name)}/logs${qs(params)}`),
+  /** Send a request to a worker through the API; any status comes back as a result. */
+  invokeWorker: async (
+    slug: string,
+    name: string,
+    req: { method: string; path: string; body?: string; contentType?: string },
+  ): Promise<InvokeResult> => {
+    const started = performance.now()
+    const path = req.path.replace(/^\/+/, '')
+    const hasBody = req.body !== undefined && req.body !== '' && !['GET', 'HEAD'].includes(req.method)
+    const res = await fetch(`/v1/projects/${enc(slug)}/workers/${enc(name)}/invoke/${path}`, {
+      method: req.method,
+      headers: {
+        ...(hasBody ? { 'content-type': req.contentType ?? 'application/json' } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: hasBody ? req.body : undefined,
+    })
+    if (res.status === 401) onUnauthorized()
+    return {
+      status: res.status,
+      contentType: res.headers.get('content-type') ?? '',
+      body: await res.text(),
+      ms: Math.round(performance.now() - started),
+    }
+  },
+
+  mediaOverview: () => request<MediaOverview>('GET', '/v1/media'),
+  cameras: () => request<Camera[]>('GET', '/v1/media/cameras'),
+  viewerLeases: () => request<ViewerLease[]>('GET', '/v1/media/leases'),
+  updateCamera: (slug: string, name: string, body: UpdateCamera) =>
+    request<Camera>('PATCH', `/v1/projects/${enc(slug)}/media/cameras/${enc(name)}`, body),
+  createLease: (slug: string, body: CreateLease) =>
+    request<ViewerLease>('POST', `/v1/projects/${enc(slug)}/media/leases`, body),
+  renewLease: (slug: string, id: string) =>
+    request<ViewerLease>('POST', `/v1/projects/${enc(slug)}/media/leases/${enc(id)}/renew`),
+  endLease: (slug: string, id: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/media/leases/${enc(id)}`),
+
+  releases: () => request<Release[]>('GET', '/v1/releases'),
+  release: (slug: string, id: string) =>
+    request<ReleaseDetail>('GET', `/v1/projects/${enc(slug)}/releases/${enc(id)}`),
+  deleteRelease: (slug: string, id: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/releases/${enc(id)}`),
+  startRollout: (slug: string, id: string, body: StartRollout) =>
+    request<Rollout>('POST', `/v1/projects/${enc(slug)}/releases/${enc(id)}/rollout`, body),
+  rolloutAction: (slug: string, id: string, action: 'pause' | 'resume' | 'abort' | 'advance', reason?: string) =>
+    request<Rollout>(
+      'POST',
+      `/v1/projects/${enc(slug)}/releases/${enc(id)}/rollout/${action}`,
+      action === 'pause' ? { reason: reason ?? '' } : undefined,
+    ),
+  signingKeys: (slug: string) => request<SigningKey[]>('GET', `/v1/projects/${enc(slug)}/signing-keys`),
+  addSigningKey: (slug: string, body: { name: string; public_key: string }) =>
+    request<SigningKey>('POST', `/v1/projects/${enc(slug)}/signing-keys`, body),
+  revokeSigningKey: (slug: string, name: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/signing-keys/${enc(name)}`),
+}
+
+// Gateway, workers, media and releases -------------------------------------------------------
+
+export type RouteKind = 'upstream' | 'floor' | 'media' | 'mqtt' | 'redirect' | 'worker'
+
+export interface GatewayRoute {
+  id: string
+  hostname: string
+  path_prefix: string
+  project: string | null
+  kind: RouteKind
+  upstreams: string[]
+  redirect_to: string | null
+  worker: string | null
+  strip_prefix: boolean
+  rate_limit: number | null
+  enabled: boolean
+  note: string
+  problem: string | null
+  healthy: string[]
+  created_at: string
+  updated_at: string
+  requests_24h: number
+  errors_24h: number
+}
+
+export interface Worker {
+  id: string
+  project: string
+  name: string
+  memory_mb: number
+  timeout_secs: number
+  concurrency: number
+  vars: Record<string, string>
+  queue: string | null
+  enabled: boolean
+  active_version: number | null
+  /** `http`, `jobs` */
+  exports: string[]
+  problem: string | null
+  created_at: string
+  updated_at: string
+  invocations_24h: number
+  errors_24h: number
+  last_invocation_at: string | null
+}
+
+export interface PutWorker {
+  memory_mb?: number
+  timeout_secs?: number
+  concurrency?: number
+  vars?: Record<string, string>
+  /** An empty string removes the queue trigger. */
+  queue?: string
+  enabled?: boolean
+}
+
+export interface WorkerVersion {
+  number: number
+  sha256: string
+  size_bytes: number
+  exports: string[]
+  message: string
+  deployed_by: string
+  created_at: string
+  active: boolean
+}
+
+export interface WorkerDetail extends Worker {
+  /** Newest first. */
+  versions: WorkerVersion[]
+}
+
+export type InvocationOutcome = 'ok' | 'error' | 'timeout' | 'memory' | 'busy'
+
+export interface WorkerInvocation {
+  id: string
+  version: number
+  /** `http`, `invoke` or `job` */
+  trigger: string
+  outcome: InvocationOutcome
+  status: number | null
+  duration_ms: number
+  error: string | null
+  detail: string
+  started_at: string
+}
+
+export interface WorkerLog {
+  at: string
+  level: 'debug' | 'info' | 'warn' | 'error'
+  message: string
+  invocation_id: string
+}
+
+export interface InvokeResult {
+  status: number
+  contentType: string
+  body: string
+  ms: number
+}
+
+export type CameraStatus = 'live' | 'weak' | 'starting' | 'offline' | 'idle'
+
+export interface Camera {
+  id: string
+  project: string
+  name: string
+  label: string
+  device: string
+  stream: string
+  path: string
+  on_demand: boolean
+  record: boolean
+  record_days: number
+  status: CameraStatus
+  bitrate_kbps: number | null
+  readers: number
+  leases: number
+  tracks: string[]
+  live_since: string | null
+  created_at: string
+}
+
+export interface UpdateCamera {
+  label?: string
+  on_demand?: boolean
+  record?: boolean
+  record_days?: number
+}
+
+export interface CreateLease {
+  cameras: string[]
+  viewer?: string
+  pinned?: boolean
+}
+
+export interface LeaseCamera {
+  name: string
+  label: string
+  path: string
+  whep_url: string
+}
+
+export interface ViewerLease {
+  id: string
+  project: string
+  viewer: string
+  held_by: string
+  pinned: boolean
+  cameras: LeaseCamera[]
+  token: string
+  token_expires_at: string
+  expires_at: string | null
+  renew_every_secs: number
+  created_at: string
+}
+
+export interface MediaOverview {
+  mediamtx: boolean
+  cameras: number
+  live: number
+  weak: number
+  idle: number
+  offline: number
+  readers: number
+  leases: number
+  in_kbps: number
+  recording: number
+  recordings_bytes: number
+}
+
+export interface SigningKey {
+  id: string
+  project: string
+  name: string
+  fingerprint: string
+  public_key: string
+  created_at: string
+  revoked_at: string | null
+}
+
+export type ReleaseKind = 'firmware' | 'model'
+export type ReleaseStatus = 'pending' | 'verified' | 'rejected'
+export type RolloutState = 'rolling' | 'paused' | 'complete' | 'aborted'
+
+export interface RolloutRing {
+  ring: number
+  percent: number
+  devices: number
+  installed: number
+  failed: number
+  in_progress: number
+}
+
+export interface Rollout {
+  state: RolloutState
+  ring: number
+  rings: RolloutRing[]
+  soak_minutes: number
+  fail_percent: number
+  install_minutes: number
+  failure_rate: number
+  attempted: number
+  failed: number
+  installed: number
+  total: number
+  paused_reason: string | null
+  started_by: string
+  started_at: string
+  soak_until: string | null
+  finished_at: string | null
+}
+
+export interface Release {
+  id: string
+  project: string
+  target: string
+  kind: ReleaseKind
+  version: string
+  channel: string
+  notes: string
+  size_bytes: number
+  sha256: string
+  status: ReleaseStatus
+  problem: string | null
+  signed_by: string | null
+  uploaded_by: string
+  created_at: string
+  rollout: Rollout | null
+}
+
+export interface StartRollout {
+  rings?: number[]
+  soak_minutes?: number
+  fail_percent?: number
+  install_minutes?: number
+  devices?: string[]
+}
+
+export interface RolloutDevice {
+  device: string
+  name: string
+  ring: number
+  /** `waiting`, `offered`, `downloading`, `installing`, `installed`, `failed` */
+  state: string
+  progress: number | null
+  from_version: string | null
+  error: string | null
+  updated_at: string
+}
+
+export interface ReleaseEvent {
+  at: string
+  message: string
+  actor: string | null
+}
+
+export interface ReleaseDetail extends Release {
+  devices: RolloutDevice[]
+  timeline: ReleaseEvent[]
 }
 
 export function errorMessage(err: unknown) {
