@@ -37,6 +37,8 @@ pub struct Config {
     #[serde(default)]
     pub alerts: AlertsConfig,
     #[serde(default)]
+    pub webhooks: WebhooksSection,
+    #[serde(default)]
     pub deploys: DeploysSection,
     #[serde(default)]
     pub maps: MapsSection,
@@ -87,6 +89,15 @@ impl Default for ObservabilityConfig {
             grafana_url: None,
         }
     }
+}
+
+/// Webhook delivery to products' endpoints.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct WebhooksSection {
+    /// Let endpoints be on private networks (loopback, LAN, Docker names). Development only:
+    /// a project's token could otherwise point Floor at its own network.
+    pub allow_private_endpoints: bool,
 }
 
 /// Deploys from CI: sites, container apps and workers, with previews per pull request.

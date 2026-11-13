@@ -96,8 +96,8 @@ pub(crate) struct Live {
     pub wanted_since: HashMap<Uuid, Instant>,
     /// Device → the streams Floor last told it to push.
     pub pushed: HashMap<Uuid, Vec<String>>,
-    /// Paths Floor last configured for recording.
-    pub recording: HashSet<String>,
+    /// Paths Floor last configured for recording, with their days kept.
+    pub recording: HashMap<String, i32>,
 }
 
 #[derive(Clone)]
@@ -304,6 +304,16 @@ impl MediaState {
                     live.wanted_since.remove(&r.id);
                 }
             }
+            // Devices whose last camera was deleted are told to stop pushing too.
+            let orphans: Vec<Uuid> = live
+                .pushed
+                .iter()
+                .filter(|(d, list)| !list.is_empty() && !per_device.contains_key(d))
+                .map(|(d, _)| *d)
+                .collect();
+            for d in orphans {
+                per_device.insert(d, (String::new(), String::new(), Vec::new()));
+            }
             per_device
                 .into_iter()
                 .filter_map(|(device, (slug, hw, mut streams))| {
@@ -314,7 +324,22 @@ impl MediaState {
                 })
                 .collect()
         };
-        for (device, slug, hw, streams) in changes {
+        for (device, mut slug, mut hw, streams) in changes {
+            if hw.is_empty() {
+                // A device without cameras now: look up where to send its empty list.
+                let found: Option<(String, String)> = sqlx::query_as(
+                    "SELECT p.slug, d.hardware_id FROM devices.devices d
+                       JOIN core.projects p ON p.id = d.project_id WHERE d.id = $1",
+                )
+                .bind(device)
+                .fetch_optional(&self.db)
+                .await?;
+                let Some(f) = found else {
+                    self.live.write().expect("live lock").pushed.remove(&device);
+                    continue;
+                };
+                (slug, hw) = f;
+            }
             let mut set = serde_json::Map::new();
             set.insert("media.push".into(), serde_json::json!(streams));
             match self
@@ -368,14 +393,9 @@ impl MediaState {
             .filter(|p| p != "all_others" && !p.starts_with('~'))
             .collect();
         for (path, days) in &want {
-            if !have.contains(path)
-                || !self
-                    .live
-                    .read()
-                    .expect("live lock")
-                    .recording
-                    .contains(path)
-            {
+            // New, or its days changed: MediaMTX's own retention has to follow.
+            let same = self.live.read().expect("live lock").recording.get(path) == Some(days);
+            if !have.contains(path) || !same {
                 self.record_path(path, *days).await?;
                 tracing::info!(%path, days, "recording on");
             }
@@ -384,7 +404,7 @@ impl MediaState {
             self.unconfigure_path(path).await?;
             tracing::info!(%path, "recording off");
         }
-        self.live.write().expect("live lock").recording = want_set;
+        self.live.write().expect("live lock").recording = want.into_iter().collect();
         Ok(())
     }
 

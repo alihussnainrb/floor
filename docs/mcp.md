@@ -1,0 +1,112 @@
+# AI tools (MCP) and access tokens
+
+Floor runs an MCP server at `/mcp` (Streamable HTTP), so Claude Code, Codex, Cursor and other
+agents can work with Floor: read status, deployments, logs, metrics, devices and the audit log,
+and (with a read-write token) change things the way the console does.
+
+`floor mcp config` prints the setup for each tool, with your endpoint filled in.
+
+## How it works
+
+- **Every tool is a call to Floor's own `/v1` API.** It's made in-process, with the caller's
+  token. An agent can do exactly what its operator can, and no more:
+  - a read-only token stays read-only;
+  - changes land in the audit log under the operator's name, with the user agent `floor-mcp (…)`.
+- **Curated read tools:**
+  - `whoami`;
+  - `list_projects`, `get_project`;
+  - `list_deployments`, `get_deployment`;
+  - `list_workers`, `worker_logs`;
+  - `list_devices`, `get_device`;
+  - `search_logs`, `query_metrics`;
+  - `alerts`, `audit_log`;
+  - `list_releases`, `queues`, `maps_status`.
+- **One generic tool for the rest:** `call_api` (method, `/v1/…` path, JSON body).
+- **Only operators can use `/mcp`.** Without a working token it answers 401 with
+  `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`.
+  That is how MCP clients find the sign-in.
+
+## Signing in
+
+### With a personal access token
+
+Make a token in the console (Settings → Access tokens) or with the CLI:
+
+```bash
+floor tokens create "Claude Code on my laptop" --scope read --days 90
+```
+
+The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
+
+- **`read`** tokens may only `GET` and `HEAD`.
+- **`write`** tokens may do whatever their operator can.
+- **A token stops working** when it expires, is revoked (`floor tokens revoke <id>`), or its
+  operator is disabled or stops being an operator.
+
+Tokens work across the whole API, so the CLI (`FLOOR_TOKEN`) and scripts can use them too.
+
+- Only a signed-in operator can make tokens: a token can't make tokens, and the admin token
+  belongs to no one.
+- Any operator can list and revoke any token, to stop a leaked one.
+
+### With OAuth (the tool opens a browser)
+
+1. The tool reads the protected-resource metadata. Then it reads
+   `/.well-known/oauth-authorization-server` and registers itself at `/oauth/register`
+   (dynamic client registration, RFC 7591). The registration is a public client, using PKCE
+   and a loopback or https redirect.
+2. It opens `/oauth/authorize?…&resource=<floor>/mcp`. An AI tool always gets Floor's sign-in
+   page, which names the tool. Only a platform operator can finish it: the password is the
+   consent.
+3. The code becomes an access token for the operator: `flp_…`, valid for 30 days, with no
+   refresh token.
+   - Ask for `floor:read` to get a read-only token; otherwise it's read-write.
+   - The token shows up in Settings → Access tokens as "<tool> (signed in <date>)", where it
+     can be revoked.
+   - If the code is presented twice, the token it made is revoked.
+
+The `resource` must be this Floor's own `/mcp` (or its issuer). Use the issuer's address (the
+`[server] public_url`) in the tool's config: the tool compares the resource it asked for with
+the one Floor names.
+
+Registration is open to anyone, as RFC 7591 intends, so:
+- it's capped at 30 registrations an hour;
+- a registered client nobody signed in to within a day is pruned, as is one unused for 90 days.
+
+## Setup per tool
+
+**Claude Code** with OAuth: add the server, then run `/mcp` in Claude Code and choose
+Authenticate.
+
+```bash
+claude mcp add --transport http floor https://floor.example/mcp
+```
+
+**Claude Code** with a token instead:
+
+```bash
+claude mcp add --transport http floor https://floor.example/mcp --header "Authorization: Bearer $FLOOR_TOKEN"
+```
+
+**Codex** reads `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.floor]
+url = "https://floor.example/mcp"
+bearer_token_env_var = "FLOOR_TOKEN"   # or leave out and run: codex mcp login floor
+```
+
+**Cursor** reads `~/.cursor/mcp.json`:
+
+```json
+{ "mcpServers": { "floor": { "url": "https://floor.example/mcp",
+  "headers": { "Authorization": "Bearer ${env:FLOOR_TOKEN}" } } } }
+```
+
+## Notes
+
+- MCP sessions live in floord's memory. A restart ends them, and clients start a new one by
+  themselves.
+- `/mcp` checks the `Host` header against the issuer's host (and localhost) against DNS
+  rebinding.
+- Answers longer than 100 kB are cut, and say so. Ask for less with a `limit`.

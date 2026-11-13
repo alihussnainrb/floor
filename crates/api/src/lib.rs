@@ -382,6 +382,13 @@ pub struct ClientSecret {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRequestInfo {
     pub client_name: String,
+    /// An AI tool (MCP client) asking to work with Floor itself, not a product's app: only
+    /// platform operators can sign it in. `project_*` are empty then.
+    #[serde(default)]
+    pub platform: bool,
+    /// For a platform client: `floor:read` or `floor:write`.
+    #[serde(default)]
+    pub scope: String,
     pub project_slug: String,
     pub project_name: String,
     /// Host the user returns to, e.g. `street-lights.inlights.ai`.

@@ -339,7 +339,10 @@ pub async fn releases(client: &Client, cmd: ReleasesCmd, json: bool) -> anyhow::
                 )
                 .await?;
             eprintln!("Uploading {} ({} KB)…", file.display(), size / 1024);
-            let body = tokio::fs::read(&file).await?;
+            // Streamed: a model can be gigabytes.
+            let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(
+                tokio::fs::File::open(&file).await?,
+            ));
             let mut req = reqwest::Client::new().request(
                 created.upload.method.parse().unwrap_or(Method::PUT),
                 &created.upload.url,
@@ -348,6 +351,7 @@ pub async fn releases(client: &Client, cmd: ReleasesCmd, json: bool) -> anyhow::
                 req = req.header(k, v);
             }
             let res = req
+                .header(reqwest::header::CONTENT_LENGTH, size)
                 .body(body)
                 .send()
                 .await
@@ -355,12 +359,14 @@ pub async fn releases(client: &Client, cmd: ReleasesCmd, json: bool) -> anyhow::
             if !res.status().is_success() {
                 bail!("storage refused the upload: {}", res.status());
             }
-            let r: Release = client
-                .post_empty(&format!(
-                    "{}/verify",
-                    base(&project, &created.release.id.to_string())
-                ))
-                .await?;
+            // A large file's check carries on after the call answers: ask until it's decided.
+            let verify = format!("{}/verify", base(&project, &created.release.id.to_string()));
+            let mut r: Release = client.post_empty(&verify).await?;
+            while r.status == ReleaseStatus::Pending {
+                eprintln!("Checking the upload…");
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                r = client.post_empty(&verify).await?;
+            }
             if json {
                 return print_json(&r);
             }

@@ -223,7 +223,7 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     let token = invited
         .link
         .path
-        .strip_prefix("/welcome/")
+        .strip_prefix("/welcome#")
         .unwrap()
         .to_owned();
 
@@ -233,10 +233,10 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
 
     let (status, body) = call(
         &app,
-        Method::GET,
-        &format!("/auth/links/{token}"),
+        Method::POST,
+        "/auth/links/info",
         None,
-        None,
+        Some(json!({ "token": token })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -246,9 +246,9 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/auth/links/{token}"),
+        "/auth/links/redeem",
         None,
-        Some(json!({ "password": "short" })),
+        Some(json!({ "token": token, "password": "short" })),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -256,9 +256,9 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     let (status, body) = call(
         &app,
         Method::POST,
-        &format!("/auth/links/{token}"),
+        "/auth/links/redeem",
         None,
-        Some(json!({ "password": "nadia's new password" })),
+        Some(json!({ "token": token, "password": "nadia's new password" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -267,10 +267,10 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     // One-time: the link is spent.
     let (status, _) = call(
         &app,
-        Method::GET,
-        &format!("/auth/links/{token}"),
+        Method::POST,
+        "/auth/links/info",
         None,
-        None,
+        Some(json!({ "token": token })),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);

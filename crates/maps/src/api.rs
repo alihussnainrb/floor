@@ -200,10 +200,26 @@ async fn guard(State(s): State<MapsState>, mut req: Request, next: Next) -> Resp
         && let Some(token) = floor_identity::auth::bearer(&req)
     {
         let token = token.to_owned();
-        let p = match floor_identity::auth::operator(&s.identity, Some(&token)).await {
+        let p = match floor_identity::auth::operator(
+            &s.identity,
+            Some(&token),
+            floor_identity::auth::Access::Read,
+        )
+        .await
+        {
             Ok(p) => p,
             Err(e) => return e.into_response(),
         };
+        // Operators change maps through the Floor API (/v1/maps), where it is audited; here
+        // they only look.
+        if !matches!(*req.method(), Method::GET | Method::HEAD) {
+            return MapsError::new(
+                403,
+                "read_only",
+                "Change maps from the console or /v1/maps on the Floor API.",
+            )
+            .into_response();
+        }
         req.extensions_mut().insert(Caller::Operator(p.actor()));
         let mut res = next.run(req).await;
         if !origin.is_empty() {
@@ -772,6 +788,7 @@ async fn live(
         .filter(|s| !s.is_empty())
         .collect();
     let registry = s.registry.clone();
+    let caller_for_check = caller.clone();
     let filter = move |c: &Change| -> Option<Change> {
         if !want.is_empty() && !want.contains(&c.layer) {
             return None;
@@ -787,7 +804,13 @@ async fn live(
         }
         Some(c.clone())
     };
-    let mut res = s.broker.serve(filter).into_response();
+    let keys = s.keys.clone();
+    let key_id = match &caller_for_check {
+        Caller::Key(k) => Some(k.id),
+        _ => None,
+    };
+    let allowed = move || key_id.is_none_or(|id| keys.still_works(id, OffsetDateTime::now_utc()));
+    let mut res = s.broker.serve(filter, allowed).into_response();
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res.headers_mut()

@@ -63,6 +63,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/welcome" element={<Welcome />} />
       <Route path="/welcome/:token" element={<Welcome />} />
       <Route path="/signin" element={<ProductSignIn />} />
       <Route

@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
+use crate::access_tokens;
 use crate::{IdentityState, keys, sessions, tokens};
 
 /// The bootstrap admin token. Operators can turn it off once people sign in with accounts;
@@ -102,6 +103,8 @@ pub enum Principal {
         repository: String,
         /// `production` or `preview`: what this run may deploy.
         environment: String,
+        /// The pull request a preview run belongs to: it may touch only that PR's previews.
+        pr: Option<i32>,
     },
 }
 
@@ -125,9 +128,52 @@ pub fn bearer(req: &Request) -> Option<&str> {
         .and_then(|v| v.strip_prefix("Bearer "))
 }
 
+/// What a request does, for tokens that may only read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+}
+
+impl Access {
+    /// GET, HEAD and OPTIONS read; everything else writes.
+    pub fn of(method: &axum::http::Method) -> Self {
+        use axum::http::Method;
+        if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+            Self::Read
+        } else {
+            Self::Write
+        }
+    }
+}
+
 /// An operator, or the admin token (also for modules that read the bearer token themselves).
-pub async fn operator(state: &IdentityState, token: Option<&str>) -> Result<Principal, Error> {
+/// `access` is what the request does: a read-only access token is refused for writes.
+pub async fn operator(
+    state: &IdentityState,
+    token: Option<&str>,
+    access: Access,
+) -> Result<Principal, Error> {
     match token {
+        Some(t) if t.starts_with(access_tokens::PREFIX) => {
+            match access_tokens::authenticate(&state.db, t).await? {
+                Some(u) if !u.operator => Err(Error::forbidden(
+                    "this token's account isn't a platform operator any more",
+                )),
+                Some(u) if u.scope == access_tokens::Scope::Read && access == Access::Write => {
+                    Err(Error::forbidden(
+                        "this access token is read-only; use a read-write token to change things",
+                    ))
+                }
+                Some(u) => Ok(Principal::Operator {
+                    user_id: u.user_id,
+                    email: u.email,
+                    // The token stands in for a session: signing out doesn't end it, revoking does.
+                    session_id: u.id,
+                }),
+                None => Err(Error::Unauthorized),
+            }
+        }
         Some(t) if state.admin.matches(t) => Ok(Principal::AdminToken),
         Some(t) if state.admin.is_admin_token(t) => Err(Error::forbidden(
             "the bootstrap admin token is turned off; sign in with an operator account",
@@ -212,9 +258,14 @@ pub async fn project_access(
     token: Option<&str>,
     slug: &str,
     users: bool,
+    access: Access,
 ) -> Result<Principal, Error> {
     match token {
-        Some(t) if !state.admin.is_admin_token(t) && !t.starts_with(tokens::SESSION_PREFIX) => {
+        Some(t)
+            if !state.admin.is_admin_token(t)
+                && !t.starts_with(tokens::SESSION_PREFIX)
+                && !t.starts_with(access_tokens::PREFIX) =>
+        {
             match product_token(state, t, users).await? {
                 Principal::Service { project, .. } | Principal::User { project, .. }
                     if project != slug =>
@@ -224,7 +275,7 @@ pub async fn project_access(
                 p => Ok(p),
             }
         }
-        _ => operator(state, token).await,
+        _ => operator(state, token, access).await,
     }
 }
 
@@ -234,6 +285,7 @@ pub async fn deploy_access(
     state: &IdentityState,
     token: Option<&str>,
     slug: &str,
+    access: Access,
 ) -> Result<Principal, Error> {
     if let Some(t) = token.filter(|t| !t.starts_with(tokens::SESSION_PREFIX))
         && let Ok(claims) = keys::verify(&state.db, t, &state.issuer).await
@@ -251,9 +303,10 @@ pub async fn deploy_access(
                 .as_str()
                 .unwrap_or("preview")
                 .to_owned(),
+            pr: claims["pr"].as_i64().and_then(|n| i32::try_from(n).ok()),
         });
     }
-    project_access(state, token, slug, false).await
+    project_access(state, token, slug, false, access).await
 }
 
 /// Middleware for deploy routes under `/projects/{slug}/…`.
@@ -264,7 +317,7 @@ pub async fn require_deployer(
     next: Next,
 ) -> Response {
     let slug = params.get("slug").map(String::as_str).unwrap_or_default();
-    match deploy_access(&state, bearer(&req), slug).await {
+    match deploy_access(&state, bearer(&req), slug, Access::of(req.method())).await {
         Ok(p) => {
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
@@ -279,7 +332,7 @@ pub async fn require_operator(
     mut req: Request,
     next: Next,
 ) -> Response {
-    match operator(&state, bearer(&req)).await {
+    match operator(&state, bearer(&req), Access::of(req.method())).await {
         Ok(p) => {
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
@@ -303,7 +356,7 @@ pub async fn require_project_caller(
     next: Next,
 ) -> Response {
     let slug = params.get("slug").map(String::as_str).unwrap_or_default();
-    match project_access(&state, bearer(&req), slug, false).await {
+    match project_access(&state, bearer(&req), slug, false, Access::of(req.method())).await {
         Ok(p) => {
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)

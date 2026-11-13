@@ -31,6 +31,10 @@ pub struct ReleasesState {
     pub(crate) http: reqwest::Client,
     /// Wakes the rollout worker.
     pub(crate) wake: Arc<Notify>,
+    /// Releases being verified now: a second verify call waits for the same check.
+    pub(crate) verifying: Arc<std::sync::Mutex<std::collections::HashSet<uuid::Uuid>>>,
+    /// Rollout steps one at a time (the worker's round and a start's first step).
+    pub(crate) ticking: Arc<tokio::sync::Mutex<()>>,
     /// Where offers go instead of the broker (tests).
     publisher: Option<Publisher>,
 }
@@ -56,6 +60,8 @@ impl ReleasesState {
             realtime,
             http,
             wake: Arc::default(),
+            ticking: Arc::default(),
+            verifying: Arc::default(),
             publisher: None,
         };
         // Devices' progress reports reach us through floord's MQTT bridge.

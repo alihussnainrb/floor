@@ -47,6 +47,9 @@ pub struct DataState {
     ingest: Arc<ingest::Ingest>,
     /// Keys per project prefix in Valkey, counted by the cache reconciler.
     cache_keys: Arc<RwLock<Option<HashMap<String, i64>>>>,
+    /// Held while a cache user's ACL is written, so the reconciler never puts back a password
+    /// that was rotated meanwhile.
+    cache_writes: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub struct DataConfig<'a> {
@@ -108,6 +111,7 @@ impl DataState {
             kv_reads: Arc::default(),
             ingest: Arc::default(),
             cache_keys: Arc::default(),
+            cache_writes: Arc::default(),
         })
     }
 

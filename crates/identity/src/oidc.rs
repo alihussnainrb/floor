@@ -165,6 +165,23 @@ async fn role_in(db: &PgPool, user_id: Uuid, project_id: Uuid) -> Result<Option<
     .await?)
 }
 
+/// What `user_id` is to `client`: their role in its project, or `operator` for a platform
+/// client (only platform operators may sign AI tools in to Floor).
+async fn access_for(db: &PgPool, user_id: Uuid, client: &ClientRecord) -> Result<Option<String>> {
+    match client.project_id {
+        Some(project_id) => role_in(db, user_id, project_id).await,
+        None => {
+            let operator: Option<bool> = sqlx::query_scalar(
+                "SELECT operator FROM identity.users WHERE id = $1 AND status = 'active'",
+            )
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?;
+            Ok((operator == Some(true)).then(|| "operator".to_owned()))
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn issue_code(
     conn: &mut PgConnection,
@@ -247,6 +264,8 @@ struct AuthorizeParams {
     code_challenge: Option<String>,
     code_challenge_method: Option<String>,
     prompt: Option<String>,
+    /// RFC 8707: the resource the token is for (MCP clients send Floor's `/mcp`).
+    resource: Option<String>,
 }
 
 async fn authorize(
@@ -296,8 +315,28 @@ async fn authorize_inner(
             "only response_type=code is supported",
         ));
     }
-    if !has_scope(&q.scope, "openid") {
+    let platform = client.project_id.is_none();
+    if platform {
+        let ours = crate::oauth::mcp_resource(s);
+        if q.resource.as_deref().is_some_and(|r| {
+            r.trim_end_matches('/') != ours
+                && r.trim_end_matches('/') != s.issuer.trim_end_matches('/')
+        }) {
+            return Ok(back(
+                "invalid_target",
+                "this Floor signs in to its own MCP server only",
+            ));
+        }
+    } else if !has_scope(&q.scope, "openid") {
         return Ok(back("invalid_scope", "scope must include openid"));
+    }
+    if q.state.as_ref().is_some_and(|v| v.len() > 512)
+        || q.nonce.as_ref().is_some_and(|v| v.len() > 512)
+    {
+        return Ok(back(
+            "invalid_request",
+            "state and nonce are at most 512 characters",
+        ));
     }
     let challenge = match (&q.code_challenge, q.code_challenge_method.as_deref()) {
         (Some(c), Some("S256")) if (43..=128).contains(&c.len()) => c.clone(),
@@ -308,15 +347,19 @@ async fn authorize_inner(
             ));
         }
     };
-    let scope = normalize_scope(&q.scope);
+    let scope = if platform {
+        crate::oauth::platform_scope(&q.scope).to_owned()
+    } else {
+        normalize_scope(&q.scope)
+    };
 
-    // Already signed in to InLights in this browser, with access to this project?
-    if q.prompt.as_deref() != Some("login")
+    // Already signed in to InLights in this browser, with access to this project? (An AI tool
+    // always gets the sign-in page: the password is the operator's consent.)
+    if !platform
+        && q.prompt.as_deref() != Some("login")
         && let Some(cookie) = sso_cookie(headers)
         && let Some(session) = sessions::authenticate(&s.db, &cookie, Kind::Sso).await?
-        && role_in(&s.db, session.user_id, client.project_id)
-            .await?
-            .is_some()
+        && access_for(&s.db, session.user_id, &client).await?.is_some()
     {
         let mut conn = s.db.acquire().await?;
         let code = issue_code(
@@ -409,10 +452,21 @@ async fn request_info(
     Path(id): Path<Uuid>,
 ) -> Result<Json<AuthRequestInfo>> {
     let r = pending(&s.db, id).await?;
+    let platform = r.client.project_id.is_none();
     Ok(Json(AuthRequestInfo {
         client_name: r.client.name.clone(),
-        project_slug: r.client.project_slug.clone(),
-        project_name: r.client.project_name.clone(),
+        platform,
+        scope: if platform {
+            r.scope.clone()
+        } else {
+            String::new()
+        },
+        project_slug: r.client.project_slug.clone().unwrap_or_default(),
+        project_name: r
+            .client
+            .project_name
+            .clone()
+            .unwrap_or_else(|| "Floor".to_owned()),
         return_host: host_of(&r.redirect_uri),
         expires_at: r.expires_at,
     }))
@@ -425,15 +479,14 @@ async fn request_login(
     Json(body): Json<OidcLogin>,
 ) -> Result<Response> {
     let r = pending(&s.db, id).await?;
-    let (email, creds) = check_password(&s, &body.email, body.password).await?;
-    if role_in(&s.db, creds.id, r.client.project_id)
-        .await?
-        .is_none()
-    {
-        return Err(Error::forbidden(format!(
-            "your account doesn't have access to {}; ask your administrator to add you",
-            r.client.project_name
-        )));
+    let (email, creds) = check_password(&s, &headers, &body.email, body.password).await?;
+    if access_for(&s.db, creds.id, &r.client).await?.is_none() {
+        return Err(Error::forbidden(match &r.client.project_name {
+            Some(name) => format!(
+                "your account doesn't have access to {name}; ask your administrator to add you"
+            ),
+            None => "only platform operators can sign AI tools in to Floor".to_owned(),
+        }));
     }
 
     let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok());
@@ -465,7 +518,11 @@ async fn request_login(
         &mut tx,
         creds.id,
         "signed_in",
-        &format!("{} ({})", r.client.project_name, r.client.client_id),
+        &format!(
+            "{} ({})",
+            r.client.project_name.as_deref().unwrap_or("Floor, AI tool"),
+            r.client.client_id
+        ),
         &email,
     )
     .await?;
@@ -639,6 +696,31 @@ async fn code_grant(
     .fetch_optional(&s.db)
     .await?;
     let Some((client_id, user_id, redirect_uri, scope, nonce, challenge, auth_time)) = row else {
+        // A code presented twice was probably intercepted: what it issued is revoked too
+        // (RFC 6749 §4.1.2).
+        let family: Option<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT family_id FROM identity.oidc_codes WHERE code_hash = $1 AND used_at IS NOT NULL",
+        )
+        .bind(tokens::hash(&code))
+        .fetch_optional(&s.db)
+        .await?;
+        if let Some(Some(family)) = family {
+            sqlx::query(
+                "UPDATE identity.refresh_tokens SET revoked_at = now()
+                 WHERE family_id = $1 AND revoked_at IS NULL",
+            )
+            .bind(family)
+            .execute(&s.db)
+            .await?;
+            sqlx::query(
+                "UPDATE identity.access_tokens SET revoked_at = now()
+                 WHERE id = $1 AND revoked_at IS NULL",
+            )
+            .bind(family)
+            .execute(&s.db)
+            .await?;
+            tracing::warn!(%family, "an authorization code was used twice; its tokens are revoked");
+        }
         return Err(OAuthError::grant(
             "the code is invalid, expired or already used",
         ));
@@ -657,7 +739,11 @@ async fn code_grant(
             "code_verifier doesn't match the code_challenge",
         ));
     }
+    if client.project_id.is_none() {
+        return platform_token(s, client, user_id, &scope, &code).await;
+    }
     let mut tx = s.db.begin().await?;
+    let family = Uuid::now_v7();
     let body = issue_user_tokens(
         s,
         &mut tx,
@@ -666,11 +752,69 @@ async fn code_grant(
         &scope,
         nonce.as_deref(),
         auth_time,
-        None,
+        Some(family),
     )
     .await?;
+    sqlx::query("UPDATE identity.oidc_codes SET family_id = $2 WHERE code_hash = $1")
+        .bind(tokens::hash(&code))
+        .bind(family)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(body)
+}
+
+/// An AI tool's sign-in ends in an access token for its operator (shown and revocable with
+/// their other tokens), not in a JWT and refresh token: it is checked on every call, so
+/// revoking it or disabling the operator stops the tool at once.
+async fn platform_token(
+    s: &IdentityState,
+    client: &ClientRecord,
+    user_id: Uuid,
+    scope: &str,
+    code: &str,
+) -> std::result::Result<Value, OAuthError> {
+    if access_for(&s.db, user_id, client).await?.is_none() {
+        return Err(OAuthError::grant(
+            "this account is no longer a platform operator",
+        ));
+    }
+    let read_only = scope == crate::oauth::READ_SCOPE;
+    let date = OffsetDateTime::now_utc().date();
+    let made = crate::access_tokens::create_for(
+        &s.db,
+        user_id,
+        crate::access_tokens::CreateAccessToken {
+            name: format!("{} (signed in {date})", client.name)
+                .chars()
+                .take(80)
+                .collect(),
+            scope: if read_only {
+                crate::access_tokens::Scope::Read
+            } else {
+                crate::access_tokens::Scope::Write
+            },
+            expires_in_days: Some(crate::oauth::TOKEN_DAYS),
+        },
+        Some(client.id),
+    )
+    .await?;
+    // The code remembers what it made, so a second use of it revokes the token.
+    sqlx::query("UPDATE identity.oidc_codes SET family_id = $2 WHERE code_hash = $1")
+        .bind(tokens::hash(code))
+        .bind(made.token.id)
+        .execute(&s.db)
+        .await?;
+    sqlx::query("UPDATE identity.oidc_clients SET last_used_at = now() WHERE id = $1")
+        .bind(client.id)
+        .execute(&s.db)
+        .await?;
+    Ok(json!({
+        "access_token": made.secret,
+        "token_type": "Bearer",
+        "expires_in": i64::from(crate::oauth::TOKEN_DAYS) * 86_400,
+        "scope": scope,
+    }))
 }
 
 async fn refresh_grant(
@@ -782,7 +926,7 @@ async fn issue_user_tokens(
     auth_time: OffsetDateTime,
     family: Option<Uuid>,
 ) -> std::result::Result<Value, OAuthError> {
-    let Some(role) = role_in(&s.db, user_id, client.project_id).await? else {
+    let Some(role) = access_for(&s.db, user_id, client).await? else {
         return Err(OAuthError::grant(
             "the user no longer has access to this project",
         ));

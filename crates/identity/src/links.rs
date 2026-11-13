@@ -58,7 +58,8 @@ pub(crate) async fn issue(
     .await?;
     Ok(Link {
         kind,
-        path: format!("/welcome/{token}"),
+        // In the fragment, which browsers never send: the token stays out of every log.
+        path: format!("/welcome#{token}"),
         expires_at,
     })
 }
@@ -132,7 +133,7 @@ async fn find_valid(conn: &mut PgConnection, token: &str, lock: bool) -> Result<
          JOIN identity.users u ON u.id = l.user_id
          WHERE l.token_hash = $1 AND l.used_at IS NULL AND l.expires_at > now()
            AND u.status <> 'disabled'
-         FOR UPDATE OF l"
+         FOR UPDATE OF l, u"
     } else {
         "SELECT l.id, l.user_id, l.kind, l.expires_at FROM identity.links l
          JOIN identity.users u ON u.id = l.user_id
@@ -180,10 +181,11 @@ pub async fn redeem(db: &PgPool, token: &str, input: UseLink) -> Result<User> {
     if let Some(name) = &input.name {
         validate::person_name(name)?;
     }
-    let hash = password::hash_blocking(input.password).await?;
-
+    // The link first (and locked, with its user, so a disable can't land in between), then
+    // the costly hash: a made-up token costs a lookup, not an Argon2 run.
     let mut tx = db.begin().await?;
     let link = find_valid(&mut tx, token, true).await?;
+    let hash = password::hash_blocking(input.password).await?;
     sqlx::query("UPDATE identity.links SET used_at = now() WHERE id = $1")
         .bind(link.id)
         .execute(&mut *tx)

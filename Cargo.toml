@@ -21,6 +21,7 @@ members = [
     "crates/ops",
     "crates/deploys",
     "crates/maps",
+    "crates/mcp",
     "crates/floord",
     "cli",
 ]
@@ -51,6 +52,7 @@ floor-ai = { path = "crates/ai" }
 floor-ops = { path = "crates/ops" }
 floor-deploys = { path = "crates/deploys" }
 floor-maps = { path = "crates/maps" }
+floor-mcp = { path = "crates/mcp" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"
@@ -131,3 +133,8 @@ opt-level = 3
 
 [profile.dev.package.num-bigint-dig]
 opt-level = 3
+
+# Line tables only for Floor's own code too (backtraces keep file:line): target/ grew to about
+# 100 GB twice and filled the disk.
+[profile.dev]
+debug = "line-tables-only"

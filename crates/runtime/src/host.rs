@@ -3,14 +3,13 @@
 //! `inlights:floor` interfaces backed by its project's KV, secrets, realtime hub and queues.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::sync::Arc;
 
 use floor_api::Enqueue;
 use time::OffsetDateTime;
 use uuid::Uuid;
+use wasmtime::Engine;
 use wasmtime::component::{HasSelf, Linker, ResourceTable};
-use wasmtime::{Engine, StoreLimits};
 use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpHooks, WasiHttpView};
@@ -43,13 +42,78 @@ pub(crate) struct Ctx {
     pub wasi: WasiCtx,
     pub http: WasiHttpCtx,
     pub table: ResourceTable,
-    pub limits: StoreLimits,
+    pub limits: WorkerLimits,
     pub hooks: Hooks,
     pub who: Arc<Identity>,
     pub host: RuntimeState,
     pub logs: Vec<(OffsetDateTime, &'static str, String)>,
     pub stdout: MemoryOutputPipe,
     pub stderr: MemoryOutputPipe,
+}
+
+/// A worker's resource limits. `memory_mb` caps all of its linear memories together (a
+/// component can have several, each of which would otherwise get the whole allowance), and
+/// tables and instances are capped too.
+pub(crate) struct WorkerLimits {
+    /// Bytes still free for memories to grow into.
+    memory_left: usize,
+    memory_mb: u32,
+}
+
+/// Elements in one table: plenty for real components, not millions.
+const MAX_TABLE_ELEMENTS: usize = 100_000;
+
+impl WorkerLimits {
+    pub fn new(memory_mb: u32) -> Self {
+        Self {
+            memory_left: memory_mb.max(1) as usize * 1024 * 1024,
+            memory_mb,
+        }
+    }
+}
+
+impl wasmtime::ResourceLimiter for WorkerLimits {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let more = desired.saturating_sub(current);
+        if more > self.memory_left || maximum.is_some_and(|m| desired > m) {
+            wasmtime::bail!("growing memory past the worker's {} MB", self.memory_mb);
+        }
+        self.memory_left -= more;
+        Ok(true)
+    }
+
+    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        Err(error.context("growing memory failed"))
+    }
+
+    fn table_growing(
+        &mut self,
+        _current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        if desired > MAX_TABLE_ELEMENTS || maximum.is_some_and(|m| desired > m) {
+            wasmtime::bail!("growing a table past {MAX_TABLE_ELEMENTS} elements");
+        }
+        Ok(true)
+    }
+
+    fn instances(&self) -> usize {
+        32
+    }
+
+    fn tables(&self) -> usize {
+        32
+    }
+
+    fn memories(&self) -> usize {
+        4
+    }
 }
 
 impl Ctx {
@@ -109,57 +173,89 @@ pub(crate) struct Hooks {
     pub allow_private: bool,
 }
 
-fn private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64 // CGNAT 100.64/10
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00 // unique local
-                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link local
-                || v6.to_ipv4_mapped().is_some_and(|v4| private(IpAddr::V4(v4)))
-        }
-    }
+/// Largest request body a worker sends, and response body it gets back.
+const MAX_SEND: usize = 16 * 1024 * 1024;
+const MAX_RECEIVE: usize = 32 * 1024 * 1024;
+
+/// Outbound HTTP for workers: names resolve to public addresses only, and the connection goes
+/// to exactly the address that was checked (a second lookup could answer with a private one).
+fn outbound() -> &'static reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .dns_resolver(Arc::new(floor_core::net::PublicResolver))
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .user_agent("Floor-Worker/1")
+            .build()
+            .expect("the outbound HTTP client builds")
+    });
+    &CLIENT
 }
 
-/// Resolve `authority` and check none of its addresses is private.
-async fn public_only(authority: &str, https: bool) -> Result<(), wasmtime_wasi_http::Error> {
-    let target = if authority.rsplit_once(':').is_some_and(|(h, p)| {
-        !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && !h.ends_with(':')
-    }) {
-        authority.to_owned()
-    } else {
-        format!("{authority}:{}", if https { 443 } else { 80 })
+type Sent = (
+    http::Response<wasmtime_wasi_http::WasiBody>,
+    Box<dyn Future<Output = Result<(), wasmtime_wasi_http::Error>> + Send>,
+);
+
+/// Send a worker's request to the public internet only.
+async fn send_public(
+    request: http::Request<wasmtime_wasi_http::WasiBody>,
+    options: Option<wasmtime_wasi_http::RequestOptions>,
+) -> Result<Sent, wasmtime_wasi_http::Error> {
+    use http_body_util::BodyExt;
+    use wasmtime_wasi_http::Error as E;
+    let url = request.uri().to_string();
+    if floor_core::net::check_url(&floor_core::net::url_lite::Url(&url)).is_err() {
+        return Err(E::DestinationIpProhibited);
+    }
+    let (parts, body) = request.into_parts();
+    let body = http_body_util::Limited::new(body, MAX_SEND)
+        .collect()
+        .await
+        .map_err(|_| E::HttpRequestBodySize(None))?
+        .to_bytes();
+    let wait = options
+        .and_then(|o| o.first_byte_timeout)
+        .unwrap_or(std::time::Duration::from_secs(120));
+    let sending = outbound()
+        .request(parts.method, url)
+        .headers(parts.headers)
+        .body(body)
+        .send();
+    let mut res = match tokio::time::timeout(wait, sending).await {
+        Err(_) => return Err(E::HttpResponseTimeout),
+        Ok(Err(e)) if e.is_timeout() => return Err(E::ConnectionTimeout),
+        Ok(Err(e)) if format!("{e:?}").contains("no public internet address") => {
+            return Err(E::DestinationIpProhibited);
+        }
+        Ok(Err(e)) if e.is_connect() => return Err(E::ConnectionRefused),
+        Ok(Err(_)) => return Err(E::HttpResponseIncomplete),
+        Ok(Ok(r)) => r,
     };
-    let addrs =
-        tokio::net::lookup_host(target)
-            .await
-            .map_err(|_| wasmtime_wasi_http::Error::DnsError {
-                rcode: None,
-                info_code: None,
-            })?;
-    let mut any = false;
-    for a in addrs {
-        any = true;
-        if private(a.ip()) {
-            return Err(wasmtime_wasi_http::Error::DestinationIpProhibited);
+    let status = res.status();
+    let headers = std::mem::take(res.headers_mut());
+    let mut got = bytes::BytesMut::new();
+    loop {
+        match tokio::time::timeout(wait, res.chunk()).await {
+            Err(_) => return Err(E::HttpResponseTimeout),
+            Ok(Err(_)) => return Err(E::HttpResponseIncomplete),
+            Ok(Ok(None)) => break,
+            Ok(Ok(Some(c))) => {
+                if got.len() + c.len() > MAX_RECEIVE {
+                    return Err(E::HttpResponseBodySize(None));
+                }
+                got.extend_from_slice(&c);
+            }
         }
     }
-    if any {
-        Ok(())
-    } else {
-        Err(wasmtime_wasi_http::Error::DnsError {
-            rcode: None,
-            info_code: None,
-        })
-    }
+    let mut out = http::Response::new(
+        http_body_util::Full::new(got.freeze())
+            .map_err(|never| match never {})
+            .boxed_unsync(),
+    );
+    *out.status_mut() = status;
+    *out.headers_mut() = headers;
+    Ok((out, Box::new(async { Ok(()) })))
 }
 
 impl WasiHttpHooks for Hooks {
@@ -182,16 +278,10 @@ impl WasiHttpHooks for Hooks {
         let allow_private = self.allow_private;
         Box::new(async move {
             use http_body_util::BodyExt;
-            if !allow_private {
-                let authority = request
-                    .uri()
-                    .authority()
-                    .map(|a| a.as_str().to_owned())
-                    .unwrap_or_default();
-                let https = request.uri().scheme_str() == Some("https");
-                public_only(&authority, https).await?;
-            }
             drop(fut);
+            if !allow_private {
+                return send_public(request, options).await;
+            }
             let (res, io) = wasmtime_wasi_http::default_send_request(request, options).await?;
             Ok((
                 res.map(BodyExt::boxed_unsync),
@@ -360,10 +450,10 @@ impl inlights::floor::queue::Host for Ctx {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     #[test]
     fn private_addresses() {
+        let private = |a: &str| !floor_core::net::is_public(a.parse().unwrap());
         for a in [
             "127.0.0.1",
             "10.1.2.3",
@@ -376,10 +466,10 @@ mod tests {
             "::ffff:127.0.0.1",
             "0.0.0.0",
         ] {
-            assert!(private(a.parse().unwrap()), "{a}");
+            assert!(private(a), "{a}");
         }
         for a in ["8.8.8.8", "104.16.1.1", "2606:4700::1"] {
-            assert!(!private(a.parse().unwrap()), "{a}");
+            assert!(!private(a), "{a}");
         }
     }
 }

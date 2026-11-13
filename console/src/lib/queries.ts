@@ -326,7 +326,9 @@ function useDeviceMutation<V, R>(fn: (vars: V) => Promise<R>) {
 }
 
 export function useApproveDevice() {
-  return useDeviceMutation((id: string) => api.approveDevice(id))
+  return useDeviceMutation((d: { id: string; key_fingerprint: string }) =>
+    api.approveDevice(d.id, d.key_fingerprint),
+  )
 }
 
 export function useRevokeDevice() {

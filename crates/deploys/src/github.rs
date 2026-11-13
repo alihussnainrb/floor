@@ -50,6 +50,11 @@ impl GithubApp {
         webhook_secret: &str,
         api_url: &str,
     ) -> anyhow::Result<Self> {
+        if webhook_secret.len() < 16 {
+            anyhow::bail!(
+                "the GitHub App's webhook_secret is shorter than 16 characters; anyone could sign webhooks"
+            );
+        }
         let key = rsa::RsaPrivateKey::from_pkcs1_pem(private_key)
             .or_else(|_| rsa::RsaPrivateKey::from_pkcs8_pem(private_key))
             .map_err(|e| anyhow::anyhow!("the GitHub App's private key isn't an RSA PEM: {e}"))?;
@@ -260,9 +265,11 @@ pub async fn sync(s: &DeploysState, id: Uuid) -> Result<()> {
     .bind(id)
     .fetch_all(&s.db)
     .await?;
+    // An app's log lines stay in Floor: on a public repository, a check run is public.
     let summary = events
         .iter()
         .rev()
+        .filter(|e| !e.starts_with("Last lines:"))
         .map(|e| format!("- {e}"))
         .collect::<Vec<_>>()
         .join("\n");
@@ -488,7 +495,7 @@ pub async fn webhook(s: &DeploysState, event: &str, signature: &str, body: &[u8]
             .bind(pr)
             .fetch_all(&s.db)
             .await?;
-            let n = deployments::remove_previews(s, &project, pr).await?;
+            let n = deployments::remove_previews(s, &project, pr, Some(&repo)).await?;
             for id in ids {
                 report(s, id);
             }
@@ -535,8 +542,8 @@ mod tests {
         let key = rsa::RsaPrivateKey::new(&mut rand_core::OsRng, 1024).unwrap();
         let pem = rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_pem(&key, rsa::pkcs8::LineEnding::LF)
             .unwrap();
-        let app = GithubApp::new(1, &pem, "s3cret", "https://api.github.test").unwrap();
-        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"s3cret").unwrap();
+        let app = GithubApp::new(1, &pem, "s3cret-webhook-key", "https://api.github.test").unwrap();
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"s3cret-webhook-key").unwrap();
         mac.update(b"{}");
         let hex: String = mac
             .finalize()
@@ -547,5 +554,6 @@ mod tests {
         assert!(app.verify(&format!("sha256={hex}"), b"{}"));
         assert!(!app.verify(&format!("sha256={hex}"), b"{ }"));
         assert!(!app.verify("sha256=zz", b"{}"));
+        assert!(GithubApp::new(1, &pem, "short", "https://api.github.test").is_err());
     }
 }

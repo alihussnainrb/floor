@@ -156,6 +156,8 @@ async fn setup(db: &PgPool, enforce_dns: bool) -> (Router, NotifyState, Arc<Rela
     .unwrap()
     .with_webhooks(
         floor_webhooks::WebhooksState::new(db.clone(), SecretBox::from_base64(KEY).unwrap())
+            .unwrap()
+            .allowing_private_endpoints()
             .unwrap(),
     );
     let app = app(db.clone(), notify.clone());
@@ -223,6 +225,8 @@ async fn sends_signed_template_email(db: PgPool) {
     // The product listens for message.status.
     let hooks =
         floor_webhooks::WebhooksState::new(db.clone(), SecretBox::from_base64(KEY).unwrap())
+            .unwrap()
+            .allowing_private_endpoints()
             .unwrap();
     floor_webhooks::endpoints::create(
         &hooks,

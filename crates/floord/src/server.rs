@@ -18,7 +18,6 @@ use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use tower_http::services::{ServeDir, ServeFile};
-use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
 use floor_ai::AiState;
@@ -126,9 +125,30 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         // Unknown API paths answer JSON, never the console's index.html.
         .fallback(|| async { Error::not_found("no such API endpoint") });
 
+    // The MCP server calls the same API in-process, with the caller's token.
+    let issuer_host = identity_root
+        .issuer
+        .split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or(rest).to_owned());
+    let mcp = floor_mcp::router(
+        identity_root.clone(),
+        Router::new().nest("/v1", v1.clone()),
+        issuer_host
+            .into_iter()
+            .flat_map(|h| {
+                let bare = h.split(':').next().unwrap_or(&h).to_owned();
+                [h, bare]
+            })
+            .chain(["localhost".to_owned(), "127.0.0.1".to_owned()])
+            .collect(),
+    );
+
     let router = Router::new()
         // OIDC discovery, JWKS and /oauth/* live at the root, where products expect them.
-        .merge(floor_identity::oidc::router(identity_root))
+        .merge(floor_identity::oidc::router(identity_root.clone()))
+        // OAuth metadata and registration for AI tools, and the MCP server they sign in to.
+        .merge(floor_identity::oauth::router(identity_root))
+        .merge(mcp)
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz).with_state(db))
         .nest("/v1", v1)
@@ -174,18 +194,36 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
                             .get(REQUEST_ID)
                             .and_then(|v| v.to_str().ok())
                             .unwrap_or("-");
-                        tracing::info_span!("http", method = %req.method(), uri = %req.uri(), %request_id)
+                        // The path only: query strings can carry tokens (`?access_token=`).
+                        tracing::info_span!("http", method = %req.method(), path = %req.uri().path(), %request_id)
                     },
                 ))
                 .layer(PropagateRequestIdLayer::new(REQUEST_ID))
                 .layer(CatchPanicLayer::new())
-                .layer(TimeoutLayer::with_status_code(
-                    StatusCode::REQUEST_TIMEOUT,
-                    request_timeout,
-                ))
+                .layer(middleware::from_fn_with_state(request_timeout, time_limit))
                 // Extractors read at most this; a route can allow more (worker deploys).
                 .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES)),
         )
+}
+
+/// Hosted models can think for minutes: chat gets longer than the usual request time.
+const AI_CHAT_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Answer 408 when a request takes longer than its limit (to start its response).
+async fn time_limit(
+    State(limit): State<Duration>,
+    req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    let limit = if req.uri().path().ends_with("/ai/chat") {
+        limit.max(AI_CHAT_TIMEOUT)
+    } else {
+        limit
+    };
+    match tokio::time::timeout(limit, next.run(req)).await {
+        Ok(res) => res,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
 }
 
 /// Liveness: the process is up and serving.
@@ -213,7 +251,11 @@ async fn readyz(State(db): State<PgPool>) -> impl IntoResponse {
         Ok(Err(e)) => HealthCheck {
             name: "postgres".into(),
             ok: false,
-            detail: Some(e.to_string()),
+            // Anyone can read /readyz: the detail goes to the log, not to them.
+            detail: {
+                tracing::warn!(error = %e, "readiness: postgres");
+                Some("unreachable".into())
+            },
         },
         Err(_) => HealthCheck {
             name: "postgres".into(),

@@ -562,17 +562,34 @@ async fn attempt(s: &NotifyState, r: Row) -> Result<()> {
                 resp.code(),
                 resp.message().collect::<Vec<_>>().join(" ")
             );
-            record(
-                s,
-                r.id,
-                MessageStatus::Sent,
-                Some(format!("accepted by the relay: {answer}")),
-                None,
-                None,
-                Some(answer),
-                true,
-            )
-            .await?;
+            // It is sent: never let a failed write put it back in the queue (it would go out
+            // twice). Ride out a database blip instead.
+            let mut tries = 0;
+            loop {
+                let done = record(
+                    s,
+                    r.id,
+                    MessageStatus::Sent,
+                    Some(format!("accepted by the relay: {answer}")),
+                    None,
+                    None,
+                    Some(answer.clone()),
+                    true,
+                )
+                .await;
+                match done {
+                    Ok(()) => break,
+                    Err(e) if tries < 5 => {
+                        tries += 1;
+                        tracing::warn!(message = %r.id, error = %e, "recording a sent email failed; retrying");
+                        tokio::time::sleep(Duration::from_secs(2u64 << tries)).await;
+                    }
+                    Err(e) => {
+                        tracing::error!(message = %r.id, error = %e, "a sent email could not be recorded as sent");
+                        return Ok(());
+                    }
+                }
+            }
         }
         Err(e) if e.is_permanent() => {
             let why = describe(&e);
@@ -678,6 +695,10 @@ pub async fn run_due(s: &NotifyState) -> Result<usize> {
     Ok(n)
 }
 
+/// How long a message may wait to be sent (no number to send it from, its domain not passing
+/// SPF and DKIM): after that it would only arrive when it no longer means anything.
+pub const GIVE_UP_AFTER_HOURS: i32 = 48;
+
 async fn recover(s: &NotifyState) -> Result<()> {
     sqlx::query(
         "UPDATE notify.messages SET status = 'queued', next_attempt_at = now()
@@ -685,6 +706,25 @@ async fn recover(s: &NotifyState) -> Result<()> {
     )
     .execute(&s.db)
     .await?;
+    let gave_up: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE notify.messages SET status = 'failed', next_attempt_at = NULL, updated_at = now(),
+                error = 'gave up after ' || $1 || ' hours waiting to send'
+                        || coalesce(': ' || error, ''),
+                events = events || jsonb_build_array(jsonb_build_object(
+                    'status', 'failed', 'at', now(),
+                    'note', 'gave up after ' || $1 || ' hours waiting to send'))
+         WHERE status = 'queued' AND direction = 'out'
+           AND created_at < now() - make_interval(hours => $1)
+         RETURNING id",
+    )
+    .bind(GIVE_UP_AFTER_HOURS)
+    .fetch_all(&s.db)
+    .await?;
+    for id in gave_up {
+        if let Ok(r) = row(s, id).await {
+            announce(s, &r.message());
+        }
+    }
     Ok(())
 }
 
@@ -701,11 +741,21 @@ pub(crate) fn spawn(s: NotifyState) {
             let _ = tokio::time::timeout(Duration::from_secs(5), worker.wake.notified()).await;
         }
     });
+    // Stuck messages go back in the queue (and old ones give up) every minute.
+    let recovering = s.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            if let Err(e) = recover(&recovering).await {
+                tracing::warn!(error = %e, "recovering stuck messages failed");
+            }
+        }
+    });
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
         loop {
             tick.tick().await;
-            let _ = recover(&s).await;
             floor_jobs::platform::run(&s.db, "notify.retention", "hourly", async {
                 let done = sqlx::query(
                     "DELETE FROM notify.messages WHERE created_at < now() - make_interval(days => $1)

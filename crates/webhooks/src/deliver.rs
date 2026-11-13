@@ -117,6 +117,19 @@ async fn attempt(s: &WebhooksState, j: Job) -> Result<()> {
         .await?;
         return Ok(());
     }
+    if let Err(why) = s.check_target(&j.url) {
+        sqlx::query(
+            "UPDATE webhooks.deliveries SET status = 'failed', attempts = $2, last_error = $3,
+                    updated_at = now(), next_attempt_at = NULL
+             WHERE id = $1",
+        )
+        .bind(j.id)
+        .bind(attempt_no)
+        .bind(why)
+        .execute(&s.db)
+        .await?;
+        return Ok(());
+    }
     let payload = body(j.event_id, &j.kind, &j.project, j.event_at, &j.data).to_string();
     let secret = endpoints::open_secret(s, j.project_id, j.endpoint_id, j.key_id, j.secret)?;
     let t = OffsetDateTime::now_utc().unix_timestamp();
@@ -197,13 +210,16 @@ async fn attempt(s: &WebhooksState, j: Job) -> Result<()> {
     Ok(())
 }
 
-/// Claim due deliveries and attempt them concurrently; returns how many ran.
-pub async fn run_due(s: &WebhooksState) -> Result<usize> {
-    let jobs: Vec<Job> = sqlx::query_as(
+/// Claim up to `limit` due deliveries. An endpoint gets at most 4 in flight, so one that
+/// never answers can't take every slot.
+async fn claim(s: &WebhooksState, limit: i64) -> Result<Vec<Job>> {
+    Ok(sqlx::query_as(
         "WITH due AS (
-            SELECT id FROM webhooks.deliveries
-            WHERE status IN ('pending', 'retrying') AND next_attempt_at <= now()
-            ORDER BY next_attempt_at LIMIT $1
+            SELECT d.id FROM webhooks.deliveries d
+            WHERE d.status IN ('pending', 'retrying') AND d.next_attempt_at <= now()
+              AND (SELECT count(*) FROM webhooks.deliveries x
+                    WHERE x.endpoint_id = d.endpoint_id AND x.status = 'delivering') < 4
+            ORDER BY d.next_attempt_at LIMIT $1
             FOR UPDATE SKIP LOCKED
          ), claimed AS (
             UPDATE webhooks.deliveries d SET status = 'delivering', updated_at = now()
@@ -218,21 +234,67 @@ pub async fn run_due(s: &WebhooksState) -> Result<usize> {
          JOIN webhooks.endpoints e ON e.id = c.endpoint_id
          JOIN core.projects p ON p.id = ev.project_id",
     )
-    .bind(BATCH)
+    .bind(limit)
     .fetch_all(&s.db)
-    .await?;
-    let n = jobs.len();
-    let mut set = tokio::task::JoinSet::new();
-    for j in jobs {
-        let s = s.clone();
-        set.spawn(async move {
-            let id = j.id;
-            if let Err(e) = attempt(&s, j).await {
-                tracing::warn!(delivery = %id, error = %e, "webhook attempt failed to record");
-            }
-        });
+    .await?)
+}
+
+/// Attempt `j` in its own task, holding a slot until it is done.
+fn start(
+    s: &WebhooksState,
+    j: Job,
+    slot: tokio::sync::OwnedSemaphorePermit,
+) -> tokio::task::JoinHandle<()> {
+    let s = s.clone();
+    tokio::spawn(async move {
+        let id = j.id;
+        if let Err(e) = attempt(&s, j).await {
+            tracing::warn!(delivery = %id, error = %e, "webhook attempt failed to record");
+        }
+        drop(slot);
+        // A slot is free: there may be more waiting.
+        s.wake.notify_one();
+    })
+}
+
+/// Start as many due deliveries as there are free slots, without waiting for them; returns how
+/// many started.
+async fn fill_slots(s: &WebhooksState) -> Result<usize> {
+    let free = s.slots.available_permits().min(BATCH as usize);
+    if free == 0 {
+        return Ok(0);
     }
-    while set.join_next().await.is_some() {}
+    let jobs = claim(s, free as i64).await?;
+    let n = jobs.len();
+    for j in jobs {
+        let slot = s
+            .slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|e| floor_core::Error::Internal(e.into()))?;
+        start(s, j, slot);
+    }
+    Ok(n)
+}
+
+/// Claim due deliveries, attempt them, and wait for them all; returns how many ran.
+pub async fn run_due(s: &WebhooksState) -> Result<usize> {
+    let jobs = claim(s, BATCH).await?;
+    let n = jobs.len();
+    let mut handles = Vec::with_capacity(n);
+    for j in jobs {
+        let slot = s
+            .slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|e| floor_core::Error::Internal(e.into()))?;
+        handles.push(start(s, j, slot));
+    }
+    for h in handles {
+        let _ = h.await;
+    }
     Ok(n)
 }
 
@@ -268,7 +330,8 @@ pub(crate) fn spawn(s: WebhooksState) {
     tokio::spawn(async move {
         let _ = recover(&worker).await;
         loop {
-            match run_due(&worker).await {
+            // Deliveries run in their own tasks; a slow endpoint holds only its own slots.
+            match fill_slots(&worker).await {
                 // A full batch: there may be more waiting.
                 Ok(n) if n as i64 >= BATCH => continue,
                 Ok(_) => {}

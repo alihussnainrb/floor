@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { CheckCircle2Icon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useLocation, useParams } from 'react-router'
 
 import { AuthLayout, PasswordInput } from '@/components/AuthLayout'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,11 @@ const MIN_PASSWORD = 10
 
 /** Opened from an invite or password-reset link: set a password, then sign in. */
 export function Welcome() {
-  const { token = '' } = useParams()
+  // `/welcome#flk_…`: the fragment never reaches a server or its logs. (Older links carried
+  // the token in the path.)
+  const { token: fromPath = '' } = useParams()
+  const { hash } = useLocation()
+  const token = hash.length > 1 ? decodeURIComponent(hash.slice(1)) : fromPath
   const info = useQuery({
     queryKey: ['link', token],
     queryFn: () => api.linkInfo(token),

@@ -144,11 +144,23 @@ async fn keys_list(
     Ok(Json(keys::list(&s.db, &slug).await?))
 }
 
+/// Signing keys decide what devices install: operators manage them, not CI's service client.
+fn operator_only(who: &Principal) -> Result<()> {
+    match who {
+        Principal::AdminToken | Principal::Operator { .. } => Ok(()),
+        _ => Err(floor_core::Error::forbidden(
+            "only an operator can change signing keys",
+        )),
+    }
+}
+
 async fn keys_add(
     State(s): State<ReleasesState>,
     Path(slug): Path<String>,
+    Extension(who): Extension<Principal>,
     Json(input): Json<AddSigningKey>,
 ) -> Result<(StatusCode, Json<SigningKey>)> {
+    operator_only(&who)?;
     Ok((
         StatusCode::CREATED,
         Json(keys::add(&s.db, &slug, input).await?),
@@ -158,7 +170,9 @@ async fn keys_add(
 async fn keys_revoke(
     State(s): State<ReleasesState>,
     Path((slug, name)): Path<(String, String)>,
+    Extension(who): Extension<Principal>,
 ) -> Result<StatusCode> {
+    operator_only(&who)?;
     keys::revoke(&s.db, &slug, &name).await?;
     Ok(StatusCode::NO_CONTENT)
 }

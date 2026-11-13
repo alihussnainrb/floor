@@ -357,11 +357,22 @@ async fn install_extensions(s: &DataState, name: &str, extensions: &[String]) ->
     if extensions.is_empty() {
         return Ok(());
     }
-    let mut conn = PgConnection::connect_with(&s.postgres_options.clone().database(name)).await?;
+    // The admin is in a database the project owns: resolve nothing through its schemas, and
+    // put extensions in public explicitly.
+    let mut conn = PgConnection::connect_with(
+        &s.postgres_options
+            .clone()
+            .database(name)
+            .options([("search_path", "pg_catalog")]),
+    )
+    .await?;
     for e in extensions {
         exec(
             &mut conn,
-            format!("CREATE EXTENSION IF NOT EXISTS {} CASCADE", ident(e)),
+            format!(
+                "CREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA public CASCADE",
+                ident(e)
+            ),
         )
         .await?;
     }
@@ -421,6 +432,32 @@ fn connection(s: &DataState, r: &Row, password: String) -> Connection {
         password,
         namespace: r.name.clone(),
     }
+}
+
+/// Connection options for the project's own role in its database. Floor writes into a
+/// project's database only as that role: the role owns the database, so anything it can put
+/// there (a trigger, a function shadowing a built-in) must never run with admin rights.
+pub(crate) fn role_options(
+    s: &DataState,
+    project_id: Uuid,
+    database: &str,
+    role: &str,
+    key_id: i16,
+    sealed_password: Vec<u8>,
+) -> Result<sqlx::postgres::PgConnectOptions> {
+    let sealed = Sealed {
+        key_id,
+        bytes: sealed_password,
+    };
+    let pw = String::from_utf8(s.secrets.open(project_id, SEAL_NAME, &sealed)?)
+        .map_err(|e| Error::Internal(e.into()))?;
+    Ok(s.postgres_options
+        .clone()
+        .database(database)
+        .username(role)
+        .password(&pw)
+        // A schema the tenant controls must not decide which functions resolve.
+        .options([("search_path", "public")]))
 }
 
 /// Connection details, password included (operators and the project's service clients).

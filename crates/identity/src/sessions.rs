@@ -79,19 +79,25 @@ pub struct SessionUser {
 /// Look up an unexpired session of this kind for an active user, and note that it was used
 /// (at most once a minute, to keep writes down).
 pub async fn authenticate(db: &PgPool, token: &str, kind: Kind) -> Result<Option<SessionUser>> {
-    let row: Option<(Uuid, Uuid, String, bool, OffsetDateTime)> = sqlx::query_as(
-        "UPDATE identity.sessions s
-            SET last_seen_at = CASE WHEN s.last_seen_at < now() - interval '1 minute'
-                                    THEN now() ELSE s.last_seen_at END
-           FROM identity.users u
+    let row: Option<(Uuid, Uuid, String, bool, OffsetDateTime, bool)> = sqlx::query_as(
+        "SELECT s.id, u.id, u.email, u.operator, s.created_at,
+                s.last_seen_at < now() - interval '1 minute'
+           FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id
           WHERE s.token_hash = $1 AND s.kind = $2 AND s.expires_at > now()
-            AND u.id = s.user_id AND u.status = 'active'
-      RETURNING s.id, u.id, u.email, u.operator, s.created_at",
+            AND u.status = 'active'",
     )
     .bind(tokens::hash(token))
     .bind(kind.as_str())
     .fetch_optional(db)
     .await?;
+    // A write only when last_seen_at is a minute old, not on every request.
+    if let Some((id, .., true)) = &row {
+        sqlx::query("UPDATE identity.sessions SET last_seen_at = now() WHERE id = $1")
+            .bind(id)
+            .execute(db)
+            .await?;
+    }
+    let row = row.map(|(a, b, c, d, e, _)| (a, b, c, d, e));
     Ok(row.map(
         |(session_id, user_id, email, operator, created_at)| SessionUser {
             session_id,

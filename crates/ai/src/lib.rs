@@ -61,12 +61,37 @@ impl Default for AiConfig {
     }
 }
 
+type InFlight = Arc<std::sync::Mutex<std::collections::HashMap<(Uuid, &'static str), i64>>>;
+
 #[derive(Clone)]
 pub struct AiState {
     pub db: PgPool,
     pub secrets: SecretBox,
     pub config: Arc<AiConfig>,
     http: reqwest::Client,
+    /// Tokens (chat) or images (ocr) that calls in flight may still use, per project.
+    in_flight: InFlight,
+    /// Limit checks one at a time, so a check and its reservation can't be split.
+    checking: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// What a call in flight holds against its project's limit, given back when it ends.
+struct Reserved {
+    in_flight: InFlight,
+    key: (Uuid, &'static str),
+    amount: i64,
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        let mut g = self.in_flight.lock().expect("in-flight lock");
+        if let Some(n) = g.get_mut(&self.key) {
+            *n -= self.amount;
+            if *n <= 0 {
+                g.remove(&self.key);
+            }
+        }
+    }
 }
 
 /// One recorded request.
@@ -94,6 +119,8 @@ impl AiState {
             secrets,
             config: Arc::new(config),
             http,
+            in_flight: Arc::default(),
+            checking: Arc::default(),
         })
     }
 
@@ -139,8 +166,33 @@ impl AiState {
             .increment((r.input_tokens + r.output_tokens).max(0) as u64);
     }
 
+    /// Refuse when this month's use, with what calls in flight may still use, would pass the
+    /// project's limit; otherwise hold `amount` until the returned guard is dropped.
+    async fn reserve(&self, project_id: Uuid, kind: &'static str, amount: i64) -> Result<Reserved> {
+        let _one_at_a_time = self.checking.lock().await;
+        self.check_limit(project_id, kind).await?;
+        *self
+            .in_flight
+            .lock()
+            .expect("in-flight lock")
+            .entry((project_id, kind))
+            .or_default() += amount;
+        Ok(Reserved {
+            in_flight: self.in_flight.clone(),
+            key: (project_id, kind),
+            amount,
+        })
+    }
+
     /// Refuse when this month's use has reached the project's limit.
-    async fn check_limit(&self, project_id: Uuid, kind: &str) -> Result<()> {
+    async fn check_limit(&self, project_id: Uuid, kind: &'static str) -> Result<()> {
+        let pending = self
+            .in_flight
+            .lock()
+            .expect("in-flight lock")
+            .get(&(project_id, kind))
+            .copied()
+            .unwrap_or(0);
         let (tokens, images, tl, il): (i64, i64, Option<i64>, Option<i64>) = sqlx::query_as(
             "SELECT coalesce((SELECT sum(input_tokens + output_tokens) FROM ai.usage
                                WHERE project_id = $1 AND at >= date_trunc('month', now())), 0)::bigint,
@@ -153,12 +205,12 @@ impl AiState {
         .fetch_one(&self.db)
         .await?;
         match (kind, tl, il) {
-            ("chat", Some(limit), _) if tokens >= limit => Err(Error::TooManyRequests(format!(
-                "this month's AI token limit ({limit}) is used up"
-            ))),
-            ("ocr", _, Some(limit)) if images >= limit => Err(Error::TooManyRequests(format!(
-                "this month's OCR image limit ({limit}) is used up"
-            ))),
+            ("chat", Some(limit), _) if tokens + pending >= limit => Err(Error::TooManyRequests(
+                format!("this month's AI token limit ({limit}) is used up"),
+            )),
+            ("ocr", _, Some(limit)) if images + pending >= limit => Err(Error::TooManyRequests(
+                format!("this month's OCR image limit ({limit}) is used up"),
+            )),
             _ => Ok(()),
         }
     }
@@ -195,76 +247,93 @@ impl AiState {
                 )));
             }
         };
-        self.check_limit(project_id, "chat").await?;
-        let started = Instant::now();
-        let result = match provider {
-            "anthropic" => {
-                let key = self
-                    .key(
-                        project_id,
-                        "ANTHROPIC_API_KEY",
-                        &self.config.anthropic.api_key,
+        // Reserve the most this call can use, so parallel calls can't all pass the check.
+        let estimate = i64::from(max_tokens)
+            + req
+                .messages
+                .iter()
+                .map(|m| m.content.len() as i64 / 4)
+                .sum::<i64>()
+            + req.system.as_ref().map_or(0, |s| s.len() as i64 / 4);
+        let reserved = self.reserve(project_id, "chat", estimate).await?;
+        // The call and its usage record finish even if the caller hangs up: the tokens are spent.
+        let this = self.clone();
+        let caller = caller.to_owned();
+        let task = tokio::spawn(async move {
+            let _reserved = reserved;
+            let started = Instant::now();
+            let result = match provider {
+                "anthropic" => {
+                    let key = this
+                        .key(
+                            project_id,
+                            "ANTHROPIC_API_KEY",
+                            &this.config.anthropic.api_key,
+                        )
+                        .await?;
+                    providers::anthropic(
+                        &this.config.anthropic.base_url,
+                        &key,
+                        &name,
+                        &req,
+                        max_tokens,
+                        this.config.fallbacks,
                     )
-                    .await?;
-                providers::anthropic(
-                    &self.config.anthropic.base_url,
-                    &key,
-                    &name,
-                    &req,
-                    max_tokens,
-                    self.config.fallbacks,
-                )
-                .await
+                    .await
+                }
+                _ => {
+                    let key = this
+                        .key(project_id, "OPENAI_API_KEY", &this.config.openai.api_key)
+                        .await?;
+                    providers::openai(&this.config.openai.base_url, &key, &name, &req, max_tokens)
+                        .await
+                }
+            };
+            let ms = started.elapsed().as_millis() as i64;
+            match result {
+                Ok(a) => {
+                    this.record(Record {
+                        project_id,
+                        kind: "chat",
+                        provider,
+                        model: &a.model,
+                        input_tokens: a.usage.input_tokens,
+                        output_tokens: a.usage.output_tokens,
+                        images: 0,
+                        started,
+                        error: None,
+                        caller: &caller,
+                    })
+                    .await;
+                    Ok(ChatResponse {
+                        text: a.text,
+                        model: a.model,
+                        provider: provider.to_owned(),
+                        stop_reason: a.stop_reason,
+                        usage: a.usage,
+                        ms,
+                    })
+                }
+                Err(e) => {
+                    this.record(Record {
+                        project_id,
+                        kind: "chat",
+                        provider,
+                        model: &name,
+                        input_tokens: 0,
+                        output_tokens: 0,
+                        images: 0,
+                        started,
+                        error: Some(e.to_string()),
+                        caller: &caller,
+                    })
+                    .await;
+                    Err(e)
+                }
             }
-            _ => {
-                let key = self
-                    .key(project_id, "OPENAI_API_KEY", &self.config.openai.api_key)
-                    .await?;
-                providers::openai(&self.config.openai.base_url, &key, &name, &req, max_tokens).await
-            }
-        };
-        let ms = started.elapsed().as_millis() as i64;
-        match result {
-            Ok(a) => {
-                self.record(Record {
-                    project_id,
-                    kind: "chat",
-                    provider,
-                    model: &a.model,
-                    input_tokens: a.usage.input_tokens,
-                    output_tokens: a.usage.output_tokens,
-                    images: 0,
-                    started,
-                    error: None,
-                    caller,
-                })
-                .await;
-                Ok(ChatResponse {
-                    text: a.text,
-                    model: a.model,
-                    provider: provider.to_owned(),
-                    stop_reason: a.stop_reason,
-                    usage: a.usage,
-                    ms,
-                })
-            }
-            Err(e) => {
-                self.record(Record {
-                    project_id,
-                    kind: "chat",
-                    provider,
-                    model: &name,
-                    input_tokens: 0,
-                    output_tokens: 0,
-                    images: 0,
-                    started,
-                    error: Some(e.to_string()),
-                    caller,
-                })
-                .await;
-                Err(e)
-            }
-        }
+        });
+        task.await
+            .map_err(|e| Error::Internal(anyhow::anyhow!("the AI call stopped: {e}")))?
     }
 
     pub async fn ocr(&self, slug: &str, image: bytes::Bytes, caller: &str) -> Result<OcrResult> {
@@ -272,7 +341,7 @@ impl AiState {
         let Some(url) = &self.config.ocr_url else {
             return Err(Error::invalid("OCR is off: floord has no [ai] ocr_url"));
         };
-        self.check_limit(project_id, "ocr").await?;
+        let _reserved = self.reserve(project_id, "ocr", 1).await?;
         let started = Instant::now();
         let mut call = self
             .http

@@ -285,12 +285,37 @@ pub async fn create(
     })
 }
 
-/// Read the upload back from storage and check size, hash and signature.
+/// Read the upload back from storage and check size, hash and signature. A large file can take
+/// longer than a request may: after 20 seconds this answers with the release as it is (still
+/// pending) and the check carries on; ask again for the result.
 pub async fn verify(s: &ReleasesState, slug: &str, id: Uuid) -> Result<Release> {
     let r = row(s, slug, id).await?;
     if r.status == "verified" {
         return to_api(s, r).await;
     }
+    let first = {
+        let mut g = s.verifying.lock().expect("verifying lock");
+        g.insert(id)
+    };
+    if !first {
+        return to_api(s, r).await;
+    }
+    let (s2, slug2) = (s.clone(), slug.to_owned());
+    let task = tokio::spawn(async move {
+        let r = verify_now(&s2, &slug2, id).await;
+        s2.verifying.lock().expect("verifying lock").remove(&id);
+        r
+    });
+    match tokio::time::timeout(std::time::Duration::from_secs(20), task).await {
+        Ok(joined) => {
+            joined.map_err(|e| Error::Internal(anyhow::anyhow!("verifying stopped: {e}")))?
+        }
+        Err(_) => to_api(s, row(s, slug, id).await?).await,
+    }
+}
+
+async fn verify_now(s: &ReleasesState, slug: &str, id: Uuid) -> Result<Release> {
+    let r = row(s, slug, id).await?;
     let Some(data) = &s.data else {
         return Err(Error::invalid("releases need blob storage (data.blob)"));
     };
@@ -320,6 +345,11 @@ pub async fn verify(s: &ReleasesState, slug: &str, id: Uuid) -> Result<Release> 
             res.status()
         )));
     }
+    let etag = res
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     let mut hasher = Sha256::new();
     let mut size: i64 = 0;
     while let Some(chunk) = res
@@ -358,10 +388,11 @@ pub async fn verify(s: &ReleasesState, slug: &str, id: Uuid) -> Result<Release> 
         (None, Some((key_id, name))) => {
             sqlx::query(
                 "UPDATE releases.releases SET status = 'verified', problem = NULL, key_id = $2,
-                        verified_at = now() WHERE id = $1",
+                        verified_at = now(), etag = $3 WHERE id = $1",
             )
             .bind(id)
             .bind(key_id)
+            .bind(&etag)
             .execute(&s.db)
             .await?;
             event(s, id, &format!("Verified: signed by {name}"), None).await;

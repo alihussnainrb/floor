@@ -41,6 +41,14 @@ pub fn operator_router(state: IdentityState) -> Router {
             get(list_sessions).delete(revoke_sessions),
         )
         .route("/users/{id}/events", get(list_events))
+        .route(
+            "/access-tokens",
+            get(list_access_tokens).post(create_access_token),
+        )
+        .route(
+            "/access-tokens/{id}",
+            axum::routing::delete(revoke_access_token),
+        )
         .route("/invites", post(invite))
         .route("/projects/{slug}/roles", get(list_roles).put(set_role_defs))
         .route(
@@ -58,11 +66,63 @@ pub fn operator_router(state: IdentityState) -> Router {
         .with_state(state)
 }
 
+// --- personal access tokens -----------------------------------------------------------------
+
+/// Every operator's tokens (to revoke a leaked one), or only the caller's with `?mine=true`.
+async fn list_access_tokens(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<Vec<crate::access_tokens::AccessToken>>> {
+    let mine = match (&p, q.get("mine").map(String::as_str)) {
+        (Principal::Operator { user_id, .. }, Some("true")) => Some(*user_id),
+        _ => None,
+    };
+    Ok(Json(crate::access_tokens::list(&s.db, mine).await?))
+}
+
+/// A new token for the signed-in operator. Only from a console session: a token can't make
+/// more tokens, and the admin token belongs to no one.
+async fn create_access_token(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    headers: HeaderMap,
+    Json(body): Json<crate::access_tokens::CreateAccessToken>,
+) -> Result<(StatusCode, Json<crate::access_tokens::NewAccessToken>)> {
+    let from_token = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with(&format!("Bearer {}", crate::access_tokens::PREFIX)));
+    let Principal::Operator { user_id, .. } = p else {
+        return Err(Error::forbidden(
+            "sign in as an operator to make an access token; the admin token belongs to no one",
+        ));
+    };
+    if from_token {
+        return Err(Error::forbidden(
+            "an access token can't make access tokens; use the console or `floor login`",
+        ));
+    }
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::access_tokens::create(&s.db, user_id, body).await?),
+    ))
+}
+
+async fn revoke_access_token(
+    State(s): State<IdentityState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::access_tokens::AccessToken>> {
+    Ok(Json(crate::access_tokens::revoke(&s.db, id).await?))
+}
+
 /// Routes anyone can call: sign-in, one-time links and the hosted product sign-in page.
 pub fn public_router(state: IdentityState) -> Router {
     Router::new()
         .route("/auth/login", post(login))
-        .route("/auth/links/{token}", get(link_info).post(redeem_link))
+        // The token travels in the body, never the path: paths end up in access logs.
+        .route("/auth/links/info", post(link_info))
+        .route("/auth/links/redeem", post(redeem_link))
         .with_state(state.clone())
         .merge(crate::oidc::signin_router(state))
 }
@@ -102,25 +162,51 @@ async fn rotate_client_secret(
     }))
 }
 
+/// The client's address as Floor's gateway saw it (it sets `X-Real-IP` itself), for
+/// throttling; none when floord is reached directly.
+pub(crate) fn client_address(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| {
+            headers
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit(',').next())
+        })
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// Count an attempt from this client address (sign-ins, one-time links).
+pub(crate) fn throttle_address(s: &IdentityState, headers: &HeaderMap) -> Result<()> {
+    match client_address(headers) {
+        Some(ip) => s
+            .limiter
+            .begin(&format!("ip:{ip}"), crate::limiter::MAX_PER_ADDRESS),
+        None => Ok(()),
+    }
+}
+
 /// Check an email and password, with throttling, and return the active account behind them.
 /// Wrong, unknown and not-yet-activated accounts all look the same: 401.
 pub(crate) async fn check_password(
     s: &IdentityState,
+    headers: &HeaderMap,
     raw_email: &str,
     password_plain: String,
 ) -> Result<(String, users::Credentials)> {
     let email = validate::normalize_email(raw_email);
-    s.limiter.check(&email)?;
+    throttle_address(s, headers)?;
+    // Counted before checking, forgiven on success.
+    s.limiter.begin(&email, crate::limiter::MAX_FAILURES)?;
 
     let creds = users::credentials(&s.db, &email).await?;
     let hash = creds.as_ref().and_then(|c| c.password_hash.clone());
-    let ok = password::verify_blocking(password_plain, hash).await;
+    let ok = password::verify_blocking(password_plain, hash).await?;
     let creds = match creds {
         Some(c) if ok => c,
-        _ => {
-            s.limiter.fail(&email);
-            return Err(Error::Unauthorized);
-        }
+        _ => return Err(Error::Unauthorized),
     };
     match creds.status {
         UserStatus::Active => {}
@@ -136,7 +222,7 @@ async fn login(
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>> {
-    let (email, creds) = check_password(&s, &body.email, body.password).await?;
+    let (email, creds) = check_password(&s, &headers, &body.email, body.password).await?;
     if !creds.operator {
         return Err(Error::forbidden(
             "this account isn't a platform operator, so it can't use the Floor console",
@@ -193,19 +279,34 @@ async fn logout(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(serde::Deserialize)]
+struct LinkToken {
+    token: String,
+}
+
 async fn link_info(
     State(s): State<IdentityState>,
-    Path(token): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<LinkToken>,
 ) -> Result<Json<LinkInfo>> {
-    Ok(Json(links::info(&s.db, &token).await?))
+    throttle_address(&s, &headers)?;
+    Ok(Json(links::info(&s.db, &body.token).await?))
+}
+
+#[derive(serde::Deserialize)]
+struct RedeemLink {
+    token: String,
+    #[serde(flatten)]
+    body: UseLink,
 }
 
 async fn redeem_link(
     State(s): State<IdentityState>,
-    Path(token): Path<String>,
-    Json(body): Json<UseLink>,
+    headers: HeaderMap,
+    Json(r): Json<RedeemLink>,
 ) -> Result<Json<User>> {
-    Ok(Json(links::redeem(&s.db, &token, body).await?))
+    throttle_address(&s, &headers)?;
+    Ok(Json(links::redeem(&s.db, &r.token, r.body).await?))
 }
 
 async fn list_orgs(State(s): State<IdentityState>) -> Result<Json<Vec<Org>>> {

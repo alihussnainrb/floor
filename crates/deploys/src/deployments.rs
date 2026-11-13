@@ -242,14 +242,23 @@ pub async fn create(
         }
         _ => {}
     }
-    // A pull request's run can't touch production.
-    if let Principal::Deploy { environment, .. } = who
-        && env == "production"
-        && environment != "production"
+    // A pull request's run can't touch production, or another pull request's previews.
+    if let Principal::Deploy {
+        environment, pr, ..
+    } = who
     {
-        return Err(Error::forbidden(
-            "this run may only deploy previews: production follows the production branch",
-        ));
+        if env == "production" && environment != "production" {
+            return Err(Error::forbidden(
+                "this run may only deploy previews: production follows the production branch",
+            ));
+        }
+        if let Some(own) = pr
+            && input.pr != Some(*own)
+        {
+            return Err(Error::forbidden(format!(
+                "this run belongs to pull request #{own} and may deploy only its previews"
+            )));
+        }
     }
     let project_id = projects::id_for_slug(&s.db, slug).await?;
     let hostname = input
@@ -462,6 +471,22 @@ fn worker_name(p: &Plan) -> String {
 
 /// Make `p` serve: start what it needs, then switch its hostname to it.
 async fn go_live(s: &DeploysState, p: &Plan) -> Result<()> {
+    // One deployment at a time per hostname: two finishing together can't leave the route on
+    // one and the container of the other.
+    let slot = s.live_lock(p.target_id, &p.environment, p.pr);
+    let _held = slot.lock().await;
+    // A preview whose pull request closed while it built stays removed.
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM deploys.deployments WHERE id = $1")
+            .bind(p.id)
+            .fetch_optional(&s.db)
+            .await?;
+    if status.as_deref() != Some("deploying") && status.as_deref() != Some("ready") {
+        return Err(Error::conflict(format!(
+            "this deployment is {}",
+            status.as_deref().unwrap_or("gone")
+        )));
+    }
     let host = hostname(s, p)?;
     let mut upstream = None;
     let mut worker = None;
@@ -585,6 +610,55 @@ async fn go_live(s: &DeploysState, p: &Plan) -> Result<()> {
     github::report(s, p.id);
     if let Some(old) = previous_container {
         apps::stop(s, &old).await;
+    }
+    Ok(())
+}
+
+/// Whether `who` may fill deployment `id` (upload its files or image). CI's token must match
+/// what the deployment is for: a preview run can't fill a production deployment (which runs
+/// with production's variables), another repository's, or another pull request's.
+pub async fn check_filler(s: &DeploysState, slug: &str, id: Uuid, who: &Principal) -> Result<()> {
+    let Principal::Deploy {
+        environment,
+        repository,
+        pr,
+        ..
+    } = who
+    else {
+        return Ok(());
+    };
+    let row: Option<(String, Option<String>, Option<i32>)> = sqlx::query_as(
+        "SELECT d.environment, d.repository, d.pr FROM deploys.deployments d
+           JOIN deploys.targets t ON t.id = d.target_id
+           JOIN core.projects p ON p.id = t.project_id
+          WHERE p.slug = $1 AND d.id = $2",
+    )
+    .bind(slug)
+    .bind(id)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((env, repo, dpr)) = row else {
+        return Err(Error::not_found("deployment not found"));
+    };
+    if env == "production" && environment != "production" {
+        return Err(Error::forbidden(
+            "this run may only deploy previews: production follows the production branch",
+        ));
+    }
+    if repo
+        .as_deref()
+        .is_some_and(|r| !r.eq_ignore_ascii_case(repository))
+    {
+        return Err(Error::forbidden(
+            "this deployment was announced by another repository",
+        ));
+    }
+    if let Some(own) = pr
+        && dpr != Some(*own)
+    {
+        return Err(Error::forbidden(format!(
+            "this run belongs to pull request #{own} and may fill only its previews"
+        )));
     }
     Ok(())
 }
@@ -832,16 +906,39 @@ pub async fn remove_target(s: &DeploysState, slug: &str, name: &str) -> Result<u
 }
 
 /// A pull request closed: its previews stop and their files and containers go.
-pub async fn remove_previews(s: &DeploysState, slug: &str, pr: i32) -> Result<usize> {
+/// Remove pull request `pr`'s previews: of one repository (a closed PR, CI), or of every
+/// repository in the project (an operator).
+pub async fn remove_previews(
+    s: &DeploysState,
+    slug: &str,
+    pr: i32,
+    repository: Option<&str>,
+) -> Result<usize> {
     let project_id = projects::id_for_slug(&s.db, slug).await?;
+    // Wait for any of this PR's previews that are going live, so none comes back afterwards.
+    let targets: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM deploys.targets WHERE project_id = $1 ORDER BY id")
+            .bind(project_id)
+            .fetch_all(&s.db)
+            .await?;
+    let slots: Vec<_> = targets
+        .iter()
+        .map(|t| s.live_lock(*t, "preview", pr))
+        .collect();
+    let mut held = Vec::with_capacity(slots.len());
+    for slot in &slots {
+        held.push(slot.lock().await);
+    }
     let active: Vec<(Uuid, Uuid, String, Value, String)> = sqlx::query_as(
         "SELECT a.target_id, d.id, t.kind, d.artifact, t.name FROM deploys.active a
            JOIN deploys.targets t ON t.id = a.target_id
            JOIN deploys.deployments d ON d.id = a.deployment_id
-          WHERE t.project_id = $1 AND a.environment = 'preview' AND a.pr = $2",
+          WHERE t.project_id = $1 AND a.environment = 'preview' AND a.pr = $2
+            AND ($3::text IS NULL OR lower(d.repository) = lower($3))",
     )
     .bind(project_id)
     .bind(pr)
+    .bind(repository)
     .fetch_all(&s.db)
     .await?;
     for (target_id, _, kind, artifact, name) in &active {
@@ -867,10 +964,12 @@ pub async fn remove_previews(s: &DeploysState, slug: &str, pr: i32) -> Result<us
            FROM deploys.targets t
           WHERE t.id = d.target_id AND t.project_id = $1 AND d.environment = 'preview' AND d.pr = $2
             AND d.status <> 'removed'
+            AND ($3::text IS NULL OR lower(d.repository) = lower($3))
          RETURNING d.id, d.artifact",
     )
     .bind(project_id)
     .bind(pr)
+    .bind(repository)
     .fetch_all(&s.db)
     .await?;
     for (id, artifact) in &all {

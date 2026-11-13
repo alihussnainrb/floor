@@ -36,12 +36,24 @@ impl Credentials {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(&path, toml::to_string(self)?)?;
+        // Created private, not made private after the token is already in it.
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&path)
+            .with_context(|| format!("writing {}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            // An older file keeps its mode through `open`: tighten it too.
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
+        std::io::Write::write_all(&mut file, toml::to_string(self)?.as_bytes())?;
         Ok(path)
     }
 }

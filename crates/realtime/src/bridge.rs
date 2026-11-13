@@ -7,8 +7,8 @@
 //! hub. It also publishes desired config (retained) and commands to devices.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
@@ -38,7 +38,10 @@ pub struct BridgeConfig {
     pub emqx_api_secret: Option<String>,
 }
 
-#[derive(Default)]
+/// Device messages being saved at once. A device flooding `health` gets the rest dropped (and
+/// counted) instead of piling up tasks that wait on the database.
+const SAVING_AT_ONCE: usize = 64;
+
 pub struct BridgeStatus {
     pub configured: AtomicBool,
     pub connected: AtomicBool,
@@ -49,6 +52,36 @@ pub struct BridgeStatus {
     seen: Mutex<HashMap<(String, String), OffsetDateTime>>,
     /// The live connection, for publishing to devices.
     client: Mutex<Option<AsyncClient>>,
+    saving: Arc<tokio::sync::Semaphore>,
+    /// Device messages dropped because saving was saturated.
+    pub dropped: AtomicU64,
+}
+
+impl Default for BridgeStatus {
+    fn default() -> Self {
+        Self {
+            configured: AtomicBool::default(),
+            connected: AtomicBool::default(),
+            messages: AtomicU64::default(),
+            since: Mutex::default(),
+            last_error: Mutex::default(),
+            seen: Mutex::default(),
+            client: Mutex::default(),
+            saving: Arc::new(tokio::sync::Semaphore::new(SAVING_AT_ONCE)),
+            dropped: AtomicU64::default(),
+        }
+    }
+}
+
+/// A slot to save one device message in, or None (and counted) when saving is saturated.
+fn saving_slot(s: &RealtimeState) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    match s.bridge.saving.clone().try_acquire_owned() {
+        Ok(p) => Some(p),
+        Err(_) => {
+            s.bridge.dropped.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
 }
 
 impl BridgeStatus {
@@ -197,7 +230,9 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
             floor_data::ingest::offer(data, project, topic, payload, now);
         }
     }
+    // Retained messages replayed on (re)connect are old news, not what a device says now.
     match rest {
+        _ if retained => {}
         Some("health") => on_health(s, project, hw, payload, now),
         Some("state") => on_state(s, project, hw, payload, now),
         Some("cmd/ack") => on_ack(s, project, hw, payload, now),
@@ -206,7 +241,7 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
                 handler(project.to_owned(), hw.to_owned(), payload.to_vec());
             }
         }
-        Some("maps/live") if !retained => {
+        Some("maps/live") => {
             if let Some(handler) = s.maps_live.get() {
                 handler(project.to_owned(), hw.to_owned(), payload.to_vec());
             }
@@ -229,8 +264,10 @@ fn on_health(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: Of
     if !health.is_object() {
         return;
     }
+    let Some(slot) = saving_slot(s) else { return };
     let (s, project, hw) = (s.clone(), project.to_owned(), hw.to_owned());
     tokio::spawn(async move {
+        let _slot = slot;
         match presence::set_health(&s.identity.db, &project, &hw, &health, now).await {
             Ok(Some(id)) => {
                 s.hub.publish(
@@ -251,8 +288,10 @@ fn on_state(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: Off
     let Ok(state) = serde_json::from_slice::<Value>(payload) else {
         return;
     };
+    let Some(slot) = saving_slot(s) else { return };
     let (s, project, hw) = (s.clone(), project.to_owned(), hw.to_owned());
     tokio::spawn(async move {
+        let _slot = slot;
         match control::set_reported(&s.identity.db, &project, &hw, &state, now).await {
             Ok(Some(id)) => {
                 s.hub.publish(
@@ -285,8 +324,10 @@ fn on_ack(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: Offse
     let Ok(ack) = serde_json::from_slice::<Value>(payload) else {
         return;
     };
+    let Some(slot) = saving_slot(s) else { return };
     let (s, project, hw) = (s.clone(), project.to_owned(), hw.to_owned());
     tokio::spawn(async move {
+        let _slot = slot;
         match control::ack(&s.identity.db, &project, &hw, &ack, now).await {
             Ok(Some(c)) => {
                 tracing::info!(device = %hw, command = %c.name, status = ?c.status, "command answered");

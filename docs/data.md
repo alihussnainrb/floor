@@ -45,6 +45,14 @@ run admin or dangerous commands (`FLUSHALL`, `KEYS`, `CONFIG`, `INFO`, `DEBUG`, 
 with `MATCH sl:*` instead of `KEYS`. Clients that run `INFO` on connect (ioredis' ready check)
 log a warning and carry on.
 
+What the key pattern can't stop:
+- **Key names show through `SCAN`.** It names no key, so `SCAN` without `MATCH` lists every
+  project's key names (not their values).
+- **Some commands are refused instead.** `RANDOMKEY` and `PUBSUB CHANNELS`/`NUMPAT` are refused
+  for the same reason.
+- **Real isolation means a separate Valkey.** Keep secrets out of key names. A project that needs
+  more isolation than this gets its own Valkey.
+
 ```bash
 floor cache create sl
 floor cache url sl                   # redis://sl:…@host:6379

@@ -148,6 +148,12 @@ pub async fn exchange(s: &DeploysState, input: GithubTokenExchange) -> Result<De
     } else {
         DeployEnvironment::Preview
     };
+    // `refs/pull/48/merge`: a pull request's run may touch only that PR's previews.
+    let pr = claims["ref"]
+        .as_str()
+        .and_then(|r| r.strip_prefix("refs/pull/"))
+        .and_then(|r| r.split('/').next())
+        .and_then(|n| n.parse::<i32>().ok());
     let env_str = match environment {
         DeployEnvironment::Production => "production",
         DeployEnvironment::Preview => "preview",
@@ -164,6 +170,7 @@ pub async fn exchange(s: &DeploysState, input: GithubTokenExchange) -> Result<De
             "project": project,
             "repository": repository,
             "environment": env_str,
+            "pr": pr,
             "run": claims["run_id"],
             "iat": now.unix_timestamp(),
             "exp": exp.unix_timestamp(),

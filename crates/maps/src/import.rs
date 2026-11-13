@@ -124,7 +124,12 @@ pub async fn from_mapsd(floor: &PgPool, mapsd: &PgPool) -> anyhow::Result<Report
              ON CONFLICT (id) DO UPDATE SET owner = excluded.owner, name = excluded.name,
                     kind = excluded.kind, prefix = excluded.prefix, hash = excluded.hash,
                     origins = excluded.origins, allow_no_origin = excluded.allow_no_origin,
-                    rpm = excluded.rpm, stops_at = excluded.stops_at,
+                    rpm = excluded.rpm,
+                    -- A key revoked on Floor stays revoked: the earlier stop wins.
+                    stops_at = CASE
+                        WHEN maps.keys.stops_at IS NULL THEN excluded.stops_at
+                        WHEN excluded.stops_at IS NULL THEN maps.keys.stops_at
+                        ELSE least(maps.keys.stops_at, excluded.stops_at) END,
                     last_used_at = greatest(maps.keys.last_used_at, excluded.last_used_at)",
         )
         .bind(k.0)

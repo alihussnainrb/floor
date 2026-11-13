@@ -252,6 +252,8 @@ async fn setup(db: &PgPool) -> (Router, NotifyState, Fake) {
     let (url, fake) = fake_openwa().await;
     let hooks =
         floor_webhooks::WebhooksState::new(db.clone(), SecretBox::from_base64(KEY).unwrap())
+            .unwrap()
+            .allowing_private_endpoints()
             .unwrap();
     floor_webhooks::endpoints::create(
         &hooks,

@@ -108,7 +108,10 @@ async fn setup(db: &PgPool) -> (Router, WebhooksState) {
     .await
     .unwrap();
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
-    let hooks = WebhooksState::new(db.clone(), secrets).unwrap();
+    let hooks = WebhooksState::new(db.clone(), secrets)
+        .unwrap()
+        .allowing_private_endpoints()
+        .unwrap();
     (app(db.clone(), hooks.clone()), hooks)
 }
 

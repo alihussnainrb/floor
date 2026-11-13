@@ -17,6 +17,7 @@ mod realtime;
 mod releases;
 mod settings;
 mod storage;
+mod tokens;
 mod webhooks;
 mod whatsapp;
 mod workers;
@@ -77,6 +78,12 @@ enum Command {
     },
     /// Show who the saved token belongs to.
     Whoami,
+    /// Personal access tokens for scripts, CI and AI tools.
+    #[command(subcommand, alias = "token")]
+    Tokens(tokens::TokensCmd),
+    /// Connect Claude Code, Codex or another AI tool to Floor's MCP server.
+    #[command(subcommand)]
+    Mcp(tokens::McpCmd),
     /// Show floord health.
     Status,
     /// Manage InLights accounts.
@@ -246,12 +253,26 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     if let Command::Login { email } = &cli.command {
         return login(endpoint, email.clone()).await;
     }
+    if let Command::Mcp(cmd) = cli.command {
+        return tokens::mcp(&endpoint, cmd);
+    }
 
-    let signed_in = cli.token.is_some() || saved.token.is_some();
-    let client = Client::new(&endpoint, cli.token.clone().or(saved.token))?;
+    // The saved token goes only to the floord it came from: `--endpoint` pointing elsewhere
+    // (a typo, a test server) doesn't get it.
+    let same_place = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+    let saved_token = saved.token.filter(|_| {
+        same_place(
+            saved.endpoint.as_deref().unwrap_or(DEFAULT_ENDPOINT),
+            &endpoint,
+        )
+    });
+    let signed_in = cli.token.is_some() || saved_token.is_some();
+    let client = Client::new(&endpoint, cli.token.clone().or(saved_token))?;
     match cli.command {
         Command::Login { .. } => unreachable!(),
         Command::Whoami => identity::whoami(&client, cli.json).await,
+        Command::Tokens(cmd) => tokens::tokens(&client, cmd, cli.json).await,
+        Command::Mcp(_) => unreachable!(),
         Command::Status => status(&client, &endpoint, cli.json).await,
         Command::Projects(cmd) => projects(&client, cmd, cli.json).await,
         Command::Secrets(cmd) => secrets(&client, cmd, cli.json).await,

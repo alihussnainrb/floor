@@ -507,18 +507,22 @@ pub async fn run_due(s: &NotifyState) -> Result<usize> {
         if let Outcome::Retry(why) = outcome {
             let attempt_no = m.attempts + 1;
             if attempt_no >= messages::MAX_ATTEMPTS {
-                fail(
+                // One message's trouble mustn't strand the others claimed with it.
+                if let Err(e) = fail(
                     s,
                     m.id,
                     &format!("gave up after {attempt_no} attempts: {why}"),
                 )
-                .await?;
+                .await
+                {
+                    tracing::warn!(message = %m.id, error = %e, "recording a failed push failed");
+                }
                 continue;
             }
             let wait = BACKOFF[usize::try_from(attempt_no - 1)
                 .unwrap_or(0)
                 .min(BACKOFF.len() - 1)];
-            sqlx::query(
+            if let Err(e) = sqlx::query(
                 "UPDATE notify.messages SET status = 'queued', attempts = attempts + 1,
                         next_attempt_at = now() + make_interval(secs => $2), error = $3, updated_at = now()
                  WHERE id = $1",
@@ -527,7 +531,10 @@ pub async fn run_due(s: &NotifyState) -> Result<usize> {
             .bind(wait as f64)
             .bind(why.chars().take(500).collect::<String>())
             .execute(&s.db)
-            .await?;
+            .await
+            {
+                tracing::warn!(message = %m.id, error = %e, "re-queueing a push failed");
+            }
         }
     }
     Ok(n)

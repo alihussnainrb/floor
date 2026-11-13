@@ -71,6 +71,10 @@ mqtt_upstream = "127.0.0.1:1883"
 
 # Deploys from CI (docs/deploys.md): previews at <target>-<project>-pr-<n>.preview.localhost,
 # served by the gateway on :8081. Apps run in the local Docker, published on 127.0.0.1.
+# Dev endpoints live on this machine (http://127.0.0.1:…); production refuses private addresses.
+[webhooks]
+allow_private_endpoints = true
+
 [deploys]
 preview_domain = "preview.localhost"
 scheme = "http"

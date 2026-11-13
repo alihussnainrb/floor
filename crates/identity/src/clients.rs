@@ -189,9 +189,10 @@ pub async fn rotate_secret(db: &PgPool, project_slug: &str, client_id: &str) -> 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(crate) struct ClientRecord {
     pub id: Uuid,
-    pub project_id: Uuid,
-    pub project_slug: String,
-    pub project_name: String,
+    /// None for a platform client (an AI tool signing in to Floor itself).
+    pub project_id: Option<Uuid>,
+    pub project_slug: Option<String>,
+    pub project_name: Option<String>,
     pub client_id: String,
     pub name: String,
     pub kind: String,
@@ -204,7 +205,7 @@ pub(crate) async fn find(db: &PgPool, client_id: &str) -> Result<Option<ClientRe
     Ok(sqlx::query_as(
         "SELECT c.id, c.project_id, p.slug AS project_slug, p.name AS project_name, c.client_id,
                 c.name, c.kind, c.redirect_uris, c.post_logout_redirect_uris, c.secret_hash
-         FROM identity.oidc_clients c JOIN core.projects p ON p.id = c.project_id
+         FROM identity.oidc_clients c LEFT JOIN core.projects p ON p.id = c.project_id
          WHERE c.client_id = $1",
     )
     .bind(client_id)
@@ -216,7 +217,7 @@ pub(crate) async fn find_by_id(db: &PgPool, id: Uuid) -> Result<Option<ClientRec
     Ok(sqlx::query_as(
         "SELECT c.id, c.project_id, p.slug AS project_slug, p.name AS project_name, c.client_id,
                 c.name, c.kind, c.redirect_uris, c.post_logout_redirect_uris, c.secret_hash
-         FROM identity.oidc_clients c JOIN core.projects p ON p.id = c.project_id
+         FROM identity.oidc_clients c LEFT JOIN core.projects p ON p.id = c.project_id
          WHERE c.id = $1",
     )
     .bind(id)

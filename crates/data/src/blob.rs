@@ -20,8 +20,8 @@ use floor_core::{Error, Result, projects};
 use reqwest::Url;
 use rusty_s3::actions::{
     AbortMultipartUpload, CompleteMultipartUpload, CreateMultipartUpload, DeleteObject,
-    DeleteObjects, GetObject, HeadBucket, ListObjectsV2, ListParts, ObjectIdentifier, PutObject,
-    UploadPart,
+    DeleteObjects, GetObject, HeadBucket, HeadObject, ListObjectsV2, ListParts, ObjectIdentifier,
+    PutObject, UploadPart,
 };
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use time::OffsetDateTime;
@@ -659,6 +659,30 @@ pub async fn put_bytes(
     )
     .await?;
     Ok(())
+}
+
+/// An object's ETag, or `None` when it doesn't exist.
+pub async fn etag(s: &DataState, slug: &str, key: &str) -> Result<Option<String>> {
+    let st = store(s)?;
+    let key = full_key(slug, key)?;
+    let url = HeadObject::new(&st.bucket, Some(&st.creds), &key).sign(SERVER_SIGN);
+    let res = st.http.head(url).send().await.map_err(|e| {
+        Error::Internal(anyhow::Error::from(e).context("reading from blob storage"))
+    })?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !res.status().is_success() {
+        return Err(Error::Internal(anyhow!(
+            "blob storage answered {}",
+            res.status()
+        )));
+    }
+    Ok(res
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned))
 }
 
 /// Read an object through floord; `None` when it doesn't exist.

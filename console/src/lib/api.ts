@@ -160,6 +160,10 @@ export interface CreateClient {
 
 export interface AuthRequestInfo {
   client_name: string
+  /** An AI tool (MCP client) signing in to Floor itself; only operators can finish it. */
+  platform: boolean
+  /** For an AI tool: floor:read or floor:write. */
+  scope: string
   project_slug: string
   project_name: string
   return_host: string
@@ -916,15 +920,11 @@ export const api = {
     ),
   me: () => request<Me>('GET', '/v1/auth/me'),
   logout: () => request<void>('POST', '/v1/auth/logout'),
+  // The token goes in the body, never the URL: URLs end up in access logs.
   linkInfo: (linkToken: string) =>
-    request<LinkInfo>('GET', `/v1/auth/links/${enc(linkToken)}`, undefined, { anonymous: true }),
+    request<LinkInfo>('POST', '/v1/auth/links/info', { token: linkToken }, { anonymous: true }),
   redeemLink: (linkToken: string, password: string, name?: string) =>
-    request<User>(
-      'POST',
-      `/v1/auth/links/${enc(linkToken)}`,
-      { password, name },
-      { anonymous: true },
-    ),
+    request<User>('POST', '/v1/auth/links/redeem', { token: linkToken, password, name }, { anonymous: true }),
 
   listProjects: () => request<Project[]>('GET', '/v1/projects'),
   getProject: (slug: string) => request<Project>('GET', `/v1/projects/${enc(slug)}`),
@@ -1009,7 +1009,9 @@ export const api = {
     request<ConnectionHistory>('GET', `/v1/devices/${enc(id)}/connection?hours=${hours}`),
   updateDevice: (id: string, body: UpdateDevice) =>
     request<Device>('PATCH', `/v1/devices/${enc(id)}`, body),
-  approveDevice: (id: string) => request<Device>('POST', `/v1/devices/${enc(id)}/approve`),
+  /** Approve with the key fingerprint you saw: refused if the device's key changed since. */
+  approveDevice: (id: string, fingerprint: string) =>
+    request<Device>('POST', `/v1/devices/${enc(id)}/approve`, { fingerprint }),
   revokeDevice: (id: string) => request<Device>('POST', `/v1/devices/${enc(id)}/revoke`),
   deleteDevice: (id: string) => request<void>('DELETE', `/v1/devices/${enc(id)}`),
   listClaimCodes: (slug: string) =>

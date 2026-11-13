@@ -138,7 +138,14 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     settings::load_admin_token(&db, &identity)
         .await
         .context("reading whether the admin token is on")?;
+    floor_identity::spawn_pruner(db.clone());
     let webhooks = floor_webhooks::WebhooksState::new(db.clone(), secrets.clone())?;
+    let webhooks = if cfg.webhooks.allow_private_endpoints {
+        tracing::warn!("webhooks may reach private networks (webhooks.allow_private_endpoints)");
+        webhooks.allowing_private_endpoints()?
+    } else {
+        webhooks
+    };
     webhooks.spawn_worker();
     let notify = floor_notify::NotifyState::new(
         db.clone(),

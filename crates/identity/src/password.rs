@@ -32,12 +32,37 @@ pub fn verify_dummy(password: &str) {
     let _ = verify(password, &DUMMY);
 }
 
-pub async fn hash_blocking(password: String) -> anyhow::Result<String> {
-    tokio::task::spawn_blocking(move || hash(&password)).await?
+/// Argon2 takes about 19 MiB and a core for ~50 ms. Only this many run at once; the rest wait
+/// briefly and are then told to try again, so a burst of sign-ins (anyone can send them) can't
+/// take floord's memory or CPU.
+fn slots() -> &'static tokio::sync::Semaphore {
+    static SLOTS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
+        let n = std::thread::available_parallelism().map_or(2, |n| n.get());
+        tokio::sync::Semaphore::new(n.clamp(2, 8))
+    });
+    &SLOTS
 }
 
-pub async fn verify_blocking(password: String, phc: Option<String>) -> bool {
-    tokio::task::spawn_blocking(move || match phc {
+async fn slot() -> floor_core::Result<tokio::sync::SemaphorePermit<'static>> {
+    match tokio::time::timeout(std::time::Duration::from_secs(5), slots().acquire()).await {
+        Ok(Ok(p)) => Ok(p),
+        _ => Err(floor_core::Error::TooManyRequests(
+            "sign-in is busy; try again in a moment".into(),
+        )),
+    }
+}
+
+pub async fn hash_blocking(password: String) -> floor_core::Result<String> {
+    let _slot = slot().await?;
+    tokio::task::spawn_blocking(move || hash(&password))
+        .await
+        .map_err(|e| floor_core::Error::Internal(e.into()))?
+        .map_err(floor_core::Error::Internal)
+}
+
+pub async fn verify_blocking(password: String, phc: Option<String>) -> floor_core::Result<bool> {
+    let _slot = slot().await?;
+    Ok(tokio::task::spawn_blocking(move || match phc {
         Some(phc) => verify(&password, &phc),
         None => {
             verify_dummy(&password);
@@ -45,7 +70,7 @@ pub async fn verify_blocking(password: String, phc: Option<String>) -> bool {
         }
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(false))
 }
 
 #[cfg(test)]

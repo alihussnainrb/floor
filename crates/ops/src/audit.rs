@@ -24,7 +24,8 @@ const KEEP_DAYS: i32 = 730;
 fn skip(route: &str) -> bool {
     route.ends_with("/renew")
         || route.contains("/invoke")
-        || route.contains("/ai/")
+        || route.ends_with("/ai/chat")
+        || route.ends_with("/ocr")
         || route.ends_with("/messages")
         || route.ends_with("/auth/refresh")
         || route.starts_with("/v1/devices/token")
@@ -120,15 +121,25 @@ fn client(headers: &HeaderMap) -> String {
     }
 }
 
+/// The client's address as Floor's gateway saw it: `X-Real-IP`, which the gateway sets itself
+/// (replacing any the client sent), or else the last `X-Forwarded-For` entry, the one the
+/// nearest proxy added. The first entry is whatever the client chose to write.
 fn ip(headers: &HeaderMap) -> Option<String> {
     headers
-        .get("x-forwarded-for")
+        .get("x-real-ip")
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()))
+        .or_else(|| {
+            headers
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit(',').next())
+        })
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
 }
+
+/// Route parameters that carry a secret (one-time links): never stored.
+const SECRET_PARAMS: &[&str] = &["{token}", "{code}", "{secret}"];
 
 /// The route's parameters, except the project, from the concrete path.
 fn target(route: &str, path: &str) -> (Option<String>, String) {
@@ -139,6 +150,8 @@ fn target(route: &str, path: &str) -> (Option<String>, String) {
     for (r, p) in pairs.into_iter().rev() {
         if r == "{slug}" {
             project = Some(decode(p));
+        } else if SECRET_PARAMS.contains(&r) {
+            parts.push("…".to_owned());
         } else if r.starts_with('{') {
             parts.push(decode(p));
         }
@@ -466,6 +479,14 @@ mod tests {
             ),
             "workers.versions.activate"
         );
+    }
+
+    #[test]
+    fn targets_never_keep_one_time_tokens() {
+        let (_, t) = target("/v1/auth/links/{token}", "/v1/auth/links/flk_secret");
+        assert_eq!(t, "…");
+        assert!(!skip("/v1/ai/limits/{slug}"));
+        assert!(skip("/v1/projects/{slug}/ai/chat"));
     }
 
     #[test]

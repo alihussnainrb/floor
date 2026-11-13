@@ -51,10 +51,14 @@ export function ProductSignIn() {
   }
 
   const project = info.data
+  const agent = project?.platform ?? false
+  const can = project?.scope === 'floor:read' ? 'read' : 'read and change'
   return (
     <AuthLayout
       badge={
-        project ? (
+        agent ? (
+          'Floor'
+        ) : project ? (
           <>
             <ProjectAvatar slug={project.project_slug} size="sm" />
             {project.project_name}
@@ -63,9 +67,17 @@ export function ProductSignIn() {
           'InLights'
         )
       }
-      headline="One account for every InLights product."
-      body="Sign in once with your InLights account and use it across every InLights product you have access to."
-      footer="Secured by Floor · single sign-on for InLights products"
+      headline={agent ? 'Let an AI tool work with Floor.' : 'One account for every InLights product.'}
+      body={
+        agent
+          ? 'Sign in with your operator account to let an AI tool use Floor as you. It gets an access token you can revoke at any time in Settings.'
+          : 'Sign in once with your InLights account and use it across every InLights product you have access to.'
+      }
+      footer={
+        agent
+          ? 'Secured by Floor · only platform operators can sign AI tools in'
+          : 'Secured by Floor · single sign-on for InLights products'
+      }
     >
       <div className="flex w-full max-w-[400px] flex-col gap-[18px]">
         {!requestId || info.error ? (
@@ -85,11 +97,12 @@ export function ProductSignIn() {
           <form onSubmit={submit} className="flex flex-col gap-[18px]" noValidate>
             <div className="flex flex-col gap-1.5">
               <h1 className="m-0 text-[28px] font-extrabold tracking-[-0.01em]">
-                Sign in to {info.data.project_name}
+                {agent ? `Sign in to Floor for ${info.data.client_name}` : `Sign in to ${info.data.project_name}`}
               </h1>
               <p className="m-0 text-subtle">
-                Use your InLights account. You'll go back to {info.data.return_host} after signing
-                in.
+                {agent
+                  ? `${info.data.client_name} will be able to ${can} Floor as you for 30 days. You'll go back to it at ${info.data.return_host}.`
+                  : `Use your InLights account. You'll go back to ${info.data.return_host} after signing in.`}
               </p>
             </div>
             <div className="flex flex-col gap-1.5">
@@ -125,17 +138,21 @@ export function ProductSignIn() {
                 {error}
               </p>
             ) : null}
-            <div className="flex items-center gap-2.5 text-foreground">
-              <Checkbox id="ps-remember" checked={remember} onCheckedChange={(c) => setRemember(c === true)} />
-              <label htmlFor="ps-remember" className="cursor-pointer">
-                Keep me signed in on this device
-              </label>
-            </div>
+            {agent ? null : (
+              <div className="flex items-center gap-2.5 text-foreground">
+                <Checkbox id="ps-remember" checked={remember} onCheckedChange={(c) => setRemember(c === true)} />
+                <label htmlFor="ps-remember" className="cursor-pointer">
+                  Keep me signed in on this device
+                </label>
+              </div>
+            )}
             <Button type="submit" size="lg" disabled={busy}>
               {busy ? 'Signing in…' : 'Sign in'}
             </Button>
             <p className="m-0 border-t border-divider pt-4 text-[13px] text-muted-foreground">
-              {info.data.project_name} never sees your password.
+              {agent
+                ? `${info.data.client_name} never sees your password, only the access token.`
+                : `${info.data.project_name} never sees your password.`}
             </p>
           </form>
         )}

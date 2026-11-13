@@ -101,7 +101,16 @@ pub fn redirect_uri(uri: &str, kind: floor_api::ClientKind) -> Result<()> {
     if rest.is_empty() || uri.chars().any(char::is_whitespace) {
         return bad("is incomplete");
     }
-    let host = rest.split(['/', ':', '?']).next().unwrap_or("");
+    let authority = rest.split(['/', '?']).next().unwrap_or("");
+    // `http://127.0.0.1:1@evil.com/` names evil.com: no user info in a redirect URI.
+    if authority.contains('@') {
+        return bad("can't contain user info (@)");
+    }
+    let host = if authority.starts_with('[') {
+        "["
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
     match scheme {
         "https" if !host.is_empty() => Ok(()),
         "http" if matches!(host, "localhost" | "127.0.0.1" | "[") => Ok(()),

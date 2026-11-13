@@ -82,35 +82,53 @@ impl Broker {
 
     /// Every change `filter` lets through (and as it rewrites it). A listener too slow to keep
     /// up is let go, as mapsd did; its map reconnects and reloads.
-    pub fn serve<F>(&self, filter: F) -> Sse<impl Stream<Item = Result<Event, Infallible>> + use<F>>
+    /// `allowed` is asked every 30 seconds (and before each batch): the stream ends once it says
+    /// no, so a revoked key stops hearing changes at once, not when the map reconnects.
+    pub fn serve<F, A>(
+        &self,
+        filter: F,
+        allowed: A,
+    ) -> Sse<impl Stream<Item = Result<Event, Infallible>> + use<F, A>>
     where
         F: Fn(&Change) -> Option<Change> + Send + 'static,
+        A: Fn() -> bool + Send + 'static,
     {
         self.listeners.fetch_add(1, Ordering::Relaxed);
         let guard = Listening(self.listeners.clone());
         let rx = self.tx.subscribe();
+        let tick = tokio::time::interval(Duration::from_secs(30));
         let first = futures_util::stream::once(async { Ok(Event::default().comment("connected")) });
         let rest = futures_util::stream::unfold(
-            (rx, filter, guard, Vec::<Event>::new()),
-            |(mut rx, filter, guard, mut queue)| async move {
+            (rx, filter, allowed, tick, guard, Vec::<Event>::new()),
+            |(mut rx, filter, allowed, mut tick, guard, mut queue)| async move {
                 loop {
                     if let Some(e) = queue.pop() {
-                        return Some((Ok(e), (rx, filter, guard, queue)));
+                        return Some((Ok(e), (rx, filter, allowed, tick, guard, queue)));
                     }
-                    match rx.recv().await {
-                        Ok(batch) => {
-                            queue = batch
-                                .iter()
-                                .filter_map(&filter)
-                                .map(|c| {
-                                    Event::default()
-                                        .event("change")
-                                        .data(serde_json::to_string(&c).unwrap_or_default())
-                                })
-                                .rev()
-                                .collect();
+                    tokio::select! {
+                        got = rx.recv() => match got {
+                            Ok(batch) => {
+                                if !allowed() {
+                                    return None;
+                                }
+                                queue = batch
+                                    .iter()
+                                    .filter_map(&filter)
+                                    .map(|c| {
+                                        Event::default()
+                                            .event("change")
+                                            .data(serde_json::to_string(&c).unwrap_or_default())
+                                    })
+                                    .rev()
+                                    .collect();
+                            }
+                            Err(_) => return None,
+                        },
+                        _ = tick.tick() => {
+                            if !allowed() {
+                                return None;
+                            }
                         }
-                        Err(_) => return None,
                     }
                 }
             },

@@ -74,12 +74,25 @@ async fn delete_device(State(s): State<IdentityState>, Path(id): Path<Uuid>) -> 
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(serde::Deserialize)]
+struct ApproveDevice {
+    /// The key fingerprint the operator compared with the device.
+    fingerprint: Option<String>,
+}
+
 async fn approve(
     State(s): State<IdentityState>,
     Extension(p): Extension<Principal>,
     Path(id): Path<Uuid>,
+    body: Option<Json<Option<ApproveDevice>>>,
 ) -> Result<Json<Device>> {
-    Ok(Json(registry::approve(&s.db, id, &p.actor()).await?))
+    let fingerprint = body
+        .as_ref()
+        .and_then(|Json(b)| b.as_ref())
+        .and_then(|b| b.fingerprint.as_deref());
+    Ok(Json(
+        registry::approve(&s.db, id, fingerprint, &p.actor()).await?,
+    ))
 }
 
 async fn revoke(

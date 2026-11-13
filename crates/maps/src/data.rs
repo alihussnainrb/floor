@@ -61,7 +61,9 @@ impl Version {
         if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
             return None;
         }
-        Some(self.dir.join(rel))
+        // Resolved, and still inside the version: a link can't lead out of it.
+        let full = self.dir.join(rel).canonicalize().ok()?;
+        full.starts_with(&self.dir).then_some(full)
     }
 }
 

@@ -189,6 +189,9 @@ pub async fn update(s: &MediaState, slug: &str, name: &str, input: UpdateCamera)
     if let Some(d) = input.record_days {
         check_days(d)?;
     }
+    if input.label.as_ref().is_some_and(|l| l.len() > 100) {
+        return Err(Error::invalid("label is at most 100 characters"));
+    }
     sqlx::query(
         "UPDATE media.cameras
             SET label = coalesce($2, label), on_demand = coalesce($3, on_demand),
@@ -214,6 +217,21 @@ pub async fn delete(s: &MediaState, slug: &str, name: &str) -> Result<()> {
         .execute(&s.db)
         .await?;
     s.wake.notify_one();
+    // Its recordings go with it (their rows went with the camera, so nothing else would find
+    // them). In the background: a camera can have weeks of video.
+    if let Some(data) = s.data.clone() {
+        let (slug, prefix) = (slug.to_owned(), format!("media/recordings/{name}/"));
+        tokio::spawn(async move {
+            match floor_data::blob::delete_prefix(&data, &slug, &prefix).await {
+                Ok(n) => {
+                    tracing::info!(project = %slug, %prefix, files = n, "deleted a camera's recordings")
+                }
+                Err(e) => {
+                    tracing::warn!(project = %slug, %prefix, error = %e, "deleting a camera's recordings failed")
+                }
+            }
+        });
+    }
     Ok(())
 }
 

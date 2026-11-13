@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod error;
 pub mod http;
 pub mod mqtt;
+pub mod net;
 pub mod projects;
 pub mod secrets;
 pub mod validate;

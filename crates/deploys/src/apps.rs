@@ -139,6 +139,18 @@ pub async fn start(
     let port = settings["port"].as_u64().unwrap_or(3000) as u16;
     let memory = settings["memory_mb"].as_i64().unwrap_or(256);
     let health = settings["health_path"].as_str().unwrap_or("/").to_owned();
+    // A path, nothing else: `@169.254.169.254/…` would turn the health check into a request
+    // to any address.
+    if !health.starts_with('/')
+        || health.len() > 200
+        || health
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '@' | '\\' | '#'))
+    {
+        return Err(Error::invalid(
+            "health_path is a path on the app, such as /healthz",
+        ));
+    }
 
     let mut env: Vec<String> = variables::resolve(s, project_id, environment)
         .await?
@@ -158,6 +170,11 @@ pub async fn start(
             name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
             maximum_retry_count: None,
         }),
+        // Apps get no new privileges (setuid binaries), a cap on processes (a fork bomb stays
+        // inside its container) and no raw sockets.
+        security_opt: Some(vec!["no-new-privileges".into()]),
+        pids_limit: Some(512),
+        cap_drop: Some(vec!["NET_RAW".into()]),
         ..Default::default()
     };
     match &s.config.docker_network {
@@ -192,26 +209,36 @@ pub async fn start(
         )
         .await
         .map_err(|e| docker_err("creating the container failed", e))?;
-    docker
-        .start_container(&name, None::<StartContainerOptions>)
-        .await
-        .map_err(|e| docker_err("starting the container failed", e))?;
-    event(s, id, "info", format!("Started {name}")).await;
-
-    let upstream = match &s.config.docker_network {
-        Some(_) => format!("http://{name}:{port}"),
-        None => {
-            let info = docker
-                .inspect_container(&name, None::<InspectContainerOptions>)
-                .await
-                .map_err(|e| docker_err("inspecting the container failed", e))?;
-            let host_port = info
-                .network_settings
-                .and_then(|n| n.ports)
-                .and_then(|p| p.get(&exposed).cloned().flatten())
-                .and_then(|b| b.into_iter().find_map(|b| b.host_port))
-                .ok_or_else(|| Error::invalid("Docker published no port for the app"))?;
-            format!("http://127.0.0.1:{host_port}")
+    // From here on, a failure removes the container rather than leaving it behind.
+    let upstream = async {
+        docker
+            .start_container(&name, None::<StartContainerOptions>)
+            .await
+            .map_err(|e| docker_err("starting the container failed", e))?;
+        event(s, id, "info", format!("Started {name}")).await;
+        Ok::<_, Error>(match &s.config.docker_network {
+            Some(_) => format!("http://{name}:{port}"),
+            None => {
+                let info = docker
+                    .inspect_container(&name, None::<InspectContainerOptions>)
+                    .await
+                    .map_err(|e| docker_err("inspecting the container failed", e))?;
+                let host_port = info
+                    .network_settings
+                    .and_then(|n| n.ports)
+                    .and_then(|p| p.get(&exposed).cloned().flatten())
+                    .and_then(|b| b.into_iter().find_map(|b| b.host_port))
+                    .ok_or_else(|| Error::invalid("Docker published no port for the app"))?;
+                format!("http://127.0.0.1:{host_port}")
+            }
+        })
+    }
+    .await;
+    let upstream = match upstream {
+        Ok(u) => u,
+        Err(e) => {
+            stop(s, &name).await;
+            return Err(e);
         }
     };
     if let Err(e) = ready(s, id, &name, &upstream, &health).await {

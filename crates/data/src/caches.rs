@@ -111,6 +111,13 @@ async fn apply(
         .arg("+@all")
         .arg("-@admin")
         .arg("-@dangerous")
+        // Commands that name no key aren't filtered by the key pattern, so these would list
+        // other projects' key and channel names. (SCAN without MATCH still can: see
+        // docs/data.md; a project that needs isolation from that gets its own Valkey.)
+        .arg("-randomkey")
+        .arg("-pubsub|channels")
+        .arg("-pubsub|numpat")
+        .arg("-pubsub|shardchannels")
         .query_async::<()>(conn)
         .await
         .map_err(valkey_err)
@@ -241,6 +248,7 @@ pub async fn get(s: &DataState, slug: &str) -> Result<Cache> {
 }
 
 pub async fn create(s: &DataState, slug: &str, actor: &str) -> Result<Cache> {
+    let _writing = s.cache_writes.lock().await;
     let project_id = projects::id_for_slug(&s.db, slug).await?;
     if slug == "default" {
         return Err(Error::conflict("\"default\" is Valkey's admin user"));
@@ -293,6 +301,7 @@ pub async fn reveal(s: &DataState, slug: &str) -> Result<Connection> {
 }
 
 pub async fn rotate_password(s: &DataState, slug: &str, actor: &str) -> Result<Connection> {
+    let _writing = s.cache_writes.lock().await;
     let r = row(s, slug).await?;
     let mut conn = connect(s).await?;
     let pw = password()?;
@@ -313,6 +322,7 @@ pub async fn rotate_password(s: &DataState, slug: &str, actor: &str) -> Result<C
 
 /// Remove the user (Valkey disconnects its clients) and every key under the project's prefix.
 pub async fn delete(s: &DataState, slug: &str, actor: &str) -> Result<()> {
+    let _writing = s.cache_writes.lock().await;
     let r = row(s, slug).await?;
     let mut conn = connect(s).await?;
     redis::cmd("ACL")
@@ -357,6 +367,8 @@ pub async fn delete(s: &DataState, slug: &str, actor: &str) -> Result<()> {
 
 /// Re-apply every project's user; returns how many were applied.
 pub async fn reconcile(s: &DataState) -> Result<usize> {
+    // Read and apply under the same lock rotation takes, so a rotation can't land in between.
+    let _writing = s.cache_writes.lock().await;
     let rows: Vec<Row> = sqlx::query_as(select_rows!("ORDER BY p.slug"))
         .fetch_all(&s.db)
         .await?;

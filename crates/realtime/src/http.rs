@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use floor_core::{Error, Result};
+use floor_identity::auth::Access;
 use floor_identity::{Principal, project_access};
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
@@ -48,17 +49,31 @@ struct ConnectParams {
     channels: Option<String>,
 }
 
+/// The caller, and the token it came with (checked again while the stream stays open).
 async fn caller(
     s: &RealtimeState,
     headers: &HeaderMap,
     query_token: Option<&str>,
     slug: &str,
-) -> Result<Principal> {
+    access: Access,
+) -> Result<(Principal, Option<String>)> {
     let header = headers
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    project_access(&s.identity, header.or(query_token), slug, true).await
+    let token = header.or(query_token);
+    let p = project_access(&s.identity, token, slug, true, access).await?;
+    Ok((p, token.map(str::to_owned)))
+}
+
+/// How often an open stream checks that its token still works (expired, revoked, the user
+/// disabled): it ends at most this long after.
+const RECHECK: Duration = Duration::from_secs(60);
+
+async fn still_allowed(s: &RealtimeState, token: Option<&str>, slug: &str) -> bool {
+    project_access(&s.identity, token, slug, true, Access::Read)
+        .await
+        .is_ok()
 }
 
 fn can_publish(p: &Principal) -> bool {
@@ -72,7 +87,8 @@ async fn sse(
     Query(q): Query<ConnectParams>,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
-    let principal = caller(&s, &headers, q.access_token.as_deref(), &slug).await?;
+    let (principal, token) =
+        caller(&s, &headers, q.access_token.as_deref(), &slug, Access::Read).await?;
     let patterns = parse_patterns(&slug, q.channels.as_deref().unwrap_or(""))?;
     if patterns.is_empty() {
         return Err(Error::invalid(
@@ -85,24 +101,37 @@ async fn sse(
         .json_data(json!({ "channel": "_ready", "data": { "channels": patterns.len() } }))
         .map_err(|e| Error::Internal(e.into()))?;
     let first = futures_util::stream::once(async move { Ok(ready) });
-    let rest = futures_util::stream::unfold((rx, patterns), |(mut rx, pats)| async move {
-        loop {
-            match rx.recv().await {
-                Ok(m) if pats.iter().any(|p| p.matches(&m.channel)) => {
-                    let ev = Event::default().json_data(&*m).unwrap_or_default();
-                    return Some((Ok(ev), (rx, pats)));
+    let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
+    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let state = (rx, patterns, recheck, s.clone(), token, slug.clone());
+    let rest = futures_util::stream::unfold(
+        state,
+        |(mut rx, pats, mut recheck, s, token, slug)| async move {
+            loop {
+                tokio::select! {
+                    m = rx.recv() => match m {
+                        Ok(m) if pats.iter().any(|p| p.matches(&m.channel)) => {
+                            let ev = Event::default().json_data(&*m).unwrap_or_default();
+                            return Some((Ok(ev), (rx, pats, recheck, s, token, slug)));
+                        }
+                        Ok(_) => {}
+                        Err(RecvError::Lagged(n)) => {
+                            let ev = Event::default()
+                                .json_data(json!({ "channel": "_lagged", "data": { "missed": n } }))
+                                .unwrap_or_default();
+                            return Some((Ok(ev), (rx, pats, recheck, s, token, slug)));
+                        }
+                        Err(RecvError::Closed) => return None,
+                    },
+                    _ = recheck.tick() => {
+                        if !still_allowed(&s, token.as_deref(), &slug).await {
+                            return None;
+                        }
+                    }
                 }
-                Ok(_) => {}
-                Err(RecvError::Lagged(n)) => {
-                    let ev = Event::default()
-                        .json_data(json!({ "channel": "_lagged", "data": { "missed": n } }))
-                        .unwrap_or_default();
-                    return Some((Ok(ev), (rx, pats)));
-                }
-                Err(RecvError::Closed) => return None,
             }
-        }
-    });
+        },
+    );
     Ok(Sse::new(futures_util::StreamExt::chain(first, rest))
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
 }
@@ -125,10 +154,25 @@ async fn ws(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response> {
-    let principal = caller(&s, &headers, q.access_token.as_deref(), &slug).await?;
+    let (mut principal, token) =
+        caller(&s, &headers, q.access_token.as_deref(), &slug, Access::Read).await?;
+    // A read-only access token listens like a signed-in user: it can't publish either.
+    if let Principal::Operator { user_id, .. } = &principal
+        && project_access(&s.identity, token.as_deref(), &slug, true, Access::Write)
+            .await
+            .is_err()
+    {
+        principal = Principal::User {
+            user_id: *user_id,
+            project: slug.clone(),
+        };
+    }
     let patterns = parse_patterns(&slug, q.channels.as_deref().unwrap_or(""))?;
+    // Clients send small JSON (subscribe, publish): no 64 MiB messages.
     Ok(upgrade
-        .on_upgrade(move |socket| ws_loop(s, slug, principal, patterns, socket))
+        .max_message_size(64 * 1024)
+        .max_frame_size(64 * 1024)
+        .on_upgrade(move |socket| ws_loop(s, slug, principal, token, patterns, socket))
         .into_response())
 }
 
@@ -140,11 +184,13 @@ async fn ws_loop(
     s: RealtimeState,
     slug: String,
     principal: Principal,
+    token: Option<String>,
     mut patterns: Vec<Pattern>,
     mut socket: WebSocket,
 ) {
     let mut rx = s.hub.subscribe(&slug);
     let mut ping = tokio::time::interval(Duration::from_secs(30));
+    let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
     let _ = socket
         .send(text(
             &json!({ "channel": "_ready", "data": { "channels": patterns.len() } }),
@@ -176,6 +222,15 @@ async fn ws_loop(
             },
             _ = ping.tick() => {
                 if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
+            _ = recheck.tick() => {
+                if !still_allowed(&s, token.as_deref(), &slug).await {
+                    let _ = socket.send(Message::Close(Some(axum::extract::ws::CloseFrame {
+                        code: 4001,
+                        reason: "the token no longer works".into(),
+                    }))).await;
                     break;
                 }
             }
@@ -252,7 +307,7 @@ async fn publish(
     headers: HeaderMap,
     Json(body): Json<PublishBody>,
 ) -> Result<Json<Value>> {
-    let principal = caller(&s, &headers, None, &slug).await?;
+    let (principal, _) = caller(&s, &headers, None, &slug, Access::Write).await?;
     if !can_publish(&principal) {
         return Err(Error::forbidden(
             "signed-in users can listen but not publish; publish from the product's backend",

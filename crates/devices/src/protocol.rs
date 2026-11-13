@@ -61,24 +61,36 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
     let project_id = projects::id_for_slug(db, &input.project).await?;
 
     let mut tx = db.begin().await?;
-    let (code_id, auto_approve, hint) = match input.claim_code.as_deref().map(codes::normalize) {
-        Some(n) if !n.is_empty() => match codes::consume(&mut tx, project_id, &n).await? {
-            Some((id, auto)) => (Some(id), auto, Some(codes::hint(&n))),
-            None => (None, false, Some(codes::hint(&n))),
-        },
-        _ => (None, false, None),
-    };
-    let status = if auto_approve { "active" } else { "pending" };
-    let approved_by = auto_approve.then_some("pre-registered claim code");
-
-    let existing: Option<(Uuid, String, Vec<u8>)> = sqlx::query_as(
-        "SELECT id, status, public_key FROM devices.devices
+    // The device as Floor knows it first: a re-claim (a reboot) must not spend a claim code.
+    let existing: Option<(Uuid, String, Vec<u8>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, status, public_key, claim_code_id FROM devices.devices
          WHERE project_id = $1 AND hardware_id = $2 FOR UPDATE",
     )
     .bind(project_id)
     .bind(&input.hardware_id)
     .fetch_optional(&mut *tx)
     .await?;
+    let same_key = existing.as_ref().is_some_and(|(_, _, key, _)| *key == sec1);
+    let has_code = existing
+        .as_ref()
+        .is_some_and(|(_, _, _, code)| code.is_some());
+    let normalized = input
+        .claim_code
+        .as_deref()
+        .map(codes::normalize)
+        .filter(|n| !n.is_empty());
+    let (code_id, auto_approve, hint) = match &normalized {
+        // Already claimed with this key and a code: keep that code, don't use up another.
+        Some(n) if same_key && has_code => (None, false, Some(codes::hint(n))),
+        Some(n) => match codes::consume(&mut tx, project_id, n).await? {
+            Some((id, auto)) => (Some(id), auto, Some(codes::hint(n))),
+            None => (None, false, Some(codes::hint(n))),
+        },
+        None => (None, false, None),
+    };
+    let status = if auto_approve { "active" } else { "pending" };
+    let approved_by = auto_approve.then_some("pre-registered claim code");
+    let existing = existing.map(|(id, s, key, _)| (id, s, key));
 
     let device_id = match existing {
         Some((id, s, key)) if s == "active" => {
@@ -95,8 +107,36 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
                 key_fingerprint: fingerprint(&sec1),
             });
         }
+        Some((_, s, _)) if s == "pending" && !same_key && code_id.is_none() => {
+            // Anyone who knows a hardware id (it's on the label) could otherwise swap the key
+            // of a device waiting for approval, just before an operator approves it.
+            return Err(Error::conflict(
+                "this hardware_id is waiting for approval with a different key; reject that claim in Floor, or claim with a registered claim code",
+            ));
+        }
+        Some((id, s, _)) if s == "pending" && same_key => {
+            // The same device asking again: keep its claim (and code), note what's new.
+            sqlx::query(
+                "UPDATE devices.devices SET kind = COALESCE($2, kind),
+                        firmware_version = COALESCE($3, firmware_version),
+                        claim_code_id = COALESCE($4, claim_code_id),
+                        status = CASE WHEN $5 THEN 'active' ELSE status END,
+                        approved_at = CASE WHEN $5 THEN now() ELSE approved_at END,
+                        approved_by = CASE WHEN $5 THEN $6 ELSE approved_by END
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(kind.as_deref())
+            .bind(firmware.as_deref())
+            .bind(code_id)
+            .bind(auto_approve)
+            .bind(approved_by)
+            .execute(&mut *tx)
+            .await?;
+            id
+        }
         Some((id, _, _)) => {
-            // Pending or revoked: take the new key and claim, back into review.
+            // Revoked (or pending, with a registered code): take the new key and claim.
             sqlx::query(
                 "UPDATE devices.devices SET public_key = $2, status = $3, kind = COALESCE($4, kind),
                         firmware_version = COALESCE($5, firmware_version), claim_code_hint = $6,

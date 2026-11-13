@@ -146,18 +146,34 @@ pub async fn update(db: &PgPool, id: Uuid, input: UpdateDevice) -> Result<Device
     get(db, id).await
 }
 
-pub async fn approve(db: &PgPool, id: Uuid, actor: &str) -> Result<Device> {
+/// Approve a pending device. With `fingerprint` (what the operator compared with the device),
+/// only while the device still has that key, so a key swapped in meanwhile isn't approved.
+pub async fn approve(
+    db: &PgPool,
+    id: Uuid,
+    fingerprint: Option<&str>,
+    actor: &str,
+) -> Result<Device> {
+    // Checked in the same statement as the approval, so nothing can change the key in between.
+    let expected = fingerprint.map(|f| f.trim().replace(':', "").to_ascii_lowercase());
     let done = sqlx::query(
         "UPDATE devices.devices SET status = 'active', approved_at = now(), approved_by = $2,
                 revoked_at = NULL
-         WHERE id = $1 AND status = 'pending'",
+         WHERE id = $1 AND status = 'pending'
+           AND ($3::text IS NULL OR encode(sha256(public_key), 'hex') = $3)",
     )
     .bind(id)
     .bind(actor)
+    .bind(expected.as_deref())
     .execute(db)
     .await?;
     if done.rows_affected() == 0 {
         let d = get(db, id).await?;
+        if fingerprint.is_some() && d.status == floor_api::DeviceStatus::Pending {
+            return Err(Error::conflict(
+                "the device's key changed since you looked; check the new fingerprint before approving",
+            ));
+        }
         return Err(Error::conflict(format!(
             "only pending devices can be approved; this one is {:?}",
             d.status

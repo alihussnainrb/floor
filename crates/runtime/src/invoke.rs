@@ -13,7 +13,7 @@ use hyper::body::Body;
 use time::OffsetDateTime;
 use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
-use wasmtime::{Store, StoreLimitsBuilder, Trap, UpdateDeadline};
+use wasmtime::{Store, Trap, UpdateDeadline};
 use wasmtime_wasi::WasiCtx;
 use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use wasmtime_wasi_http::WasiHttpView;
@@ -50,13 +50,7 @@ fn new_store(state: &RuntimeState, l: &Loaded) -> Store<Ctx> {
         .stdout(stdout.clone())
         .stderr(stderr.clone())
         .build();
-    let limits = StoreLimitsBuilder::new()
-        .memory_size(l.memory_mb.max(1) as usize * 1024 * 1024)
-        .trap_on_grow_failure(true)
-        .instances(100)
-        .tables(100)
-        .memories(16)
-        .build();
+    let limits = crate::host::WorkerLimits::new(u32::try_from(l.memory_mb).unwrap_or(1));
     let ctx = Ctx {
         wasi,
         http: wasmtime_wasi_http::WasiHttpCtx::new(),
@@ -83,6 +77,11 @@ fn new_store(state: &RuntimeState, l: &Loaded) -> Store<Ctx> {
         }
     });
     store
+}
+
+/// The wall-clock limit for one invocation: its timeout and a moment to finish up.
+fn hard_limit(l: &Loaded) -> Duration {
+    l.timeout + Duration::from_secs(2)
 }
 
 /// `timeout`, `memory` or `error`, with a message.
@@ -211,15 +210,22 @@ where
             return plain(400, "Malformed request.");
         }
     };
+    let limit = hard_limit(&l);
     let task = tokio::spawn(async move {
-        let result = async {
+        // Epoch interruption stops guest code only while it runs; time waiting in a host call
+        // (a sleep, outbound HTTP, KV) counts here too, and the store goes when time is up.
+        let result = match tokio::time::timeout(limit, async {
             let proxy = pre.instantiate_async(&mut store).await?;
             proxy
                 .wasi_http_incoming_handler()
                 .call_handle(&mut store, incoming, out)
                 .await
-        }
-        .await;
+        })
+        .await
+        {
+            Ok(r) => r,
+            Err(_) => Err(wasmtime::Error::from(Trap::Interrupt)),
+        };
         let logs = store.data_mut().take_logs();
         (result, logs)
     });
@@ -359,13 +365,19 @@ async fn run_job(
         payload: job.payload.to_string(),
         attempt: job.attempt.max(0) as u32,
     };
-    let result = async {
+    let result = match tokio::time::timeout(hard_limit(&l), async {
         let w = pre.instantiate_async(&mut store).await?;
         w.inlights_floor_jobs()
             .call_handle(&mut store, &input)
             .await
-    }
-    .await;
+    })
+    .await
+    {
+        Ok(r) => r,
+        // Past its time, waiting in a host call: stopped, so it can't run on past its lease and
+        // be claimed (and run) a second time.
+        Err(_) => Err(wasmtime::Error::from(Trap::Interrupt)),
+    };
     let logs = store.data_mut().take_logs();
     drop(store);
     let (outcome, error) = match &result {

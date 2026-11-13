@@ -23,15 +23,14 @@ fn seal_name(id: Uuid) -> String {
     format!("webhook:{id}")
 }
 
-fn check_url(url: &str) -> Result<()> {
+fn check_url(s: &WebhooksState, url: &str) -> Result<()> {
     let ok = (url.starts_with("https://") || url.starts_with("http://"))
         && url.len() <= 2000
         && reqwest::Url::parse(url).is_ok_and(|u| u.host_str().is_some());
-    if ok {
-        Ok(())
-    } else {
-        Err(Error::invalid("the URL must be an absolute http(s) URL"))
+    if !ok {
+        return Err(Error::invalid("the URL must be an absolute http(s) URL"));
     }
+    s.check_target(url).map_err(Error::invalid)
 }
 
 #[derive(sqlx::FromRow)]
@@ -125,7 +124,7 @@ pub async fn create(
     input: CreateWebhook,
     actor: &str,
 ) -> Result<WebhookSecret> {
-    check_url(&input.url)?;
+    check_url(s, &input.url)?;
     check_patterns(&input.events)?;
     if input.description.chars().count() > 200 {
         return Err(Error::invalid("description is at most 200 characters"));
@@ -166,7 +165,14 @@ pub async fn update(
     input: UpdateWebhook,
 ) -> Result<WebhookEndpoint> {
     if let Some(u) = &input.url {
-        check_url(u)?;
+        check_url(s, u)?;
+    }
+    if input
+        .description
+        .as_ref()
+        .is_some_and(|d| d.chars().count() > 200)
+    {
+        return Err(Error::invalid("description is at most 200 characters"));
     }
     if let Some(e) = &input.events {
         check_patterns(e)?;

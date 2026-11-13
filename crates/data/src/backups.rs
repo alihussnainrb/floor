@@ -37,6 +37,16 @@ struct RunState {
     running: Option<BackupRun>,
     last: Option<BackupRun>,
     stanza_ready: bool,
+    /// Backups that failed in a row, and when the last one ended: the scheduler waits longer
+    /// after each (30 minutes, doubling, at most 6 hours) instead of retrying every check.
+    failures: u32,
+    failed_at: Option<OffsetDateTime>,
+}
+
+/// How long the scheduler waits after `failures` failed backups in a row.
+fn backoff(failures: u32) -> Duration {
+    let mins = 30u64.saturating_mul(1 << failures.saturating_sub(1).min(4));
+    Duration::from_secs(mins.min(360) * 60)
 }
 
 impl Backups {
@@ -402,6 +412,13 @@ async fn run_backup(s: &DataState, b: &Backups, kind: Kind) {
         .expect("note lock")
         .unwrap_or((false, "backup didn't start; see floord's log".into()));
     let mut st = b.state.lock().expect("backup state lock");
+    if ok {
+        st.failures = 0;
+        st.failed_at = None;
+    } else {
+        st.failures += 1;
+        st.failed_at = Some(OffsetDateTime::now_utc());
+    }
     let run = st.running.take().map(|r| BackupRun {
         finished_at: Some(OffsetDateTime::now_utc()),
         ok: Some(ok),
@@ -433,7 +450,13 @@ pub fn spawn_scheduler(s: DataState) {
                     continue;
                 }
             };
-            let due = next_due(list.first()).unwrap_or_else(|_| OffsetDateTime::now_utc());
+            let mut due = next_due(list.first()).unwrap_or_else(|_| OffsetDateTime::now_utc());
+            {
+                let st = b.state.lock().expect("backup state lock");
+                if let Some(at) = st.failed_at {
+                    due = due.max(at + backoff(st.failures));
+                }
+            }
             if OffsetDateTime::now_utc() < due {
                 continue;
             }

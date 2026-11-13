@@ -406,7 +406,13 @@ pub async fn retry(s: &JobsState, slug: &str, id: Uuid) -> Result<Job> {
     .bind(slug)
     .bind(id)
     .execute(&s.db)
-    .await?;
+    .await
+    .map_err(|e| match &e {
+        sqlx::Error::Database(d) if d.code().as_deref() == Some("23505") => Error::conflict(
+            "a job with the same dedupe_key is waiting or running; retry this one after it finishes",
+        ),
+        _ => Error::from(e),
+    })?;
     if done.rows_affected() == 0 {
         let j = job(&s.db, slug, id).await?;
         return Err(Error::conflict(format!(

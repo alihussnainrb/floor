@@ -941,20 +941,37 @@ async fn attempt(s: &NotifyState, w: &Whatsapp, m: Pending) -> Result<()> {
     {
         Ok(sent) => {
             let from = number.phone.clone().unwrap_or_default();
-            sqlx::query(
-                "UPDATE notify.messages SET status = 'sent', next_attempt_at = NULL, error = NULL,
-                        provider_ref = $2, number_id = $3, from_addr = $4, from_name = $5,
-                        sent_at = now(), attempts = attempts + 1, events = events || $6, updated_at = now()
-                 WHERE id = $1",
-            )
-            .bind(m.id)
-            .bind(&sent.message_id)
-            .bind(number.id)
-            .bind(&from)
-            .bind(&number.label)
-            .bind(Json(event(MessageStatus::Sent, Some(format!("handed to OpenWA on {} ({})", from, number.label)))))
-            .execute(&s.db)
-            .await?;
+            // It is sent: never let a failed write put it back in the queue (it would go out
+            // twice). Ride out a database blip instead.
+            let mut tries = 0;
+            loop {
+                let done = sqlx::query(
+                    "UPDATE notify.messages SET status = 'sent', next_attempt_at = NULL, error = NULL,
+                            provider_ref = $2, number_id = $3, from_addr = $4, from_name = $5,
+                            sent_at = now(), attempts = attempts + 1, events = events || $6, updated_at = now()
+                     WHERE id = $1",
+                )
+                .bind(m.id)
+                .bind(&sent.message_id)
+                .bind(number.id)
+                .bind(&from)
+                .bind(&number.label)
+                .bind(Json(event(MessageStatus::Sent, Some(format!("handed to OpenWA on {} ({})", from, number.label)))))
+                .execute(&s.db)
+                .await;
+                match done {
+                    Ok(_) => break,
+                    Err(e) if tries < 5 => {
+                        tries += 1;
+                        tracing::warn!(message = %m.id, error = %e, "recording a sent message failed; retrying");
+                        tokio::time::sleep(Duration::from_secs(2u64 << tries)).await;
+                    }
+                    Err(e) => {
+                        tracing::error!(message = %m.id, error = %e, "a sent message could not be recorded as sent");
+                        return Ok(());
+                    }
+                }
+            }
             sqlx::query(
                 "UPDATE notify.wa_numbers SET next_send_at = now() + make_interval(secs => $2),
                         last_activity_at = now()
@@ -1194,11 +1211,14 @@ async fn received(s: &NotifyState, number: Uuid, d: &Value) -> Result<()> {
             .fetch_one(&s.db)
             .await?;
     let id = Uuid::now_v7();
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO notify.messages
             (id, project_id, channel, direction, status, to_addr, from_addr, from_name, body_text,
              sent_by, number_id, provider_ref, events)
-         VALUES ($1, $2, 'whatsapp', 'in', 'received', $3, $4, $5, $6, 'whatsapp', $7, $8, $9)",
+         VALUES ($1, $2, 'whatsapp', 'in', 'received', $3, $4, $5, $6, 'whatsapp', $7, $8, $9)
+         ON CONFLICT (provider_ref)
+             WHERE channel = 'whatsapp' AND direction = 'in' AND provider_ref IS NOT NULL
+             DO NOTHING",
     )
     .bind(id)
     .bind(project_id)
@@ -1211,6 +1231,11 @@ async fn received(s: &NotifyState, number: Uuid, d: &Value) -> Result<()> {
     .bind(Json(event(MessageStatus::Received, None)))
     .execute(&s.db)
     .await?;
+    // A redelivery of a message stored meanwhile (the check above raced it): stored once,
+    // announced once.
+    if inserted.rows_affected() == 0 {
+        return Ok(());
+    }
     sqlx::query("UPDATE notify.wa_numbers SET last_activity_at = now() WHERE id = $1")
         .bind(number)
         .execute(&s.db)

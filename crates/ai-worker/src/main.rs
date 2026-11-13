@@ -11,7 +11,7 @@ mod ocr;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
@@ -63,6 +63,8 @@ enum Command {
 struct App {
     ocr: ocr::Ocr,
     token: Option<String>,
+    /// Reads at once: each holds a decoded image and a thread, so a burst waits its turn.
+    reading: tokio::sync::Semaphore,
 }
 
 #[tokio::main]
@@ -99,7 +101,13 @@ async fn main() -> anyhow::Result<()> {
             if token.is_none() {
                 tracing::warn!("no --token: anyone who can reach {listen} can use it");
             }
-            let app = Arc::new(App { ocr, token });
+            // As many reads at once as there are cores for their threads.
+            let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+            let app = Arc::new(App {
+                ocr,
+                token,
+                reading: tokio::sync::Semaphore::new((cores / cli.threads.max(1)).max(1)),
+            });
             let router = Router::new()
                 .route("/healthz", get(|| async { "ok" }))
                 .route("/ocr", post(read))
@@ -141,6 +149,10 @@ async fn read(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> R
             "send the image as the request body",
         );
     }
+    let Ok(Ok(_turn)) = tokio::time::timeout(Duration::from_secs(30), app.reading.acquire()).await
+    else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "busy; try again shortly");
+    };
     let started = Instant::now();
     let app2 = app.clone();
     match tokio::task::spawn_blocking(move || app2.ocr.read(&body)).await {

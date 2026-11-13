@@ -196,6 +196,28 @@ pub async fn start(
             r.target, r.channel
         )));
     }
+    // A device holds one offer at a time (its retained `ota` message): a second rollout would
+    // replace the first one's offer, and the first would wait for a report that never comes.
+    let ids: Vec<Uuid> = devices.iter().map(|(d, _, _)| *d).collect();
+    let busy: Vec<(String, String)> = sqlx::query_as(
+        "SELECT d.hardware_id, rel.version FROM releases.targets t
+           JOIN releases.rollouts ro ON ro.release_id = t.release_id
+           JOIN releases.releases rel ON rel.id = t.release_id
+           JOIN devices.devices d ON d.id = t.device_id
+          WHERE t.device_id = ANY($1) AND t.release_id <> $2
+            AND ro.state IN ('rolling', 'paused')
+            AND t.state IN ('waiting', 'offered', 'downloading', 'installing')
+          LIMIT 3",
+    )
+    .bind(&ids)
+    .bind(id)
+    .fetch_all(&s.db)
+    .await?;
+    if let Some((hw, version)) = busy.first() {
+        return Err(Error::conflict(format!(
+            "{hw} is still in the rollout of {version}; finish or abort that one first"
+        )));
+    }
     let sizes = ring_sizes(devices.len(), &rings);
     let mut tx = s.db.begin().await?;
     sqlx::query(
@@ -364,6 +386,8 @@ async fn clear_offer(s: &ReleasesState, slug: &str, hw: &str) {
 
 /// One pass over every rolling rollout.
 pub(crate) async fn tick(s: &ReleasesState) -> anyhow::Result<()> {
+    // Two rounds at once would both see a ring finish and both start the next.
+    let _one_round = s.ticking.lock().await;
     let ids: Vec<Uuid> =
         sqlx::query_scalar("SELECT release_id FROM releases.rollouts WHERE state = 'rolling'")
             .fetch_all(&s.db)
@@ -430,6 +454,12 @@ async fn tick_one(s: &ReleasesState, id: Uuid) -> anyhow::Result<()> {
     // The current ring finished: soak, then the next ring (or done).
     let current = ro.rings.iter().find(|r| r.ring == ro.ring);
     let finished = current.is_none_or(|r| r.installed + r.failed == r.devices);
+    // The next ring that has devices: small fleets leave some rings empty.
+    let next_ring = ro
+        .rings
+        .iter()
+        .find(|r| r.ring > ro.ring && r.devices > 0)
+        .map(|r| r.ring);
     if finished {
         let row: (Option<OffsetDateTime>, i32) = sqlx::query_as(
             "SELECT ring_done_at, cardinality(rings) FROM releases.rollouts WHERE release_id = $1",
@@ -438,7 +468,7 @@ async fn tick_one(s: &ReleasesState, id: Uuid) -> anyhow::Result<()> {
         .fetch_one(&s.db)
         .await?;
         let (done_at, last) = row;
-        if ro.ring >= last {
+        if ro.ring >= last || next_ring.is_none() {
             sqlx::query("UPDATE releases.rollouts SET state = 'complete', finished_at = now() WHERE release_id = $1")
                 .bind(id)
                 .execute(&s.db)
@@ -472,19 +502,20 @@ async fn tick_one(s: &ReleasesState, id: Uuid) -> anyhow::Result<()> {
                     )
                     .await;
                 }
-                if ro.soak_minutes > 0 {
+                if ro.soak_minutes > 0 && current.is_some_and(|c| c.devices > 0) {
                     return Ok(());
                 }
             }
             Some(t)
-                if OffsetDateTime::now_utc()
-                    < t + time::Duration::minutes(i64::from(ro.soak_minutes)) =>
+                if current.is_some_and(|c| c.devices > 0)
+                    && OffsetDateTime::now_utc()
+                        < t + time::Duration::minutes(i64::from(ro.soak_minutes)) =>
             {
                 return Ok(());
             }
             Some(_) => {}
         }
-        let next = ro.ring + 1;
+        let next = next_ring.unwrap_or(ro.ring + 1);
         sqlx::query("UPDATE releases.rollouts SET ring = $2, ring_started_at = now(), ring_done_at = NULL WHERE release_id = $1")
             .bind(id)
             .bind(next)
@@ -516,15 +547,40 @@ async fn offer_waiting(s: &ReleasesState, id: Uuid) -> anyhow::Result<()> {
         return Ok(());
     }
     let Some(data) = &s.data else { return Ok(()) };
-    let (slug, target, kind, version, sha, size, sig, key, blob_key): (String, String, String, String, String, i64, Vec<u8>, Option<String>, String) =
+    #[allow(clippy::type_complexity)]
+    let (slug, target, kind, version, sha, size, sig, key, blob_key, etag): (String, String, String, String, String, i64, Vec<u8>, Option<String>, String, Option<String>) =
         sqlx::query_as(
-            "SELECT p.slug, r.target, r.kind, r.version, r.sha256, r.size_bytes, r.signature, k.name, r.blob_key
+            "SELECT p.slug, r.target, r.kind, r.version, r.sha256, r.size_bytes, r.signature, k.name, r.blob_key, r.etag
                FROM releases.releases r JOIN core.projects p ON p.id = r.project_id
                LEFT JOIN releases.signing_keys k ON k.id = r.key_id WHERE r.id = $1",
         )
         .bind(id)
         .fetch_one(&s.db)
         .await?;
+    // The file must still be the one that was verified: an upload URL can outlive verification.
+    if let Some(verified) = &etag {
+        let now = floor_data::blob::etag(data, &slug, &blob_key).await?;
+        if now.as_deref() != Some(verified.as_str()) {
+            let reason = "the release file changed after it was verified; announce it again";
+            sqlx::query(
+                "UPDATE releases.rollouts SET state = 'paused', paused_reason = $2
+                  WHERE release_id = $1 AND state = 'rolling'",
+            )
+            .bind(id)
+            .bind(reason)
+            .execute(&s.db)
+            .await?;
+            sqlx::query(
+                "UPDATE releases.releases SET status = 'rejected', problem = $2 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(reason)
+            .execute(&s.db)
+            .await?;
+            event(s, id, &format!("Paused itself: {reason}"), None).await;
+            return Ok(());
+        }
+    }
     let url = floor_data::blob::download_url(
         data,
         &slug,

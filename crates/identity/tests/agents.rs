@@ -1,0 +1,374 @@
+//! Access tokens and AI-tool (MCP client) sign-in, against a real Postgres (`DATABASE_URL`).
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use floor_core::{CoreState, MIGRATOR, SecretBox};
+use floor_identity::{AdminToken, IdentityState, require_operator};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-test-admin-token-0000";
+const ISSUER: &str = "http://floor.test";
+const REDIRECT: &str = "http://127.0.0.1:33418/callback";
+// RFC 7636 appendix B.
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+const PASSWORD: &str = "correct horse battery";
+
+fn app(db: PgPool) -> Router {
+    let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+    let identity = IdentityState::new(db.clone(), AdminToken::new(ADMIN), secrets.clone(), ISSUER);
+    let v1 = floor_core::http::router(CoreState { db, secrets })
+        .merge(floor_identity::http::operator_router(identity.clone()))
+        .layer(axum::middleware::from_fn_with_state(
+            identity.clone(),
+            require_operator,
+        ))
+        .merge(floor_identity::http::public_router(identity.clone()));
+    Router::new()
+        .merge(floor_identity::oidc::router(identity.clone()))
+        .merge(floor_identity::oauth::router(identity))
+        .nest("/v1", v1)
+}
+
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+struct Res {
+    status: StatusCode,
+    location: String,
+    json: Value,
+}
+
+async fn send(app: &Router, req: Request<Body>) -> Res {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let location = res
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    Res {
+        status,
+        location,
+        json: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    }
+}
+
+async fn call(app: &Router, method: Method, uri: &str, token: Option<&str>, body: Value) -> Res {
+    let mut b = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json");
+    if let Some(t) = token {
+        b = b.header("authorization", format!("Bearer {t}"));
+    }
+    let body = if body.is_null() {
+        Body::empty()
+    } else {
+        Body::from(body.to_string())
+    };
+    send(app, b.body(body).unwrap()).await
+}
+
+async fn form(app: &Router, uri: &str, fields: &[(&str, &str)]) -> Res {
+    let body = fields
+        .iter()
+        .map(|(k, v)| format!("{k}={}", enc(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    send(app, req).await
+}
+
+/// An operator (and a product user who isn't one), and the operator's console session.
+async fn seed(app: &Router) -> String {
+    for (email, operator) in [
+        ("ayesha@inlights.ai", true),
+        ("bilal@cta.example.pk", false),
+    ] {
+        let r = call(
+            app,
+            Method::POST,
+            "/v1/users",
+            Some(ADMIN),
+            json!({ "email": email, "name": "Someone", "operator": operator, "password": PASSWORD }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    }
+    let r = call(
+        app,
+        Method::POST,
+        "/v1/auth/login",
+        None,
+        json!({ "email": "ayesha@inlights.ai", "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    r.json["token"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn access_tokens_read_write_and_revoke(db: PgPool) {
+    let app = app(db);
+    let session = seed(&app).await;
+
+    let make = |scope: &'static str| {
+        let (app, session) = (app.clone(), session.clone());
+        async move {
+            let r = call(
+                &app,
+                Method::POST,
+                "/v1/access-tokens",
+                Some(&session),
+                json!({ "name": format!("{scope} token"), "scope": scope, "expires_in_days": 7 }),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+            (
+                r.json["secret"].as_str().unwrap().to_owned(),
+                r.json["token"]["id"].as_str().unwrap().to_owned(),
+            )
+        }
+    };
+    let (read, _) = make("read").await;
+    let (write, write_id) = make("write").await;
+    assert!(read.starts_with("flp_"));
+
+    // Read tokens read; only write tokens change things.
+    let r = call(&app, Method::GET, "/v1/users", Some(&read), Value::Null).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let org = json!({ "slug": "cta", "name": "CTA" });
+    let r = call(&app, Method::POST, "/v1/orgs", Some(&read), org.clone()).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+    let r = call(&app, Method::POST, "/v1/orgs", Some(&write), org).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+
+    // Tokens can't make tokens, and the admin token can't either (it belongs to no one).
+    for t in [&write, ADMIN] {
+        let r = call(
+            &app,
+            Method::POST,
+            "/v1/access-tokens",
+            Some(t),
+            json!({ "name": "more", "scope": "write" }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+    }
+
+    // Listed (without secrets), then revoked: it stops at once.
+    let r = call(
+        &app,
+        Method::GET,
+        "/v1/access-tokens",
+        Some(&read),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.json.as_array().unwrap().len(), 2);
+    assert!(!r.json.to_string().contains(&write));
+    let r = call(
+        &app,
+        Method::DELETE,
+        &format!("/v1/access-tokens/{write_id}"),
+        Some(&session),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let r = call(&app, Method::GET, "/v1/users", Some(&write), Value::Null).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
+    let app = app(db);
+    seed(&app).await;
+
+    // Discovery: the MCP resource points at Floor as its authorization server.
+    let r = call(
+        &app,
+        Method::GET,
+        "/.well-known/oauth-protected-resource/mcp",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.json["resource"], "http://floor.test/mcp");
+    let r = call(
+        &app,
+        Method::GET,
+        "/.well-known/oauth-authorization-server",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        r.json["registration_endpoint"],
+        "http://floor.test/oauth/register"
+    );
+
+    // Registration: public clients with safe redirects only.
+    for bad in [
+        json!({ "redirect_uris": ["http://evil.example/cb"] }),
+        json!({ "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "client_secret_basic" }),
+        json!({ "redirect_uris": [] }),
+    ] {
+        let r = call(&app, Method::POST, "/oauth/register", None, bad).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.json);
+    }
+    let r = call(
+        &app,
+        Method::POST,
+        "/oauth/register",
+        None,
+        json!({ "client_name": "Claude Code", "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "none", "grant_types": ["authorization_code"] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    let client_id = r.json["client_id"].as_str().unwrap().to_owned();
+
+    let authorize = |resource: &str, scope: &str| {
+        format!(
+            "/oauth/authorize?client_id={client_id}&redirect_uri={}&response_type=code\
+             &code_challenge={CHALLENGE}&code_challenge_method=S256&state=s1&scope={}&resource={}",
+            enc(REDIRECT),
+            enc(scope),
+            enc(resource)
+        )
+    };
+    // A token for another resource is refused.
+    let r = call(
+        &app,
+        Method::GET,
+        &authorize("https://elsewhere.example/mcp", "floor:read"),
+        None,
+        Value::Null,
+    )
+    .await;
+    assert!(
+        r.location.contains("error=invalid_target"),
+        "{}",
+        r.location
+    );
+
+    // Always the sign-in page (no openid scope needed), which names the tool.
+    let r = call(
+        &app,
+        Method::GET,
+        &authorize("http://floor.test/mcp", "floor:read"),
+        None,
+        Value::Null,
+    )
+    .await;
+    let request = r.location.split("request=").nth(1).unwrap().to_owned();
+    let r = call(
+        &app,
+        Method::GET,
+        &format!("/v1/oidc/requests/{request}"),
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.json["platform"], true);
+    assert_eq!(r.json["client_name"], "Claude Code");
+    assert_eq!(r.json["scope"], "floor:read");
+
+    // A product user can't sign an AI tool in; an operator can.
+    let login = |email: &'static str| {
+        let (app, request) = (app.clone(), request.clone());
+        async move {
+            call(
+                &app,
+                Method::POST,
+                &format!("/v1/oidc/requests/{request}/login"),
+                None,
+                json!({ "email": email, "password": PASSWORD, "remember": false }),
+            )
+            .await
+        }
+    };
+    let r = login("bilal@cta.example.pk").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+    let r = login("ayesha@inlights.ai").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let redirect = r.json["redirect"].as_str().unwrap().to_owned();
+    let code = redirect
+        .split("code=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    // The code becomes a read-only access token for the operator.
+    let exchange = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", REDIRECT),
+        ("client_id", client_id.as_str()),
+        ("code_verifier", VERIFIER),
+    ];
+    let r = form(&app, "/oauth/token", &exchange).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["scope"], "floor:read");
+    assert!(r.json.get("refresh_token").is_none());
+    let token = r.json["access_token"].as_str().unwrap().to_owned();
+    assert!(token.starts_with("flp_"));
+    let r = call(&app, Method::GET, "/v1/auth/me", Some(&token), Value::Null).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let r = call(
+        &app,
+        Method::POST,
+        "/v1/orgs",
+        Some(&token),
+        json!({ "slug": "x", "name": "X" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = call(
+        &app,
+        Method::GET,
+        "/v1/access-tokens?mine=true",
+        Some(&token),
+        Value::Null,
+    )
+    .await;
+    assert!(
+        r.json[0]["name"]
+            .as_str()
+            .unwrap()
+            .starts_with("Claude Code"),
+        "{}",
+        r.json
+    );
+
+    // The same code again: refused, and the token it made stops.
+    let r = form(&app, "/oauth/token", &exchange).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = call(&app, Method::GET, "/v1/auth/me", Some(&token), Value::Null).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}

@@ -103,7 +103,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
                   <Button variant="danger-outline" size="sm" disabled={busy} onClick={() => revoke.mutate(d.id)}>
                     Reject
                   </Button>
-                  <Button size="sm" disabled={busy} onClick={() => approve.mutate(d.id)}>
+                  <Button size="sm" disabled={busy} onClick={() => approve.mutate(d)}>
                     Approve
                   </Button>
                 </div>

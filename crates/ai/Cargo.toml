@@ -21,12 +21,12 @@ rig-core = { version = "0.46.0", default-features = false, features = ["reqwest"
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
-tokio.workspace = true
 tower.workspace = true
 
 [lints]

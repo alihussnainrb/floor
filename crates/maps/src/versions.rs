@@ -152,6 +152,18 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     let mut tar = tar::Archive::new(reader);
     for entry in tar.entries().map_err(|e| e.to_string())? {
         let mut entry = entry.map_err(|e| e.to_string())?;
+        // Files and folders only: a symlink (or hard link) in map data could point the public
+        // fonts and data routes at anything on the server, floord's config included.
+        let kind = entry.header().entry_type();
+        if !(kind.is_file() || kind.is_dir()) {
+            return Err(format!(
+                "the archive has a {kind:?} entry ({}); map data holds only files and folders",
+                entry
+                    .path()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            ));
+        }
         // unpack_in refuses `..` and absolute paths, and returns false for them.
         if !entry.unpack_in(into).map_err(|e| e.to_string())? {
             return Err(format!(
@@ -243,8 +255,10 @@ impl MapsState {
             ));
         }
         let dir = self.data_dir()?;
+        // Take the slot now, under the same lock as the check, so two quick calls can't both
+        // start; it's given back below if this one can't go ahead.
         {
-            let g = self.switching.lock().expect("switching lock");
+            let mut g = self.switching.lock().expect("switching lock");
             if let Some(s) = g.as_ref()
                 && s.finished_at.is_none()
             {
@@ -254,7 +268,17 @@ impl MapsState {
                     format!("Version {} is being switched to already.", s.version),
                 ));
             }
+            *g = Some(Switching {
+                version: version.to_owned(),
+                stage: "switching",
+                bytes: 0,
+                total: None,
+                error: None,
+                started_at: OffsetDateTime::now_utc(),
+                finished_at: None,
+            });
         }
+        let release = |s: &Self| *s.switching.lock().expect("switching lock") = None;
         let local = dir
             .join(version)
             .join("assets")
@@ -263,17 +287,24 @@ impl MapsState {
         let key = if local {
             None
         } else {
-            let listing = self.versions().await?;
-            Some(
-                listing
-                    .stored
-                    .into_iter()
-                    .find(|s| s.version == version)
-                    .ok_or_else(|| {
-                        MapsError::new(404, "not_found", format!("There is no map data {version}."))
-                    })?
-                    .key,
-            )
+            let listing = match self.versions().await {
+                Ok(l) => l,
+                Err(e) => {
+                    release(self);
+                    return Err(e);
+                }
+            };
+            match listing.stored.into_iter().find(|s| s.version == version) {
+                Some(s) => Some(s.key),
+                None => {
+                    release(self);
+                    return Err(MapsError::new(
+                        404,
+                        "not_found",
+                        format!("There is no map data {version}."),
+                    ));
+                }
+            }
         };
         let start = Switching {
             version: version.to_owned(),
@@ -289,6 +320,9 @@ impl MapsState {
         let version = version.to_owned();
         tokio::spawn(async move {
             let res = s.switch(&dir, &version, key.as_deref()).await;
+            // Whatever happened, no half-downloaded or half-unpacked gigabytes stay behind.
+            let _ = tokio::fs::remove_file(dir.join(format!(".{version}.download"))).await;
+            let _ = tokio::fs::remove_dir_all(dir.join(format!(".{version}.partial"))).await;
             let mut g = s.switching.lock().expect("switching lock");
             if let Some(p) = g.as_mut() {
                 p.finished_at = Some(OffsetDateTime::now_utc());

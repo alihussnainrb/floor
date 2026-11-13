@@ -34,24 +34,51 @@ pub struct WebhooksState {
     pub db: PgPool,
     pub secrets: SecretBox,
     http: reqwest::Client,
-    /// Wakes the worker when deliveries are queued.
+    /// Wakes the worker when deliveries are queued or a slot frees up.
     wake: Arc<Notify>,
+    /// Deliveries in flight at once, across all projects.
+    slots: Arc<tokio::sync::Semaphore>,
+    /// Allow endpoints on private networks (loopback, LAN, Docker names): only for development,
+    /// since anything a project's token registers would otherwise reach floord's own network.
+    allow_private: bool,
 }
 
 impl WebhooksState {
     pub fn new(db: PgPool, secrets: SecretBox) -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder()
+        Self::build(db, secrets, false)
+    }
+
+    /// Endpoints may be on private networks too (development).
+    pub fn allowing_private_endpoints(self) -> anyhow::Result<Self> {
+        Self::build(self.db, self.secrets, true)
+    }
+
+    fn build(db: PgPool, secrets: SecretBox, allow_private: bool) -> anyhow::Result<Self> {
+        let mut http = reqwest::Client::builder()
             .user_agent("Floor-Webhooks/1")
             .timeout(Duration::from_secs(10))
             .connect_timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+            .redirect(reqwest::redirect::Policy::none());
+        if !allow_private {
+            // Names resolve to public addresses only, and the connection goes to exactly those.
+            http = http.dns_resolver(Arc::new(floor_core::net::PublicResolver));
+        }
         Ok(Self {
             db,
             secrets,
-            http,
+            http: http.build()?,
             wake: Arc::default(),
+            slots: Arc::new(tokio::sync::Semaphore::new(64)),
+            allow_private,
         })
+    }
+
+    /// Whether `url` may be delivered to: a private IP address only when allowed.
+    pub(crate) fn check_target(&self, url: &str) -> Result<(), String> {
+        if self.allow_private {
+            return Ok(());
+        }
+        floor_core::net::check_url(&floor_core::net::url_lite::Url(url))
     }
 
     /// Record an event for `project` and queue it for every matching endpoint. Returns how many

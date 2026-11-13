@@ -288,6 +288,16 @@ impl KeyCache {
             .cloned()
     }
 
+    /// Whether key `id` still works (not revoked, not past its rotation's grace day).
+    pub fn still_works(&self, id: Uuid, now: OffsetDateTime) -> bool {
+        self.inner
+            .read()
+            .expect("keys lock")
+            .by_hash
+            .values()
+            .any(|k| k.id == id && k.working(now))
+    }
+
     /// Ok, or how long until the key may be used again.
     pub fn allow(&self, key: &Key) -> Result<(), Duration> {
         let mut g = self.inner.write().expect("keys lock");

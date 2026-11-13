@@ -33,7 +33,7 @@ use uuid::Uuid;
 const ADMIN: &str = "test-admin-token-test-admin-token-0000";
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 const AUDIENCE: &str = "http://floor.test";
-const SECRET: &str = "webhook-secret";
+const SECRET: &str = "webhook-secret-for-tests";
 
 /// (method, path, authorization, body)
 type Call = (String, String, String, Value);

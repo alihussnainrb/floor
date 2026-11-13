@@ -160,7 +160,7 @@ export function DeviceDetail() {
             </Button>
           ) : null}
           {d.status === 'pending' ? (
-            <Button onClick={() => approve.mutate(d.id)} disabled={approve.isPending}>
+            <Button onClick={() => approve.mutate(d)} disabled={approve.isPending}>
               Approve
             </Button>
           ) : null}

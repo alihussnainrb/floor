@@ -7,7 +7,8 @@ use anyhow::{Context, bail};
 use clap::Subcommand;
 use floor_api::{
     BlobObject, BlobPage, BlobRule, BlobStore, CreateMultipart, DownloadUrlRequest, KvKey,
-    KvNamespace, KvPage, Multipart, SignParts, SignedParts, SignedUrl, UploadUrlRequest,
+    KvNamespace, KvPage, Multipart, MultipartRef, SignParts, SignedParts, SignedUrl,
+    UploadUrlRequest, UploadedPart,
 };
 use reqwest::Method;
 use serde_json::json;
@@ -328,17 +329,60 @@ async fn upload(
         });
     }
 
-    // Large file: multipart, one signed URL per part.
-    let mp: Multipart = client
-        .call(
-            Method::POST,
-            &format!("{base}/multipart"),
-            &CreateMultipart {
-                key: key.to_owned(),
-                content_type,
-            },
-        )
-        .await?;
+    // Large file: multipart, one signed URL per part. An upload cut short is picked up where it
+    // stopped: its id is kept in a note beside the credentials until it completes.
+    let note = resume_note(project, key, file, len);
+    let mut done: std::collections::HashSet<u16> = Default::default();
+    let resumed = match note.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
+        Some(upload_id) => {
+            let upload_id = upload_id.trim().to_owned();
+            let listed: anyhow::Result<Vec<UploadedPart>> = client
+                .call(
+                    Method::POST,
+                    &format!("{base}/multipart/parts"),
+                    &MultipartRef {
+                        key: key.to_owned(),
+                        upload_id: upload_id.clone(),
+                    },
+                )
+                .await;
+            match listed {
+                Ok(parts) => {
+                    done = parts.iter().map(|p| p.part_number).collect();
+                    eprintln!("Resuming: {} parts are already up", done.len());
+                    Some(Multipart {
+                        key: key.to_owned(),
+                        upload_id,
+                    })
+                }
+                // Gone (completed, aborted or expired): start over.
+                Err(_) => None,
+            }
+        }
+        None => None,
+    };
+    let mp: Multipart = match resumed {
+        Some(mp) => mp,
+        None => {
+            let mp: Multipart = client
+                .call(
+                    Method::POST,
+                    &format!("{base}/multipart"),
+                    &CreateMultipart {
+                        key: key.to_owned(),
+                        content_type,
+                    },
+                )
+                .await?;
+            if let Some(p) = &note {
+                if let Some(dir) = p.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(p, &mp.upload_id);
+            }
+            mp
+        }
+    };
     let parts = len.div_ceil(PART_SIZE as u64);
     let numbers: Vec<u16> = (1..=parts)
         .map(u16::try_from)
@@ -351,7 +395,7 @@ async fn upload(
             &SignParts {
                 key: key.to_owned(),
                 upload_id: mp.upload_id.clone(),
-                part_numbers: numbers,
+                part_numbers: numbers.into_iter().filter(|n| !done.contains(n)).collect(),
                 expires_in: Some(24 * 3600),
             },
         )
@@ -359,12 +403,16 @@ async fn upload(
     let mut f = std::fs::File::open(file)?;
     for part in &signed.parts {
         let mut buf = vec![0u8; PART_SIZE];
+        std::io::Seek::seek(
+            &mut f,
+            std::io::SeekFrom::Start(u64::from(part.part_number - 1) * PART_SIZE as u64),
+        )?;
         let n = read_full(&mut f, &mut buf)?;
         buf.truncate(n);
         let res = http.put(&part.url).body(buf).send().await?;
         if !res.status().is_success() {
             bail!(
-                "part {} failed ({}); re-run to try again, or abort upload {}",
+                "part {} failed ({}); run the same command again to resume, or abort upload {}",
                 part.part_number,
                 res.status(),
                 mp.upload_id
@@ -373,13 +421,32 @@ async fn upload(
         eprint!("\rUploaded part {}/{}", part.part_number, parts);
     }
     eprintln!();
-    client
+    let done: BlobObject = client
         .call(
             Method::POST,
             &format!("{base}/multipart/complete"),
             &json!({ "key": key, "upload_id": mp.upload_id }),
         )
-        .await
+        .await?;
+    if let Some(p) = &note {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(done)
+}
+
+/// Where an unfinished multipart upload of this file to this key is remembered.
+fn resume_note(project: &str, key: &str, file: &std::path::Path, len: u64) -> Option<PathBuf> {
+    use sha2::Digest;
+    let modified = std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    let id = sha2::Sha256::digest(
+        format!("{project}\n{key}\n{}\n{len}\n{modified}", file.display()).as_bytes(),
+    );
+    let dir = dirs::config_dir()?.join("floor").join("uploads");
+    Some(dir.join(hex::encode(&id[..12])))
 }
 
 fn read_full(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {

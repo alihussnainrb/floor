@@ -120,8 +120,10 @@ async fn detail(
 async fn site(
     State(s): State<DeploysState>,
     Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
     body: Bytes,
 ) -> Result<Json<Deployment>> {
+    deployments::check_filler(&s, &slug, id, &who).await?;
     if body.is_empty() {
         return Err(Error::invalid("send the site as a .tar.gz body"));
     }
@@ -133,8 +135,10 @@ async fn site(
 async fn worker(
     State(s): State<DeploysState>,
     Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
     body: Bytes,
 ) -> Result<Json<Deployment>> {
+    deployments::check_filler(&s, &slug, id, &who).await?;
     Ok(Json(
         deployments::upload_worker(&s, &slug, id, body.to_vec()).await?,
     ))
@@ -143,8 +147,10 @@ async fn worker(
 async fn image(
     State(s): State<DeploysState>,
     Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
     Json(body): Json<DeployImage>,
 ) -> Result<(StatusCode, Json<Deployment>)> {
+    deployments::check_filler(&s, &slug, id, &who).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(deployments::deploy_image(&s, &slug, id, &body.image).await?),
@@ -175,8 +181,25 @@ async fn activate(
 async fn remove_previews(
     State(s): State<DeploysState>,
     Path((slug, pr)): Path<(String, i32)>,
+    Extension(who): Extension<Principal>,
 ) -> Result<Json<serde_json::Value>> {
-    let n = deployments::remove_previews(&s, &slug, pr).await?;
+    // CI removes only its own repository's previews, and a PR's run only that PR's.
+    let repository = match &who {
+        Principal::Deploy {
+            repository,
+            pr: own,
+            ..
+        } => {
+            if own.is_some_and(|own| own != pr) {
+                return Err(Error::forbidden(
+                    "this run may remove only its own pull request's previews",
+                ));
+            }
+            Some(repository.as_str())
+        }
+        _ => None,
+    };
+    let n = deployments::remove_previews(&s, &slug, pr, repository).await?;
     Ok(Json(serde_json::json!({ "removed": n })))
 }
 

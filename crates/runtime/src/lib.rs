@@ -93,10 +93,13 @@ pub struct RuntimeState {
     engine: Engine,
     linker: Arc<Linker<Ctx>>,
     loaded: Arc<RwLock<HashMap<Uuid, Arc<Loaded>>>>,
+    /// One load at a time per worker: a slow compile that started first must not land after a
+    /// later load (a rollback) and leave the wrong version serving.
+    loading: Arc<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>>,
     /// Why a worker that should run doesn't (it didn't compile at startup, …).
     problems: Arc<RwLock<HashMap<Uuid, String>>>,
-    sink: mpsc::UnboundedSender<records::Record>,
-    receiver: Arc<Mutex<Option<mpsc::UnboundedReceiver<records::Record>>>>,
+    sink: mpsc::Sender<records::Record>,
+    receiver: Arc<Mutex<Option<mpsc::Receiver<records::Record>>>>,
 }
 
 impl RuntimeState {
@@ -117,7 +120,7 @@ impl RuntimeState {
                     std::thread::sleep(TICK);
                 }
             })?;
-        let (sink, receiver) = mpsc::unbounded_channel();
+        let (sink, receiver) = mpsc::channel(10_000);
         Ok(Self {
             db,
             secrets,
@@ -128,6 +131,7 @@ impl RuntimeState {
             engine,
             linker: Arc::new(linker),
             loaded: Arc::default(),
+            loading: Arc::default(),
             problems: Arc::default(),
             sink,
             receiver: Arc::new(Mutex::new(Some(receiver))),
@@ -233,6 +237,15 @@ impl RuntimeState {
     /// (Re)load a worker from the database: its settings and active version. Running
     /// invocations finish on what they started with.
     pub(crate) async fn load(&self, id: Uuid) -> anyhow::Result<()> {
+        let lock = self
+            .loading
+            .lock()
+            .expect("loading lock")
+            .entry(id)
+            .or_default()
+            .clone();
+        let _loading = lock.lock().await;
+        // Read under the lock: whatever was decided last is what loads.
         let row = workers::load_row(&self.db, id).await?;
         let Some(row) = row.filter(|r| r.enabled && r.active_version.is_some()) else {
             self.unload(id);
@@ -289,6 +302,15 @@ impl RuntimeState {
             permits: Arc::new(Semaphore::new(row.concurrency.max(1) as usize)),
             retired: AtomicBool::new(false),
         });
+        // Deleted, disabled or switched to another version while compiling: don't serve this.
+        let now = workers::load_row(&self.db, id).await?;
+        if !now
+            .as_ref()
+            .is_some_and(|r| r.enabled && r.active_version == Some(version))
+        {
+            loaded.retired.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
         if let Some(p) = self
             .loaded
             .write()

@@ -1,0 +1,557 @@
+//! Floor's MCP server, at `/mcp` (Streamable HTTP), for Claude Code, Codex and other agents.
+//!
+//! Every tool is a call to Floor's own `/v1` API, made in-process with the caller's token. So
+//! an agent can do exactly what its operator can, a read-only token stays read-only, and every
+//! change lands in the audit log under the operator's name, like a change from the console.
+//!
+//! Callers sign in with a personal access token (`Authorization: Bearer flp_…`) or through
+//! OAuth (the MCP client opens a browser; see `floor_identity::oauth`). A request without a
+//! working token gets 401 with a pointer to the protected-resource metadata, which is how MCP
+//! clients find the sign-in.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, USER_AGENT, WWW_AUTHENTICATE};
+use axum::http::{HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use floor_identity::IdentityState;
+use floor_identity::auth::{self, Access};
+use http_body_util::BodyExt;
+use rmcp::handler::server::tool::Extension;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::Value;
+use tower::ServiceExt;
+
+/// The most of an API answer handed to the model; longer answers are cut (and say so).
+const MAX_ANSWER: usize = 100_000;
+
+const INSTRUCTIONS: &str = "Floor is InLights' platform: projects (one per product) with their \
+databases, caches, queues, workers, deployments, devices, cameras, releases, messages and maps. \
+Start with list_projects. Read tools are safe to call; call_api with a method other than GET \
+changes things exactly like the console would, and is recorded in Floor's audit log under your \
+operator's name. Prefer the specific tools; use call_api for anything else in Floor's /v1 API \
+(the console's network calls show the shape).";
+
+/// The MCP service for `/mcp`, with its own sign-in check in front.
+pub fn router(identity: IdentityState, api: Router, allowed_hosts: Vec<String>) -> Router {
+    let api = Arc::new(api);
+    let mut config = StreamableHttpServerConfig::default();
+    if !allowed_hosts.is_empty() {
+        config = config.with_allowed_hosts(allowed_hosts);
+    }
+    let service = StreamableHttpService::new(
+        move || Ok(FloorMcp::new(api.clone())),
+        Arc::new(LocalSessionManager::default()),
+        config,
+    );
+    Router::new()
+        .nest_service("/mcp", service)
+        .layer(middleware::from_fn_with_state(identity, signed_in))
+}
+
+/// Only an operator (or their token) may talk to the MCP server at all. Unsigned requests learn
+/// where to sign in (RFC 9728).
+async fn signed_in(State(identity): State<IdentityState>, req: Request, next: Next) -> Response {
+    // The session's own requests (GET for the event stream, DELETE to end it) only read.
+    match auth::operator(&identity, auth::bearer(&req), Access::Read).await {
+        Ok(_) => next.run(req).await,
+        Err(floor_core_error) => {
+            let status = floor_core_error.into_response().status();
+            if status == StatusCode::UNAUTHORIZED {
+                let metadata = format!(
+                    "{}/.well-known/oauth-protected-resource/mcp",
+                    identity.issuer.trim_end_matches('/')
+                );
+                let mut res = (
+                    StatusCode::UNAUTHORIZED,
+                    "Sign in to Floor: an operator's access token (flp_…) or OAuth.",
+                )
+                    .into_response();
+                if let Ok(v) =
+                    HeaderValue::from_str(&format!("Bearer resource_metadata=\"{metadata}\""))
+                {
+                    res.headers_mut().insert(WWW_AUTHENTICATE, v);
+                }
+                res
+            } else {
+                (
+                    status,
+                    "This account or token can't use Floor's MCP server.",
+                )
+                    .into_response()
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct FloorMcp {
+    api: Arc<Router>,
+}
+
+// --- tool parameters -------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectParam {
+    /// The project's slug, e.g. `sl`.
+    pub project: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeploymentsParam {
+    /// Only this project's deployments.
+    pub project: Option<String>,
+    /// How many, newest first (default 25).
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeploymentParam {
+    pub project: String,
+    /// The deployment's id.
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WorkerLogsParam {
+    pub project: String,
+    /// The worker's name.
+    pub worker: String,
+    /// How many lines, newest first (default 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DevicesParam {
+    pub project: Option<String>,
+    /// pending, active or revoked.
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct IdParam {
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LogsParam {
+    /// Text to look for (LogsQL).
+    pub query: Option<String>,
+    /// Comma-separated levels: error, warn, info, debug.
+    pub levels: Option<String>,
+    /// How far back, in minutes (default 60).
+    pub minutes: Option<u32>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MetricsParam {
+    /// A PromQL query, e.g. `sum(rate(floor_http_requests_total[5m])) by (status)`.
+    pub query: String,
+    /// Over the last this many minutes; leave out for the current value.
+    pub minutes: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AuditParam {
+    /// Text to look for in the path or details.
+    pub q: Option<String>,
+    pub project: Option<String>,
+    /// Who: an operator's email, `admin token`, `service …`, `github …`.
+    pub actor: Option<String>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ApiCall {
+    /// GET, POST, PUT, PATCH or DELETE.
+    pub method: String,
+    /// A path under /v1, with any query string, e.g. `/v1/projects/sl/kv?prefix=a`.
+    pub path: String,
+    /// The JSON body, for POST, PUT and PATCH.
+    pub body: Option<Value>,
+}
+
+fn qs(pairs: &[(&str, Option<String>)]) -> String {
+    let parts: Vec<String> = pairs
+        .iter()
+        .filter_map(|(k, v)| v.as_ref().map(|v| format!("{k}={}", enc(v))))
+        .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", parts.join("&"))
+    }
+}
+
+/// Percent-encoding for a path segment or query value.
+fn enc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+// --- tools -----------------------------------------------------------------------------------
+
+#[tool_router]
+impl FloorMcp {
+    pub fn new(api: Arc<Router>) -> Self {
+        Self { api }
+    }
+
+    /// Call Floor's API as the MCP caller.
+    async fn call(
+        &self,
+        parts: &http::request::Parts,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut req = Request::builder().method(method).uri(path);
+        // The caller's own token and address: the API checks and records them as usual.
+        for name in [AUTHORIZATION.as_str(), "x-real-ip", "x-forwarded-for"] {
+            if let Some(v) = parts.headers.get(name) {
+                req = req.header(name, v);
+            }
+        }
+        let agent = parts
+            .headers
+            .get(USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("unknown");
+        req = req.header(USER_AGENT, format!("floor-mcp ({agent})"));
+        let req = match body {
+            Some(b) => req
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(b.to_string())),
+            None => req.body(Body::empty()),
+        }
+        .map_err(|e| ErrorData::invalid_params(format!("bad request: {e}"), None))?;
+        let res = (*self.api)
+            .clone()
+            .oneshot(req)
+            .await
+            .unwrap_or_else(|e| match e {});
+        let status = res.status();
+        let bytes = res
+            .into_body()
+            .collect()
+            .await
+            .map(|b| b.to_bytes())
+            .unwrap_or_default();
+        let mut text = match serde_json::from_slice::<Value>(&bytes) {
+            Ok(v) => serde_json::to_string_pretty(&v).unwrap_or_default(),
+            Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
+        };
+        if text.len() > MAX_ANSWER {
+            let mut cut = MAX_ANSWER;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            text.truncate(cut);
+            text.push_str("\n… (cut: ask for less, e.g. with a limit)");
+        }
+        if status.is_success() {
+            if text.is_empty() {
+                text = format!("Done ({status}).");
+            }
+            Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+        } else {
+            Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "Floor answered {status}: {text}"
+            ))]))
+        }
+    }
+
+    #[tool(
+        description = "Who you are signed in as, and what you may do.",
+        annotations(read_only_hint = true)
+    )]
+    async fn whoami(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(&parts, Method::GET, "/v1/auth/me", None).await
+    }
+
+    #[tool(
+        description = "Every project on this Floor (one per product): slug, name, hostnames.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_projects(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(&parts, Method::GET, "/v1/projects", None).await
+    }
+
+    #[tool(
+        description = "One project's details.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_project(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<ProjectParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/v1/projects/{}", enc(&p.project));
+        self.call(&parts, Method::GET, &path, None).await
+    }
+
+    #[tool(
+        description = "Recent deployments (sites, workers, apps; production and previews), newest first.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_deployments(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeploymentsParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!(
+            "/v1/deployments{}",
+            qs(&[
+                ("project", p.project),
+                ("limit", Some(p.limit.unwrap_or(25).to_string())),
+            ])
+        );
+        self.call(&parts, Method::GET, &path, None).await
+    }
+
+    #[tool(
+        description = "One deployment with its events and build log: why it failed, what it serves.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_deployment(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DeploymentParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!(
+            "/v1/projects/{}/deployments/{}",
+            enc(&p.project),
+            enc(&p.id)
+        );
+        self.call(&parts, Method::GET, &path, None).await
+    }
+
+    #[tool(
+        description = "Every Rust/WebAssembly worker, with its version, triggers and recent health.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_workers(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(&parts, Method::GET, "/v1/workers", None).await
+    }
+
+    #[tool(
+        description = "A worker's recent log lines.",
+        annotations(read_only_hint = true)
+    )]
+    async fn worker_logs(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<WorkerLogsParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!(
+            "/v1/projects/{}/workers/{}/logs{}",
+            enc(&p.project),
+            enc(&p.worker),
+            qs(&[("limit", Some(p.limit.unwrap_or(100).to_string()))])
+        );
+        self.call(&parts, Method::GET, &path, None).await
+    }
+
+    #[tool(
+        description = "Devices (gateways, controllers, cameras' hosts): status, firmware, last seen.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_devices(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<DevicesParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!(
+            "/v1/devices{}",
+            qs(&[("project", p.project), ("status", p.status)])
+        );
+        self.call(&parts, Method::GET, &path, None).await
+    }
+
+    #[tool(
+        description = "One device by its id.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_device(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<IdParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/v1/devices/{}", enc(&p.id));
+        self.call(&parts, Method::GET, &path, None).await
+    }
+
+    #[tool(
+        description = "Search floord's and the workers' logs.",
+        annotations(read_only_hint = true)
+    )]
+    async fn search_logs(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<LogsParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!(
+            "/v1/logs{}",
+            qs(&[
+                ("query", p.query),
+                ("levels", p.levels),
+                ("minutes", Some(p.minutes.unwrap_or(60).to_string())),
+                ("limit", Some(p.limit.unwrap_or(200).to_string())),
+            ])
+        );
+        self.call(&parts, Method::GET, &path, None).await
+    }
+
+    #[tool(
+        description = "Run a PromQL query against Floor's metrics (current value, or a range).",
+        annotations(read_only_hint = true)
+    )]
+    async fn query_metrics(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<MetricsParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = match p.minutes {
+            Some(m) => format!(
+                "/v1/metrics/query_range{}",
+                qs(&[("query", Some(p.query)), ("minutes", Some(m.to_string()))])
+            ),
+            None => format!("/v1/metrics/query{}", qs(&[("query", Some(p.query))])),
+        };
+        self.call(&parts, Method::GET, &path, None).await
+    }
+
+    #[tool(
+        description = "Alerts firing now and recently, and the alert rules.",
+        annotations(read_only_hint = true)
+    )]
+    async fn alerts(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(&parts, Method::GET, "/v1/alerts", None).await
+    }
+
+    #[tool(
+        description = "The audit log: who changed what, through the console, CLI, API or MCP.",
+        annotations(read_only_hint = true)
+    )]
+    async fn audit_log(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<AuditParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!(
+            "/v1/audit{}",
+            qs(&[
+                ("q", p.q),
+                ("project", p.project),
+                ("actor", p.actor),
+                ("limit", Some(p.limit.unwrap_or(50).to_string())),
+            ])
+        );
+        self.call(&parts, Method::GET, &path, None).await
+    }
+
+    #[tool(
+        description = "Firmware and model releases, with their rollouts.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_releases(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(&parts, Method::GET, "/v1/releases", None).await
+    }
+
+    #[tool(
+        description = "Job queues: waiting, running, failed and dead jobs per queue.",
+        annotations(read_only_hint = true)
+    )]
+    async fn queues(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(&parts, Method::GET, "/v1/queues", None).await
+    }
+
+    #[tool(
+        description = "Inlights Maps: data version, daemons, keys and usage.",
+        annotations(read_only_hint = true)
+    )]
+    async fn maps_status(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(&parts, Method::GET, "/v1/maps/status", None)
+            .await
+    }
+
+    #[tool(
+        description = "Call any Floor API endpoint under /v1. GET only reads; other methods change \
+                       Floor (as the console would) and are audited. A read-only token can only GET.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn call_api(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(p): Parameters<ApiCall>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let method = match p.method.to_ascii_uppercase().as_str() {
+            "GET" => Method::GET,
+            "POST" => Method::POST,
+            "PUT" => Method::PUT,
+            "PATCH" => Method::PATCH,
+            "DELETE" => Method::DELETE,
+            other => {
+                return Err(ErrorData::invalid_params(
+                    format!("method is GET, POST, PUT, PATCH or DELETE, not {other}"),
+                    None,
+                ));
+            }
+        };
+        if !p.path.starts_with("/v1/") || p.path.contains("..") || p.path.contains('#') {
+            return Err(ErrorData::invalid_params(
+                "path is a Floor API path under /v1/, e.g. /v1/projects",
+                None,
+            ));
+        }
+        self.call(&parts, method, &p.path, p.body.as_ref()).await
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for FloorMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("floor", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+}

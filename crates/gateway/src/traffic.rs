@@ -54,9 +54,16 @@ impl Traffic {
             400..=499 => "4xx",
             _ => "5xx",
         };
-        metrics::counter!("floor_gateway_requests_total", "host" => entry.hostname.clone(), "status" => class)
+        // Only routed hostnames become metric labels: an unrouted Host is whatever a client
+        // wrote, and a new label per request would grow memory without end.
+        let label = if entry.route_id.is_some() {
+            entry.hostname.clone()
+        } else {
+            "unmatched".to_owned()
+        };
+        metrics::counter!("floor_gateway_requests_total", "host" => label.clone(), "status" => class)
             .increment(1);
-        metrics::histogram!("floor_gateway_request_duration_seconds", "host" => entry.hostname.clone())
+        metrics::histogram!("floor_gateway_request_duration_seconds", "host" => label)
             .record(entry.duration_ms as f64 / 1000.0);
 
         if let Some(route) = entry.route_id {

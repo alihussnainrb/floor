@@ -1,5 +1,5 @@
 //! Invocations and log lines, written to Postgres in batches (every second) and to floord's log
-//! (target `floor_runtime::worker`), kept 7 days.
+//! (target `floor_worker`, which floord ships to VictoriaLogs once), kept 7 days.
 
 use std::time::Duration;
 
@@ -29,20 +29,20 @@ pub(crate) struct Record {
 
 impl Record {
     /// Log it and count it now; Postgres gets it with the next batch.
-    pub fn emit(self, sink: &mpsc::UnboundedSender<Record>) {
+    pub fn emit(self, sink: &mpsc::Sender<Record>) {
         for (_, level, message) in &self.logs {
             match *level {
                 "error" => {
-                    tracing::error!(target: "floor_runtime::worker", project = %self.project, worker = %self.worker, invocation = %self.id, "{message}")
+                    tracing::error!(target: "floor_worker", project = %self.project, worker = %self.worker, invocation = %self.id, "{message}")
                 }
                 "warn" => {
-                    tracing::warn!(target: "floor_runtime::worker", project = %self.project, worker = %self.worker, invocation = %self.id, "{message}")
+                    tracing::warn!(target: "floor_worker", project = %self.project, worker = %self.worker, invocation = %self.id, "{message}")
                 }
                 "debug" => {
-                    tracing::debug!(target: "floor_runtime::worker", project = %self.project, worker = %self.worker, invocation = %self.id, "{message}")
+                    tracing::debug!(target: "floor_worker", project = %self.project, worker = %self.worker, invocation = %self.id, "{message}")
                 }
                 _ => {
-                    tracing::info!(target: "floor_runtime::worker", project = %self.project, worker = %self.worker, invocation = %self.id, "{message}")
+                    tracing::info!(target: "floor_worker", project = %self.project, worker = %self.worker, invocation = %self.id, "{message}")
                 }
             }
         }
@@ -67,11 +67,15 @@ impl Record {
             "worker" => self.worker.clone(),
         )
         .record(self.duration_ms as f64 / 1000.0);
-        let _ = sink.send(self);
+        // Bounded: while Postgres is slow or down, records beyond the buffer are dropped (and
+        // counted) instead of growing memory without end.
+        if sink.try_send(self).is_err() {
+            metrics::counter!("floor_worker_records_dropped_total").increment(1);
+        }
     }
 }
 
-pub(crate) fn spawn_writer(db: PgPool, mut rx: mpsc::UnboundedReceiver<Record>) {
+pub(crate) fn spawn_writer(db: PgPool, mut rx: mpsc::Receiver<Record>) {
     tokio::spawn(async move {
         let mut batch = Vec::with_capacity(BATCH);
         loop {
@@ -141,26 +145,6 @@ pub(crate) async fn write(db: &PgPool, batch: &[Record]) -> anyhow::Result<()> {
         .await?;
     }
     tx.commit().await?;
-    // The same lines as events (target `floor_worker`), which floord ships to VictoriaLogs.
-    for r in batch {
-        for (_, level, message) in &r.logs {
-            let (project, worker, invocation) = (&r.project, &r.worker, r.id);
-            match *level {
-                "error" => {
-                    tracing::error!(target: "floor_worker", %project, %worker, %invocation, "{message}")
-                }
-                "warn" => {
-                    tracing::warn!(target: "floor_worker", %project, %worker, %invocation, "{message}")
-                }
-                "debug" => {
-                    tracing::debug!(target: "floor_worker", %project, %worker, %invocation, "{message}")
-                }
-                _ => {
-                    tracing::info!(target: "floor_worker", %project, %worker, %invocation, "{message}")
-                }
-            }
-        }
-    }
     Ok(())
 }
 

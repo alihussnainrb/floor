@@ -23,6 +23,7 @@ use std::sync::{Arc, RwLock};
 
 use floor_core::SecretBox;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 #[derive(Debug, Clone)]
 pub struct DeploysConfig {
@@ -59,6 +60,9 @@ impl Default for DeploysConfig {
     }
 }
 
+/// (target, environment, pull request) → its go-live lock.
+type LiveLocks = Arc<std::sync::Mutex<HashMap<(Uuid, String, i32), Arc<tokio::sync::Mutex<()>>>>>;
+
 #[derive(Clone)]
 pub struct DeploysState {
     pub db: PgPool,
@@ -76,6 +80,9 @@ pub struct DeploysState {
     jwks: Arc<tokio::sync::Mutex<Option<oidc::Jwks>>>,
     /// The Floor GitHub App, when set up: check runs, deployments and PR comments.
     pub github: Option<Arc<github::GithubApp>>,
+    /// One lock per (target, environment, pull request): what serves a hostname changes one
+    /// deployment at a time.
+    live: LiveLocks,
 }
 
 impl DeploysState {
@@ -114,6 +121,7 @@ impl DeploysState {
                 .build()?,
             jwks: Arc::default(),
             github: None,
+            live: Arc::default(),
         })
     }
 
@@ -127,8 +135,39 @@ impl DeploysState {
         self
     }
 
-    /// Load which sites serve which hostnames.
+    /// The lock for what serves `target`'s `environment` (and pull request).
+    pub(crate) fn live_lock(
+        &self,
+        target: Uuid,
+        environment: &str,
+        pr: i32,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        let mut g = self.live.lock().expect("live locks");
+        g.retain(|_, l| Arc::strong_count(l) > 1);
+        g.entry((target, environment.to_owned(), pr))
+            .or_default()
+            .clone()
+    }
+
+    /// Load which sites serve which hostnames, and close deployments a restart cut short.
     pub async fn start(&self) -> anyhow::Result<()> {
+        // Nothing deploys before start: one still 'deploying' was cut off by a restart, and one
+        // 'pending' for a day lost its CI run. Both would show as running forever.
+        let n = sqlx::query(
+            "UPDATE deploys.deployments
+                SET status = 'failed',
+                    error = CASE WHEN status = 'deploying'
+                                 THEN 'Floor restarted while this deployed; deploy again'
+                                 ELSE 'nothing was uploaded within a day' END
+              WHERE status = 'deploying'
+                 OR (status = 'pending' AND created_at < now() - interval '1 day')",
+        )
+        .execute(&self.db)
+        .await?
+        .rows_affected();
+        if n > 0 {
+            tracing::warn!(deployments = n, "closed deployments left unfinished");
+        }
         sites::reload(self).await?;
         Ok(())
     }

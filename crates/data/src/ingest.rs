@@ -17,11 +17,12 @@ use floor_api::{IngestColumn, IngestRule, PutIngestRule, TestIngest};
 use floor_core::mqtt::{topic_matches, valid_filter};
 use floor_core::{Error, Result, projects};
 use serde_json::{Map, Value};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::types::Json;
 use sqlx::{Connection as _, PgConnection, PgPool};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
 
 use crate::DataState;
 use crate::sql::{exec, ident};
@@ -70,8 +71,9 @@ pub struct Ingest {
     rules: RwLock<HashMap<String, Vec<Compiled>>>,
     loaded: Mutex<Option<Instant>>,
     pending: Mutex<HashMap<(String, String), Pending>>,
-    /// One small pool per project database.
-    pools: Mutex<HashMap<String, PgPool>>,
+    /// One small pool per project database, logged in as the project's role. Keyed with the
+    /// sealed password too, so a rotated password gets a new pool.
+    pools: Mutex<HashMap<String, (Vec<u8>, PgPool)>>,
 }
 
 // --- rules -----------------------------------------------------------------------------------
@@ -106,6 +108,16 @@ fn check_ident(what: &str, s: &str) -> Result<()> {
 }
 
 fn check_rule(slug: &str, input: &PutIngestRule) -> Result<()> {
+    if input.topic.len() > 200 {
+        return Err(Error::invalid("topic is at most 200 characters"));
+    }
+    if input
+        .time_field
+        .as_ref()
+        .is_some_and(|f| f.is_empty() || f.len() > 100)
+    {
+        return Err(Error::invalid("time_field is 1-100 characters"));
+    }
     if input.topic.split('/').next() != Some(slug) || !valid_filter(&input.topic) {
         return Err(Error::invalid(format!(
             "topic must be an MQTT filter in the project's prefix, e.g. {slug}/+/telemetry"
@@ -224,34 +236,35 @@ pub async fn get(s: &DataState, slug: &str, name: &str) -> Result<IngestRule> {
         .ok_or_else(|| Error::not_found(format!("no ingest rule {name:?} in project {slug:?}")))
 }
 
-/// The project's database and role, or why ingest can't write there.
-async fn project_database(s: &DataState, slug: &str) -> Result<(String, String)> {
+/// The project's database, and how to connect to it as the project's role.
+async fn project_database(s: &DataState, slug: &str) -> Result<(String, PgConnectOptions)> {
     projects::id_for_slug(&s.db, slug).await?;
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT d.name, d.role_name FROM data.databases d
+    let row: Option<(Uuid, String, String, i16, Vec<u8>)> = sqlx::query_as(
+        "SELECT d.project_id, d.name, d.role_name, d.key_id, d.password FROM data.databases d
          JOIN core.projects p ON p.id = d.project_id WHERE p.slug = $1",
     )
     .bind(slug)
     .fetch_optional(&s.db)
     .await?;
-    row.ok_or_else(|| {
+    let (project_id, name, role, key_id, sealed) = row.ok_or_else(|| {
         Error::conflict(format!(
             "project {slug:?} has no database yet; create one in Data first"
         ))
-    })
+    })?;
+    let opts = crate::databases::role_options(s, project_id, &name, &role, key_id, sealed)?;
+    Ok((name, opts))
 }
 
-/// Create (or extend) the table, owned by the project's role, as a hypertable when possible.
-async fn ensure_table(
-    s: &DataState,
-    database: &str,
-    role: &str,
-    input: &PutIngestRule,
-) -> Result<()> {
-    let mut conn =
-        PgConnection::connect_with(&s.postgres_options.clone().database(database)).await?;
-    let table = ident(&input.table);
-    exec(&mut conn, format!("SET ROLE {}", ident(role))).await?;
+/// `public.<table>`: the table ingest writes, never resolved through search_path.
+fn qualified(table: &str) -> String {
+    format!("public.{}", ident(table))
+}
+
+/// Create (or extend) the table, as a hypertable when possible. All of it runs logged in as
+/// the project's role, which owns the table (and may call TimescaleDB's functions on it).
+async fn ensure_table(opts: &PgConnectOptions, input: &PutIngestRule) -> Result<()> {
+    let mut conn = PgConnection::connect_with(opts).await?;
+    let table = qualified(&input.table);
     exec(
         &mut conn,
         format!(
@@ -284,7 +297,6 @@ async fn ensure_table(
         ),
     )
     .await?;
-    exec(&mut conn, "RESET ROLE".into()).await?;
     let timescale: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')",
     )
@@ -334,18 +346,16 @@ pub async fn put(
     {
         return Err(Error::invalid("retention_days must be 1-36500"));
     }
-    let (database, role) = project_database(s, slug).await?;
-    ensure_table(s, &database, &role, &input)
-        .await
-        .map_err(|e| match e {
-            // The project's own table didn't fit (wrong owner, missing `time`, …): say so.
-            Error::Internal(err) => Error::invalid(format!(
-                "couldn't prepare table {:?} in the {database} database: {}",
-                input.table,
-                err.root_cause()
-            )),
-            other => other,
-        })?;
+    let (database, opts) = project_database(s, slug).await?;
+    ensure_table(&opts, &input).await.map_err(|e| match e {
+        // The project's own table didn't fit (wrong owner, missing `time`, …): say so.
+        Error::Internal(err) => Error::invalid(format!(
+            "couldn't prepare table {:?} in the {database} database: {}",
+            input.table,
+            err.root_cause()
+        )),
+        other => other,
+    })?;
     let project_id = projects::id_for_slug(&s.db, slug).await?;
     sqlx::query(
         "INSERT INTO data.ingest_rules
@@ -593,19 +603,34 @@ async fn reload(s: &DataState) -> Result<()> {
     Ok(())
 }
 
-fn pool(s: &DataState, database: &str) -> PgPool {
+/// The pool for a project database, logged in as its role (a new one after the password was
+/// rotated).
+async fn pool(s: &DataState, database: &str) -> Result<PgPool> {
+    let row: Option<(Uuid, String, i16, Vec<u8>)> = sqlx::query_as(
+        "SELECT project_id, role_name, key_id, password FROM data.databases WHERE name = $1",
+    )
+    .bind(database)
+    .fetch_optional(&s.db)
+    .await?;
+    let (project_id, role, key_id, sealed) =
+        row.ok_or_else(|| Error::conflict(format!("the database {database} is gone")))?;
+    if let Some((key, pool)) = s.ingest.pools.lock().expect("ingest lock").get(database)
+        && *key == sealed
+    {
+        return Ok(pool.clone());
+    }
+    let opts =
+        crate::databases::role_options(s, project_id, database, &role, key_id, sealed.clone())?;
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_lazy_with(opts);
     s.ingest
         .pools
         .lock()
         .expect("ingest lock")
-        .entry(database.to_owned())
-        .or_insert_with(|| {
-            PgPoolOptions::new()
-                .max_connections(2)
-                .acquire_timeout(Duration::from_secs(5))
-                .connect_lazy_with(s.postgres_options.clone().database(database))
-        })
-        .clone()
+        .insert(database.to_owned(), (sealed, pool.clone()));
+    Ok(pool)
 }
 
 async fn write(s: &DataState, rule: &Compiled, rows: &[Value]) -> Result<()> {
@@ -622,12 +647,12 @@ async fn write(s: &DataState, rule: &Compiled, rows: &[Value]) -> Result<()> {
     let list = cols.join(", ");
     let sql = format!(
         "INSERT INTO {} ({list}) SELECT {list} FROM jsonb_to_recordset($1) AS r({})",
-        ident(&rule.table),
+        qualified(&rule.table),
         defs.join(", ")
     );
     sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(Json(rows))
-        .execute(&pool(s, &rule.database))
+        .execute(&pool(s, &rule.database).await?)
         .await?;
     Ok(())
 }
@@ -681,7 +706,7 @@ pub async fn flush(s: &DataState) -> Result<usize> {
                 }
             }
         }
-        sqlx::query(
+        if let Err(e) = sqlx::query(
             "UPDATE data.ingest_rules r SET
                 rows = r.rows + $3,
                 last_row_at = CASE WHEN $3 > 0 THEN now() ELSE r.last_row_at END,
@@ -700,7 +725,12 @@ pub async fn flush(s: &DataState) -> Result<usize> {
                 .map(|e| e.chars().take(2000).collect::<String>()),
         )
         .execute(&s.db)
-        .await?;
+        .await
+        {
+            // The rows are written (or counted as rejected) already; carry on with the other
+            // rules rather than dropping their rows.
+            tracing::warn!(project = %key.0, rule = %key.1, error = %e, "ingest: recording counts failed");
+        }
     }
     Ok(written)
 }

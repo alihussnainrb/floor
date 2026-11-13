@@ -109,7 +109,7 @@ pub(crate) async fn handle(
             at: OffsetDateTime::now_utc(),
             hostname: host.clone(),
             method: req.method().to_string(),
-            path: req.uri().path().to_owned(),
+            path: loggable_path(req.uri().path()),
             status: 0,
             duration_ms: 0,
             bytes_out: 0,
@@ -146,6 +146,20 @@ async fn route(
     request_id: &str,
     req: Request<Incoming>,
 ) -> Response<ProxyBody> {
+    // Routing uses the URI's authority when it has one; refuse a Host header that names another
+    // host, or floord (which dispatches on Host) would serve a different site than was routed.
+    if let (Some(_), Some(h)) = (
+        req.uri().host(),
+        req.headers()
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok()),
+    ) && request_host(&Uri::default(), Some(h)).as_deref() != Some(host)
+    {
+        return text(
+            StatusCode::BAD_REQUEST,
+            "The Host header doesn't match the request's host.",
+        );
+    }
     let path = req.uri().path();
     if !conn.tls
         && let Some(token) = path.strip_prefix(CHALLENGE_PREFIX)
@@ -392,9 +406,24 @@ fn client_ip(state: &GatewayState, peer: IpAddr, headers: &HeaderMap) -> IpAddr 
             .and_then(|v| v.split(',').next())
             .and_then(|v| v.trim().parse::<IpAddr>().ok())
     };
+    // The last X-Forwarded-For entry is the one the trusted proxy added; earlier ones are
+    // whatever the client wrote.
+    let last_forwarded = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|v| v.trim().parse::<IpAddr>().ok());
     header_ip("cf-connecting-ip")
-        .or_else(|| header_ip("x-forwarded-for"))
+        .or(last_forwarded)
         .unwrap_or(peer)
+}
+
+/// The path as logged: one-time links' tokens (older `/welcome/<token>` links) left out.
+fn loggable_path(path: &str) -> String {
+    if path.starts_with("/welcome/") {
+        return "/welcome/…".into();
+    }
+    path.to_owned()
 }
 
 fn request_id(headers: &HeaderMap) -> String {
@@ -462,6 +491,19 @@ fn forwarded_headers(
     headers: &mut HeaderMap,
 ) {
     let trusted = state.trusts(conn.peer.ip());
+    if !trusted {
+        // Forwarding headers from an untrusted client are made up: drop them all, and set ours.
+        for h in [
+            "forwarded",
+            "cf-connecting-ip",
+            "true-client-ip",
+            "x-forwarded-port",
+            "x-forwarded-prefix",
+            "x-forwarded-host",
+        ] {
+            headers.remove(h);
+        }
+    }
     let xff = HeaderName::from_static("x-forwarded-for");
     let chain = match headers.get(&xff).and_then(|v| v.to_str().ok()) {
         Some(prev) if trusted => format!("{prev}, {}", conn.peer.ip()),

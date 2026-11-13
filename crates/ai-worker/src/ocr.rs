@@ -7,6 +7,9 @@ use std::sync::Mutex;
 
 use anyhow::{Context, anyhow};
 use image::{DynamicImage, GenericImageView, RgbImage, imageops::FilterType};
+
+/// The largest image side read, in pixels.
+const MAX_SIDE: u32 = 8192;
 use ndarray::Array4;
 use ort::session::Session;
 use ort::value::Tensor;
@@ -127,8 +130,18 @@ impl Ocr {
     }
 
     pub fn read(&self, bytes: &[u8]) -> anyhow::Result<Reading> {
-        let img =
-            image::load_from_memory(bytes).context("not an image (PNG, JPEG, WebP or BMP)")?;
+        // A small file can claim huge dimensions: cap what decoding may allocate.
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(MAX_SIDE);
+        limits.max_image_height = Some(MAX_SIDE);
+        limits.max_alloc = Some(256 * 1024 * 1024);
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .context("not an image (PNG, JPEG, WebP or BMP)")?;
+        reader.limits(limits);
+        let img = reader
+            .decode()
+            .context("not an image (PNG, JPEG, WebP or BMP), or larger than 8192 px a side")?;
         let (width, height) = img.dimensions();
         let rgb = img.to_rgb8();
         let mut lines = Vec::new();

@@ -69,6 +69,18 @@ FLOOR_WEBHOOK_SECRET=whsec_… floor webhooks receive --listen 127.0.0.1:4000
 floor webhooks receive --listen 127.0.0.1:4001 --status 502   # answer 502 to watch retries
 ```
 
+Endpoints must be on the public internet. Floor refuses private addresses: loopback, LAN,
+link-local (cloud metadata), CGNAT and unique-local IPv6.
+- **When it checks.** Both when an endpoint is added, and on every delivery.
+- **Names are checked too.** A name is resolved once, and the request goes to exactly the
+  address that was checked.
+- **Development.** The local endpoint above works because `deploy/floord.dev.toml` sets
+  `[webhooks] allow_private_endpoints = true`. Never set it in production: any project's token
+  could then point Floor at its own network.
+
+Deliveries run in parallel, 64 at a time across all projects and at most 4 per endpoint, so an
+endpoint that never answers slows only its own deliveries.
+
 ## Managing endpoints
 
 Console: **Webhooks → Endpoints** (add, filter events, rotate the secret, send a test, disable,
