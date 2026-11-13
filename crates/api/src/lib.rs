@@ -2817,6 +2817,193 @@ pub struct SetAdminToken {
     pub enabled: bool,
 }
 
+// --- deploys --------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeployKind {
+    /// Files served by floord (an SPA or dashboard), from blob storage.
+    Site,
+    /// A container image run by Docker on the Floor server, behind a gateway route.
+    App,
+    /// A WebAssembly worker.
+    Worker,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeployEnvironment {
+    Production,
+    /// A pull request's own copy, at its own hostname.
+    Preview,
+}
+
+/// What a repo deploys, from its `floor.toml`; sent with each deployment.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeployTargetSpec {
+    pub name: String,
+    pub kind: Option<DeployKind>,
+    /// Production hostname: one of the project's. Previews get their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+    /// Sites: answer unknown paths with index.html (client-side routing).
+    #[serde(default)]
+    pub spa: bool,
+    /// Apps: the port the container listens on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// Apps: answers 2xx/3xx when ready (default `/`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health_path: Option<String>,
+    /// Apps: memory limit (default 256).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateDeployment {
+    pub target: DeployTargetSpec,
+    pub environment: DeployEnvironment,
+    /// The pull request a preview is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<i32>,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub commit: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub author: String,
+    /// The CI run that built it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeployStatus {
+    /// Waiting for its files, image or component.
+    Pending,
+    /// Uploading, pulling or starting.
+    Deploying,
+    /// Serving (or was, until a newer one replaced it).
+    Ready,
+    Failed,
+    /// Its preview was removed, or it was cancelled before it was ready.
+    Removed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Deployment {
+    pub id: Uuid,
+    pub project: String,
+    pub target: String,
+    pub kind: DeployKind,
+    pub environment: DeployEnvironment,
+    pub pr: Option<i32>,
+    pub branch: String,
+    pub commit: String,
+    pub message: String,
+    pub author: String,
+    pub ci_url: Option<String>,
+    pub status: DeployStatus,
+    pub error: Option<String>,
+    /// Where it's served.
+    pub url: Option<String>,
+    /// What was deployed: `{files, bytes}`, `{image, container}` or `{version}`.
+    pub artifact: serde_json::Value,
+    /// Serving now for its environment (and pull request).
+    pub active: bool,
+    pub created_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub ready_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeployEvent {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    /// `info`, `warn` or `error`.
+    pub level: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeploymentDetail {
+    #[serde(flatten)]
+    pub deployment: Deployment,
+    pub events: Vec<DeployEvent>,
+}
+
+/// Apps: the image CI built and pushed, e.g. `ghcr.io/inlights/sl-api:3f2c1ab`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeployImage {
+    pub image: String,
+}
+
+/// A variable a project's apps and workers get, per environment.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeployVariable {
+    /// `production`, `preview` or `all`.
+    pub environment: String,
+    pub name: String,
+    pub secret: bool,
+    /// Hidden for secrets.
+    pub value: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PutDeployVariable {
+    pub value: String,
+    #[serde(default)]
+    pub secret: bool,
+}
+
+/// A GitHub repository that deploys to a project.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkedRepo {
+    pub project: String,
+    /// `owner/name`.
+    pub repository: String,
+    pub production_branch: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkRepo {
+    pub repository: String,
+    #[serde(default = "default_branch")]
+    pub production_branch: String,
+}
+
+fn default_branch() -> String {
+    "main".into()
+}
+
+/// Trade a GitHub Actions OIDC token for a short Floor deploy token.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GithubTokenExchange {
+    pub project: String,
+    /// From `ACTIONS_ID_TOKEN_REQUEST_URL` with the audience floord expects.
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeployToken {
+    pub token: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+    pub repository: String,
+    /// What it may deploy: `production` (the production branch) or `preview`.
+    pub environment: DeployEnvironment,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

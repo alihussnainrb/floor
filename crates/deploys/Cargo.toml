@@ -1,0 +1,41 @@
+[package]
+name = "floor-deploys"
+description = "Floor deploys module: sites, container apps and workers deployed from CI, with previews per pull request"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+floor-api.workspace = true
+floor-core.workspace = true
+floor-data.workspace = true
+floor-gateway.workspace = true
+floor-identity.workspace = true
+floor-runtime.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+bollard = "0.21.1"
+flate2 = "1.1.11"
+futures-util.workspace = true
+reqwest.workspace = true
+rsa = { workspace = true, features = ["sha2"] }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tar = "0.4.46"
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+rand_core.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

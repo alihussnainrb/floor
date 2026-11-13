@@ -5,11 +5,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, bail};
-use clap::{Args, Subcommand};
+use anyhow::Context;
+use clap::Subcommand;
 use floor_api::{PutWorker, Worker, WorkerDetail, WorkerInvocation, WorkerLog, WorkerVersion};
 use reqwest::Method;
-use serde::Deserialize;
 use time::format_description::well_known::Rfc3339;
 
 use crate::client::Client;
@@ -102,43 +101,6 @@ pub enum WorkersCmd {
         #[arg(long, short)]
         data: Option<String>,
     },
-}
-
-#[derive(Args)]
-pub struct DeployArgs {
-    /// Only these workers (default: every worker in floor.toml).
-    pub workers: Vec<String>,
-    #[arg(long, short, default_value = "floor.toml")]
-    pub config: PathBuf,
-    /// Upload what's already built.
-    #[arg(long)]
-    pub skip_build: bool,
-    #[arg(long, short, default_value = "")]
-    pub message: String,
-}
-
-/// `floor.toml` next to a worker's Cargo.toml.
-#[derive(Debug, Deserialize)]
-struct Manifest {
-    project: String,
-    #[serde(default)]
-    workers: Vec<WorkerSpec>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkerSpec {
-    name: String,
-    /// Run before uploading, in the manifest's folder.
-    build: Option<String>,
-    /// The component, relative to the manifest.
-    wasm: PathBuf,
-    memory_mb: Option<i32>,
-    #[serde(default, with = "humantime_serde")]
-    timeout: Option<Duration>,
-    concurrency: Option<i32>,
-    queue: Option<String>,
-    #[serde(default)]
-    vars: BTreeMap<String, String>,
 }
 
 fn when(t: time::OffsetDateTime) -> String {
@@ -467,80 +429,6 @@ pub async fn workers(client: &Client, cmd: WorkersCmd, json: bool) -> anyhow::Re
                 .await?;
             print!("{}", String::from_utf8_lossy(&out));
         }
-    }
-    Ok(())
-}
-
-/// `floor deploy`: build and deploy each worker in floor.toml, applying its settings first.
-pub async fn deploy(client: &Client, args: DeployArgs, json: bool) -> anyhow::Result<()> {
-    let text = std::fs::read_to_string(&args.config)
-        .with_context(|| format!("reading {}", args.config.display()))?;
-    let manifest: Manifest =
-        toml::from_str(&text).with_context(|| format!("parsing {}", args.config.display()))?;
-    let dir = args
-        .config
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .to_path_buf();
-    let chosen: Vec<&WorkerSpec> = manifest
-        .workers
-        .iter()
-        .filter(|w| args.workers.is_empty() || args.workers.contains(&w.name))
-        .collect();
-    if chosen.is_empty() {
-        bail!("no workers to deploy in {}", args.config.display());
-    }
-    let mut done = Vec::new();
-    for w in chosen {
-        if let (Some(cmd), false) = (&w.build, args.skip_build) {
-            eprintln!("Building {} ({cmd})", w.name);
-            let status = if cfg!(windows) {
-                std::process::Command::new("cmd")
-                    .args(["/C", cmd])
-                    .current_dir(&dir)
-                    .status()
-            } else {
-                std::process::Command::new("sh")
-                    .args(["-c", cmd])
-                    .current_dir(&dir)
-                    .status()
-            }
-            .with_context(|| format!("running {cmd}"))?;
-            if !status.success() {
-                bail!("building {} failed", w.name);
-            }
-        }
-        let _: Worker = client
-            .call(
-                Method::PUT,
-                &format!("/v1/projects/{}/workers/{}", manifest.project, w.name),
-                &PutWorker {
-                    memory_mb: w.memory_mb,
-                    timeout_secs: w.timeout.map(|t| t.as_secs().max(1) as i32),
-                    concurrency: w.concurrency,
-                    vars: Some(w.vars.clone()),
-                    queue: Some(w.queue.clone().unwrap_or_default()),
-                    enabled: None,
-                },
-            )
-            .await?;
-        let v = upload(
-            client,
-            &manifest.project,
-            &w.name,
-            &dir.join(&w.wasm),
-            &args.message,
-            true,
-        )
-        .await?;
-        if !json {
-            print_version(&manifest.project, &w.name, &v);
-        }
-        done.push(v);
-    }
-    if json {
-        print_json(&done)?;
     }
     Ok(())
 }

@@ -1,0 +1,168 @@
+//! Point a hostname at the deployment that serves it: a gateway route per environment (and per
+//! pull request), which deploys creates, changes and removes itself. Preview hostnames are added
+//! to the project's hostnames while the preview exists.
+
+use floor_api::{CreateRoute, DeployKind, RouteKind, UpdateRoute};
+use floor_core::{Error, Result};
+use uuid::Uuid;
+
+use crate::{DeploysState, sites};
+
+/// The note on routes deploys manages; routes without it are an operator's, never touched.
+pub const NOTE_PREFIX: &str = "Deploys: ";
+
+/// Where a preview of `target` for pull request `pr` lives.
+pub fn preview_hostname(s: &DeploysState, project: &str, target: &str, pr: i32) -> Result<String> {
+    let domain =
+        s.config.preview_domain.as_deref().ok_or_else(|| {
+            Error::conflict("previews are off: floord has no deploys.preview_domain")
+        })?;
+    Ok(format!("{target}-pr-{pr}.{project}.{domain}"))
+}
+
+pub struct Serve<'a> {
+    pub project: &'a str,
+    pub project_id: Uuid,
+    pub target_id: Uuid,
+    pub target: &'a str,
+    pub kind: DeployKind,
+    pub environment: &'a str,
+    pub pr: i32,
+    pub deployment: Uuid,
+    pub hostname: &'a str,
+    /// Apps: where the container answers.
+    pub upstream: Option<String>,
+    /// Workers: the worker's name.
+    pub worker: Option<String>,
+}
+
+/// Route `hostname` to this deployment, replacing whatever deployment served it.
+pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
+    if v.environment == "preview" {
+        // The project owns its preview hostnames while they exist.
+        let owner: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO core.project_hostnames (hostname, project_id) VALUES ($1, $2)
+             ON CONFLICT (hostname) DO UPDATE SET hostname = EXCLUDED.hostname
+             RETURNING project_id",
+        )
+        .bind(v.hostname)
+        .bind(v.project_id)
+        .fetch_optional(&s.db)
+        .await?;
+        if owner != Some(v.project_id) {
+            return Err(Error::conflict(format!(
+                "{} belongs to another project",
+                v.hostname
+            )));
+        }
+    }
+    let note = format!("{NOTE_PREFIX}{} {}", v.target, v.environment);
+    let (kind, upstreams, worker) = match v.kind {
+        DeployKind::Site => (RouteKind::Floor, Vec::new(), None),
+        DeployKind::App => (
+            RouteKind::Upstream,
+            vec![
+                v.upstream
+                    .clone()
+                    .ok_or_else(|| Error::invalid("an app needs an upstream"))?,
+            ],
+            None,
+        ),
+        DeployKind::Worker => (RouteKind::Worker, Vec::new(), v.worker.clone()),
+    };
+    let existing = floor_gateway::routes::list(&s.gateway, Some(v.project))
+        .await?
+        .into_iter()
+        .find(|r| r.hostname == v.hostname && r.path_prefix == "/");
+    let route_id = match existing {
+        Some(r) if !r.note.starts_with(NOTE_PREFIX) => {
+            return Err(Error::conflict(format!(
+                "{} already has a gateway route that deploys doesn't manage; remove it first",
+                v.hostname
+            )));
+        }
+        Some(r) if r.kind == kind => {
+            floor_gateway::routes::update(
+                &s.gateway,
+                r.id,
+                UpdateRoute {
+                    upstreams: (kind == RouteKind::Upstream).then_some(upstreams),
+                    worker,
+                    enabled: Some(true),
+                    note: Some(note),
+                    ..UpdateRoute::default()
+                },
+            )
+            .await?;
+            r.id
+        }
+        other => {
+            if let Some(r) = other {
+                floor_gateway::routes::delete(&s.gateway, r.id).await?;
+            }
+            floor_gateway::routes::create(
+                &s.gateway,
+                CreateRoute {
+                    hostname: v.hostname.to_owned(),
+                    path_prefix: "/".into(),
+                    project: Some(v.project.to_owned()),
+                    kind,
+                    upstreams,
+                    redirect_to: None,
+                    worker,
+                    strip_prefix: false,
+                    rate_limit: None,
+                    note,
+                },
+            )
+            .await?
+            .id
+        }
+    };
+    sqlx::query(
+        "INSERT INTO deploys.active (target_id, environment, pr, deployment_id, route_id, hostname)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (target_id, environment, pr) DO UPDATE
+            SET deployment_id = $4, route_id = $5, hostname = $6, since = now()",
+    )
+    .bind(v.target_id)
+    .bind(v.environment)
+    .bind(v.pr)
+    .bind(v.deployment)
+    .bind(route_id)
+    .bind(v.hostname)
+    .execute(&s.db)
+    .await?;
+    sites::reload(s).await?;
+    Ok(())
+}
+
+/// Stop serving a target's environment: its route goes, and a preview's hostname too.
+pub async fn unserve(s: &DeploysState, target_id: Uuid, environment: &str, pr: i32) -> Result<()> {
+    let row: Option<(Option<Uuid>, String)> = sqlx::query_as(
+        "DELETE FROM deploys.active WHERE target_id = $1 AND environment = $2 AND pr = $3
+         RETURNING route_id, hostname",
+    )
+    .bind(target_id)
+    .bind(environment)
+    .bind(pr)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((route_id, hostname)) = row else {
+        return Ok(());
+    };
+    if let Some(id) = route_id {
+        match floor_gateway::routes::delete(&s.gateway, id).await {
+            Ok(()) | Err(Error::NotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    if environment == "preview" {
+        sqlx::query("DELETE FROM core.project_hostnames WHERE hostname = $1")
+            .bind(&hostname)
+            .execute(&s.db)
+            .await?;
+    }
+    sites::reload(s).await?;
+    Ok(())
+}

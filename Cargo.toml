@@ -19,6 +19,7 @@ members = [
     "crates/ai",
     "crates/ai-worker",
     "crates/ops",
+    "crates/deploys",
     "crates/floord",
     "cli",
 ]
@@ -47,6 +48,7 @@ floor-media = { path = "crates/media" }
 floor-releases = { path = "crates/releases" }
 floor-ai = { path = "crates/ai" }
 floor-ops = { path = "crates/ops" }
+floor-deploys = { path = "crates/deploys" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"

@@ -69,6 +69,12 @@ mqtts = "127.0.0.1:8883"
 media_upstream = "http://127.0.0.1:8889"
 mqtt_upstream = "127.0.0.1:1883"
 
+# Deploys from CI (docs/deploys.md): previews at <target>-pr-<n>.<project>.preview.localhost,
+# served by the gateway on :8081. Apps run in the local Docker, published on 127.0.0.1.
+[deploys]
+preview_domain = "preview.localhost"
+scheme = "http"
+
 # Cameras over the dev MediaMTX (deploy/compose.yml). Recordings land in deploy/.data/recordings
 # (mounted into MediaMTX as /recordings) and go to the dev Garage bucket.
 [media]

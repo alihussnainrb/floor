@@ -3,6 +3,7 @@ mod backups;
 mod client;
 mod clients;
 mod data;
+mod deploys;
 mod devices;
 mod gateway;
 mod identity;
@@ -31,6 +32,7 @@ use crate::backups::BackupsCmd;
 use crate::client::Client;
 use crate::clients::ClientsCmd;
 use crate::data::{CacheCmd, DbCmd};
+use crate::deploys::{DeployArgs, DeploymentsCmd};
 use crate::devices::{CodesCmd, DevicesCmd};
 use crate::gateway::GatewayCmd;
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
@@ -45,7 +47,7 @@ use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
 use crate::webhooks::WebhooksCmd;
 use crate::whatsapp::WhatsappCmd;
-use crate::workers::{DeployArgs, WorkersCmd};
+use crate::workers::WorkersCmd;
 
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]
@@ -152,8 +154,11 @@ enum Command {
     /// Workers: WebAssembly components floord runs for HTTP routes and queue jobs.
     #[command(subcommand, alias = "worker")]
     Workers(WorkersCmd),
-    /// Build and deploy the workers described in floor.toml.
+    /// Deploy what floor.toml describes (sites, apps, workers), to production or as a preview.
     Deploy(DeployArgs),
+    /// Deployments: list, promote, roll back, previews, linked repos and variables.
+    #[command(subcommand, alias = "deployment")]
+    Deployments(DeploymentsCmd),
     /// Cameras, viewer leases, snapshots and recordings.
     #[command(subcommand, alias = "camera")]
     Media(MediaCmd),
@@ -237,6 +242,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         return login(endpoint, email.clone()).await;
     }
 
+    let signed_in = cli.token.is_some() || saved.token.is_some();
     let client = Client::new(&endpoint, cli.token.clone().or(saved.token))?;
     match cli.command {
         Command::Login { .. } => unreachable!(),
@@ -267,7 +273,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Push(cmd) => push::push(&client, cmd, cli.json).await,
         Command::Gateway(cmd) => gateway::gateway(&client, cmd, cli.json).await,
         Command::Workers(cmd) => workers::workers(&client, cmd, cli.json).await,
-        Command::Deploy(args) => workers::deploy(&client, args, cli.json).await,
+        Command::Deploy(args) => {
+            deploys::deploy(client, &endpoint, signed_in, args, cli.json).await
+        }
+        Command::Deployments(cmd) => deploys::deployments(&client, cmd, cli.json).await,
         Command::Media(cmd) => media::media(&client, cmd, cli.json).await,
         Command::Releases(cmd) => releases::releases(&client, cmd, cli.json).await,
         Command::Ai(cmd) => ai::ai(&client, cmd, cli.json).await,

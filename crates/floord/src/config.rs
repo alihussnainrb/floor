@@ -37,6 +37,8 @@ pub struct Config {
     #[serde(default)]
     pub alerts: AlertsConfig,
     #[serde(default)]
+    pub deploys: DeploysSection,
+    #[serde(default)]
     pub log: LogConfig,
 }
 
@@ -62,6 +64,44 @@ impl Default for ObservabilityConfig {
             victorialogs_url: None,
             ship_logs: true,
             grafana_url: None,
+        }
+    }
+}
+
+/// Deploys from CI: sites, container apps and workers, with previews per pull request.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct DeploysSection {
+    /// Previews at `<target>-pr-<n>.<project>.<preview_domain>`; unset turns previews off.
+    pub preview_domain: Option<String>,
+    /// `https` when the gateway serves the hostnames with certificates.
+    pub scheme: String,
+    /// Run apps on this Docker network (floord in compose); unset publishes them on 127.0.0.1.
+    pub docker_network: Option<String>,
+    /// Ask Docker to run apps at all.
+    pub apps: bool,
+    /// Credentials for private images.
+    pub registries: Vec<RegistryAuth>,
+    /// The audience CI asks GitHub for; default server.public_url.
+    pub github_audience: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RegistryAuth {
+    pub server: String,
+    pub username: String,
+    pub password: Redacted,
+}
+
+impl Default for DeploysSection {
+    fn default() -> Self {
+        Self {
+            preview_domain: None,
+            scheme: "https".into(),
+            docker_network: None,
+            apps: true,
+            registries: Vec::new(),
+            github_audience: None,
         }
     }
 }

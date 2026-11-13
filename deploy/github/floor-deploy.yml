@@ -1,0 +1,91 @@
+# Floor's reusable deploy workflow. Put it where every product repo can reach it (InLights' shared
+# workflows repo, as .github/workflows/floor-deploy.yml), then call it from a product:
+#
+#   on:
+#     push: { branches: [main] }
+#     pull_request: { types: [opened, synchronize, reopened, closed] }
+#   jobs:
+#     floor:
+#       uses: inlights/workflows/.github/workflows/floor-deploy.yml@main
+#       with:
+#         floor-url: https://floor.inlights.ai
+#         build: bun install --frozen-lockfile && bun run build
+#
+# A push to the production branch deploys production; a pull request deploys its preview, and
+# closing it removes the preview. The job signs in to Floor with GitHub's OIDC token: the repo
+# must be linked to its project (`floor deployments link <project> <owner/repo>`) and needs no
+# secret. Apps: build and push the image in an earlier job and pass it with `images`.
+name: Floor deploy
+
+on:
+  workflow_call:
+    inputs:
+      floor-url:
+        description: floord's public URL (also the OIDC audience)
+        required: true
+        type: string
+      build:
+        description: Command that builds what floor.toml deploys (skipped when empty)
+        required: false
+        type: string
+        default: ""
+      targets:
+        description: Only these targets from floor.toml, space-separated
+        required: false
+        type: string
+        default: ""
+      images:
+        description: Apps' images, space-separated name=image (e.g. api=ghcr.io/inlights/sl-api:${{ github.sha }})
+        required: false
+        type: string
+        default: ""
+      config:
+        description: Path to floor.toml
+        required: false
+        type: string
+        default: floor.toml
+      floor-cli:
+        description: Where cargo installs the floor CLI from
+        required: false
+        type: string
+        default: https://github.com/inlights/floor
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: floor-cli
+      - name: Install the floor CLI
+        run: cargo install --locked --git "${{ inputs.floor-cli }}" floor-cli
+      - name: Build
+        if: inputs.build != ''
+        run: ${{ inputs.build }}
+      - name: Deploy
+        run: |
+          args=()
+          for i in ${{ inputs.images }}; do args+=(--image "$i"); done
+          floor --endpoint "${{ inputs.floor-url }}" deploy --skip-build \
+            --config "${{ inputs.config }}" "${args[@]}" ${{ inputs.targets }}
+
+  remove-preview:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: floor-cli
+      - name: Install the floor CLI
+        run: cargo install --locked --git "${{ inputs.floor-cli }}" floor-cli
+      - name: Remove the preview
+        run: floor --endpoint "${{ inputs.floor-url }}" deploy --close --config "${{ inputs.config }}"

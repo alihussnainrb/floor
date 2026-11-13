@@ -54,6 +54,7 @@ pub struct AppParts {
     pub releases: ReleasesState,
     pub ai: AiState,
     pub ops: floor_ops::OpsState,
+    pub deploys: floor_deploys::DeploysState,
     pub settings: crate::settings::SettingsState,
     pub console_dir: Option<PathBuf>,
 }
@@ -91,6 +92,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_releases::http::operator_router(parts.releases))
         .merge(floor_ai::http::operator_router(parts.ai))
         .merge(floor_ops::http::operator_router(parts.ops))
+        .merge(floor_deploys::http::operator_router(parts.deploys.clone()))
         .merge(crate::settings::router(parts.settings))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
@@ -100,6 +102,14 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             require_operator,
         ))
         .merge(project_api)
+        // CI deploys with a deploy token from its GitHub OIDC token, besides operators and
+        // service tokens.
+        .merge(
+            floor_deploys::http::deployer_router(parts.deploys.clone()).layer(
+                middleware::from_fn_with_state(identity.clone(), floor_identity::require_deployer),
+            ),
+        )
+        .merge(floor_deploys::http::public_router(parts.deploys.clone()))
         // Realtime authenticates in its handlers (browsers pass ?access_token=).
         .merge(floor_realtime::http::router(parts.realtime))
         .merge(floor_identity::http::public_router(identity.clone()))
@@ -139,6 +149,11 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         }
         None => router,
     };
+    // A deployed site's hostname is answered before anything else sees the request.
+    let router = router.layer(middleware::from_fn_with_state(
+        parts.deploys,
+        floor_deploys::sites::serve,
+    ));
 
     router.layer(
             ServiceBuilder::new()

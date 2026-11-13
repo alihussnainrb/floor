@@ -632,6 +632,92 @@ pub async fn store_info(s: &DataState) -> Result<BlobStore> {
 }
 
 /// Count usage every 15 minutes and apply lifecycle rules every hour.
+/// An object Floor read for itself (a deployed site's file).
+pub struct Object {
+    pub body: Vec<u8>,
+    pub content_type: Option<String>,
+    pub etag: Option<String>,
+}
+
+/// Write an object through floord: for Floor's own files (deployed sites), not product uploads,
+/// which go straight to the store with signed URLs.
+pub async fn put_bytes(
+    s: &DataState,
+    slug: &str,
+    key: &str,
+    body: Vec<u8>,
+    content_type: &str,
+) -> Result<()> {
+    let st = store(s)?;
+    let key = full_key(slug, key)?;
+    let url = PutObject::new(&st.bucket, Some(&st.creds), &key).sign(SERVER_SIGN);
+    st.send(
+        st.http
+            .put(url)
+            .header("content-type", content_type)
+            .body(body),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Read an object through floord; `None` when it doesn't exist.
+pub async fn get_bytes(s: &DataState, slug: &str, key: &str) -> Result<Option<Object>> {
+    let st = store(s)?;
+    let key = full_key(slug, key)?;
+    let url = GetObject::new(&st.bucket, Some(&st.creds), &key).sign(SERVER_SIGN);
+    let res = st.http.get(url).send().await.map_err(|e| {
+        Error::Internal(anyhow::Error::from(e).context("reading from blob storage"))
+    })?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !res.status().is_success() {
+        return Err(Error::Internal(anyhow!(
+            "blob storage answered {}",
+            res.status()
+        )));
+    }
+    let header = |name: &str| {
+        res.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    let (content_type, etag) = (header("content-type"), header("etag"));
+    let body = res
+        .bytes()
+        .await
+        .map_err(|e| Error::Internal(anyhow::Error::from(e).context("reading from blob storage")))?
+        .to_vec();
+    Ok(Some(Object {
+        body,
+        content_type,
+        etag,
+    }))
+}
+
+/// Delete every object under `prefix` (relative to the project). Returns how many.
+pub async fn delete_prefix(s: &DataState, slug: &str, prefix: &str) -> Result<usize> {
+    let st = store(s)?;
+    let full = full_key(slug, prefix)?;
+    let mut token: Option<String> = None;
+    let mut n = 0;
+    loop {
+        let page = st.list(&full, token.as_deref(), 1000).await?;
+        let keys: Vec<String> = page.contents.iter().map(|o| o.key.clone()).collect();
+        n += keys.len();
+        if !keys.is_empty() {
+            st.delete_keys(keys).await?;
+        }
+        match page.next_continuation_token {
+            Some(t) => token = Some(t),
+            None => break,
+        }
+    }
+    Ok(n)
+}
+
 pub fn spawn_workers(s: DataState) {
     if s.blob.is_none() {
         return;

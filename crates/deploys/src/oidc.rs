@@ -1,0 +1,179 @@
+//! GitHub Actions signs in with its OIDC token: floord checks GitHub's signature, that the token
+//! was minted for floord (its audience), and that the repository is linked to the project, then
+//! hands back a deploy token good for an hour. A run on the production branch may deploy
+//! production; any other run (a pull request) only previews.
+
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use floor_api::{DeployEnvironment, DeployToken, GithubTokenExchange};
+use floor_core::{Error, Result};
+use rsa::pkcs1v15::{Signature, VerifyingKey};
+use rsa::signature::Verifier;
+use rsa::{BigUint, RsaPublicKey};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+
+use crate::{DeploysState, repos};
+
+pub const GITHUB_ISSUER: &str = "https://token.actions.githubusercontent.com";
+const TOKEN_TTL: i64 = 3600;
+const JWKS_TTL: Duration = Duration::from_secs(3600);
+
+pub struct Jwks {
+    keys: Vec<Value>,
+    fetched: Instant,
+}
+
+fn part(s: &str) -> Result<Value> {
+    let bytes = URL_SAFE_NO_PAD.decode(s).map_err(|_| Error::Unauthorized)?;
+    serde_json::from_slice(&bytes).map_err(|_| Error::Unauthorized)
+}
+
+async fn keys(s: &DeploysState, refresh: bool) -> Result<Vec<Value>> {
+    let mut g = s.jwks.lock().await;
+    if let Some(j) = g.as_ref()
+        && !refresh
+        && j.fetched.elapsed() < JWKS_TTL
+    {
+        return Ok(j.keys.clone());
+    }
+    let url = s.config.github_jwks_url.clone().unwrap_or_else(|| {
+        format!(
+            "{}/.well-known/jwks",
+            s.config.github_issuer.trim_end_matches('/')
+        )
+    });
+    let body: Value = s
+        .http
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| Error::Upstream(format!("fetching GitHub's keys: {e}")))?
+        .json()
+        .await
+        .map_err(|e| Error::Upstream(format!("reading GitHub's keys: {e}")))?;
+    let keys = body["keys"].as_array().cloned().unwrap_or_default();
+    *g = Some(Jwks {
+        keys: keys.clone(),
+        fetched: Instant::now(),
+    });
+    Ok(keys)
+}
+
+fn rsa_key(jwk: &Value) -> Option<RsaPublicKey> {
+    let n = URL_SAFE_NO_PAD.decode(jwk["n"].as_str()?).ok()?;
+    let e = URL_SAFE_NO_PAD.decode(jwk["e"].as_str()?).ok()?;
+    RsaPublicKey::new(BigUint::from_bytes_be(&n), BigUint::from_bytes_be(&e)).ok()
+}
+
+/// Check a GitHub OIDC token and return its claims.
+pub async fn verify(s: &DeploysState, token: &str) -> Result<Value> {
+    let mut it = token.split('.');
+    let (Some(h), Some(c), Some(sig), None) = (it.next(), it.next(), it.next(), it.next()) else {
+        return Err(Error::Unauthorized);
+    };
+    let header = part(h)?;
+    if header["alg"] != "RS256" {
+        return Err(Error::Unauthorized);
+    }
+    let kid = header["kid"].as_str().unwrap_or_default().to_owned();
+    let sig = URL_SAFE_NO_PAD
+        .decode(sig)
+        .map_err(|_| Error::Unauthorized)?;
+    let signature = Signature::try_from(sig.as_slice()).map_err(|_| Error::Unauthorized)?;
+    let message = format!("{h}.{c}");
+    let mut found = false;
+    for refresh in [false, true] {
+        let keys = keys(s, refresh).await?;
+        if let Some(k) = keys
+            .iter()
+            .find(|k| k["kid"] == kid.as_str())
+            .and_then(rsa_key)
+        {
+            VerifyingKey::<rsa::sha2::Sha256>::new(k)
+                .verify(message.as_bytes(), &signature)
+                .map_err(|_| Error::Unauthorized)?;
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        return Err(Error::Unauthorized);
+    }
+    let claims = part(c)?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    if claims["iss"] != s.config.github_issuer.as_str()
+        || claims["exp"].as_i64().is_none_or(|e| e < now)
+        || claims["nbf"].as_i64().is_some_and(|n| n > now + 60)
+    {
+        return Err(Error::Unauthorized);
+    }
+    let aud_ok = match &claims["aud"] {
+        Value::String(a) => a == &s.config.github_audience,
+        Value::Array(a) => a.iter().any(|x| x == s.config.github_audience.as_str()),
+        _ => false,
+    };
+    if !aud_ok {
+        return Err(Error::forbidden(format!(
+            "the token's audience isn't {}; ask for it with that audience",
+            s.config.github_audience
+        )));
+    }
+    Ok(claims)
+}
+
+pub async fn exchange(s: &DeploysState, input: GithubTokenExchange) -> Result<DeployToken> {
+    let claims = verify(s, &input.token).await?;
+    let repository = claims["repository"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let Some((project, branch)) = repos::lookup(s, &repository).await? else {
+        return Err(Error::forbidden(format!(
+            "{repository} isn't linked to a Floor project"
+        )));
+    };
+    if project != input.project {
+        return Err(Error::forbidden(format!(
+            "{repository} deploys to {project}, not {}",
+            input.project
+        )));
+    }
+    let event = claims["event_name"].as_str().unwrap_or_default();
+    let on_branch = claims["ref"].as_str() == Some(format!("refs/heads/{branch}").as_str());
+    let environment = if on_branch && matches!(event, "push" | "workflow_dispatch") {
+        DeployEnvironment::Production
+    } else {
+        DeployEnvironment::Preview
+    };
+    let env_str = match environment {
+        DeployEnvironment::Production => "production",
+        DeployEnvironment::Preview => "preview",
+    };
+    let now = OffsetDateTime::now_utc();
+    let exp = now + time::Duration::seconds(TOKEN_TTL);
+    let key = floor_identity::keys::active(&s.db, &s.secrets).await?;
+    let token = floor_identity::keys::sign(
+        &key,
+        &json!({
+            "iss": s.identity.issuer,
+            "sub": format!("github:{repository}"),
+            "token_use": "deploy",
+            "project": project,
+            "repository": repository,
+            "environment": env_str,
+            "run": claims["run_id"],
+            "iat": now.unix_timestamp(),
+            "exp": exp.unix_timestamp(),
+        }),
+    )?;
+    tracing::info!(%repository, %project, environment = env_str, "deploy token issued");
+    Ok(DeployToken {
+        token,
+        expires_at: exp,
+        repository,
+        environment,
+    })
+}

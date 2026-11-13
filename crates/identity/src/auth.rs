@@ -96,6 +96,13 @@ pub enum Principal {
         user_id: Uuid,
         project: String,
     },
+    /// CI deploying a linked repository (a GitHub Actions run), on deploy routes only.
+    Deploy {
+        project: String,
+        repository: String,
+        /// `production` or `preview`: what this run may deploy.
+        environment: String,
+    },
 }
 
 impl Principal {
@@ -106,6 +113,7 @@ impl Principal {
             Self::Operator { email, .. } => email.clone(),
             Self::Service { client_id, .. } => format!("service {client_id}"),
             Self::User { user_id, .. } => format!("user {user_id}"),
+            Self::Deploy { repository, .. } => format!("github {repository}"),
         }
     }
 }
@@ -217,6 +225,51 @@ pub async fn project_access(
             }
         }
         _ => operator(state, token).await,
+    }
+}
+
+/// Who may deploy to project `slug`: a deploy token for it (from a linked repo's CI), or
+/// anyone [`project_access`] lets in.
+pub async fn deploy_access(
+    state: &IdentityState,
+    token: Option<&str>,
+    slug: &str,
+) -> Result<Principal, Error> {
+    if let Some(t) = token.filter(|t| !t.starts_with(tokens::SESSION_PREFIX))
+        && let Ok(claims) = keys::verify(&state.db, t, &state.issuer).await
+        && claims["token_use"] == "deploy"
+    {
+        if claims["project"].as_str() != Some(slug) {
+            return Err(Error::forbidden(
+                "this deploy token belongs to another project",
+            ));
+        }
+        return Ok(Principal::Deploy {
+            project: slug.to_owned(),
+            repository: claims["repository"].as_str().unwrap_or_default().to_owned(),
+            environment: claims["environment"]
+                .as_str()
+                .unwrap_or("preview")
+                .to_owned(),
+        });
+    }
+    project_access(state, token, slug, false).await
+}
+
+/// Middleware for deploy routes under `/projects/{slug}/…`.
+pub async fn require_deployer(
+    State(state): State<IdentityState>,
+    Path(params): Path<HashMap<String, String>>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let slug = params.get("slug").map(String::as_str).unwrap_or_default();
+    match deploy_access(&state, bearer(&req), slug).await {
+        Ok(p) => {
+            req.extensions_mut().insert(p.clone());
+            with_principal(next.run(req).await, p)
+        }
+        Err(e) => e.into_response(),
     }
 }
 

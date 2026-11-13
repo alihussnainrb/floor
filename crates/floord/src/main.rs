@@ -240,6 +240,40 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             .with_workers(std::sync::Arc::new(runtime.clone()));
     gateway.spawn_workers();
 
+    let deploys = floor_deploys::DeploysState::new(
+        db.clone(),
+        secrets.clone(),
+        floor_deploys::DeploysConfig {
+            preview_domain: cfg.deploys.preview_domain.clone(),
+            scheme: cfg.deploys.scheme.clone(),
+            docker_network: cfg.deploys.docker_network.clone(),
+            registries: cfg
+                .deploys
+                .registries
+                .iter()
+                .map(|r| {
+                    (
+                        r.server.clone(),
+                        r.username.clone(),
+                        r.password.expose().to_owned(),
+                    )
+                })
+                .collect(),
+            github_audience: cfg
+                .deploys
+                .github_audience
+                .clone()
+                .unwrap_or_else(|| cfg.server.public_url.clone()),
+            apps: cfg.deploys.apps,
+            ..floor_deploys::DeploysConfig::default()
+        },
+        identity.clone(),
+        data.clone(),
+        gateway.clone(),
+    )?
+    .with_runtime(runtime.clone());
+    deploys.start().await.context("loading deployed sites")?;
+
     let ops = floor_ops::OpsState::new(
         db.clone(),
         floor_ops::OpsConfig {
@@ -293,6 +327,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let app = server::app(
         server::AppParts {
             ops,
+            deploys,
             settings,
             gateway: gateway.clone(),
             runtime,
