@@ -224,7 +224,6 @@ export function LogsTab() {
           type="button"
           variant="secondary"
           className="min-h-[42px]"
-          aria-pressed={!live}
           onClick={() => setLive(!live)}
         >
           {live ? 'Pause' : 'Resume live'}

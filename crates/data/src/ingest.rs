@@ -31,6 +31,10 @@ const FLUSH_EVERY: Duration = Duration::from_secs(1);
 const RELOAD_EVERY: Duration = Duration::from_secs(10);
 /// Rows a rule may hold in memory before new ones are dropped (the database is falling behind).
 const MAX_BUFFERED: usize = 20_000;
+/// … and at most this many bytes per rule.
+const MAX_BUFFERED_BYTES: usize = 16 * 1024 * 1024;
+/// The longest text or JSON value stored in one column.
+const MAX_VALUE_BYTES: usize = 16 * 1024;
 const RESERVED: &[&str] = &["time", "device"];
 
 /// Postgres type for each column kind.
@@ -61,6 +65,8 @@ struct Compiled {
 #[derive(Default)]
 struct Pending {
     rows: Vec<Value>,
+    /// About how many bytes `rows` hold: the buffer is bounded by size too, not only count.
+    bytes: usize,
     rejected: u64,
     last_error: Option<String>,
 }
@@ -467,9 +473,11 @@ fn coerce(kind: &str, v: &Value) -> Value {
             "false" | "off" | "0" | "no" => Value::Bool(false),
             _ => Value::Null,
         },
-        ("text", Value::String(s)) => Value::String(s.clone()),
+        ("text", Value::String(s)) => Value::String(clip(s)),
         ("text", Value::Null) => Value::Null,
-        ("text", other) => Value::String(other.to_string()),
+        ("text", other) => Value::String(clip(&other.to_string())),
+        // An oversized JSON value is left out rather than cut (cut JSON isn't JSON).
+        ("jsonb", other) if other.to_string().len() > MAX_VALUE_BYTES => Value::Null,
         ("jsonb", other) => other.clone(),
         ("timestamptz", other) => to_time(other)
             .and_then(|t| t.format(&Rfc3339).ok())
@@ -480,6 +488,18 @@ fn coerce(kind: &str, v: &Value) -> Value {
 
 /// The row for one message: `time`, `device`, then the rule's columns (null when missing or of
 /// the wrong type).
+/// Text cut to `MAX_VALUE_BYTES`, on a character boundary.
+fn clip(s: &str) -> String {
+    if s.len() <= MAX_VALUE_BYTES {
+        return s.to_owned();
+    }
+    let mut end = MAX_VALUE_BYTES;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_owned()
+}
+
 fn build_row(
     rule: &Compiled,
     topic: &str,
@@ -550,7 +570,9 @@ pub fn offer(s: &DataState, project: &str, topic: &str, payload: &[u8], received
                 let e = p
                     .entry((rule.project.clone(), rule.name.clone()))
                     .or_default();
-                if e.rows.len() < MAX_BUFFERED {
+                let size = row.to_string().len();
+                if e.rows.len() < MAX_BUFFERED && e.bytes + size <= MAX_BUFFERED_BYTES {
+                    e.bytes += size;
                     e.rows.push(row);
                 } else {
                     e.rejected += 1;

@@ -127,14 +127,18 @@ export function Toaster() {
   const errors = all.filter((t) => t.tone === 'error')
   const others = all.filter((t) => t.tone !== 'error')
   return (
-    <div className="pointer-events-none fixed inset-x-3 bottom-3 z-[60] flex flex-col gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-[380px]">
-      {/* Errors are announced at once, the rest politely. */}
-      <div role="alert" className="flex flex-col gap-2">
+    <div
+      data-toaster=""
+      className="pointer-events-none fixed inset-x-3 bottom-3 z-[60] flex flex-col gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-[380px]"
+    >
+      {/* Errors are announced at once, the rest politely. The explicit aria-live keeps them
+          announced while a dialog hides the rest of the page from screen readers. */}
+      <div role="alert" aria-live="assertive" className="flex flex-col gap-2">
         {errors.map((t) => (
           <ToastItem key={t.id} t={t} />
         ))}
       </div>
-      <div role="status" className="flex flex-col gap-2">
+      <div role="status" aria-live="polite" className="flex flex-col gap-2">
         {others.map((t) => (
           <ToastItem key={t.id} t={t} />
         ))}

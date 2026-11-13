@@ -305,6 +305,20 @@ export function useDevices() {
   return useQuery({ queryKey: keys.devices, queryFn: () => api.listDevices(), refetchInterval: 10_000 })
 }
 
+/**
+ * How many devices wait for approval, for the sidebar badge: the same cached list as the
+ * Devices page, but polled once a minute when that page isn't open.
+ */
+export function usePendingDeviceCount() {
+  return useQuery({
+    queryKey: keys.devices,
+    queryFn: () => api.listDevices(),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    select: (list) => list.filter((d) => d.status === 'pending').length,
+  })
+}
+
 export function useDevice(id: string) {
   // Presence and health change while the page is open.
   return useQuery({ queryKey: keys.device(id), queryFn: () => api.getDevice(id), refetchInterval: 5_000 })
@@ -337,10 +351,11 @@ export function useApproveDevice() {
   )
 }
 
+/** Revoke a device, or reject a pending one. Its confirm dialog shows a failure (no toast). */
 export function useRevokeDevice() {
-  return useDeviceMutation((id: string) => api.revokeDevice(id), {
-    success: (d) => `${(d as Device).hardware_id} revoked`,
-    error: "Couldn't revoke the device",
+  return useDeviceMutation((v: { id: string; reject?: boolean }) => api.revokeDevice(v.id), {
+    success: (d, v) =>
+      `${(d as Device).hardware_id} ${(v as { reject?: boolean }).reject ? 'rejected' : 'revoked'}`,
   })
 }
 
@@ -900,6 +915,9 @@ export function useLogs(params: LogParams, enabled = true, live = true) {
     queryFn: () => api.logs(params),
     enabled,
     refetchInterval: live ? 15_000 : false,
+    // Paused means paused: not even a refetch when the window regains focus or reconnects.
+    refetchOnWindowFocus: live,
+    refetchOnReconnect: live,
   })
 }
 
@@ -971,7 +989,8 @@ export function useRevokeAccessToken() {
   return useMutation({
     mutationFn: api.revokeAccessToken,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['access-tokens'] }),
-    meta: { success: (t) => `Revoked ${(t as { name: string }).name}`, error: "Couldn't revoke the token" },
+    // Its confirm dialog shows a failure: no toast as well.
+    meta: { success: (t) => `Revoked ${(t as { name: string }).name}` },
   })
 }
 

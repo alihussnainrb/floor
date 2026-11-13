@@ -54,7 +54,11 @@ describe('client', () => {
         return json({ key, size: 1, content_type: req.headers.get('content-type'), expires_at: null, updated_at: 'now' })
       }
       const v = store.get(key)
-      if (!v) return json({ error: { code: 'not_found', message: 'no such key' } }, 404)
+      if (u.pathname.startsWith('/v1/projects/sl/')) {
+        if (!v) return json({ error: { code: 'no_such_key', message: 'no such key' } }, 404)
+      } else {
+        return json({ error: { code: 'not_found', message: 'project not found' } }, 404)
+      }
       return new Response(v.body, { headers: { 'content-type': v.type } })
     })
     const floor = new Floor({ url: 'https://floor.test/', project: 'sl', token: () => 'tok', fetch: f.fetch })
@@ -67,6 +71,39 @@ describe('client', () => {
     expect(await floor.kv.getJson<{ lights: number }>('sites/lahore')).toEqual({ lights: 12 })
     expect(await floor.kv.getText('note')).toBe('hello')
     expect(await floor.kv.get('missing')).toBeNull()
+    // An unknown project is an error, not a missing key.
+    const other = new Floor({ url: 'https://floor.test/', project: 'nope', token: () => 'tok', fetch: f.fetch })
+    await expect(other.kv.get('note')).rejects.toBeInstanceOf(FloorError)
+    // Dot segments would be resolved away by URL parsing and reach another route.
+    const before = f.seen.length
+    await expect(floor.kv.get('x/../../messages')).rejects.toThrow('. or ..')
+    expect(() => floor.kv.put('./a', 'v')).toThrow('. or ..')
+    expect(f.seen.length).toBe(before)
+  })
+
+  test('blob uploads send the signed headers only', async () => {
+    const f = fake(async (req) => {
+      if (req.url.endsWith('/blobs/upload-url')) {
+        return json({ url: 'https://store.test/put', method: 'PUT', headers: { 'Content-Type': 'image/png' }, expires_at: 'x' })
+      }
+      return new Response(null, { status: 200 })
+    })
+    const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'tok', fetch: f.fetch })
+    await floor.blobs.upload('a.png', 'png', { contentType: 'image/png' })
+    expect(f.seen[1].headers.get('content-type')).toBe('image/png')
+  })
+
+  test('workers.invoke hands back the worker’s errors, throws Floor’s', async () => {
+    const f = fake((req) =>
+      req.url.includes('/workers/hello/')
+        ? new Response('teapot', { status: 418, headers: { 'x-floor-worker': '1' } })
+        : json({ error: { code: 'not_found', message: 'no running worker' } }, 404),
+    )
+    const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'tok', fetch: f.fetch })
+    const res = await floor.workers.invoke('hello', '/x')
+    expect(res.status).toBe(418)
+    expect(await res.text()).toBe('teapot')
+    await expect(floor.workers.invoke('gone')).rejects.toThrow('no running worker')
   })
 
   test('errors carry floord’s code and message', async () => {
@@ -173,5 +210,14 @@ describe('auth', () => {
     const tampered = (await sign(good)).replace(/\.([^.]+)\./, (_, p) => `.${p.slice(0, -2)}AA.`)
     await expect(verifyToken(tampered, { issuer, fetch: f.fetch })).rejects.toBeInstanceOf(FloorError)
     await expect(verifyToken(await sign(good, 'gone'), { issuer, fetch: f.fetch })).rejects.toThrow('no longer publishes')
+    // Other tokens Floor signs (ID tokens, deploy tokens) aren't access tokens.
+    await expect(verifyToken(await sign({ ...good, token_use: 'id' }), { issuer, fetch: f.fetch })).rejects.toThrow('not access')
+    const service = await sign({ ...good, token_use: 'service' })
+    await expect(verifyToken(service, { issuer, fetch: f.fetch })).rejects.toThrow('not access')
+    expect((await verifyToken(service, { issuer, uses: ['access', 'service'], fetch: f.fetch })).token_use).toBe('service')
+    // Unknown kids don't refetch the JWKS every time.
+    const fetches = f.seen.length
+    await expect(verifyToken(await sign(good, 'made-up'), { issuer, fetch: f.fetch })).rejects.toThrow('no longer publishes')
+    expect(f.seen.length).toBe(fetches)
   })
 })

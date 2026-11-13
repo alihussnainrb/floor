@@ -15,8 +15,11 @@ export interface Subscription {
   readonly done: Promise<void>
 }
 
-/** Split an SSE stream into its `data:` payloads. */
-export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+/** No bytes (not even Floor's 15 s keep-alive) for this long and the connection is dead. */
+export const IDLE_MS = 45_000
+
+/** Split an SSE stream into its `data:` payloads; `onChunk` hears every chunk read. */
+export async function* sseData(body: ReadableStream<Uint8Array>, onChunk?: () => void): AsyncGenerator<string> {
   const reader = body.getReader()
   const dec = new TextDecoder()
   let buf = ''
@@ -25,6 +28,7 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
     for (;;) {
       const { value, done } = await reader.read()
       if (done) return
+      onChunk?.()
       buf += dec.decode(value, { stream: true })
       let nl: number
       while ((nl = buf.indexOf('\n')) >= 0) {
@@ -53,22 +57,40 @@ export function subscribe(
   const stop = new AbortController()
   const done = (async () => {
     let backoff = 1000
+    // A 401 right after the token was read may just be expiry: read it again once.
+    let retried401 = false
     while (!stop.signal.aborted) {
+      // Each connection has its own abort, so a silent (half-open) one can be dropped.
+      const conn = new AbortController()
+      const onStop = () => conn.abort()
+      stop.signal.addEventListener('abort', onStop)
+      let idle: ReturnType<typeof setTimeout> | undefined
+      const alive = () => {
+        clearTimeout(idle)
+        idle = setTimeout(() => conn.abort(new Error(`nothing from Floor for ${IDLE_MS / 1000} s`)), IDLE_MS)
+      }
       try {
         const token = await http.bearer()
+        alive()
         const res = await http.fetch(http.href(path, { channels: channels.join(',') }), {
           headers: { accept: 'text/event-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-          signal: stop.signal,
+          signal: conn.signal,
         })
         if (!res.ok) {
           const err = await errorFrom(res)
+          if (err.status === 401 && !retried401) {
+            retried401 = true
+            o.onError?.(err, true)
+            continue
+          }
           // A refusal won't change on retry; an outage may.
           const retry = err.retryable
           o.onError?.(err, retry)
           if (!retry) return
         } else if (res.body) {
           backoff = 1000
-          for await (const raw of sseData(res.body)) {
+          retried401 = false
+          for await (const raw of sseData(res.body, alive)) {
             let m: RealtimeMessage
             try {
               m = JSON.parse(raw) as RealtimeMessage
@@ -87,7 +109,10 @@ export function subscribe(
         }
       } catch (e) {
         if (stop.signal.aborted) return
-        o.onError?.(e, true)
+        o.onError?.(conn.signal.aborted && conn.signal.reason ? conn.signal.reason : e, true)
+      } finally {
+        clearTimeout(idle)
+        stop.signal.removeEventListener('abort', onStop)
       }
       await new Promise((r) => setTimeout(r, backoff + Math.random() * 500))
       backoff = Math.min(backoff * 2, 30_000)

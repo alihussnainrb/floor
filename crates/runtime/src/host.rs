@@ -62,6 +62,8 @@ pub(crate) struct WorkerLimits {
 
 /// Elements in one table: plenty for real components, not millions.
 const MAX_TABLE_ELEMENTS: usize = 100_000;
+/// What one table element is charged against the memory budget.
+const TABLE_ELEMENT_BYTES: usize = 16;
 
 impl WorkerLimits {
     pub fn new(memory_mb: u32) -> Self {
@@ -93,26 +95,37 @@ impl wasmtime::ResourceLimiter for WorkerLimits {
 
     fn table_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         if desired > MAX_TABLE_ELEMENTS || maximum.is_some_and(|m| desired > m) {
             wasmtime::bail!("growing a table past {MAX_TABLE_ELEMENTS} elements");
         }
+        // Tables take host memory too (about a pointer per element): they share the budget,
+        // so many tables can't add up past `memory_mb`.
+        let more = desired
+            .saturating_sub(current)
+            .saturating_mul(TABLE_ELEMENT_BYTES);
+        if more > self.memory_left {
+            wasmtime::bail!("growing a table past the worker's {} MB", self.memory_mb);
+        }
+        self.memory_left -= more;
         Ok(true)
     }
 
+    // Composed components (wac, componentize-js) hold many instances, tables and memories;
+    // these counts leave them room while the byte budget above stays the real limit.
     fn instances(&self) -> usize {
-        32
+        100
     }
 
     fn tables(&self) -> usize {
-        32
+        100
     }
 
     fn memories(&self) -> usize {
-        4
+        16
     }
 }
 

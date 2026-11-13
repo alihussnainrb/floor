@@ -62,13 +62,13 @@ pub fn verify<D: DeserializeOwned>(
     for part in header.split(',') {
         match part.trim().split_once('=') {
             Some(("t", v)) => t = v.parse::<i64>().ok(),
-            // During a secret rotation Floor may send more than one.
+            // Floor sends one; any that matches is accepted.
             Some(("v1", v)) => sigs.push(v.to_owned()),
             _ => {}
         }
     }
     let t = t.ok_or(WebhookError::NoTimestamp)?;
-    if (now - t).abs() > tolerance_secs {
+    if now.abs_diff(t) > tolerance_secs.unsigned_abs() {
         return Err(WebhookError::Stale);
     }
     let expected = mac(secret, t, body);
@@ -104,6 +104,7 @@ mod tests {
         let ev: WebhookEvent = verify("whsec_t", Some(&h), body, now, 300).unwrap();
         assert_eq!(ev.kind, "device.offline");
         assert_eq!(ev.data["device"], "SL-GW-1");
+        // Any matching signature in the header is enough.
         let rotated = format!("{h},v1=00");
         assert!(verify::<serde_json::Value>("whsec_t", Some(&rotated), body, now, 300).is_ok());
         assert_eq!(

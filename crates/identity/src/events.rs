@@ -25,6 +25,18 @@ pub async fn record(
     Ok(())
 }
 
+/// [`record`] outside a transaction; a failure is logged, not returned (the event is a note).
+pub async fn record_pool(db: &PgPool, user_id: Uuid, kind: &str, detail: &str, actor: &str) {
+    let result = async {
+        let mut conn = db.acquire().await?;
+        record(&mut conn, user_id, kind, detail, actor).await
+    }
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(error = %e, %kind, "recording an account event failed");
+    }
+}
+
 pub async fn list(db: &PgPool, user_id: Uuid, limit: i64) -> Result<Vec<UserEvent>> {
     let rows: Vec<(OffsetDateTime, String, String, String)> = sqlx::query_as(
         "SELECT at, kind, detail, actor FROM identity.user_events

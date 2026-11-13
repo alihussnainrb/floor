@@ -78,6 +78,8 @@ pub struct DeploysState {
     cache: Arc<sites::Cache>,
     http: reqwest::Client,
     jwks: Arc<tokio::sync::Mutex<Option<oidc::Jwks>>>,
+    /// Held while GitHub's keys are fetched: one fetch at a time.
+    jwks_fetch: Arc<tokio::sync::Mutex<()>>,
     /// The Floor GitHub App, when set up: check runs, deployments and PR comments.
     pub github: Option<Arc<github::GithubApp>>,
     /// One lock per (target, environment, pull request): what serves a hostname changes one
@@ -118,10 +120,14 @@ impl DeploysState {
             docker,
             sites: Arc::default(),
             cache: Arc::new(sites::Cache::new(64 * 1024 * 1024)),
+            // No redirects: an app's health check answering `302 Location: <internal address>`
+            // mustn't make floord fetch it (GitHub's API and JWKS don't redirect).
             http: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             jwks: Arc::default(),
+            jwks_fetch: Arc::default(),
             github: None,
             live: Arc::default(),
             unpacking: Arc::new(tokio::sync::Semaphore::new(2)),
@@ -152,8 +158,33 @@ impl DeploysState {
             .clone()
     }
 
-    /// Load which sites serve which hostnames, and close deployments a restart cut short.
+    /// Load which sites serve which hostnames, close deployments a restart cut short, stop app
+    /// containers nothing serves, and keep closing stuck deployments every 10 minutes.
     pub async fn start(&self) -> anyhow::Result<()> {
+        if let Some(net) = &self.config.docker_network
+            && self.docker.is_some()
+        {
+            // So existing previews answer after floord's container is recreated.
+            if let Err(e) = apps::join_previews_network(self, net).await {
+                tracing::warn!(error = %e, "joining the previews' network failed; previews may answer 502");
+            }
+        }
+        if self.docker.is_some()
+            && let Err(e) = apps::stop_orphans(self).await
+        {
+            tracing::warn!(error = %e, "checking for leftover app containers failed");
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                if let Err(e) = me.close_stuck().await {
+                    tracing::warn!(error = %e, "closing stuck deployments failed");
+                }
+            }
+        });
         // Nothing deploys before start: one still 'deploying' was cut off by a restart, and one
         // 'pending' for a day lost its CI run. Both would show as running forever.
         let n = sqlx::query(
@@ -172,6 +203,27 @@ impl DeploysState {
             tracing::warn!(deployments = n, "closed deployments left unfinished");
         }
         sites::reload(self).await?;
+        Ok(())
+    }
+
+    /// While running: a deployment 'deploying' for over an hour, or 'pending' for a day, is
+    /// failed (a dropped request, a lost CI run).
+    async fn close_stuck(&self) -> anyhow::Result<()> {
+        let n = sqlx::query(
+            "UPDATE deploys.deployments
+                SET status = 'failed',
+                    error = CASE WHEN status = 'deploying'
+                                 THEN 'it stopped part way; deploy again'
+                                 ELSE 'nothing was uploaded within a day' END
+              WHERE (status = 'deploying' AND created_at < now() - interval '1 hour')
+                 OR (status = 'pending' AND created_at < now() - interval '1 day')",
+        )
+        .execute(&self.db)
+        .await?
+        .rows_affected();
+        if n > 0 {
+            tracing::warn!(deployments = n, "closed stuck deployments");
+        }
         Ok(())
     }
 }

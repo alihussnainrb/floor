@@ -111,6 +111,13 @@ pub fn redirect_uri(uri: &str, kind: floor_api::ClientKind) -> Result<()> {
     } else {
         authority.split(':').next().unwrap_or("")
     };
+    // Schemes that run or embed content instead of going somewhere: never a redirect.
+    if matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "javascript" | "data" | "vbscript" | "file" | "blob" | "about" | "filesystem"
+    ) {
+        return bad("can't use a script or local scheme");
+    }
     match scheme {
         "https" if !host.is_empty() => Ok(()),
         "http" if matches!(host, "localhost" | "127.0.0.1" | "[") => Ok(()),

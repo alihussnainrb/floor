@@ -180,7 +180,10 @@ export function DeliveriesTab() {
   const total = eps.reduce((n, e) => n + e.deliveries_24h, 0)
   const failed = eps.reduce((n, e) => n + e.failed, 0)
   const retrying = eps.reduce((n, e) => n + e.retrying, 0)
-  const selected = list.find((d) => d.id === picked) ?? list.find((d) => d.status === 'failed') ?? list[0]
+  // A picked delivery that leaves the list (redelivered out of the filter) closes the detail
+  // rather than handing it to another row, where a second tap would act on the wrong one.
+  const pickedRow = picked !== null ? list.find((d) => d.id === picked) : undefined
+  const selected = picked !== null ? pickedRow : (list.find((d) => d.status === 'failed') ?? list[0])
   const counts: Partial<Record<DeliveryStatus, number>> = { failed, retrying }
 
   return (
@@ -258,7 +261,7 @@ export function DeliveriesTab() {
         <MasterDetail
           title="Delivery"
           open={!!selected}
-          sheetOpen={picked !== null && !!selected}
+          sheetOpen={!!pickedRow}
           onClose={() => setPicked(null)}
           detail={selected ? <DeliveryDetail key={selected.id} d={selected} pin={() => setPicked(selected.id)} /> : null}
           list={

@@ -225,7 +225,12 @@ impl FloorMcp {
     ) -> Result<CallToolResult, ErrorData> {
         let mut req = Request::builder().method(method).uri(path);
         // The caller's own token and address: the API checks and records them as usual.
-        for name in [AUTHORIZATION.as_str(), "x-real-ip", "x-forwarded-for"] {
+        for name in [
+            AUTHORIZATION.as_str(),
+            "x-real-ip",
+            "x-forwarded-for",
+            "x-request-id",
+        ] {
             if let Some(v) = parts.headers.get(name) {
                 req = req.header(name, v);
             }

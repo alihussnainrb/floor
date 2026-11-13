@@ -1,9 +1,10 @@
 //! Alerts: rules are PromQL queries over Floor's metrics, evaluated every 30 s. Each series a
 //! rule returns is an alert: pending until it has matched for the rule's `for_minutes`, then
-//! firing, then resolved once the series stops matching. Firing and resolving message the ops
-//! recipients through Floor's own messaging, and send webhooks to the project the alert is about.
+//! firing, then resolved once the series has stopped matching for 2 minutes. Each series sends
+//! webhooks to the project it is about; the ops recipients get one message per rule for what
+//! changed, at most every 10 minutes, through Floor's own messaging.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -374,17 +375,45 @@ async fn set_problem(s: &OpsState, id: Uuid, problem: Option<&str>) -> Result<()
     Ok(())
 }
 
-type OpenRow = (Uuid, String, String, OffsetDateTime, Option<OffsetDateTime>);
+type OpenRow = (
+    Uuid,
+    String,
+    String,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
+    OffsetDateTime,
+);
+
+/// A firing series must be missing this long before its alert resolves, so a flapping series
+/// doesn't fire and resolve on every pass.
+const RESOLVE_AFTER: time::Duration = time::Duration::minutes(2);
+/// Ops messages per rule at most this often; what changes in between goes in the next one.
+const MESSAGE_EVERY: Duration = Duration::from_secs(600);
+/// Series named in one message; the rest are counted.
+const LISTED: usize = 10;
+
+/// What a rule has to tell the ops recipients that hasn't gone out yet.
+#[derive(Default)]
+struct Outbox {
+    last: Option<std::time::Instant>,
+    fired: Vec<String>,
+    resolved: Vec<String>,
+}
+
+static OUTBOX: std::sync::LazyLock<std::sync::Mutex<HashMap<Uuid, Outbox>>> =
+    std::sync::LazyLock::new(Default::default);
 
 async fn apply(s: &OpsState, r: &AlertRule, samples: Vec<Sample>) -> Result<()> {
     let now = OffsetDateTime::now_utc();
     let open: Vec<OpenRow> = sqlx::query_as(
-        "SELECT id, fingerprint, state, started_at, silenced_until FROM ops.alerts
+        "SELECT id, fingerprint, state, started_at, silenced_until, last_seen_at FROM ops.alerts
           WHERE rule_id = $1 AND state <> 'resolved'",
     )
     .bind(r.id)
     .fetch_all(&s.db)
     .await?;
+    let silenced = |until: &Option<OffsetDateTime>| until.is_some_and(|t| t > now);
+    let (mut fired, mut resolved) = (Vec::new(), Vec::new());
     let mut seen = HashSet::new();
     for sample in samples {
         let mut labels = sample.labels;
@@ -397,7 +426,7 @@ async fn apply(s: &OpsState, r: &AlertRule, samples: Vec<Sample>) -> Result<()> 
             now - started >= time::Duration::minutes(i64::from(r.for_minutes))
         };
         match existing {
-            Some((id, _, state, started, _)) => {
+            Some((id, _, state, started, until, _)) => {
                 let fire = state == "pending" && due(*started);
                 sqlx::query(
                     "UPDATE ops.alerts SET last_seen_at = $2, value = $3,
@@ -412,7 +441,10 @@ async fn apply(s: &OpsState, r: &AlertRule, samples: Vec<Sample>) -> Result<()> 
                 .execute(&s.db)
                 .await?;
                 if fire {
-                    notify(s, r, *id, &labels, value, true).await;
+                    webhook(s, r, *id, &labels, value, true).await;
+                    if !silenced(until) {
+                        fired.push(summary(r, &labels, value));
+                    }
                 }
             }
             None => {
@@ -434,13 +466,19 @@ async fn apply(s: &OpsState, r: &AlertRule, samples: Vec<Sample>) -> Result<()> 
                 .execute(&s.db)
                 .await?;
                 if fire {
-                    notify(s, r, id, &labels, value, true).await;
+                    webhook(s, r, id, &labels, value, true).await;
+                    fired.push(summary(r, &labels, value));
                 }
             }
         }
     }
-    for (id, fp, state, _, _) in &open {
+    for (id, fp, state, _, until, last_seen) in &open {
         if seen.contains(fp) {
+            continue;
+        }
+        let firing = state == "firing";
+        // A pending series that stops matching just goes; a firing one waits a while.
+        if firing && now - *last_seen < RESOLVE_AFTER {
             continue;
         }
         sqlx::query("UPDATE ops.alerts SET state = 'resolved', resolved_at = $2 WHERE id = $1")
@@ -448,16 +486,28 @@ async fn apply(s: &OpsState, r: &AlertRule, samples: Vec<Sample>) -> Result<()> 
             .bind(now)
             .execute(&s.db)
             .await?;
-        if state == "firing" {
+        if firing {
             let labels: BTreeMap<String, String> = serde_json::from_str(fp).unwrap_or_default();
-            notify(s, r, *id, &labels, None, false).await;
+            webhook(s, r, *id, &labels, None, false).await;
+            if !silenced(until) {
+                resolved.push(summary(r, &labels, None));
+            }
         }
     }
+    message_ops(s, r, fired, resolved).await;
     Ok(())
 }
 
-/// Message the ops recipients and the project's webhooks that an alert fired or resolved.
-async fn notify(
+fn summary(r: &AlertRule, labels: &BTreeMap<String, String>, value: Option<f64>) -> String {
+    if r.summary.is_empty() {
+        r.name.clone()
+    } else {
+        render(&r.summary, labels, value)
+    }
+}
+
+/// Tell the project the alert is about, per series, by webhook.
+async fn webhook(
     s: &OpsState,
     r: &AlertRule,
     id: Uuid,
@@ -465,24 +515,8 @@ async fn notify(
     value: Option<f64>,
     fired: bool,
 ) {
-    let summary = if r.summary.is_empty() {
-        r.name.clone()
-    } else {
-        render(&r.summary, labels, value)
-    };
-    let silenced: Option<Option<OffsetDateTime>> =
-        sqlx::query_scalar("SELECT silenced_until FROM ops.alerts WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&s.db)
-            .await
-            .ok()
-            .flatten();
-    let silenced = silenced
-        .flatten()
-        .is_some_and(|t| t > OffsetDateTime::now_utc());
-    let critical = r.severity == AlertSeverity::Critical;
-    tracing::info!(rule = %r.name, %summary, fired, silenced, "alert {}", if fired { "fired" } else { "resolved" });
-
+    let summary = summary(r, labels, value);
+    tracing::info!(rule = %r.name, %summary, fired, "alert {}", if fired { "fired" } else { "resolved" });
     if r.notify_webhook
         && let (Some(w), Some(project)) = (&s.webhooks, labels.get("project"))
     {
@@ -500,23 +534,77 @@ async fn notify(
         )
         .await;
     }
+}
 
+/// The text of one ops message for a rule: what fired and what resolved, the first few by name.
+fn ops_text(r: &AlertRule, fired: &[String], resolved: &[String]) -> String {
+    let list = |items: &[String]| {
+        let mut out: Vec<String> = items
+            .iter()
+            .take(LISTED)
+            .map(|i| format!("- {i}"))
+            .collect();
+        if items.len() > LISTED {
+            out.push(format!("…and {} more", items.len() - LISTED));
+        }
+        out.join("\n")
+    };
+    let level = if r.severity == AlertSeverity::Critical {
+        "Critical"
+    } else {
+        "Warning"
+    };
+    let mut parts = Vec::new();
+    match fired {
+        [] => {}
+        [one] => parts.push(format!("[{level}] {}: {one}", r.name)),
+        many => parts.push(format!(
+            "[{level}] {}: {} firing\n{}",
+            r.name,
+            many.len(),
+            list(many)
+        )),
+    }
+    match resolved {
+        [] => {}
+        [one] => parts.push(format!("[Resolved] {}: {one}", r.name)),
+        many => parts.push(format!(
+            "[Resolved] {}: {} resolved\n{}",
+            r.name,
+            many.len(),
+            list(many)
+        )),
+    }
+    parts.join("\n\n")
+}
+
+/// Message the ops recipients about a rule: one message for everything that changed, and at
+/// most one per rule every 10 minutes (a power cut is one message, not one per light).
+async fn message_ops(s: &OpsState, r: &AlertRule, fired: Vec<String>, resolved: Vec<String>) {
     let (Some(notify), Some(project)) = (&s.notify, &s.config.alerts.project) else {
         return;
     };
-    if !r.notify_ops || silenced {
+    if !r.notify_ops {
         return;
     }
-    let text = if fired {
-        format!(
-            "[{}] {}: {}",
-            if critical { "Critical" } else { "Warning" },
-            r.name,
-            summary
+    let (fired, resolved) = {
+        let mut boxes = OUTBOX.lock().expect("alert outbox lock");
+        let b = boxes.entry(r.id).or_default();
+        b.fired.extend(fired);
+        b.resolved.extend(resolved);
+        if (b.fired.is_empty() && b.resolved.is_empty())
+            || b.last.is_some_and(|t| t.elapsed() < MESSAGE_EVERY)
+        {
+            return;
+        }
+        b.last = Some(std::time::Instant::now());
+        (
+            std::mem::take(&mut b.fired),
+            std::mem::take(&mut b.resolved),
         )
-    } else {
-        format!("[Resolved] {}: {}", r.name, summary)
     };
+    let text = ops_text(r, &fired, &resolved);
+    let critical = r.severity == AlertSeverity::Critical;
     let cfg = &s.config.alerts;
     let mut sends: Vec<(Channel, &String)> = cfg
         .whatsapp_to
@@ -526,6 +614,7 @@ async fn notify(
     if critical || !cfg.email_critical_only {
         sends.extend(cfg.email_to.iter().map(|e| (Channel::Email, e)));
     }
+    let batch = Uuid::now_v7();
     for (channel, to) in sends {
         let msg = SendMessage {
             channel: Some(channel),
@@ -534,13 +623,11 @@ async fn notify(
             template: None,
             lang: None,
             vars: serde_json::Map::new(),
-            subject: (channel == Channel::Email).then(|| text.clone()),
+            subject: (channel == Channel::Email)
+                .then(|| text.lines().next().unwrap_or_default().to_owned()),
             text: Some(text.clone()),
             html: None,
-            idempotency_key: Some(format!(
-                "alert-{id}-{}-{to}",
-                if fired { "fired" } else { "resolved" }
-            )),
+            idempotency_key: Some(format!("alert-{}-{batch}-{to}", r.id)),
             data: None,
         };
         if let Err(e) = floor_notify::messages::send(notify, project, msg, "floord alerts").await {

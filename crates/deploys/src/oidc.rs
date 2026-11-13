@@ -26,6 +26,8 @@ const MIN_REFRESH: Duration = Duration::from_secs(60);
 pub struct Jwks {
     keys: Vec<Value>,
     fetched: Instant,
+    /// The last fetch attempt, whether it worked or not.
+    tried: Instant,
 }
 
 fn part(s: &str) -> Result<Value> {
@@ -37,11 +39,13 @@ fn part(s: &str) -> Result<Value> {
 /// `kid`) happens at most once a minute, so junk tokens can't make floord fetch on every
 /// request; and the lock isn't held during the fetch, so real exchanges don't queue behind it.
 async fn keys(s: &DeploysState, refresh: bool) -> Result<Vec<Value>> {
+    // One fetch at a time: requests arriving together wait for it instead of each fetching.
+    let _one = s.jwks_fetch.lock().await;
     {
         let g = s.jwks.lock().await;
         if let Some(j) = g.as_ref() {
             let fresh = j.fetched.elapsed() < JWKS_TTL;
-            let recent = j.fetched.elapsed() < MIN_REFRESH;
+            let recent = j.tried.elapsed() < MIN_REFRESH;
             if (fresh && !refresh) || (refresh && recent) {
                 return Ok(j.keys.clone());
             }
@@ -53,19 +57,38 @@ async fn keys(s: &DeploysState, refresh: bool) -> Result<Vec<Value>> {
             s.config.github_issuer.trim_end_matches('/')
         )
     });
-    let body: Value = s
-        .http
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| Error::Upstream(format!("fetching GitHub's keys: {e}")))?
-        .json()
-        .await
-        .map_err(|e| Error::Upstream(format!("reading GitHub's keys: {e}")))?;
+    let fetched: Result<Value> = async {
+        s.http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| Error::Upstream(format!("fetching GitHub's keys: {e}")))?
+            .json()
+            .await
+            .map_err(|e| Error::Upstream(format!("reading GitHub's keys: {e}")))
+    }
+    .await;
+    let body = match fetched {
+        Ok(b) => b,
+        Err(e) => {
+            let mut g = s.jwks.lock().await;
+            if let Some(j) = g.as_mut()
+                && refresh
+            {
+                // GitHub is down and the token names a key we don't have: count the attempt
+                // (the next waits a minute) and refuse the token, rather than 502 each time.
+                j.tried = Instant::now();
+                tracing::warn!(error = %e, "refreshing GitHub's keys failed");
+                return Err(Error::Unauthorized);
+            }
+            return Err(e);
+        }
+    };
     let keys = body["keys"].as_array().cloned().unwrap_or_default();
     *s.jwks.lock().await = Some(Jwks {
         keys: keys.clone(),
         fetched: Instant::now(),
+        tried: Instant::now(),
     });
     Ok(keys)
 }

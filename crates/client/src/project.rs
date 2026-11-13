@@ -1,8 +1,8 @@
 use floor_api::{
     BlobPage, ChatRequest, ChatResponse, Claim, ClaimedJob, Command, CreateLease, DeviceConfig,
-    DownloadUrlRequest, Enqueue, Enqueued, FailJob, Job, KvKey, KvPage, Lease, Message, OcrResult,
-    PatchConfig, PushToken, RegisterPushToken, SendCommand, SendMessage, SignedUrl,
-    UploadUrlRequest, ViewerLease,
+    DownloadUrlRequest, Enqueue, Enqueued, FailJob, Job, KvKey, KvPage, Lease, Message,
+    MessageDetail, OcrResult, PatchConfig, PushToken, RegisterPushToken, SendCommand, SendMessage,
+    SignedUrl, UploadUrlRequest, ViewerLease,
 };
 use futures_util::Stream;
 use reqwest::Method;
@@ -12,6 +12,9 @@ use serde::de::DeserializeOwned;
 use crate::error::{Error, Result};
 use crate::realtime::{self, RealtimeMessage};
 use crate::transport::{Client, key_path, query, seg};
+
+/// Presigned uploads and downloads go straight to the store and may be large.
+const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// One project's (product's) APIs: `client.project("sl")`.
 #[derive(Clone)]
@@ -93,13 +96,18 @@ impl KvValue {
 }
 
 impl Kv<'_> {
-    fn key(&self, key: &str) -> String {
-        self.0.path(&format!("/kv/{}", key_path(key)))
+    fn key(&self, key: &str) -> Result<String> {
+        Ok(self.0.path(&format!("/kv/{}", key_path(key)?)))
     }
 
     /// The value, or `None` when the key doesn't exist (or expired).
     pub async fn get(&self, key: &str) -> Result<Option<KvValue>> {
-        match self.0.client.bytes(Method::GET, &self.key(key), None).await {
+        match self
+            .0
+            .client
+            .bytes(Method::GET, &self.key(key)?, None)
+            .await
+        {
             Ok((bytes, ct, headers)) => Ok(Some(KvValue {
                 bytes,
                 content_type: ct.unwrap_or_else(|| "application/octet-stream".into()),
@@ -108,7 +116,8 @@ impl Kv<'_> {
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_owned),
             })),
-            Err(e) if e.is_not_found() => Ok(None),
+            // Only a missing key; an unknown project (`not_found`) is an error.
+            Err(e) if e.code() == Some("no_such_key") => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -127,7 +136,7 @@ impl Kv<'_> {
     ) -> Result<KvKey> {
         let path = format!(
             "{}{}",
-            self.key(key),
+            self.key(key)?,
             query(&[("ttl", ttl_secs.map(|t| t.to_string()))])
         );
         let req = self
@@ -163,7 +172,7 @@ impl Kv<'_> {
     pub async fn delete(&self, key: &str) -> Result<()> {
         self.0
             .client
-            .no_content::<()>(Method::DELETE, &self.key(key), None)
+            .no_content::<()>(Method::DELETE, &self.key(key)?, None)
             .await
     }
 
@@ -226,7 +235,7 @@ impl Blobs<'_> {
     }
 
     pub async fn delete(&self, key: &str) -> Result<()> {
-        let path = self.0.path(&format!("/blobs/objects/{}", key_path(key)));
+        let path = self.0.path(&format!("/blobs/objects/{}", key_path(key)?));
         self.0
             .client
             .no_content::<()>(Method::DELETE, &path, None)
@@ -242,7 +251,14 @@ impl Blobs<'_> {
                 expires_in: None,
             })
             .await?;
-        let mut req = self.0.client.http().put(&signed.url).body(body);
+        // Large files take longer than the API's 60 s request timeout.
+        let mut req = self
+            .0
+            .client
+            .http()
+            .put(&signed.url)
+            .timeout(TRANSFER_TIMEOUT)
+            .body(body);
         for (k, v) in &signed.headers {
             req = req.header(k, v);
         }
@@ -273,6 +289,7 @@ impl Blobs<'_> {
             .client
             .http()
             .get(&signed.url)
+            .timeout(TRANSFER_TIMEOUT)
             .send()
             .await
             .map_err(|source| Error::Unreachable {
@@ -439,7 +456,8 @@ impl Messages<'_> {
             .await
     }
 
-    pub async fn get(&self, id: uuid::Uuid) -> Result<Message> {
+    /// The message with its text, provider reference and push deliveries.
+    pub async fn get(&self, id: uuid::Uuid) -> Result<MessageDetail> {
         self.0
             .client
             .get(&self.0.path(&format!("/messages/{id}")))

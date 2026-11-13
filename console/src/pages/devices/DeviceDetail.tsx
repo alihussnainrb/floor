@@ -181,7 +181,8 @@ export function DeviceDetail() {
 
   const d = device.data
   const projectName = projects.data?.find((p) => p.slug === d.project)?.name ?? d.project
-  const error = approve.error ?? revoke.error
+  // A failed revoke shows in its confirm dialog.
+  const error = approve.error
 
   return (
     <>
@@ -329,7 +330,7 @@ export function DeviceDetail() {
         title={`${d.status === 'pending' ? 'Reject' : 'Revoke'} ${d.hardware_id}?`}
         description="It can't get new tokens; its current token stops working within the hour. To return, it must claim again and be approved."
         confirmLabel={d.status === 'pending' ? 'Reject device' : 'Revoke device'}
-        onConfirm={() => revoke.mutateAsync(d.id)}
+        onConfirm={() => revoke.mutateAsync({ id: d.id, reject: d.status === 'pending' })}
       />
       <SendCommandDialog device={d} open={commanding} onOpenChange={setCommanding} />
       <ConfirmDialog

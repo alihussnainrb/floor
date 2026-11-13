@@ -26,6 +26,9 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   const done = useRef(false)
 
   const ask = useCallback<Ask>((o) => {
+    // A second confirm replaces the first: the first answers "no" rather than never.
+    settle.current?.(false)
+    settle.current = null
     done.current = false
     setCurrent(o)
     setOpen(true)
@@ -42,7 +45,10 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
           open={open}
           onOpenChange={(o) => {
             setOpen(o)
-            if (!o) settle.current?.(done.current)
+            if (!o) {
+              settle.current?.(done.current)
+              settle.current = null
+            }
           }}
           title={current.title}
           description={current.description}

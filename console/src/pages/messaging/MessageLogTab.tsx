@@ -207,8 +207,11 @@ export function MessageLogTab() {
   const stats = useMessageStats()
   const messages = useMessages(status)
   const list = messages.data ?? []
+  // A picked message that leaves the list (retried out of the filter) closes the detail rather
+  // than handing it to another row, where a second tap would act on the wrong message.
+  const pickedRow = picked !== null ? list.find((m) => m.id === picked) : undefined
   const selected =
-    list.find((m) => m.id === picked) ?? list.find((m) => m.status === 'failed') ?? list[0]
+    picked !== null ? pickedRow : (list.find((m) => m.status === 'failed') ?? list[0])
 
   return (
     <>
@@ -257,7 +260,7 @@ export function MessageLogTab() {
         <MasterDetail
           title="Message"
           open={!!selected}
-          sheetOpen={picked !== null && !!selected}
+          sheetOpen={!!pickedRow}
           onClose={() => setPicked(null)}
           detail={
             selected ? <MessageDetailPanel key={selected.id} m={selected} pin={() => setPicked(selected.id)} /> : null

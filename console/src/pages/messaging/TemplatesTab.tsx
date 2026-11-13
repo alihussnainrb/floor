@@ -451,7 +451,14 @@ function TemplateEditor({
             onClick={() =>
               put.mutate(
                 { slug: t.project, name: t.name, body: draft },
-                { onSuccess: (saved) => setBase(saved as MessageTemplate) },
+                {
+                  // What the server keeps may differ in shape from the draft (defaults filled
+                  // in): the draft follows it, or the template would stay "changed".
+                  onSuccess: (saved) => {
+                    setBase(saved as MessageTemplate)
+                    setDraft(draftOf(saved as MessageTemplate))
+                  },
+                },
               )
             }
           >

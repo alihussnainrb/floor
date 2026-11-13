@@ -149,7 +149,8 @@ async fn read(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> R
             "send the image as the request body",
         );
     }
-    let Ok(Ok(_turn)) = tokio::time::timeout(Duration::from_secs(30), app.reading.acquire()).await
+    // Shorter than floord's request time, so a busy worker answers before floord gives up.
+    let Ok(Ok(_turn)) = tokio::time::timeout(Duration::from_secs(15), app.reading.acquire()).await
     else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "busy; try again shortly");
     };

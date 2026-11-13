@@ -495,11 +495,21 @@ pub async fn webhook(s: &DeploysState, event: &str, signature: &str, body: &[u8]
             .bind(pr)
             .fetch_all(&s.db)
             .await?;
-            let n = deployments::remove_previews(s, &project, pr, Some(&repo)).await?;
-            for id in ids {
-                report(s, id);
-            }
-            Ok(json!({"removed": n}))
+            // GitHub gives a webhook 10 s; removal waits for any preview going live.
+            let (s2, project2, repo2) = (s.clone(), project.clone(), repo.clone());
+            tokio::spawn(async move {
+                match deployments::remove_previews(&s2, &project2, pr, Some(&repo2)).await {
+                    Ok(_) => {
+                        for id in ids {
+                            report(&s2, id);
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(project = %project2, pr, error = %e, "removing a closed PR's previews failed")
+                    }
+                }
+            });
+            Ok(json!({"removing": true}))
         }
         "installation" | "installation_repositories" => {
             let installation = v["installation"]["id"].as_i64();

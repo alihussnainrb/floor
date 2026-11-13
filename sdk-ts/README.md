@@ -61,6 +61,10 @@ const claims = await verifyToken(bearer, { issuer: 'https://floor.inlights.ai', 
 claims.roles // ['operator'], as granted in Floor
 ```
 
+Only user access tokens pass by default. Floor signs other tokens with the same keys (ID tokens,
+deploy tokens). To also accept another product's service token, pass
+`uses: ['access', 'service']`.
+
 ### Receiving webhooks
 
 ```ts
@@ -86,12 +90,23 @@ await auth.signIn({ returnTo: location.pathname })
 // On /callback:
 const tokens = await auth.handleRedirect()
 
-const floor = new Floor({ url: 'https://floor.inlights.ai', project: 'sl', token: () => tokens.access_token })
+// Refreshes the access token a minute before it expires; store what `onChange` gets (the
+// refresh token changes each time).
+const token = auth.tokenSource(tokens, (t) => saveTokens(t))
+const floor = new Floor({ url: 'https://floor.inlights.ai', project: 'sl', token })
 const sub = floor.realtime.subscribe(['devices', 'app:faults'], {
   onMessage: (m) => console.log(m.channel, m.data),
 })
 // later: sub.close()
 ```
+
+A subscription reconnects by itself:
+
+- after a dropped connection;
+- after 45 s with nothing from Floor (it sends a keep-alive every 15 s);
+- once after a 401, reading the token again.
+
+A second refusal in a row stops it: `onError(e, false)`, then `done` resolves.
 
 What a browser can call depends on the token:
 
@@ -109,7 +124,12 @@ Failed calls throw `FloorError`, with these fields:
 - `message`;
 - `retryable`: true for 429 and 5xx.
 
-`kv.get` answers `null` for a missing key instead of throwing.
+`kv.get` answers `null` for a missing key instead of throwing. An unknown project still throws.
+
+Keys can't have `.` or `..` segments: the SDK refuses them before sending anything.
+
+`workers.invoke` hands back the worker's own answer, whatever its status. It throws only when
+Floor refuses the call.
 
 ## Development
 

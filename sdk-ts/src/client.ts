@@ -1,4 +1,4 @@
-import { keyPath, seg, type TokenSource, Transport } from './http.js'
+import { FloorError, keyPath, seg, type TokenSource, Transport } from './http.js'
 import { subscribe, type Subscription, type SubscribeOptions } from './realtime.js'
 import type {
   BlobPage,
@@ -15,6 +15,7 @@ import type {
   KvPage,
   KvValue,
   Message,
+  MessageDetail,
   OcrResult,
   PushToken,
   SendMessage,
@@ -73,7 +74,14 @@ export class Floor {
   readonly kv = {
     /** The value, or `null` when the key doesn't exist (or expired). */
     get: async (key: string): Promise<KvValue | null> => {
-      const res = await this.http.raw('GET', this.p(`/kv/${keyPath(key)}`), { nullOn404: true })
+      let res: Response | null
+      try {
+        res = await this.http.raw('GET', this.p(`/kv/${keyPath(key)}`))
+      } catch (e) {
+        // Only a missing key is `null`; an unknown project or a refusal is an error.
+        if (e instanceof FloorError && e.code === 'no_such_key') return null
+        throw e
+      }
       if (!res) return null
       const bytes = new Uint8Array(await res.arrayBuffer())
       return {
@@ -122,11 +130,12 @@ export class Floor {
     /** Upload in one request through a presigned URL (up to 5 GB; use the CLI for more). */
     upload: async (key: string, body: BodyInit, o: { contentType?: string } = {}): Promise<void> => {
       const signed = await this.blobs.uploadUrl(key, { contentType: o.contentType })
-      const res = await this.http.fetch(signed.url, {
-        method: signed.method,
-        headers: { ...signed.headers, ...(o.contentType ? { 'content-type': o.contentType } : {}) },
-        body,
-      })
+      // The signed headers already carry the content type when one was given: sending it a
+      // second time (another case) would join the two and break the signature.
+      const headers: Record<string, string> = { ...signed.headers }
+      const signedType = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')
+      if (o.contentType && !signedType) headers['content-type'] = o.contentType
+      const res = await this.http.fetch(signed.url, { method: signed.method, headers, body })
       if (!res.ok) throw new Error(`blob storage refused the upload: ${res.status} ${await res.text()}`)
     },
     /** The object's bytes, or `null` when there's no such key. */
@@ -195,10 +204,15 @@ export class Floor {
               (leaseSecs * 1000) / 2,
             )
             try {
-              await handler(job.payload, job)
-              await this.jobs.complete(job)
-            } catch (e) {
-              await this.jobs.fail(job, e instanceof Error ? e.message : String(e)).catch(report)
+              try {
+                await handler(job.payload, job)
+              } catch (e) {
+                await this.jobs.fail(job, e instanceof Error ? e.message : String(e)).catch(report)
+                return
+              }
+              // The handler succeeded: if completing fails, the job isn't failed (it would run
+              // again); its lease runs out and Floor decides.
+              await this.jobs.complete(job).catch(report)
             } finally {
               clearInterval(keep)
             }
@@ -233,7 +247,8 @@ export class Floor {
   readonly messages = {
     /** Queued; Floor sends it and retries. The answer is the logged message. */
     send: (m: SendMessage): Promise<Message> => this.http.call('POST', this.p('/messages'), { json: m }),
-    get: (id: string): Promise<Message> => this.http.call('GET', this.p(`/messages/${seg(id)}`)),
+    /** The message with its text, provider reference and push deliveries. */
+    get: (id: string): Promise<MessageDetail> => this.http.call('GET', this.p(`/messages/${seg(id)}`)),
     list: (o: { status?: string; limit?: number } = {}): Promise<Message[]> =>
       this.http.call('GET', this.p('/messages'), { query: o }),
   }
@@ -292,11 +307,16 @@ export class Floor {
 
   /** Call a worker through the API (handy from backends; browsers use its own route). */
   readonly workers = {
+    /**
+     * The worker's own answer, whatever its status (check `res.ok`). Throws [`FloorError`] only
+     * when Floor refuses the call (no such worker, no access).
+     */
     invoke: async (name: string, path = '/', init: { method?: string; body?: BodyInit; headers?: Record<string, string> } = {}): Promise<Response> => {
       const p = path.startsWith('/') ? path : `/${path}`
       const res = await this.http.raw(init.method ?? 'GET', this.p(`/workers/${seg(name)}/invoke${p}`), {
         body: init.body,
         headers: init.headers,
+        throwIf: (r) => !r.headers.has('x-floor-worker'),
       })
       return res!
     },

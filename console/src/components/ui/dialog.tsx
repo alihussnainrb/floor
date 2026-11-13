@@ -4,6 +4,16 @@ import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
+/** A click on a toast isn't a click outside the dialog: it mustn't close it. */
+function keepForToasts<E extends { target: EventTarget | null; preventDefault(): void }>(
+  handler?: (e: E) => void,
+) {
+  return (e: E) => {
+    if (e.target instanceof Element && e.target.closest('[data-toaster]')) e.preventDefault()
+    handler?.(e)
+  }
+}
+
 const Dialog = DialogPrimitive.Root
 const DialogTrigger = DialogPrimitive.Trigger
 const DialogClose = DialogPrimitive.Close
@@ -11,6 +21,8 @@ const DialogClose = DialogPrimitive.Close
 function DialogContent({
   className,
   children,
+  onInteractOutside,
+  onPointerDownOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content>) {
   return (
@@ -18,6 +30,8 @@ function DialogContent({
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-navy/40 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        onInteractOutside={keepForToasts(onInteractOutside)}
+        onPointerDownOutside={keepForToasts(onPointerDownOutside)}
         className={cn(
           'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col gap-5 overflow-y-auto rounded-xl border border-border bg-white p-6 shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
           className,
@@ -42,6 +56,8 @@ function SheetContent({
   className,
   children,
   side = 'right',
+  onInteractOutside,
+  onPointerDownOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & { side?: 'right' | 'bottom' }) {
   return (
@@ -49,6 +65,8 @@ function SheetContent({
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-navy/30 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
       <DialogPrimitive.Content
         data-slot="sheet-content"
+        onInteractOutside={keepForToasts(onInteractOutside)}
+        onPointerDownOutside={keepForToasts(onPointerDownOutside)}
         className={cn(
           side === 'right'
             ? 'fixed inset-y-0 right-0 z-50 flex w-full max-w-[480px] flex-col gap-5 overflow-y-auto bg-white p-6 shadow-[-12px_0_32px_rgba(5,9,25,0.16)] data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right'

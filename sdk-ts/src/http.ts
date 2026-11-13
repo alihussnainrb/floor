@@ -37,6 +37,8 @@ export interface RequestOptions {
   signal?: AbortSignal
   /** Answer `null` for a 404 instead of throwing. */
   nullOn404?: boolean
+  /** Hand back any answer, errors included, unless `throwIf` says it's Floor's own refusal. */
+  throwIf?: (res: Response) => boolean
 }
 
 /** Encode one path segment (a slug, a key part, an id). */
@@ -44,9 +46,16 @@ export function seg(s: string): string {
   return encodeURIComponent(s)
 }
 
-/** A KV key or blob key: each `/`-separated part encoded, the slashes kept. */
+/**
+ * A KV key or blob key: each `/`-separated part encoded, the slashes kept. `.` and `..` parts
+ * are refused: URL parsing resolves them, so `x/../../messages` would reach another route.
+ */
 export function keyPath(key: string): string {
-  return key.split('/').map(encodeURIComponent).join('/')
+  const parts = key.split('/')
+  if (parts.some((p) => p === '.' || p === '..')) {
+    throw new FloorError(400, 'invalid', `${JSON.stringify(key)}: keys can't have . or .. segments`)
+  }
+  return parts.map(encodeURIComponent).join('/')
 }
 
 export class Transport {
@@ -94,7 +103,7 @@ export class Transport {
       signal: o.signal,
     })
     if (res.status === 404 && o.nullOn404) return null
-    if (!res.ok) throw await errorFrom(res)
+    if (!res.ok && (o.throwIf ? o.throwIf(res) : true)) throw await errorFrom(res)
     return res
   }
 

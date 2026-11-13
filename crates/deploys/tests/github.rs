@@ -403,16 +403,25 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{r}");
-    assert_eq!(r["removed"], 1);
-    let (_, d) = call(
-        &app,
-        Method::GET,
-        &format!("/v1/projects/{slug}/deployments/{id}"),
-        &admin,
-        Body::empty(),
-    )
-    .await;
-    assert_eq!(d["status"], "removed");
+    // GitHub gets its answer at once; the previews go in the background.
+    assert_eq!(r["removing"], true);
+    let mut status = Value::Null;
+    for _ in 0..100 {
+        let (_, d) = call(
+            &app,
+            Method::GET,
+            &format!("/v1/projects/{slug}/deployments/{id}"),
+            &admin,
+            Body::empty(),
+        )
+        .await;
+        status = d["status"].clone();
+        if status == "removed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(status, "removed");
     for _ in 0..100 {
         if fake
             .calls

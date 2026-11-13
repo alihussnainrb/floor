@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::header::AUTHORIZATION;
-use axum::http::{HeaderName, StatusCode};
+use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router, middleware};
@@ -18,6 +18,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
 use floor_ai::AiState;
@@ -36,6 +37,13 @@ use crate::config::ServerConfig;
 use crate::telemetry;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The console's Content-Security-Policy. Map tiles, camera streams (WHEP) and fonts come from
+/// other origins over https; MapLibre runs its workers from blobs.
+const CONSOLE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob: https:; font-src 'self' data: https:; \
+    connect-src 'self' https: wss:; media-src 'self' blob: https:; worker-src 'self' blob:; \
+    frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -57,6 +65,8 @@ pub struct AppParts {
     pub maps: floor_maps::MapsState,
     pub settings: crate::settings::SettingsState,
     pub console_dir: Option<PathBuf>,
+    /// Origins allowed to call the API from browsers elsewhere (`server.cors_origins`).
+    pub cors_origins: Vec<String>,
 }
 
 pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
@@ -167,7 +177,23 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
                     "server.console_dir has no index.html; build the console (bun run build)"
                 );
             }
-            router.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)))
+            // The console's pages may run only its own scripts, and can't be framed: even if
+            // something slipped a link or script into one, it couldn't run or be clickjacked.
+            let console = ServiceBuilder::new()
+                .layer(SetResponseHeaderLayer::overriding(
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static(CONSOLE_CSP),
+                ))
+                .layer(SetResponseHeaderLayer::overriding(
+                    header::X_FRAME_OPTIONS,
+                    HeaderValue::from_static("DENY"),
+                ))
+                .layer(SetResponseHeaderLayer::overriding(
+                    header::REFERRER_POLICY,
+                    HeaderValue::from_static("no-referrer"),
+                ))
+                .service(ServeDir::new(dir).fallback(ServeFile::new(index)));
+            router.fallback_service(console)
         }
         None => router,
     };
@@ -183,7 +209,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         floor_maps::api::serve,
     ));
 
-    router.layer(
+    let cors_origins = parts.cors_origins.clone();
+    let router = router.layer(
             ServiceBuilder::new()
                 .layer(SetSensitiveRequestHeadersLayer::new([AUTHORIZATION]))
                 .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
@@ -201,13 +228,66 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
                 .layer(PropagateRequestIdLayer::new(REQUEST_ID))
                 .layer(CatchPanicLayer::new())
                 .layer(middleware::from_fn_with_state(request_timeout, time_limit))
+                .layer(middleware::from_fn(client_address))
                 // Extractors read at most this; a route can allow more (worker deploys).
                 .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES)),
-        )
+        );
+    // Outermost, so a browser's preflight is answered before auth sees it. Tokens go in the
+    // Authorization header, never cookies, so credentials aren't allowed.
+    let origins: Vec<HeaderValue> = cors_origins
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
+    if origins.is_empty() {
+        return router;
+    }
+    router.layer(
+        tower_http::cors::CorsLayer::new()
+            .allow_origin(origins)
+            .allow_methods(tower_http::cors::Any)
+            .allow_headers([
+                AUTHORIZATION,
+                header::CONTENT_TYPE,
+                HeaderName::from_static("x-request-id"),
+            ])
+            .expose_headers([
+                HeaderName::from_static("x-request-id"),
+                HeaderName::from_static("x-floor-expires-at"),
+                HeaderName::from_static("x-floor-worker"),
+                header::RETRY_AFTER,
+            ])
+            .max_age(Duration::from_secs(3600)),
+    )
+}
+
+/// Who the client is. The gateway (on this machine) says so in `X-Real-IP`; anyone else
+/// connecting straight to floord (an app container on the same network) is who its socket
+/// says, whatever headers it wrote: sign-in limits and the audit log go by this.
+async fn client_address(
+    mut req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0);
+    if let Some(peer) = peer
+        && !peer.ip().is_loopback()
+    {
+        let headers = req.headers_mut();
+        headers.remove("x-forwarded-for");
+        headers.remove("forwarded");
+        if let Ok(v) = HeaderValue::from_str(&peer.ip().to_string()) {
+            headers.insert("x-real-ip", v);
+        }
+    }
+    next.run(req).await
 }
 
 /// Hosted models can think for minutes: chat gets longer than the usual request time.
 const AI_CHAT_TIMEOUT: Duration = Duration::from_secs(180);
+/// Site and worker uploads, and removing a pull request's previews.
+const DEPLOY_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// Answer 408 when a request takes longer than its limit (to start its response).
 async fn time_limit(
@@ -215,8 +295,16 @@ async fn time_limit(
     req: axum::extract::Request,
     next: middleware::Next,
 ) -> axum::response::Response {
-    let limit = if req.uri().path().ends_with("/ai/chat") {
+    let path = req.uri().path();
+    let limit = if path.ends_with("/ai/chat") {
         limit.max(AI_CHAT_TIMEOUT)
+    } else if (path.contains("/deployments/")
+        && (path.ends_with("/site") || path.ends_with("/worker")))
+        || (path.contains("/previews/") && req.method() == axum::http::Method::DELETE)
+    {
+        // A site of 200 MB is read, unpacked and stored before the answer; removing previews
+        // waits for any of them going live. Cut short, either would leave things half done.
+        limit.max(DEPLOY_TIMEOUT)
     } else {
         limit
     };
@@ -348,11 +436,14 @@ async fn run(
     app: Router,
     mut stop: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            let _ = stop.wait_for(|stopped| *stopped).await;
-        })
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        let _ = stop.wait_for(|stopped| *stopped).await;
+    })
+    .await?;
     Ok(())
 }
 

@@ -119,13 +119,12 @@ function ConnectCard() {
         </code>
       </CardHeader>
       <div className="flex flex-col gap-4 px-5 pb-5">
-        <div role="tablist" aria-label="AI tool" className="inline-flex flex-wrap gap-1 self-start rounded-lg bg-muted p-[3px]">
+        <div role="group" aria-label="AI tool" className="inline-flex flex-wrap gap-1 self-start rounded-lg bg-muted p-[3px]">
           {TOOLS.map((t) => (
             <button
               key={t.id}
               type="button"
-              role="tab"
-              aria-selected={tool === t.id}
+              aria-pressed={tool === t.id}
               onClick={() => setTool(t.id)}
               className={cn(
                 'min-h-[34px] cursor-pointer rounded-md px-3.5 font-semibold',
@@ -219,7 +218,16 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent>
+      <DialogContent
+        // While the new token shows, only Done (or the close button) closes: a stray Esc or
+        // click outside would lose a secret Floor can't show again.
+        onEscapeKeyDown={(e) => {
+          if (made) e.preventDefault()
+        }}
+        onInteractOutside={(e) => {
+          if (made) e.preventDefault()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{made ? 'Copy your token' : 'New access token'}</DialogTitle>
           <DialogDescription>

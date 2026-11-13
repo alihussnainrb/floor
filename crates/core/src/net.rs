@@ -74,6 +74,9 @@ fn public_v6(ip: Ipv6Addr) -> bool {
 
 /// Refuses a URL whose host is a private IP address (names are checked when resolved).
 pub fn check_url(url: &url_lite::Url) -> Result<(), String> {
+    if !url.parses() {
+        return Err("not a URL with a host".into());
+    }
     match url.host_ip() {
         Some(ip) if !is_public(ip) => Err(format!(
             "{ip} is not a public internet address; Floor doesn't send requests to private networks"
@@ -104,24 +107,28 @@ impl reqwest::dns::Resolve for PublicResolver {
     }
 }
 
-/// Just enough URL parsing to find an IP-address host, without a URL crate in core.
+/// Finding an IP-address host exactly as the HTTP client (reqwest, WHATWG rules) will.
 pub mod url_lite {
     use std::net::IpAddr;
 
     pub struct Url<'a>(pub &'a str);
 
     impl Url<'_> {
-        /// The host when it is an IP address (`http://10.0.0.1:8080/x`, `http://[::1]/`).
+        /// The host when it is an IP address, read the way the HTTP client will read it
+        /// (WHATWG): `http://127.1/`, `http://2130706433/` and `http://0x7f.0.0.1/` are all
+        /// 127.0.0.1, and `\` counts as `/`.
         pub fn host_ip(&self) -> Option<IpAddr> {
-            let rest = self.0.split_once("://")?.1;
-            let authority = rest.split(['/', '?', '#']).next()?;
-            let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-            let host = if let Some(v6) = host.strip_prefix('[') {
-                v6.split(']').next()?
-            } else {
-                host.rsplit_once(':').map_or(host, |(h, _)| h)
-            };
-            host.parse().ok()
+            let url = reqwest::Url::parse(self.0).ok()?;
+            let host = url.host_str()?;
+            host.trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse()
+                .ok()
+        }
+
+        /// Whether the HTTP client can parse it at all.
+        pub fn parses(&self) -> bool {
+            reqwest::Url::parse(self.0).is_ok_and(|u| u.host_str().is_some())
         }
     }
 }
@@ -177,5 +184,21 @@ mod tests {
         assert_eq!(u("https://hooks.example.com/x"), None);
         assert!(check_url(&url_lite::Url("http://169.254.169.254/latest")).is_err());
         assert!(check_url(&url_lite::Url("https://hooks.example.com/x")).is_ok());
+        // The forms the HTTP client reads as an IP address are caught too.
+        for sneaky in [
+            "http://127.1/",
+            "http://2130706433/",
+            "http://0x7f.0.0.1/",
+            "http://017700000001/",
+            "http://2852039166/latest/meta-data/",
+            r"http://127.0.0.1\@hooks.example.com/",
+            "http://[::ffff:127.0.0.1]/",
+        ] {
+            assert!(
+                check_url(&url_lite::Url(sneaky)).is_err(),
+                "{sneaky} should be refused"
+            );
+        }
+        assert!(check_url(&url_lite::Url("not a url")).is_err());
     }
 }

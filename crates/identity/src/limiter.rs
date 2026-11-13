@@ -39,6 +39,13 @@ impl LoginLimiter {
         Ok(())
     }
 
+    /// Give back one attempt (it succeeded).
+    pub fn release(&self, key: &str) {
+        if let Some(e) = self.failures.lock().expect("limiter poisoned").get_mut(key) {
+            e.0 = e.0.saturating_sub(1);
+        }
+    }
+
     pub fn clear(&self, key: &str) {
         self.failures.lock().expect("limiter poisoned").remove(key);
     }

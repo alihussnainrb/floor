@@ -211,9 +211,15 @@ pub(crate) fn seg(s: &str) -> String {
     out
 }
 
-/// A KV or blob key: each `/`-separated part encoded, the slashes kept.
-pub(crate) fn key_path(key: &str) -> String {
-    key.split('/').map(seg).collect::<Vec<_>>().join("/")
+/// A KV or blob key: each `/`-separated part encoded, the slashes kept. `.` and `..` parts are
+/// refused: URL handling would resolve them, so `x/../../messages` would reach another route.
+pub(crate) fn key_path(key: &str) -> Result<String> {
+    if key.split('/').any(|p| p == "." || p == "..") {
+        return Err(Error::Invalid(format!(
+            "{key:?}: keys can't have . or .. segments"
+        )));
+    }
+    Ok(key.split('/').map(seg).collect::<Vec<_>>().join("/"))
 }
 
 /// `?a=1&b=2` from the pairs that are set.

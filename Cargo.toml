@@ -107,7 +107,7 @@ time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "net", "time"] }
 toml = "1.1.8"
 tower = "0.5.3"
-tower-http = { version = "0.7.1", features = ["trace", "request-id", "timeout", "limit", "catch-panic", "sensitive-headers", "util", "fs"] }
+tower-http = { version = "0.7.1", features = ["trace", "request-id", "timeout", "limit", "catch-panic", "sensitive-headers", "util", "fs", "set-header", "cors"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 uuid = { version = "1.29.0", features = ["v7", "serde"] }

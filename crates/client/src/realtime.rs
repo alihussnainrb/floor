@@ -17,6 +17,9 @@ pub struct RealtimeMessage {
     pub at: Option<String>,
 }
 
+/// No bytes (not even a keep-alive) for this long and the stream is taken as dead.
+pub const IDLE: std::time::Duration = std::time::Duration::from_secs(45);
+
 /// Turn an SSE byte stream into its `data:` payloads.
 pub fn sse_data<S, E>(bytes: S) -> impl Stream<Item = Result<String>>
 where
@@ -29,18 +32,36 @@ where
             Vec::<u8>::new(),
             Vec::<String>::new(),
             Vec::<String>::new(),
+            false,
         ),
-        |(mut bytes, mut buf, mut data, mut ready)| async move {
+        |(mut bytes, mut buf, mut data, mut ready, dead)| async move {
+            if dead {
+                return None;
+            }
             loop {
                 if let Some(d) = ready.pop() {
-                    return Some((Ok(d), (bytes, buf, data, ready)));
+                    return Some((Ok(d), (bytes, buf, data, ready, false)));
                 }
-                match bytes.next().await {
+                // Floor sends a keep-alive every 15 s: silence this long means the connection
+                // is dead (half-open), so the stream ends with an error and the caller reconnects.
+                let next = match tokio::time::timeout(IDLE, bytes.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        return Some((
+                            Err(Error::Decode(format!(
+                                "nothing from Floor for {} s; reconnect",
+                                IDLE.as_secs()
+                            ))),
+                            (bytes, buf, data, ready, true),
+                        ));
+                    }
+                };
+                match next {
                     None => return None,
                     Some(Err(e)) => {
                         return Some((
                             Err(Error::Decode(format!("the stream broke: {e}"))),
-                            (bytes, buf, data, ready),
+                            (bytes, buf, data, ready, true),
                         ));
                     }
                     Some(Ok(chunk)) => {

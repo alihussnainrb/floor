@@ -99,10 +99,12 @@ export function Overview() {
       >
         <StatCard
           label="Projects"
-          value={projects.isPending ? '…' : list.length}
+          value={projects.isPending ? '…' : projects.error ? '—' : list.length}
           note={
             projects.isPending
               ? 'Loading…'
+              : projects.error
+                ? `Couldn't load: ${errorMessage(projects.error)}`
               : list.length === 0
                 ? 'None yet. Create one per product.'
               : `${hostnameCount} hostname${hostnameCount === 1 ? '' : 's'} routed`

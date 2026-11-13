@@ -389,6 +389,9 @@ pub struct AuthRequestInfo {
     /// For a platform client: `floor:read` or `floor:write`.
     #[serde(default)]
     pub scope: String,
+    /// For a platform client: exactly where the browser goes back to.
+    #[serde(default)]
+    pub return_to: String,
     pub project_slug: String,
     pub project_name: String,
     /// Host the user returns to, e.g. `street-lights.inlights.ai`.

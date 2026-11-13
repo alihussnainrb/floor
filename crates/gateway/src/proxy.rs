@@ -7,6 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -175,6 +176,14 @@ async fn route(
             Some(key_auth) => text(StatusCode::OK, key_auth),
             None => text(StatusCode::NOT_FOUND, "Unknown challenge token."),
         };
+    }
+    // `.` and `..` segments (also percent-encoded) would let a path match one route here and
+    // mean another upstream (a rate-limited `/api/login` reached as `/x/../api/login`).
+    if has_dot_segment(path) {
+        return text(
+            StatusCode::BAD_REQUEST,
+            "Paths with . or .. segments aren't accepted.",
+        );
     }
     let Some(route) = state.table().find(host, path) else {
         return text(
@@ -377,8 +386,9 @@ async fn forward(
         tokio::spawn(async move {
             match tokio::try_join!(client_upgrade, upstream_upgrade) {
                 Ok((a, b)) => {
-                    let (mut a, mut b) = (TokioIo::new(a), TokioIo::new(b));
-                    let _ = tokio::io::copy_bidirectional(&mut a, &mut b).await;
+                    let (a, b) = (TokioIo::new(a), TokioIo::new(b));
+                    // A tunnel silent for 10 minutes is closed: dead clients don't keep one open.
+                    copy_with_idle_timeout(a, b, Duration::from_secs(600)).await;
                 }
                 Err(e) => tracing::debug!(error = %e, "upgrade failed"),
             }
@@ -392,6 +402,15 @@ async fn forward(
         parts,
         body.map_err(|e| Box::new(e) as BoxError).boxed_unsync(),
     )
+}
+
+/// Whether a path has a `.` or `..` segment, plainly or percent-encoded.
+fn has_dot_segment(path: &str) -> bool {
+    path.split('/').any(|seg| {
+        let lower = seg.to_ascii_lowercase();
+        let decoded = lower.replace("%2e", ".");
+        decoded == "." || decoded == ".."
+    })
 }
 
 /// The client's address: the peer, or what a trusted proxy (Cloudflare) says it is.
@@ -413,9 +432,14 @@ fn client_ip(state: &GatewayState, peer: IpAddr, headers: &HeaderMap) -> IpAddr 
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.rsplit(',').next())
         .and_then(|v| v.trim().parse::<IpAddr>().ok());
-    header_ip("cf-connecting-ip")
-        .or(last_forwarded)
-        .unwrap_or(peer)
+    // `CF-Connecting-IP` means something only when Cloudflare itself sent the request; from
+    // another trusted proxy a client could have written it.
+    let cf = if crate::is_cloudflare(peer) {
+        header_ip("cf-connecting-ip")
+    } else {
+        None
+    };
+    cf.or(last_forwarded).unwrap_or(peer)
 }
 
 /// The path as logged: one-time links' tokens (older `/welcome/<token>` links) left out.
@@ -609,5 +633,52 @@ mod tests {
         assert_eq!(request_id(&h), "abc-123");
         h.insert(REQUEST_ID, HeaderValue::from_static("bad id;"));
         assert_ne!(request_id(&h), "bad id;");
+    }
+}
+
+/// Copy both ways until either side closes, or nothing moves for `idle`.
+async fn copy_with_idle_timeout<A, B>(a: A, b: B, idle: Duration)
+where
+    A: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    B: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut ar, mut aw) = tokio::io::split(a);
+    let (mut br, mut bw) = tokio::io::split(b);
+    let (mut abuf, mut bbuf) = (vec![0u8; 16 * 1024], vec![0u8; 16 * 1024]);
+    loop {
+        tokio::select! {
+            r = tokio::time::timeout(idle, ar.read(&mut abuf)) => match r {
+                Ok(Ok(n)) if n > 0 => {
+                    if bw.write_all(&abuf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            },
+            r = tokio::time::timeout(idle, br.read(&mut bbuf)) => match r {
+                Ok(Ok(n)) if n > 0 => {
+                    if aw.write_all(&bbuf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            },
+        }
+    }
+    let _ = aw.shutdown().await;
+    let _ = bw.shutdown().await;
+}
+
+#[cfg(test)]
+mod dot_tests {
+    #[test]
+    fn dot_segments() {
+        for bad in ["/x/../api", "/./a", "/a/%2e%2E/b", "/a/%2e", "/.."] {
+            assert!(super::has_dot_segment(bad), "{bad}");
+        }
+        for ok in ["/", "/a.b/c", "/.well-known/acme", "/v1/x..y"] {
+            assert!(!super::has_dot_segment(ok), "{ok}");
+        }
     }
 }

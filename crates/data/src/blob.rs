@@ -159,6 +159,8 @@ fn check_key(key: &str) -> Result<()> {
         && key.len() <= MAX_KEY_BYTES
         && !key.starts_with('/')
         && !key.chars().any(char::is_control)
+        // A `\` would be a folder separator in Windows downloads (`floor storage get`).
+        && !key.contains('\\')
         && !key.split('/').any(|seg| seg == "." || seg == "..");
     if ok {
         Ok(())

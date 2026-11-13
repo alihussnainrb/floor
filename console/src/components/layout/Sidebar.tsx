@@ -2,7 +2,7 @@ import { LogOutIcon, SearchIcon } from 'lucide-react'
 import { NavLink } from 'react-router'
 
 import { useAuth } from '@/lib/auth'
-import { useAlerts, useDevices, useMe } from '@/lib/queries'
+import { useAlerts, useMe, usePendingDeviceCount } from '@/lib/queries'
 import { type Section, sections } from '@/lib/sections'
 import { cn, initials } from '@/lib/utils'
 
@@ -26,9 +26,9 @@ function NavIcon({ d }: { d: string }) {
 
 /** Counts that need someone: devices waiting for approval, alerts firing. */
 function useBadges(): Partial<Record<Section['id'], { n: number; tone: 'brand' | 'danger'; label: string }>> {
-  const devices = useDevices()
+  const pending = usePendingDeviceCount()
   const alerts = useAlerts()
-  const waiting = devices.data?.filter((d) => d.status === 'pending').length ?? 0
+  const waiting = pending.data ?? 0
   const firing = alerts.data?.active.filter((a) => a.state === 'firing').length ?? 0
   return {
     devices: waiting ? { n: waiting, tone: 'brand', label: `${waiting} waiting for approval` } : undefined,

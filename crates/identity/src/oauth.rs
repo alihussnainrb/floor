@@ -34,6 +34,43 @@ pub const TOKEN_DAYS: u32 = 30;
 /// Registrations accepted per hour, from anyone: registering is open to all (RFC 7591), so
 /// it's capped, and clients nobody signed in to are pruned after a day.
 const REGISTRATIONS_PER_HOUR: i64 = 30;
+/// … and per client address.
+const REGISTRATIONS_PER_ADDRESS: u32 = 5;
+
+/// Where a self-registered AI tool may send the browser back to: its own machine (loopback,
+/// any port: Claude Code, Codex, Cursor), or one of these hosted tools' https callbacks. Any
+/// other https host would let a stranger collect an operator's code.
+pub const AGENT_HTTPS_HOSTS: &[&str] =
+    &["claude.ai", "claude.com", "chatgpt.com", "chat.openai.com"];
+
+/// Whether a self-registered client may use `uri`.
+pub(crate) fn agent_redirect_ok(uri: &str) -> bool {
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') || uri.contains('\\') {
+        return false;
+    }
+    let host = if authority.starts_with('[') {
+        authority
+            .split(']')
+            .next()
+            .map(|h| format!("{h}]"))
+            .unwrap_or_default()
+    } else {
+        authority
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    match scheme {
+        "http" => matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]"),
+        "https" => AGENT_HTTPS_HOSTS.contains(&host.as_str()),
+        _ => false,
+    }
+}
 
 pub fn router(state: IdentityState) -> Router {
     Router::new()
@@ -62,13 +99,13 @@ pub fn mcp_resource(s: &IdentityState) -> String {
     format!("{}/mcp", issuer(s))
 }
 
-/// The platform scope for what was asked: read-only only when only `floor:read` was asked for.
+/// The platform scope for what was asked: read-write only when the tool asks for
+/// `floor:write`; anything else is read-only.
 pub(crate) fn platform_scope(asked: &str) -> &'static str {
-    let has = |w: &str| asked.split_whitespace().any(|s| s == w);
-    if has(READ_SCOPE) && !has(WRITE_SCOPE) {
-        READ_SCOPE
-    } else {
+    if asked.split_whitespace().any(|s| s == WRITE_SCOPE) {
         WRITE_SCOPE
+    } else {
+        READ_SCOPE
     }
 }
 
@@ -128,14 +165,22 @@ fn reg_error(error: &str, description: impl Into<String>) -> Response {
         .into_response()
 }
 
-async fn register(State(s): State<IdentityState>, Json(r): Json<Registration>) -> Response {
-    match register_inner(&s, r).await {
+async fn register(
+    State(s): State<IdentityState>,
+    headers: axum::http::HeaderMap,
+    Json(r): Json<Registration>,
+) -> Response {
+    match register_inner(&s, &headers, r).await {
         Ok(res) => res,
         Err(e) => e.into_response(),
     }
 }
 
-async fn register_inner(s: &IdentityState, r: Registration) -> Result<Response> {
+async fn register_inner(
+    s: &IdentityState,
+    headers: &axum::http::HeaderMap,
+    r: Registration,
+) -> Result<Response> {
     if r.redirect_uris.is_empty() || r.redirect_uris.len() > 5 {
         return Ok(reg_error(
             "invalid_redirect_uri",
@@ -151,6 +196,15 @@ async fn register_inner(s: &IdentityState, r: Registration) -> Result<Response> 
         }
         if let Err(e) = validate::redirect_uri(uri, floor_api::ClientKind::Native) {
             return Ok(reg_error("invalid_redirect_uri", e.to_string()));
+        }
+        if !agent_redirect_ok(uri) {
+            return Ok(reg_error(
+                "invalid_redirect_uri",
+                format!(
+                    "an AI tool goes back to this machine (http://127.0.0.1:<port>/…) or to one of {}",
+                    AGENT_HTTPS_HOSTS.join(", ")
+                ),
+            ));
         }
     }
     if r.token_endpoint_auth_method
@@ -172,21 +226,32 @@ async fn register_inner(s: &IdentityState, r: Registration) -> Result<Response> 
             "only the authorization_code grant (response_type code) is offered",
         ));
     }
-    let name: String = r
+    let cleaned: String = r
         .client_name
         .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .unwrap_or("AI tool")
+        .unwrap_or("")
         .chars()
         .filter(|c| !c.is_control())
         .take(60)
         .collect();
+    let name = match cleaned.trim() {
+        "" => "AI tool".to_owned(),
+        n => n.to_owned(),
+    };
+    if let Some(ip) = crate::http::client_address(headers) {
+        s.limiter
+            .begin(&format!("register:{ip}"), REGISTRATIONS_PER_ADDRESS)?;
+    }
+    // Counted and inserted under one lock, so parallel requests can't pass the cap together.
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('identity.oauth.register'))")
+        .execute(&mut *tx)
+        .await?;
     let recent: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM identity.oidc_clients
           WHERE registered AND created_at > now() - interval '1 hour'",
     )
-    .fetch_one(&s.db)
+    .fetch_one(&mut *tx)
     .await?;
     if recent >= REGISTRATIONS_PER_HOUR {
         return Err(Error::TooManyRequests(
@@ -204,8 +269,9 @@ async fn register_inner(s: &IdentityState, r: Registration) -> Result<Response> 
     .bind(&client_id)
     .bind(&name)
     .bind(&r.redirect_uris)
-    .execute(&s.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     let body: Value = json!({
         "client_id": client_id,
         "client_name": name,

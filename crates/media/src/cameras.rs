@@ -221,7 +221,22 @@ pub async fn delete(s: &MediaState, slug: &str, name: &str) -> Result<()> {
     // them). In the background: a camera can have weeks of video.
     if let Some(data) = s.data.clone() {
         let (slug, prefix) = (slug.to_owned(), format!("media/recordings/{name}/"));
+        let (db, name) = (s.db.clone(), name.to_owned());
         tokio::spawn(async move {
+            // A camera made again with the same name meanwhile keeps its new recordings.
+            let again: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM media.cameras c JOIN core.projects p ON p.id = c.project_id
+                                 WHERE p.slug = $1 AND c.name = $2)",
+            )
+            .bind(&slug)
+            .bind(&name)
+            .fetch_one(&db)
+            .await
+            .unwrap_or(true);
+            if again {
+                tracing::info!(project = %slug, camera = %name, "a camera of this name exists again; keeping the recordings");
+                return;
+            }
             match floor_data::blob::delete_prefix(&data, &slug, &prefix).await {
                 Ok(n) => {
                     tracing::info!(project = %slug, %prefix, files = n, "deleted a camera's recordings")

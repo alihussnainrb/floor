@@ -405,10 +405,12 @@ async fn things_tile(
     let Some((z, x, y)) = tile_coord(&z, &x, &y) else {
         return Ok(tile_not_found());
     };
-    let ids: Vec<String> = s
-        .registry
-        .drawn(&caller)
+    let drawn = s.registry.drawn(&caller);
+    let ids: Vec<String> = drawn.iter().map(|l| l.id.clone()).collect();
+    // A public key sees `phases` only where the layer makes it public.
+    let phased: Vec<String> = drawn
         .iter()
+        .filter(|l| !caller.public_only() || l.public_fields.iter().any(|f| f == "phases"))
         .map(|l| l.id.clone())
         .collect();
     if ids.is_empty() {
@@ -418,11 +420,12 @@ async fn things_tile(
         )
             .into_response());
     }
-    let mvt: Option<Vec<u8>> = sqlx::query_scalar("SELECT maps.things($1, $2, $3, $4)")
+    let mvt: Option<Vec<u8>> = sqlx::query_scalar("SELECT maps.things($1, $2, $3, $4, $5)")
         .bind(i32::from(z))
         .bind(x as i32)
         .bind(y as i32)
         .bind(&ids)
+        .bind(&phased)
         .fetch_one(&s.db)
         .await?;
     let cache = "private, max-age=15";

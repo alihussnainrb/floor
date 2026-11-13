@@ -106,6 +106,9 @@ pub async fn get(s: &JobsState, slug: &str, id: Uuid) -> Result<Job> {
     job(&s.db, slug, id).await
 }
 
+/// Jobs a project may have waiting at once.
+pub const MAX_WAITING: i64 = 100_000;
+
 /// Add a job; used by the API and by cron (inside its transaction).
 pub(crate) async fn insert<'c>(
     e: impl PgExecutor<'c>,
@@ -174,6 +177,21 @@ pub(crate) async fn enqueue_from(
 ) -> Result<Enqueued> {
     check_enqueue(queue, &input)?;
     let project_id = projects::id_for_slug(&s.db, slug).await?;
+    // A cap on waiting jobs, so a runaway producer can't fill Floor's database. Counting stops
+    // at the cap, so the check stays cheap however long the backlog is.
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (SELECT 1 FROM jobs.jobs
+                                 WHERE project_id = $1 AND state = 'waiting' LIMIT $2) w",
+    )
+    .bind(project_id)
+    .bind(MAX_WAITING)
+    .fetch_one(&s.db)
+    .await?;
+    if waiting >= MAX_WAITING {
+        return Err(Error::conflict(format!(
+            "this project already has {MAX_WAITING} jobs waiting; let workers catch up first"
+        )));
+    }
     match insert(&s.db, project_id, queue, &input, source).await? {
         Some(id) => {
             s.wake();

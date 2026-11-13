@@ -61,6 +61,13 @@ async fn caller(
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
+    // Browsers pass short-lived tokens in the URL (EventSource can't send headers). A
+    // long-lived access token there would end up in proxy and server logs: header only.
+    if query_token.is_some_and(|t| t.starts_with(floor_identity::access_tokens::PREFIX)) {
+        return Err(Error::invalid(
+            "send an access token in the Authorization header, not the URL",
+        ));
+    }
     let token = header.or(query_token);
     let p = project_access(&s.identity, token, slug, true, access).await?;
     Ok((p, token.map(str::to_owned)))

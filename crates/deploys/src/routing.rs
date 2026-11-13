@@ -75,23 +75,8 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
     .bind(v.pr)
     .fetch_optional(&s.db)
     .await?;
-    if let Some((old_route, old_host)) = &current
-        && !old_host.is_empty()
-        && old_host != v.hostname
-    {
-        if let Some(id) = old_route {
-            match floor_gateway::routes::delete(&s.gateway, *id).await {
-                Ok(()) | Err(Error::NotFound(_)) => {}
-                Err(e) => return Err(e),
-            }
-        }
-        if v.environment == "preview" {
-            sqlx::query("DELETE FROM core.project_hostnames WHERE hostname = $1")
-                .bind(old_host)
-                .execute(&s.db)
-                .await?;
-        }
-    }
+    // The old route goes only once the new one serves (below): if the new hostname turns out
+    // to be taken, production keeps serving where it was.
     let (kind, upstreams, worker) = match v.kind {
         DeployKind::Site => (RouteKind::Floor, Vec::new(), None),
         DeployKind::App => (
@@ -177,6 +162,25 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
     .bind(v.hostname)
     .execute(&s.db)
     .await?;
+    if let Some((old_route, old_host)) = &current
+        && !old_host.is_empty()
+        && old_host != v.hostname
+    {
+        if let Some(id) = old_route
+            && *id != route_id
+        {
+            match floor_gateway::routes::delete(&s.gateway, *id).await {
+                Ok(()) | Err(Error::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if v.environment == "preview" {
+            sqlx::query("DELETE FROM core.project_hostnames WHERE hostname = $1")
+                .bind(old_host)
+                .execute(&s.db)
+                .await?;
+        }
+    }
     sites::reload(s).await?;
     Ok(())
 }

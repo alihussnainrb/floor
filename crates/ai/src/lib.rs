@@ -342,57 +342,68 @@ impl AiState {
             return Err(Error::invalid("OCR is off: floord has no [ai] ocr_url"));
         };
         let _reserved = self.reserve(project_id, "ocr", 1).await?;
-        let started = Instant::now();
-        let mut call = self
-            .http
-            .post(format!("{}/ocr", url.trim_end_matches('/')))
-            .header("content-type", "application/octet-stream")
-            .body(image);
-        if let Some(t) = &self.config.ocr_token {
-            call = call.bearer_auth(t);
-        }
-        let result = async {
-            let res = call
-                .send()
-                .await
-                .map_err(|e| Error::Upstream(format!("can't reach the OCR worker: {e}")))?;
-            let status = res.status();
-            let body: serde_json::Value = res
-                .json()
-                .await
-                .map_err(|e| Error::Upstream(format!("the OCR worker answered oddly: {e}")))?;
-            if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
-                return Err(Error::invalid(
-                    body["error"]["message"]
-                        .as_str()
-                        .unwrap_or("not an image")
-                        .to_owned(),
-                ));
+        let reserved = _reserved;
+        // Like chat: once the image is sent the work is done and counted, even if the caller
+        // hangs up (or floord's request time runs out) first.
+        let this = self.clone();
+        let caller = caller.to_owned();
+        let url = url.clone();
+        let task = tokio::spawn(async move {
+            let _reserved = reserved;
+            let started = Instant::now();
+            let mut call = this
+                .http
+                .post(format!("{}/ocr", url.trim_end_matches('/')))
+                .header("content-type", "application/octet-stream")
+                .body(image);
+            if let Some(t) = &this.config.ocr_token {
+                call = call.bearer_auth(t);
             }
-            if !status.is_success() {
-                return Err(Error::Upstream(format!(
-                    "the OCR worker answered {status}: {}",
-                    body["error"]["message"].as_str().unwrap_or("")
-                )));
+            let result = async {
+                let res = call
+                    .send()
+                    .await
+                    .map_err(|e| Error::Upstream(format!("can't reach the OCR worker: {e}")))?;
+                let status = res.status();
+                let body: serde_json::Value = res
+                    .json()
+                    .await
+                    .map_err(|e| Error::Upstream(format!("the OCR worker answered oddly: {e}")))?;
+                if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
+                    return Err(Error::invalid(
+                        body["error"]["message"]
+                            .as_str()
+                            .unwrap_or("not an image")
+                            .to_owned(),
+                    ));
+                }
+                if !status.is_success() {
+                    return Err(Error::Upstream(format!(
+                        "the OCR worker answered {status}: {}",
+                        body["error"]["message"].as_str().unwrap_or("")
+                    )));
+                }
+                serde_json::from_value::<OcrResult>(body)
+                    .map_err(|e| Error::Upstream(format!("the OCR worker answered oddly: {e}")))
             }
-            serde_json::from_value::<OcrResult>(body)
-                .map_err(|e| Error::Upstream(format!("the OCR worker answered oddly: {e}")))
-        }
-        .await;
-        self.record(Record {
-            project_id,
-            kind: "ocr",
-            provider: "floor-ai",
-            model: "ocr",
-            input_tokens: 0,
-            output_tokens: 0,
-            images: 1,
-            started,
-            error: result.as_ref().err().map(|e| e.to_string()),
-            caller,
-        })
-        .await;
-        result
+            .await;
+            this.record(Record {
+                project_id,
+                kind: "ocr",
+                provider: "floor-ai",
+                model: "ocr",
+                input_tokens: 0,
+                output_tokens: 0,
+                images: 1,
+                started,
+                error: result.as_ref().err().map(|e| e.to_string()),
+                caller: &caller,
+            })
+            .await;
+            result
+        });
+        task.await
+            .map_err(|e| Error::Internal(anyhow::anyhow!("the OCR call stopped: {e}")))?
     }
 
     pub async fn usage(&self, slug: &str, days: i32) -> Result<AiUsage> {

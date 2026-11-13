@@ -579,9 +579,7 @@ pub async fn blob(client: &Client, cmd: BlobCmd, json: bool) -> anyhow::Result<(
             match output.as_deref().and_then(|p| p.to_str()) {
                 Some("-") => std::io::stdout().write_all(&bytes)?,
                 _ => {
-                    let path = output.unwrap_or_else(|| {
-                        PathBuf::from(key.rsplit('/').next().unwrap_or("download"))
-                    });
+                    let path = output.unwrap_or_else(|| PathBuf::from(local_name(&key)));
                     std::fs::write(&path, &bytes)?;
                     println!("Saved {} ({})", path.display(), size(bytes.len() as u64));
                 }
@@ -655,4 +653,38 @@ pub async fn blob(client: &Client, cmd: BlobCmd, json: bool) -> anyhow::Result<(
         }
     }
     Ok(())
+}
+
+/// The file name to save a key as in the current directory: its last part, with anything a
+/// file system would read as a path or device (`\`, `:`, `..`) made harmless.
+fn local_name(key: &str) -> String {
+    let last = key.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = last
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name = name.trim_matches([' ', '.']);
+    if name.is_empty() {
+        "download".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn local_names_stay_in_the_directory() {
+        assert_eq!(super::local_name("photos/a.jpg"), "a.jpg");
+        assert_eq!(super::local_name(r"x/..\..\evil.exe"), "evil.exe");
+        assert_eq!(super::local_name("C:evil"), "C_evil");
+        assert_eq!(super::local_name("dir/.."), "download");
+        assert_eq!(super::local_name("dir/"), "download");
+    }
 }

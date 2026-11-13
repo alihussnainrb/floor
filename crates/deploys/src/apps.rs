@@ -52,6 +52,47 @@ fn registry_of(image: &str) -> &str {
     }
 }
 
+/// Make sure the previews' network exists and floord is on it (at start).
+pub(crate) async fn join_previews_network(s: &DeploysState, base: &str) -> Result<()> {
+    preview_network(s, base).await.map(|_| ())
+}
+
+/// Stop app containers whose deployment no longer serves (a failure after start, a crash).
+pub(crate) async fn stop_orphans(s: &DeploysState) -> Result<()> {
+    let docker = s.docker()?;
+    let list = docker
+        .list_containers(Some(
+            bollard::query_parameters::ListContainersOptionsBuilder::default()
+                .all(true)
+                .filters(&HashMap::from([("label", vec!["floor.deployment"])]))
+                .build(),
+        ))
+        .await
+        .map_err(|e| docker_err("listing app containers failed", e))?;
+    for c in list {
+        let Some(id) = c
+            .labels
+            .as_ref()
+            .and_then(|l| l.get("floor.deployment"))
+            .and_then(|d| d.parse::<Uuid>().ok())
+        else {
+            continue;
+        };
+        let serving: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM deploys.active WHERE deployment_id = $1)",
+        )
+        .bind(id)
+        .fetch_one(&s.db)
+        .await?;
+        if !serving && let Some(name) = c.names.as_ref().and_then(|n| n.first()) {
+            let name = name.trim_start_matches('/').to_owned();
+            tracing::info!(container = %name, deployment = %id, "stopping an app container nothing serves");
+            stop(s, &name).await;
+        }
+    }
+    Ok(())
+}
+
 /// The previews' network, `<network>-previews`: made on first use, and joined by floord's own
 /// container (when floord runs in one) so the gateway can reach the previews in it.
 async fn preview_network(s: &DeploysState, base: &str) -> Result<String> {
@@ -103,7 +144,7 @@ async fn preview_network(s: &DeploysState, base: &str) -> Result<String> {
         if let Err(e) = joined
             && !e.to_string().contains("already exists")
         {
-            tracing::debug!(error = %e, network = %name, "floord didn't join the previews' network");
+            tracing::warn!(error = %e, network = %name, "floord didn't join the previews' network; previews may answer 502");
         }
     }
     Ok(name)

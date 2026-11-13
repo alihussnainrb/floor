@@ -467,6 +467,31 @@ async fn claim(s: &DeploysState, p: &Plan, kind: DeployKind) -> Result<()> {
 }
 
 async fn fail(s: &DeploysState, id: Uuid, e: &Error) {
+    // Removed while it was being filled (its pull request closed): it stays removed, and the
+    // files it just stored go too.
+    let status: Option<(String, String)> = sqlx::query_as(
+        "SELECT d.status, p.slug FROM deploys.deployments d
+           JOIN deploys.targets t ON t.id = d.target_id JOIN core.projects p ON p.id = t.project_id
+          WHERE d.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&s.db)
+    .await
+    .ok()
+    .flatten();
+    if let Some((status, slug)) = status
+        && status == "removed"
+    {
+        let _ = floor_data::blob::delete_prefix(&s.data, &slug, &format!("deploys/{id}/")).await;
+        event(
+            s,
+            id,
+            "info",
+            "Removed with its pull request while deploying",
+        )
+        .await;
+        return;
+    }
     let msg = e.to_string();
     event(s, id, "error", &msg).await;
     let _ = set_status(s, id, "failed", Some(&msg)).await;
@@ -500,6 +525,19 @@ async fn go_live(s: &DeploysState, p: &Plan) -> Result<()> {
             status.as_deref().unwrap_or("gone")
         )));
     }
+    let mut new_container: Option<String> = None;
+    let result = serve_plan(s, p, &mut new_container).await;
+    // A container started for this deployment that didn't go live is stopped: nothing else
+    // would ever stop it.
+    if result.is_err()
+        && let Some(c) = &new_container
+    {
+        apps::stop(s, c).await;
+    }
+    result
+}
+
+async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<String>) -> Result<()> {
     let host = hostname(s, p)?;
     let mut upstream = None;
     let mut worker = None;
@@ -537,6 +575,7 @@ async fn go_live(s: &DeploysState, p: &Plan) -> Result<()> {
             )
             .await?;
             upstream = Some(started.upstream.clone());
+            *new_container = Some(started.container.clone());
             sqlx::query("UPDATE deploys.deployments SET artifact = artifact || $2 WHERE id = $1")
                 .bind(p.id)
                 .bind(json!({"container": started.container}))
@@ -555,6 +594,13 @@ async fn go_live(s: &DeploysState, p: &Plan) -> Result<()> {
                 .await?
                 .ok_or_else(|| Error::not_found("the component is gone from storage"))?
                 .body;
+            if let Some(want) = p.artifact["sha256"].as_str()
+                && hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&wasm)) != want
+            {
+                return Err(Error::conflict(
+                    "the stored component isn't the one uploaded for this deployment; deploy again",
+                ));
+            }
             let name = worker_name(p);
             let v = floor_runtime::workers::deploy(
                 runtime,
@@ -753,10 +799,12 @@ pub async fn upload_worker(
     let result = async {
         let key = format!("deploys/{id}/component.wasm");
         let size = wasm.len();
+        // Checked again before it runs: what goes live is exactly what CI uploaded.
+        let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&wasm));
         floor_data::blob::put_bytes(&s.data, &p.project, &key, wasm, "application/wasm").await?;
         sqlx::query("UPDATE deploys.deployments SET artifact = $2 WHERE id = $1")
             .bind(id)
-            .bind(json!({"component": key, "bytes": size}))
+            .bind(json!({"component": key, "bytes": size, "sha256": sha}))
             .execute(&s.db)
             .await?;
         go_live(s, &plan(s, slug, id).await?).await

@@ -38,10 +38,15 @@ floor tokens create "Claude Code on my laptop" --scope read --days 90
 
 The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
 
-- **`read`** tokens may only `GET` and `HEAD`.
-- **`write`** tokens may do whatever their operator can.
-- **A token stops working** when it expires, is revoked (`floor tokens revoke <id>`), or its
-  operator is disabled or stops being an operator.
+- **`read`** tokens may only `GET` and `HEAD`. Reading database and cache passwords, and
+  linking a WhatsApp number, count as writes.
+- **`write`** tokens may do whatever their operator can, except manage people: users, invites,
+  access tokens and sign-in clients need a signed-in operator.
+- **A token stops working** when:
+  - it expires;
+  - it is revoked (`floor tokens revoke <id>`);
+  - its operator is disabled or stops being an operator;
+  - its operator signs out everywhere or changes their password.
 
 Tokens work across the whole API, so the CLI (`FLOOR_TOKEN`) and scripts can use them too.
 
@@ -53,24 +58,27 @@ Tokens work across the whole API, so the CLI (`FLOOR_TOKEN`) and scripts can use
 
 1. The tool reads the protected-resource metadata. Then it reads
    `/.well-known/oauth-authorization-server` and registers itself at `/oauth/register`
-   (dynamic client registration, RFC 7591). The registration is a public client, using PKCE
-   and a loopback or https redirect.
+   (dynamic client registration, RFC 7591). The registration is a public client using PKCE.
+   Its redirect must go back to this machine (`http://localhost`, `127.0.0.1` or `[::1]`, any
+   port) or to an AI tool's own site (claude.ai, claude.com, chatgpt.com, chat.openai.com).
 2. It opens `/oauth/authorize?…&resource=<floor>/mcp`. An AI tool always gets Floor's sign-in
-   page, which names the tool. Only a platform operator can finish it: the password is the
-   consent.
+   page. The page shows the name the tool gave itself, a warning to continue only if you
+   started this, and the exact address the sign-in goes back to. Only a platform operator can
+   finish it: the password is the consent.
 3. The code becomes an access token for the operator: `flp_…`, valid for 30 days, with no
    refresh token.
-   - Ask for `floor:read` to get a read-only token; otherwise it's read-write.
+   - It's read-only unless the tool asks for `floor:write`.
    - The token shows up in Settings → Access tokens as "<tool> (signed in <date>)", where it
      can be revoked.
    - If the code is presented twice, the token it made is revoked.
+   - `/oauth/revoke` revokes it too (for the client that got it).
 
 The `resource` must be this Floor's own `/mcp` (or its issuer). Use the issuer's address (the
 `[server] public_url`) in the tool's config: the tool compares the resource it asked for with
 the one Floor names.
 
 Registration is open to anyone, as RFC 7591 intends, so:
-- it's capped at 30 registrations an hour;
+- it's capped at 30 registrations an hour, and 5 per address;
 - a registered client nobody signed in to within a day is pruned, as is one unused for 90 days.
 
 ## Setup per tool

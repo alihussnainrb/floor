@@ -254,12 +254,21 @@ async fn kv_list(
     ))
 }
 
-/// The raw value with its content type; `X-Floor-Expires-At` when it expires.
+/// The raw value with its content type; `X-Floor-Expires-At` when it expires. A missing key is
+/// a 404 with the code `no_such_key`, so clients can tell it from an unknown project.
 async fn kv_get(
     State(s): State<DataState>,
     Path((slug, key)): Path<(String, String)>,
 ) -> Result<Response> {
-    let e = kv::get(&s, &slug, &key).await?;
+    let Some(e) = kv::lookup(&s, &slug, &key).await? else {
+        let body = floor_api::ErrorBody {
+            error: floor_api::ErrorDetail {
+                code: "no_such_key".to_owned(),
+                message: format!("no key {key:?}"),
+            },
+        };
+        return Ok((StatusCode::NOT_FOUND, Json(body)).into_response());
+    };
     let mut res = e.value.into_response();
     let headers = res.headers_mut();
     if let Ok(ct) = HeaderValue::from_str(&e.content_type) {
@@ -344,11 +353,33 @@ async fn blob_list(
     ))
 }
 
+/// Prefixes in a project's blob space that hold Floor's own files: deployed sites and worker
+/// components (what production serves and runs), camera recordings, map data archives. A
+/// project's token can't write or delete them there; map data is uploaded by operators.
+fn check_reserved(key: &str, who: &Principal) -> Result<()> {
+    let key = key.trim_start_matches('/');
+    if key.starts_with("deploys/") || key.starts_with("media/recordings/") {
+        return Err(Error::forbidden(format!(
+            "{key}: Floor keeps deployments and recordings here; they change only through deploys and media"
+        )));
+    }
+    if key.starts_with("maps-data/")
+        && !matches!(who, Principal::Operator { .. } | Principal::AdminToken)
+    {
+        return Err(Error::forbidden(
+            "map data archives are uploaded by operators",
+        ));
+    }
+    Ok(())
+}
+
 async fn blob_upload_url(
     State(s): State<DataState>,
     Path(slug): Path<String>,
+    Extension(p): Extension<Principal>,
     Json(body): Json<UploadUrlRequest>,
 ) -> Result<Json<SignedUrl>> {
+    check_reserved(&body.key, &p)?;
     Ok(Json(blob::upload_url(&s, &slug, body).await?))
 }
 
@@ -365,6 +396,7 @@ async fn blob_delete(
     Extension(p): Extension<Principal>,
     Path((slug, key)): Path<(String, String)>,
 ) -> Result<StatusCode> {
+    check_reserved(&key, &p)?;
     blob::delete(&s, &slug, &key, &p.actor()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -372,8 +404,10 @@ async fn blob_delete(
 async fn multipart_create(
     State(s): State<DataState>,
     Path(slug): Path<String>,
+    Extension(p): Extension<Principal>,
     Json(body): Json<CreateMultipart>,
 ) -> Result<(StatusCode, Json<Multipart>)> {
+    check_reserved(&body.key, &p)?;
     Ok((
         StatusCode::CREATED,
         Json(blob::create_multipart(&s, &slug, body).await?),

@@ -208,6 +208,14 @@ async fn audit_and_alerts(db: PgPool) {
 
     // The gateway comes back: resolved; evaluating again changes nothing.
     answers.lock().unwrap().remove("floor_gateway_down == 1");
+    // Missing for one pass isn't resolved (no flapping); missing for 2 minutes is.
+    floor_ops::alerts::evaluate(&ops).await.unwrap();
+    let (_, o) = call(&app, Method::GET, "/v1/alerts", None).await;
+    assert_eq!(o["active"].as_array().unwrap().len(), 2);
+    sqlx::query("UPDATE ops.alerts SET last_seen_at = now() - interval '3 minutes'")
+        .execute(&db)
+        .await
+        .unwrap();
     floor_ops::alerts::evaluate(&ops).await.unwrap();
     floor_ops::alerts::evaluate(&ops).await.unwrap();
     let (_, o) = call(&app, Method::GET, "/v1/alerts", None).await;

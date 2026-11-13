@@ -17,6 +17,10 @@ pub const MAX_KEY_BYTES: usize = 512;
 pub const MAX_VALUE_BYTES: usize = 1024 * 1024 - 4096;
 const MAX_TTL: i64 = 10 * 365 * 24 * 3600;
 const SWEEP_EVERY: Duration = Duration::from_secs(300);
+/// Live keys a project may hold.
+pub const MAX_KEYS: i64 = 100_000;
+/// Bytes of live values a project may hold (blob storage is for more).
+pub const MAX_PROJECT_BYTES: i64 = 1024 * 1024 * 1024;
 
 pub struct Entry {
     pub value: Vec<u8>,
@@ -60,10 +64,22 @@ fn check_key(key: &str) -> Result<()> {
             "KV keys are 1-{MAX_KEY_BYTES} bytes with no control characters"
         )));
     }
+    // Keys travel in URL paths, where `.` and `..` segments are resolved away by clients and
+    // proxies: such a key could be written but never read back (or would name another).
+    if key.split('/').any(|seg| seg == "." || seg == "..") {
+        return Err(Error::invalid("KV keys can't have . or .. segments"));
+    }
     Ok(())
 }
 
 pub async fn get(s: &DataState, slug: &str, key: &str) -> Result<Entry> {
+    lookup(s, slug, key)
+        .await?
+        .ok_or_else(|| Error::not_found(format!("no key {key:?}")))
+}
+
+/// The entry, `None` for a missing (or expired) key; an unknown project is an error.
+pub async fn lookup(s: &DataState, slug: &str, key: &str) -> Result<Option<Entry>> {
     check_key(key)?;
     let row: Option<(Vec<u8>, String, Option<OffsetDateTime>)> = sqlx::query_as(
         "SELECT e.value, e.content_type, e.expires_at
@@ -76,14 +92,14 @@ pub async fn get(s: &DataState, slug: &str, key: &str) -> Result<Entry> {
     .await?;
     s.kv_reads.hit(slug);
     match row {
-        Some((value, content_type, expires_at)) => Ok(Entry {
+        Some((value, content_type, expires_at)) => Ok(Some(Entry {
             value,
             content_type,
             expires_at,
-        }),
+        })),
         None => {
             projects::id_for_slug(&s.db, slug).await?;
-            Err(Error::not_found(format!("no key {key:?}")))
+            Ok(None)
         }
     }
 }
@@ -112,6 +128,27 @@ pub async fn put(
         return Err(Error::invalid("content type is longer than 200 characters"));
     }
     let project_id = projects::id_for_slug(&s.db, slug).await?;
+    // Quotas: what the project holds, less what this write replaces.
+    let (keys, bytes, replaced): (i64, i64, Option<i64>) = sqlx::query_as(
+        "SELECT count(*), coalesce(sum(octet_length(value)), 0)::bigint,
+                max(octet_length(value)) FILTER (WHERE key = $2)::bigint
+           FROM data.kv_entries
+          WHERE project_id = $1 AND (expires_at IS NULL OR expires_at > now())",
+    )
+    .bind(project_id)
+    .bind(key)
+    .fetch_one(&s.db)
+    .await?;
+    if replaced.is_none() && keys >= MAX_KEYS {
+        return Err(Error::conflict(format!(
+            "this project already holds {MAX_KEYS} keys; delete some first"
+        )));
+    }
+    if bytes - replaced.unwrap_or(0) + value.len() as i64 > MAX_PROJECT_BYTES {
+        return Err(Error::conflict(
+            "this project's KV values would pass 1 GiB; delete some or use blob storage",
+        ));
+    }
     let (size, expires_at, updated_at): (i32, Option<OffsetDateTime>, OffsetDateTime) =
         sqlx::query_as(
             "INSERT INTO data.kv_entries (project_id, key, value, content_type, expires_at)

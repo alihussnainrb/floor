@@ -268,11 +268,9 @@ async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
         Value::Null,
     )
     .await;
-    assert!(
-        r.location.contains("error=invalid_target"),
-        "{}",
-        r.location
-    );
+    // Shown on Floor's own page, never sent back to the registered redirect (no open redirect).
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.location.is_empty(), "{}", r.location);
 
     // Always the sign-in page (no openid scope needed), which names the tool.
     let r = call(

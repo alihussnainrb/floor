@@ -420,6 +420,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             identity,
             core: CoreState { db, secrets },
             console_dir: cfg.server.console_dir.clone(),
+            cors_origins: cfg.server.cors_origins.clone(),
         },
         cfg.server.request_timeout,
     );

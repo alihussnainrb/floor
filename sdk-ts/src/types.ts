@@ -169,6 +169,17 @@ export interface Message {
   events?: MessageEvent[]
 }
 
+/** One message with its full body, as `messages.get` answers. */
+export interface MessageDetail extends Message {
+  text: string
+  html: string | null
+  provider_ref: string | null
+  /** Push: the JSON data sent with it. */
+  data?: unknown
+  /** Push: each device it went to. */
+  devices?: { token: string; device: string; platform: string | null; status: 'sent' | 'delivered' | 'failed' | string; error: string | null }[]
+}
+
 export interface PushToken {
   token: string
   user: string

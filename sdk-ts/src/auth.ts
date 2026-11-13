@@ -176,6 +176,32 @@ export class FloorSignIn {
     return this.token({ grant_type: 'refresh_token', refresh_token: refreshToken })
   }
 
+  /**
+   * A token source for `new Floor({ token })` that refreshes the access token a minute before
+   * it expires (one refresh at a time). `onChange` gets the new tokens to store: the refresh
+   * token changes with every refresh.
+   */
+  tokenSource(tokens: Tokens, onChange?: (t: Tokens) => void): () => Promise<string> {
+    let current = tokens
+    let pending: Promise<Tokens> | null = null
+    return async () => {
+      if (current.expires_at - Date.now() > 60_000 || !current.refresh_token) return current.access_token
+      pending ??= this.refresh(current.refresh_token).then(
+        (t) => {
+          current = t
+          pending = null
+          onChange?.(t)
+          return t
+        },
+        (e: unknown) => {
+          pending = null
+          throw e
+        },
+      )
+      return (await pending).access_token
+    }
+  }
+
   /** End the InLights session in this browser too: send the browser here. */
   logoutUrl(o: { returnTo?: string } = {}): string {
     const u = new URL(`${this.issuer}/oauth/logout`)
@@ -223,9 +249,12 @@ interface Jwk extends JsonWebKey {
 
 const keyCache = new Map<string, { at: number; keys: Map<string, CryptoKey> }>()
 
+/** A forced refetch (an unknown `kid`) at most this often, so made-up kids can't hammer Floor. */
+const REFETCH_EVERY_MS = 60_000
+
 async function keysOf(issuer: string, doFetch: typeof fetch, force = false): Promise<Map<string, CryptoKey>> {
   const hit = keyCache.get(issuer)
-  if (hit && !force && Date.now() - hit.at < 3600_000) return hit.keys
+  if (hit && Date.now() - hit.at < (force ? REFETCH_EVERY_MS : 3600_000)) return hit.keys
   const res = await doFetch(`${issuer}/.well-known/jwks.json`)
   if (!res.ok) throw await errorFrom(res)
   const { keys } = (await res.json()) as { keys: Jwk[] }
@@ -240,11 +269,20 @@ async function keysOf(issuer: string, doFetch: typeof fetch, force = false): Pro
 
 /**
  * Check a Floor access token on a product's server (ES256, against Floor's JWKS, cached for an
- * hour) and return its claims. Checks the issuer, expiry and, if given, the project.
+ * hour) and return its claims. Checks the issuer, expiry, what the token is for (`uses`, by
+ * default user access tokens only) and, if given, the project and audience.
  */
 export async function verifyToken(
   token: string,
-  o: { issuer: string; project?: string; audience?: string; fetch?: typeof fetch; leewaySecs?: number },
+  o: {
+    issuer: string
+    project?: string
+    audience?: string
+    /** Which `token_use` to accept: `['access']` by default; add `'service'` for backends. */
+    uses?: string[]
+    fetch?: typeof fetch
+    leewaySecs?: number
+  },
 ): Promise<AccessClaims> {
   const issuer = o.issuer.replace(/\/+$/, '')
   const doFetch = o.fetch ?? globalThis.fetch.bind(globalThis)
@@ -267,6 +305,11 @@ export async function verifyToken(
   const leeway = o.leewaySecs ?? 30
   if (claims.iss !== issuer) throw new FloorError(401, 'invalid_token', `issued by ${claims.iss}, not ${issuer}`)
   if (typeof claims.exp !== 'number' || claims.exp + leeway < now) throw new FloorError(401, 'invalid_token', 'expired')
+  // Floor signs other tokens with the same keys (ID tokens, deploy tokens): only these count.
+  const uses = o.uses ?? ['access']
+  if (!uses.includes(claims.token_use)) {
+    throw new FloorError(401, 'invalid_token', `a ${String(claims.token_use ?? 'non-access')} token, not ${uses.join(' or ')}`)
+  }
   if (o.project && claims.project !== o.project) {
     throw new FloorError(403, 'wrong_project', `this token is for ${claims.project}, not ${o.project}`)
   }

@@ -424,6 +424,10 @@ function WebhooksCard({ slug }: { slug: string }) {
       <CardContent className="flex flex-col gap-2">
         {hooks.isPending ? (
           <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+        ) : hooks.error ? (
+          <p role="alert" className="m-0 text-[13px] text-destructive">
+            Couldn't load webhooks: {errorMessage(hooks.error)}
+          </p>
         ) : mine.length === 0 ? (
           <p className="m-0 text-[13px] text-subtle">
             No endpoints yet. Add one to send this product signed events: devices, messages, rollouts.

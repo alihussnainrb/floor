@@ -19,6 +19,37 @@ use crate::{
 };
 
 /// Routes for platform operators. floord wraps these in `require_operator`.
+/// Accounts, passwords, sign-in links, invites, roles, clients and tokens change only from a
+/// signed-in session: an access token (a script's, an AI tool's) could otherwise turn itself
+/// into a permanent operator account.
+async fn sessions_only(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let from_token =
+        crate::auth::bearer(&req).is_some_and(|t| t.starts_with(crate::access_tokens::PREFIX));
+    let path = req.uri().path();
+    let path = path.strip_prefix("/v1").unwrap_or(path);
+    let guarded = path.starts_with("/users")
+        || path.starts_with("/invites")
+        || path.starts_with("/access-tokens")
+        || path.contains("/clients");
+    if from_token
+        && guarded
+        && !matches!(
+            *req.method(),
+            axum::http::Method::GET | axum::http::Method::HEAD
+        )
+    {
+        return Error::forbidden(
+            "access tokens can't change accounts, sign-in or tokens; use the console",
+        )
+        .into_response();
+    }
+    next.run(req).await
+}
+
 pub fn operator_router(state: IdentityState) -> Router {
     Router::new()
         .route("/auth/me", get(me))
@@ -63,6 +94,7 @@ pub fn operator_router(state: IdentityState) -> Router {
             "/projects/{slug}/clients/{client_id}/secret",
             post(rotate_client_secret),
         )
+        .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state)
 }
 
@@ -103,10 +135,21 @@ async fn create_access_token(
             "an access token can't make access tokens; use the console or `floor login`",
         ));
     }
-    Ok((
-        StatusCode::CREATED,
-        Json(crate::access_tokens::create(&s.db, user_id, body).await?),
-    ))
+    let made = crate::access_tokens::create(&s.db, user_id, body).await?;
+    crate::events::record_pool(
+        &s.db,
+        user_id,
+        "token_created",
+        &format!(
+            "{} ({}, {})",
+            made.token.name,
+            made.token.prefix,
+            made.token.scope.as_str()
+        ),
+        &made.token.email,
+    )
+    .await;
+    Ok((StatusCode::CREATED, Json(made)))
 }
 
 async fn revoke_access_token(
@@ -214,6 +257,10 @@ pub(crate) async fn check_password(
         UserStatus::Invited => return Err(Error::Unauthorized),
     }
     s.limiter.clear(&email);
+    // A good sign-in doesn't count against the address (an office behind one IP).
+    if let Some(ip) = client_address(headers) {
+        s.limiter.release(&format!("ip:{ip}"));
+    }
     Ok((email, creds))
 }
 

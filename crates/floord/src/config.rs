@@ -353,6 +353,9 @@ pub struct ServerConfig {
     /// The URL people and products reach floord at, e.g. `https://floor.inlights.ai`. It is the
     /// OIDC issuer, so changing it invalidates tokens already issued.
     pub public_url: String,
+    /// Browser origins (e.g. `https://dash.inlights.ai`) allowed to call the API from another
+    /// origin with a bearer token. Empty: only same-origin pages (the console) can.
+    pub cors_origins: Vec<String>,
 }
 
 impl Default for ServerConfig {
@@ -364,6 +367,7 @@ impl Default for ServerConfig {
             shutdown_grace: Duration::from_secs(20),
             console_dir: None,
             public_url: "http://127.0.0.1:8080".into(),
+            cors_origins: Vec::new(),
         }
     }
 }
@@ -588,6 +592,18 @@ impl Config {
     fn check(&self) -> anyhow::Result<()> {
         if self.security.admin_token.expose().len() < MIN_ADMIN_TOKEN_LEN {
             bail!("security.admin_token must be at least {MIN_ADMIN_TOKEN_LEN} characters");
+        }
+        for o in &self.server.cors_origins {
+            let ok = reqwest::Url::parse(o).is_ok_and(|u| {
+                matches!(u.scheme(), "https" | "http")
+                    && u.host_str().is_some()
+                    && u.path() == "/"
+                    && u.query().is_none()
+                    && !o.ends_with('/')
+            });
+            if !ok {
+                bail!("server.cors_origins: {o:?} isn't an origin like https://dash.inlights.ai");
+            }
         }
         Ok(())
     }

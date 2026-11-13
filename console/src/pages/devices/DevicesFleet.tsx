@@ -48,7 +48,8 @@ function QueueRow({ d }: { d: Device }) {
   const approve = useApproveDevice()
   const revoke = useRevokeDevice()
   const confirm = useConfirm()
-  const error = approve.error ?? revoke.error
+  // A failed reject shows in its confirm dialog.
+  const error = approve.error
   return (
     <TableRow className={d.claim_code_registered ? '' : 'bg-[#FFFCF5]'}>
       <TableCell className="py-3">
@@ -89,7 +90,7 @@ function QueueRow({ d }: { d: Device }) {
                 title: `Reject ${d.hardware_id}?`,
                 description: 'Its key is refused from now on. A device that should be here has to claim again with a new key.',
                 confirmLabel: 'Reject device',
-                onConfirm: () => revoke.mutateAsync(d.id),
+                onConfirm: () => revoke.mutateAsync({ id: d.id, reject: true }),
               })
             }
           >
@@ -139,8 +140,10 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
         {matched.length > 1 ? (
           <Button
             size="sm"
-            onClick={() =>
-              confirm({
+            onClick={() => {
+              // A retry after a partial failure carries on where it stopped.
+              const done = new Set<string>()
+              void confirm({
                 title: `Approve ${matched.length} matched devices?`,
                 description: `Each presented a claim code you registered: ${matched
                   .map((d) => d.hardware_id)
@@ -148,10 +151,14 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
                 confirmLabel: `Approve ${matched.length}`,
                 destructive: false,
                 onConfirm: async () => {
-                  for (const d of matched) await approve.mutateAsync(d)
+                  for (const d of matched) {
+                    if (done.has(d.id)) continue
+                    await approve.mutateAsync(d)
+                    done.add(d.id)
+                  }
                 },
               })
-            }
+            }}
           >
             Approve {matched.length} matched
           </Button>

@@ -7,9 +7,19 @@ import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
 import { Sidebar, Wordmark } from '@/components/layout/Sidebar'
 import { useMediaQuery } from '@/lib/media'
 
+/** Keys that belong to what has focus: a field, or a Select/menu/listbox doing typeahead. */
 function typing(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null
-  return !!t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
+  if (!t) return false
+  if (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return true
+  return !!t.closest('[role="combobox"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"]')
+}
+
+/** A dialog, sheet or menu is open: shortcuts would act on the page under it. */
+function overlayOpen() {
+  return !!document.querySelector(
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]',
+  )
 }
 
 /** Ctrl/Cmd+K opens the palette; `/` focuses the page's search; `g` then a letter navigates. */
@@ -18,6 +28,7 @@ function useShortcuts(openPalette: () => void) {
   const pendingG = useRef(0)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || overlayOpen()) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         openPalette()

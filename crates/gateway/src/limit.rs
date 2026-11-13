@@ -6,6 +6,9 @@ use std::sync::Mutex;
 
 use uuid::Uuid;
 
+/// Clients tracked at most before past minutes are dropped early.
+const MAX_TRACKED: usize = 200_000;
+
 #[derive(Debug, Default)]
 pub(crate) struct Limiter {
     /// (route, client) → (minute, requests in it).
@@ -16,7 +19,19 @@ impl Limiter {
     /// Count a request. `Err(seconds)` when over `limit`: how long until the next minute starts.
     pub fn check(&self, route: Uuid, client: IpAddr, limit: u32, now_secs: u64) -> Result<(), u64> {
         let minute = now_secs / 60;
+        // One IPv6 client usually holds a whole /64: count it as one, so rotating addresses
+        // inside it neither escapes the limit nor grows the table.
+        let client = match client {
+            IpAddr::V6(v6) => {
+                let s = v6.segments();
+                IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            }
+            v4 => v4,
+        };
         let mut windows = self.windows.lock().expect("limiter lock");
+        if windows.len() > MAX_TRACKED {
+            windows.retain(|_, (m, _)| *m >= minute);
+        }
         let entry = windows.entry((route, client)).or_insert((minute, 0));
         if entry.0 != minute {
             *entry = (minute, 0);

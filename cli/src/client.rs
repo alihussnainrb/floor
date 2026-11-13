@@ -19,6 +19,12 @@ pub fn cli_error(e: floor_client::Error) -> anyhow::Error {
         } if status == reqwest::StatusCode::UNAUTHORIZED => {
             anyhow!("{message} (run `floor login`)")
         }
+        // Not Floor's own error body (a proxy's page, an outage): the status says the most.
+        floor_client::Error::Api {
+            status,
+            code,
+            message,
+        } if code == "http_error" => anyhow!("Floor answered {status}: {message}"),
         floor_client::Error::Api { code, message, .. } => anyhow!("{code}: {message}"),
         other => anyhow!(other),
     }

@@ -42,7 +42,16 @@ function matches(q: string, ...fields: (string | undefined)[]) {
 }
 
 /** What the palette finds: sections, then projects, devices, people and workers. */
-function Results({ q, onPick }: { q: string; onPick: (it: Item) => void }) {
+function Results({
+  q,
+  onPick,
+  onActive,
+}: {
+  q: string
+  onPick: (it: Item) => void
+  /** The active result's element id (or none), for the search box's aria-activedescendant. */
+  onActive: (id: string | undefined) => void
+}) {
   const projects = useProjects()
   const devices = useDevices()
   const users = useUsers()
@@ -107,7 +116,9 @@ function Results({ q, onPick }: { q: string; onPick: (it: Item) => void }) {
 
   useEffect(() => {
     document.getElementById(`cp-${items[active]?.id}`)?.scrollIntoView({ block: 'nearest' })
-  }, [active, items])
+    onActive(items[active] ? `cp-${items[active].id}` : undefined)
+  }, [active, items, onActive])
+  useEffect(() => () => onActive(undefined), [onActive])
 
   if (items.length === 0) {
     return <p className="m-0 px-4 py-6 text-center text-muted-foreground">Nothing matches “{q}”.</p>
@@ -118,7 +129,6 @@ function Results({ q, onPick }: { q: string; onPick: (it: Item) => void }) {
       role="listbox"
       aria-label="Results"
       id="cp-results"
-      aria-activedescendant={items[active] ? `cp-${items[active].id}` : undefined}
       className="max-h-[min(380px,60vh)] overflow-y-auto p-1.5"
     >
       {items.map((it, i) => {
@@ -164,6 +174,8 @@ function Results({ q, onPick }: { q: string; onPick: (it: Item) => void }) {
 /** Ctrl/Cmd+K: go to any section, project, device, person or worker. */
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [q, setQ] = useState('')
+  // Focus stays in the search box; screen readers follow the active result through it.
+  const [activeId, setActiveId] = useState<string | undefined>(undefined)
   const navigate = useNavigate()
   const input = useRef<HTMLInputElement>(null)
 
@@ -193,7 +205,11 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               value={q}
               onChange={(e) => setQ(e.target.value)}
               aria-label="Search Floor"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={activeId !== undefined}
               aria-controls="cp-results"
+              aria-activedescendant={activeId}
               placeholder="Search projects, devices, people, workers…"
               className="min-w-0 flex-1 border-0 bg-transparent text-base text-heading outline-none"
             />
@@ -204,6 +220,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               // A new search starts at its first result.
               key={q}
               q={q}
+              onActive={setActiveId}
               onPick={(it) => {
                 setQ('')
                 onOpenChange(false)

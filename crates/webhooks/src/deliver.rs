@@ -214,13 +214,18 @@ async fn attempt(s: &WebhooksState, j: Job) -> Result<()> {
 /// never answers can't take every slot.
 async fn claim(s: &WebhooksState, limit: i64) -> Result<Vec<Job>> {
     Ok(sqlx::query_as(
-        "WITH due AS (
-            SELECT d.id FROM webhooks.deliveries d
-            WHERE d.status IN ('pending', 'retrying') AND d.next_attempt_at <= now()
-              AND (SELECT count(*) FROM webhooks.deliveries x
-                    WHERE x.endpoint_id = d.endpoint_id AND x.status = 'delivering') < 4
-            ORDER BY d.next_attempt_at LIMIT $1
-            FOR UPDATE SKIP LOCKED
+        "WITH ranked AS (
+            SELECT d.id, d.next_attempt_at,
+                   row_number() OVER (PARTITION BY d.endpoint_id ORDER BY d.next_attempt_at) AS n,
+                   (SELECT count(*) FROM webhooks.deliveries x
+                     WHERE x.endpoint_id = d.endpoint_id AND x.status = 'delivering') AS busy
+              FROM webhooks.deliveries d
+             WHERE d.status IN ('pending', 'retrying') AND d.next_attempt_at <= now()
+         ), due AS (
+            SELECT d.id FROM webhooks.deliveries d JOIN ranked r ON r.id = d.id
+             WHERE r.busy + r.n <= 4
+             ORDER BY r.next_attempt_at LIMIT $1
+             FOR UPDATE OF d SKIP LOCKED
          ), claimed AS (
             UPDATE webhooks.deliveries d SET status = 'delivering', updated_at = now()
             FROM due WHERE d.id = due.id

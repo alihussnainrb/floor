@@ -86,6 +86,8 @@ pub enum Principal {
         user_id: Uuid,
         email: String,
         session_id: Uuid,
+        /// Signed in with an access token (`session_id` is the token's id), not a session.
+        via_token: bool,
     },
     /// A project's service client, on project routes only.
     Service {
@@ -113,6 +115,12 @@ impl Principal {
     pub fn actor(&self) -> String {
         match self {
             Self::AdminToken => "admin token".into(),
+            Self::Operator {
+                email,
+                via_token: true,
+                session_id,
+                ..
+            } => format!("{email} (token {})", &session_id.simple().to_string()[..8]),
             Self::Operator { email, .. } => email.clone(),
             Self::Service { client_id, .. } => format!("service {client_id}"),
             Self::User { user_id, .. } => format!("user {user_id}"),
@@ -136,6 +144,21 @@ pub enum Access {
 }
 
 impl Access {
+    /// What a request does. GETs that hand out write credentials (database and cache
+    /// passwords) or start something (a WhatsApp pairing) count as writes: a read-only token
+    /// mustn't get there.
+    pub fn of_request(req: &Request) -> Self {
+        let path = req.uri().path();
+        if path.ends_with("/database/connection")
+            || path.ends_with("/cache/connection")
+            || (path.starts_with("/v1/whatsapp/numbers/") || path.starts_with("/whatsapp/numbers/"))
+                && path.ends_with("/link")
+        {
+            return Self::Write;
+        }
+        Self::of(req.method())
+    }
+
     /// GET, HEAD and OPTIONS read; everything else writes.
     pub fn of(method: &axum::http::Method) -> Self {
         use axum::http::Method;
@@ -170,6 +193,7 @@ pub async fn operator(
                     email: u.email,
                     // The token stands in for a session: signing out doesn't end it, revoking does.
                     session_id: u.id,
+                    via_token: true,
                 }),
                 None => Err(Error::Unauthorized),
             }
@@ -184,6 +208,7 @@ pub async fn operator(
                     user_id: s.user_id,
                     email: s.email,
                     session_id: s.session_id,
+                    via_token: false,
                 }),
                 Ok(Some(_)) => Err(Error::forbidden(
                     "this account isn't a platform operator, so it can't use the Floor console",
@@ -317,7 +342,7 @@ pub async fn require_deployer(
     next: Next,
 ) -> Response {
     let slug = params.get("slug").map(String::as_str).unwrap_or_default();
-    match deploy_access(&state, bearer(&req), slug, Access::of(req.method())).await {
+    match deploy_access(&state, bearer(&req), slug, Access::of_request(&req)).await {
         Ok(p) => {
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
@@ -332,7 +357,7 @@ pub async fn require_operator(
     mut req: Request,
     next: Next,
 ) -> Response {
-    match operator(&state, bearer(&req), Access::of(req.method())).await {
+    match operator(&state, bearer(&req), Access::of_request(&req)).await {
         Ok(p) => {
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
@@ -356,7 +381,7 @@ pub async fn require_project_caller(
     next: Next,
 ) -> Response {
     let slug = params.get("slug").map(String::as_str).unwrap_or_default();
-    match project_access(&state, bearer(&req), slug, false, Access::of(req.method())).await {
+    match project_access(&state, bearer(&req), slug, false, Access::of_request(&req)).await {
         Ok(p) => {
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)

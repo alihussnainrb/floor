@@ -131,7 +131,15 @@ pub async fn revoke_all(conn: &mut PgConnection, user_id: Uuid) -> Result<u64> {
     .bind(user_id)
     .execute(&mut *conn)
     .await?;
-    Ok(done.rows_affected() + refresh.rows_affected())
+    // Access tokens too: "sign out everywhere" (and a new password) means everywhere.
+    let tokens = sqlx::query(
+        "UPDATE identity.access_tokens SET revoked_at = now()
+         WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(done.rows_affected() + refresh.rows_affected() + tokens.rows_affected())
 }
 
 pub async fn list(db: &PgPool, user_id: Uuid) -> Result<Vec<SessionInfo>> {

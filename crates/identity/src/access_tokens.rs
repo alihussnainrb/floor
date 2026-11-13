@@ -190,19 +190,28 @@ pub async fn revoke(db: &PgPool, id: Uuid) -> Result<AccessToken> {
 
 /// The operator behind a working token, noting that it was used (at most once a minute).
 pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>> {
-    let row: Option<(Uuid, Uuid, String, bool, String)> = sqlx::query_as(
-        "UPDATE identity.access_tokens t
-            SET last_used_at = CASE WHEN t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute'
-                                    THEN now() ELSE t.last_used_at END
-           FROM identity.users u
+    let row: Option<(Uuid, Uuid, String, bool, String, bool)> = sqlx::query_as(
+        "SELECT t.id, u.id, u.email, u.operator, t.scope,
+                t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute'
+           FROM identity.access_tokens t JOIN identity.users u ON u.id = t.user_id
           WHERE t.token_hash = $1 AND t.revoked_at IS NULL
             AND (t.expires_at IS NULL OR t.expires_at > now())
-            AND u.id = t.user_id AND u.status = 'active'
-      RETURNING t.id, u.id, u.email, u.operator, t.scope",
+            AND u.status = 'active'",
     )
     .bind(tokens::hash(secret))
     .fetch_optional(db)
     .await?;
+    // Noted at most once a minute: no row write (and lock) on every request.
+    if let Some((id, .., true)) = &row {
+        sqlx::query(
+            "UPDATE identity.access_tokens SET last_used_at = now()
+             WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+        )
+        .bind(id)
+        .execute(db)
+        .await?;
+    }
+    let row = row.map(|(a, b, c, d, e, _)| (a, b, c, d, e));
     Ok(row.map(|(id, user_id, email, operator, scope)| TokenUser {
         id,
         user_id,

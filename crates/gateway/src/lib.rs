@@ -37,7 +37,7 @@ use floor_api::{GatewayOverview, RouteKind};
 use floor_core::{Result, SecretBox};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use hyper_util::server::graceful::GracefulShutdown;
 use ipnet::IpNet;
@@ -123,6 +123,17 @@ const CLOUDFLARE: &[&str] = &[
     "2a06:98c0::/29",
     "2c0f:f248::/32",
 ];
+
+/// Open connections per listener at most.
+const MAX_CONNECTIONS: usize = 10_000;
+
+/// Whether `ip` is one of Cloudflare's addresses (only those set `CF-Connecting-IP`).
+pub(crate) fn is_cloudflare(ip: IpAddr) -> bool {
+    CLOUDFLARE
+        .iter()
+        .filter_map(|c| c.parse::<IpNet>().ok())
+        .any(|n| n.contains(&ip))
+}
 
 /// Parse `trusted_proxies`: CIDRs, single addresses, or `cloudflare` for Cloudflare's ranges.
 pub fn parse_trusted(list: &[String]) -> anyhow::Result<Vec<IpNet>> {
@@ -492,6 +503,9 @@ async fn serve_http(
     mut stop: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let graceful = GracefulShutdown::new();
+    // A cap on open connections per listener: past it, new ones are closed at once rather than
+    // using up floord's file descriptors.
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let (tcp, peer) = tokio::select! {
             r = listener.accept() => match r {
@@ -504,18 +518,34 @@ async fn serve_http(
             },
             () = stopped(&mut stop) => break,
         };
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            tracing::warn!(%peer, "too many open connections; closing a new one");
+            continue;
+        };
         let _ = tcp.set_nodelay(true);
         let watcher = graceful.watcher();
         let state = state.clone();
         let tls = tls.clone();
         tokio::spawn(async move {
+            let _slot = slot;
             let conn = Conn {
                 peer,
                 tls: tls.is_some(),
             };
             let svc =
                 hyper::service::service_fn(move |req| proxy::handle(state.clone(), conn, req));
-            let builder = auto::Builder::new(TokioExecutor::new());
+            let mut builder = auto::Builder::new(TokioExecutor::new());
+            // Without a timer hyper doesn't enforce the header timeout: a client sending its
+            // headers a byte a minute (slowloris) would hold the connection for ever.
+            builder
+                .http1()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(20));
+            builder
+                .http2()
+                .timer(TokioTimer::new())
+                .keep_alive_interval(Some(Duration::from_secs(30)))
+                .keep_alive_timeout(Duration::from_secs(20));
             let result = match tls {
                 Some(acceptor) => {
                     let stream =

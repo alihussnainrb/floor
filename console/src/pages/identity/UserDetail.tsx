@@ -288,11 +288,6 @@ function ProfileCard({ user, isSelf }: { user: User; isSelf: boolean }) {
             You can't remove your own operator access.
           </p>
         ) : null}
-        {update.error ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
-            {errorMessage(update.error)}
-          </p>
-        ) : null}
       </CardContent>
     </Card>
   )

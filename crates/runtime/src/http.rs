@@ -219,6 +219,9 @@ async fn invoke(
         );
     }
     let req = axum::http::Request::from_parts(parts, Full::new(body));
-    let resp = invoke::http(&s, loaded, "invoke", false, req).await;
+    let mut resp = invoke::http(&s, loaded, "invoke", false, req).await;
+    // Marks the worker's own answer, so clients can tell its 4xx/5xx from Floor refusing the call.
+    resp.headers_mut()
+        .insert("x-floor-worker", axum::http::HeaderValue::from_static("1"));
     resp.map(Body::new)
 }

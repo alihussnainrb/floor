@@ -30,7 +30,26 @@ fn skip(route: &str) -> bool {
         || route.ends_with("/auth/refresh")
         || route.starts_with("/v1/devices/token")
         || route.contains("/kv/")
+        // Workers' and products' data plane: thousands a minute, logged elsewhere.
+        || route.contains("/jobs/{id}/")
+        || route.ends_with("/queues/{queue}/jobs")
+        || route.ends_with("/queues/{queue}/claim")
+        || route.contains("/blobs/")
+        || route.ends_with("/realtime/publish")
+        || route.contains("openwa")
 }
+
+/// GETs that hand out credentials or start something: audited like changes.
+fn sensitive_get(path: &str) -> bool {
+    path.ends_with("/database/connection")
+        || path.ends_with("/cache/connection")
+        || path.ends_with("/link")
+}
+
+/// Audit rows being written at most; past it a row is dropped (and counted) rather than
+/// piling up tasks when the database is slow.
+static WRITING: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(256)));
 
 /// Verbs that end a route without an item, e.g. `POST /v1/auth/login`.
 const VERBS: &[&str] = &[
@@ -182,7 +201,9 @@ fn decode(s: &str) -> String {
 /// The layer: wraps the whole API, reads the caller from the response (auth puts it there).
 pub async fn record(State(db): State<PgPool>, req: Request, next: Next) -> Response {
     let method = req.method().clone();
-    if matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) {
+    if matches!(method, Method::GET | Method::HEAD | Method::OPTIONS)
+        && !(method == Method::GET && sensitive_get(req.uri().path()))
+    {
         return next.run(req).await;
     }
     let Some(route) = req
@@ -233,8 +254,14 @@ pub async fn record(State(db): State<PgPool>, req: Request, next: Next) -> Respo
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned),
     };
-    // Written in the background so a slow insert never delays the answer.
+    // Written in the background so a slow insert never delays the answer; bounded, so a
+    // flood can't pile up tasks.
+    let Ok(slot) = WRITING.clone().try_acquire_owned() else {
+        metrics::counter!("floor_audit_dropped_total").increment(1);
+        return res;
+    };
     tokio::spawn(async move {
+        let _slot = slot;
         if let Err(e) = insert(&db, &row).await {
             tracing::warn!(error = %e, action = %row.action, "writing the audit log failed");
         }

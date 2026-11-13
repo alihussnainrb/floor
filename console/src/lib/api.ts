@@ -164,6 +164,8 @@ export interface AuthRequestInfo {
   platform: boolean
   /** For an AI tool: floor:read or floor:write. */
   scope: string
+  /** For an AI tool: exactly where the browser goes back to. */
+  return_to: string
   project_slug: string
   project_name: string
   return_host: string

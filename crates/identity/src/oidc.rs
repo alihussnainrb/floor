@@ -292,7 +292,13 @@ async fn authorize_inner(
         return Ok(plain_error("redirect_uri isn't registered for this client"));
     }
     let state = q.state.as_deref();
+    // A self-registered AI tool's errors stay on Floor's page: anyone can register one, and
+    // its redirect would make Floor an open redirect.
+    let registered = client.project_id.is_none();
     let back = |error: &str, description: &str| {
+        if registered {
+            return plain_error(&format!("{error}: {description}"));
+        }
         Redirect::to(&with_query(
             &q.redirect_uri,
             &[
@@ -456,6 +462,11 @@ async fn request_info(
     Ok(Json(AuthRequestInfo {
         client_name: r.client.name.clone(),
         platform,
+        return_to: if platform {
+            r.redirect_uri.clone()
+        } else {
+            String::new()
+        },
         scope: if platform {
             r.scope.clone()
         } else {
@@ -699,7 +710,9 @@ async fn code_grant(
         // A code presented twice was probably intercepted: what it issued is revoked too
         // (RFC 6749 §4.1.2).
         let family: Option<Option<Uuid>> = sqlx::query_scalar(
-            "SELECT family_id FROM identity.oidc_codes WHERE code_hash = $1 AND used_at IS NOT NULL",
+            "UPDATE identity.oidc_codes SET reused_at = coalesce(reused_at, now())
+              WHERE code_hash = $1 AND used_at IS NOT NULL
+          RETURNING family_id",
         )
         .bind(tokens::hash(&code))
         .fetch_optional(&s.db)
@@ -799,12 +812,41 @@ async fn platform_token(
         Some(client.id),
     )
     .await?;
-    // The code remembers what it made, so a second use of it revokes the token.
+    // The code remembers what it made, so a second use of it revokes the token; and if the
+    // second use already came while this one was being made, the token stops now.
     sqlx::query("UPDATE identity.oidc_codes SET family_id = $2 WHERE code_hash = $1")
         .bind(tokens::hash(code))
         .bind(made.token.id)
         .execute(&s.db)
         .await?;
+    let reused = sqlx::query(
+        "UPDATE identity.access_tokens SET revoked_at = now()
+          WHERE id = $1 AND EXISTS (SELECT 1 FROM identity.oidc_codes
+                                     WHERE code_hash = $2 AND reused_at IS NOT NULL)",
+    )
+    .bind(made.token.id)
+    .bind(tokens::hash(code))
+    .execute(&s.db)
+    .await?
+    .rows_affected();
+    if reused > 0 {
+        return Err(OAuthError::grant(
+            "the code was used twice; its token is revoked",
+        ));
+    }
+    events::record_pool(
+        &s.db,
+        user_id,
+        "token_created",
+        &format!(
+            "{} signed in ({}, {})",
+            client.name,
+            made.token.prefix,
+            made.token.scope.as_str()
+        ),
+        &made.token.email,
+    )
+    .await;
     sqlx::query("UPDATE identity.oidc_clients SET last_used_at = now() WHERE id = $1")
         .bind(client.id)
         .execute(&s.db)
@@ -1038,6 +1080,18 @@ async fn revoke(
     Form(p): Form<RevokeParams>,
 ) -> std::result::Result<StatusCode, OAuthError> {
     let client = authenticate_client(&s, &headers, p.client_id, p.client_secret).await?;
+    // An AI tool signing out: its access token stops (only one it was given).
+    if p.token.starts_with(crate::access_tokens::PREFIX) {
+        sqlx::query(
+            "UPDATE identity.access_tokens SET revoked_at = now()
+             WHERE token_hash = $1 AND client_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(tokens::hash(&p.token))
+        .bind(client.id)
+        .execute(&s.db)
+        .await?;
+        return Ok(StatusCode::OK);
+    }
     sqlx::query(
         "UPDATE identity.refresh_tokens SET revoked_at = now()
          WHERE revoked_at IS NULL AND client_id = $2

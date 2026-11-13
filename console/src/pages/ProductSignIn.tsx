@@ -39,7 +39,12 @@ export function ProductSignIn() {
     setError(null)
     try {
       const res = await api.authRequestLogin(requestId, email, password, remember)
-      window.location.assign(res.redirect)
+      // Only ever back to a web address or this machine: never a script or local scheme.
+      const next = new URL(res.redirect, window.location.href)
+      if (next.protocol !== 'https:' && next.protocol !== 'http:') {
+        throw new Error("This app's return address isn't a web address, so Floor won't go there.")
+      }
+      window.location.assign(next.toString())
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 401
@@ -101,9 +106,16 @@ export function ProductSignIn() {
               </h1>
               <p className="m-0 text-subtle">
                 {agent
-                  ? `${info.data.client_name} will be able to ${can} Floor as you for 30 days. You'll go back to it at ${info.data.return_host}.`
+                  ? `This AI tool calls itself “${info.data.client_name}”. It will be able to ${can} Floor as you for 30 days.`
                   : `Use your InLights account. You'll go back to ${info.data.return_host} after signing in.`}
               </p>
+              {agent ? (
+                <div className="mt-1 rounded-lg border border-warning-border bg-warning-bg px-3 py-2.5 text-[13px] text-warning-ink">
+                  <strong>Only continue if you started this</strong> from Claude Code, Codex or
+                  another tool on your machine. Your sign-in goes back to{' '}
+                  <span className="font-mono break-all">{info.data.return_to || info.data.return_host}</span>.
+                </div>
+              ) : null}
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ps-email">Email</Label>

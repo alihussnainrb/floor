@@ -302,9 +302,17 @@ pub async fn verify(s: &ReleasesState, slug: &str, id: Uuid) -> Result<Release> 
     }
     let (s2, slug2) = (s.clone(), slug.to_owned());
     let task = tokio::spawn(async move {
-        let r = verify_now(&s2, &slug2, id).await;
-        s2.verifying.lock().expect("verifying lock").remove(&id);
-        r
+        // Taken off the list however the check ends, a panic included.
+        struct Done(ReleasesState, Uuid);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                if let Ok(mut g) = self.0.verifying.lock() {
+                    g.remove(&self.1);
+                }
+            }
+        }
+        let _done = Done(s2.clone(), id);
+        verify_now(&s2, &slug2, id).await
     });
     match tokio::time::timeout(std::time::Duration::from_secs(20), task).await {
         Ok(joined) => {
