@@ -7,6 +7,7 @@ mod gateway;
 mod identity;
 mod ingest;
 mod jobs;
+mod media;
 mod messaging;
 mod push;
 mod realtime;
@@ -32,6 +33,7 @@ use crate::gateway::GatewayCmd;
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::ingest::IngestCmd;
 use crate::jobs::{CronCmd, JobsCmd};
+use crate::media::MediaCmd;
 use crate::messaging::{EmailCmd, MessagesCmd, TemplatesCmd};
 use crate::push::PushCmd;
 use crate::realtime::RealtimeCmd;
@@ -148,6 +150,9 @@ enum Command {
     Workers(WorkersCmd),
     /// Build and deploy the workers described in floor.toml.
     Deploy(DeployArgs),
+    /// Cameras, viewer leases, snapshots and recordings.
+    #[command(subcommand, alias = "camera")]
+    Media(MediaCmd),
 }
 
 #[derive(Subcommand)]
@@ -253,6 +258,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Gateway(cmd) => gateway::gateway(&client, cmd, cli.json).await,
         Command::Workers(cmd) => workers::workers(&client, cmd, cli.json).await,
         Command::Deploy(args) => workers::deploy(&client, args, cli.json).await,
+        Command::Media(cmd) => media::media(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

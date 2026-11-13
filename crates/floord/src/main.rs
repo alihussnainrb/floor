@@ -150,6 +150,32 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         emqx_api_secret: r.emqx_api_secret.as_ref().map(|s| s.expose().to_owned()),
     }));
 
+    let media_cfg = match &cfg.media {
+        Some(m) => floor_media::MediaConfig {
+            api_url: m.api_url.clone(),
+            whep_base: m.whep_base.clone(),
+            rtsp_url: m.rtsp_url.clone(),
+            ffmpeg: m.ffmpeg.clone(),
+            mtx_recordings_path: m.mtx_recordings_path.clone(),
+            recordings_dir: m.recordings_dir.clone(),
+            segment: m.segment.clone(),
+            weak_kbps: m.weak_kbps,
+            ..floor_media::MediaConfig::dev()
+        },
+        None => floor_media::MediaConfig::dev(),
+    };
+    let media = floor_media::MediaState::new(
+        db.clone(),
+        secrets.clone(),
+        media_cfg,
+        realtime.clone(),
+        &cfg.server.public_url,
+    )?
+    .with_data(data.clone());
+    if cfg.media.is_some() {
+        media.spawn_workers();
+    }
+
     let runtime = floor_runtime::RuntimeState::new(
         db.clone(),
         secrets.clone(),
@@ -172,6 +198,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         server::AppParts {
             gateway: gateway.clone(),
             runtime,
+            media,
             data,
             jobs,
             realtime,

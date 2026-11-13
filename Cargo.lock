@@ -1537,6 +1537,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "floor-media"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "floor-api",
+ "floor-core",
+ "floor-data",
+ "floor-identity",
+ "floor-realtime",
+ "http-body-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "floor-notify"
 version = "0.1.0"
 dependencies = [
@@ -1672,6 +1697,7 @@ dependencies = [
  "floor-gateway",
  "floor-identity",
  "floor-jobs",
+ "floor-media",
  "floor-notify",
  "floor-realtime",
  "floor-runtime",

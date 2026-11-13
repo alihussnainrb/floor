@@ -25,6 +25,7 @@ use floor_data::DataState;
 use floor_gateway::GatewayState;
 use floor_identity::{IdentityState, require_operator, require_project_caller};
 use floor_jobs::JobsState;
+use floor_media::MediaState;
 use floor_notify::NotifyState;
 use floor_realtime::RealtimeState;
 use floor_runtime::RuntimeState;
@@ -47,6 +48,7 @@ pub struct AppParts {
     pub notify: NotifyState,
     pub gateway: GatewayState,
     pub runtime: RuntimeState,
+    pub media: MediaState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -62,6 +64,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_realtime::control::router(parts.realtime.clone()))
         .merge(floor_webhooks::http::project_router(parts.webhooks.clone()))
         .merge(floor_runtime::http::project_router(parts.runtime.clone()))
+        .merge(floor_media::http::project_router(parts.media.clone()))
         .merge(floor_notify::http::project_router(parts.notify.clone()))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
@@ -76,6 +79,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_notify::http::operator_router(parts.notify.clone()))
         .merge(floor_gateway::http::operator_router(parts.gateway))
         .merge(floor_runtime::http::operator_router(parts.runtime))
+        .merge(floor_media::http::operator_router(parts.media))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))

@@ -105,6 +105,9 @@ Topic conventions (from [architecture.md](architecture.md)):
 `publish:sl/SL-GW-0142/cam1:jwt:<token>`; WHIP: `Authorization: Bearer <token>`). Other paths
 are refused.
 
+Cameras registered with `floor media add` follow the `media.push` setting in the desired config
+(below): push the streams it lists and stop the others ([docs/media.md](media.md)).
+
 ## Configuration
 
 Floor keeps a **desired** config per device and publishes it **retained** on

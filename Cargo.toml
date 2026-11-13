@@ -14,6 +14,7 @@ members = [
     "crates/notify",
     "crates/gateway",
     "crates/runtime",
+    "crates/media",
     "crates/floord",
     "cli",
 ]
@@ -38,6 +39,7 @@ floor-webhooks = { path = "crates/webhooks" }
 floor-notify = { path = "crates/notify" }
 floor-gateway = { path = "crates/gateway" }
 floor-runtime = { path = "crates/runtime" }
+floor-media = { path = "crates/media" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"

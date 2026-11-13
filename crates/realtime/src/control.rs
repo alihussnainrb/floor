@@ -42,18 +42,34 @@ async fn patch_config(
     Path((slug, hw)): Path<(String, String)>,
     Json(body): Json<PatchConfig>,
 ) -> Result<Json<DeviceConfig>> {
-    let (config, message) =
-        control::patch_config(&s.identity.db, &slug, &hw, body, &p.actor()).await?;
-    let topic = control::config_topic(&slug, &hw);
-    if let Err(e) = s.bridge.publish(&topic, &message, true).await {
-        tracing::warn!(%topic, error = %e, "desired config saved; it goes out when the bridge reconnects");
+    Ok(Json(
+        s.patch_device_config(&slug, &hw, body, &p.actor()).await?,
+    ))
+}
+
+impl RealtimeState {
+    /// Change a device's desired config: saved, published retained on its config topic (or when
+    /// the bridge reconnects), and announced on the project's `devices` channel.
+    pub async fn patch_device_config(
+        &self,
+        slug: &str,
+        hw: &str,
+        patch: PatchConfig,
+        actor: &str,
+    ) -> Result<DeviceConfig> {
+        let (config, message) =
+            control::patch_config(&self.identity.db, slug, hw, patch, actor).await?;
+        let topic = control::config_topic(slug, hw);
+        if let Err(e) = self.bridge.publish(&topic, &message, true).await {
+            tracing::warn!(%topic, error = %e, "desired config saved; it goes out when the bridge reconnects");
+        }
+        self.hub.publish(
+            slug,
+            "devices".into(),
+            json!({ "type": "device.config", "device": hw, "version": config.version }),
+        );
+        Ok(config)
     }
-    s.hub.publish(
-        &slug,
-        "devices".into(),
-        json!({ "type": "device.config", "device": hw, "version": config.version }),
-    );
-    Ok(Json(config))
 }
 
 #[derive(Debug, Deserialize)]

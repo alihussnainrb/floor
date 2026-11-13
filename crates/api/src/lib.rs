@@ -2160,6 +2160,158 @@ pub struct WorkerLog {
     pub invocation_id: Uuid,
 }
 
+// --- media ---------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraStatus {
+    /// Publishing at a healthy bitrate.
+    Live,
+    /// Publishing, but below the weak-signal bitrate.
+    Weak,
+    /// Asked to push (a viewer, recording or always-on) and not publishing yet.
+    Starting,
+    /// Asked to push for over 30 s and still not publishing: the device or its uplink is down.
+    Offline,
+    /// Nobody is watching; an on-demand camera doesn't push.
+    Idle,
+}
+
+/// A camera: a stream a project's device pushes to MediaMTX at `<project>/<device>/<stream>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Camera {
+    pub id: Uuid,
+    pub project: String,
+    /// Unique in the project, e.g. `gate-1-entry`.
+    pub name: String,
+    pub label: String,
+    /// The device that pushes it (its hardware id).
+    pub device: String,
+    pub stream: String,
+    /// MediaMTX path: `<project>/<device>/<stream>`.
+    pub path: String,
+    /// Push only while someone holds a viewer lease.
+    pub on_demand: bool,
+    /// Keep recordings (it then pushes all the time).
+    pub record: bool,
+    pub record_days: i32,
+    pub status: CameraStatus,
+    pub bitrate_kbps: Option<i64>,
+    /// Viewers watching now (MediaMTX readers).
+    pub readers: i64,
+    /// Open viewer leases.
+    pub leases: i64,
+    /// Tracks being published, e.g. `H264`.
+    pub tracks: Vec<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub live_since: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateCamera {
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+    /// Hardware id of the project's device that pushes the stream.
+    pub device: String,
+    /// Sub-path under the device, e.g. `cam1`.
+    pub stream: String,
+    #[serde(default = "default_true")]
+    pub on_demand: bool,
+    #[serde(default)]
+    pub record: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_days: Option<i32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateCamera {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_demand: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_days: Option<i32>,
+}
+
+/// Ask to watch cameras: they push while the lease is renewed (every 30 s; it lapses after 60).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateLease {
+    /// Camera names in the project.
+    pub cameras: Vec<String>,
+    /// Who is watching, shown in the console: a person's name, `Control room wall`.
+    #[serde(default)]
+    pub viewer: String,
+    /// Never lapses until ended (a control-room wall). Operators and service tokens only.
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// A viewer lease, with what the player needs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ViewerLease {
+    pub id: Uuid,
+    pub project: String,
+    pub viewer: String,
+    pub held_by: String,
+    pub pinned: bool,
+    pub cameras: Vec<LeaseCamera>,
+    /// Bearer token for MediaMTX: read (WHEP) on these cameras only.
+    pub token: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub token_expires_at: OffsetDateTime,
+    /// Renew before this; `None` when pinned.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+    pub renew_every_secs: u64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LeaseCamera {
+    pub name: String,
+    pub label: String,
+    pub path: String,
+    /// POST an SDP offer here with `Authorization: Bearer <token>` (WHEP).
+    pub whep_url: String,
+}
+
+/// A recorded segment kept in object storage.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Recording {
+    pub id: Uuid,
+    pub camera: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+    pub size_bytes: i64,
+    /// The object's key in the project's blob storage.
+    pub key: String,
+    /// A signed link to download or play it (1 hour).
+    pub url: Option<String>,
+}
+
+/// The media plane at a glance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaOverview {
+    /// MediaMTX answered the last status check.
+    pub mediamtx: bool,
+    pub cameras: i64,
+    pub live: i64,
+    pub weak: i64,
+    pub idle: i64,
+    pub offline: i64,
+    pub readers: i64,
+    pub leases: i64,
+    pub in_kbps: i64,
+    pub recording: i64,
+    pub recordings_bytes: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

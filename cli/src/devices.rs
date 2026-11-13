@@ -90,6 +90,13 @@ pub enum DevicesCmd {
         /// Seconds between health reports while staying.
         #[arg(long, default_value_t = 10)]
         health_every: u64,
+        /// Act as a camera: push a test pattern with this ffmpeg for each stream the desired
+        /// config's `media.push` lists, and stop when it's removed.
+        #[arg(long, value_name = "FFMPEG")]
+        camera: Option<String>,
+        /// MediaMTX's RTSP listener for --camera.
+        #[arg(long, default_value = "rtsp://127.0.0.1:8554")]
+        rtsp: String,
     },
 }
 
@@ -397,6 +404,8 @@ pub async fn devices(
             token_only,
             stay,
             health_every,
+            camera,
+            rtsp,
         } => {
             simulate(
                 endpoint,
@@ -408,6 +417,7 @@ pub async fn devices(
                 token_only,
                 stay,
                 health_every,
+                camera.map(|ffmpeg| (ffmpeg, rtsp)),
             )
             .await?
         }
@@ -546,8 +556,10 @@ async fn simulate(
     token_only: bool,
     stay: u64,
     health_every: u64,
+    camera: Option<(String, String)>,
 ) -> anyhow::Result<()> {
     let anon = Client::new(endpoint, None)?;
+    let mut pushing: std::collections::BTreeMap<String, tokio::process::Child> = Default::default();
     // With --token-only, progress goes to stderr so stdout is just the JSON.
     macro_rules! println {
         ($($t:tt)*) => {
@@ -698,6 +710,45 @@ async fn simulate(
                         // Apply the desired config and report what now runs.
                         let desired: serde_json::Value = serde_json::from_slice(&p.payload).unwrap_or_default();
                         println!("  config v{} received: {}", desired["version"], desired["config"]);
+                        if let Some((ffmpeg, rtsp)) = &camera {
+                            let want: std::collections::BTreeSet<String> = desired["config"]["media.push"]
+                                .as_array()
+                                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                                .unwrap_or_default();
+                            let stop: Vec<String> = pushing.keys().filter(|s| !want.contains(*s)).cloned().collect();
+                            for s in stop {
+                                if let Some(mut child) = pushing.remove(&s) {
+                                    child.kill().await.ok();
+                                    println!("  camera {s}: stopped pushing");
+                                }
+                            }
+                            for s in want {
+                                if pushing.contains_key(&s) {
+                                    continue;
+                                }
+                                let base = rtsp.trim_end_matches('/');
+                                let (scheme, rest) = base.split_once("://").unwrap_or(("rtsp", base));
+                                let url = format!("{scheme}://{rest}/{project}/{hw}/{s}?jwt={}", token.access_token);
+                                let child = tokio::process::Command::new(ffmpeg)
+                                    .args([
+                                        "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi",
+                                        "-i", "testsrc=size=640x360:rate=15", "-c:v", "libx264",
+                                        "-preset", "ultrafast", "-tune", "zerolatency", "-g", "30",
+                                        "-b:v", "600k", "-pix_fmt", "yuv420p", "-f", "rtsp",
+                                        "-rtsp_transport", "tcp", &url,
+                                    ])
+                                    .stdin(std::process::Stdio::null())
+                                    .kill_on_drop(true)
+                                    .spawn();
+                                match child {
+                                    Ok(c) => {
+                                        println!("  camera {s}: pushing to {project}/{hw}/{s}");
+                                        pushing.insert(s, c);
+                                    }
+                                    Err(e) => println!("  camera {s}: can't start {ffmpeg}: {e}"),
+                                }
+                            }
+                        }
                         client.publish(&state_topic, QoS::AtLeastOnce, true, desired.to_string()).await?;
                     }
                     Ok(Event::Incoming(Packet::Publish(p))) if p.topic == own => {
@@ -717,6 +768,9 @@ async fn simulate(
                 },
             }
         }
+    }
+    for (_, mut child) in pushing {
+        child.kill().await.ok();
     }
     client.disconnect().await.ok();
     // Let the DISCONNECT reach the broker before the process exits.

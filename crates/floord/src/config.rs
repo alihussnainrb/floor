@@ -28,8 +28,49 @@ pub struct Config {
     pub gateway: Option<GatewayConfig>,
     #[serde(default)]
     pub runtime: RuntimeConfig,
+    /// The media control plane over MediaMTX; unset turns it off.
+    pub media: Option<MediaConfig>,
     #[serde(default)]
     pub log: LogConfig,
+}
+
+/// Cameras, viewer leases, snapshots and recording over MediaMTX.
+#[derive(Debug, Deserialize)]
+pub struct MediaConfig {
+    /// MediaMTX's control API, e.g. `http://127.0.0.1:9997`.
+    pub api_url: String,
+    /// Where viewers reach WHEP: a gateway `media` route (`https://media.inlights.ai`).
+    pub whep_base: String,
+    /// MediaMTX's RTSP listener as floord reaches it, for snapshots.
+    #[serde(default = "default_rtsp")]
+    pub rtsp_url: String,
+    /// ffmpeg for snapshots; unset turns snapshots off.
+    pub ffmpeg: Option<String>,
+    /// The recordings folder as MediaMTX sees it...
+    #[serde(default = "default_mtx_recordings")]
+    pub mtx_recordings_path: String,
+    /// ...and as floord sees it; unset leaves recordings on MediaMTX's disk.
+    pub recordings_dir: Option<PathBuf>,
+    #[serde(default = "default_segment")]
+    pub segment: String,
+    #[serde(default = "default_weak_kbps")]
+    pub weak_kbps: i64,
+}
+
+fn default_rtsp() -> String {
+    "rtsp://127.0.0.1:8554".into()
+}
+
+fn default_mtx_recordings() -> String {
+    "/recordings".into()
+}
+
+fn default_segment() -> String {
+    "5m".into()
+}
+
+fn default_weak_kbps() -> i64 {
+    300
 }
 
 /// Workers (WebAssembly components) run inside floord.

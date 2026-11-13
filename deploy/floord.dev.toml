@@ -69,6 +69,16 @@ mqtts = "127.0.0.1:8883"
 media_upstream = "http://127.0.0.1:8889"
 mqtt_upstream = "127.0.0.1:1883"
 
+# Cameras over the dev MediaMTX (deploy/compose.yml). Recordings land in deploy/.data/recordings
+# (mounted into MediaMTX as /recordings) and go to the dev Garage bucket.
+[media]
+api_url = "http://127.0.0.1:9997"
+whep_base = "http://127.0.0.1:8889"
+rtsp_url = "rtsp://127.0.0.1:8554"
+ffmpeg = "ffmpeg"
+recordings_dir = "deploy/.data/recordings"
+segment = "1m"
+
 [security]
 master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="
 admin_token = "floor-dev-admin-token-change-me-0000"

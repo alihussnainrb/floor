@@ -132,7 +132,10 @@ services:
   mediamtx:
     <<: *restart
     image: bluenviron/mediamtx:1.21.2
-    volumes: ["./mediamtx/mediamtx.yml:/mediamtx.yml:ro"]
+    volumes:
+      - "./mediamtx/mediamtx.yml:/mediamtx.yml:ro"
+      # Recorded segments; floord uploads finished ones to blob storage (docs/media.md).
+      - "./.data/recordings:/recordings"
     environment:
       MTX_AUTHJWTJWKS: ${FLOOR_JWKS_URL:-http://host.docker.internal:8080/.well-known/jwks.json}
     ports:

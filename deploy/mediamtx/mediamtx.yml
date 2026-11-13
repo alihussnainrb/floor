@@ -18,16 +18,16 @@ webrtcAddress: :8889
 webrtcLocalUDPAddress: :8189
 webrtcAdditionalHosts: [127.0.0.1]
 
-# Publishing needs a Floor device token (?jwt=<token> or the password), checked against
-# Floor's JWKS; its `mediamtx_permissions` claim allows only <project>/<hardware_id>.
-# Reading stays open in dev until viewer tokens arrive with the media module (Phase 7).
+# Every client presents a Floor token, checked against Floor's JWKS; its
+# `mediamtx_permissions` claim says what it may do:
+# - devices publish under <project>/<hardware_id> (device tokens);
+# - viewers read the cameras of their lease (viewer tokens from POST /v1/projects/<p>/media/leases);
+# - floord itself uses the API with a token of its own.
+# Only metrics stay open (bound to 127.0.0.1 in compose).
 authMethod: jwt
 authJWTJWKS: http://host.docker.internal:8080/.well-known/jwks.json
 authJWTClaimKey: mediamtx_permissions
 authJWTExclude:
-  - action: read
-  - action: playback
-  - action: api
   - action: metrics
 
 pathDefaults:
