@@ -52,6 +52,63 @@ fn registry_of(image: &str) -> &str {
     }
 }
 
+/// The previews' network, `<network>-previews`: made on first use, and joined by floord's own
+/// container (when floord runs in one) so the gateway can reach the previews in it.
+async fn preview_network(s: &DeploysState, base: &str) -> Result<String> {
+    let docker = s.docker()?;
+    let name = format!("{base}-previews");
+    if docker
+        .inspect_network(
+            &name,
+            None::<bollard::query_parameters::InspectNetworkOptions>,
+        )
+        .await
+        .is_err()
+    {
+        let made = docker
+            .create_network(bollard::models::NetworkCreateRequest {
+                name: name.clone(),
+                driver: Some("bridge".into()),
+                labels: Some(HashMap::from([(
+                    "floor.purpose".to_owned(),
+                    "previews".to_owned(),
+                )])),
+                ..Default::default()
+            })
+            .await;
+        // Two first previews at once: the second finds it made.
+        if let Err(e) = made
+            && docker
+                .inspect_network(
+                    &name,
+                    None::<bollard::query_parameters::InspectNetworkOptions>,
+                )
+                .await
+                .is_err()
+        {
+            return Err(docker_err("creating the previews' network failed", e));
+        }
+    }
+    // Inside Docker, HOSTNAME is floord's container id.
+    if let Ok(me) = std::env::var("HOSTNAME") {
+        let joined = docker
+            .connect_network(
+                &name,
+                bollard::models::NetworkConnectRequest {
+                    container: me,
+                    ..Default::default()
+                },
+            )
+            .await;
+        if let Err(e) = joined
+            && !e.to_string().contains("already exists")
+        {
+            tracing::debug!(error = %e, network = %name, "floord didn't join the previews' network");
+        }
+    }
+    Ok(name)
+}
+
 fn docker_err(what: &str, e: bollard::errors::Error) -> Error {
     Error::invalid(format!("{what}: {e}"))
 }
@@ -177,7 +234,16 @@ pub async fn start(
         cap_drop: Some(vec!["NET_RAW".into()]),
         ..Default::default()
     };
-    match &s.config.docker_network {
+    // A pull request's code runs apart from production: previews get a network of their own,
+    // where Postgres, floord's other daemons and production apps can't be reached by name.
+    let network = match &s.config.docker_network {
+        Some(net) if environment == "preview" => Some(preview_network(s, net).await?),
+        other => other.clone(),
+    };
+    if environment == "preview" {
+        host.nano_cpus = Some(1_000_000_000);
+    }
+    match &network {
         Some(net) => host.network_mode = Some(net.clone()),
         None => {
             host.port_bindings = Some(HashMap::from([(
@@ -216,7 +282,7 @@ pub async fn start(
             .await
             .map_err(|e| docker_err("starting the container failed", e))?;
         event(s, id, "info", format!("Started {name}")).await;
-        Ok::<_, Error>(match &s.config.docker_network {
+        Ok::<_, Error>(match &network {
             Some(_) => format!("http://{name}:{port}"),
             None => {
                 let info = docker

@@ -76,7 +76,8 @@ impl Cache {
 pub async fn reload(s: &DeploysState) -> Result<()> {
     type Site = (String, String, Uuid, Option<String>, Option<bool>);
     let rows: Vec<Site> = sqlx::query_as(
-        "SELECT a.hostname, p.slug, d.id, d.artifact->>'prefix', (t.settings->>'spa')::boolean
+        "SELECT a.hostname, p.slug, d.id, d.artifact->>'prefix',
+                (coalesce(d.settings, t.settings)->>'spa')::boolean
            FROM deploys.active a
            JOIN deploys.deployments d ON d.id = a.deployment_id
            JOIN deploys.targets t ON t.id = a.target_id
@@ -119,7 +120,9 @@ fn clean(path: &std::path::Path) -> Option<String> {
 }
 
 /// Unpack a `.tar.gz` into (path, bytes), refusing anything that escapes the site.
-pub fn unpack(gz: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+/// Unpack a site's `.tar.gz` into `dir` (on disk, not in memory: a site can be a gigabyte).
+/// Returns each file's path in the site and size.
+pub fn unpack(gz: &[u8], dir: &std::path::Path) -> Result<Vec<(String, u64)>> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(gz));
     let mut out = Vec::new();
     let mut total = 0u64;
@@ -142,11 +145,13 @@ pub fn unpack(gz: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
                 "a site is at most {MAX_FILES} files and 1 GB unpacked"
             )));
         }
-        let mut body = Vec::with_capacity(entry.size() as usize);
-        entry
-            .read_to_end(&mut body)
+        // Files are numbered on disk: the site's own paths never become local paths.
+        let local = dir.join(out.len().to_string());
+        let mut file = std::fs::File::create(&local).map_err(|e| Error::Internal(e.into()))?;
+        let size = entry.size();
+        let written = std::io::copy(&mut (&mut entry).take(size), &mut file)
             .map_err(|e| Error::invalid(format!("unreadable archive: {e}")))?;
-        out.push((path, body));
+        out.push((path, written));
     }
     if out.is_empty() {
         return Err(Error::invalid("the archive has no files"));
@@ -154,23 +159,29 @@ pub fn unpack(gz: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     Ok(out)
 }
 
-/// Store an unpacked site under `prefix`. Returns (files, bytes).
+/// Store a site unpacked into `dir` under `prefix`, a few files at a time. Returns (files,
+/// bytes).
 pub async fn store(
     s: &DeploysState,
     project: &str,
     prefix: &str,
-    files: Vec<(String, Vec<u8>)>,
+    dir: &std::path::Path,
+    files: Vec<(String, u64)>,
 ) -> Result<(usize, u64)> {
     let n = files.len();
-    let bytes: u64 = files.iter().map(|f| f.1.len() as u64).sum();
-    futures_util::stream::iter(files)
-        .map(|(path, body)| {
+    let bytes: u64 = files.iter().map(|f| f.1).sum();
+    futures_util::stream::iter(files.into_iter().enumerate())
+        .map(|(i, (path, _))| {
             let key = format!("{prefix}{path}");
+            let local = dir.join(i.to_string());
             async move {
+                let body = tokio::fs::read(&local)
+                    .await
+                    .map_err(|e| Error::Internal(e.into()))?;
                 floor_data::blob::put_bytes(&s.data, project, &key, body, content_type(&path)).await
             }
         })
-        .buffer_unordered(16)
+        .buffer_unordered(8)
         .try_collect::<Vec<()>>()
         .await?;
     Ok((n, bytes))

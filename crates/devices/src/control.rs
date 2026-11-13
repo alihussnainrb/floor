@@ -427,6 +427,7 @@ pub async fn commands(
 
 /// Commands nobody answered in time; returns them (with project) so they can be announced.
 pub async fn expire_commands(db: &PgPool) -> Result<Vec<(String, Command)>> {
+    // One statement: expire, then read them back together (not one query per command).
     let ids: Vec<(Uuid, String)> = sqlx::query_as(
         "UPDATE devices.commands c SET status = 'timed_out', answered_at = now()
          FROM devices.devices d, core.projects p
@@ -436,11 +437,22 @@ pub async fn expire_commands(db: &PgPool) -> Result<Vec<(String, Command)>> {
     )
     .fetch_all(db)
     .await?;
-    let mut out = Vec::with_capacity(ids.len());
-    for (id, slug) in ids {
-        out.push((slug, command(db, id).await?));
+    if ids.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(out)
+    let wanted: Vec<Uuid> = ids.iter().map(|(id, _)| *id).collect();
+    let rows: Vec<CommandRow> = sqlx::query_as(select_commands!("WHERE c.id = ANY($1)"))
+        .bind(&wanted)
+        .fetch_all(db)
+        .await?;
+    let slugs: std::collections::HashMap<Uuid, String> = ids.into_iter().collect();
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            let c: Command = r.into();
+            slugs.get(&c.id).map(|s| (s.clone(), c))
+        })
+        .collect())
 }
 
 /// Drop commands older than 30 days.

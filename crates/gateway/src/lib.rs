@@ -201,6 +201,8 @@ pub struct GatewayState {
     health: Arc<RwLock<HashMap<String, bool>>>,
     /// Wakes the certificate worker.
     wake: Arc<Notify>,
+    /// The fingerprint of the routes the table was last built from.
+    loaded: Arc<std::sync::atomic::AtomicU64>,
     acme_account: Arc<tokio::sync::Mutex<Option<instant_acme::Account>>>,
     mqtt_open: Arc<AtomicI64>,
     floor: Upstream,
@@ -248,6 +250,7 @@ impl GatewayState {
             limiter: Arc::default(),
             health: Arc::default(),
             wake: Arc::default(),
+            loaded: Arc::default(),
             acme_account: Arc::default(),
             mqtt_open: Arc::default(),
             floor,
@@ -295,9 +298,17 @@ impl GatewayState {
             .any(|n| n.contains(&peer))
     }
 
-    /// Rebuild the routing table from the database and wake the certificate worker.
+    /// Rebuild the routing table from the database and wake the certificate worker, when the
+    /// routes (or their projects' hostnames) changed since last time.
     pub async fn reload(&self) -> anyhow::Result<()> {
-        let rows = routes::rows(&self.db, "", None).await?;
+        let rows = routes::routing_rows(&self.db).await?;
+        let print = routes::fingerprint(&rows);
+        let last = self
+            .loaded
+            .swap(print, std::sync::atomic::Ordering::Relaxed);
+        if last == print && last != 0 {
+            return Ok(());
+        }
         let list = rows
             .iter()
             .filter_map(|r| routes::to_route(self, r))

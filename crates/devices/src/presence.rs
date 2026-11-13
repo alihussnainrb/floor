@@ -173,8 +173,14 @@ pub async fn set_health(
     .await?)
 }
 
-/// Make the database agree with the broker's list of connected usernames.
-pub async fn reconcile(db: &PgPool, connected: &HashSet<String>) -> Result<Vec<Change>> {
+/// Make the database agree with the broker's list of connected usernames, taken at `as_of`.
+/// A connect or disconnect event newer than the list wins: the list is a snapshot, and a
+/// device may have come or gone while it was being fetched.
+pub async fn reconcile(
+    db: &PgPool,
+    connected: &HashSet<String>,
+    as_of: OffsetDateTime,
+) -> Result<Vec<Change>> {
     let rows: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
         "SELECT d.id, p.slug, d.hardware_id, d.online
          FROM devices.devices d JOIN core.projects p ON p.id = d.project_id",
@@ -188,17 +194,26 @@ pub async fn reconcile(db: &PgPool, connected: &HashSet<String>) -> Result<Vec<C
         if is_connected == online {
             continue;
         }
-        sqlx::query(
+        let changed = sqlx::query(
             "UPDATE devices.devices SET online = $2,
                     connected_at = CASE WHEN $2 THEN $3 ELSE connected_at END,
                     last_seen_at = CASE WHEN $2 THEN greatest(last_seen_at, $3) ELSE last_seen_at END
-             WHERE id = $1",
+             WHERE id = $1 AND online = $5
+               AND (connected_at IS NULL OR connected_at <= $4)
+               AND NOT EXISTS (SELECT 1 FROM devices.presence_events e
+                                WHERE e.device_id = $1 AND e.at > $4)",
         )
         .bind(device_id)
         .bind(is_connected)
         .bind(now)
+        .bind(as_of)
+        .bind(online)
         .execute(db)
-        .await?;
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            continue;
+        }
         let c = Change {
             device_id,
             project,

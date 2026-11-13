@@ -127,12 +127,27 @@ async fn presence_follows_broker_events(db: PgPool) {
     assert_eq!(health["rssi_dbm"], -70);
 
     // The broker says it is connected after all: reconcile fixes it.
-    let changes = presence::reconcile(&db, &HashSet::from(["sl:SL-GW-1".to_owned()]))
-        .await
-        .unwrap();
+    let changes = presence::reconcile(
+        &db,
+        &HashSet::from(["sl:SL-GW-1".to_owned()]),
+        time::OffsetDateTime::now_utc(),
+    )
+    .await
+    .unwrap();
     assert_eq!(changes.len(), 1);
     assert!(
-        presence::reconcile(&db, &HashSet::from(["sl:SL-GW-1".to_owned()]))
+        presence::reconcile(
+            &db,
+            &HashSet::from(["sl:SL-GW-1".to_owned()]),
+            time::OffsetDateTime::now_utc()
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    // A broker list taken before the latest event doesn't undo it.
+    assert!(
+        presence::reconcile(&db, &HashSet::new(), t(0))
             .await
             .unwrap()
             .is_empty()

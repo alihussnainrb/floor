@@ -64,6 +64,34 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
         }
     }
     let note = format!("{NOTE_PREFIX}{} {}", v.target, v.environment);
+    // What this target's environment serves now: when its hostname changed, the old route
+    // (and a preview's old hostname) go, rather than staying orphaned.
+    let current: Option<(Option<Uuid>, String)> = sqlx::query_as(
+        "SELECT route_id, hostname FROM deploys.active
+          WHERE target_id = $1 AND environment = $2 AND pr = $3",
+    )
+    .bind(v.target_id)
+    .bind(v.environment)
+    .bind(v.pr)
+    .fetch_optional(&s.db)
+    .await?;
+    if let Some((old_route, old_host)) = &current
+        && !old_host.is_empty()
+        && old_host != v.hostname
+    {
+        if let Some(id) = old_route {
+            match floor_gateway::routes::delete(&s.gateway, *id).await {
+                Ok(()) | Err(Error::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if v.environment == "preview" {
+            sqlx::query("DELETE FROM core.project_hostnames WHERE hostname = $1")
+                .bind(old_host)
+                .execute(&s.db)
+                .await?;
+        }
+    }
     let (kind, upstreams, worker) = match v.kind {
         DeployKind::Site => (RouteKind::Floor, Vec::new(), None),
         DeployKind::App => (
@@ -86,6 +114,15 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
             return Err(Error::conflict(format!(
                 "{} already has a gateway route that deploys doesn't manage; remove it first",
                 v.hostname
+            )));
+        }
+        // Another target's route: two targets can't share a hostname, and unserving one mustn't
+        // take the other's route with it.
+        Some(r) if r.note != note => {
+            return Err(Error::conflict(format!(
+                "{} is already served by {}; give this target another hostname",
+                v.hostname,
+                r.note.trim_start_matches(NOTE_PREFIX)
             )));
         }
         Some(r) if r.kind == kind => {

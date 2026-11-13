@@ -390,10 +390,11 @@ async fn connected_usernames(cfg: &BridgeConfig) -> Result<Option<HashSet<String
 }
 
 async fn reconcile(s: &RealtimeState, cfg: &BridgeConfig) -> Result<Option<String>> {
+    let as_of = OffsetDateTime::now_utc();
     let Some(names) = connected_usernames(cfg).await? else {
         return Ok(None);
     };
-    let changes = presence::reconcile(&s.identity.db, &names).await?;
+    let changes = presence::reconcile(&s.identity.db, &names, as_of).await?;
     announce(s, &changes);
     let devices = names
         .iter()

@@ -71,6 +71,52 @@ fn kind_str(k: RouteKind) -> &'static str {
     }
 }
 
+/// The routes for the routing table: without the 24-hour traffic sums, which only the
+/// console's list shows (summing them every 10 s was most of the reload's work).
+pub(crate) async fn routing_rows(db: &PgPool) -> Result<Vec<RouteRow>> {
+    Ok(sqlx::query_as(
+        "SELECT r.id, r.hostname, r.path_prefix, p.slug AS project, r.kind, r.upstreams,
+                r.redirect_to, r.worker, r.strip_prefix, r.rate_limit, r.enabled, r.note,
+                r.created_at, r.updated_at,
+                (r.project_id IS NULL OR EXISTS (
+                    SELECT 1 FROM core.project_hostnames h
+                     WHERE h.hostname = r.hostname AND h.project_id = r.project_id)) AS hostname_ok,
+                0::bigint AS requests_24h, 0::bigint AS errors_24h
+           FROM gateway.routes r
+           LEFT JOIN core.projects p ON p.id = r.project_id",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// What about the routes changes routing: when it's the same, the table needn't be rebuilt.
+pub(crate) fn fingerprint(rows: &[RouteRow]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for r in rows {
+        (
+            r.id,
+            &r.hostname,
+            &r.path_prefix,
+            &r.project,
+            &r.kind,
+            &r.upstreams,
+        )
+            .hash(&mut h);
+        (
+            &r.redirect_to,
+            &r.worker,
+            r.strip_prefix,
+            r.rate_limit,
+            r.enabled,
+            r.hostname_ok,
+            r.updated_at.unix_timestamp_nanos(),
+        )
+            .hash(&mut h);
+    }
+    h.finish()
+}
+
 pub(crate) async fn rows(db: &PgPool, tail: &str, id: Option<Uuid>) -> Result<Vec<RouteRow>> {
     let sql = format!("{SELECT}{tail}");
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))

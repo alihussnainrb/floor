@@ -291,12 +291,17 @@ pub async fn create(
         "health_path": input.target.health_path,
         "memory_mb": input.target.memory_mb,
     });
-    let target: (Uuid, String) = sqlx::query_as(
+    // Production announces set the target's current settings and hostname; a preview's stay
+    // with the preview (a PR's experiment doesn't change what production serves).
+    let target: (Uuid, String, Option<String>) = sqlx::query_as(
         "INSERT INTO deploys.targets (id, project_id, name, kind, hostname, settings)
          VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (project_id, name) DO UPDATE
-            SET hostname = coalesce($5, deploys.targets.hostname), settings = $6, updated_at = now()
-         RETURNING id, kind",
+            SET hostname = CASE WHEN $7 THEN coalesce($5, deploys.targets.hostname)
+                                ELSE deploys.targets.hostname END,
+                settings = CASE WHEN $7 THEN $6 ELSE deploys.targets.settings END,
+                updated_at = now()
+         RETURNING id, kind, hostname",
     )
     .bind(Uuid::now_v7())
     .bind(project_id)
@@ -304,6 +309,7 @@ pub async fn create(
     .bind(kind_str(kind))
     .bind(&hostname)
     .bind(&settings)
+    .bind(env == "production")
     .fetch_one(&s.db)
     .await?;
     if target.1 != kind_str(kind) {
@@ -316,8 +322,8 @@ pub async fn create(
     sqlx::query(
         "INSERT INTO deploys.deployments
             (id, target_id, environment, pr, branch, commit_sha, message, author, ci_url, status,
-             created_by, repository)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10, $11)",
+             created_by, repository, settings, hostname)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10, $11, $12, $13)",
     )
     .bind(id)
     .bind(target.0)
@@ -332,6 +338,13 @@ pub async fn create(
     .bind(match who {
         Principal::Deploy { repository, .. } => Some(repository.clone()),
         _ => None,
+    })
+    .bind(&settings)
+    // Production: the hostname it serves, as of now. Previews get theirs from the PR.
+    .bind(if env == "production" {
+        target.2.clone()
+    } else {
+        None
     })
     .execute(&s.db)
     .await?;
@@ -391,8 +404,8 @@ async fn plan(s: &DeploysState, slug: &str, id: Uuid) -> Result<Plan> {
         Value,
     );
     let r: P = sqlx::query_as(
-        "SELECT d.id, p.slug, p.id, t.id, t.name, t.kind, d.environment, d.pr, t.hostname,
-                t.settings, d.status, d.artifact
+        "SELECT d.id, p.slug, p.id, t.id, t.name, t.kind, d.environment, d.pr,
+                coalesce(d.hostname, t.hostname), coalesce(d.settings, t.settings), d.status, d.artifact
            FROM deploys.deployments d
            JOIN deploys.targets t ON t.id = d.target_id
            JOIN core.projects p ON p.id = t.project_id
@@ -668,12 +681,31 @@ pub async fn upload_site(
     s: &DeploysState,
     slug: &str,
     id: Uuid,
-    gz: Vec<u8>,
+    gz: axum::body::Bytes,
 ) -> Result<Deployment> {
     let p = plan(s, slug, id).await?;
     claim(s, &p, DeployKind::Site).await?;
     let result = async {
-        let files = tokio::task::spawn_blocking(move || sites::unpack(&gz))
+        // Two sites unpack at a time; the rest wait (each can be a gigabyte on disk).
+        let _turn = s
+            .unpacking
+            .acquire()
+            .await
+            .map_err(|e| Error::Internal(e.into()))?;
+        let dir = std::env::temp_dir().join(format!("floor-site-{id}"));
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| Error::Internal(e.into()))?;
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let unpack_to = dir.clone();
+        let files = tokio::task::spawn_blocking(move || sites::unpack(&gz, &unpack_to))
             .await
             .map_err(|e| Error::Internal(e.into()))??;
         if !files.iter().any(|f| f.0 == "index.html") {
@@ -686,7 +718,7 @@ pub async fn upload_site(
             .await;
         }
         let prefix = format!("deploys/{id}/");
-        let (n, bytes) = sites::store(s, &p.project, &prefix, files).await?;
+        let (n, bytes) = sites::store(s, &p.project, &prefix, &dir, files).await?;
         event(
             s,
             id,
@@ -832,10 +864,11 @@ pub async fn promote(
     sqlx::query(
         "INSERT INTO deploys.deployments
             (id, target_id, environment, pr, branch, commit_sha, message, author, ci_url, status,
-             artifact, created_by, repository)
-         SELECT $1, target_id, 'production', NULL, branch, commit_sha, message, author, ci_url,
-                'deploying', $3, $4, repository
-           FROM deploys.deployments WHERE id = $2",
+             artifact, created_by, repository, settings, hostname)
+         SELECT d.id_new, d.target_id, 'production', NULL, d.branch, d.commit_sha, d.message,
+                d.author, d.ci_url, 'deploying', $3, $4, d.repository, d.settings, t.hostname
+           FROM (SELECT $1::uuid AS id_new, * FROM deploys.deployments WHERE id = $2) d
+           JOIN deploys.targets t ON t.id = d.target_id",
     )
     .bind(new_id)
     .bind(id)

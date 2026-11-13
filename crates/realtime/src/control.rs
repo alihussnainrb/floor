@@ -57,12 +57,19 @@ impl RealtimeState {
         patch: PatchConfig,
         actor: &str,
     ) -> Result<DeviceConfig> {
-        let (config, message) =
-            control::patch_config(&self.identity.db, slug, hw, patch, actor).await?;
-        let topic = control::config_topic(slug, hw);
-        if let Err(e) = self.bridge.publish(&topic, &message, true).await {
-            tracing::warn!(%topic, error = %e, "desired config saved; it goes out when the bridge reconnects");
-        }
+        control::patch_config(&self.identity.db, slug, hw, patch, actor).await?;
+        // Two patches at once commit in order, but their publishes could land out of order and
+        // leave the older config retained. Publish one at a time, and always what is newest now.
+        let config = {
+            let _one = self.config_publish.lock().await;
+            let config = control::config(&self.identity.db, slug, hw).await?;
+            let message = control::config_message(config.version, &config.desired);
+            let topic = control::config_topic(slug, hw);
+            if let Err(e) = self.bridge.publish(&topic, &message, true).await {
+                tracing::warn!(%topic, error = %e, "desired config saved; it goes out when the bridge reconnects");
+            }
+            config
+        };
         self.hub.publish(
             slug,
             "devices".into(),

@@ -29,6 +29,8 @@ pub struct RealtimeState {
     pub ota: Arc<std::sync::OnceLock<OtaHandler>>,
     /// Who hears devices' live map values (`<project>/<device>/maps/live`): the maps module.
     pub maps_live: Arc<std::sync::OnceLock<OtaHandler>>,
+    /// Desired-config publishes one at a time, so the retained message is always the newest.
+    pub(crate) config_publish: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// Called with (project, hardware id, payload) for each `ota/status` message.
@@ -40,6 +42,7 @@ impl RealtimeState {
             identity,
             hub: Arc::default(),
             bridge: Arc::default(),
+            config_publish: Arc::default(),
             data: None,
             webhooks: None,
             ota: Arc::default(),

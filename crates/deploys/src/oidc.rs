@@ -20,6 +20,8 @@ use crate::{DeploysState, repos};
 pub const GITHUB_ISSUER: &str = "https://token.actions.githubusercontent.com";
 const TOKEN_TTL: i64 = 3600;
 const JWKS_TTL: Duration = Duration::from_secs(3600);
+/// The soonest a token with an unknown `kid` can make floord fetch the keys again.
+const MIN_REFRESH: Duration = Duration::from_secs(60);
 
 pub struct Jwks {
     keys: Vec<Value>,
@@ -31,13 +33,19 @@ fn part(s: &str) -> Result<Value> {
     serde_json::from_slice(&bytes).map_err(|_| Error::Unauthorized)
 }
 
+/// GitHub's signing keys: cached for `JWKS_TTL`. A forced refresh (a token with an unknown
+/// `kid`) happens at most once a minute, so junk tokens can't make floord fetch on every
+/// request; and the lock isn't held during the fetch, so real exchanges don't queue behind it.
 async fn keys(s: &DeploysState, refresh: bool) -> Result<Vec<Value>> {
-    let mut g = s.jwks.lock().await;
-    if let Some(j) = g.as_ref()
-        && !refresh
-        && j.fetched.elapsed() < JWKS_TTL
     {
-        return Ok(j.keys.clone());
+        let g = s.jwks.lock().await;
+        if let Some(j) = g.as_ref() {
+            let fresh = j.fetched.elapsed() < JWKS_TTL;
+            let recent = j.fetched.elapsed() < MIN_REFRESH;
+            if (fresh && !refresh) || (refresh && recent) {
+                return Ok(j.keys.clone());
+            }
+        }
     }
     let url = s.config.github_jwks_url.clone().unwrap_or_else(|| {
         format!(
@@ -55,7 +63,7 @@ async fn keys(s: &DeploysState, refresh: bool) -> Result<Vec<Value>> {
         .await
         .map_err(|e| Error::Upstream(format!("reading GitHub's keys: {e}")))?;
     let keys = body["keys"].as_array().cloned().unwrap_or_default();
-    *g = Some(Jwks {
+    *s.jwks.lock().await = Some(Jwks {
         keys: keys.clone(),
         fetched: Instant::now(),
     });

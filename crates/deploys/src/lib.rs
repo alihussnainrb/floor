@@ -83,6 +83,8 @@ pub struct DeploysState {
     /// One lock per (target, environment, pull request): what serves a hostname changes one
     /// deployment at a time.
     live: LiveLocks,
+    /// Site archives unpacking now: two at a time.
+    pub(crate) unpacking: Arc<tokio::sync::Semaphore>,
 }
 
 impl DeploysState {
@@ -122,6 +124,7 @@ impl DeploysState {
             jwks: Arc::default(),
             github: None,
             live: Arc::default(),
+            unpacking: Arc::new(tokio::sync::Semaphore::new(2)),
         })
     }
 

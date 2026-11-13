@@ -127,9 +127,7 @@ async fn site(
     if body.is_empty() {
         return Err(Error::invalid("send the site as a .tar.gz body"));
     }
-    Ok(Json(
-        deployments::upload_site(&s, &slug, id, body.to_vec()).await?,
-    ))
+    Ok(Json(deployments::upload_site(&s, &slug, id, body).await?))
 }
 
 async fn worker(
