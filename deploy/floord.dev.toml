@@ -82,6 +82,13 @@ scheme = "http"
 hostnames = ["maps.localhost"]
 public_url = "http://maps.localhost:8080"
 data_dir = "deploy/.data/maps"
+# With `docker compose -f deploy/compose.yml --profile maps up -d`:
+# valhalla_url = "http://127.0.0.1:8002"
+# photon_url = "http://127.0.0.1:2322"
+# restart = ["floor-valhalla-1", "floor-photon-1"]
+# Where `floor maps use <version>` fetches map data from: maps-data/<version>.tar in this
+# project's blob storage.
+# data_project = "maps"
 
 # Cameras over the dev MediaMTX (deploy/compose.yml). Recordings land in deploy/.data/recordings
 # (mounted into MediaMTX as /recordings) and go to the dev Garage bucket.

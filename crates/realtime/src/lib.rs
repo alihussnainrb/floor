@@ -27,6 +27,8 @@ pub struct RealtimeState {
     pub webhooks: Option<floor_webhooks::WebhooksState>,
     /// Who hears devices' update progress (`<project>/<device>/ota/status`): the releases module.
     pub ota: Arc<std::sync::OnceLock<OtaHandler>>,
+    /// Who hears devices' live map values (`<project>/<device>/maps/live`): the maps module.
+    pub maps_live: Arc<std::sync::OnceLock<OtaHandler>>,
 }
 
 /// Called with (project, hardware id, payload) for each `ota/status` message.
@@ -41,6 +43,7 @@ impl RealtimeState {
             data: None,
             webhooks: None,
             ota: Arc::default(),
+            maps_live: Arc::default(),
         }
     }
 
@@ -48,6 +51,11 @@ impl RealtimeState {
     /// exists; every clone sees it).
     pub fn set_ota(&self, handler: OtaHandler) {
         let _ = self.ota.set(handler);
+    }
+
+    /// Hand devices' `maps/live` messages to `handler` (the maps module).
+    pub fn set_maps_live(&self, handler: OtaHandler) {
+        let _ = self.maps_live.set(handler);
     }
 
     /// Send device events to the project's webhook endpoints too.

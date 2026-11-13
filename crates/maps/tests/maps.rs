@@ -209,6 +209,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
             data_dir: Some(data.clone()),
             valhalla_url: None,
             photon_url: None,
+            ..MapsConfig::default()
         },
     )
     .with_hub(hub.clone());

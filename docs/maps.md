@@ -23,7 +23,13 @@ public_url = "https://maps.inlights.ai"   # what the style's URLs start with
 data_dir = "/var/lib/floor/maps"          # see "Map data"
 valhalla_url = "http://valhalla:8002"     # unset: routes answer 503 not_configured
 photon_url = "http://photon:2322"         # unset: search answers 503 not_configured
+data_project = "maps"                     # whose blob storage holds map data versions
+restart = ["floor-valhalla-1", "floor-photon-1"]   # restarted after switching map data
 ```
+
+- **Valhalla and Photon** run in Floor's compose stack, under the `maps` profile. They have the
+  memory caps mapsd's server had: Valhalla 768 MB, Photon 1 GB. Martin is gone: floord reads
+  the basemap itself.
 
 - **The gateway** routes the hostname to floord. floord answers it before its own API sees the
   request, since the maps API has its own `/v1`.
@@ -90,6 +96,25 @@ local disk:
 
 - **New versions are picked up by themselves.** floord looks at the directory at most every 30
   seconds, so pointing `current` at a new version needs no restart.
+- **Versions are fetched from blob storage.** The monthly build uploads each version as one tar
+  of its files, to `maps-data/<version>.tar` in the data project's blob storage:
+
+  ```sh
+  tar -C out/2026-12-01 -cf 2026-12-01.tar .
+  floor storage put maps maps-data/2026-12-01.tar 2026-12-01.tar   # multipart above 64 MiB
+  ```
+
+- **`floor maps use 2026-12-01`** switches to a version. floord then:
+  1. downloads and unpacks it beside the others;
+  2. points `current` at it;
+  3. keeps the previous version for a rollback, and removes older ones;
+  4. restarts the containers in `restart`, since Valhalla and Photon read their data only at
+     start.
+
+  `floor maps data` lists the versions and follows a switch in progress. Rolling back is
+  `floor maps use <the previous version>`, which is already on the server.
+- **Where symlinks are not allowed** (Windows without developer mode), a `CURRENT` file names
+  the version instead.
 - **The sprite** is merged with our icons once per version. Its name carries a hash, so maps never
   mix an old sprite with a new style.
 - **Without map data**, things, keys and live values still work. The style, basemap tiles, fonts
@@ -102,3 +127,43 @@ local disk:
   `properties.signal_id`, and `unmanaged` otherwise. This is kept up to date after every write.
 - **Where it's drawn.** Only the console's map draws this layer. A product's map shows the
   junctions it runs through its own layer.
+
+## Live values from devices
+
+A device can send its live values over MQTT instead of its product's backend calling the API. A
+junction controller, for example, can send the aspects it shows. It publishes to
+`<project>/<device>/maps/live` with what `PATCH /v1/layers/{layer}/live` takes, plus the layer:
+
+```json
+{"layer": "traffic.signals", "at": "2026-11-13T10:00:00Z", "features": {"S1": {"aspect": "red"}}}
+```
+
+- **Only the owner's devices.** floord takes these only from devices of the Floor project that
+  owns the layer.
+- **Same rules as the API.** Older values are stale, and unknown things are left alone.
+
+## Moving from maps.inlights.ai
+
+1. **Set up Floor's side.**
+   - Set up `[maps]` on the Floor server.
+   - Start the `maps` compose profile.
+   - Upload the current map data version and `floor maps use` it.
+   - Link each owner to its Floor project: `floor maps link traffic stc`.
+2. **Import.** On the Floor server, run `floord maps-import --from <mapsd database URL>`, through
+   an SSH tunnel to the maps server's Postgres. This brings over:
+   - mapsd's products as owners;
+   - its keys, with their hashes, so every product's key keeps working;
+   - its layers and things, the last 30 days of history, and usage.
+3. **Check.** Check a product's map against Floor before the switch: point a test build at
+   floord's maps hostname, or send a request with `Host: maps.inlights.ai` straight to the
+   server.
+4. **Switch.** Add the gateway route for `maps.inlights.ai` to floord, then point its DNS record
+   at the Floor server.
+5. **Import again.** It is safe to run twice: things changed on Floor since are newer, so they
+   stay, and history doesn't double. This catches the writes made on mapsd during the switch.
+6. **Retire the old server.** Once mapsd's logs show no more requests, stop it and retire the
+   Lightsail instance.
+
+Neither part of mapsd's dashboard comes over:
+- **Its users.** Floor's operators and the console replace them.
+- **Its audit.** Floor's audit log records from the move on.

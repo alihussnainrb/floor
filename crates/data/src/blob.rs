@@ -697,6 +697,56 @@ pub async fn get_bytes(s: &DataState, slug: &str, key: &str) -> Result<Option<Ob
     }))
 }
 
+/// Stream a large object (map data, gigabytes) to a local file, calling `progress` with the
+/// bytes so far. No overall timeout, only one between reads. Returns the size.
+pub async fn download_to_file(
+    s: &DataState,
+    slug: &str,
+    key: &str,
+    path: &std::path::Path,
+    progress: impl Fn(u64, Option<u64>),
+) -> Result<u64> {
+    use tokio::io::AsyncWriteExt;
+    let st = store(s)?;
+    let key = full_key(slug, key)?;
+    let url = GetObject::new(&st.bucket, Some(&st.creds), &key).sign(Duration::from_secs(3600));
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| Error::Internal(e.into()))?;
+    let mut res = client.get(url).send().await.map_err(|e| {
+        Error::Internal(anyhow::Error::from(e).context("reading from blob storage"))
+    })?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(Error::not_found(format!("no object {key}")));
+    }
+    if !res.status().is_success() {
+        return Err(Error::Internal(anyhow!(
+            "blob storage answered {}",
+            res.status()
+        )));
+    }
+    let total = res.content_length();
+    let mut file = tokio::fs::File::create(path)
+        .await
+        .with_context(|| format!("creating {}", path.display()))?;
+    let mut n: u64 = 0;
+    while let Some(chunk) = res
+        .chunk()
+        .await
+        .map_err(|e| Error::Internal(anyhow::Error::from(e).context("reading from blob storage")))?
+    {
+        file.write_all(&chunk)
+            .await
+            .with_context(|| format!("writing {}", path.display()))?;
+        n += chunk.len() as u64;
+        progress(n, total);
+    }
+    file.flush().await.context("writing the download")?;
+    Ok(n)
+}
+
 /// Delete every object under `prefix` (relative to the project). Returns how many.
 pub async fn delete_prefix(s: &DataState, slug: &str, prefix: &str) -> Result<usize> {
     let st = store(s)?;

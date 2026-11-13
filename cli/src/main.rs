@@ -9,6 +9,7 @@ mod gateway;
 mod identity;
 mod ingest;
 mod jobs;
+mod maps;
 mod media;
 mod messaging;
 mod push;
@@ -38,6 +39,7 @@ use crate::gateway::GatewayCmd;
 use crate::identity::{InviteArgs, OrgsCmd, RolesCmd, UsersCmd};
 use crate::ingest::IngestCmd;
 use crate::jobs::{CronCmd, JobsCmd};
+use crate::maps::MapsCmd;
 use crate::media::MediaCmd;
 use crate::messaging::{EmailCmd, MessagesCmd, TemplatesCmd};
 use crate::push::PushCmd;
@@ -162,6 +164,9 @@ enum Command {
     /// Cameras, viewer leases, snapshots and recordings.
     #[command(subcommand, alias = "camera")]
     Media(MediaCmd),
+    /// Inlights Maps: map data versions, owners, keys, the signals.
+    #[command(subcommand, alias = "map")]
+    Maps(MapsCmd),
     /// Signed firmware and edge models: upload, verify, roll out in rings.
     #[command(subcommand, alias = "release")]
     Releases(ReleasesCmd),
@@ -278,6 +283,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Deployments(cmd) => deploys::deployments(&client, cmd, cli.json).await,
         Command::Media(cmd) => media::media(&client, cmd, cli.json).await,
+        Command::Maps(cmd) => maps::maps(&client, cmd, cli.json).await,
         Command::Releases(cmd) => releases::releases(&client, cmd, cli.json).await,
         Command::Ai(cmd) => ai::ai(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,

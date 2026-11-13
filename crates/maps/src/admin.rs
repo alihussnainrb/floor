@@ -44,6 +44,8 @@ pub fn operator_router(s: MapsState) -> Router {
         .route("/maps/keys/{id}/rotate", post(rotate_key))
         .route("/maps/keys/{id}/revoke", post(revoke_key))
         .route("/maps/usage", get(usage))
+        .route("/maps/data", get(data_versions))
+        .route("/maps/data/{version}/use", post(use_version))
         .with_state(s)
 }
 
@@ -493,6 +495,23 @@ async fn revoke_key(State(s): State<MapsState>, Path(id): Path<Uuid>) -> Result<
     .await?;
     s.keys.load(&s.db).await?;
     Ok(Json(json!({"key": key_by_id(&s, id).await?})))
+}
+
+/// Map data versions: on this server, in blob storage, and a switch in progress.
+async fn data_versions(State(s): State<MapsState>) -> Result<Json<Value>> {
+    Ok(Json(
+        serde_json::to_value(s.versions().await?).unwrap_or_default(),
+    ))
+}
+
+/// Start using a version (fetched first unless it is on this server already); `GET
+/// /v1/maps/data` follows it.
+async fn use_version(
+    State(s): State<MapsState>,
+    Path(version): Path<String>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let started = s.use_version(&version).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"switching": started}))))
 }
 
 #[derive(Deserialize)]

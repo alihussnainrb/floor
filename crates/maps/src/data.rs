@@ -80,6 +80,13 @@ fn target(dir: &Path) -> std::io::Result<PathBuf> {
     if current.exists() {
         return current.canonicalize();
     }
+    // Where symlinks are not allowed (Windows without developer mode), a file names it.
+    if let Ok(name) = std::fs::read_to_string(dir.join("CURRENT")) {
+        let name = name.trim();
+        if crate::versions::valid_version(name) {
+            return dir.join(name).canonicalize();
+        }
+    }
     dir.canonicalize()
 }
 
@@ -97,6 +104,13 @@ impl MapData {
 
     pub fn configured(&self) -> bool {
         self.dir.is_some()
+    }
+
+    /// Look again on the next request (a new version was just switched to).
+    pub async fn forget(&self) {
+        if let Some(c) = self.cached.lock().await.as_mut() {
+            c.looked = Instant::now() - LOOK_EVERY;
+        }
     }
 
     /// The current version, or why there is none.

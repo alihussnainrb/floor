@@ -41,6 +41,11 @@ pub enum Caller {
     Key(Arc<Key>),
     /// A Floor operator (the console): sees every layer, the platform's own included.
     Operator(String),
+    /// A device of the owner's project, sending live values over MQTT: as the owner's server.
+    Device {
+        owner: String,
+        device: String,
+    },
 }
 
 impl Caller {
@@ -48,6 +53,7 @@ impl Caller {
         match self {
             Self::Operator(who) => who.clone(),
             Self::Key(k) => format!("{} ({})", k.owner_name, k.name),
+            Self::Device { device, .. } => format!("device {device}"),
         }
     }
 
@@ -58,13 +64,14 @@ impl Caller {
     pub fn key(&self) -> Option<&Key> {
         match self {
             Self::Key(k) => Some(k),
-            Self::Operator(_) => None,
+            Self::Operator(_) | Self::Device { .. } => None,
         }
     }
 
     pub fn can_see(&self, owner: &str, v: Visibility) -> bool {
         match self {
             Self::Operator(_) => true,
+            Self::Device { owner: o, .. } => v != Visibility::Private || o == owner,
             Self::Key(k) if k.kind == Kind::Public => v == Visibility::Public,
             Self::Key(k) if v == Visibility::Private => k.owner == owner,
             Self::Key(_) => true,
@@ -78,6 +85,10 @@ impl Caller {
 
     /// The owner's server key, which alone may change the owner's layers.
     pub fn owns(&self, owner: &str) -> bool {
-        matches!(self, Self::Key(k) if k.kind == Kind::Server && k.owner == owner)
+        match self {
+            Self::Key(k) => k.kind == Kind::Server && k.owner == owner,
+            Self::Device { owner: o, .. } => o == owner,
+            Self::Operator(_) => false,
+        }
     }
 }

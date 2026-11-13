@@ -9,11 +9,13 @@ publish.workspace = true
 
 [dependencies]
 floor-core.workspace = true
+floor-data.workspace = true
 floor-identity.workspace = true
 floor-ops.workspace = true
 floor-realtime.workspace = true
 
 anyhow.workspace = true
+bollard = "0.21.1"
 axum.workspace = true
 bytes.workspace = true
 flate2 = "1.1.11"
@@ -27,8 +29,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
+tar = "0.4.46"
 time.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
 tower.workspace = true
 tracing.workspace = true
 url = "2.5.8"

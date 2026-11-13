@@ -57,6 +57,10 @@ pub struct MapsSection {
     /// Routes and search, e.g. `http://valhalla:8002` and `http://photon:2322`.
     pub valhalla_url: Option<String>,
     pub photon_url: Option<String>,
+    /// The Floor project whose blob storage holds map data versions (`maps-data/<version>.tar`).
+    pub data_project: Option<String>,
+    /// Containers restarted after switching map data, e.g. `["floor-valhalla-1", "floor-photon-1"]`.
+    pub restart: Vec<String>,
 }
 
 /// Where logs and metrics live, read by the console (and alerts), and where floord ships its

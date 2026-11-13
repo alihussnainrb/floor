@@ -33,6 +33,13 @@ enum Command {
     Migrate,
     /// Print a new random master key for `security.master_key`.
     Keygen,
+    /// Copy Inlights Maps' database (mapsd) into Floor: owners, keys, layers, things, the last
+    /// 30 days of history and usage. Safe to run again.
+    MapsImport {
+        /// mapsd's database, e.g. postgres://maps:…@127.0.0.1:5433/maps
+        #[arg(long, env = "MAPSD_DATABASE_URL")]
+        from: String,
+    },
 }
 
 #[tokio::main]
@@ -45,6 +52,18 @@ async fn main() -> anyhow::Result<()> {
             telemetry::init_logging(&cfg.log, None);
             let db = connect(&cfg).await?;
             migrate(&db).await
+        }
+        Command::MapsImport { from } => {
+            let cfg = Config::load(cli.config.as_deref())?;
+            telemetry::init_logging(&cfg.log, None);
+            let db = connect(&cfg).await?;
+            migrate(&db).await?;
+            let mapsd = sqlx::PgPool::connect(&from)
+                .await
+                .context("connecting to mapsd's database")?;
+            let report = floor_maps::import::from_mapsd(&db, &mapsd).await?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
         }
         Command::Serve => {
             let cfg = Config::load(cli.config.as_deref())?;
@@ -311,10 +330,19 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             data_dir: cfg.maps.data_dir.clone(),
             valhalla_url: cfg.maps.valhalla_url.clone(),
             photon_url: cfg.maps.photon_url.clone(),
+            data_project: cfg.maps.data_project.clone(),
+            restart: cfg.maps.restart.clone(),
         },
     )
-    .with_hub(realtime.hub.clone());
+    .with_hub(realtime.hub.clone())
+    .with_blob(data.clone());
     maps.start().await.context("loading maps")?;
+    {
+        let maps = maps.clone();
+        realtime.set_maps_live(std::sync::Arc::new(move |project, device, payload| {
+            maps.on_device_live(project, device, payload)
+        }));
+    }
 
     let ops = floor_ops::OpsState::new(
         db.clone(),

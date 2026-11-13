@@ -940,3 +940,41 @@ pub fn normalise_live(v: &Value) -> Result<Value, String> {
     }
     Ok(Value::Object(out))
 }
+
+#[derive(Deserialize)]
+struct DeviceLive {
+    layer: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    at: Option<OffsetDateTime>,
+    features: serde_json::Map<String, Value>,
+}
+
+impl MapsState {
+    /// `<project>/<device>/maps/live` over MQTT: `{"layer", "at", "features"}` as
+    /// `PATCH /v1/layers/{layer}/live` takes them, from a device of the project that owns the
+    /// layer (a junction controller sending its aspects).
+    pub fn on_device_live(&self, project: String, device: String, payload: Vec<u8>) {
+        let Ok(msg) = serde_json::from_slice::<DeviceLive>(&payload) else {
+            tracing::debug!(%project, %device, "maps/live: not {{layer, features}}");
+            return;
+        };
+        let Some(l) = self.registry.get(&msg.layer) else {
+            tracing::debug!(%project, %device, layer = %msg.layer, "maps/live: no such layer");
+            return;
+        };
+        if self.owners.project_of(&l.owner).as_deref() != Some(project.as_str()) {
+            tracing::debug!(%project, %device, layer = %msg.layer, "maps/live: not this project's layer");
+            return;
+        }
+        let caller = Caller::Device {
+            owner: l.owner.clone(),
+            device,
+        };
+        let s = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = s.set_live(&caller, &msg.layer, msg.at, &msg.features).await {
+                tracing::debug!(layer = %msg.layer, error = %e.message, "maps/live refused");
+            }
+        });
+    }
+}

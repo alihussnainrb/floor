@@ -19,6 +19,7 @@ pub mod admin;
 pub mod api;
 pub mod data;
 pub mod error;
+pub mod import;
 pub mod keys;
 pub mod layers;
 pub mod live;
@@ -28,6 +29,7 @@ pub mod sprite;
 pub mod style;
 pub mod things;
 pub mod upstream;
+pub mod versions;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -50,6 +52,10 @@ pub struct MapsConfig {
     pub data_dir: Option<PathBuf>,
     pub valhalla_url: Option<String>,
     pub photon_url: Option<String>,
+    /// The Floor project whose blob storage holds map data versions (`maps-data/<version>.tar`).
+    pub data_project: Option<String>,
+    /// Containers restarted after switching map data (Valhalla and Photon read it at start).
+    pub restart: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +124,9 @@ pub struct MapsState {
     pub data: Arc<data::MapData>,
     pub upstreams: upstream::Upstreams,
     pub hub: Option<Arc<Hub>>,
+    /// Blob storage, for fetching map data versions.
+    pub blob: Option<floor_data::DataState>,
+    pub switching: versions::Progress,
 }
 
 impl MapsState {
@@ -144,12 +153,20 @@ impl MapsState {
             usage: keys::Usage::default(),
             broker: Arc::default(),
             hub: None,
+            blob: None,
+            switching: versions::Progress::default(),
         }
     }
 
     /// Changes also go to the owner's project on the realtime hub.
     pub fn with_hub(mut self, hub: Arc<Hub>) -> Self {
         self.hub = Some(hub);
+        self
+    }
+
+    /// Map data versions come from this blob storage.
+    pub fn with_blob(mut self, data: floor_data::DataState) -> Self {
+        self.blob = Some(data);
         self
     }
 
@@ -173,9 +190,12 @@ impl MapsState {
                 if let Err(e) = s.usage.flush(&s.db).await {
                     tracing::warn!(error = %e, "maps usage: flush failed, kept for the next");
                 }
+                // Also picks up what another process changed (an import).
                 if let Err(e) = s.keys.load(&s.db).await {
                     tracing::warn!(error = %e, "maps keys: reload failed");
                 }
+                let _ = s.owners.load(&s.db).await;
+                let _ = s.registry.load(&s.db).await;
                 if n % 60 == 1
                     && let Err(e) = s.prune_history().await
                 {
