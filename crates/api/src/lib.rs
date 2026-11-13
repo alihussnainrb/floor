@@ -2614,6 +2614,209 @@ pub struct AiOverview {
     pub images_24h: i64,
 }
 
+// --- ops: audit log, logs, metrics, alerts, settings --------------------------------------
+
+/// One change made through the API: who, what, to which project, from where, and how it went.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditEvent {
+    pub id: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    /// An operator's email, `admin token`, `service <client>`, `device <id>` or `unknown`.
+    pub actor: String,
+    /// e.g. `releases.rollout.pause`, `workers.put`, `auth.login`.
+    pub action: String,
+    pub method: String,
+    /// The route template, e.g. `/v1/projects/{slug}/releases/{id}/rollout/pause`.
+    pub route: String,
+    /// The route's parameters other than the project, e.g. a worker's name.
+    pub target: String,
+    pub project: Option<String>,
+    /// `console`, `cli`, or the caller's user agent.
+    pub client: String,
+    pub ip: Option<String>,
+    pub status: i32,
+    /// The error message when it was refused.
+    pub error: Option<String>,
+    pub request_id: Option<String>,
+}
+
+/// A line from VictoriaLogs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogLine {
+    #[serde(with = "time::serde::rfc3339")]
+    pub time: OffsetDateTime,
+    /// `error`, `warn`, `info`, `debug`, or empty when the source doesn't say.
+    pub level: String,
+    /// `floord.webhooks`, `worker sl-fault-alerts`, `emqx`, …
+    pub source: String,
+    pub message: String,
+    /// Every other field of the line.
+    pub fields: std::collections::BTreeMap<String, String>,
+}
+
+/// Matching lines over time, for the volume chart.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogHits {
+    pub total: u64,
+    pub step_secs: u64,
+    /// Bucket start times (unix seconds).
+    pub buckets: Vec<i64>,
+    /// Counts per bucket, by level.
+    pub levels: std::collections::BTreeMap<String, Vec<u64>>,
+    /// Matching lines by source and by level, for the filters.
+    pub sources: std::collections::BTreeMap<String, u64>,
+    pub level_counts: std::collections::BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertSeverity {
+    Critical,
+    #[default]
+    Warning,
+}
+
+/// An alert rule: a PromQL query over Floor's metrics; every series it returns is an alert.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlertRule {
+    pub id: Uuid,
+    pub name: String,
+    pub description: String,
+    pub expr: String,
+    /// The series must keep matching this long before the alert fires.
+    pub for_minutes: i32,
+    pub severity: AlertSeverity,
+    /// What an alert says, with `{{label}}` placeholders, e.g. `{{device}} is offline`.
+    pub summary: String,
+    /// Message the ops recipients (`[alerts]` in floord's config).
+    pub notify_ops: bool,
+    /// Send `alert.fired` / `alert.resolved` webhooks to the project named by the `project` label.
+    pub notify_webhook: bool,
+    pub enabled: bool,
+    /// Shipped with Floor; can be turned off and changed, not deleted.
+    pub builtin: bool,
+    /// Why the last evaluation failed, e.g. a PromQL error.
+    pub problem: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PutAlertRule {
+    #[serde(default)]
+    pub description: String,
+    pub expr: String,
+    #[serde(default)]
+    pub for_minutes: i32,
+    pub severity: AlertSeverity,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default = "default_true")]
+    pub notify_ops: bool,
+    #[serde(default)]
+    pub notify_webhook: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertState {
+    /// Matching, waiting out the rule's `for_minutes`.
+    Pending,
+    Firing,
+    Resolved,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Alert {
+    pub id: Uuid,
+    pub rule: String,
+    pub severity: AlertSeverity,
+    pub summary: String,
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub value: Option<f64>,
+    pub state: AlertState,
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub fired_at: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub resolved_at: Option<OffsetDateTime>,
+    pub acknowledged_by: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub silenced_until: Option<OffsetDateTime>,
+}
+
+/// Alerts at a glance: what fires now, recent ones, the rules and where alerts go.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlertsOverview {
+    /// Pending and firing, worst first.
+    pub active: Vec<Alert>,
+    /// Resolved in the last 24 hours, newest first.
+    pub recent: Vec<Alert>,
+    pub rules: Vec<AlertRule>,
+    /// Who the ops messages go to, e.g. `WhatsApp +92 333 5550188`, `email ops@inlights.ai`.
+    pub recipients: Vec<String>,
+    /// The project whose senders send them; `None` means alerts show here and in webhooks only.
+    pub notify_project: Option<String>,
+    /// VictoriaMetrics answered the last evaluation.
+    pub metrics_ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SilenceAlert {
+    /// 1 to 10080 (a week).
+    pub minutes: i64,
+}
+
+/// A service Floor depends on, and whether it answered.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServiceStatus {
+    pub name: String,
+    pub detail: String,
+    /// `ok`, `degraded`, `down` or `off` (not configured).
+    pub status: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OperatorInfo {
+    pub email: String,
+    pub name: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_sign_in_at: Option<OffsetDateTime>,
+}
+
+/// How this Floor is set up, for the Settings page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlatformSettings {
+    pub version: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+    pub public_url: String,
+    pub timezone: String,
+    /// e.g. `linux x86_64 · floor-sg-1`.
+    pub host: String,
+    pub database: String,
+    pub admin_token_enabled: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub admin_token_last_used_at: Option<OffsetDateTime>,
+    pub operators: Vec<OperatorInfo>,
+    pub services: Vec<ServiceStatus>,
+    /// Token signing keys published in the JWKS.
+    pub signing_keys: i64,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub signing_key_since: Option<OffsetDateTime>,
+    pub grafana_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetAdminToken {
+    pub enabled: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,281 @@
+//! The Settings page: how this Floor is set up and which services it reaches, and turning the
+//! bootstrap admin token off once people sign in with accounts.
+
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::routing::{get, put};
+use axum::{Extension, Json, Router};
+use floor_api::{NumberStatus, OperatorInfo, PlatformSettings, ServiceStatus, SetAdminToken};
+use floor_core::{Error, Result};
+use floor_identity::{IdentityState, Principal};
+use sqlx::PgPool;
+use time::OffsetDateTime;
+
+const ADMIN_TOKEN_KEY: &str = "admin_token_enabled";
+
+#[derive(Clone)]
+pub struct SettingsState {
+    pub db: PgPool,
+    pub identity: IdentityState,
+    pub started_at: OffsetDateTime,
+    pub public_url: String,
+    /// e.g. `Garage · floor-blobs · http://127.0.0.1:3900`.
+    pub blob: Option<String>,
+    /// e.g. `Mailpit (dev)`.
+    pub email: Option<String>,
+    pub openwa_url: Option<String>,
+    pub victoriametrics_url: Option<String>,
+    pub victorialogs_url: Option<String>,
+    pub grafana_url: Option<String>,
+    pub notify: floor_notify::NotifyState,
+    pub media: Option<floor_media::MediaState>,
+    pub ai: floor_ai::AiState,
+    pub data: floor_data::DataState,
+    pub http: reqwest::Client,
+}
+
+pub fn router(state: SettingsState) -> Router {
+    Router::new()
+        .route("/settings", get(overview))
+        .route("/settings/admin-token", put(set_admin_token))
+        .with_state(state)
+}
+
+/// Apply the stored on/off for the admin token (on unless an operator turned it off).
+pub async fn load_admin_token(db: &PgPool, identity: &IdentityState) -> anyhow::Result<()> {
+    let on: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT value FROM ops.settings WHERE key = $1")
+            .bind(ADMIN_TOKEN_KEY)
+            .fetch_optional(db)
+            .await?;
+    let on = on.and_then(|v| v.as_bool()).unwrap_or(true);
+    identity.admin.set_enabled(on);
+    if !on {
+        tracing::info!("the bootstrap admin token is turned off (Settings)");
+    }
+    Ok(())
+}
+
+fn service(
+    name: &str,
+    detail: impl Into<String>,
+    status: &str,
+    note: Option<String>,
+) -> ServiceStatus {
+    ServiceStatus {
+        name: name.into(),
+        detail: detail.into(),
+        status: status.into(),
+        note,
+    }
+}
+
+async fn reachable(http: &reqwest::Client, url: &str) -> bool {
+    http.get(url)
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success())
+}
+
+async fn services(s: &SettingsState) -> Vec<ServiceStatus> {
+    let mut out = vec![service("Postgres", "floord's database", "ok", None)];
+
+    out.push(match &s.blob {
+        Some(b) => service("Blob storage", b.clone(), "ok", None),
+        None => service("Blob storage", "not set up (data.blob)", "off", None),
+    });
+
+    match floor_data::backups::status(&s.data).await {
+        Ok(b) if !b.configured => {
+            out.push(service("Backups", "not set up (data.backups)", "off", None))
+        }
+        Ok(b) => out.push(service(
+            "Backups",
+            b.repository.clone(),
+            if b.ok { "ok" } else { "degraded" },
+            b.error.clone(),
+        )),
+        Err(e) => out.push(service("Backups", "", "down", Some(e.to_string()))),
+    }
+
+    out.push(match &s.email {
+        Some(e) => service("Email relay", e.clone(), "ok", None),
+        None => service("Email relay", "not set up (notify.smtp_url)", "off", None),
+    });
+
+    match &s.openwa_url {
+        None => out.push(service(
+            "WhatsApp",
+            "not set up (notify.whatsapp)",
+            "off",
+            None,
+        )),
+        Some(url) => {
+            let numbers = floor_notify::whatsapp::list(&s.notify, None)
+                .await
+                .unwrap_or_default();
+            let down = numbers
+                .iter()
+                .filter(|n| {
+                    matches!(
+                        n.status,
+                        NumberStatus::Reconnecting
+                            | NumberStatus::Disconnected
+                            | NumberStatus::LoggedOut
+                    )
+                })
+                .count();
+            out.push(service(
+                "WhatsApp",
+                format!("OpenWA · {url}"),
+                if down == 0 { "ok" } else { "degraded" },
+                (down > 0)
+                    .then(|| format!("{down} session{} down", if down == 1 { "" } else { "s" })),
+            ));
+        }
+    }
+
+    match &s.media {
+        None => out.push(service("MediaMTX", "not set up (media)", "off", None)),
+        Some(m) => match floor_media::cameras::overview(m).await {
+            Ok(o) => out.push(service(
+                "MediaMTX",
+                format!("{} cameras, {} live", o.cameras, o.live),
+                if o.mediamtx { "ok" } else { "down" },
+                None,
+            )),
+            Err(e) => out.push(service("MediaMTX", "", "down", Some(e.to_string()))),
+        },
+    }
+
+    for (name, url) in [
+        ("VictoriaMetrics", &s.victoriametrics_url),
+        ("VictoriaLogs", &s.victorialogs_url),
+    ] {
+        out.push(match url {
+            None => service(name, "not set up (observability)", "off", None),
+            Some(u) => {
+                let ok = reachable(&s.http, &format!("{}/health", u.trim_end_matches('/'))).await;
+                service(name, u.clone(), if ok { "ok" } else { "down" }, None)
+            }
+        });
+    }
+
+    match s.ai.overview().await {
+        Ok(o) => {
+            out.push(service(
+                "AI models",
+                if o.providers.is_empty() {
+                    "no platform keys; projects bring their own".to_owned()
+                } else {
+                    o.providers.join(", ")
+                },
+                "ok",
+                None,
+            ));
+            out.push(if o.ocr {
+                service("OCR worker", "floor-ai", "ok", None)
+            } else {
+                service(
+                    "OCR worker",
+                    "floor-ai (ai.ocr_url)",
+                    "off",
+                    Some("off or not answering".into()),
+                )
+            });
+        }
+        Err(e) => out.push(service("AI models", "", "down", Some(e.to_string()))),
+    }
+    out
+}
+
+async fn overview(State(s): State<SettingsState>) -> Result<Json<PlatformSettings>> {
+    let db_version: String = sqlx::query_scalar("SHOW server_version")
+        .fetch_one(&s.db)
+        .await?;
+    let operators: Vec<(String, String, Option<OffsetDateTime>)> = sqlx::query_as(
+        "SELECT email, name, last_sign_in_at FROM identity.users
+          WHERE operator AND status = 'active' ORDER BY last_sign_in_at DESC NULLS LAST",
+    )
+    .fetch_all(&s.db)
+    .await?;
+    let keys: (i64, Option<OffsetDateTime>) = sqlx::query_as(
+        "SELECT count(*), max(created_at) FROM identity.signing_keys WHERE retired_at IS NULL",
+    )
+    .fetch_one(&s.db)
+    .await?;
+    let host = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_default();
+    Ok(Json(PlatformSettings {
+        version: env!("CARGO_PKG_VERSION").into(),
+        started_at: s.started_at,
+        public_url: s.public_url.clone(),
+        timezone: "Asia/Karachi".into(),
+        host: [std::env::consts::OS, std::env::consts::ARCH, &host]
+            .iter()
+            .filter(|p| !p.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" · "),
+        database: format!(
+            "Postgres {}",
+            db_version.split_whitespace().next().unwrap_or(&db_version)
+        ),
+        admin_token_enabled: s.identity.admin.enabled(),
+        admin_token_last_used_at: s.identity.admin.last_used(),
+        operators: operators
+            .into_iter()
+            .map(|(email, name, last_sign_in_at)| OperatorInfo {
+                email,
+                name,
+                last_sign_in_at,
+            })
+            .collect(),
+        services: services(&s).await,
+        signing_keys: keys.0,
+        signing_key_since: keys.1,
+        grafana_url: s.grafana_url.clone(),
+    }))
+}
+
+async fn set_admin_token(
+    State(s): State<SettingsState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<SetAdminToken>,
+) -> Result<Json<PlatformSettings>> {
+    if !body.enabled {
+        // Turning it off from an operator's own session proves that account works.
+        if !matches!(who, Principal::Operator { .. }) {
+            return Err(Error::forbidden(
+                "sign in with your operator account to turn the admin token off, so you know it works",
+            ));
+        }
+        // Someone must still be able to get in.
+        let can_sign_in: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM identity.users
+              WHERE operator AND status = 'active' AND password_hash IS NOT NULL",
+        )
+        .fetch_one(&s.db)
+        .await?;
+        if can_sign_in == 0 {
+            return Err(Error::conflict(
+                "no operator can sign in with a password yet; invite one first, or you'd lock everyone out",
+            ));
+        }
+    }
+    sqlx::query(
+        "INSERT INTO ops.settings (key, value, updated_by) VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = $2, updated_by = $3, updated_at = now()",
+    )
+    .bind(ADMIN_TOKEN_KEY)
+    .bind(serde_json::Value::Bool(body.enabled))
+    .bind(who.actor())
+    .execute(&s.db)
+    .await?;
+    s.identity.admin.set_enabled(body.enabled);
+    tracing::warn!(by = %who.actor(), enabled = body.enabled, "bootstrap admin token switched");
+    overview(State(s)).await
+}

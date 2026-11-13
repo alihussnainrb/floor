@@ -7,19 +7,32 @@ use axum::middleware::Next;
 use axum::response::Response;
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::Layer as _;
+use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::config::{LogConfig, LogFormat};
 
-pub fn init_logging(cfg: &LogConfig) {
+/// Logs to standard output, and to VictoriaLogs when `ship_to` is set. Workers' log lines
+/// (target `floor_worker`) go only to VictoriaLogs: they're already in each worker's log.
+pub fn init_logging(cfg: &LogConfig, ship_to: Option<&str>) {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&cfg.filter));
-    let registry = tracing_subscriber::registry().with(filter);
+    let not_workers = filter_fn(|m| m.target() != floor_ops::ship::WORKER_TARGET);
+    let ship = ship_to.map(floor_ops::ship::layer);
+    let registry = tracing_subscriber::registry().with(filter).with(ship);
     match cfg.format {
         LogFormat::Json => registry
-            .with(tracing_subscriber::fmt::layer().json().flatten_event(true))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .json()
+                    .flatten_event(true)
+                    .with_filter(not_workers),
+            )
             .init(),
-        LogFormat::Pretty => registry.with(tracing_subscriber::fmt::layer()).init(),
+        LogFormat::Pretty => registry
+            .with(tracing_subscriber::fmt::layer().with_filter(not_workers))
+            .init(),
     }
 }
 

@@ -104,10 +104,6 @@ export const sections: Section[] = [
     path: '/observability',
     group: 'operate',
     icon: 'M3 12h4l3 8 4-16 3 8h4',
-    phase: 8,
-    summary:
-      'Logs and metrics already flow into VictoriaLogs and VictoriaMetrics; use Grafana until these views arrive.',
-    bullets: ['Logs explorer', 'Metrics overview', 'Alert rules that notify by WhatsApp and email'],
   },
   {
     id: 'settings',
@@ -115,8 +111,5 @@ export const sections: Section[] = [
     path: '/settings',
     group: 'operate',
     icon: 'M12 9a3 3 0 1 1 0 6a3 3 0 1 1 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1',
-    phase: 8,
-    summary: 'Platform settings, admin access and the audit log.',
-    bullets: ['Platform settings', 'Admin tokens and operators', 'Audit log of every change'],
   },
 ]

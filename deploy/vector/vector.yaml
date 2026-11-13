@@ -4,6 +4,8 @@ sources:
     type: docker_logs
     # Only this compose project, not every container on the machine.
     include_labels: ["com.docker.compose.project=floor"]
+    # floord ships its own logs, with more fields.
+    exclude_containers: ["floor-floord"]
 
 transforms:
   parse:
@@ -14,6 +16,19 @@ transforms:
       parsed, err = parse_json(.message)
       if err == null && is_object(parsed) {
         . = merge!(., parsed)
+      }
+      # `source` names the service (emqx, openwa, mediamtx) for the console's log filters.
+      if !exists(.source) {
+        name = to_string(.container_name) ?? ""
+        name = replace(name, r'^/?floor-', "")
+        .source = replace(name, r'-\d+$', "")
+      }
+      # A level for plain-text lines too: the first level word in the line.
+      if !exists(.level) {
+        m, err = parse_regex(to_string(.message) ?? "", r'(?i)\b(?P<l>error|warn(?:ing)?|info|debug)\b')
+        if err == null {
+          .level = downcase(string!(m.l))
+        }
       }
 
 sinks:

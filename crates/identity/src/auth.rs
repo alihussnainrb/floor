@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use axum::extract::{Path, Request, State};
 use axum::http::header::AUTHORIZATION;
@@ -19,17 +20,56 @@ use uuid::Uuid;
 
 use crate::{IdentityState, keys, sessions, tokens};
 
+/// The bootstrap admin token. Operators can turn it off once people sign in with accounts;
+/// while off it matches nothing.
 #[derive(Clone)]
-pub struct AdminToken(Arc<[u8; 32]>);
+pub struct AdminToken {
+    digest: Arc<[u8; 32]>,
+    enabled: Arc<AtomicBool>,
+    /// Unix seconds of the last request it authenticated (0: not since floord started).
+    last_used: Arc<AtomicI64>,
+}
 
 impl AdminToken {
     pub fn new(token: &str) -> Self {
-        Self(Arc::new(digest(token)))
+        Self {
+            digest: Arc::new(digest(token)),
+            enabled: Arc::new(AtomicBool::new(true)),
+            last_used: Arc::new(AtomicI64::new(0)),
+        }
     }
 
     pub fn matches(&self, presented: &str) -> bool {
         // Compare fixed-length digests so neither length nor content leaks through timing.
-        digest(presented).ct_eq(self.0.as_ref()).into()
+        let same: bool = digest(presented).ct_eq(self.digest.as_ref()).into();
+        if same && self.enabled() {
+            self.last_used.store(
+                time::OffsetDateTime::now_utc().unix_timestamp(),
+                Ordering::Relaxed,
+            );
+            return true;
+        }
+        false
+    }
+
+    /// Whether the presented token is the admin token, on or off (to say why it's refused).
+    pub fn is_admin_token(&self, presented: &str) -> bool {
+        digest(presented).ct_eq(self.digest.as_ref()).into()
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    pub fn set_enabled(&self, on: bool) {
+        self.enabled.store(on, Ordering::Relaxed);
+    }
+
+    pub fn last_used(&self) -> Option<time::OffsetDateTime> {
+        match self.last_used.load(Ordering::Relaxed) {
+            0 => None,
+            t => time::OffsetDateTime::from_unix_timestamp(t).ok(),
+        }
     }
 }
 
@@ -81,6 +121,9 @@ pub fn bearer(req: &Request) -> Option<&str> {
 async fn operator(state: &IdentityState, token: Option<&str>) -> Result<Principal, Error> {
     match token {
         Some(t) if state.admin.matches(t) => Ok(Principal::AdminToken),
+        Some(t) if state.admin.is_admin_token(t) => Err(Error::forbidden(
+            "the bootstrap admin token is turned off; sign in with an operator account",
+        )),
         Some(t) if t.starts_with(tokens::SESSION_PREFIX) => {
             match sessions::authenticate(&state.db, t, sessions::Kind::Console).await {
                 Ok(Some(s)) if s.operator => Ok(Principal::Operator {
@@ -163,7 +206,7 @@ pub async fn project_access(
     users: bool,
 ) -> Result<Principal, Error> {
     match token {
-        Some(t) if !state.admin.matches(t) && !t.starts_with(tokens::SESSION_PREFIX) => {
+        Some(t) if !state.admin.is_admin_token(t) && !t.starts_with(tokens::SESSION_PREFIX) => {
             match product_token(state, t, users).await? {
                 Principal::Service { project, .. } | Principal::User { project, .. }
                     if project != slug =>
@@ -185,11 +228,17 @@ pub async fn require_operator(
 ) -> Response {
     match operator(&state, bearer(&req)).await {
         Ok(p) => {
-            req.extensions_mut().insert(p);
-            next.run(req).await
+            req.extensions_mut().insert(p.clone());
+            with_principal(next.run(req).await, p)
         }
         Err(e) => e.into_response(),
     }
+}
+
+/// The caller rides back on the response too, for layers outside auth (the audit log).
+fn with_principal(mut res: Response, p: Principal) -> Response {
+    res.extensions_mut().insert(p);
+    res
 }
 
 /// Middleware for routes under `/projects/{slug}/…` that a product's backend may call: an
@@ -203,8 +252,8 @@ pub async fn require_project_caller(
     let slug = params.get("slug").map(String::as_str).unwrap_or_default();
     match project_access(&state, bearer(&req), slug, false).await {
         Ok(p) => {
-            req.extensions_mut().insert(p);
-            next.run(req).await
+            req.extensions_mut().insert(p.clone());
+            with_principal(next.run(req).await, p)
         }
         Err(e) => e.into_response(),
     }
@@ -213,6 +262,17 @@ pub async fn require_project_caller(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admin_token_can_be_turned_off() {
+        let t = AdminToken::new("a-very-long-admin-token-for-tests-123");
+        assert!(t.matches("a-very-long-admin-token-for-tests-123"));
+        assert!(t.last_used().is_some());
+        t.set_enabled(false);
+        assert!(!t.matches("a-very-long-admin-token-for-tests-123"));
+        assert!(t.is_admin_token("a-very-long-admin-token-for-tests-123"));
+        assert!(!t.is_admin_token("something-else"));
+    }
 
     #[test]
     fn admin_token_matches_only_exact_value() {

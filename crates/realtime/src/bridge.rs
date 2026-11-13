@@ -164,7 +164,7 @@ async fn client_event(s: &RealtimeState, connected: bool, payload: &[u8]) -> Res
     Ok(())
 }
 
-fn on_message(s: &RealtimeState, topic: &str, payload: &[u8]) {
+fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
     s.bridge.messages.fetch_add(1, Ordering::Relaxed);
     if let Some(rest) = topic.strip_prefix("$SYS/brokers/") {
         let connected = rest.ends_with("/connected");
@@ -183,15 +183,21 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8]) {
         return;
     };
     let now = OffsetDateTime::now_utc();
-    s.bridge
-        .seen
-        .lock()
-        .expect("seen lock")
-        .insert((project.to_owned(), hw.to_owned()), now);
-    if let Some(data) = &s.data {
-        floor_data::ingest::offer(data, project, topic, payload, now);
+    let rest = levels.next();
+    // Only what a device sends now counts as seeing it: not floord's own messages to devices
+    // (desired config, commands, release offers), and not retained messages replayed on connect.
+    let to_device = matches!(rest, Some("config" | "cmd" | "ota"));
+    if !retained && !to_device {
+        s.bridge
+            .seen
+            .lock()
+            .expect("seen lock")
+            .insert((project.to_owned(), hw.to_owned()), now);
+        if let Some(data) = &s.data {
+            floor_data::ingest::offer(data, project, topic, payload, now);
+        }
     }
-    match levels.next() {
+    match rest {
         Some("health") => on_health(s, project, hw, payload, now),
         Some("state") => on_state(s, project, hw, payload, now),
         Some("cmd/ack") => on_ack(s, project, hw, payload, now),
@@ -493,7 +499,9 @@ async fn run_once(s: &RealtimeState, host: &str, port: u16) -> Result<()> {
                 *s.bridge.last_error.lock().expect("bridge lock") = None;
                 tracing::info!(%host, port, "MQTT bridge connected");
             }
-            Ok(Event::Incoming(Packet::Publish(p))) => on_message(s, &p.topic, &p.payload),
+            Ok(Event::Incoming(Packet::Publish(p))) => {
+                on_message(s, &p.topic, &p.payload, p.retain)
+            }
             Ok(_) => {}
             Err(e) => return Err(Error::Internal(anyhow::anyhow!("{e}"))),
         }

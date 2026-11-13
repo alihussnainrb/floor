@@ -87,6 +87,20 @@ segment = "1m"
 ocr_url = "http://127.0.0.1:8090"
 ocr_token = "floor-dev-ai-token"
 
+# Logs and metrics from the compose stack (VictoriaLogs, VictoriaMetrics), read by the console's
+# Observability pages; floord ships its own logs to VictoriaLogs too.
+[observability]
+victoriametrics_url = "http://127.0.0.1:8428"
+victorialogs_url = "http://127.0.0.1:9428"
+grafana_url = "http://127.0.0.1:3000"
+
+# Who alerts are sent to, from this project's WhatsApp numbers and email senders. Unset, alerts
+# show in the console and go to project webhooks only.
+[alerts]
+# project = "ops"
+# whatsapp_to = ["+923335550188"]
+# email_to = ["ops@inlights.ai"]
+
 [security]
 master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="
 admin_token = "floor-dev-admin-token-change-me-0000"

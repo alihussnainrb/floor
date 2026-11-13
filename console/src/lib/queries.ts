@@ -19,6 +19,9 @@ import {
   type PutTemplate,
   type StartWarmup,
   type StartRollout,
+  type AuditParams,
+  type LogParams,
+  type PutAlertRule,
   type PutWorker,
   type UpdateCamera,
   type DeliveryStatus,
@@ -865,4 +868,78 @@ export function useRevokeSigningKey() {
   return useDataMutation(['releases'], (v: { slug: string; name: string }) =>
     api.revokeSigningKey(v.slug, v.name),
   )
+}
+
+// Observability and settings ---------------------------------------------------------------
+
+export function useAudit(params: AuditParams) {
+  return useQuery({ queryKey: ['audit', params], queryFn: () => api.audit(params), refetchInterval: 15_000 })
+}
+
+export function useAuditActors() {
+  return useQuery({ queryKey: ['audit', 'actors'], queryFn: api.auditActors, staleTime: 60_000 })
+}
+
+export function useLogs(params: LogParams, enabled = true) {
+  return useQuery({
+    queryKey: ['logs', 'lines', params],
+    queryFn: () => api.logs(params),
+    enabled,
+    refetchInterval: 15_000,
+  })
+}
+
+export function useLogHits(params: LogParams, enabled = true) {
+  return useQuery({
+    queryKey: ['logs', 'hits', params],
+    queryFn: () => api.logHits(params),
+    enabled,
+    refetchInterval: 15_000,
+  })
+}
+
+export function useMetricRange(query: string, minutes: number) {
+  return useQuery({
+    queryKey: ['metrics', 'range', query, minutes],
+    queryFn: () => api.metricsRange(query, minutes),
+    refetchInterval: 30_000,
+  })
+}
+
+export function useMetricInstant(query: string) {
+  return useQuery({
+    queryKey: ['metrics', 'instant', query],
+    queryFn: () => api.metricsInstant(query),
+    refetchInterval: 30_000,
+  })
+}
+
+export function useAlerts() {
+  return useQuery({ queryKey: ['alerts'], queryFn: api.alerts, refetchInterval: 10_000 })
+}
+
+export function usePutAlertRule() {
+  return useDataMutation(['alerts'], (v: { name: string; body: PutAlertRule }) =>
+    api.putAlertRule(v.name, v.body),
+  )
+}
+
+export function useDeleteAlertRule() {
+  return useDataMutation(['alerts'], (name: string) => api.deleteAlertRule(name))
+}
+
+export function useAlertAction() {
+  return useDataMutation(
+    ['alerts'],
+    (v: { id: string; action: 'acknowledge' | 'silence'; minutes?: number }) =>
+      v.action === 'acknowledge' ? api.acknowledgeAlert(v.id) : api.silenceAlert(v.id, v.minutes ?? 60),
+  )
+}
+
+export function useSettings() {
+  return useQuery({ queryKey: ['settings'], queryFn: api.settings, refetchInterval: 30_000 })
+}
+
+export function useSetAdminToken() {
+  return useDataMutation(['settings'], (enabled: boolean) => api.setAdminToken(enabled))
 }

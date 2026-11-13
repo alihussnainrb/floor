@@ -23,6 +23,13 @@ import { UserDetail } from '@/pages/identity/UserDetail'
 import { UsersTab } from '@/pages/identity/UsersTab'
 import { Login } from '@/pages/Login'
 import { MediaCameras } from '@/pages/media/MediaCameras'
+import { AlertsTab } from '@/pages/observability/AlertsTab'
+import { LogsTab } from '@/pages/observability/LogsTab'
+import { MetricsTab } from '@/pages/observability/MetricsTab'
+import { ObservabilityLayout } from '@/pages/observability/ObservabilityLayout'
+import { AuditTab } from '@/pages/settings/AuditTab'
+import { PlatformTab } from '@/pages/settings/PlatformTab'
+import { SettingsLayout } from '@/pages/settings/SettingsLayout'
 import { ReleaseRollout } from '@/pages/releases/ReleaseRollout'
 import { ReleasesList } from '@/pages/releases/ReleasesList'
 import { WorkerDetail } from '@/pages/workers/WorkerDetail'
@@ -80,6 +87,15 @@ export function App() {
         <Route path="media" element={<MediaCameras />} />
         <Route path="releases" element={<ReleasesList />} />
         <Route path="releases/:slug/:id" element={<ReleaseRollout />} />
+        <Route path="observability" element={<ObservabilityLayout />}>
+          <Route index element={<LogsTab />} />
+          <Route path="metrics" element={<MetricsTab />} />
+          <Route path="alerts" element={<AlertsTab />} />
+        </Route>
+        <Route path="settings" element={<SettingsLayout />}>
+          <Route index element={<PlatformTab />} />
+          <Route path="audit" element={<AuditTab />} />
+        </Route>
         {sections
           .filter((s) => s.phase)
           .map((s) => (

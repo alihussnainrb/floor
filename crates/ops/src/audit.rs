@@ -1,0 +1,480 @@
+//! The audit log: every request that changes something (not reads), who made it, from where,
+//! and whether it worked. Recorded by a layer around the whole API; request bodies are never
+//! stored, since they hold passwords and secrets.
+
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::{MatchedPath, Request, State};
+use axum::http::{HeaderMap, Method};
+use axum::middleware::Next;
+use axum::response::Response;
+use floor_api::AuditEvent;
+use floor_core::Result;
+use floor_identity::Principal;
+use http_body_util::BodyExt;
+use sqlx::PgPool;
+
+/// Errors bodies longer than this aren't read for their message.
+const MAX_ERROR_BODY: usize = 16 * 1024;
+const KEEP_DAYS: i32 = 730;
+
+/// Routes that change nothing worth auditing, or would flood the log: lease renewals every
+/// 30 s, calls into workers and models, sends (they have their own message log).
+fn skip(route: &str) -> bool {
+    route.ends_with("/renew")
+        || route.contains("/invoke")
+        || route.contains("/ai/")
+        || route.ends_with("/messages")
+        || route.ends_with("/auth/refresh")
+        || route.starts_with("/v1/devices/token")
+        || route.contains("/kv/")
+}
+
+/// Verbs that end a route without an item, e.g. `POST /v1/auth/login`.
+const VERBS: &[&str] = &[
+    "login",
+    "logout",
+    "run",
+    "test",
+    "check",
+    "retry",
+    "redeliver",
+    "redeliver-failed",
+    "verify",
+    "advance",
+    "pause",
+    "resume",
+    "abort",
+    "reconnect",
+    "relink",
+    "warmup",
+    "skip-warmup",
+    "activate",
+    "approve",
+    "revoke",
+    "secret",
+    "acknowledge",
+    "silence",
+];
+
+/// `releases.rollout.pause` from `POST /v1/projects/{slug}/releases/{id}/rollout/pause`.
+pub fn action(method: &Method, route: &str) -> String {
+    let all: Vec<&str> = route
+        .trim_start_matches("/v1")
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    // `projects/{slug}` only scopes the route; `POST /v1/projects` is still projects.create.
+    let segs: Vec<&str> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| {
+            **s != "{slug}" && !(**s == "projects" && all.get(i + 1) == Some(&"{slug}"))
+        })
+        .map(|(_, s)| *s)
+        .collect();
+    let has_item = segs.iter().any(|s| s.starts_with('{'));
+    let words: Vec<&str> = segs
+        .iter()
+        .copied()
+        .filter(|s| !s.starts_with('{'))
+        .collect();
+    let last_is_param = segs.last().is_some_and(|s| s.starts_with('{'));
+    let last = words.last().copied().unwrap_or_default();
+    let mut name = if words.is_empty() && all.first() == Some(&"projects") {
+        "projects".to_owned()
+    } else {
+        words.join(".")
+    };
+    let verb = match *method {
+        Method::DELETE => Some("delete"),
+        Method::PUT => Some("set"),
+        Method::PATCH => Some("update"),
+        Method::POST if last_is_param => Some("update"),
+        Method::POST if !has_item && !VERBS.contains(&last) => Some("create"),
+        _ => None,
+    };
+    if let Some(v) = verb {
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(v);
+    }
+    name
+}
+
+fn client(headers: &HeaderMap) -> String {
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if ua.starts_with("floor-cli/") {
+        "cli".into()
+    } else if ua.contains("Mozilla/") {
+        "console".into()
+    } else if ua.is_empty() {
+        "api".into()
+    } else {
+        ua.chars().take(80).collect()
+    }
+}
+
+fn ip(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()))
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// The route's parameters, except the project, from the concrete path.
+fn target(route: &str, path: &str) -> (Option<String>, String) {
+    let mut project = None;
+    let mut parts = Vec::new();
+    // Matched from the end: inside a nested router the path has lost its `/v1`.
+    let pairs: Vec<(&str, &str)> = route.rsplit('/').zip(path.rsplit('/')).collect();
+    for (r, p) in pairs.into_iter().rev() {
+        if r == "{slug}" {
+            project = Some(decode(p));
+        } else if r.starts_with('{') {
+            parts.push(decode(p));
+        }
+    }
+    (project, parts.join(" · "))
+}
+
+/// `Gateway%20down` → `Gateway down`.
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The layer: wraps the whole API, reads the caller from the response (auth puts it there).
+pub async fn record(State(db): State<PgPool>, req: Request, next: Next) -> Response {
+    let method = req.method().clone();
+    if matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return next.run(req).await;
+    }
+    let Some(route) = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|p| p.as_str().to_owned())
+    else {
+        return next.run(req).await;
+    };
+    // Mounted under /v1, the matched path may or may not carry the prefix.
+    let route = if route.starts_with("/v1") {
+        route
+    } else {
+        format!("/v1{route}")
+    };
+    if skip(&route) {
+        return next.run(req).await;
+    }
+    let path = req.uri().path().to_owned();
+    let headers = req.headers().clone();
+    let res = next.run(req).await;
+
+    let status = res.status().as_u16();
+    let actor = match res.extensions().get::<Principal>() {
+        Some(p) => p.actor(),
+        None if route.starts_with("/v1/devices/") => "device".into(),
+        None => "unknown".into(),
+    };
+    let (res, error) = if status >= 400 {
+        error_message(res).await
+    } else {
+        (res, None)
+    };
+    let (project, target) = target(&route, &path);
+    let row = AuditRow {
+        actor,
+        action: action(&method, &route),
+        method: method.to_string(),
+        route,
+        target,
+        project,
+        client: client(&headers),
+        ip: ip(&headers),
+        status: i32::from(status),
+        error,
+        request_id: headers
+            .get("x-request-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned),
+    };
+    // Written in the background so a slow insert never delays the answer.
+    tokio::spawn(async move {
+        if let Err(e) = insert(&db, &row).await {
+            tracing::warn!(error = %e, action = %row.action, "writing the audit log failed");
+        }
+    });
+    res
+}
+
+/// Take the error's message out of the JSON body, and put the body back.
+async fn error_message(res: Response) -> (Response, Option<String>) {
+    let (parts, body) = res.into_parts();
+    let Ok(collected) = http_body_util::Limited::new(body, MAX_ERROR_BODY)
+        .collect()
+        .await
+    else {
+        return (Response::from_parts(parts, Body::empty()), None);
+    };
+    let bytes = collected.to_bytes();
+    let message = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
+        .or_else(|| {
+            let s = String::from_utf8_lossy(&bytes).trim().to_owned();
+            (!s.is_empty()).then(|| s.chars().take(300).collect())
+        });
+    (Response::from_parts(parts, Body::from(bytes)), message)
+}
+
+struct AuditRow {
+    actor: String,
+    action: String,
+    method: String,
+    route: String,
+    target: String,
+    project: Option<String>,
+    client: String,
+    ip: Option<String>,
+    status: i32,
+    error: Option<String>,
+    request_id: Option<String>,
+}
+
+async fn insert(db: &PgPool, r: &AuditRow) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO ops.audit
+            (actor, action, method, route, target, project, client, ip, status, error, request_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(&r.actor)
+    .bind(&r.action)
+    .bind(&r.method)
+    .bind(&r.route)
+    .bind(&r.target)
+    .bind(&r.project)
+    .bind(&r.client)
+    .bind(&r.ip)
+    .bind(r.status)
+    .bind(&r.error)
+    .bind(&r.request_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Record something floord did itself (an alert firing, a setting changed in code).
+pub async fn system(db: &PgPool, actor: &str, action: &str, target: &str, project: Option<&str>) {
+    let row = AuditRow {
+        actor: actor.into(),
+        action: action.into(),
+        method: "-".into(),
+        route: "-".into(),
+        target: target.into(),
+        project: project.map(str::to_owned),
+        client: "floord".into(),
+        ip: None,
+        status: 200,
+        error: None,
+        request_id: None,
+    };
+    if let Err(e) = insert(db, &row).await {
+        tracing::warn!(error = %e, "writing the audit log failed");
+    }
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct AuditQuery {
+    pub q: Option<String>,
+    pub actor: Option<String>,
+    pub project: Option<String>,
+    /// Only refused (status >= 400) or only OK.
+    pub result: Option<String>,
+    /// RFC 3339; default 24 hours ago.
+    pub since: Option<String>,
+    pub until: Option<String>,
+    /// Older than this id (paging).
+    pub before: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+type Row = (
+    i64,
+    time::OffsetDateTime,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    i32,
+    Option<String>,
+    Option<String>,
+);
+
+fn parse_time(s: Option<&str>) -> Result<Option<time::OffsetDateTime>> {
+    s.filter(|s| !s.is_empty())
+        .map(|s| {
+            time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+                .map_err(|_| floor_core::Error::invalid(format!("{s:?} isn't an RFC 3339 time")))
+        })
+        .transpose()
+}
+
+pub async fn list(db: &PgPool, q: &AuditQuery) -> Result<Vec<AuditEvent>> {
+    let since = parse_time(q.since.as_deref())?
+        .unwrap_or_else(|| time::OffsetDateTime::now_utc() - time::Duration::days(1));
+    let until = parse_time(q.until.as_deref())?;
+    let limit = q.limit.unwrap_or(200).clamp(1, 5000);
+    let like =
+        q.q.as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| format!("%{}%", s.trim().replace('%', "\\%").replace('_', "\\_")));
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, at, actor, action, method, route, target, project, client, ip, status, error,
+                request_id
+           FROM ops.audit
+          WHERE at >= $1
+            AND ($2::timestamptz IS NULL OR at < $2)
+            AND ($3::text IS NULL OR actor = $3)
+            AND ($4::text IS NULL OR project = $4)
+            AND ($5::text IS NULL OR actor ILIKE $5 OR action ILIKE $5 OR target ILIKE $5
+                 OR coalesce(error, '') ILIKE $5)
+            AND ($6::text IS NULL OR ($6 = 'refused') = (status >= 400))
+            AND ($7::bigint IS NULL OR id < $7)
+          ORDER BY id DESC
+          LIMIT $8",
+    )
+    .bind(since)
+    .bind(until)
+    .bind(q.actor.as_deref().filter(|s| !s.is_empty()))
+    .bind(q.project.as_deref().filter(|s| !s.is_empty()))
+    .bind(like)
+    .bind(
+        q.result
+            .as_deref()
+            .filter(|s| *s == "ok" || *s == "refused"),
+    )
+    .bind(q.before)
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| AuditEvent {
+            id: r.0,
+            at: r.1,
+            actor: r.2,
+            action: r.3,
+            method: r.4,
+            route: r.5,
+            target: r.6,
+            project: r.7,
+            client: r.8,
+            ip: r.9,
+            status: r.10,
+            error: r.11,
+            request_id: r.12,
+        })
+        .collect())
+}
+
+/// Actors seen in the audit log, for the filter.
+pub async fn actors(db: &PgPool) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT actor FROM ops.audit WHERE at > now() - interval '90 days'
+          GROUP BY actor ORDER BY max(at) DESC LIMIT 200",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+pub fn spawn_prune(db: PgPool) {
+    tokio::spawn(async move {
+        loop {
+            let r =
+                sqlx::query("DELETE FROM ops.audit WHERE at < now() - make_interval(days => $1)")
+                    .bind(KEEP_DAYS)
+                    .execute(&db)
+                    .await;
+            if let Err(e) = r {
+                tracing::warn!(error = %e, "pruning the audit log failed");
+            }
+            tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_read_like_the_route() {
+        let a = |m: Method, r: &str| action(&m, r);
+        assert_eq!(
+            a(
+                Method::POST,
+                "/v1/projects/{slug}/releases/{id}/rollout/pause"
+            ),
+            "releases.rollout.pause"
+        );
+        assert_eq!(
+            a(Method::POST, "/v1/projects/{slug}/releases"),
+            "releases.create"
+        );
+        assert_eq!(
+            a(Method::PUT, "/v1/projects/{slug}/workers/{name}"),
+            "workers.set"
+        );
+        assert_eq!(
+            a(Method::DELETE, "/v1/projects/{slug}/signing-keys/{name}"),
+            "signing-keys.delete"
+        );
+        assert_eq!(a(Method::PATCH, "/v1/users/{id}"), "users.update");
+        assert_eq!(a(Method::POST, "/v1/auth/login"), "auth.login");
+        assert_eq!(a(Method::POST, "/v1/projects"), "projects.create");
+        assert_eq!(a(Method::PATCH, "/v1/projects/{slug}"), "projects.update");
+        assert_eq!(
+            a(
+                Method::POST,
+                "/v1/projects/{slug}/workers/{name}/versions/{number}/activate"
+            ),
+            "workers.versions.activate"
+        );
+    }
+
+    #[test]
+    fn targets_leave_out_the_project() {
+        let (p, t) = target(
+            "/v1/projects/{slug}/workers/{name}/versions/{number}/activate",
+            "/v1/projects/sl/workers/hello/versions/2/activate",
+        );
+        assert_eq!(p.as_deref(), Some("sl"));
+        assert_eq!(t, "hello · 2");
+    }
+}

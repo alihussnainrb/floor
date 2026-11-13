@@ -33,7 +33,63 @@ pub struct Config {
     #[serde(default)]
     pub ai: AiConfig,
     #[serde(default)]
+    pub observability: ObservabilityConfig,
+    #[serde(default)]
+    pub alerts: AlertsConfig,
+    #[serde(default)]
     pub log: LogConfig,
+}
+
+/// Where logs and metrics live, read by the console (and alerts), and where floord ships its
+/// own logs.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct ObservabilityConfig {
+    /// `http://127.0.0.1:8428`
+    pub victoriametrics_url: Option<String>,
+    /// `http://127.0.0.1:9428`
+    pub victorialogs_url: Option<String>,
+    /// Ship floord's (and workers') log lines to VictoriaLogs.
+    pub ship_logs: bool,
+    /// Linked from the console's Metrics page.
+    pub grafana_url: Option<String>,
+}
+
+impl Default for ObservabilityConfig {
+    fn default() -> Self {
+        Self {
+            victoriametrics_url: None,
+            victorialogs_url: None,
+            ship_logs: true,
+            grafana_url: None,
+        }
+    }
+}
+
+/// Who alerts are sent to, through Floor's own messaging.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct AlertsConfig {
+    /// The project whose WhatsApp numbers and email senders send them; unset: alerts show in
+    /// the console and go to webhooks only.
+    pub project: Option<String>,
+    pub whatsapp_to: Vec<String>,
+    pub email_to: Vec<String>,
+    pub email_critical_only: bool,
+    #[serde(with = "humantime_serde")]
+    pub every: Duration,
+}
+
+impl Default for AlertsConfig {
+    fn default() -> Self {
+        Self {
+            project: None,
+            whatsapp_to: Vec::new(),
+            email_to: Vec::new(),
+            email_critical_only: true,
+            every: Duration::from_secs(30),
+        }
+    }
 }
 
 /// Hosted models (through Rig) and OCR (the floor-ai worker) for projects.

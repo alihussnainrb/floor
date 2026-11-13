@@ -1,5 +1,7 @@
 mod config;
+mod sampler;
 mod server;
+mod settings;
 mod telemetry;
 
 use std::path::PathBuf;
@@ -40,19 +42,25 @@ async fn main() -> anyhow::Result<()> {
         Command::Keygen => keygen(),
         Command::Migrate => {
             let cfg = Config::load(cli.config.as_deref())?;
-            telemetry::init_logging(&cfg.log);
+            telemetry::init_logging(&cfg.log, None);
             let db = connect(&cfg).await?;
             migrate(&db).await
         }
         Command::Serve => {
             let cfg = Config::load(cli.config.as_deref())?;
-            telemetry::init_logging(&cfg.log);
+            let ship = cfg
+                .observability
+                .victorialogs_url
+                .as_deref()
+                .filter(|_| cfg.observability.ship_logs);
+            telemetry::init_logging(&cfg.log, ship);
             serve(cfg).await
         }
     }
 }
 
 async fn serve(cfg: Config) -> anyhow::Result<()> {
+    let started_at = time::OffsetDateTime::now_utc();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "floord starting");
     let metrics = cfg
         .server
@@ -108,6 +116,9 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         secrets.clone(),
         &cfg.server.public_url,
     );
+    settings::load_admin_token(&db, &identity)
+        .await
+        .context("reading whether the admin token is on")?;
     let webhooks = floor_webhooks::WebhooksState::new(db.clone(), secrets.clone())?;
     webhooks.spawn_worker();
     let notify = floor_notify::NotifyState::new(
@@ -229,8 +240,60 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             .with_workers(std::sync::Arc::new(runtime.clone()));
     gateway.spawn_workers();
 
+    let ops = floor_ops::OpsState::new(
+        db.clone(),
+        floor_ops::OpsConfig {
+            victoriametrics_url: cfg.observability.victoriametrics_url.clone(),
+            victorialogs_url: cfg.observability.victorialogs_url.clone(),
+            grafana_url: cfg.observability.grafana_url.clone(),
+            alerts: floor_ops::AlertsConfig {
+                project: cfg.alerts.project.clone(),
+                whatsapp_to: cfg.alerts.whatsapp_to.clone(),
+                email_to: cfg.alerts.email_to.clone(),
+                email_critical_only: cfg.alerts.email_critical_only,
+                every: cfg.alerts.every,
+            },
+        },
+    )?
+    .with_notify(notify.clone())
+    .with_webhooks(webhooks.clone());
+    ops.spawn_workers();
+    let sampler = sampler::spawn(sampler::Sources {
+        db: db.clone(),
+        notify: notify.clone(),
+        media: cfg.media.is_some().then(|| media.clone()),
+        data: data.clone(),
+    });
+    let settings = settings::SettingsState {
+        db: db.clone(),
+        identity: identity.clone(),
+        started_at,
+        public_url: cfg.server.public_url.clone(),
+        blob: cfg
+            .data
+            .blob
+            .as_ref()
+            .map(|b| format!("{} · {} · {}", b.provider, b.bucket, b.endpoint)),
+        email: cfg
+            .notify
+            .smtp_url
+            .as_ref()
+            .map(|_| cfg.notify.relay.clone()),
+        openwa_url: cfg.notify.whatsapp.as_ref().map(|w| w.openwa_url.clone()),
+        victoriametrics_url: cfg.observability.victoriametrics_url.clone(),
+        victorialogs_url: cfg.observability.victorialogs_url.clone(),
+        grafana_url: cfg.observability.grafana_url.clone(),
+        notify: notify.clone(),
+        media: cfg.media.is_some().then(|| media.clone()),
+        ai: ai.clone(),
+        data: data.clone(),
+        http: reqwest::Client::new(),
+    };
+
     let app = server::app(
         server::AppParts {
+            ops,
+            settings,
             gateway: gateway.clone(),
             runtime,
             media,
@@ -247,7 +310,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         },
         cfg.server.request_timeout,
     );
-    server::serve(&cfg.server, app, metrics, gateway).await
+    server::serve(&cfg.server, app, metrics, Some(sampler), gateway).await
 }
 
 fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> {

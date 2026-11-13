@@ -1225,6 +1225,24 @@ export const api = {
     request<SigningKey>('POST', `/v1/projects/${enc(slug)}/signing-keys`, body),
   revokeSigningKey: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/signing-keys/${enc(name)}`),
+
+  audit: (params: AuditParams = {}) => request<AuditEvent[]>('GET', `/v1/audit${qs({ ...params })}`),
+  auditActors: () => request<string[]>('GET', '/v1/audit/actors'),
+  logs: (params: LogParams) => request<LogLine[]>('GET', `/v1/logs${qs({ ...params })}`),
+  logHits: (params: LogParams) => request<LogHits>('GET', `/v1/logs/hits${qs({ ...params })}`),
+  metricsRange: (query: string, minutes: number) =>
+    request<PromData>('GET', `/v1/metrics/query_range${qs({ query, minutes })}`),
+  metricsInstant: (query: string) => request<PromData>('GET', `/v1/metrics/query${qs({ query })}`),
+  alerts: () => request<AlertsOverview>('GET', '/v1/alerts'),
+  putAlertRule: (name: string, body: PutAlertRule) =>
+    request<AlertRule>('PUT', `/v1/alerts/rules/${enc(name)}`, body),
+  deleteAlertRule: (name: string) => request<void>('DELETE', `/v1/alerts/rules/${enc(name)}`),
+  acknowledgeAlert: (id: string) => request<Alert>('POST', `/v1/alerts/${enc(id)}/acknowledge`),
+  silenceAlert: (id: string, minutes: number) =>
+    request<Alert>('POST', `/v1/alerts/${enc(id)}/silence`, { minutes }),
+  settings: () => request<PlatformSettings>('GET', '/v1/settings'),
+  setAdminToken: (enabled: boolean) =>
+    request<PlatformSettings>('PUT', '/v1/settings/admin-token', { enabled }),
 }
 
 // Gateway, workers, media and releases -------------------------------------------------------
@@ -1493,4 +1511,147 @@ export function errorMessage(err: unknown) {
   if (err instanceof ApiError) return err.message
   if (err instanceof TypeError) return 'Cannot reach floord. Is it running?'
   return err instanceof Error ? err.message : String(err)
+}
+
+// Ops: audit log, logs, metrics, alerts, settings -------------------------------------------
+
+export interface AuditEvent {
+  id: number
+  at: string
+  actor: string
+  action: string
+  method: string
+  route: string
+  target: string
+  project: string | null
+  /** `console`, `cli`, `api`, `floord` or a user agent */
+  client: string
+  ip: string | null
+  status: number
+  error: string | null
+  request_id: string | null
+}
+
+export interface AuditParams {
+  q?: string
+  actor?: string
+  project?: string
+  result?: 'ok' | 'refused'
+  since?: string
+  before?: number
+  limit?: number
+}
+
+export interface LogParams {
+  query?: string
+  levels?: string
+  sources?: string
+  minutes?: number
+  limit?: number
+}
+
+export interface LogLine {
+  time: string
+  level: string
+  source: string
+  message: string
+  fields: Record<string, string>
+}
+
+export interface LogHits {
+  total: number
+  step_secs: number
+  buckets: number[]
+  levels: Record<string, number[]>
+  sources: Record<string, number>
+  level_counts: Record<string, number>
+}
+
+export interface PromSeries {
+  metric: Record<string, string>
+  /** instant: [unix, "value"] */
+  value?: [number, string]
+  /** range: [[unix, "value"], …] */
+  values?: [number, string][]
+}
+
+export interface PromData {
+  resultType: 'vector' | 'matrix' | 'scalar' | 'string'
+  result: PromSeries[]
+}
+
+export type AlertSeverity = 'critical' | 'warning'
+
+export interface AlertRule {
+  id: string
+  name: string
+  description: string
+  expr: string
+  for_minutes: number
+  severity: AlertSeverity
+  summary: string
+  notify_ops: boolean
+  notify_webhook: boolean
+  enabled: boolean
+  builtin: boolean
+  problem: string | null
+  updated_at: string
+}
+
+export interface PutAlertRule {
+  description?: string
+  expr: string
+  for_minutes?: number
+  severity: AlertSeverity
+  summary?: string
+  notify_ops?: boolean
+  notify_webhook?: boolean
+  enabled?: boolean
+}
+
+export interface Alert {
+  id: string
+  rule: string
+  severity: AlertSeverity
+  summary: string
+  labels: Record<string, string>
+  value: number | null
+  state: 'pending' | 'firing' | 'resolved'
+  started_at: string
+  fired_at: string | null
+  resolved_at: string | null
+  acknowledged_by: string | null
+  silenced_until: string | null
+}
+
+export interface AlertsOverview {
+  active: Alert[]
+  recent: Alert[]
+  rules: AlertRule[]
+  recipients: string[]
+  notify_project: string | null
+  metrics_ok: boolean
+}
+
+export interface ServiceStatus {
+  name: string
+  detail: string
+  status: 'ok' | 'degraded' | 'down' | 'off'
+  note: string | null
+}
+
+export interface PlatformSettings {
+  version: string
+  started_at: string
+  public_url: string
+  timezone: string
+  host: string
+  database: string
+  admin_token_enabled: boolean
+  admin_token_last_used_at: string | null
+  operators: { email: string; name: string; last_sign_in_at: string | null }[]
+  services: ServiceStatus[]
+  signing_keys: number
+  signing_key_since: string | null
+  grafana_url: string | null
 }

@@ -141,6 +141,26 @@ pub(crate) async fn write(db: &PgPool, batch: &[Record]) -> anyhow::Result<()> {
         .await?;
     }
     tx.commit().await?;
+    // The same lines as events (target `floor_worker`), which floord ships to VictoriaLogs.
+    for r in batch {
+        for (_, level, message) in &r.logs {
+            let (project, worker, invocation) = (&r.project, &r.worker, r.id);
+            match *level {
+                "error" => {
+                    tracing::error!(target: "floor_worker", %project, %worker, %invocation, "{message}")
+                }
+                "warn" => {
+                    tracing::warn!(target: "floor_worker", %project, %worker, %invocation, "{message}")
+                }
+                "debug" => {
+                    tracing::debug!(target: "floor_worker", %project, %worker, %invocation, "{message}")
+                }
+                _ => {
+                    tracing::info!(target: "floor_worker", %project, %worker, %invocation, "{message}")
+                }
+            }
+        }
+    }
     Ok(())
 }
 

@@ -53,6 +53,8 @@ pub struct AppParts {
     pub media: MediaState,
     pub releases: ReleasesState,
     pub ai: AiState,
+    pub ops: floor_ops::OpsState,
+    pub settings: crate::settings::SettingsState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -88,6 +90,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_media::http::operator_router(parts.media))
         .merge(floor_releases::http::operator_router(parts.releases))
         .merge(floor_ai::http::operator_router(parts.ai))
+        .merge(floor_ops::http::operator_router(parts.ops))
+        .merge(crate::settings::router(parts.settings))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))
@@ -102,6 +106,11 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_devices::http::device_router(identity))
         // OpenWA's events carry an HMAC signature instead of a token.
         .merge(floor_notify::http::public_router(parts.notify))
+        // Every change made through the API, whoever made it (auth hands the caller back).
+        .layer(middleware::from_fn_with_state(
+            db.clone(),
+            floor_ops::audit::record,
+        ))
         // Unknown API paths answer JSON, never the console's index.html.
         .fallback(|| async { Error::not_found("no such API endpoint") });
 
@@ -213,6 +222,7 @@ pub async fn serve(
     cfg: &ServerConfig,
     app: Router,
     metrics: Option<PrometheusHandle>,
+    sampler: Option<crate::sampler::Sampler>,
     gateway: GatewayState,
 ) -> anyhow::Result<()> {
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -227,8 +237,20 @@ pub async fn serve(
     if let (Some(addr), Some(handle)) = (cfg.metrics_listen, metrics) {
         let listener = TcpListener::bind(addr).await?;
         tracing::info!(%addr, "metrics listening");
-        let metrics_app =
-            Router::new().route("/metrics", get(move || async move { handle.render() }));
+        // floord's own metrics, then the sampled platform state (devices, numbers, cameras).
+        let metrics_app = Router::new().route(
+            "/metrics",
+            get(move || async move {
+                let mut out = handle.render();
+                if let Some(text) = sampler
+                    .as_ref()
+                    .and_then(|s| s.text.read().ok().map(|t| t.clone()))
+                {
+                    out.push_str(&text);
+                }
+                out
+            }),
+        );
         tasks.spawn(run(listener, metrics_app, stop_rx.clone()));
     }
 

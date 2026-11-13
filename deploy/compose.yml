@@ -181,6 +181,17 @@ services:
     volumes: ["vl-data:/victoria-logs-data"]
     ports: ["127.0.0.1:9428:9428"]
 
+  # Server CPU, memory, disk and network for the console's Metrics page and the disk alert.
+  node-exporter:
+    <<: *restart
+    image: prom/node-exporter:v1.9.1
+    command: ["--path.rootfs=/host"]
+    pid: host
+    # On a Linux server add `network_mode: host` (and scrape host.docker.internal:9100) so the
+    # Bandwidth chart sees the server's interfaces; Docker Desktop can't, so dev counts only
+    # this container's own traffic.
+    volumes: ["/:/host:ro"]
+
   vector:
     <<: *restart
     # Ships every container's logs to VictoriaLogs.
@@ -235,6 +246,10 @@ services:
       FLOORD_SECURITY__ADMIN_TOKEN: ${FLOORD_SECURITY__ADMIN_TOKEN:-floor-dev-admin-token-change-me-0000}
       FLOORD_SERVER__METRICS_LISTEN: 0.0.0.0:9464
       FLOORD_LOG__FORMAT: json
+      # floord ships its own logs (Vector skips its container) and reads both stores.
+      FLOORD_OBSERVABILITY__VICTORIAMETRICS_URL: http://victoriametrics:8428
+      FLOORD_OBSERVABILITY__VICTORIALOGS_URL: http://victorialogs:9428
+      FLOORD_OBSERVABILITY__GRAFANA_URL: http://127.0.0.1:3000
       # The gateway on high ports with self-signed certificates (production: 80/443/8883 and
       # [gateway.acme], docs/gateway.md).
       FLOORD_GATEWAY__HTTP: 0.0.0.0:8081
