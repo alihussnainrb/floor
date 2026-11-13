@@ -21,6 +21,9 @@ import { OrgsTab } from '@/pages/identity/OrgsTab'
 import { RolesTab } from '@/pages/identity/RolesTab'
 import { UserDetail } from '@/pages/identity/UserDetail'
 import { UsersTab } from '@/pages/identity/UsersTab'
+import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
+import { DeploysList } from '@/pages/deploys/DeploysList'
+import { DeploysSetup } from '@/pages/deploys/DeploysSetup'
 import { Login } from '@/pages/Login'
 import { MediaCameras } from '@/pages/media/MediaCameras'
 import { AlertsTab } from '@/pages/observability/AlertsTab'
@@ -87,6 +90,9 @@ export function App() {
         <Route path="media" element={<MediaCameras />} />
         <Route path="releases" element={<ReleasesList />} />
         <Route path="releases/:slug/:id" element={<ReleaseRollout />} />
+        <Route path="deploys" element={<DeploysList />} />
+        <Route path="deploys/setup" element={<DeploysSetup />} />
+        <Route path="deploys/:slug/:id" element={<DeploymentDetail />} />
         <Route path="observability" element={<ObservabilityLayout />}>
           <Route index element={<LogsTab />} />
           <Route path="metrics" element={<MetricsTab />} />

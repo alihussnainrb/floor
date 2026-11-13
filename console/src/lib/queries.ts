@@ -943,3 +943,65 @@ export function useSettings() {
 export function useSetAdminToken() {
   return useDataMutation(['settings'], (enabled: boolean) => api.setAdminToken(enabled))
 }
+
+// Deploys --------------------------------------------------------------------------------------
+
+export function useDeployments() {
+  return useQuery({ queryKey: ['deploys', 'list'], queryFn: () => api.deployments({ limit: 300 }), refetchInterval: 5_000 })
+}
+
+export function useDeployment(slug: string, id: string) {
+  return useQuery({
+    queryKey: ['deploys', 'detail', slug, id],
+    queryFn: () => api.deployment(slug, id),
+    refetchInterval: 3_000,
+  })
+}
+
+export function useRepos() {
+  return useQuery({ queryKey: ['deploys', 'repos'], queryFn: api.repos })
+}
+
+export function useDeployVariables(slug: string) {
+  return useQuery({
+    queryKey: ['deploys', 'vars', slug],
+    queryFn: () => api.deployVariables(slug),
+    enabled: !!slug,
+  })
+}
+
+export function useDeployAction() {
+  return useDataMutation(
+    ['deploys'],
+    (v: { slug: string; id: string; action: 'promote' | 'activate' }) =>
+      v.action === 'promote' ? api.promoteDeployment(v.slug, v.id) : api.activateDeployment(v.slug, v.id),
+  )
+}
+
+export function useRemovePreviews() {
+  return useDataMutation(['deploys'], (v: { slug: string; pr: number }) => api.removePreviews(v.slug, v.pr))
+}
+
+export function useLinkRepo() {
+  return useDataMutation(['deploys'], (v: { slug: string; repository: string; production_branch: string }) =>
+    api.linkRepo(v.slug, { repository: v.repository, production_branch: v.production_branch }),
+  )
+}
+
+export function useUnlinkRepo() {
+  return useDataMutation(['deploys'], (v: { slug: string; repository: string }) => api.unlinkRepo(v.slug, v.repository))
+}
+
+export function usePutDeployVariable() {
+  return useDataMutation(
+    ['deploys'],
+    (v: { slug: string; environment: string; name: string; value: string; secret: boolean }) =>
+      api.putDeployVariable(v.slug, v.environment, v.name, { value: v.value, secret: v.secret }),
+  )
+}
+
+export function useDeleteDeployVariable() {
+  return useDataMutation(['deploys'], (v: { slug: string; environment: string; name: string }) =>
+    api.deleteDeployVariable(v.slug, v.environment, v.name),
+  )
+}

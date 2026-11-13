@@ -25,6 +25,7 @@ export function ConfirmDialog({
   confirmLabel,
   typeToConfirm,
   onConfirm,
+  destructive = true,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -33,6 +34,8 @@ export function ConfirmDialog({
   confirmLabel: string
   typeToConfirm?: string
   onConfirm: () => Promise<unknown>
+  /** A red button; false for actions that undo nothing (promote, serve again). */
+  destructive?: boolean
 }) {
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
@@ -93,7 +96,7 @@ export function ConfirmDialog({
             <Button variant="secondary" onClick={() => close(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="danger" disabled={!ready || busy}>
+            <Button type="submit" variant={destructive ? 'danger' : 'primary'} disabled={!ready || busy}>
               {busy ? 'Working…' : confirmLabel}
             </Button>
           </DialogFooter>

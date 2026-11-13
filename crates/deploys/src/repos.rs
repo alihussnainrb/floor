@@ -53,6 +53,7 @@ pub async fn link(s: &DeploysState, slug: &str, input: LinkRepo) -> Result<Linke
         project: slug.into(),
         repository,
         production_branch: branch.into(),
+        app_installed: s.github.as_ref().map(|_| false),
         created_at,
     })
 }
@@ -74,8 +75,9 @@ pub async fn unlink(s: &DeploysState, slug: &str, repository: &str) -> Result<()
 }
 
 pub async fn list(s: &DeploysState, slug: Option<&str>) -> Result<Vec<LinkedRepo>> {
-    let rows: Vec<(String, String, String, OffsetDateTime)> = sqlx::query_as(
-        "SELECT p.slug, r.repository, r.production_branch, r.created_at
+    let rows: Vec<(String, String, String, bool, OffsetDateTime)> = sqlx::query_as(
+        "SELECT p.slug, r.repository, r.production_branch, r.installation_id IS NOT NULL,
+                r.created_at
            FROM deploys.repos r JOIN core.projects p ON p.id = r.project_id
           WHERE $1::text IS NULL OR p.slug = $1 ORDER BY p.slug, r.repository",
     )
@@ -85,10 +87,11 @@ pub async fn list(s: &DeploysState, slug: Option<&str>) -> Result<Vec<LinkedRepo
     Ok(rows
         .into_iter()
         .map(
-            |(project, repository, production_branch, created_at)| LinkedRepo {
+            |(project, repository, production_branch, installed, created_at)| LinkedRepo {
                 project,
                 repository,
                 production_branch,
+                app_installed: s.github.as_ref().map(|_| installed),
                 created_at,
             },
         )

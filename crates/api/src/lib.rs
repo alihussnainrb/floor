@@ -2907,6 +2907,8 @@ pub struct Deployment {
     pub message: String,
     pub author: String,
     pub ci_url: Option<String>,
+    /// The GitHub repo whose CI made it (`owner/name`).
+    pub repository: Option<String>,
     pub status: DeployStatus,
     pub error: Option<String>,
     /// Where it's served.
@@ -2971,6 +2973,8 @@ pub struct LinkedRepo {
     /// `owner/name`.
     pub repository: String,
     pub production_branch: String,
+    /// The Floor GitHub App reaches it; `None` when the App isn't set up on this Floor.
+    pub app_installed: Option<bool>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }

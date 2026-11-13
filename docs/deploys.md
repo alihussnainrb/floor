@@ -120,6 +120,17 @@ Apps get the project's variables for their environment as environment variables,
 - **When the PR closes:** CI calls `floor deploy --close`. The routes, hostnames, containers and
   preview workers go, and stored files are deleted unless a promoted deployment still uses them.
 
+## In the console
+
+- **Deploys:** what's live per target (and which production deploy failed), then every
+  deployment, filterable by environment and project.
+- **A deployment's page:**
+  - its details and production history, with roll back and "serve again";
+  - the target's open previews, with promote and remove;
+  - its deploy log, updated as it runs.
+- **Repos & variables:** link and unlink repos (and see whether the GitHub App reaches them), and
+  set each project's variables per environment. Secret values are never shown again.
+
 ## Rollback and promote
 
 ```bash
@@ -234,7 +245,5 @@ container name.
 
 ## Not built yet
 
-- **9c, console screens:** deployments, a deployment with its log, repos and variables. They
-  will be designed and approved first.
 - **Building inside Floor.** CI builds everything.
 - **A released `floor` binary.** The workflow installs the CLI with cargo for now.

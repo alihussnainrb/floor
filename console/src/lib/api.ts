@@ -1240,6 +1240,31 @@ export const api = {
   acknowledgeAlert: (id: string) => request<Alert>('POST', `/v1/alerts/${enc(id)}/acknowledge`),
   silenceAlert: (id: string, minutes: number) =>
     request<Alert>('POST', `/v1/alerts/${enc(id)}/silence`, { minutes }),
+  deployments: (params: { limit?: number; target?: string } = {}) =>
+    request<Deployment[]>('GET', `/v1/deployments${qs(params)}`),
+  deployment: (slug: string, id: string) =>
+    request<DeploymentDetail>('GET', `/v1/projects/${enc(slug)}/deployments/${enc(id)}`),
+  promoteDeployment: (slug: string, id: string) =>
+    request<Deployment>('POST', `/v1/projects/${enc(slug)}/deployments/${enc(id)}/promote`),
+  activateDeployment: (slug: string, id: string) =>
+    request<Deployment>('POST', `/v1/projects/${enc(slug)}/deployments/${enc(id)}/activate`),
+  removePreviews: (slug: string, pr: number) =>
+    request<{ removed: number }>('DELETE', `/v1/projects/${enc(slug)}/previews/${pr}`),
+  repos: () => request<LinkedRepo[]>('GET', '/v1/repos'),
+  linkRepo: (slug: string, body: { repository: string; production_branch: string }) =>
+    request<LinkedRepo>('POST', `/v1/projects/${enc(slug)}/repos`, body),
+  unlinkRepo: (slug: string, repository: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/repos/${repository.split('/').map(enc).join('/')}`),
+  deployVariables: (slug: string) =>
+    request<DeployVariable[]>('GET', `/v1/projects/${enc(slug)}/deploy-variables`),
+  putDeployVariable: (slug: string, environment: string, name: string, body: { value: string; secret: boolean }) =>
+    request<DeployVariable>(
+      'PUT',
+      `/v1/projects/${enc(slug)}/deploy-variables/${enc(environment)}/${enc(name)}`,
+      body,
+    ),
+  deleteDeployVariable: (slug: string, environment: string, name: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/deploy-variables/${enc(environment)}/${enc(name)}`),
   settings: () => request<PlatformSettings>('GET', '/v1/settings'),
   setAdminToken: (enabled: boolean) =>
     request<PlatformSettings>('PUT', '/v1/settings/admin-token', { enabled }),
@@ -1654,4 +1679,61 @@ export interface PlatformSettings {
   signing_keys: number
   signing_key_since: string | null
   grafana_url: string | null
+}
+
+// Deploys --------------------------------------------------------------------------------------
+
+export type DeployKind = 'site' | 'app' | 'worker'
+export type DeployStatus = 'pending' | 'deploying' | 'ready' | 'failed' | 'removed'
+
+export interface Deployment {
+  id: string
+  project: string
+  target: string
+  kind: DeployKind
+  environment: 'production' | 'preview'
+  pr: number | null
+  branch: string
+  commit: string
+  message: string
+  author: string
+  ci_url: string | null
+  repository: string | null
+  status: DeployStatus
+  error: string | null
+  url: string | null
+  /** `{prefix, files, bytes}` for sites, `{image, container}` for apps, `{component, worker, version}` for workers */
+  artifact: Record<string, unknown>
+  /** Serving its environment (and pull request) now. */
+  active: boolean
+  created_by: string
+  created_at: string
+  ready_at: string | null
+}
+
+export interface DeployEvent {
+  at: string
+  level: 'info' | 'warn' | 'error'
+  message: string
+}
+
+export interface DeploymentDetail extends Deployment {
+  events: DeployEvent[]
+}
+
+export interface LinkedRepo {
+  project: string
+  repository: string
+  production_branch: string
+  /** `null` when the GitHub App isn't set up on this Floor. */
+  app_installed: boolean | null
+  created_at: string
+}
+
+export interface DeployVariable {
+  environment: 'production' | 'preview' | 'all'
+  name: string
+  secret: boolean
+  value: string | null
+  updated_at: string
 }

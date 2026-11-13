@@ -12,6 +12,7 @@ export type SectionId =
   | 'media'
   | 'data'
   | 'workers'
+  | 'deploys'
   | 'observability'
   | 'settings'
 
@@ -97,6 +98,13 @@ export const sections: Section[] = [
     path: '/workers',
     group: 'build',
     icon: 'M8 8l-4 4 4 4M16 8l4 4-4 4M14 4l-4 16',
+  },
+  {
+    id: 'deploys',
+    label: 'Deploys',
+    path: '/deploys',
+    group: 'build',
+    icon: 'M6 3v12M18 9a3 3 0 1 0 0-6a3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6a3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
   },
   {
     id: 'observability',

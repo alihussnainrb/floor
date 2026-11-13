@@ -18,7 +18,7 @@ use crate::{DeploysState, apps, github, sites};
 
 const SELECT: &str =
     "SELECT d.id, p.slug, t.name, t.kind, d.environment, d.pr, d.branch, d.commit_sha,
-        d.message, d.author, d.ci_url, d.status, d.error, d.url, d.artifact,
+        d.message, d.author, d.ci_url, d.repository, d.status, d.error, d.url, d.artifact,
         EXISTS (SELECT 1 FROM deploys.active a WHERE a.deployment_id = d.id) AS active,
         d.created_by, d.created_at, d.ready_at
    FROM deploys.deployments d
@@ -38,6 +38,7 @@ struct Row {
     message: String,
     author: String,
     ci_url: Option<String>,
+    repository: Option<String>,
     status: String,
     error: Option<String>,
     url: Option<String>,
@@ -98,6 +99,7 @@ fn row(r: Row) -> Deployment {
         message: r.message,
         author: r.author,
         ci_url: r.ci_url,
+        repository: r.repository,
         status: status_of(&r.status),
         error: r.error,
         url: r.url,
