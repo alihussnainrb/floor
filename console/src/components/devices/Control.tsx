@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type Device, type DeviceCommand, type DeviceConfig, errorMessage } from '@/lib/api'
 import { useDeviceCommands, useDeviceConfig, usePatchDeviceConfig, useSendCommand } from '@/lib/queries'
 import { formatTime, formatWhen } from '@/lib/utils'
@@ -133,36 +134,35 @@ export function ConfigCard({ device }: { device: Device }) {
             No settings yet. Edit to send the device its first config.
           </p>
         ) : (
-          <table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr className="text-left text-subtle">
-                <th scope="col" className="py-1.5 font-semibold">
-                  Setting
-                </th>
-                <th scope="col" className="px-2 py-1.5 font-semibold">
-                  Desired
-                </th>
-                <th scope="col" className="px-2 py-1.5 font-semibold">
-                  Reported
-                </th>
-                <th scope="col" className="py-1.5">
+          <Table stackBelow={520} className="text-[13px]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Setting</TableHead>
+                <TableHead>Desired</TableHead>
+                <TableHead>Reported</TableHead>
+                <TableHead>
                   <span className="sr-only">State</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody className="font-mono">
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className="font-mono">
               {c.settings.map((s) => (
-                <tr key={s.key} className={`border-t border-divider ${s.in_sync ? '' : 'bg-[#FFFCF5]'}`}>
-                  <td className="py-2">{s.key}</td>
-                  <td className="max-w-40 truncate px-2 py-2">{show(s.desired)}</td>
-                  <td className="max-w-40 truncate px-2 py-2">{show(s.reported)}</td>
-                  <td className={`py-2 font-sans font-semibold ${s.in_sync ? 'text-success' : 'text-warning'}`}>
+                <TableRow key={s.key} className={s.in_sync ? '' : 'bg-[#FFFCF5]'}>
+                  <TableCell className="break-all">{s.key}</TableCell>
+                  {/* Whole values, wrapped: long schedules have to be readable and comparable. */}
+                  <TableCell className="max-w-64 break-all" title={show(s.desired)}>
+                    {show(s.desired)}
+                  </TableCell>
+                  <TableCell className="max-w-64 break-all" title={show(s.reported)}>
+                    {show(s.reported)}
+                  </TableCell>
+                  <TableCell className={`font-sans font-semibold ${s.in_sync ? 'text-success' : 'text-warning'}`}>
                     {s.desired === undefined || s.desired === null ? 'Reported only' : s.in_sync ? 'In sync' : 'Pending'}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )}
         <p className="m-0 text-[13px] text-muted-foreground">
           Desired config is published retained on{' '}
@@ -206,7 +206,9 @@ export function CommandsCard({ device }: { device: Device }) {
         <CardTitle id="dd-cmds">Commands</CardTitle>
       </CardHeader>
       <CardContent>
-        {commands.error ? (
+        {commands.isPending ? (
+          <p className="m-0 text-muted-foreground">Loading…</p>
+        ) : commands.error ? (
           <p className="m-0 text-destructive">{errorMessage(commands.error)}</p>
         ) : list.length === 0 ? (
           <p className="m-0 text-[13px] text-subtle">
@@ -217,24 +219,18 @@ export function CommandsCard({ device }: { device: Device }) {
             and the device answers on <span className="font-mono">cmd/ack</span>.
           </p>
         ) : (
-          <table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr className="text-left text-subtle">
-                <th scope="col" className="py-1.5 font-semibold">
-                  Command
-                </th>
-                <th scope="col" className="px-2 py-1.5 font-semibold">
-                  Sent
-                </th>
-                <th scope="col" className="py-1.5 font-semibold">
-                  Status
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table stackBelow={480} className="text-[13px]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Command</TableHead>
+                <TableHead>Sent</TableHead>
+                <TableHead>Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {list.slice(0, 10).map((c) => (
-                <tr key={c.id} className="border-t border-divider align-top">
-                  <td className="py-2">
+                <TableRow key={c.id} className="align-top">
+                  <TableCell>
                     <div className="font-mono text-heading">
                       {c.name}
                       {c.args && typeof c.args === 'object' && Object.keys(c.args).length ? (
@@ -242,21 +238,21 @@ export function CommandsCard({ device }: { device: Device }) {
                       ) : null}
                     </div>
                     <div className="text-muted-foreground">by {c.sent_by}</div>
-                  </td>
-                  <td className="px-2 py-2 text-subtle">{formatWhen(c.sent_at)}</td>
-                  <td className="py-2">
+                  </TableCell>
+                  <TableCell className="text-subtle">{formatWhen(c.sent_at)}</TableCell>
+                  <TableCell>
                     <CommandStatusBadge c={c} />
                     {c.error ? <div className="mt-0.5 text-destructive">{c.error}</div> : null}
                     {c.status === 'acked' && c.result !== null && c.result !== undefined ? (
-                      <div className="mt-0.5 max-w-56 truncate font-mono text-[12px] text-subtle">
+                      <div className="mt-0.5 max-w-64 break-all font-mono text-[12px] text-subtle">
                         {show(c.result)}
                       </div>
                     ) : null}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )}
       </CardContent>
     </Card>

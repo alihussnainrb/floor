@@ -52,7 +52,7 @@ export function UsersTab() {
   const q = query.trim().toLowerCase()
   const rows = all.filter(
     (u) =>
-      (!q || u.name.toLowerCase().includes(q) || u.email.includes(q)) &&
+      (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) &&
       (!org || u.org?.slug === org) &&
       (!project || u.roles.some((r) => r.project === project)),
   )
@@ -177,8 +177,13 @@ export function UsersTab() {
             <li key={o.slug} className="border-b border-divider py-2.5 last:border-b-0">
               <button
                 type="button"
+                aria-pressed={org === o.slug}
                 onClick={() => setOrg(org === o.slug ? '' : o.slug)}
-                className="cursor-pointer text-left"
+                className={
+                  org === o.slug
+                    ? '-mx-2 w-[calc(100%+1rem)] cursor-pointer rounded-md bg-accent px-2 py-1 text-left ring-1 ring-accent-border'
+                    : '-mx-2 w-[calc(100%+1rem)] cursor-pointer rounded-md px-2 py-1 text-left hover:bg-muted'
+                }
               >
                 <div className="font-bold text-heading">{o.name}</div>
                 <div className="text-[13px] text-muted-foreground">

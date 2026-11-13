@@ -1,11 +1,10 @@
-import { NavLink } from 'react-router'
 import type * as React from 'react'
 
 import { PageHeader } from '@/components/layout/PageHeader'
+import { SectionTabs } from '@/components/layout/SectionTabs'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { DeliveryStatus, WebhookEndpoint } from '@/lib/api'
-import { cn } from '@/lib/utils'
 
 /** Events Floor sends today. Endpoints may also name patterns (`device.*`) or future types. */
 export const EVENT_TYPES = [
@@ -66,24 +65,6 @@ export function DeliveryBadge({ status }: { status: DeliveryStatus }) {
   )
 }
 
-function Tab({ to, end, label }: { to: string; end?: boolean; label: string }) {
-  return (
-    <NavLink
-      to={to}
-      end={end}
-      className={({ isActive }) =>
-        cn(
-          '-mb-px border-b-2 py-2.5 no-underline',
-          isActive
-            ? 'border-brand font-bold text-accent-foreground'
-            : 'border-transparent font-medium text-subtle hover:text-heading',
-        )
-      }
-    >
-      {label}
-    </NavLink>
-  )
-}
 
 /** Page title, the tab's own description and action, and the two tabs. */
 export function WebhooksHeader({
@@ -96,10 +77,13 @@ export function WebhooksHeader({
   return (
     <>
       <PageHeader title="Webhooks" description={description} actions={actions} />
-      <nav aria-label="Webhook sections" className="-mt-1 flex flex-wrap gap-6 border-b border-border">
-        <Tab to="/webhooks" end label="Endpoints" />
-        <Tab to="/webhooks/deliveries" label="Delivery log" />
-      </nav>
+      <SectionTabs
+        label="Webhook sections"
+        tabs={[
+          { to: '/webhooks', end: true, label: 'Endpoints' },
+          { to: '/webhooks/deliveries', label: 'Delivery log' },
+        ]}
+      />
     </>
   )
 }

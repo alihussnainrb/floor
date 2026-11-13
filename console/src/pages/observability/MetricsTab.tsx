@@ -94,7 +94,7 @@ function RangePanel({
   const p = points(q.data, scale)
   return (
     <Panel id={id} title={title} value={num(last(p), digits)} unit={unit} error={q.error}>
-      <LineChart label={describe} series={[{ label: title, points: p }]} reference={reference} />
+      <LineChart label={describe} series={[{ label: title, points: p }]} reference={reference} loading={q.isPending} />
     </Panel>
   )
 }
@@ -161,7 +161,11 @@ function BandwidthPanel({ minutes }: { minutes: number }) {
         </span>
       }
     >
-      <LineChart label="Inbound (solid) and outbound (dashed) network traffic in megabits per second" series={series} />
+      <LineChart
+        label="Inbound (solid) and outbound (dashed) network traffic in megabits per second"
+        series={series}
+        loading={rx.isPending || tx.isPending}
+      />
     </Panel>
   )
 }

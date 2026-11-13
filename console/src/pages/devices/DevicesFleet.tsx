@@ -5,7 +5,8 @@ import { ClaimCodesDialog } from '@/components/devices/ClaimCodesDialog'
 import { DeviceStatusBadge, shortFingerprint, site } from '@/components/devices/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { projectColor } from '@/components/ProjectAvatar'
-import { Button } from '@/components/ui/button'
+import { useConfirm } from '@/components/Confirm'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -42,25 +43,120 @@ function Chip({
   )
 }
 
-function ApprovalQueue({ pending }: { pending: Device[] }) {
+/** One claim: its own pending state and error, so the other rows stay usable. */
+function QueueRow({ d }: { d: Device }) {
   const approve = useApproveDevice()
   const revoke = useRevokeDevice()
-  const busy = approve.isPending || revoke.isPending
+  const confirm = useConfirm()
   const error = approve.error ?? revoke.error
+  return (
+    <TableRow className={d.claim_code_registered ? '' : 'bg-[#FFFCF5]'}>
+      <TableCell className="py-3">
+        <Link to={`/devices/${d.id}`} className="font-mono text-heading no-underline hover:text-primary">
+          {d.hardware_id}
+        </Link>
+        <div className="text-muted-foreground">
+          {[d.kind, site(d)].filter(Boolean).join(' · ') || 'No details yet'}
+        </div>
+        {error ? (
+          <div role="alert" className="mt-1 text-destructive">
+            {errorMessage(error)}
+          </div>
+        ) : null}
+      </TableCell>
+      <TableCell className="font-mono" style={{ color: projectColor(d.project) }}>
+        {d.project}
+      </TableCell>
+      <TableCell>
+        {d.claim_code_hint ? <span className="font-mono">{d.claim_code_hint}</span> : '—'}{' '}
+        {d.claim_code_registered ? (
+          <span className="font-semibold text-success">pre-registered</span>
+        ) : (
+          <span className="font-semibold text-warning">not registered</span>
+        )}
+      </TableCell>
+      <TableCell className="font-mono">{shortFingerprint(d.key_fingerprint)}</TableCell>
+      <TableCell className="text-subtle">{formatWhen(d.claimed_at)}</TableCell>
+      <TableCell data-actions>
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="danger-outline"
+            size="sm"
+            disabled={approve.isPending || revoke.isPending}
+            aria-label={`Reject ${d.hardware_id}`}
+            onClick={() =>
+              confirm({
+                title: `Reject ${d.hardware_id}?`,
+                description: 'Its key is refused from now on. A device that should be here has to claim again with a new key.',
+                confirmLabel: 'Reject device',
+                onConfirm: () => revoke.mutateAsync(d.id),
+              })
+            }
+          >
+            {revoke.isPending ? 'Rejecting…' : 'Reject'}
+          </Button>
+          {d.claim_code_registered ? (
+            <Button
+              size="sm"
+              disabled={approve.isPending || revoke.isPending}
+              aria-label={`Approve ${d.hardware_id}`}
+              onClick={() => approve.mutate(d)}
+            >
+              {approve.isPending ? 'Approving…' : 'Approve'}
+            </Button>
+          ) : (
+            // An unknown code: compare the fingerprint on the device's page before approving.
+            <Link
+              to={`/devices/${d.id}`}
+              aria-label={`Review ${d.hardware_id}`}
+              className={buttonVariants({ size: 'sm', variant: 'secondary' }) + ' no-underline'}
+            >
+              Review
+            </Link>
+          )}
+        </div>
+      </TableCell>
+    </TableRow>
+  )
+}
+
+function ApprovalQueue({ pending }: { pending: Device[] }) {
+  const approve = useApproveDevice()
+  const confirm = useConfirm()
+  const matched = pending.filter((d) => d.claim_code_registered)
   return (
     <Card aria-labelledby="df-claims" className="overflow-hidden border-accent-border">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-accent-border bg-[#F3FAFC] px-5 py-4">
-        <div>
+        <div className="flex-[1_1_360px]">
           <h2 id="df-claims" className="m-0 text-base font-bold">
             Waiting for approval
           </h2>
           <p className="m-0 text-[13px] text-subtle">
-            These devices generated their own key and sent a claim. Check the fingerprint against
-            the label before approving.
+            These devices generated their own key and sent a claim. Pre-registered codes match a
+            label you printed; review the rest by their fingerprint.
           </p>
         </div>
+        {matched.length > 1 ? (
+          <Button
+            size="sm"
+            onClick={() =>
+              confirm({
+                title: `Approve ${matched.length} matched devices?`,
+                description: `Each presented a claim code you registered: ${matched
+                  .map((d) => d.hardware_id)
+                  .join(', ')}. They can connect as soon as they're approved.`,
+                confirmLabel: `Approve ${matched.length}`,
+                destructive: false,
+                onConfirm: async () => {
+                  for (const d of matched) await approve.mutateAsync(d)
+                },
+              })
+            }
+          >
+            Approve {matched.length} matched
+          </Button>
+        ) : null}
       </div>
-      {error ? <p className="m-0 px-5 pt-3 text-[13px] text-destructive">{errorMessage(error)}</p> : null}
       <Table stackBelow={860} className="text-[13px]">
         <TableHeader className="bg-white">
           <tr>
@@ -76,39 +172,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
         </TableHeader>
         <TableBody>
           {pending.map((d) => (
-            <TableRow key={d.id} className={d.claim_code_registered ? '' : 'bg-[#FFFCF5]'}>
-              <TableCell className="py-3">
-                <Link to={`/devices/${d.id}`} className="font-mono text-heading no-underline hover:text-primary">
-                  {d.hardware_id}
-                </Link>
-                <div className="text-muted-foreground">
-                  {[d.kind, site(d)].filter(Boolean).join(' · ') || 'No details yet'}
-                </div>
-              </TableCell>
-              <TableCell className="font-mono" style={{ color: projectColor(d.project) }}>
-                {d.project}
-              </TableCell>
-              <TableCell>
-                {d.claim_code_hint ? <span className="font-mono">{d.claim_code_hint}</span> : '—'}{' '}
-                {d.claim_code_registered ? (
-                  <span className="font-semibold text-success">pre-registered</span>
-                ) : (
-                  <span className="font-semibold text-warning">not registered</span>
-                )}
-              </TableCell>
-              <TableCell className="font-mono">{shortFingerprint(d.key_fingerprint)}</TableCell>
-              <TableCell className="text-subtle">{formatWhen(d.claimed_at)}</TableCell>
-              <TableCell>
-                <div className="flex justify-end gap-2">
-                  <Button variant="danger-outline" size="sm" disabled={busy} onClick={() => revoke.mutate(d.id)}>
-                    Reject
-                  </Button>
-                  <Button size="sm" disabled={busy} onClick={() => approve.mutate(d)}>
-                    Approve
-                  </Button>
-                </div>
-              </TableCell>
-            </TableRow>
+            <QueueRow key={d.id} d={d} />
           ))}
         </TableBody>
       </Table>

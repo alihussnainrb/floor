@@ -29,7 +29,12 @@ function Alert({
 }: React.ComponentProps<'div'> & VariantProps<typeof alertVariants>) {
   const Icon = icons[tone ?? 'warning']
   return (
-    <div role="status" className={cn(alertVariants({ tone }), className)} {...props}>
+    // Errors are announced at once; warnings and notes politely.
+    <div
+      role={tone === 'danger' ? 'alert' : 'status'}
+      className={cn(alertVariants({ tone }), className)}
+      {...props}
+    >
       <Icon className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1">{children}</div>
     </div>

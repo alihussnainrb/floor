@@ -1,0 +1,225 @@
+import { SearchIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
+
+import { Dialog, DialogTitle } from '@/components/ui/dialog'
+import { useDevices, useProjects, useUsers, useWorkers } from '@/lib/queries'
+import { sections } from '@/lib/sections'
+import { cn } from '@/lib/utils'
+import { Dialog as DialogPrimitive } from 'radix-ui'
+
+interface Item {
+  id: string
+  group: string
+  label: string
+  hint?: string
+  to: string
+  keys?: string
+}
+
+/** `g` then a key goes to a section. */
+export const GO_KEYS: Record<string, string> = {
+  o: '/',
+  p: '/projects',
+  i: '/identity',
+  d: '/devices',
+  r: '/releases',
+  m: '/messaging',
+  w: '/webhooks',
+  c: '/media',
+  a: '/map',
+  t: '/data',
+  k: '/workers',
+  y: '/deploys',
+  l: '/observability',
+  s: '/settings',
+}
+
+const keyFor = Object.fromEntries(Object.entries(GO_KEYS).map(([k, path]) => [path, k]))
+
+function matches(q: string, ...fields: (string | undefined)[]) {
+  return fields.some((f) => f?.toLowerCase().includes(q))
+}
+
+/** What the palette finds: sections, then projects, devices, people and workers. */
+function Results({ q, onPick }: { q: string; onPick: (it: Item) => void }) {
+  const projects = useProjects()
+  const devices = useDevices()
+  const users = useUsers()
+  const workers = useWorkers()
+  const [active, setActive] = useState(0)
+
+  const items = useMemo<Item[]>(() => {
+    const query = q.trim().toLowerCase()
+    const out: Item[] = []
+    for (const s of sections) {
+      if (!query || matches(query, s.label, s.id)) {
+        out.push({ id: `s-${s.id}`, group: 'Go to', label: s.label, to: s.path, keys: keyFor[s.path] ? `g ${keyFor[s.path]}` : undefined })
+      }
+    }
+    if (query) {
+      for (const p of projects.data ?? []) {
+        if (matches(query, p.slug, p.name, ...p.hostnames)) {
+          out.push({ id: `p-${p.slug}`, group: 'Projects', label: p.name, hint: p.slug, to: `/projects/${p.slug}` })
+        }
+      }
+      for (const d of devices.data ?? []) {
+        if (matches(query, d.hardware_id, d.name)) {
+          out.push({
+            id: `d-${d.id}`,
+            group: 'Devices',
+            label: d.hardware_id,
+            hint: `${d.project} · ${d.status === 'pending' ? 'waiting for approval' : d.status}`,
+            to: `/devices/${d.id}`,
+          })
+        }
+      }
+      for (const u of users.data ?? []) {
+        if (matches(query, u.email, u.name)) {
+          out.push({ id: `u-${u.id}`, group: 'People', label: u.name, hint: u.email, to: `/identity/users/${u.id}` })
+        }
+      }
+      for (const w of workers.data ?? []) {
+        if (matches(query, w.name, w.project)) {
+          out.push({ id: `w-${w.id}`, group: 'Workers', label: w.name, hint: w.project, to: `/workers/${w.project}/${w.name}` })
+        }
+      }
+    }
+    return out.slice(0, 40)
+  }, [q, projects.data, devices.data, users.data, workers.data])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setActive((a) => Math.min(a + 1, items.length - 1))
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setActive((a) => Math.max(a - 1, 0))
+      } else if (e.key === 'Enter' && items[active]) {
+        e.preventDefault()
+        onPick(items[active])
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [items, active, onPick])
+
+  useEffect(() => {
+    document.getElementById(`cp-${items[active]?.id}`)?.scrollIntoView({ block: 'nearest' })
+  }, [active, items])
+
+  if (items.length === 0) {
+    return <p className="m-0 px-4 py-6 text-center text-muted-foreground">Nothing matches “{q}”.</p>
+  }
+  let lastGroup = ''
+  return (
+    <div
+      role="listbox"
+      aria-label="Results"
+      id="cp-results"
+      aria-activedescendant={items[active] ? `cp-${items[active].id}` : undefined}
+      className="max-h-[min(380px,60vh)] overflow-y-auto p-1.5"
+    >
+      {items.map((it, i) => {
+        const head = it.group !== lastGroup
+        lastGroup = it.group
+        return (
+          <div key={it.id}>
+            {head ? (
+              <div className="px-2.5 pt-2 pb-1 text-xs font-bold tracking-[0.06em] text-muted-foreground uppercase">
+                {it.group}
+              </div>
+            ) : null}
+            <div
+              id={`cp-${it.id}`}
+              role="option"
+              aria-selected={i === active}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => onPick(it)}
+              className={cn(
+                'flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2',
+                i === active ? 'bg-accent' : '',
+              )}
+            >
+              <span className="min-w-0 truncate">
+                <span className="font-semibold text-heading">{it.label}</span>
+                {it.hint ? <span className="text-subtle"> · {it.hint}</span> : null}
+              </span>
+              {it.keys ? (
+                <kbd className="shrink-0 font-mono text-xs text-muted-foreground">{it.keys}</kbd>
+              ) : i === active ? (
+                <span className="shrink-0 font-semibold text-accent-foreground" aria-hidden="true">
+                  ↵
+                </span>
+              ) : null}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Ctrl/Cmd+K: go to any section, project, device, person or worker. */
+export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [q, setQ] = useState('')
+  const navigate = useNavigate()
+  const input = useRef<HTMLInputElement>(null)
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) setQ('')
+        onOpenChange(o)
+      }}
+    >
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-navy/45" />
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            input.current?.focus()
+          }}
+          className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-[640px] -translate-x-1/2 overflow-hidden rounded-xl bg-white shadow-2xl"
+        >
+          <DialogTitle className="sr-only">Go to anything</DialogTitle>
+          <div className="flex items-center gap-2.5 border-b border-divider px-4 py-3">
+            <SearchIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <input
+              ref={input}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              aria-label="Search Floor"
+              aria-controls="cp-results"
+              placeholder="Search projects, devices, people, workers…"
+              className="min-w-0 flex-1 border-0 bg-transparent text-base text-heading outline-none"
+            />
+            <kbd className="rounded-sm border border-border px-1.5 font-mono text-xs text-subtle">Esc</kbd>
+          </div>
+          {open ? (
+            <Results
+              // A new search starts at its first result.
+              key={q}
+              q={q}
+              onPick={(it) => {
+                setQ('')
+                onOpenChange(false)
+                navigate(it.to)
+              }}
+            />
+          ) : null}
+          <div className="flex flex-wrap gap-3.5 border-t border-divider px-4 py-2.5 text-xs text-subtle">
+            <span>↑↓ move</span>
+            <span>↵ open</span>
+            <span>Ctrl K anywhere</span>
+            <span>/ searches the page</span>
+            <span>g then a letter goes to a section</span>
+          </div>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </Dialog>
+  )
+}

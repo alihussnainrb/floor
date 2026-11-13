@@ -1,5 +1,7 @@
 import type * as React from 'react'
 
+import { useDocumentTitle } from '@/lib/media'
+
 export function PageHeader({
   title,
   description,
@@ -11,6 +13,8 @@ export function PageHeader({
   actions?: React.ReactNode
   leading?: React.ReactNode
 }) {
+  // Each page names its tab: "Devices · Floor".
+  useDocumentTitle(typeof title === 'string' ? title : undefined)
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="flex max-w-[680px] items-center gap-3.5">

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -110,6 +111,22 @@ function FilterList({
   )
 }
 
+/**
+ * A key that stays with its line when newer lines arrive above it, so an expanded line stays
+ * expanded (an index would move the expansion to whatever line takes its place).
+ */
+function lineKeys(lines: LogLine[]): string[] {
+  const seen = new Map<string, number>()
+  return lines.map((l) => {
+    let h = 0
+    for (let i = 0; i < l.message.length; i++) h = (h * 31 + l.message.charCodeAt(i)) | 0
+    const base = `${l.time}|${l.source}|${h}`
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    return n ? `${base}|${n}` : base
+  })
+}
+
 function Line({ line }: { line: LogLine }) {
   const [open, setOpen] = useState(false)
   const style = levelStyle[line.level] ?? levelStyle['']!
@@ -167,7 +184,9 @@ export function LogsTab() {
   }
   const filtered = hiddenSources.size > 0 || hiddenLevels.size > 0
   const hits = useLogHits(params, filtered)
-  const lines = useLogs({ ...params, limit: 300 })
+  const [live, setLive] = useState(true)
+  const lines = useLogs({ ...params, limit: 300 }, true, live)
+  const keys = lineKeys(lines.data ?? [])
   const shownHits = filtered ? hits.data : overview.data
   const error = overview.error ?? lines.error ?? hits.error
 
@@ -201,12 +220,22 @@ export function LogsTab() {
         <Button type="submit" className="min-h-[42px]">
           Run
         </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          className="min-h-[42px]"
+          aria-pressed={!live}
+          onClick={() => setLive(!live)}
+        >
+          {live ? 'Pause' : 'Resume live'}
+        </Button>
       </form>
+      <p role="status" className="-mt-2 m-0 text-[13px] text-muted-foreground">
+        {live ? 'Live: new lines every 15 s.' : 'Paused: the list stays as it is while you read. Resume to see new lines.'}
+      </p>
 
       {error ? (
-        <p className="m-0 rounded-lg border border-destructive-border bg-destructive-bg px-4 py-3 text-[13px] text-destructive" role="alert">
-          {errorMessage(error)}
-        </p>
+        <Alert tone="danger">{errorMessage(error)}</Alert>
       ) : null}
 
       {shownHits ? <Volume hits={shownHits} /> : null}
@@ -246,7 +275,7 @@ export function LogsTab() {
           ) : (
             <ol className="m-0 list-none p-0">
               {(lines.data ?? []).map((l, i) => (
-                <Line key={`${l.time}${i}`} line={l} />
+                <Line key={keys[i]} line={l} />
               ))}
             </ol>
           )}

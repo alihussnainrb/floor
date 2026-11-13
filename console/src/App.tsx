@@ -38,6 +38,7 @@ import { ObservabilityLayout } from '@/pages/observability/ObservabilityLayout'
 import { AuditTab } from '@/pages/settings/AuditTab'
 import { PlatformTab } from '@/pages/settings/PlatformTab'
 import { SettingsLayout } from '@/pages/settings/SettingsLayout'
+import { TokensTab } from '@/pages/settings/TokensTab'
 import { ReleaseRollout } from '@/pages/releases/ReleaseRollout'
 import { ReleasesList } from '@/pages/releases/ReleasesList'
 import { WorkerDetail } from '@/pages/workers/WorkerDetail'
@@ -122,6 +123,7 @@ export function App() {
         </Route>
         <Route path="settings" element={<SettingsLayout />}>
           <Route index element={<PlatformTab />} />
+          <Route path="tokens" element={<TokensTab />} />
           <Route path="audit" element={<AuditTab />} />
         </Route>
         {sections

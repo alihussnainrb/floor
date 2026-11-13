@@ -1,6 +1,7 @@
 import { CheckIcon, CopyIcon } from 'lucide-react'
 import { useState } from 'react'
 
+import { MasterDetail } from '@/components/layout/MasterDetail'
 import { LangText, MessageBadge, MessagingHeader, maskRecipient } from '@/components/messaging/shared'
 import { projectColor } from '@/components/ProjectAvatar'
 import { Alert } from '@/components/ui/alert'
@@ -213,7 +214,7 @@ export function MessageLogTab() {
     <>
       <MessagingHeader
         title="Message log"
-        description="Every email (and, with Phase 4c, WhatsApp message) Floor queued, sent or received for a product. Kept 30 days."
+        description="Every WhatsApp and email message Floor queued, sent or received for a product. Kept 30 days."
       />
 
       <div role="group" aria-label="Status filter" className="flex flex-wrap gap-2">
@@ -253,7 +254,15 @@ export function MessageLogTab() {
       ) : null}
 
       {list.length ? (
-        <div className="flex flex-wrap items-start gap-4">
+        <MasterDetail
+          title="Message"
+          open={!!selected}
+          sheetOpen={picked !== null && !!selected}
+          onClose={() => setPicked(null)}
+          detail={
+            selected ? <MessageDetailPanel key={selected.id} m={selected} pin={() => setPicked(selected.id)} /> : null
+          }
+          list={
           <Card aria-label="Messages" className="min-w-0 flex-[999_1_580px] overflow-hidden">
             <Table stackBelow={600} className="text-[13px]">
               <TableHeader>
@@ -296,10 +305,8 @@ export function MessageLogTab() {
               </TableBody>
             </Table>
           </Card>
-          {selected ? (
-            <MessageDetailPanel key={selected.id} m={selected} pin={() => setPicked(selected.id)} />
-          ) : null}
-        </div>
+          }
+        />
       ) : null}
     </>
   )

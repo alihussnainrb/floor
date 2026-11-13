@@ -1,6 +1,9 @@
 import { useState } from 'react'
+import { useDocumentTitle } from '@/lib/media'
 import { Link, useNavigate, useParams } from 'react-router'
 
+import { useConfirm } from '@/components/Confirm'
+import { DetailState } from '@/components/layout/DetailState'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { PauseRolloutDialog, StartRolloutDialog } from '@/components/releases/ReleaseDialogs'
 import { kindLabel, releaseName, rolloutHeadline } from '@/components/releases/shared'
@@ -187,6 +190,8 @@ export function ReleaseRollout() {
   const projects = useProjects()
   const act = useRolloutAction()
   const remove = useDeleteRelease()
+  const confirm = useConfirm()
+  useDocumentTitle(release.data ? releaseName(release.data) : 'Release')
   const [starting, setStarting] = useState(false)
   const [pausing, setPausing] = useState(false)
   const [aborting, setAborting] = useState(false)
@@ -205,14 +210,7 @@ export function ReleaseRollout() {
   )
 
   if (release.error || release.isPending) {
-    return (
-      <>
-        {crumb}
-        <p className={release.error ? 'm-0 text-destructive' : 'm-0 text-muted-foreground'}>
-          {release.error ? errorMessage(release.error) : 'Loading release…'}
-        </p>
-      </>
-    )
+    return <DetailState crumb={crumb} error={release.error} what="release" back={{ to: '/releases', label: 'Back to releases' }} />
   }
 
   const r = release.data
@@ -258,7 +256,20 @@ export function ReleaseRollout() {
             </Button>
           ) : null}
           {ro?.state === 'rolling' && !lastRing ? (
-            <Button disabled={act.isPending} onClick={() => run('advance')}>
+            <Button
+              disabled={act.isPending}
+              onClick={() => {
+                const cur = ro.rings.find((x) => x.ring === ro.ring)
+                const next = ro.rings.find((x) => x.ring === ro.ring + 1)
+                void confirm({
+                  title: `Start ring ${ro.ring + 1} now?`,
+                  description: `${releaseName(r)} goes to ${next?.devices ?? 'the next'} more device${next?.devices === 1 ? '' : 's'} without waiting out the ${ro.soak_minutes}-minute soak.${cur ? ` Ring ${cur.ring}: ${cur.installed} installed, ${cur.failed} failed, ${cur.in_progress} in progress.` : ''}`,
+                  confirmLabel: `Start ring ${ro.ring + 1}`,
+                  destructive: false,
+                  onConfirm: () => act.mutateAsync({ slug: r.project, id: r.id, action: 'advance' }),
+                })
+              }}
+            >
               Start ring {ro.ring + 1} now
             </Button>
           ) : null}

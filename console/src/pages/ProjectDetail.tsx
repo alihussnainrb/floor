@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ApiError, errorMessage, type Project } from '@/lib/api'
 import {
   useCacheServer,
@@ -29,6 +30,7 @@ import {
   usePutSecret,
   useSecrets,
   useUpdateProject,
+  useWebhooks,
 } from '@/lib/queries'
 import { formatDate, formatDateTime } from '@/lib/utils'
 import { hostnameError, parseHostnames, secretNameError } from '@/lib/validate'
@@ -303,38 +305,37 @@ function SecretsCard({ slug }: { slug: string }) {
         </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-2.5">
-        {secrets.error ? (
-          <p className="m-0 text-destructive">{errorMessage(secrets.error)}</p>
-        ) : secrets.data && secrets.data.length === 0 ? (
+        {secrets.isPending ? (
+          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+        ) : secrets.error ? (
+          <p className="m-0 text-destructive" role="alert">
+            {errorMessage(secrets.error)}
+          </p>
+        ) : secrets.data.length === 0 ? (
           <p className="m-0 text-[13px] text-subtle">No secrets yet.</p>
         ) : (
-          <table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr className="text-left text-subtle">
-                <th scope="col" className="py-1.5 font-semibold">
-                  Name
-                </th>
-                <th scope="col" className="px-2 py-1.5 font-semibold">
-                  Version
-                </th>
-                <th scope="col" className="py-1.5 font-semibold">
-                  Updated
-                </th>
-                <th scope="col" className="py-1.5">
+          <Table stackBelow={440} className="text-[13px]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead>
+                <TableHead>Version</TableHead>
+                <TableHead>Updated</TableHead>
+                <TableHead>
                   <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {(secrets.data ?? []).map((s) => (
-                <tr key={s.name} className="border-t border-divider">
-                  <td className="py-2 font-mono text-heading">{s.name}</td>
-                  <td className="px-2 py-2">v{s.version}</td>
-                  <td className="py-2 text-subtle">{formatDateTime(s.updated_at)}</td>
-                  <td className="py-1 text-right whitespace-nowrap">
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {secrets.data.map((s) => (
+                <TableRow key={s.name}>
+                  <TableCell className="font-mono break-all text-heading">{s.name}</TableCell>
+                  <TableCell>v{s.version}</TableCell>
+                  <TableCell className="text-subtle">{formatDateTime(s.updated_at)}</TableCell>
+                  <TableCell data-actions className="text-right">
                     <button
                       type="button"
                       onClick={() => setEditing({ name: s.name })}
+                      aria-label={`Replace ${s.name}`}
                       className="cursor-pointer rounded-sm px-2 py-1 font-semibold text-primary hover:bg-accent"
                     >
                       Replace
@@ -342,15 +343,16 @@ function SecretsCard({ slug }: { slug: string }) {
                     <button
                       type="button"
                       onClick={() => setDeleting(s.name)}
+                      aria-label={`Delete ${s.name}`}
                       className="cursor-pointer rounded-sm px-2 py-1 font-semibold text-destructive hover:bg-destructive-bg"
                     >
                       Delete
                     </button>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )}
         <p className="m-0 text-[13px] text-muted-foreground">
           Values are write-only and encrypted at rest. Workers and Floor services read them; nobody
@@ -407,15 +409,42 @@ function DataLink({ slug, kind }: { slug: string; kind: 'database' | 'cache' }) 
   )
 }
 
-function ComingCard({ title, phase, children }: { title: string; phase: number; children: React.ReactNode }) {
+/** The product's webhook endpoints: where Floor sends its events. */
+function WebhooksCard({ slug }: { slug: string }) {
+  const hooks = useWebhooks()
+  const mine = (hooks.data ?? []).filter((h) => h.project === slug)
   return (
-    <Card className="border-dashed">
+    <Card>
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        <Badge tone="neutral">Phase {phase}</Badge>
+        <CardTitle>Webhooks</CardTitle>
+        <Link to="/webhooks" className="text-[13px] font-semibold">
+          Manage
+        </Link>
       </CardHeader>
-      <CardContent>
-        <p className="m-0 text-[13px] text-subtle">{children}</p>
+      <CardContent className="flex flex-col gap-2">
+        {hooks.isPending ? (
+          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+        ) : mine.length === 0 ? (
+          <p className="m-0 text-[13px] text-subtle">
+            No endpoints yet. Add one to send this product signed events: devices, messages, rollouts.
+          </p>
+        ) : (
+          <ul className="m-0 flex list-none flex-col p-0">
+            {mine.map((h) => (
+              <li key={h.id} className="flex items-center justify-between gap-3 border-t border-divider py-2 first:border-t-0">
+                <div className="min-w-0">
+                  <div className="font-mono text-[13px] break-all text-heading">{h.url}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {h.events.length ? h.events.join(', ') : 'every event'} · {h.deliveries_24h} in 24 h
+                  </div>
+                </div>
+                <Badge tone={!h.enabled ? 'neutral' : h.failed ? 'danger' : 'success'}>
+                  {!h.enabled ? 'Disabled' : h.failed ? `${h.failed} failed` : 'Delivering'}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
       </CardContent>
     </Card>
   )
@@ -559,6 +588,7 @@ export function ProjectDetail() {
                     <button
                       type="button"
                       onClick={() => setRemovingHost(h)}
+                      aria-label={`Remove ${h}`}
                       className="cursor-pointer rounded-sm px-2 py-1 text-[13px] font-semibold text-destructive hover:bg-destructive-bg"
                     >
                       Remove
@@ -578,14 +608,8 @@ export function ProjectDetail() {
 
         <SecretsCard slug={p.slug} />
 
-        <ComingCard title="Webhooks" phase={4}>
-          Signed events from Floor to this product (devices, messages, rollouts), with retries and a
-          delivery log.
-        </ComingCard>
+        <WebhooksCard slug={p.slug} />
         <ClientsCard slug={p.slug} host={primary} />
-        <ComingCard title="API keys" phase={1}>
-          Server and browser keys scoped to this project.
-        </ComingCard>
       </div>
 
       <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
@@ -600,7 +624,8 @@ export function ProjectDetail() {
         </Button>
       </Card>
 
-      <EditProjectDialog project={p} open={editing} onOpenChange={setEditing} />
+      {/* Mounted fresh on each open, so it starts from the project as it is now. */}
+      {editing ? <EditProjectDialog project={p} open onOpenChange={setEditing} /> : null}
       <AddHostnameDialog project={p} open={addingHost} onOpenChange={setAddingHost} />
       <ConfirmDialog
         open={removingHost !== null}

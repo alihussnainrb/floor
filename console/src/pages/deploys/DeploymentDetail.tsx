@@ -1,14 +1,16 @@
 import { useState } from 'react'
+import { useDocumentTitle } from '@/lib/media'
 import { Link, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { DetailState } from '@/components/layout/DetailState'
 import { artifactText, envLabel, hostOf, prUrl, shortSha, StatusBadge } from '@/components/deploys/shared'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { type Deployment, errorMessage } from '@/lib/api'
-import { useDeployAction, useDeployment, useDeployments, useProjects, useRemovePreviews } from '@/lib/queries'
+import { useDeployAction, useDeployment, useProjects, useRemovePreviews, useTargetDeployments } from '@/lib/queries'
 import { formatClock, formatDateTime, formatDuration, formatWhen } from '@/lib/utils'
 
 function Facts({ rows }: { rows: [string, React.ReactNode][] }) {
@@ -34,7 +36,8 @@ function headline(d: Deployment) {
 export function DeploymentDetail() {
   const { slug = '', id = '' } = useParams()
   const detail = useDeployment(slug, id)
-  const all = useDeployments()
+  useDocumentTitle(detail.data ? `${detail.data.target} deployment` : 'Deployment')
+  const all = useTargetDeployments(detail.data?.target)
   const projects = useProjects()
   const act = useDeployAction()
   const removePreviews = useRemovePreviews()
@@ -57,14 +60,7 @@ export function DeploymentDetail() {
     </div>
   )
   if (detail.error || !d) {
-    return (
-      <>
-        {crumb}
-        <p className={detail.error ? 'm-0 text-destructive' : 'm-0 text-muted-foreground'}>
-          {detail.error ? errorMessage(detail.error) : 'Loading deployment…'}
-        </p>
-      </>
-    )
+    return <DetailState crumb={crumb} error={detail.error} what="deployment" back={{ to: '/deploys', label: 'Back to deploys' }} />
   }
 
   const same = (all.data ?? []).filter((x) => x.project === d.project && x.target === d.target)

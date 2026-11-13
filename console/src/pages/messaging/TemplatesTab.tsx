@@ -1,5 +1,7 @@
 import { EllipsisIcon, PlusIcon, XIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useConfirm } from '@/components/Confirm'
+import { useUnsavedChanges } from '@/lib/unsaved'
 import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -378,13 +380,31 @@ function TestDialog({ t, open, onOpenChange }: { t: MessageTemplate; open: boole
   )
 }
 
-function TemplateEditor({ t }: { t: MessageTemplate }) {
+function TemplateEditor({
+  t,
+  onDirtyChange,
+}: {
+  t: MessageTemplate
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const put = usePutTemplate()
   const remove = useDeleteTemplate()
+  // The version the draft started from: a save by someone else doesn't throw the draft away.
+  const [base, setBase] = useState<MessageTemplate>(t)
   const [draft, setDraft] = useState<Draft>(() => draftOf(t))
   const [testing, setTesting] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const changed = JSON.stringify(draft) !== JSON.stringify(draftOf(t))
+  const changed = JSON.stringify(draft) !== JSON.stringify(draftOf(base))
+  const newer = t.version !== base.version
+  useEffect(() => {
+    // Nothing edited: follow the newest version quietly.
+    if (newer && !changed) {
+      setBase(t)
+      setDraft(draftOf(t))
+    }
+  }, [newer, changed, t])
+  useEffect(() => onDirtyChange(changed), [changed, onDirtyChange])
+  useUnsavedChanges(changed, 'Template edits')
   const vars = samples(draft.variables)
   const detected = markers(...Object.values(draft.content).flatMap((c) => [c.subject, c.text, c.html]))
   const langs = LANGS.filter((l) => draft.content[l.code])
@@ -418,12 +438,22 @@ function TemplateEditor({ t }: { t: MessageTemplate }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => setTesting(true)} disabled={changed} title={changed ? 'Save first' : undefined}>
+          <Button
+            variant="secondary"
+            onClick={() => setTesting(true)}
+            disabled={changed}
+            aria-describedby={changed ? 'mt-test-why' : undefined}
+          >
             Send test
           </Button>
           <Button
             disabled={!changed || put.isPending}
-            onClick={() => put.mutate({ slug: t.project, name: t.name, body: draft })}
+            onClick={() =>
+              put.mutate(
+                { slug: t.project, name: t.name, body: draft },
+                { onSuccess: (saved) => setBase(saved as MessageTemplate) },
+              )
+            }
           >
             {put.isPending ? 'Saving…' : `Save as v${t.version + 1}`}
           </Button>
@@ -434,7 +464,16 @@ function TemplateEditor({ t }: { t: MessageTemplate }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {changed ? <DropdownMenuItem onSelect={() => setDraft(draftOf(t))}>Discard changes</DropdownMenuItem> : null}
+              {changed ? (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setBase(t)
+                    setDraft(draftOf(t))
+                  }}
+                >
+                  Discard changes
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem tone="danger" onSelect={() => setDeleting(true)}>
                 Delete template
               </DropdownMenuItem>
@@ -442,6 +481,32 @@ function TemplateEditor({ t }: { t: MessageTemplate }) {
           </DropdownMenu>
         </div>
       </div>
+
+      {changed ? (
+        <p id="mt-test-why" className="-mt-2 m-0 text-right text-[13px] text-muted-foreground">
+          Save first: a test sends the saved version.
+        </p>
+      ) : null}
+      {newer && changed ? (
+        <Alert tone="warning">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="m-0">
+              <strong>v{t.version} was saved by {t.updated_by}</strong> while you edited v{base.version}. Saving
+              yours replaces it.
+            </p>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setBase(t)
+                setDraft(draftOf(t))
+              }}
+            >
+              Load v{t.version}
+            </Button>
+          </div>
+        </Alert>
+      ) : null}
 
       <Field label="Description" htmlFor="tpl-desc">
         <Input
@@ -612,7 +677,25 @@ function NewTemplateDialog({
 
 export function TemplatesTab() {
   const templates = useTemplates()
-  const [picked, setPicked] = useState<string | null>(null)
+  const [picked, setPickedNow] = useState<string | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const confirm = useConfirm()
+  // Another template while this one has edits: ask before dropping them.
+  const setPicked = (id: string | null) => {
+    if (!dirty || id === picked) {
+      setPickedNow(id)
+      return
+    }
+    void confirm({
+      title: 'Leave without saving?',
+      description: "This template's edits aren't saved yet and will be lost.",
+      confirmLabel: 'Discard edits',
+      onConfirm: async () => {
+        setDirty(false)
+        setPickedNow(id)
+      },
+    })
+  }
   const [creating, setCreating] = useState(false)
   const [createKey, setCreateKey] = useState(0)
   const list = templates.data ?? []
@@ -680,7 +763,7 @@ export function TemplatesTab() {
               })}
             </ul>
           </section>
-          {selected ? <TemplateEditor key={`${selected.id}-${selected.version}`} t={selected} /> : null}
+          {selected ? <TemplateEditor key={selected.id} t={selected} onDirtyChange={setDirty} /> : null}
         </div>
       ) : null}
 

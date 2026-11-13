@@ -93,7 +93,9 @@ function useNow(everyMs: number) {
   return now
 }
 
-function LeaseRow({ lease, now, labels }: { lease: ViewerLease; now: number; labels: Map<string, string> }) {
+function LeaseRow({ lease, labels }: { lease: ViewerLease; labels: Map<string, string> }) {
+  // Only the countdowns tick each second, not the whole camera grid.
+  const now = useNow(1000)
   const left = lease.expires_at ? Math.max(0, Math.round((new Date(lease.expires_at).getTime() - now) / 1000)) : null
   return (
     <div className="rounded-[10px] border border-divider px-3 py-2.5 text-[13px]">
@@ -123,10 +125,10 @@ export function MediaCameras() {
   const projects = useProjects()
   const [project, setProject] = useState('')
   const [watching, setWatching] = useState<string | null>(null)
-  const now = useNow(1000)
 
   const all = cameras.data ?? []
   const shown = all.filter((c) => !project || c.project === project)
+  const count = (st: string) => shown.filter((c) => c.status === st).length
   const labels = new Map(all.map((c) => [`${c.project}/${c.name}`, c.label || c.name]))
   const o = overview.data
   const open = all.find((c) => c.id === watching) ?? null
@@ -157,14 +159,22 @@ export function MediaCameras() {
 
       {o ? (
         <div className="flex flex-wrap items-center gap-2">
-          <Chip tone="plain">{o.cameras} cameras</Chip>
-          <Chip tone="success">{o.live} live</Chip>
-          <Chip tone="neutral">{o.idle} idle</Chip>
-          {o.weak ? <Chip tone="warning">{o.weak} weak signal</Chip> : null}
-          {o.offline ? <Chip tone="danger">{o.offline} offline</Chip> : null}
+          {/* With a project picked, the chips count that project's cameras, like the grid. */}
+          <Chip tone="plain">{project ? shown.length : o.cameras} cameras</Chip>
+          <Chip tone="success">{project ? count('live') : o.live} live</Chip>
+          <Chip tone="neutral">{project ? count('idle') : o.idle} idle</Chip>
+          {(project ? count('weak') : o.weak) ? (
+            <Chip tone="warning">{project ? count('weak') : o.weak} weak signal</Chip>
+          ) : null}
+          {(project ? count('offline') : o.offline) ? (
+            <Chip tone="danger">{project ? count('offline') : o.offline} offline</Chip>
+          ) : null}
           <span className="p-1 text-[13px] text-subtle">
-            In {formatKbps(o.in_kbps)} · {viewers(o.readers)}
-            {o.recording ? ` · ${o.recording} recording` : ''}
+            {project ? '' : `In ${formatKbps(o.in_kbps)} · `}
+            {viewers(project ? shown.reduce((n, c) => n + c.readers, 0) : o.readers)}
+            {(project ? shown.filter((c) => c.record).length : o.recording)
+              ? ` · ${project ? shown.filter((c) => c.record).length : o.recording} recording`
+              : ''}
           </span>
         </div>
       ) : null}
@@ -210,7 +220,7 @@ export function MediaCameras() {
           ) : shownLeases.length === 0 ? (
             <p className="m-0 text-[13px] text-subtle">Nobody is watching right now.</p>
           ) : (
-            shownLeases.map((l) => <LeaseRow key={l.id} lease={l} now={now} labels={labels} />)
+            shownLeases.map((l) => <LeaseRow key={l.id} lease={l} labels={labels} />)
           )}
         </Card>
       </div>

@@ -93,7 +93,7 @@ export function AuditTab() {
           passwords or secrets.
         </p>
         <Button variant="secondary" disabled={rows.length === 0} onClick={exportCsv}>
-          Export CSV
+          Export these {rows.length} events (CSV)
         </Button>
       </div>
       <form

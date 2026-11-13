@@ -68,6 +68,7 @@ export function OrgsTab() {
                       <button
                         type="button"
                         onClick={() => setDeleting(o)}
+                        aria-label={`Delete ${o.name}`}
                         className="cursor-pointer rounded-sm px-2 py-1 text-[13px] font-semibold text-destructive hover:bg-destructive-bg"
                       >
                         Delete

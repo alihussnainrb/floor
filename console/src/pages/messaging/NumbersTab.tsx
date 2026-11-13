@@ -99,6 +99,10 @@ export function NumbersTab() {
         </div>
       ) : null}
 
+      {numbers.isPending ? <p className="m-0 text-muted-foreground">Loading numbers…</p> : null}
+      {all.length > 0 && list.length === 0 ? (
+        <Card className="px-6 py-8 text-subtle">No numbers match these filters.</Card>
+      ) : null}
       {numbers.isSuccess && all.length === 0 ? (
         <Card className="flex flex-col items-start gap-3 px-6 py-8">
           <h2 className="m-0 text-base font-bold">No WhatsApp numbers yet</h2>
@@ -113,7 +117,7 @@ export function NumbersTab() {
         </Card>
       ) : null}
 
-      {all.length ? (
+      {list.length ? (
         <Card aria-label="Numbers" className="overflow-hidden">
           <Table stackBelow={720}>
             <TableHeader>

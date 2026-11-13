@@ -1,32 +1,13 @@
 import { PlusIcon } from 'lucide-react'
 import { useState } from 'react'
-import { NavLink, Outlet } from 'react-router'
+import { Outlet } from 'react-router'
 
 import { InviteDialog } from '@/components/identity/InviteDialog'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { SectionTabs } from '@/components/layout/SectionTabs'
 import { Button } from '@/components/ui/button'
 import { useOrgs, useUsers } from '@/lib/queries'
-import { cn } from '@/lib/utils'
 
-function Tab({ to, end, label, count }: { to: string; end?: boolean; label: string; count?: number }) {
-  return (
-    <NavLink
-      to={to}
-      end={end}
-      className={({ isActive }) =>
-        cn(
-          '-mb-px border-b-2 py-2.5 no-underline',
-          isActive
-            ? 'border-brand font-bold text-accent-foreground'
-            : 'border-transparent font-medium text-subtle hover:text-heading',
-        )
-      }
-    >
-      {label}
-      {count !== undefined ? <span className="ml-1 font-medium text-subtle">{count}</span> : null}
-    </NavLink>
-  )
-}
 
 export function IdentityLayout() {
   const users = useUsers()
@@ -45,14 +26,14 @@ export function IdentityLayout() {
           </Button>
         }
       />
-      <nav
-        aria-label="Identity sections"
-        className="-mt-1 flex flex-wrap gap-6 border-b border-border"
-      >
-        <Tab to="/identity" end label="Users" count={users.data?.length} />
-        <Tab to="/identity/orgs" label="Organizations" count={orgs.data?.length} />
-        <Tab to="/identity/roles" label="Roles" />
-      </nav>
+      <SectionTabs
+        label="Identity sections"
+        tabs={[
+          { to: '/identity', end: true, label: 'Users', count: users.data?.length },
+          { to: '/identity/orgs', label: 'Organizations', count: orgs.data?.length },
+          { to: '/identity/roles', label: 'Roles' },
+        ]}
+      />
       <Outlet context={{ openInvite: () => setInviting(true) }} />
       <InviteDialog open={inviting} onOpenChange={setInviting} />
     </>

@@ -23,7 +23,9 @@ export function LineChart({
   label,
   height = 110,
   max: fixedMax,
+  loading,
 }: {
+  loading?: boolean
   series: Series[]
   reference?: { value: number; label: string; color?: string }
   label: string
@@ -34,7 +36,7 @@ export function LineChart({
   if (all.length === 0) {
     return (
       <div className="flex items-center justify-center text-[13px] text-muted-foreground" style={{ height }}>
-        No data in this range
+        {loading ? 'Loading…' : 'No data in this range'}
       </div>
     )
   }

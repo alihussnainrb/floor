@@ -127,7 +127,7 @@ export function DeploysList() {
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Environments" className="flex flex-[1_1_360px] flex-wrap gap-6 border-b border-border">
+        <div role="group" aria-label="Environments" className="flex flex-[1_1_360px] flex-wrap gap-6 border-b border-border">
           {tabButton('all', 'All')}
           {tabButton('production', 'Production')}
           {tabButton(
@@ -136,7 +136,7 @@ export function DeploysList() {
               Previews {openPreviews ? <span className="font-medium text-subtle">{openPreviews} open</span> : null}
             </>,
           )}
-        </nav>
+        </div>
         <Select
           aria-label="Project"
           value={project}

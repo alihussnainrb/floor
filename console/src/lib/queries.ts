@@ -4,6 +4,7 @@ import {
   api,
   mapsApi,
   type CreateMapKey,
+  type Device,
   type MapLayerPatch,
   type CreateClaimCodes,
   type CreateClient,
@@ -317,22 +318,30 @@ export function useDeviceConnection(id: string) {
   })
 }
 
-function useDeviceMutation<V, R>(fn: (vars: V) => Promise<R>) {
+function useDeviceMutation<V, R>(
+  fn: (vars: V) => Promise<R>,
+  meta?: { success?: (data: unknown, vars: unknown) => string; error?: string },
+) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: fn,
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.devices }),
+    meta,
   })
 }
 
 export function useApproveDevice() {
-  return useDeviceMutation((d: { id: string; key_fingerprint: string }) =>
-    api.approveDevice(d.id, d.key_fingerprint),
+  return useDeviceMutation(
+    (d: { id: string; key_fingerprint: string }) => api.approveDevice(d.id, d.key_fingerprint),
+    { success: (d) => `${(d as Device).hardware_id} approved; it can connect now` },
   )
 }
 
 export function useRevokeDevice() {
-  return useDeviceMutation((id: string) => api.revokeDevice(id))
+  return useDeviceMutation((id: string) => api.revokeDevice(id), {
+    success: (d) => `${(d as Device).hardware_id} revoked`,
+    error: "Couldn't revoke the device",
+  })
 }
 
 export function useDeleteDevice() {
@@ -885,12 +894,12 @@ export function useAuditActors() {
   return useQuery({ queryKey: ['audit', 'actors'], queryFn: api.auditActors, staleTime: 60_000 })
 }
 
-export function useLogs(params: LogParams, enabled = true) {
+export function useLogs(params: LogParams, enabled = true, live = true) {
   return useQuery({
     queryKey: ['logs', 'lines', params],
     queryFn: () => api.logs(params),
     enabled,
-    refetchInterval: 15_000,
+    refetchInterval: live ? 15_000 : false,
   })
 }
 
@@ -934,11 +943,36 @@ export function useDeleteAlertRule() {
 }
 
 export function useAlertAction() {
-  return useDataMutation(
-    ['alerts'],
-    (v: { id: string; action: 'acknowledge' | 'silence'; minutes?: number }) =>
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { id: string; action: 'acknowledge' | 'silence'; minutes?: number }) =>
       v.action === 'acknowledge' ? api.acknowledgeAlert(v.id) : api.silenceAlert(v.id, v.minutes ?? 60),
-  )
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
+    meta: {
+      success: (_d, v) => {
+        const { action, minutes } = v as { action: string; minutes?: number }
+        return action === 'acknowledge' ? 'Acknowledged; others see you have it' : `Silenced for ${(minutes ?? 60) / 60} h`
+      },
+      error: "Couldn't update the alert",
+    },
+  })
+}
+
+export function useAccessTokens(mine: boolean) {
+  return useQuery({ queryKey: ['access-tokens', mine], queryFn: () => api.accessTokens(mine) })
+}
+
+export function useCreateAccessToken() {
+  return useDataMutation(['access-tokens'], api.createAccessToken)
+}
+
+export function useRevokeAccessToken() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.revokeAccessToken,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access-tokens'] }),
+    meta: { success: (t) => `Revoked ${(t as { name: string }).name}`, error: "Couldn't revoke the token" },
+  })
 }
 
 export function useSettings() {
@@ -946,7 +980,15 @@ export function useSettings() {
 }
 
 export function useSetAdminToken() {
-  return useDataMutation(['settings'], (enabled: boolean) => api.setAdminToken(enabled))
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (enabled: boolean) => api.setAdminToken(enabled),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['settings'] }),
+    meta: {
+      success: (_d, on) => (on ? 'The admin token works again' : 'The admin token is off'),
+      error: "Couldn't change the admin token",
+    },
+  })
 }
 
 // Deploys --------------------------------------------------------------------------------------
@@ -959,7 +1001,19 @@ export function useDeployment(slug: string, id: string) {
   return useQuery({
     queryKey: ['deploys', 'detail', slug, id],
     queryFn: () => api.deployment(slug, id),
-    refetchInterval: 3_000,
+    // Follow it closely while it builds; a finished one changes only when promoted or removed.
+    refetchInterval: (q) =>
+      q.state.data && !['pending', 'deploying'].includes(q.state.data.status) ? 30_000 : 3_000,
+  })
+}
+
+/** One target's deployments (its history on the detail page), not the whole list. */
+export function useTargetDeployments(target: string | undefined) {
+  return useQuery({
+    queryKey: ['deploys', 'target', target],
+    queryFn: () => api.deployments({ target, limit: 100 }),
+    enabled: !!target,
+    refetchInterval: 30_000,
   })
 }
 

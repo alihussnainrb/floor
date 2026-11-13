@@ -1,6 +1,9 @@
 import { EllipsisIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 
+import { useConfirm } from '@/components/Confirm'
+import { SaveState } from '@/components/SaveState'
+import { toast } from '@/components/ui/toast'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { projectColor } from '@/components/ProjectAvatar'
 import {
@@ -56,6 +59,8 @@ function EndpointDetail({
   onRotated: (r: WebhookSecret) => void
 }) {
   const update = useUpdateWebhook()
+  const events = useUpdateWebhook()
+  const confirm = useConfirm()
   const test = useTestWebhook()
   const rotate = useRotateWebhookSecret()
   const remove = useDeleteWebhook()
@@ -126,11 +131,12 @@ function EndpointDetail({
       <EventPicker
         idPrefix={`we-${e.id}`}
         value={e.events}
-        disabled={update.isPending}
-        onChange={(events) =>
-          update.mutate({ slug: e.project, id: e.id, body: { events } })
-        }
+        disabled={events.isPending}
+        onChange={(list) => events.mutate({ slug: e.project, id: e.id, body: { events: list } })}
       />
+      <div className="-mt-2 min-h-5 text-right">
+        <SaveState m={events} />
+      </div>
 
       <div className="rounded-lg bg-background px-3 py-2.5 text-[13px] text-subtle">
         Retries with backoff for 24 hours (8 attempts). After that the delivery is marked failed and
@@ -146,7 +152,7 @@ function EndpointDetail({
         <Button
           className="flex-1"
           disabled={!e.enabled || test.isPending}
-          title={e.enabled ? undefined : 'Enable the endpoint to send a test'}
+          aria-describedby={e.enabled ? undefined : `we-why-${e.id}`}
           onClick={async () => {
             setTested(false)
             const ok = await test.mutateAsync({ slug: e.project, id: e.id }).catch(() => null)
@@ -160,12 +166,28 @@ function EndpointDetail({
           variant={e.enabled ? 'danger-outline' : 'secondary'}
           disabled={update.isPending}
           onClick={() =>
-            update.mutate({ slug: e.project, id: e.id, body: { enabled: !e.enabled } })
+            e.enabled
+              ? void confirm({
+                  title: `Disable ${shortUrl(e.url)}?`,
+                  description: `${e.project} stops receiving events here at once. Events in the meantime aren't queued for later; enable it again to resume.`,
+                  confirmLabel: 'Disable endpoint',
+                  onConfirm: () =>
+                    update.mutateAsync({ slug: e.project, id: e.id, body: { enabled: false } }),
+                }).then((done) => (done ? toast.success('Endpoint disabled') : null))
+              : update.mutate(
+                  { slug: e.project, id: e.id, body: { enabled: true } },
+                  { onSuccess: () => toast.success('Endpoint enabled; events flow again') },
+                )
           }
         >
-          {e.enabled ? 'Disable' : 'Enable'}
+          {update.isPending ? 'Saving…' : e.enabled ? 'Disable' : 'Enable'}
         </Button>
       </div>
+      {e.enabled ? null : (
+        <p id={`we-why-${e.id}`} className="-mt-2 m-0 text-[12px] text-muted-foreground">
+          Enable the endpoint to send a test event.
+        </p>
+      )}
       <p className="m-0 text-[12px] text-muted-foreground">
         Status: {health.label}. Created {formatWhen(e.created_at)}.
       </p>

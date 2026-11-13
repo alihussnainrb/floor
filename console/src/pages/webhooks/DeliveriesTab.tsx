@@ -1,5 +1,8 @@
 import { useState } from 'react'
 
+import { useConfirm } from '@/components/Confirm'
+import { toast } from '@/components/ui/toast'
+import { MasterDetail } from '@/components/layout/MasterDetail'
 import { DeliveryBadge, WebhooksHeader, shortUrl } from '@/components/webhooks/shared'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -170,6 +173,7 @@ export function DeliveriesTab() {
   const endpoints = useWebhooks()
   const deliveries = useDeliveries(status)
   const redeliverFailed = useRedeliverFailed()
+  const confirm = useConfirm()
   const redeliver = useRedeliver()
   const eps = endpoints.data ?? []
   const list = deliveries.data ?? []
@@ -193,7 +197,16 @@ export function DeliveriesTab() {
             <Button
               variant="secondary"
               disabled={redeliverFailed.isPending}
-              onClick={() => redeliverFailed.mutate()}
+              onClick={() =>
+                void confirm({
+                  title: `Redeliver ${failed} failed ${failed === 1 ? 'event' : 'events'}?`,
+                  description:
+                    'Each goes to its endpoint again. A product that already acted on one will see it twice; check it handles duplicates (the delivery id stays the same).',
+                  confirmLabel: `Redeliver ${failed}`,
+                  destructive: false,
+                  onConfirm: () => redeliverFailed.mutateAsync(),
+                }).then((done) => (done ? toast.success(`${failed} queued for redelivery`) : null))
+              }
             >
               {redeliverFailed.isPending ? 'Queueing…' : `Redeliver ${failed} failed`}
             </Button>
@@ -242,7 +255,13 @@ export function DeliveriesTab() {
       ) : null}
 
       {list.length ? (
-        <div className="flex flex-wrap items-start gap-4">
+        <MasterDetail
+          title="Delivery"
+          open={!!selected}
+          sheetOpen={picked !== null && !!selected}
+          onClose={() => setPicked(null)}
+          detail={selected ? <DeliveryDetail key={selected.id} d={selected} pin={() => setPicked(selected.id)} /> : null}
+          list={
           <Card aria-label="Deliveries" className="min-w-0 flex-[999_1_560px] overflow-hidden">
             <Table stackBelow={620}>
               <TableHeader>
@@ -304,10 +323,8 @@ export function DeliveriesTab() {
               </TableBody>
             </Table>
           </Card>
-          {selected ? (
-            <DeliveryDetail key={selected.id} d={selected} pin={() => setPicked(selected.id)} />
-          ) : null}
-        </div>
+          }
+        />
       ) : null}
     </>
   )

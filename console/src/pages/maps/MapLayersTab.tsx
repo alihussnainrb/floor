@@ -1,6 +1,8 @@
 import { PlusIcon, XIcon } from 'lucide-react'
 import { useState } from 'react'
 
+import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
+import { useMediaQuery } from '@/lib/media'
 import { drawnAs, LAMP, ProjectChip, statusLook, visibilityLabel, visibilityTone } from '@/components/maps/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -321,6 +323,7 @@ export function MapLayersTab() {
   const [editing, setEditing] = useState<string | null>(null)
   const project = (owner: string) => owners.data?.find((o) => o.id === owner)?.project
   const current = layers.data?.find((l) => l.id === editing)
+  const wide = useMediaQuery('(min-width: 900px)')
 
   return (
     <div className="flex flex-col gap-3">
@@ -382,10 +385,18 @@ export function MapLayersTab() {
             </Table>
           )}
         </Card>
-        {current ? (
+        {current && wide ? (
           <div className="max-w-[420px] min-w-0 flex-[1_1_340px]">
             <LayerEditor key={current.id} layer={current} onClose={() => setEditing(null)} />
           </div>
+        ) : null}
+        {!wide ? (
+          <Dialog open={!!current} onOpenChange={(o) => (o ? null : setEditing(null))}>
+            <SheetContent side="bottom" aria-describedby={undefined}>
+              <DialogTitle className="sr-only">Layer</DialogTitle>
+              {current ? <LayerEditor key={current.id} layer={current} onClose={() => setEditing(null)} /> : null}
+            </SheetContent>
+          </Dialog>
         ) : null}
       </div>
     </div>

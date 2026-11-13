@@ -1,6 +1,13 @@
 import { useState } from 'react'
+import { useDocumentTitle } from '@/lib/media'
 import { Link, useNavigate, useParams } from 'react-router'
 
+import { useConfirm } from '@/components/Confirm'
+import { DetailState } from '@/components/layout/DetailState'
+import { SaveState } from '@/components/SaveState'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { toast } from '@/components/ui/toast'
+import { useUnsavedChanges } from '@/lib/unsaved'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { LinkResult } from '@/components/identity/LinkResult'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
@@ -16,7 +23,7 @@ import {
 } from '@/components/ui/dialog'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { ApiError, errorMessage, type Link as LinkT, type User, type UserEvent } from '@/lib/api'
+import { errorMessage, type Link as LinkT, type User, type UserEvent } from '@/lib/api'
 import {
   useAllRoleDefs,
   useDeleteUser,
@@ -103,6 +110,7 @@ function RolesCard({ user }: { user: User }) {
   const current = Object.fromEntries(user.roles.map((r) => [r.project, r.role]))
   const [draft, setDraft] = useState<Record<string, string> | null>(null)
   const roles = draft ?? current
+  useUnsavedChanges(!!draft, 'Role changes')
 
   async function save() {
     if (!draft) return
@@ -140,36 +148,30 @@ function RolesCard({ user }: { user: User }) {
         {projects.length === 0 ? (
           <p className="m-0 text-[13px] text-subtle">No projects yet.</p>
         ) : (
-          <table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr className="text-left text-subtle">
-                <th scope="col" className="py-2 font-semibold">
-                  Project
-                </th>
-                <th scope="col" className="px-2 py-2 font-semibold">
-                  Role
-                </th>
-                <th scope="col" className="py-2 font-semibold">
-                  What it can do
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table stackBelow={520} className="text-[13px]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Project</TableHead>
+                <TableHead>Role</TableHead>
+                <TableHead>What it can do</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {projects.map((p) => {
                 const defs = roleDefs[p.slug] ?? []
                 const role = roles[p.slug] ?? ''
                 const desc = defs.find((d) => d.role === role)?.description
                 return (
-                  <tr key={p.slug} className="border-t border-divider">
-                    <td className="py-3">
+                  <TableRow key={p.slug}>
+                    <TableCell>
                       <div className="flex items-center gap-2.5">
                         <ProjectAvatar slug={p.slug} size="sm" />
                         <span className={role ? 'font-bold text-heading' : 'font-semibold text-subtle'}>
                           {p.name}
                         </span>
                       </div>
-                    </td>
-                    <td className="px-2 py-3">
+                    </TableCell>
+                    <TableCell>
                       <label htmlFor={`ud-role-${p.slug}`} className="sr-only">
                         Role in {p.name}
                       </label>
@@ -187,13 +189,13 @@ function RolesCard({ user }: { user: User }) {
                           ...defs.map((d) => ({ value: d.role, label: d.role })),
                         ]}
                       />
-                    </td>
-                    <td className="py-3 text-subtle">{role ? desc || '—' : ''}</td>
-                  </tr>
+                    </TableCell>
+                    <TableCell className="text-subtle">{role ? desc || '—' : ''}</TableCell>
+                  </TableRow>
                 )
               })}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )}
         <p className="m-0 text-[13px] text-muted-foreground">
           Roles are defined per project under{' '}
@@ -215,6 +217,8 @@ function RolesCard({ user }: { user: User }) {
 function ProfileCard({ user, isSelf }: { user: User; isSelf: boolean }) {
   const orgs = useOrgs()
   const update = useUpdateUser(user.id)
+  const access = useUpdateUser(user.id)
+  const confirm = useConfirm()
   return (
     <Card aria-labelledby="ud-profile">
       <CardHeader>
@@ -237,16 +241,36 @@ function ProfileCard({ user, isSelf }: { user: User; isSelf: boolean }) {
                 ...(orgs.data ?? []).map((o) => ({ value: o.slug, label: o.name })),
               ]}
             />
+            <div className="mt-1 min-h-5">
+              <SaveState m={update} />
+            </div>
           </dd>
           <dt className="text-muted-foreground">Console access</dt>
           <dd className="m-0 flex items-center gap-2.5">
             <Switch
               checked={user.operator}
-              onCheckedChange={(operator) => update.mutate({ operator })}
-              disabled={isSelf || update.isPending}
+              onCheckedChange={(operator) =>
+                void confirm(
+                  operator
+                    ? {
+                        title: `Make ${user.name} an operator?`,
+                        description: 'Operators can use the whole console: every project, device and secret.',
+                        confirmLabel: 'Make operator',
+                        onConfirm: () => access.mutateAsync({ operator }),
+                      }
+                    : {
+                        title: `Remove console access for ${user.name}?`,
+                        description: 'Their console sessions and access tokens stop working at once. Product sign-in is unchanged.',
+                        confirmLabel: 'Remove access',
+                        onConfirm: () => access.mutateAsync({ operator }),
+                      },
+                )
+              }
+              disabled={isSelf || access.isPending}
               aria-label="Platform operator"
             />
             <span>{user.operator ? 'Platform operator' : 'None'}</span>
+            <SaveState m={access} />
           </dd>
           <dt className="text-muted-foreground">Sign-in</dt>
           <dd className="m-0">{user.has_password ? 'Password' : 'No password yet'}</dd>
@@ -294,7 +318,13 @@ function SessionsCard({ user }: { user: User }) {
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-2.5">
-        {list.length === 0 ? (
+        {sessions.isPending ? (
+          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+        ) : sessions.error ? (
+          <p className="m-0 text-[13px] text-destructive" role="alert">
+            {errorMessage(sessions.error)}
+          </p>
+        ) : list.length === 0 ? (
           <p className="m-0 text-[13px] text-subtle">No active sessions.</p>
         ) : (
           list.map((s) => (
@@ -329,7 +359,13 @@ function ActivityCard({ user }: { user: User }) {
         <CardTitle id="ud-events">Recent account activity</CardTitle>
       </CardHeader>
       <CardContent>
-        {events.data && events.data.length === 0 ? (
+        {events.isPending ? (
+          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+        ) : events.error ? (
+          <p className="m-0 text-[13px] text-destructive" role="alert">
+            {errorMessage(events.error)}
+          </p>
+        ) : events.data.length === 0 ? (
           <p className="m-0 text-[13px] text-subtle">Nothing yet.</p>
         ) : (
           <ol className="m-0 list-none p-0 text-[13px]">
@@ -353,6 +389,7 @@ export function UserDetail() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const user = useUser(id)
+  useDocumentTitle(user.data?.name ?? 'User')
   const me = useMe()
   const update = useUpdateUser(id)
   const issueLink = useIssueLink(id)
@@ -361,22 +398,8 @@ export function UserDetail() {
   const [disabling, setDisabling] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
-  if (user.isPending) return <p className="text-muted-foreground">Loading user…</p>
-  if (user.error) {
-    const notFound = user.error instanceof ApiError && user.error.status === 404
-    return (
-      <div className="flex flex-col items-start gap-3">
-        <h1 className="m-0 text-[28px] font-extrabold">
-          {notFound ? 'User not found' : "Couldn't load user"}
-        </h1>
-        <p className="m-0 text-subtle">
-          {notFound ? 'This account may have been deleted.' : errorMessage(user.error)}
-        </p>
-        <Button variant="secondary" asChild>
-          <Link to="/identity">Back to users</Link>
-        </Button>
-      </div>
-    )
+  if (user.isPending || user.error) {
+    return <DetailState error={user.error} what="user" back={{ to: '/identity', label: 'Back to users' }} />
   }
 
   const u = user.data
@@ -418,10 +441,12 @@ export function UserDetail() {
           {u.status === 'disabled' ? (
             <Button
               variant="secondary"
-              onClick={() => update.mutate({ status: 'active' })}
+              onClick={() =>
+                update.mutate({ status: 'active' }, { onSuccess: () => toast.success(`${u.name} can sign in again`) })
+              }
               disabled={update.isPending}
             >
-              Enable user
+              {update.isPending ? 'Enabling…' : 'Enable user'}
             </Button>
           ) : u.status === 'active' && !isSelf ? (
             <Button variant="danger-outline" onClick={() => setDisabling(true)}>

@@ -1,36 +1,82 @@
 import { useState } from 'react'
-import type * as React from 'react'
+import { useDocumentTitle } from '@/lib/media'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CommandsCard, ConfigCard, SendCommandDialog } from '@/components/devices/Control'
 import { ConnectionBar, connectionSummary, HealthTiles, reportedAgo } from '@/components/devices/Health'
 import { DeviceStatusBadge, site } from '@/components/devices/shared'
+import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, Input } from '@/components/ui/input'
-import { ApiError, api, type Device, errorMessage } from '@/lib/api'
+import { ApiError, type Device, errorMessage } from '@/lib/api'
 import {
   useApproveDevice,
   useDeleteDevice,
   useDevice,
   useDeviceConnection,
   useProjects,
+  useReleases,
   useRevokeDevice,
+  useSendCommand,
   useUpdateDevice,
 } from '@/lib/queries'
 import { formatDate, formatWhen } from '@/lib/utils'
 
-function ComingCard({ title, phase, children }: { title: string; phase: string; children: React.ReactNode }) {
+const ROLLOUT_LABEL = { rolling: 'Rolling out', paused: 'Paused', complete: 'Complete', aborted: 'Aborted' } as const
+
+/** Releases for this kind of device in its project, newest first, and which one it runs. */
+function UpdatesCard({ device }: { device: Device }) {
+  const releases = useReleases()
+  const mine = (releases.data ?? [])
+    .filter((r) => r.project === device.project && r.target === device.kind)
+    .slice(0, 6)
   return (
-    <Card className="border-dashed">
+    <Card aria-labelledby="dd-updates">
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        <Badge tone="neutral">Phase {phase}</Badge>
+        <CardTitle id="dd-updates">Update history</CardTitle>
+        <Link to="/releases" className="text-[13px] font-semibold">
+          Releases
+        </Link>
       </CardHeader>
       <CardContent>
-        <p className="m-0 text-[13px] text-subtle">{children}</p>
+        {releases.isPending ? (
+          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+        ) : releases.error ? (
+          <p role="alert" className="m-0 text-[13px] text-destructive">
+            {errorMessage(releases.error)}
+          </p>
+        ) : mine.length === 0 ? (
+          <p className="m-0 text-[13px] text-subtle">
+            No releases for {device.kind || 'this kind of device'} in {device.project} yet.
+          </p>
+        ) : (
+          <ul className="m-0 flex list-none flex-col p-0 text-[13px]">
+            {mine.map((r) => (
+              <li key={r.id} className="flex items-center justify-between gap-3 border-t border-divider py-2 first:border-t-0">
+                <div className="min-w-0">
+                  <Link to={`/releases/${r.project}/${r.id}`} className="font-mono font-semibold">
+                    {r.version}
+                  </Link>{' '}
+                  <span className="text-muted-foreground">
+                    {r.kind} · {formatDate(r.created_at)}
+                  </span>
+                </div>
+                {r.kind === 'firmware' && device.firmware_version === r.version ? (
+                  <Badge tone="success">Installed</Badge>
+                ) : r.rollout ? (
+                  <Badge tone={r.rollout.state === 'paused' || r.rollout.state === 'aborted' ? 'warning' : 'neutral'}>
+                    {ROLLOUT_LABEL[r.rollout.state]}
+                  </Badge>
+                ) : (
+                  <Badge tone="neutral">Not rolled out</Badge>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </CardContent>
     </Card>
   )
@@ -116,6 +162,8 @@ export function DeviceDetail() {
   const [deleting, setDeleting] = useState(false)
   const [commanding, setCommanding] = useState(false)
   const [rebooting, setRebooting] = useState(false)
+  const command = useSendCommand(device.data?.project ?? '', device.data?.hardware_id ?? '')
+  useDocumentTitle(device.data?.hardware_id ?? 'Device')
 
   if (device.isPending) return <p className="text-muted-foreground">Loading device…</p>
   if (device.error) {
@@ -161,21 +209,44 @@ export function DeviceDetail() {
           ) : null}
           {d.status === 'pending' ? (
             <Button onClick={() => approve.mutate(d)} disabled={approve.isPending}>
-              Approve
+              {approve.isPending ? 'Approving…' : 'Approve'}
             </Button>
           ) : null}
           {d.status === 'active' ? (
             <>
-              <Button variant="secondary" disabled={!d.online} onClick={() => setRebooting(true)}>
+              <Button
+                variant="secondary"
+                disabled={!d.online}
+                aria-describedby={d.online ? undefined : 'dd-offline'}
+                onClick={() => setRebooting(true)}
+              >
                 Reboot
               </Button>
-              <Button disabled={!d.online} onClick={() => setCommanding(true)}>
+              <Button
+                disabled={!d.online}
+                aria-describedby={d.online ? undefined : 'dd-offline'}
+                onClick={() => setCommanding(true)}
+              >
                 Send command
               </Button>
             </>
           ) : null}
         </div>
       </div>
+      {d.status === 'active' && !d.online ? (
+        <p id="dd-offline" className="-mt-3 m-0 text-right text-[13px] text-muted-foreground">
+          The device is offline{d.last_seen_at ? ` (last seen ${formatWhen(d.last_seen_at)})` : ''}; commands need it connected.
+        </p>
+      ) : null}
+      {d.status === 'pending' && !d.claim_code_registered ? (
+        <Alert tone="warning">
+          <p className="m-0">
+            <strong>Its claim code isn't one you registered.</strong> Approve only if this
+            fingerprint matches the one on the device's label or console:{' '}
+            <span className="font-mono break-all">{d.key_fingerprint}</span>
+          </p>
+        </Alert>
+      ) : null}
       {error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(error)}</p> : null}
 
       {d.status === 'active' ? (
@@ -236,9 +307,7 @@ export function DeviceDetail() {
             <CommandsCard device={d} />
           </>
         ) : null}
-        <ComingCard title="Update history" phase="7">
-          Firmware and edge-model updates this device installed, from staged rollouts.
-        </ComingCard>
+        <UpdatesCard device={d} />
       </div>
 
       <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
@@ -269,7 +338,7 @@ export function DeviceDetail() {
         title={`Reboot ${d.hardware_id}?`}
         description="Sends the reboot command. The device goes offline for as long as it takes to restart."
         confirmLabel="Reboot"
-        onConfirm={() => api.sendCommand(d.project, d.hardware_id, { name: 'reboot', timeout_secs: 60 })}
+        onConfirm={() => command.mutateAsync({ name: 'reboot', timeout_secs: 60 })}
       />
       <ConfirmDialog
         open={deleting}

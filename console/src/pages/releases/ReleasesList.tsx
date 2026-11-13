@@ -211,7 +211,7 @@ export function ReleasesList() {
         }
       />
 
-      <nav aria-label="Release kinds" className="-mt-1 flex flex-wrap gap-6 border-b border-border">
+      <div role="group" aria-label="Release kinds" className="-mt-1 flex flex-wrap gap-6 border-b border-border">
         <TabButton id="all" current={tab} onSelect={setTab}>
           All <span className="font-medium text-subtle">{all.length}</span>
         </TabButton>
@@ -224,7 +224,7 @@ export function ReleasesList() {
         <TabButton id="keys" current={tab} onSelect={setTab}>
           Signing keys
         </TabButton>
-      </nav>
+      </div>
 
       {tab === 'keys' ? (
         <SigningKeys />

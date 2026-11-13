@@ -1268,6 +1268,11 @@ export const api = {
   deleteDeployVariable: (slug: string, environment: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/deploy-variables/${enc(environment)}/${enc(name)}`),
   settings: () => request<PlatformSettings>('GET', '/v1/settings'),
+  accessTokens: (mine: boolean) =>
+    request<AccessToken[]>('GET', `/v1/access-tokens${mine ? '?mine=true' : ''}`),
+  createAccessToken: (body: { name: string; scope: 'read' | 'write'; expires_in_days: number | null }) =>
+    request<NewAccessToken>('POST', '/v1/access-tokens', body),
+  revokeAccessToken: (id: string) => request<AccessToken>('DELETE', `/v1/access-tokens/${enc(id)}`),
   setAdminToken: (enabled: boolean) =>
     request<PlatformSettings>('PUT', '/v1/settings/admin-token', { enabled }),
 }
@@ -1665,6 +1670,28 @@ export interface ServiceStatus {
   detail: string
   status: 'ok' | 'degraded' | 'down' | 'off'
   note: string | null
+}
+
+// Access tokens ------------------------------------------------------------------------------
+
+export interface AccessToken {
+  id: string
+  user_id: string
+  email: string
+  name: string
+  /** The first characters, to tell tokens apart: `flp_AbCd…`. */
+  prefix: string
+  scope: 'read' | 'write'
+  created_at: string
+  last_used_at: string | null
+  expires_at: string | null
+  revoked_at: string | null
+}
+
+export interface NewAccessToken {
+  token: AccessToken
+  /** Shown once. */
+  secret: string
 }
 
 export interface PlatformSettings {

@@ -1,6 +1,8 @@
 import { XIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
+import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
+import { useMediaQuery } from '@/lib/media'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { MapView, type LiveState } from '@/components/maps/MapView'
 import { firstPosition, Pie, statusLook } from '@/components/maps/shared'
@@ -205,6 +207,7 @@ export function MapLiveTab() {
   const token = currentToken()
   const [hidden, setHidden] = useState<Set<string>>(() => new Set())
   const [selected, setSelected] = useState<string | null>(null)
+  const wide = useMediaQuery('(min-width: 900px)')
   const [focus, setFocus] = useState<{ lng: number; lat: number; zoom?: number; key: number } | null>(null)
   const [view, setView] = useState<{ zoom: number; center: [number, number] } | null>(null)
   // Where the things are: the map opens on them rather than the whole map data area.
@@ -292,7 +295,8 @@ export function MapLiveTab() {
 
         <section
           aria-label="Map"
-          className="relative min-h-[620px] min-w-0 flex-[999_1_420px] overflow-hidden rounded-xl border border-border bg-[#EEF1EC]"
+          // At most 70% of a phone's screen, so a finger can still scroll the page past it.
+          className="relative min-h-[min(620px,70vh)] min-w-0 flex-[999_1_420px] overflow-hidden rounded-xl border border-border bg-[#EEF1EC]"
         >
           <MapView
             base={status.data.public_url}
@@ -332,10 +336,21 @@ export function MapLiveTab() {
           })()}
         </section>
 
-        {selected ? (
+        {selected && wide ? (
           <div className="max-w-[340px] min-w-0 flex-[1_1_280px]">
             <ThingPanel fid={selected} layers={layers.data} onClose={() => setSelected(null)} />
           </div>
+        ) : null}
+        {/* On a phone the thing opens in a sheet over the map, not below everything. */}
+        {!wide ? (
+          <Dialog open={!!selected} onOpenChange={(o) => (o ? null : setSelected(null))}>
+            <SheetContent side="bottom" aria-describedby={undefined}>
+              <DialogTitle className="sr-only">Thing</DialogTitle>
+              {selected ? (
+                <ThingPanel fid={selected} layers={layers.data} onClose={() => setSelected(null)} />
+              ) : null}
+            </SheetContent>
+          </Dialog>
         ) : null}
       </div>
     </div>

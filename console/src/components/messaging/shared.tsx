@@ -1,7 +1,7 @@
-import { NavLink } from 'react-router'
 import type * as React from 'react'
 
 import { PageHeader } from '@/components/layout/PageHeader'
+import { SectionTabs } from '@/components/layout/SectionTabs'
 import { Badge } from '@/components/ui/badge'
 import type { MessageStatus } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -48,24 +48,6 @@ export function LangText({
   )
 }
 
-function Tab({ to, end, label }: { to: string; end?: boolean; label: string }) {
-  return (
-    <NavLink
-      to={to}
-      end={end}
-      className={({ isActive }) =>
-        cn(
-          '-mb-px border-b-2 py-2.5 no-underline',
-          isActive
-            ? 'border-brand font-bold text-accent-foreground'
-            : 'border-transparent font-medium text-subtle hover:text-heading',
-        )
-      }
-    >
-      {label}
-    </NavLink>
-  )
-}
 
 /** Each tab's own title and action, then the Messaging tabs. */
 export function MessagingHeader({
@@ -80,12 +62,15 @@ export function MessagingHeader({
   return (
     <>
       <PageHeader title={title} description={description} actions={actions} />
-      <nav aria-label="Messaging sections" className="-mt-1 flex flex-wrap gap-x-6 border-b border-border">
-        <Tab to="/messaging" end label="Numbers" />
-        <Tab to="/messaging/templates" label="Templates" />
-        <Tab to="/messaging/log" label="Message log" />
-        <Tab to="/messaging/email" label="Email senders" />
-      </nav>
+      <SectionTabs
+        label="Messaging sections"
+        tabs={[
+          { to: '/messaging', end: true, label: 'Numbers' },
+          { to: '/messaging/templates', label: 'Templates' },
+          { to: '/messaging/log', label: 'Message log' },
+          { to: '/messaging/email', label: 'Email senders' },
+        ]}
+      />
     </>
   )
 }

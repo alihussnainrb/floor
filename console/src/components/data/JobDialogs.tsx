@@ -48,8 +48,12 @@ export function QueueJobsDialog({
     }
   }
 
+  // Deleting a failed job loses its payload and error for good: the row asks first.
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null)
+
   async function act(kind: 'retry' | 'delete', id: string) {
     if (!queue) return
+    setConfirmingDelete(null)
     const m = kind === 'retry' ? retry : remove
     await m.mutateAsync({ slug: queue.project, id }).catch(() => null)
     void jobs.refetch()
@@ -109,12 +113,22 @@ export function QueueJobsDialog({
                       {JSON.stringify(j.payload)}
                     </code>
                   </div>
-                  {j.state === 'failed' ? (
-                    <div className="flex shrink-0">
+                  {j.state === 'failed' && confirmingDelete === j.id ? (
+                    <div className="flex shrink-0 items-center gap-2" role="group" aria-label={`Delete job ${j.id.slice(-12)}?`}>
+                      <span className="text-[13px] font-semibold text-destructive">Delete for good?</span>
+                      <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => act('delete', j.id)}>
+                        Delete
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => setConfirmingDelete(null)}>
+                        Keep
+                      </Button>
+                    </div>
+                  ) : j.state === 'failed' ? (
+                    <div className="flex shrink-0 gap-1">
                       <Button
                         size="icon"
                         variant="ghost"
-                        aria-label="Retry job"
+                        aria-label={`Retry job ${j.id.slice(-12)}`}
                         disabled={retry.isPending}
                         onClick={() => act('retry', j.id)}
                       >
@@ -123,9 +137,9 @@ export function QueueJobsDialog({
                       <Button
                         size="icon"
                         variant="ghost"
-                        aria-label="Delete job"
+                        aria-label={`Delete job ${j.id.slice(-12)}`}
                         disabled={remove.isPending}
-                        onClick={() => act('delete', j.id)}
+                        onClick={() => setConfirmingDelete(j.id)}
                       >
                         <Trash2Icon className="size-4 text-destructive" />
                       </Button>

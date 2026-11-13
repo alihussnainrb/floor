@@ -153,6 +153,8 @@ export function MapView({
       center: HOME,
       zoom: 11,
       attributionControl: { compact: true },
+      // On touch screens one finger scrolls the page; two move the map.
+      cooperativeGestures: window.matchMedia('(pointer: coarse)').matches,
       transformRequest: (url) =>
         authed(url) ? { url, headers: { Authorization: `Bearer ${token}` } } : { url },
     })
