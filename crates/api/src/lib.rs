@@ -834,6 +834,10 @@ pub struct BlobPage {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UploadUrlRequest {
     pub key: String,
+    /// The upload's exact size in bytes (required; up to 5 GiB). The URL is signed for it, so
+    /// the store refuses a body of any other length, and it counts toward the project's quota.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
     /// When set, the upload must send this exact `Content-Type`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_type: Option<String>,
@@ -867,12 +871,24 @@ pub struct CreateMultipart {
     pub key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_type: Option<String>,
+    /// The whole file's exact size in bytes (required).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// Bytes per part, 5 MiB to 5 GiB; every part but the last is exactly this. Default 16 MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Multipart {
     pub key: String,
     pub upload_id: String,
+    /// Bytes per part (the last may be shorter); each part's URL is signed for its length.
+    #[serde(default)]
+    pub part_size: u64,
+    /// How many parts the upload has.
+    #[serde(default)]
+    pub parts: u16,
 }
 
 /// Signed URLs for parts `1..=parts` (or the ones listed in `part_numbers`).

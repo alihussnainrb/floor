@@ -126,6 +126,9 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             backup_repository: cfg.data.backups.as_ref().map(|b| b.repository.as_str()),
         },
     )?;
+    if let (Some(store), Some(b)) = (&data.blob, &cfg.data.blob) {
+        store.set_project_quota(b.project_quota_gib.saturating_mul(1024 * 1024 * 1024));
+    }
     data.spawn_workers();
     let jobs = floor_jobs::JobsState::new(db.clone());
     jobs.spawn_workers();

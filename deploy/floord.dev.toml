@@ -38,6 +38,8 @@ provider = "Garage"
 endpoint = "http://127.0.0.1:3900"
 region = "garage"
 bucket = "floor-dev"
+# What each project may keep in blob storage (default 50).
+# project_quota_gib = 50
 access_key_id = "GKf1007de7f1007de7f1007de7"
 secret_access_key = "f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7f1007de7"
 

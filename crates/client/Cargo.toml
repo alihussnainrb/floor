@@ -1,7 +1,8 @@
 [package]
 name = "inlights-floor"
 description = "Rust client for InLights Floor: KV, blob storage, jobs, realtime, messages, devices, AI and webhook checks"
-version.workspace = true
+# Released on its own schedule (crates.io), apart from floord.
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license-file = "LICENSE"

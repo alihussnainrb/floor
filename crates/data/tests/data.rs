@@ -614,10 +614,23 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
         Method::POST,
         &format!("/v1/projects/{slug}/blobs/upload-url"),
         Some(ADMIN),
-        json!({ "key": "photos/gate-1.jpg", "content_type": "image/jpeg" }),
+        json!({ "key": "photos/gate-1.jpg", "content_type": "image/jpeg", "size": 1234 }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{signed}");
+    // The URL is signed for 1234 bytes: the store refuses any other body.
+    // A client of its own: the store may cut the connection mid-body.
+    let res = reqwest::Client::new()
+        .put(signed["url"].as_str().unwrap())
+        .header("content-type", "image/jpeg")
+        .body(vec![7u8; 100_000])
+        .send()
+        .await;
+    // Refused with an error answer, or the store just closes the connection.
+    assert!(
+        res.map_or(true, |r| !r.status().is_success()),
+        "a bigger body was accepted"
+    );
     let res = http
         .put(signed["url"].as_str().unwrap())
         .header("content-type", "image/jpeg")
@@ -638,28 +651,55 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
     let got = http.get(dl["url"].as_str().unwrap()).send().await.unwrap();
     assert_eq!(got.bytes().await.unwrap().len(), 1234);
 
+    // An upload must say its size, and one PUT is at most 5 GiB.
+    for body in [
+        json!({ "key": "x.bin" }),
+        json!({ "key": "x.bin", "size": 6u64 * 1024 * 1024 * 1024 }),
+    ] {
+        let (status, r) = call(
+            &app,
+            Method::POST,
+            &format!("/v1/projects/{slug}/blobs/upload-url"),
+            Some(ADMIN),
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    }
+
     // Escaping the project prefix is refused.
     let (status, _) = call(
         &app,
         Method::POST,
         &format!("/v1/projects/{slug}/blobs/upload-url"),
         Some(ADMIN),
-        json!({ "key": "../other/x" }),
+        json!({ "key": "../other/x", "size": 1 }),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Multipart: two parts (5 MiB minimum except the last), resumed without keeping ETags.
+    // Each part's URL is signed for its exact length.
     let (status, mp) = call(
         &app,
         Method::POST,
         &format!("/v1/projects/{slug}/blobs/multipart"),
         Some(ADMIN),
-        json!({ "key": "clips/cam1.mp4" }),
+        json!({ "key": "clips/cam1.mp4", "size": 5 * 1024 * 1024 + 1000, "part_size": 5 * 1024 * 1024 }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{mp}");
+    assert_eq!(mp["parts"], 2);
     let upload_id = mp["upload_id"].as_str().unwrap().to_owned();
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/blobs/multipart/sign"),
+        Some(ADMIN),
+        json!({ "key": "clips/cam1.mp4", "upload_id": upload_id, "part_numbers": [3] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (_, parts) = call(
         &app,
         Method::POST,
@@ -668,6 +708,17 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
         json!({ "key": "clips/cam1.mp4", "upload_id": upload_id, "part_numbers": [1, 2] }),
     )
     .await;
+    // A client of its own: the store may cut the connection mid-body.
+    let res = reqwest::Client::new()
+        .put(parts["parts"][1]["url"].as_str().unwrap())
+        .body(vec![1u8; 5000])
+        .send()
+        .await;
+    // Refused with an error answer, or the store just closes the connection.
+    assert!(
+        res.map_or(true, |r| !r.status().is_success()),
+        "a longer last part was accepted"
+    );
     for (i, size) in [(0, 5 * 1024 * 1024), (1, 1000)] {
         let res = http
             .put(parts["parts"][i]["url"].as_str().unwrap())
@@ -703,6 +754,24 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
         .map(|o| o["key"].as_str().unwrap())
         .collect();
     assert_eq!(keys, ["clips/cam1.mp4", "photos/gate-1.jpg"]);
+
+    // The project's quota counts what's stored and what's been signed since the last scan.
+    let state = test_state(&db);
+    state.blob.as_ref().unwrap().set_project_quota(2000);
+    let ask = |size: u64| {
+        floor_data::blob::upload_url(
+            &state,
+            &slug,
+            floor_api::UploadUrlRequest {
+                key: "q.bin".into(),
+                size: Some(size),
+                ..Default::default()
+            },
+        )
+    };
+    assert!(ask(1500).await.is_ok());
+    let refused = ask(1000).await.unwrap_err().to_string();
+    assert!(refused.contains("wouldn't fit"), "{refused}");
 
     // Usage is counted per project prefix.
     let (status, store) = call(

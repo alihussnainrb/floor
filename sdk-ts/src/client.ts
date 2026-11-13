@@ -39,6 +39,16 @@ export interface FloorOptions {
 
 const dec = new TextDecoder()
 
+/** A body's length in bytes, when it can be known before sending. */
+function sizeOf(body: BodyInit): number | undefined {
+  if (typeof body === 'string') return new TextEncoder().encode(body).byteLength
+  if (body instanceof ArrayBuffer) return body.byteLength
+  if (ArrayBuffer.isView(body)) return body.byteLength
+  if (typeof Blob !== 'undefined' && body instanceof Blob) return body.size
+  if (body instanceof URLSearchParams) return new TextEncoder().encode(body.toString()).byteLength
+  return undefined
+}
+
 /** The body for a KV put: text is stored as UTF-8, anything else as given. */
 function kvBody(value: unknown): { body: BodyInit; type: string } {
   if (typeof value === 'string') return { body: value, type: 'text/plain; charset=utf-8' }
@@ -119,17 +129,25 @@ export class Floor {
   readonly blobs = {
     list: (o: { prefix?: string; after?: string; limit?: number } = {}): Promise<BlobPage> =>
       this.http.call('GET', this.p('/blobs'), { query: o }),
-    /** A presigned PUT, e.g. to hand to a browser. */
-    uploadUrl: (key: string, o: { contentType?: string; expiresInSecs?: number } = {}): Promise<SignedUrl> =>
+    /**
+     * A presigned PUT, e.g. to hand to a browser. It's signed for exactly `size` bytes (up to
+     * 5 GiB): the store refuses a body of any other length.
+     */
+    uploadUrl: (key: string, o: { size: number; contentType?: string; expiresInSecs?: number }): Promise<SignedUrl> =>
       this.http.call('POST', this.p('/blobs/upload-url'), {
-        json: { key, content_type: o.contentType, expires_in: o.expiresInSecs },
+        json: { key, size: o.size, content_type: o.contentType, expires_in: o.expiresInSecs },
       }),
     downloadUrl: (key: string, o: { expiresInSecs?: number } = {}): Promise<SignedUrl> =>
       this.http.call('POST', this.p('/blobs/download-url'), { json: { key, expires_in: o.expiresInSecs } }),
     delete: (key: string): Promise<void> => this.http.call('DELETE', this.p(`/blobs/objects/${keyPath(key)}`)),
-    /** Upload in one request through a presigned URL (up to 5 GB; use the CLI for more). */
-    upload: async (key: string, body: BodyInit, o: { contentType?: string } = {}): Promise<void> => {
-      const signed = await this.blobs.uploadUrl(key, { contentType: o.contentType })
+    /**
+     * Upload in one request through a presigned URL (up to 5 GiB; use the CLI for more). The
+     * size is read from the body; a stream needs `size`.
+     */
+    upload: async (key: string, body: BodyInit, o: { contentType?: string; size?: number } = {}): Promise<void> => {
+      const size = o.size ?? sizeOf(body)
+      if (size === undefined) throw new Error('blobs.upload: pass `size` for a streamed body')
+      const signed = await this.blobs.uploadUrl(key, { size, contentType: o.contentType })
       // The signed headers already carry the content type when one was given: sending it a
       // second time (another case) would join the two and break the signature.
       const headers: Record<string, string> = { ...signed.headers }

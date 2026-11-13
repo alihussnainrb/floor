@@ -5,9 +5,14 @@
 //! per part of an S3 multipart upload for large and resumable uploads) and clients talk to the
 //! store directly. Floor itself lists, deletes, counts usage every 15 minutes and applies
 //! per-prefix lifecycle rules every hour.
+//!
+//! Every upload URL is signed for an exact size (`Content-Length`), so the store refuses any
+//! other body. A project's uploads count against its quota: what the last scan counted, plus
+//! the uploads signed since.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
@@ -33,6 +38,18 @@ const MAX_EXPIRES: u64 = 7 * 24 * 3600;
 const SERVER_SIGN: Duration = Duration::from_secs(60);
 const SCAN_EVERY: Duration = Duration::from_secs(15 * 60);
 const SWEEP_EVERY: Duration = Duration::from_secs(3600);
+const MIB: u64 = 1024 * 1024;
+const GIB: u64 = 1024 * MIB;
+/// One PUT at most (S3's limit); bigger files go up in parts.
+pub const MAX_PUT_BYTES: u64 = 5 * GIB;
+const MIN_PART_BYTES: u64 = 5 * MIB;
+const MAX_PART_BYTES: u64 = 5 * GIB;
+const MAX_PARTS: u64 = 10_000;
+const DEFAULT_PART_BYTES: u64 = 16 * MIB;
+/// What each project may keep in blob storage unless `data.blob.project_quota_gib` says.
+pub const DEFAULT_PROJECT_QUOTA: u64 = 50 * GIB;
+/// A multipart upload not finished within this is dropped from the quota (and its record).
+const UPLOAD_DAYS: i64 = 7;
 
 pub struct BlobConfig<'a> {
     /// Where floord reaches the store, e.g. `http://127.0.0.1:3900`.
@@ -63,6 +80,11 @@ pub struct Store {
     http: reqwest::Client,
     provider: String,
     usage: RwLock<Usage>,
+    /// Bytes each project may keep.
+    quota: AtomicU64,
+    /// Single uploads signed per project: (URL expiry, bytes). Kept until a scan that started
+    /// after the URL expired, so whatever was uploaded is counted by then.
+    signed: Mutex<HashMap<String, Vec<(OffsetDateTime, u64)>>>,
 }
 
 impl Store {
@@ -87,7 +109,14 @@ impl Store {
                 .build()?,
             provider: cfg.provider.to_owned(),
             usage: RwLock::default(),
+            quota: AtomicU64::new(DEFAULT_PROJECT_QUOTA),
+            signed: Mutex::default(),
         }))
+    }
+
+    /// Bytes each project may keep in blob storage.
+    pub fn set_project_quota(&self, bytes: u64) {
+        self.quota.store(bytes, Ordering::Relaxed);
     }
 
     async fn send(&self, req: reqwest::RequestBuilder) -> Result<String> {
@@ -191,6 +220,54 @@ async fn existing_project(s: &DataState, slug: &str) -> Result<()> {
     projects::id_for_slug(&s.db, slug).await.map(|_| ())
 }
 
+fn gib(bytes: u64) -> String {
+    format!("{:.1} GiB", bytes as f64 / GIB as f64)
+}
+
+/// Whether `size` more bytes fit in the project's quota: what the last scan counted, plus
+/// single uploads signed since and multipart uploads in progress.
+async fn check_quota(
+    s: &DataState,
+    st: &Store,
+    slug: &str,
+    project_id: uuid::Uuid,
+    size: u64,
+) -> Result<()> {
+    let in_parts: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(size), 0)::bigint FROM data.blob_uploads
+          WHERE project_id = $1 AND created_at > now() - make_interval(days => $2)",
+    )
+    .bind(project_id)
+    .bind(UPLOAD_DAYS as i32)
+    .fetch_one(&s.db)
+    .await?;
+    let stored = st
+        .usage
+        .read()
+        .expect("usage lock")
+        .by_prefix
+        .get(slug)
+        .map_or(0, |u| u.0);
+    let signed: u64 = st
+        .signed
+        .lock()
+        .expect("signed lock")
+        .get(slug)
+        .map_or(0, |v| v.iter().map(|x| x.1).sum());
+    let used = stored + signed + u64::try_from(in_parts).unwrap_or(0);
+    let quota = st.quota.load(Ordering::Relaxed);
+    if used.saturating_add(size) > quota {
+        return Err(Error::conflict(format!(
+            "{slug} keeps up to {} in blob storage and has {} (counting uploads in progress); \
+             this {} wouldn't fit. Delete files first",
+            gib(quota),
+            gib(used),
+            gib(size)
+        )));
+    }
+    Ok(())
+}
+
 pub async fn list(
     s: &DataState,
     slug: &str,
@@ -222,10 +299,33 @@ pub async fn list(
 
 pub async fn upload_url(s: &DataState, slug: &str, req: UploadUrlRequest) -> Result<SignedUrl> {
     let st = store(s)?;
-    existing_project(s, slug).await?;
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
     let key = full_key(slug, &req.key)?;
     let (ttl, expires_at) = expiry(req.expires_in, 900)?;
+    let size = req.size.ok_or_else(|| {
+        Error::invalid(
+            "say the upload's size in bytes (`size`): the URL is signed for exactly that",
+        )
+    })?;
+    if size > MAX_PUT_BYTES {
+        return Err(Error::invalid(format!(
+            "one upload is at most {}; send bigger files in parts (`/blobs/multipart`)",
+            gib(MAX_PUT_BYTES)
+        )));
+    }
+    check_quota(s, st, slug, project_id, size).await?;
     let mut action = PutObject::new(&st.public, Some(&st.creds), &key);
+    // Signed: the store refuses a body of any other length. Clients send it themselves
+    // (browsers may not set it), so it isn't in `headers`.
+    action
+        .headers_mut()
+        .insert("content-length", size.to_string());
+    st.signed
+        .lock()
+        .expect("signed lock")
+        .entry(slug.to_owned())
+        .or_default()
+        .push((expires_at, size));
     let mut headers = BTreeMap::new();
     if let Some(ct) = req.content_type.as_deref().filter(|c| !c.is_empty()) {
         action.headers_mut().insert("content-type", ct.to_owned());
@@ -270,8 +370,24 @@ pub async fn create_multipart(
     req: CreateMultipart,
 ) -> Result<Multipart> {
     let st = store(s)?;
-    existing_project(s, slug).await?;
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
     let key = full_key(slug, &req.key)?;
+    let size = req
+        .size
+        .filter(|&n| n > 0)
+        .ok_or_else(|| Error::invalid("say the file's size in bytes (`size`)"))?;
+    let part_size = req.part_size.unwrap_or(DEFAULT_PART_BYTES);
+    if !(MIN_PART_BYTES..=MAX_PART_BYTES).contains(&part_size) {
+        return Err(Error::invalid("part_size is 5 MiB to 5 GiB"));
+    }
+    let parts = size.div_ceil(part_size);
+    if parts > MAX_PARTS {
+        return Err(Error::invalid(format!(
+            "{parts} parts is more than S3's 10,000; use parts of at least {} bytes",
+            size.div_ceil(MAX_PARTS)
+        )));
+    }
+    check_quota(s, st, slug, project_id, size).await?;
     let content_type = req.content_type.as_deref().filter(|c| !c.is_empty());
     let mut action = CreateMultipartUpload::new(&st.bucket, Some(&st.creds), &key);
     if let Some(ct) = content_type {
@@ -284,10 +400,53 @@ pub async fn create_multipart(
     let body = st.send(post).await?;
     let res = CreateMultipartUpload::parse_response(&body)
         .map_err(|e| Error::Internal(anyhow!("unreadable multipart response: {e}")))?;
+    let upload_id = res.upload_id().to_owned();
+    sqlx::query(
+        "INSERT INTO data.blob_uploads (upload_id, project_id, key, size, part_size)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(&upload_id)
+    .bind(project_id)
+    .bind(&req.key)
+    .bind(size as i64)
+    .bind(part_size as i64)
+    .execute(&s.db)
+    .await?;
     Ok(Multipart {
         key: req.key,
-        upload_id: res.upload_id().to_owned(),
+        upload_id,
+        part_size,
+        parts: parts as u16,
     })
+}
+
+/// The declared size and part size of an upload in progress.
+async fn declared(s: &DataState, slug: &str, key: &str, upload_id: &str) -> Result<(u64, u64)> {
+    let row: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT u.size, u.part_size FROM data.blob_uploads u
+           JOIN core.projects p ON p.id = u.project_id
+          WHERE u.upload_id = $1 AND p.slug = $2 AND u.key = $3",
+    )
+    .bind(upload_id)
+    .bind(slug)
+    .bind(key)
+    .fetch_optional(&s.db)
+    .await?;
+    let (size, part) = row.ok_or_else(|| {
+        Error::not_found("no such upload in progress; start it again with its size")
+    })?;
+    Ok((size as u64, part as u64))
+}
+
+/// Forget an upload in progress (completed or aborted).
+async fn forget_upload(s: &DataState, upload_id: &str) {
+    if let Err(e) = sqlx::query("DELETE FROM data.blob_uploads WHERE upload_id = $1")
+        .bind(upload_id)
+        .execute(&s.db)
+        .await
+    {
+        tracing::warn!(error = %e, "forgetting a finished upload failed");
+    }
 }
 
 pub async fn sign_parts(s: &DataState, slug: &str, req: SignParts) -> Result<SignedParts> {
@@ -298,18 +457,35 @@ pub async fn sign_parts(s: &DataState, slug: &str, req: SignParts) -> Result<Sig
     if req.part_numbers.is_empty() || req.part_numbers.len() > 1000 {
         return Err(Error::invalid("sign 1-1000 parts at a time"));
     }
-    if req.part_numbers.iter().any(|n| !(1..=10_000).contains(n)) {
-        return Err(Error::invalid("part numbers are 1-10000"));
+    let (size, part_size) = declared(s, slug, &req.key, &req.upload_id).await?;
+    let parts = size.div_ceil(part_size);
+    if req
+        .part_numbers
+        .iter()
+        .any(|&n| n == 0 || u64::from(n) > parts)
+    {
+        return Err(Error::invalid(format!("this upload has parts 1-{parts}")));
     }
     Ok(SignedParts {
         parts: req
             .part_numbers
             .iter()
-            .map(|&n| SignedPart {
-                part_number: n,
-                url: UploadPart::new(&st.public, Some(&st.creds), &key, n, &req.upload_id)
-                    .sign(ttl)
-                    .to_string(),
+            .map(|&n| {
+                // Every part is exactly `part_size` but the last, which is what's left.
+                let len = if u64::from(n) < parts {
+                    part_size
+                } else {
+                    size - part_size * (parts - 1)
+                };
+                let mut action =
+                    UploadPart::new(&st.public, Some(&st.creds), &key, n, &req.upload_id);
+                action
+                    .headers_mut()
+                    .insert("content-length", len.to_string());
+                SignedPart {
+                    part_number: n,
+                    url: action.sign(ttl).to_string(),
+                }
             })
             .collect(),
         expires_at,
@@ -396,6 +572,7 @@ pub async fn complete_multipart(
     );
     let url = action.sign(SERVER_SIGN);
     st.send(st.http.post(url).body(action.body())).await?;
+    forget_upload(s, &req.upload_id).await;
     let size = list(s, slug, Some(&req.key), None, Some(1))
         .await?
         .objects
@@ -411,6 +588,7 @@ pub async fn abort_multipart(s: &DataState, slug: &str, req: MultipartRef) -> Re
     let url = AbortMultipartUpload::new(&st.bucket, Some(&st.creds), &key, &req.upload_id)
         .sign(SERVER_SIGN);
     st.send(st.http.delete(url)).await?;
+    forget_upload(s, &req.upload_id).await;
     Ok(())
 }
 
@@ -542,6 +720,7 @@ pub async fn sweep_at(s: &DataState, now: OffsetDateTime) -> Result<usize> {
 /// Count bytes and objects under every top-level prefix (one pass over the bucket).
 pub async fn scan(s: &DataState) -> Result<()> {
     let st = store(s)?;
+    let started = OffsetDateTime::now_utc();
     let mut by_prefix: HashMap<String, (u64, u64)> = HashMap::new();
     let mut token: Option<String> = None;
     loop {
@@ -561,6 +740,16 @@ pub async fn scan(s: &DataState) -> Result<()> {
         scanned_at: Some(OffsetDateTime::now_utc()),
         by_prefix,
     };
+    // This scan counted whatever went up through URLs that expired before it began.
+    for v in st.signed.lock().expect("signed lock").values_mut() {
+        v.retain(|(expires, _)| *expires >= started);
+    }
+    sqlx::query(
+        "DELETE FROM data.blob_uploads WHERE created_at < now() - make_interval(days => $1)",
+    )
+    .bind(UPLOAD_DAYS as i32)
+    .execute(&s.db)
+    .await?;
     Ok(())
 }
 

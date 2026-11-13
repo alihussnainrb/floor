@@ -303,6 +303,7 @@ async fn upload(
                 &format!("{base}/upload-url"),
                 &UploadUrlRequest {
                     key: key.to_owned(),
+                    size: Some(len),
                     content_type: content_type.clone(),
                     expires_in: Some(3600),
                 },
@@ -352,6 +353,8 @@ async fn upload(
                     Some(Multipart {
                         key: key.to_owned(),
                         upload_id,
+                        part_size: PART_SIZE as u64,
+                        parts: u16::try_from(len.div_ceil(PART_SIZE as u64)).unwrap_or(u16::MAX),
                     })
                 }
                 // Gone (completed, aborted or expired): start over.
@@ -370,6 +373,8 @@ async fn upload(
                     &CreateMultipart {
                         key: key.to_owned(),
                         content_type,
+                        size: Some(len),
+                        part_size: Some(PART_SIZE as u64),
                     },
                 )
                 .await?;

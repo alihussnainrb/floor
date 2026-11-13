@@ -14,8 +14,8 @@ The Rust client for InLights Floor, for product backends and tools. It covers:
 
 ```toml
 [dependencies]
-inlights-floor = "0.1"
-inlights-floor-api = "0.1"
+inlights-floor = "0.2"
+inlights-floor-api = "0.2"
 ```
 
 The libraries are imported as `floor_client` and `floor_api`:

@@ -105,11 +105,22 @@ uploads don't load the Floor server and R2 serves downloads with no egress fees.
 Keys are relative to the project's prefix (`photos/2026/11/gate-1.jpg` is stored as
 `sl/photos/2026/11/gate-1.jpg`): 1-900 bytes, no leading `/`, no `.` or `..` segments.
 
+**Every upload says its size.** Each URL is signed for an exact `Content-Length`, so the store
+refuses a body of any other length.
+
+**Each project has a quota**, 50 GiB unless `[data.blob] project_quota_gib` says otherwise.
+It covers:
+- what the last usage scan counted (every 15 minutes);
+- uploads signed since that scan;
+- multipart uploads in progress.
+
+An upload that wouldn't fit is refused with `409`; delete files first.
+
 ### Small files (one request)
 
 ```http
 POST {floor}/v1/projects/sl/blobs/upload-url
-{ "key": "photos/gate-1.jpg", "content_type": "image/jpeg", "expires_in": 900 }
+{ "key": "photos/gate-1.jpg", "size": 48213, "content_type": "image/jpeg", "expires_in": 900 }
 ```
 
 ```json
@@ -117,19 +128,26 @@ POST {floor}/v1/projects/sl/blobs/upload-url
   "headers": { "Content-Type": "image/jpeg" }, "expires_at": "…" }
 ```
 
-Send the file as the body of a `PUT` to `url` with those headers. Downloads work the same way
+Send the file as the body of a `PUT` to `url` with those headers. One `PUT` is at most 5 GiB.
+Clients set `Content-Length` themselves (browsers won't let a page set it), so it isn't listed
+in `headers`. Downloads work the same way
 with `POST …/blobs/download-url { "key": … }` (default 1 hour, at most 7 days), which returns a
 `GET` URL you can also hand to a browser or a device.
 
 ### Large or resumable files (multipart)
 
 For anything over about 100 MB, or uploads over unreliable links (camera clips, firmware
-bundles over 3G), use S3 multipart. Each part is 5 MiB or more (except the last) and is
-uploaded on its own, so a dropped connection costs one part, not the whole file.
+bundles over 3G), use S3 multipart. Each part is uploaded on its own, so a dropped connection
+costs one part, not the whole file.
+
+You give the file's `size` and a `part_size` (5 MiB to 5 GiB, default 16 MiB). Every part
+is exactly `part_size` except the last, which is what's left. Each part's URL is signed for
+its own length.
 
 ```http
-POST …/blobs/multipart            { "key": "clips/cam1.mp4", "content_type": "video/mp4" }
-  → { "key": "clips/cam1.mp4", "upload_id": "…" }
+POST …/blobs/multipart            { "key": "clips/cam1.mp4", "content_type": "video/mp4",
+                                    "size": 734003200, "part_size": 16777216 }
+  → { "key": "clips/cam1.mp4", "upload_id": "…", "part_size": 16777216, "parts": 44 }
 POST …/blobs/multipart/sign       { "key": …, "upload_id": …, "part_numbers": [1, 2, 3] }
   → { "parts": [{ "part_number": 1, "url": "…" }, …] }      PUT each part's bytes to its URL
 POST …/blobs/multipart/parts      { "key": …, "upload_id": … }   → the parts already stored
@@ -139,7 +157,8 @@ POST …/blobs/multipart/abort      { "key": …, "upload_id": … }
 
 To resume, ask `multipart/parts` which parts the store has, sign and upload the rest, then
 complete (without `parts`, Floor uses every part the store has). In browsers,
-[Uppy](https://uppy.io/)'s S3 multipart plugin speaks this flow.
+[Uppy](https://uppy.io/)'s S3 multipart plugin speaks this flow; set its `getChunkSize` to
+the `part_size` Floor answered.
 
 Uploading from a browser needs a CORS rule on the bucket for the product's origin (set it in
 R2's dashboard, or with `PutBucketCors` on Garage).

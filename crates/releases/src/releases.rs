@@ -267,6 +267,8 @@ pub async fn create(
         slug,
         UploadUrlRequest {
             key: blob_key,
+            // The announced size: the store takes no other.
+            size: Some(u64::try_from(input.size_bytes).unwrap_or(0)),
             content_type: None,
             expires_in: Some(6 * 3600),
         },

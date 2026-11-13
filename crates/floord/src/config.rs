@@ -507,6 +507,13 @@ pub struct BlobConfig {
     /// Shown in the console.
     #[serde(default = "default_provider")]
     pub provider: String,
+    /// What each project may keep in blob storage, in GiB (default 50).
+    #[serde(default = "default_project_quota_gib")]
+    pub project_quota_gib: u64,
+}
+
+fn default_project_quota_gib() -> u64 {
+    50
 }
 
 fn default_region() -> String {

@@ -91,6 +91,10 @@ describe('client', () => {
     const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'tok', fetch: f.fetch })
     await floor.blobs.upload('a.png', 'png', { contentType: 'image/png' })
     expect(f.seen[1].headers.get('content-type')).toBe('image/png')
+    // The URL is asked for the body's exact size.
+    expect(await f.seen[0].json()).toMatchObject({ key: 'a.png', size: 3 })
+    await floor.blobs.upload('b.bin', new Uint8Array(10))
+    expect(await f.seen[2].json()).toMatchObject({ size: 10 })
   })
 
   test('workers.invoke hands back the worker’s errors, throws Floor’s', async () => {

@@ -268,7 +268,17 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
     )
     .await;
     let swapped_id = swapped["release"]["id"].as_str().unwrap().to_owned();
-    put(&swapped["upload"], b"something else entirely".to_vec()).await;
+    // The upload URL is signed for the announced size: the store refuses another length.
+    let res = reqwest::Client::new()
+        .put(swapped["upload"]["url"].as_str().unwrap())
+        .body(b"something else entirely".to_vec())
+        .send()
+        .await;
+    assert!(res.map_or(true, |r| !r.status().is_success()));
+    // Same length, other bytes: the hash check catches it.
+    let mut other = firmware.clone();
+    other[0] ^= 0xff;
+    put(&swapped["upload"], other).await;
     let (_, r2) = call(
         &app,
         Method::POST,
@@ -277,7 +287,7 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
     )
     .await;
     assert_eq!(r2["status"], "rejected");
-    assert!(r2["problem"].as_str().unwrap().contains("bytes"), "{r2}");
+    assert!(r2["problem"].as_str().unwrap().contains("SHA-256"), "{r2}");
     let (status, _) = call(
         &app,
         Method::POST,

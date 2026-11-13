@@ -97,11 +97,13 @@ pub(crate) async fn upload_finished(s: &MediaState) -> anyhow::Result<()> {
         let started = started_at(&seg.name).unwrap_or_else(OffsetDateTime::now_utc);
         let date = started.date();
         let key = format!("media/recordings/{name}/{date}/{}", seg.name);
+        let body = tokio::fs::read(&seg.file).await?;
         let signed = match floor_data::blob::upload_url(
             &data,
             &slug,
             UploadUrlRequest {
                 key: key.clone(),
+                size: Some(body.len() as u64),
                 content_type: Some("video/mp4".into()),
                 expires_in: Some(3600),
             },
@@ -114,7 +116,6 @@ pub(crate) async fn upload_finished(s: &MediaState) -> anyhow::Result<()> {
                 return Ok(());
             }
         };
-        let body = tokio::fs::read(&seg.file).await?;
         let mut req = s.http.put(&signed.url).timeout(Duration::from_secs(600));
         for (k, v) in &signed.headers {
             req = req.header(k, v);

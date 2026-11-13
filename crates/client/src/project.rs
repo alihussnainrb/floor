@@ -247,6 +247,7 @@ impl Blobs<'_> {
         let signed = self
             .upload_url(&UploadUrlRequest {
                 key: key.to_owned(),
+                size: Some(body.len() as u64),
                 content_type: content_type.map(str::to_owned),
                 expires_in: None,
             })
