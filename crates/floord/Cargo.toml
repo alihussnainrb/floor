@@ -22,6 +22,7 @@ floor-releases.workspace = true
 floor-ai.workspace = true
 floor-ops.workspace = true
 floor-deploys.workspace = true
+floor-maps.workspace = true
 floor-realtime.workspace = true
 floor-identity.workspace = true
 

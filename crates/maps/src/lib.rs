@@ -1,0 +1,188 @@
+//! Inlights Maps on Floor. floord answers the maps hostnames (maps.inlights.ai) with the same
+//! version 1 API mapsd had (inlights-maps docs/api.md), so a product changes nothing but, at
+//! most, the host:
+//!
+//! - map keys checked (the site a browser key comes from, its rate) and counted per day;
+//! - `/v1/style.json` with every layer the key can see drawn on the basemap, our icons merged
+//!   into its sprite;
+//! - basemap tiles read straight from the map data's `area.pmtiles`, things tiles made by
+//!   PostGIS (`maps.things`), fonts and sprites;
+//! - search and routes forwarded to Photon and Valhalla;
+//! - layers and things, their status and live values, sync, and the `/v1/live` stream; every
+//!   change also reaches the owner's Floor project on the realtime hub.
+//!
+//! Operators manage owners, keys, layers and the platform's signals under `/v1/maps` on the
+//! Floor API.
+
+pub mod access;
+pub mod admin;
+pub mod api;
+pub mod data;
+pub mod error;
+pub mod keys;
+pub mod layers;
+pub mod live;
+pub mod seed;
+pub mod service;
+pub mod sprite;
+pub mod style;
+pub mod things;
+pub mod upstream;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use floor_identity::IdentityState;
+use floor_realtime::hub::Hub;
+use sqlx::PgPool;
+
+pub use error::MapsError;
+
+#[derive(Debug, Clone, Default)]
+pub struct MapsConfig {
+    /// Hostnames answered with the maps API, e.g. `maps.inlights.ai`.
+    pub hostnames: Vec<String>,
+    /// What the style's URLs start with, e.g. `https://maps.inlights.ai`.
+    pub public_url: String,
+    /// The map data (see [`data`]); unset serves things but no basemap.
+    pub data_dir: Option<PathBuf>,
+    pub valhalla_url: Option<String>,
+    pub photon_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Owner {
+    pub id: String,
+    pub name: String,
+    /// The Floor project's slug, when the owner is one.
+    pub project: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Owners {
+    by_id: RwLock<HashMap<String, Owner>>,
+}
+
+impl Owners {
+    pub async fn load(&self, db: &PgPool) -> sqlx::Result<()> {
+        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT o.id, o.name, p.slug FROM maps.owners o
+               LEFT JOIN core.projects p ON p.id = o.project_id",
+        )
+        .fetch_all(db)
+        .await?;
+        *self.by_id.write().expect("owners lock") = rows
+            .into_iter()
+            .map(|(id, name, project)| (id.clone(), Owner { id, name, project }))
+            .collect();
+        Ok(())
+    }
+
+    pub fn project_of(&self, owner: &str) -> Option<String> {
+        self.by_id
+            .read()
+            .expect("owners lock")
+            .get(owner)
+            .and_then(|o| o.project.clone())
+    }
+
+    pub fn all(&self) -> Vec<Owner> {
+        let mut v: Vec<Owner> = self
+            .by_id
+            .read()
+            .expect("owners lock")
+            .values()
+            .cloned()
+            .collect();
+        v.sort_by(|a, b| {
+            (b.id == layers::PLATFORM)
+                .cmp(&(a.id == layers::PLATFORM))
+                .then(a.name.cmp(&b.name))
+        });
+        v
+    }
+}
+
+#[derive(Clone)]
+pub struct MapsState {
+    pub db: PgPool,
+    pub identity: IdentityState,
+    pub config: Arc<MapsConfig>,
+    pub registry: Arc<layers::Registry>,
+    pub owners: Arc<Owners>,
+    pub keys: keys::KeyCache,
+    pub usage: keys::Usage,
+    pub broker: Arc<live::Broker>,
+    pub data: Arc<data::MapData>,
+    pub upstreams: upstream::Upstreams,
+    pub hub: Option<Arc<Hub>>,
+}
+
+impl MapsState {
+    pub fn new(db: PgPool, identity: IdentityState, mut config: MapsConfig) -> Self {
+        config.hostnames = config
+            .hostnames
+            .iter()
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            .collect();
+        config.public_url = config.public_url.trim_end_matches('/').to_owned();
+        Self {
+            data: Arc::new(data::MapData::new(config.data_dir.clone())),
+            upstreams: upstream::Upstreams::new(
+                config.valhalla_url.clone(),
+                config.photon_url.clone(),
+            ),
+            db,
+            identity,
+            config: Arc::new(config),
+            registry: Arc::default(),
+            owners: Arc::default(),
+            keys: keys::KeyCache::default(),
+            usage: keys::Usage::default(),
+            broker: Arc::default(),
+            hub: None,
+        }
+    }
+
+    /// Changes also go to the owner's project on the realtime hub.
+    pub fn with_hub(mut self, hub: Arc<Hub>) -> Self {
+        self.hub = Some(hub);
+        self
+    }
+
+    pub fn serves(&self, host: &str) -> bool {
+        self.config.hostnames.iter().any(|h| h == host)
+    }
+
+    /// Loads layers, owners and keys, then keeps usage written and history pruned.
+    pub async fn start(&self) -> anyhow::Result<()> {
+        self.registry.load(&self.db).await?;
+        self.owners.load(&self.db).await?;
+        self.keys.load(&self.db).await?;
+        let s = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut n: u64 = 0;
+            loop {
+                tick.tick().await;
+                n += 1;
+                if let Err(e) = s.usage.flush(&s.db).await {
+                    tracing::warn!(error = %e, "maps usage: flush failed, kept for the next");
+                }
+                if let Err(e) = s.keys.load(&s.db).await {
+                    tracing::warn!(error = %e, "maps keys: reload failed");
+                }
+                if n % 60 == 1
+                    && let Err(e) = s.prune_history().await
+                {
+                    tracing::warn!(error = %e, "maps history: prune failed");
+                }
+            }
+        });
+        Ok(())
+    }
+}

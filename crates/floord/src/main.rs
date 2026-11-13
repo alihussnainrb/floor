@@ -296,6 +296,26 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     };
     deploys.start().await.context("loading deployed sites")?;
 
+    let maps = floor_maps::MapsState::new(
+        db.clone(),
+        identity.clone(),
+        floor_maps::MapsConfig {
+            public_url: cfg.maps.public_url.clone().unwrap_or_else(|| {
+                cfg.maps
+                    .hostnames
+                    .first()
+                    .map(|h| format!("https://{h}"))
+                    .unwrap_or_else(|| cfg.server.public_url.clone())
+            }),
+            hostnames: cfg.maps.hostnames.clone(),
+            data_dir: cfg.maps.data_dir.clone(),
+            valhalla_url: cfg.maps.valhalla_url.clone(),
+            photon_url: cfg.maps.photon_url.clone(),
+        },
+    )
+    .with_hub(realtime.hub.clone());
+    maps.start().await.context("loading maps")?;
+
     let ops = floor_ops::OpsState::new(
         db.clone(),
         floor_ops::OpsConfig {
@@ -350,6 +370,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         server::AppParts {
             ops,
             deploys,
+            maps,
             settings,
             gateway: gateway.clone(),
             runtime,

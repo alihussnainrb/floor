@@ -125,8 +125,8 @@ pub fn bearer(req: &Request) -> Option<&str> {
         .and_then(|v| v.strip_prefix("Bearer "))
 }
 
-/// An operator, or the admin token.
-async fn operator(state: &IdentityState, token: Option<&str>) -> Result<Principal, Error> {
+/// An operator, or the admin token (also for modules that read the bearer token themselves).
+pub async fn operator(state: &IdentityState, token: Option<&str>) -> Result<Principal, Error> {
     match token {
         Some(t) if state.admin.matches(t) => Ok(Principal::AdminToken),
         Some(t) if state.admin.is_admin_token(t) => Err(Error::forbidden(

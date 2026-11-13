@@ -39,7 +39,24 @@ pub struct Config {
     #[serde(default)]
     pub deploys: DeploysSection,
     #[serde(default)]
+    pub maps: MapsSection,
+    #[serde(default)]
     pub log: LogConfig,
+}
+
+/// Inlights Maps: the version 1 maps API on its own hostnames.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct MapsSection {
+    /// Answered with the maps API, e.g. `["maps.inlights.ai"]`; empty turns it off.
+    pub hostnames: Vec<String>,
+    /// What the style's URLs start with; default `https://<first hostname>`.
+    pub public_url: Option<String>,
+    /// The map data: a version directory, or one holding `current` (see floor-maps' data module).
+    pub data_dir: Option<PathBuf>,
+    /// Routes and search, e.g. `http://valhalla:8002` and `http://photon:2322`.
+    pub valhalla_url: Option<String>,
+    pub photon_url: Option<String>,
 }
 
 /// Where logs and metrics live, read by the console (and alerts), and where floord ships its

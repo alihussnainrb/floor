@@ -75,6 +75,14 @@ mqtt_upstream = "127.0.0.1:1883"
 preview_domain = "preview.localhost"
 scheme = "http"
 
+# Inlights Maps on its own hostname (browsers resolve *.localhost to this machine). The map data
+# (the monthly OpenStreetMap build) goes in deploy/.data/maps; without it things, keys and live
+# values still work, but there is no basemap. Routes and search need the `maps` compose profile.
+[maps]
+hostnames = ["maps.localhost"]
+public_url = "http://maps.localhost:8080"
+data_dir = "deploy/.data/maps"
+
 # Cameras over the dev MediaMTX (deploy/compose.yml). Recordings land in deploy/.data/recordings
 # (mounted into MediaMTX as /recordings) and go to the dev Garage bucket.
 [media]

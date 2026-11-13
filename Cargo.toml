@@ -20,6 +20,7 @@ members = [
     "crates/ai-worker",
     "crates/ops",
     "crates/deploys",
+    "crates/maps",
     "crates/floord",
     "cli",
 ]
@@ -49,6 +50,7 @@ floor-releases = { path = "crates/releases" }
 floor-ai = { path = "crates/ai" }
 floor-ops = { path = "crates/ops" }
 floor-deploys = { path = "crates/deploys" }
+floor-maps = { path = "crates/maps" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"
