@@ -26,7 +26,7 @@ use sqlx::PgPool;
 
 #[derive(Debug, Clone)]
 pub struct DeploysConfig {
-    /// Previews live at `<target>-pr-<n>.<project>.<preview_domain>`; unset turns previews off.
+    /// Previews live at `<target>-<project>-pr-<n>.<preview_domain>`; unset turns previews off.
     pub preview_domain: Option<String>,
     /// `https` when the gateway has certificates for the hostnames.
     pub scheme: String,

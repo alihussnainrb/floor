@@ -468,7 +468,7 @@ async fn sites_previews_promote_and_rollback(db: PgPool) {
         site(&[("index.html", "<h1>pr 7</h1>")]),
     )
     .await;
-    let preview_host = format!("dash-pr-7.{slug}.preview.test");
+    let preview_host = format!("dash-{slug}-pr-7.preview.test");
     assert_eq!(p["url"], format!("http://{preview_host}"));
     assert_eq!(
         page(&app, &preview_host, "/", None).await.1,

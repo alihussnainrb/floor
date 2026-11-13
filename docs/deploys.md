@@ -64,7 +64,11 @@ queue = "faults"
    ```
 4. **Apps:** build and push the image in an earlier job, then pass it with
    `images: api=ghcr.io/inlights/sl-api:${{ github.sha }}`. If the registry is private, give
-   floord credentials under `[[deploys.registries]]`.
+   floord credentials under `[gateway.acme.dns]                         # wildcard certificate for previews (DNS-01)
+provider = "cloudflare"
+api_token = "…"                            # Zone:DNS:Edit on the preview domain's zone
+
+[[deploys.registries]]`.
 
 From a laptop, the same command deploys with your own sign-in:
 
@@ -98,10 +102,19 @@ Apps get the project's variables for their environment as environment variables,
 ## Previews
 
 - **Where they live:** a pull request's targets are served at
-  `<target>-pr-<n>.<project>.<deploys.preview_domain>`, e.g.
-  `dashboard-pr-12.sl.preview.inlights.ai`.
-- **DNS and certificates:** point a wildcard DNS record per project
-  (`*.sl.preview.inlights.ai`) at the server. Wildcard certificates are coming in 9d (DNS-01).
+  `<target>-<project>-pr-<n>.<deploys.preview_domain>`, e.g.
+  `dashboard-sl-pr-12.preview.inlights.ai`. Every preview is one label under the preview
+  domain, so one wildcard DNS record and one wildcard certificate cover them all.
+- **DNS and certificates:** point one wildcard DNS record (`*.preview.inlights.ai`) at the
+  server.
+  - The gateway holds a wildcard certificate for the preview domain, issued by Let's Encrypt over
+    DNS-01: floord writes the `_acme-challenge` TXT record through Cloudflare's API, then removes
+    it.
+  - Give floord a Cloudflare token allowed `Zone:DNS:Edit` on that zone (`[gateway.acme.dns]`,
+    below).
+  - Without DNS-01, each preview hostname gets its own certificate over HTTP-01 instead, a
+    minute after it first appears.
+  - In dev the wildcard is self-signed.
 - **What previews get:** the `preview` and `all` variables, never `production` ones.
 - **Workers:** a preview runs as its own worker, `<name>-pr-<n>`.
 - **When the PR closes:** CI calls `floor deploy --close`. The routes, hostnames, containers and
@@ -189,6 +202,10 @@ private_key_file = "/etc/floor/github-app.pem"   # or private_key = "-----BEGIN 
 webhook_secret = "…"
 # api_url = "https://api.github.com"
 
+[gateway.acme.dns]                         # wildcard certificate for previews (DNS-01)
+provider = "cloudflare"
+api_token = "…"                            # Zone:DNS:Edit on the preview domain's zone
+
 [[deploys.registries]]
 server = "ghcr.io"
 username = "inlights-bot"
@@ -219,7 +236,5 @@ container name.
 
 - **9c, console screens:** deployments, a deployment with its log, repos and variables. They
   will be designed and approved first.
-- **9d, wildcard certificates for preview hostnames:** ACME DNS-01 through Cloudflare's API.
-  Today each preview hostname gets its own certificate (HTTP-01).
 - **Building inside Floor.** CI builds everything.
 - **A released `floor` binary.** The workflow installs the CLI with cargo for now.

@@ -16,6 +16,7 @@
 //! BoringSSL builds. See docs/gateway.md.
 
 pub mod certs;
+pub mod dns;
 pub mod http;
 mod limit;
 mod mqtts;
@@ -77,6 +78,10 @@ pub struct GatewayConfig {
     pub upstream_timeout: Duration,
     /// Let's Encrypt (or another ACME CA); `None` makes self-signed certificates.
     pub acme: Option<AcmeConfig>,
+    /// Wildcard certificates to hold (`*.preview.inlights.ai`). Hostnames one label under one
+    /// are served with it instead of a certificate of their own. With ACME they need
+    /// `acme.dns`; without it each hostname still gets its own.
+    pub wildcards: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +92,8 @@ pub struct AcmeConfig {
     pub contact: Vec<String>,
     /// Trust this root for the ACME server (Pebble in tests).
     pub ca_pem: Option<PathBuf>,
+    /// Where DNS-01 records go; needed for wildcard certificates.
+    pub dns: Option<dns::DnsProvider>,
 }
 
 pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
@@ -155,6 +162,7 @@ impl GatewayConfig {
             trusted_proxies: vec![],
             upstream_timeout: Duration::from_secs(60),
             acme: None,
+            wildcards: vec![],
         }
     }
 

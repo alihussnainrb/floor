@@ -70,6 +70,29 @@ floor gateway certs                         # status, issuer, expiry, next renew
 floor gateway renew street-lights.inlights.ai   # ask again now (after fixing DNS, say)
 ```
 
+**Wildcards (DNS-01):** the preview domain gets one wildcard certificate (`*.preview.inlights.ai`)
+that covers every preview hostname one label under it, so previews never wait for a
+certificate of their own.
+
+- **Validation:** Let's Encrypt validates a wildcard only over DNS-01. floord writes the
+  `_acme-challenge` TXT record through Cloudflare's API, waits for it to spread, and removes it
+  afterwards.
+- **The token:** a Cloudflare token allowed `Zone:DNS:Edit` on that zone.
+- **Without `[gateway.acme.dns]`:** each covered hostname gets its own certificate over HTTP-01
+  instead.
+- **In development:** the wildcard is self-signed.
+
+```toml
+[gateway.acme.dns]
+provider = "cloudflare"
+api_token = "…"
+# provider = "challtestsrv"           # Pebble's test DNS (compose profile acme)
+# url = "http://127.0.0.1:8055"
+```
+
+If the CA no longer knows the stored ACME account (a reset, or Pebble restarted), floord makes a
+new one and tries again.
+
 **Cloudflare DNS:**
 
 - **MQTT and media hostnames** must be DNS-only (grey cloud). Cloudflare doesn't proxy port
@@ -159,5 +182,6 @@ narrow interface, so swapping the proxy engine later wouldn't touch the API, CLI
   need a design first.
 - **Load-balancing options**: weights, sticky sessions, retries on another upstream, and
   active HTTP health checks (the check is TCP connect).
-- **More certificate options**: DNS-01 (wildcards), uploaded certificates, and HSTS.
+- **More certificate options**: wildcards for hostnames other than the preview domain, uploaded
+  certificates, and HSTS.
 - **Wider limits**: rate limits per project or per API key, rather than per client address.

@@ -50,12 +50,17 @@ impl CertStore {
         }
     }
 
+    /// The hostname's own certificate, else a wildcard one level up (`*.preview.inlights.ai`).
     pub fn get(&self, host: &str) -> Option<Arc<CertifiedKey>> {
-        self.map.read().expect("certs lock").get(host).cloned()
+        let map = self.map.read().expect("certs lock");
+        map.get(host).cloned().or_else(|| {
+            let (_, parent) = host.split_once('.')?;
+            map.get(&format!("*.{parent}")).cloned()
+        })
     }
 
     pub fn has(&self, host: &str) -> bool {
-        self.map.read().expect("certs lock").contains_key(host)
+        self.get(host).is_some()
     }
 
     fn insert(&self, host: &str, chain_pem: &str, key_pem: &str) -> anyhow::Result<()> {
@@ -193,9 +198,28 @@ pub(crate) fn spawn(state: GatewayState) {
     });
 }
 
+/// The certificates to hold: the wildcards that can be issued, and every routed hostname that
+/// none of them covers.
+pub(crate) fn wanted(state: &GatewayState) -> Vec<String> {
+    let issuable = state.config.acme.as_ref().is_none_or(|a| a.dns.is_some());
+    let wilds: &[String] = if issuable {
+        &state.config.wildcards
+    } else {
+        &[]
+    };
+    let mut out: Vec<String> = state
+        .table()
+        .hostnames()
+        .into_iter()
+        .filter(|h| !wilds.iter().any(|w| crate::dns::covers(w, h)))
+        .collect();
+    out.extend(wilds.iter().cloned());
+    out
+}
+
 /// Issue or renew the certificates that are due, a few at a time.
 pub(crate) async fn run_due(state: &GatewayState) -> anyhow::Result<()> {
-    let hostnames = state.table().hostnames();
+    let hostnames = wanted(state);
     ensure_rows(state, &hostnames).await?;
     let due: Vec<String> = sqlx::query_scalar(
         "SELECT hostname FROM gateway.certificates
@@ -221,7 +245,15 @@ pub(crate) async fn issue(state: &GatewayState, hostname: &str) -> anyhow::Resul
     .execute(&state.db)
     .await?;
     let made = match &state.config.acme {
-        Some(_) => acme_issue(state, hostname).await,
+        Some(_) => match acme_issue(state, hostname).await {
+            // The CA no longer knows the stored account (reset, or Pebble restarted): make a
+            // new one and try once more.
+            Err(e) if format!("{e:#}").contains("accountDoesNotExist") => {
+                forget_account(state).await?;
+                acme_issue(state, hostname).await
+            }
+            other => other,
+        },
         None => self_signed(hostname),
     };
     let stored = match made {
@@ -356,6 +388,17 @@ async fn account(state: &GatewayState) -> anyhow::Result<Account> {
     Ok(account)
 }
 
+async fn forget_account(state: &GatewayState) -> anyhow::Result<()> {
+    let acme = state.config.acme.as_ref().expect("acme configured");
+    *state.acme_account.lock().await = None;
+    sqlx::query("DELETE FROM gateway.acme_accounts WHERE directory = $1")
+        .bind(&acme.directory)
+        .execute(&state.db)
+        .await?;
+    tracing::warn!(directory = %acme.directory, "the ACME account is gone; making a new one");
+    Ok(())
+}
+
 /// HTTP-01: the certificate authority fetches
 /// `http://<hostname>/.well-known/acme-challenge/<token>` from the gateway's HTTP listener.
 async fn acme_issue(state: &GatewayState, hostname: &str) -> anyhow::Result<(String, String)> {
@@ -363,6 +406,18 @@ async fn acme_issue(state: &GatewayState, hostname: &str) -> anyhow::Result<(Str
     let ids = [Identifier::Dns(hostname.to_owned())];
     let mut order = account.new_order(&NewOrder::new(&ids)).await?;
     let mut tokens = Vec::new();
+    let mut placed = Vec::new();
+    // A wildcard can only be proven over DNS.
+    let dns = hostname
+        .starts_with("*.")
+        .then(|| state.config.acme.as_ref().and_then(|a| a.dns.clone()))
+        .flatten();
+    if hostname.starts_with("*.") && dns.is_none() {
+        anyhow::bail!("a wildcard certificate needs gateway.acme.dns (DNS-01)");
+    }
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()?;
     let result = async {
         {
             let mut authorizations = order.authorizations();
@@ -372,6 +427,17 @@ async fn acme_issue(state: &GatewayState, hostname: &str) -> anyhow::Result<(Str
                     AuthorizationStatus::Pending => {}
                     AuthorizationStatus::Valid => continue,
                     other => anyhow::bail!("the authorization is {other:?}"),
+                }
+                if let Some(provider) = &dns {
+                    let mut challenge = authz
+                        .challenge(ChallengeType::Dns01)
+                        .ok_or_else(|| anyhow::anyhow!("the CA offered no DNS-01 challenge"))?;
+                    let name = crate::dns::challenge_name(hostname);
+                    let value = challenge.key_authorization().dns_value();
+                    placed.push(provider.place(&http, &name, &value).await?);
+                    tokio::time::sleep(provider.settle()).await;
+                    challenge.set_ready().await?;
+                    continue;
                 }
                 let mut challenge = authz
                     .challenge(ChallengeType::Http01)
@@ -398,6 +464,11 @@ async fn acme_issue(state: &GatewayState, hostname: &str) -> anyhow::Result<(Str
         Ok((chain, key))
     }
     .await;
+    if let Some(provider) = &dns {
+        for p in placed {
+            provider.remove(&http, p).await;
+        }
+    }
     let mut challenges = state.challenges.lock().expect("challenges lock");
     for t in tokens {
         challenges.remove(&t);
@@ -482,9 +553,9 @@ pub async fn renew(state: &GatewayState, hostname: &str) -> Result<()> {
     if done.rows_affected() == 0 {
         return Err(Error::not_found(format!("no certificate for {hostname}")));
     }
-    if !state.table().hostnames().iter().any(|h| h == hostname) {
+    if !wanted(state).iter().any(|h| h == hostname) {
         return Err(Error::invalid(format!(
-            "{hostname} has no enabled route, so it gets no certificate"
+            "{hostname} has no enabled route (or a wildcard covers it), so it gets no certificate of its own"
         )));
     }
     state.wake.notify_one();

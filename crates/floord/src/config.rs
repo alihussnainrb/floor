@@ -283,6 +283,21 @@ pub struct AcmeConfig {
     pub contact: Vec<String>,
     /// Trust this root for the ACME server itself (Pebble in tests).
     pub ca_pem: Option<PathBuf>,
+    /// DNS-01 for wildcard certificates (previews): where challenge records are written.
+    pub dns: Option<DnsSection>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "provider", rename_all = "snake_case")]
+pub enum DnsSection {
+    /// A Cloudflare API token allowed `Zone:DNS:Edit` on the zone.
+    Cloudflare {
+        api_token: Redacted,
+        #[serde(default)]
+        api_url: Option<String>,
+    },
+    /// Pebble's challenge test server, for trying DNS-01 locally.
+    Challtestsrv { url: String },
 }
 
 fn default_upstream_timeout() -> Duration {

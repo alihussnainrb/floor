@@ -277,6 +277,9 @@ services:
     image: ghcr.io/letsencrypt/pebble-challtestsrv:latest
     command: ["-defaultIPv4", "${PEBBLE_HOST_IP:-192.168.65.254}", "-defaultIPv6", "",
               "-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", ""]
+    # Its management API, where floord writes DNS-01 records ([gateway.acme.dns] provider
+    # challtestsrv) to try wildcard certificates.
+    ports: ["127.0.0.1:8055:8055"]
 
   pebble:
     profiles: ["acme"]

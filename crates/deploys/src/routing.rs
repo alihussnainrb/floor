@@ -11,13 +11,20 @@ use crate::{DeploysState, sites};
 /// The note on routes deploys manages; routes without it are an operator's, never touched.
 pub const NOTE_PREFIX: &str = "Deploys: ";
 
-/// Where a preview of `target` for pull request `pr` lives.
+/// Where a preview of `target` for pull request `pr` lives: one label under the preview domain
+/// (`dash-sl-pr-12.preview.inlights.ai`), so one wildcard certificate and DNS record cover all.
 pub fn preview_hostname(s: &DeploysState, project: &str, target: &str, pr: i32) -> Result<String> {
     let domain =
         s.config.preview_domain.as_deref().ok_or_else(|| {
             Error::conflict("previews are off: floord has no deploys.preview_domain")
         })?;
-    Ok(format!("{target}-pr-{pr}.{project}.{domain}"))
+    let label = format!("{target}-{project}-pr-{pr}");
+    if label.len() > 63 {
+        return Err(Error::invalid(format!(
+            "{label} is too long for a hostname label (63); shorten the target's name"
+        )));
+    }
+    Ok(format!("{label}.{domain}"))
 }
 
 pub struct Serve<'a> {

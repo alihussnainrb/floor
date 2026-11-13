@@ -399,7 +399,27 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
                 .unwrap_or_else(|| floor_gateway::LETS_ENCRYPT.to_owned()),
             contact: a.contact.clone(),
             ca_pem: a.ca_pem.clone(),
+            dns: a.dns.as_ref().map(|d| match d {
+                config::DnsSection::Cloudflare { api_token, api_url } => {
+                    floor_gateway::dns::DnsProvider::Cloudflare {
+                        api_token: api_token.expose().to_owned(),
+                        api_url: api_url
+                            .clone()
+                            .unwrap_or_else(|| floor_gateway::dns::CLOUDFLARE_API.to_owned()),
+                    }
+                }
+                config::DnsSection::Challtestsrv { url } => {
+                    floor_gateway::dns::DnsProvider::Challtestsrv { url: url.clone() }
+                }
+            }),
         }),
+        // Every preview hostname is one label under the preview domain: one certificate.
+        wildcards: cfg
+            .deploys
+            .preview_domain
+            .iter()
+            .map(|d| format!("*.{}", d.trim_start_matches("*.")))
+            .collect(),
     })
 }
 

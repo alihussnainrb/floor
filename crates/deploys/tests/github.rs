@@ -343,7 +343,7 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
         .expect("completed check");
     assert_eq!(
         done.3["details_url"],
-        format!("http://dash-pr-4.{slug}.preview.test")
+        format!("http://dash-{slug}-pr-4.preview.test")
     );
     let dep = calls
         .iter()
