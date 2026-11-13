@@ -205,14 +205,38 @@ export function MapLiveTab() {
   const token = currentToken()
   const [hidden, setHidden] = useState<Set<string>>(() => new Set())
   const [selected, setSelected] = useState<string | null>(null)
-  const [focus, setFocus] = useState<{ lng: number; lat: number; key: number } | null>(null)
+  const [focus, setFocus] = useState<{ lng: number; lat: number; zoom?: number; key: number } | null>(null)
+  const [view, setView] = useState<{ zoom: number; center: [number, number] } | null>(null)
+  // Where the things are: the map opens on them rather than the whole map data area.
+  const placed = useQuery({
+    queryKey: ['maps', 'extent'],
+    queryFn: () => mapsApi.features({ limit: 5000 }),
+    staleTime: 5 * 60_000,
+  })
   const [live, setLive] = useState<{ state: LiveState; perMinute: number }>({ state: 'connecting', perMinute: 0 })
   const [basemap, setBasemap] = useState<{ ok: boolean; why?: string } | null>(null)
   const data = status.data?.data
-  const bbox = useMemo(() => (data?.ok ? data.area.bbox : undefined), [data])
+  const bbox = useMemo(() => {
+    const things = placed.data ?? []
+    // A product's things first; the platform's signals can cover a whole country.
+    const own = things.filter((f) => !f.properties.layer.startsWith('maps.'))
+    const at = (own.length ? own : things)
+      .map((f) => firstPosition(f.geometry.coordinates))
+      .filter((p): p is [number, number] => !!p)
+    if (at.length) {
+      const pad = 0.004
+      return [
+        Math.min(...at.map((p) => p[0])) - pad,
+        Math.min(...at.map((p) => p[1])) - pad,
+        Math.max(...at.map((p) => p[0])) + pad,
+        Math.max(...at.map((p) => p[1])) + pad,
+      ] as [number, number, number, number]
+    }
+    return data?.ok ? data.area.bbox : undefined
+  }, [placed.data, data])
 
   if (status.error) return <p className="m-0 text-destructive">{errorMessage(status.error)}</p>
-  if (!status.data || !layers.data || !token) return <p className="m-0 text-muted-foreground">Loading the map…</p>
+  if (!status.data || !layers.data || !token || placed.isPending) return <p className="m-0 text-muted-foreground">Loading the map…</p>
 
   const toggle = (id: string) =>
     setHidden((h) => {
@@ -280,7 +304,32 @@ export function MapLiveTab() {
             onSelect={setSelected}
             onLive={(state, perMinute) => setLive({ state, perMinute })}
             onBasemap={(ok, why) => setBasemap({ ok, why })}
+            onView={(zoom, center) => setView({ zoom, center })}
           />
+          {(() => {
+            const away = view
+              ? layers.data.filter((l) => !hidden.has(l.id) && l.things > 0 && view.zoom < l.style.minzoom)
+              : []
+            if (!view || !away.length) return null
+            const from = Math.max(...away.map((l) => l.style.minzoom))
+            const names = away.map((l) => l.name)
+            const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]
+            return (
+              <div
+                role="status"
+                className="absolute top-3 left-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-white px-3 py-2 text-[13px] text-heading shadow-sm"
+              >
+                {list} {away.length > 1 ? 'show' : 'shows'} from zoom {from}.
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setFocus({ lng: view.center[0], lat: view.center[1], zoom: from + 0.5, key: Date.now() })}
+                >
+                  Zoom in
+                </Button>
+              </div>
+            )
+          })()}
         </section>
 
         {selected ? (

@@ -117,6 +117,7 @@ export function MapView({
   onSelect,
   onLive,
   onBasemap,
+  onView,
 }: {
   /** The maps hostname's URL, e.g. https://maps.inlights.ai. */
   base: string
@@ -124,19 +125,21 @@ export function MapView({
   layers: MapLayer[]
   hidden: Set<string>
   bbox?: [number, number, number, number]
-  /** Fly here (and mark the thing) when it changes. */
-  focus?: { lng: number; lat: number; key: number } | null
+  /** Fly here when it changes: to a thing found by search (zoom 16), or to a zoom asked for. */
+  focus?: { lng: number; lat: number; zoom?: number; key: number } | null
   onSelect: (fid: string | null) => void
   onLive?: (state: LiveState, changesThisMinute: number) => void
   /** Whether the server's own style (with the basemap) loaded, or only things. */
   onBasemap?: (ok: boolean, why?: string) => void
+  /** The view after each move: its zoom and centre. */
+  onView?: (zoom: number, center: [number, number]) => void
 }) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<MapLibreMap | null>(null)
   const [ready, setReady] = useState(false)
-  const latest = useRef({ onSelect, onLive, onBasemap, layers })
+  const latest = useRef({ onSelect, onLive, onBasemap, onView, layers })
   useEffect(() => {
-    latest.current = { onSelect, onLive, onBasemap, layers }
+    latest.current = { onSelect, onLive, onBasemap, onView, layers }
   })
 
   // The map, once per maps host and token.
@@ -180,6 +183,12 @@ export function MapView({
       })
 
     m.on('style.load', () => setReady(true))
+    const view = () => {
+      const c = m.getCenter()
+      latest.current.onView?.(m.getZoom(), [c.lng, c.lat])
+    }
+    m.on('moveend', view)
+    m.on('load', view)
     m.on('click', (e) => {
       const ids = (m.getStyle().layers ?? [])
         .filter((l) => (l as { source?: string }).source === THINGS)
@@ -269,7 +278,8 @@ export function MapView({
         [bbox[0], bbox[1]],
         [bbox[2], bbox[3]],
       ],
-      { padding: 24, duration: 0 },
+      // Close enough to see things, not so close that one thing fills the map.
+      { padding: 48, duration: 0, maxZoom: 16 },
     )
   }, [bbox])
 
@@ -277,7 +287,7 @@ export function MapView({
   useEffect(() => {
     const m = map.current
     if (!m || !focus) return
-    m.flyTo({ center: [focus.lng, focus.lat], zoom: Math.max(m.getZoom(), 16) })
+    m.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom ?? Math.max(m.getZoom(), 16) })
   }, [focus])
 
   // MapLibre makes its container position: relative, so the box that fills the section is a
