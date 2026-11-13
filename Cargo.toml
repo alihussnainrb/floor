@@ -36,7 +36,7 @@ publish = false
 repository = "https://github.com/inlights/floor"
 
 [workspace.dependencies]
-floor-api = { path = "crates/api" }
+floor-api = { path = "crates/api", version = "0.1.0", package = "inlights-floor-api" }
 floor-core = { path = "crates/core" }
 floor-identity = { path = "crates/identity" }
 floor-devices = { path = "crates/devices" }
@@ -54,7 +54,7 @@ floor-ops = { path = "crates/ops" }
 floor-deploys = { path = "crates/deploys" }
 floor-maps = { path = "crates/maps" }
 floor-mcp = { path = "crates/mcp" }
-floor-client = { path = "crates/client" }
+floor-client = { path = "crates/client", version = "0.1.0", package = "inlights-floor" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"

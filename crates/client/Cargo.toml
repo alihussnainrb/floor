@@ -1,11 +1,19 @@
 [package]
-name = "floor-client"
-description = "Floor client for Rust: product backends, tools and the floor CLI"
+name = "inlights-floor"
+description = "Rust client for InLights Floor: KV, blob storage, jobs, realtime, messages, devices, AI and webhook checks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
-publish.workspace = true
+license-file = "LICENSE"
+readme = "README.md"
+documentation = "https://docs.rs/inlights-floor"
+keywords = ["inlights", "floor", "sdk", "client"]
+categories = ["api-bindings", "web-programming::http-client"]
+# On crates.io; the rest of the workspace stays unpublished.
+publish = true
+
+[lib]
+name = "floor_client"
 
 [dependencies]
 floor-api.workspace = true

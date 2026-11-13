@@ -1,11 +1,19 @@
 [package]
-name = "floor-api"
-description = "Wire types shared by floord and the floor CLI"
+name = "inlights-floor-api"
+description = "Request and response types of the InLights Floor API, used by inlights-floor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
-publish.workspace = true
+license-file = "LICENSE"
+readme = "README.md"
+documentation = "https://docs.rs/inlights-floor-api"
+keywords = ["inlights", "floor", "api"]
+categories = ["api-bindings"]
+# On crates.io for inlights-floor; the rest of the workspace stays unpublished.
+publish = true
+
+[lib]
+name = "floor_api"
 
 [dependencies]
 serde.workspace = true

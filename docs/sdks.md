@@ -4,8 +4,9 @@ Two clients wrap Floor's v1 API:
 
 - **`@inlights/floor`** (`sdk-ts/`) is for JavaScript and TypeScript products: Bun or Node
   backends, dashboards and apps.
-- **`floor-client`** (`crates/client`) is for Rust: product backends, tools and the `floor` CLI
-  itself.
+- **`inlights-floor`** (`crates/client`, imported as `floor_client`) is for Rust: product
+  backends, tools and the `floor` CLI itself. It's on crates.io with its types,
+  `inlights-floor-api` (`crates/api`, imported as `floor_api`).
 
 Both cover the same project APIs:
 
@@ -47,7 +48,7 @@ A missing KV key is `null` / `None`, not an error.
 
 - **Both:** checked against the same webhook signature vector as floord.
 - **`sdk-ts`:** `bun test` runs against a fake floord.
-- **`floor-client`:** unit tests cover webhooks and SSE parsing.
+- **`inlights-floor`:** unit tests cover webhooks and SSE parsing.
 
 Both were also run against a dev floord: KV, realtime round trip, typed errors and messages.
-The CLI's `floor kv` commands use `floor-client`.
+The CLI's `floor kv` commands use `inlights-floor`.

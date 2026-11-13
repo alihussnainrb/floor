@@ -18,7 +18,8 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Request and response types come from `floor-api`, the same crate floord answers with.
+//! Request and response types come from `inlights-floor-api` (imported as `floor_api`), the
+//! same crate floord answers with.
 
 mod auth;
 mod error;

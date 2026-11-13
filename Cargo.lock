@@ -1539,10 +1539,10 @@ dependencies = [
  "anyhow",
  "axum",
  "bytes",
- "floor-api",
  "floor-core",
  "floor-identity",
  "http-body-util",
+ "inlights-floor-api",
  "metrics",
  "reqwest",
  "rig-core",
@@ -1573,16 +1573,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "floor-api"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "time",
- "uuid",
-]
-
-[[package]]
 name = "floor-cli"
 version = "0.1.0"
 dependencies = [
@@ -1592,12 +1582,12 @@ dependencies = [
  "clap",
  "dirs",
  "flate2",
- "floor-api",
- "floor-client",
  "getrandom 0.4.3",
  "hex",
  "hmac",
  "humantime-serde",
+ "inlights-floor",
+ "inlights-floor-api",
  "p256",
  "reqwest",
  "rpassword",
@@ -1615,27 +1605,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "floor-client"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.23.1",
- "bytes",
- "floor-api",
- "futures-util",
- "hex",
- "hmac",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "floor-core"
 version = "0.1.0"
 dependencies = [
@@ -1643,9 +1612,9 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "chacha20poly1305",
- "floor-api",
  "getrandom 0.4.3",
  "http-body-util",
+ "inlights-floor-api",
  "reqwest",
  "serde",
  "serde_json",
@@ -1665,12 +1634,12 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor-api",
  "floor-core",
  "floor-identity",
  "floor-jobs",
  "getrandom 0.4.3",
  "http-body-util",
+ "inlights-floor-api",
  "jiff",
  "redis",
  "reqwest",
@@ -1694,7 +1663,6 @@ dependencies = [
  "base64 0.23.1",
  "bollard",
  "flate2",
- "floor-api",
  "floor-core",
  "floor-data",
  "floor-gateway",
@@ -1704,6 +1672,7 @@ dependencies = [
  "hex",
  "hmac",
  "http-body-util",
+ "inlights-floor-api",
  "rand_core 0.6.4",
  "reqwest",
  "rsa",
@@ -1726,11 +1695,11 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor-api",
  "floor-core",
  "floor-identity",
  "getrandom 0.4.3",
  "http-body-util",
+ "inlights-floor-api",
  "p256",
  "serde",
  "serde_json",
@@ -1750,7 +1719,6 @@ dependencies = [
  "anyhow",
  "axum",
  "bytes",
- "floor-api",
  "floor-core",
  "floor-identity",
  "http",
@@ -1758,6 +1726,7 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
+ "inlights-floor-api",
  "instant-acme",
  "ipnet",
  "metrics",
@@ -1784,10 +1753,10 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.23.1",
- "floor-api",
  "floor-core",
  "getrandom 0.4.3",
  "http-body-util",
+ "inlights-floor-api",
  "p256",
  "serde",
  "serde_json",
@@ -1807,10 +1776,10 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "croner",
- "floor-api",
  "floor-core",
  "floor-identity",
  "http-body-util",
+ "inlights-floor-api",
  "jiff",
  "serde",
  "serde_json",
@@ -1831,7 +1800,6 @@ dependencies = [
  "bollard",
  "bytes",
  "flate2",
- "floor-api",
  "floor-core",
  "floor-data",
  "floor-identity",
@@ -1841,6 +1809,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "http-body-util",
+ "inlights-floor-api",
  "pmtiles",
  "png",
  "reqwest",
@@ -1883,12 +1852,12 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
- "floor-api",
  "floor-core",
  "floor-data",
  "floor-identity",
  "floor-realtime",
  "http-body-util",
+ "inlights-floor-api",
  "reqwest",
  "serde",
  "serde_json",
@@ -1907,7 +1876,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor-api",
  "floor-core",
  "floor-identity",
  "floor-jobs",
@@ -1916,6 +1884,7 @@ dependencies = [
  "hickory-resolver",
  "hmac",
  "http-body-util",
+ "inlights-floor-api",
  "lettre",
  "rand_core 0.6.4",
  "reqwest",
@@ -1937,12 +1906,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "floor-api",
  "floor-core",
  "floor-identity",
  "floor-notify",
  "floor-webhooks",
  "http-body-util",
+ "inlights-floor-api",
  "metrics",
  "reqwest",
  "serde",
@@ -1963,7 +1932,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor-api",
  "floor-core",
  "floor-data",
  "floor-devices",
@@ -1972,6 +1940,7 @@ dependencies = [
  "floor-webhooks",
  "futures-util",
  "http-body-util",
+ "inlights-floor-api",
  "reqwest",
  "rumqttc",
  "serde",
@@ -1991,13 +1960,13 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor-api",
  "floor-core",
  "floor-data",
  "floor-identity",
  "floor-realtime",
  "hex",
  "http-body-util",
+ "inlights-floor-api",
  "p256",
  "reqwest",
  "serde",
@@ -2018,7 +1987,6 @@ dependencies = [
  "anyhow",
  "axum",
  "bytes",
- "floor-api",
  "floor-core",
  "floor-data",
  "floor-gateway",
@@ -2029,6 +1997,7 @@ dependencies = [
  "http",
  "http-body-util",
  "hyper",
+ "inlights-floor-api",
  "metrics",
  "reqwest",
  "serde",
@@ -2052,7 +2021,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor-api",
  "floor-core",
  "floor-identity",
  "floor-jobs",
@@ -2060,6 +2028,7 @@ dependencies = [
  "hex",
  "hmac",
  "http-body-util",
+ "inlights-floor-api",
  "reqwest",
  "serde",
  "serde_json",
@@ -2082,7 +2051,6 @@ dependencies = [
  "clap",
  "figment",
  "floor-ai",
- "floor-api",
  "floor-core",
  "floor-data",
  "floor-deploys",
@@ -2101,6 +2069,7 @@ dependencies = [
  "floor-webhooks",
  "getrandom 0.4.3",
  "humantime-serde",
+ "inlights-floor-api",
  "metrics",
  "metrics-exporter-prometheus",
  "reqwest",
@@ -2892,6 +2861,37 @@ dependencies = [
  "hashbrown 0.17.1",
  "serde",
  "serde_core",
+]
+
+[[package]]
+name = "inlights-floor"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "futures-util",
+ "hex",
+ "hmac",
+ "inlights-floor-api",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "inlights-floor-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "time",
+ "uuid",
 ]
 
 [[package]]

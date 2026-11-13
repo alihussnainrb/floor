@@ -28,7 +28,7 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 ## Layout
 
 ```
-crates/api      floor-api: wire types shared by the server and the CLI
+crates/api      inlights-floor-api: wire types shared by the server, the CLI and the SDK
 crates/core     floor-core: projects, encrypted secrets, errors, migrations
 crates/identity floor-identity: orgs, users, roles, sessions, links, OIDC provider
 crates/devices  floor-devices: device registry, claim codes, device tokens

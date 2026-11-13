@@ -1,4 +1,4 @@
-//! The CLI's connection to floord: `floor-client` underneath, with errors worded for a
+//! The CLI's connection to floord: `inlights-floor` underneath, with errors worded for a
 //! terminal (and a hint to sign in again when the token stopped working).
 
 use anyhow::anyhow;
