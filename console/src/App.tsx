@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import type * as React from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
 
@@ -25,6 +26,10 @@ import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
 import { DeploysList } from '@/pages/deploys/DeploysList'
 import { DeploysSetup } from '@/pages/deploys/DeploysSetup'
 import { Login } from '@/pages/Login'
+import { MapDataTab } from '@/pages/maps/MapDataTab'
+import { MapKeysTab } from '@/pages/maps/MapKeysTab'
+import { MapLayersTab } from '@/pages/maps/MapLayersTab'
+import { MapLayout } from '@/pages/maps/MapLayout'
 import { MediaCameras } from '@/pages/media/MediaCameras'
 import { AlertsTab } from '@/pages/observability/AlertsTab'
 import { LogsTab } from '@/pages/observability/LogsTab'
@@ -43,6 +48,9 @@ import { ProjectDetail } from '@/pages/ProjectDetail'
 import { ProductSignIn } from '@/pages/ProductSignIn'
 import { ProjectsList } from '@/pages/ProjectsList'
 import { Welcome } from '@/pages/Welcome'
+
+// MapLibre is large: the live map loads when it is opened.
+const MapLiveTab = lazy(() => import('@/pages/maps/MapLiveTab').then((m) => ({ default: m.MapLiveTab })))
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { token } = useAuth()
@@ -88,6 +96,19 @@ export function App() {
         <Route path="workers" element={<WorkersList />} />
         <Route path="workers/:slug/:name" element={<WorkerDetail />} />
         <Route path="media" element={<MediaCameras />} />
+        <Route path="map" element={<MapLayout />}>
+          <Route
+            index
+            element={
+              <Suspense fallback={<p className="m-0 text-muted-foreground">Loading the map…</p>}>
+                <MapLiveTab />
+              </Suspense>
+            }
+          />
+          <Route path="layers" element={<MapLayersTab />} />
+          <Route path="keys" element={<MapKeysTab />} />
+          <Route path="data" element={<MapDataTab />} />
+        </Route>
         <Route path="releases" element={<ReleasesList />} />
         <Route path="releases/:slug/:id" element={<ReleaseRollout />} />
         <Route path="deploys" element={<DeploysList />} />

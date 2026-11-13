@@ -1737,3 +1737,201 @@ export interface DeployVariable {
   value: string | null
   updated_at: string
 }
+
+// Maps (Inlights Maps on Floor) --------------------------------------------------------------
+
+export type MapVisibility = 'private' | 'shared' | 'public'
+export type MapKeyKind = 'server' | 'browser' | 'public'
+export type MapGeometry = 'point' | 'line' | 'polygon'
+export type MapServiceState = 'up' | 'down' | 'off'
+
+export interface MapArea {
+  version: string
+  name: string
+  bbox: [number, number, number, number]
+}
+
+export type MapDataState =
+  | {
+      ok: true
+      version: string
+      area: MapArea
+      dir: string
+      sprite: string | null
+      sprite_error: string | null
+      tiles: boolean
+      tiles_error: string | null
+    }
+  | { ok: false; error: string }
+
+export interface MapsStatus {
+  public_url: string
+  hostnames: string[]
+  data: MapDataState
+  services: { tiles: MapServiceState; routing: MapServiceState; search: MapServiceState }
+  layers: number
+  things: number
+  keys: number
+  live_listeners: number
+}
+
+export interface MapOwner {
+  id: string
+  name: string
+  /** The Floor project's slug, when linked. */
+  project: string | null
+}
+
+export interface MapStyle {
+  icon: string
+  minzoom: number
+  rotate: string | null
+  label: boolean
+  /** '' (the icon), 'pie' or 'head'. */
+  draw?: string
+  colors: Record<string, string>
+  status_words: Record<string, string>
+}
+
+export interface MapLayer {
+  id: string
+  owner: string
+  owner_name: string
+  name: string
+  geometry_type: MapGeometry
+  visibility: MapVisibility
+  public_fields: string[]
+  style: MapStyle
+  created_at: string
+  updated_at: string
+  last_sync_at: string | null
+  /** Things per status. */
+  counts: Record<string, number>
+  things: number
+}
+
+export interface MapLayerPatch {
+  name?: string
+  visibility?: MapVisibility
+  public_fields?: string[]
+  style?: MapStyle
+}
+
+export interface MapFeature {
+  type: 'Feature'
+  /** `<layer>/<id>`. */
+  id: string
+  geometry: { type: string; coordinates: unknown }
+  properties: {
+    layer: string
+    id: string
+    name: string
+    kind: string
+    status: string
+    status_detail?: string
+    status_at: string | null
+    updated_at: string | null
+    properties: Record<string, unknown>
+    live?: { aspect?: string; slice?: number }
+  }
+}
+
+export interface MapThing {
+  feature: MapFeature
+  history: { at: string; text: string }[]
+}
+
+export interface MapKey {
+  id: string
+  owner: string
+  owner_name: string
+  name: string
+  kind: MapKeyKind
+  prefix: string
+  origins: string[]
+  allow_no_origin: boolean
+  rpm: number
+  created_by: string
+  created_at: string
+  /** When it stops: now for a revoked key, a day on for a rotated key's old secret. */
+  stops_at: string | null
+  last_used_at: string | null
+  working: boolean
+}
+
+export interface CreateMapKey {
+  owner: string
+  name: string
+  kind: MapKeyKind
+  origins: string[]
+  allow_no_origin: boolean
+  rpm?: number
+}
+
+export interface MapKeySecret {
+  key: MapKey
+  secret: string
+  old_stops_at?: string
+}
+
+export interface MapUsageRow {
+  key: string
+  day: string
+  class: string
+  count: number
+  errors: number
+  limited: number
+}
+
+export interface MapSwitching {
+  version: string
+  stage: 'downloading' | 'unpacking' | 'switching' | 'restarting' | 'done' | 'failed'
+  bytes: number
+  total: number | null
+  error: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+export interface MapVersions {
+  current: string | null
+  local: string[]
+  stored: { version: string; key: string; size: number; last_modified: string | null }[]
+  switching: MapSwitching | null
+  data_project: string | null
+}
+
+export interface SeedResult {
+  lights: number
+  junctions: number
+  result: { added: number; changed: number; removed: number; unchanged: number }
+}
+
+/** The signed-in operator's token, for the maps hostname (the console's map). */
+export function currentToken() {
+  return token
+}
+
+export const mapsApi = {
+  status: () => request<MapsStatus>('GET', '/v1/maps/status'),
+  owners: () => request<{ owners: MapOwner[] }>('GET', '/v1/maps/owners').then((r) => r.owners),
+  linkOwner: (id: string, project: string) =>
+    request<{ owner: MapOwner }>('PATCH', `/v1/maps/owners/${enc(id)}`, { project }),
+  layers: () => request<{ layers: MapLayer[] }>('GET', '/v1/maps/layers').then((r) => r.layers),
+  updateLayer: (id: string, patch: MapLayerPatch) =>
+    request<{ layer: MapLayer }>('PATCH', `/v1/maps/layers/${enc(id)}`, patch),
+  seedSignals: () => request<SeedResult>('POST', '/v1/maps/layers/maps.signals/seed'),
+  features: (params: { q?: string; layers?: string; limit?: number }) =>
+    request<{ features: MapFeature[] }>('GET', `/v1/maps/features${qs(params)}`).then((r) => r.features),
+  thing: (layer: string, id: string) => request<MapThing>('GET', `/v1/maps/features/${enc(layer)}/${enc(id)}`),
+  deleteThing: (layer: string, id: string) =>
+    request<void>('DELETE', `/v1/maps/layers/${enc(layer)}/features/${enc(id)}`),
+  keys: () => request<{ keys: MapKey[] }>('GET', '/v1/maps/keys').then((r) => r.keys),
+  createKey: (body: CreateMapKey) => request<MapKeySecret>('POST', '/v1/maps/keys', body),
+  rotateKey: (id: string) => request<MapKeySecret>('POST', `/v1/maps/keys/${enc(id)}/rotate`),
+  revokeKey: (id: string) => request<{ key: MapKey }>('POST', `/v1/maps/keys/${enc(id)}/revoke`),
+  usage: (days: number) =>
+    request<{ days: number; usage: MapUsageRow[] }>('GET', `/v1/maps/usage${qs({ days })}`).then((r) => r.usage),
+  versions: () => request<MapVersions>('GET', '/v1/maps/data'),
+  useVersion: (version: string) => request<{ switching: MapSwitching }>('POST', `/v1/maps/data/${enc(version)}/use`),
+}

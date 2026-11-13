@@ -77,11 +77,11 @@ pub struct MapData {
 
 fn target(dir: &Path) -> std::io::Result<PathBuf> {
     let current = dir.join("current");
-    if current.exists() {
+    if current.is_dir() {
         return current.canonicalize();
     }
     // Where symlinks are not allowed (Windows without developer mode), a file names it.
-    if let Ok(name) = std::fs::read_to_string(dir.join("CURRENT")) {
+    if let Ok(name) = std::fs::read_to_string(dir.join("current-version")) {
         let name = name.trim();
         if crate::versions::valid_version(name) {
             return dir.join(name).canonicalize();

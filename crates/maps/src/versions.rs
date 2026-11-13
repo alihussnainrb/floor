@@ -87,7 +87,7 @@ pub fn current_name(dir: &Path) -> Option<String> {
             .ok()
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
     }
-    std::fs::read_to_string(dir.join("CURRENT"))
+    std::fs::read_to_string(dir.join("current-version"))
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| valid_version(s))
@@ -107,7 +107,7 @@ fn local_versions(dir: &Path) -> Vec<String> {
 }
 
 /// Points `current` at `version`: a symlink swapped in by rename, or (where symlinks are not
-/// allowed, as on Windows without developer mode) a `CURRENT` file naming it.
+/// allowed, as on Windows without developer mode) a `current-version` file naming it (a name that differs from `current` even where case is ignored).
 fn point_current(dir: &Path, version: &str) -> std::io::Result<()> {
     let next = dir.join("current.next");
     let _ = std::fs::remove_file(&next);
@@ -119,16 +119,17 @@ fn point_current(dir: &Path, version: &str) -> std::io::Result<()> {
         Ok(()) => {
             #[cfg(windows)]
             {
+                // A directory symlink goes with remove_dir there.
                 let _ = std::fs::remove_dir(dir.join("current"));
             }
             std::fs::rename(&next, dir.join("current"))?;
-            let _ = std::fs::remove_file(dir.join("CURRENT"));
+            let _ = std::fs::remove_file(dir.join("current-version"));
             Ok(())
         }
         Err(_) => {
-            let tmp = dir.join("CURRENT.next");
+            let tmp = dir.join("current-version.next");
             std::fs::write(&tmp, version)?;
-            std::fs::rename(&tmp, dir.join("CURRENT"))
+            std::fs::rename(&tmp, dir.join("current-version"))
         }
     }
 }

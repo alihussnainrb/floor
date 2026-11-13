@@ -10,6 +10,7 @@ export type SectionId =
   | 'messaging'
   | 'webhooks'
   | 'media'
+  | 'maps'
   | 'data'
   | 'workers'
   | 'deploys'
@@ -84,6 +85,13 @@ export const sections: Section[] = [
     path: '/media',
     group: 'build',
     icon: 'M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM16 10l6-3v10l-6-3',
+  },
+  {
+    id: 'maps',
+    label: 'Map',
+    path: '/map',
+    group: 'build',
+    icon: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14',
   },
   {
     id: 'data',

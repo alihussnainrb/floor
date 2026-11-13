@@ -398,7 +398,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         server::AppParts {
             ops,
             deploys,
-            maps,
+            maps: maps.clone(),
             settings,
             gateway: gateway.clone(),
             runtime,
@@ -416,7 +416,12 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         },
         cfg.server.request_timeout,
     );
-    server::serve(&cfg.server, app, metrics, Some(sampler), gateway).await
+    let served = server::serve(&cfg.server, app, metrics, Some(sampler), gateway).await;
+    // Map usage is written once a minute; what the last minute counted goes now.
+    if let Err(e) = maps.usage.flush(&maps.db).await {
+        tracing::warn!(error = %e, "maps usage: the last flush failed");
+    }
+    served
 }
 
 fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> {

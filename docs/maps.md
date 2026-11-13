@@ -64,6 +64,24 @@ restart = ["floor-valhalla-1", "floor-photon-1"]   # restarted after switching m
 **Operators.** A Floor operator's bearer token works on the maps host too, with no key. The
 console's map sees every layer that way, the platform's signals included.
 
+## The console's Map section
+
+Four tabs:
+
+| Tab | What it shows |
+|---|---|
+| Live map | Every layer on the basemap, the platform's signals too. Layers can be shown or hidden. Search finds things, and live changes recolour them at once. A thing opens with its live value, properties and history. Operators can remove the platform's own things here. |
+| Layers | Each layer: who sees it, its counts per status, and when it last synced. The style editor sets the name, visibility, drawing (icon, live phases or signal head), icon, minimum zoom, labels, status colours and words, and public fields. |
+| Keys & usage | Keys with their sites, rates and the last week's requests. You can make, rotate and revoke keys, and a new secret is shown once. A banner warns about old secrets still in their 24 hours. Also: requests a day, and linking owners to projects. |
+| Map data | The basemap, routes, search and live services. Versions can be switched, with progress, or rolled back. The signals can be seeded, and the merged icons are shown. |
+
+- **The console's map runs on the maps hostname.** It fetches the style, tiles and the live
+  stream there with the operator's own token. So in production the console needs to reach that
+  hostname, as browsers do.
+- **The live stream** is read with `fetch` rather than EventSource, since EventSource cannot
+  send the token.
+- **Without map data**, things are drawn on a plain ground.
+
 ## Operator API (`/v1/maps`, on the Floor API)
 
 | Route | What |
@@ -113,7 +131,7 @@ local disk:
 
   `floor maps data` lists the versions and follows a switch in progress. Rolling back is
   `floor maps use <the previous version>`, which is already on the server.
-- **Where symlinks are not allowed** (Windows without developer mode), a `CURRENT` file names
+- **Where symlinks are not allowed** (Windows without developer mode), a `current-version` file names
   the version instead.
 - **The sprite** is merged with our icons once per version. Its name carries a hash, so maps never
   mix an old sprite with a new style.
