@@ -1,3 +1,4 @@
+mod ai;
 mod backups;
 mod client;
 mod clients;
@@ -25,6 +26,7 @@ use clap::{Args, Parser, Subcommand};
 use floor_api::{CreateProject, HealthStatus, LoginRequest, LoginResponse, Project, UpdateProject};
 use reqwest::Method;
 
+use crate::ai::AiCmd;
 use crate::backups::BackupsCmd;
 use crate::client::Client;
 use crate::clients::ClientsCmd;
@@ -158,6 +160,9 @@ enum Command {
     /// Signed firmware and edge models: upload, verify, roll out in rings.
     #[command(subcommand, alias = "release")]
     Releases(ReleasesCmd),
+    /// Ask hosted models, read text in images, and see AI use and limits.
+    #[command(subcommand)]
+    Ai(AiCmd),
 }
 
 #[derive(Subcommand)]
@@ -265,6 +270,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Deploy(args) => workers::deploy(&client, args, cli.json).await,
         Command::Media(cmd) => media::media(&client, cmd, cli.json).await,
         Command::Releases(cmd) => releases::releases(&client, cmd, cli.json).await,
+        Command::Ai(cmd) => ai::ai(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

@@ -21,6 +21,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
+use floor_ai::AiState;
 use floor_data::DataState;
 use floor_gateway::GatewayState;
 use floor_identity::{IdentityState, require_operator, require_project_caller};
@@ -51,6 +52,7 @@ pub struct AppParts {
     pub runtime: RuntimeState,
     pub media: MediaState,
     pub releases: ReleasesState,
+    pub ai: AiState,
     pub console_dir: Option<PathBuf>,
 }
 
@@ -68,6 +70,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_runtime::http::project_router(parts.runtime.clone()))
         .merge(floor_media::http::project_router(parts.media.clone()))
         .merge(floor_releases::http::project_router(parts.releases.clone()))
+        .merge(floor_ai::http::project_router(parts.ai.clone()))
         .merge(floor_notify::http::project_router(parts.notify.clone()))
         .layer(middleware::from_fn_with_state(
             identity.clone(),
@@ -84,6 +87,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_runtime::http::operator_router(parts.runtime))
         .merge(floor_media::http::operator_router(parts.media))
         .merge(floor_releases::http::operator_router(parts.releases))
+        .merge(floor_ai::http::operator_router(parts.ai))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))

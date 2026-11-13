@@ -31,7 +31,44 @@ pub struct Config {
     /// The media control plane over MediaMTX; unset turns it off.
     pub media: Option<MediaConfig>,
     #[serde(default)]
+    pub ai: AiConfig,
+    #[serde(default)]
     pub log: LogConfig,
+}
+
+/// Hosted models (through Rig) and OCR (the floor-ai worker) for projects.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct AiConfig {
+    /// floord's Anthropic key, used when a project has no `ANTHROPIC_API_KEY` secret
+    /// (env FLOORD_AI__ANTHROPIC_API_KEY).
+    pub anthropic_api_key: Option<Redacted>,
+    pub anthropic_base_url: String,
+    /// An OpenAI-compatible endpoint for `openai/<model>`, and floord's key for it.
+    pub openai_api_key: Option<Redacted>,
+    pub openai_base_url: String,
+    pub default_model: String,
+    /// Let Anthropic answer with another model when one declines.
+    pub fallbacks: bool,
+    /// The floor-ai worker, e.g. `http://127.0.0.1:8090`; unset turns OCR off.
+    pub ocr_url: Option<String>,
+    /// The token the worker expects (its FLOOR_AI_TOKEN).
+    pub ocr_token: Option<Redacted>,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            anthropic_api_key: None,
+            anthropic_base_url: "https://api.anthropic.com".into(),
+            openai_api_key: None,
+            openai_base_url: "https://api.openai.com/v1".into(),
+            default_model: "claude-opus-5-5".into(),
+            fallbacks: true,
+            ocr_url: None,
+            ocr_token: None,
+        }
+    }
 }
 
 /// Cameras, viewer leases, snapshots and recording over MediaMTX.

@@ -176,6 +176,33 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         media.spawn_workers();
     }
 
+    let ai = floor_ai::AiState::new(
+        db.clone(),
+        secrets.clone(),
+        floor_ai::AiConfig {
+            anthropic: floor_ai::Provider {
+                api_key: cfg
+                    .ai
+                    .anthropic_api_key
+                    .as_ref()
+                    .map(|k| k.expose().to_owned()),
+                base_url: cfg.ai.anthropic_base_url.clone(),
+            },
+            openai: floor_ai::Provider {
+                api_key: cfg
+                    .ai
+                    .openai_api_key
+                    .as_ref()
+                    .map(|k| k.expose().to_owned()),
+                base_url: cfg.ai.openai_base_url.clone(),
+            },
+            default_model: cfg.ai.default_model.clone(),
+            fallbacks: cfg.ai.fallbacks,
+            ocr_url: cfg.ai.ocr_url.clone(),
+            ocr_token: cfg.ai.ocr_token.as_ref().map(|k| k.expose().to_owned()),
+        },
+    )?;
+
     let releases = floor_releases::ReleasesState::new(
         db.clone(),
         secrets.clone(),
@@ -208,6 +235,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             runtime,
             media,
             releases,
+            ai,
             data,
             jobs,
             realtime,

@@ -2505,6 +2505,115 @@ pub struct PauseRollout {
     pub reason: String,
 }
 
+// --- ai ------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMessage {
+    /// `user` or `assistant`.
+    pub role: String,
+    pub content: String,
+}
+
+/// One request to a hosted model through Floor (the project's key, limits and usage log).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatRequest {
+    /// `claude-opus-5-5` (the default), another Claude model, or `openai/<model>` for an
+    /// OpenAI-compatible provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    pub messages: Vec<ChatMessage>,
+    /// Default 4096, at most 32000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    /// Claude: `low`, `medium`, `high`, `xhigh` or `max`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatResponse {
+    pub text: String,
+    /// The model that answered (a fallback model when the first declined).
+    pub model: String,
+    pub provider: String,
+    /// `end_turn`, `max_tokens`, `refusal`, …
+    pub stop_reason: Option<String>,
+    pub usage: TokenUsage,
+    pub ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OcrLine {
+    pub text: String,
+    pub confidence: f32,
+    /// `[x0, y0, x1, y1]` in the image's pixels.
+    #[serde(rename = "box")]
+    pub bbox: [u32; 4],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OcrResult {
+    pub width: u32,
+    pub height: u32,
+    pub lines: Vec<OcrLine>,
+    /// Boxes on one row joined with spaces, rows with newlines.
+    pub text: String,
+    pub ms: i64,
+}
+
+/// A project's AI use over a period.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiUsage {
+    pub project: String,
+    pub requests: i64,
+    pub failed: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub images: i64,
+    /// Per model (`ocr` for images).
+    pub models: Vec<ModelUsage>,
+    /// This calendar month (UTC), against the limits.
+    pub month_tokens: i64,
+    pub month_images: i64,
+    pub limits: AiLimits,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelUsage {
+    pub model: String,
+    pub requests: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+}
+
+/// Per project and calendar month; `None` is unlimited.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AiLimits {
+    #[serde(default)]
+    pub monthly_tokens: Option<i64>,
+    #[serde(default)]
+    pub monthly_images: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiOverview {
+    pub providers: Vec<String>,
+    pub default_model: String,
+    /// The OCR worker answered its health check.
+    pub ocr: bool,
+    pub requests_24h: i64,
+    pub tokens_24h: i64,
+    pub images_24h: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

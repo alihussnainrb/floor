@@ -16,6 +16,8 @@ members = [
     "crates/runtime",
     "crates/media",
     "crates/releases",
+    "crates/ai",
+    "crates/ai-worker",
     "crates/floord",
     "cli",
 ]
@@ -23,7 +25,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.97.1"
 license = "UNLICENSED"
 publish = false
 repository = "https://github.com/inlights/floor"
@@ -42,6 +44,7 @@ floor-gateway = { path = "crates/gateway" }
 floor-runtime = { path = "crates/runtime" }
 floor-media = { path = "crates/media" }
 floor-releases = { path = "crates/releases" }
+floor-ai = { path = "crates/ai" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"

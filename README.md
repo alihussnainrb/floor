@@ -19,7 +19,8 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/gateway.md](docs/gateway.md) for HTTPS, routes, certificates and MQTTS,
 [docs/workers.md](docs/workers.md) for workers (WebAssembly components) and `floor deploy`,
 [docs/media.md](docs/media.md) for cameras, viewer leases, snapshots and recording,
-[docs/releases.md](docs/releases.md) for signed firmware and model rollouts, and
+[docs/releases.md](docs/releases.md) for signed firmware and model rollouts,
+[docs/ai.md](docs/ai.md) for hosted models and OCR, and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout
@@ -145,6 +146,7 @@ variables, with `__` between sections:
 | `gateway.acme.*` | `FLOORD_GATEWAY__ACME__CONTACT`, `…__DIRECTORY`, `…__CA_PEM` | none (self-signed certificates); directory defaults to Let's Encrypt |
 | `runtime.max_memory_mb`, `…allow_private_http` | `FLOORD_RUNTIME__MAX_MEMORY_MB`, `…__ALLOW_PRIVATE_HTTP` | `512`, false; see [docs/workers.md](docs/workers.md) |
 | `media.*` | `FLOORD_MEDIA__API_URL`, `…__WHEP_BASE`, `…__RTSP_URL`, `…__FFMPEG`, `…__RECORDINGS_DIR`, … | none (media off); see [docs/media.md](docs/media.md) |
+| `ai.*` | `FLOORD_AI__ANTHROPIC_API_KEY`, `…__OPENAI_API_KEY`, `…__OPENAI_BASE_URL`, `…__DEFAULT_MODEL`, `…__OCR_URL`, `…__OCR_TOKEN` | no platform keys (projects bring their own), `claude-opus-5-5`, OCR off; see [docs/ai.md](docs/ai.md) |
 | `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |
 | `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 
