@@ -116,6 +116,37 @@ floor deployments promote sl <preview>         # the preview's files, image or c
 floor deployments retire sl <target>           # stop serving it everywhere; history stays
 ```
 
+## The Floor GitHub App
+
+With the App installed, every deployment made from a linked repo's CI reports back to GitHub:
+
+- **A check run** per target on the commit, `Floor · <target>`. It stays in progress until the
+  deployment is live, then succeeds (linking to it) or fails with its log.
+- **A GitHub deployment** with statuses, so production and each preview show under the repo's
+  Environments. A preview's goes inactive when it's removed.
+- **One comment per pull request** listing each target's preview, its status and commit. It is
+  edited as they change, never posted twice.
+
+When a pull request closes, the App's webhook removes its previews, so the workflow's
+`remove-preview` job is only a fallback. Reporting is best effort: GitHub being down never
+fails a deploy.
+
+**Setting it up (once):** in the InLights organization's settings, make a GitHub App:
+
+1. **Webhook:** URL `https://floor.inlights.ai/v1/github/webhook`, with a random secret.
+2. **Permissions:**
+   - Checks: write;
+   - Deployments: write;
+   - Issues: write (PR comments);
+   - Pull requests: read;
+   - Metadata: read.
+3. **Events:** Pull request, Installation, Installation repositories.
+4. **Key:** generate a private key and give floord the App id, the key and the secret
+   (below).
+5. **Install** it on the product repos.
+
+floord finds each repo's installation on its own and keeps it up to date from the webhook.
+
 ## Who may deploy
 
 - **The token exchange:** GitHub Actions asks GitHub for an OIDC token with floord's public URL
@@ -152,6 +183,12 @@ docker_network = "floor_default"           # floord in compose: apps on its netw
 apps = true                                # ask Docker to run apps
 github_audience = "https://floor.inlights.ai"   # default server.public_url
 
+[deploys.github_app]
+app_id = 123456
+private_key_file = "/etc/floor/github-app.pem"   # or private_key = "-----BEGIN RSA PRIVATE KEY-----…"
+webhook_secret = "…"
+# api_url = "https://api.github.com"
+
 [[deploys.registries]]
 server = "ghcr.io"
 username = "inlights-bot"
@@ -167,6 +204,7 @@ container name.
 | Route | Who | What |
 |---|---|---|
 | `POST /v1/deploy-tokens/github` | anyone with a GitHub OIDC token | Trade it for a deploy token |
+| `POST /v1/github/webhook` | GitHub (signed with the App's secret) | Pull requests closing, installations |
 | `POST /v1/projects/{slug}/deployments` | deployers | Announce a deployment |
 | `PUT …/deployments/{id}/site`, `…/worker`, `POST …/image` | deployers | What it ships |
 | `GET /v1/projects/{slug}/deployments[/{id}]` | deployers | History, one with its log |
@@ -179,8 +217,6 @@ container name.
 
 ## Not built yet
 
-- **9b, the GitHub App:** check runs, deployment statuses and a PR comment with the preview link,
-  plus removing previews from the PR-closed webhook, so a repo needs no extra job for that.
 - **9c, console screens:** deployments, a deployment with its log, repos and variables. They
   will be designed and approved first.
 - **9d, wildcard certificates for preview hostnames:** ACME DNS-01 through Cloudflare's API.

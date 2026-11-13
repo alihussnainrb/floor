@@ -69,6 +69,7 @@ pub fn operator_router(state: DeploysState) -> Router {
 pub fn public_router(state: DeploysState) -> Router {
     Router::new()
         .route("/deploy-tokens/github", post(exchange))
+        .route("/github/webhook", post(github_webhook))
         .with_state(state)
 }
 
@@ -247,4 +248,28 @@ async fn exchange(
     Json(body): Json<GithubTokenExchange>,
 ) -> Result<Json<DeployToken>> {
     Ok(Json(oidc::exchange(&s, body).await?))
+}
+
+/// The Floor GitHub App's webhook (signed with its secret).
+async fn github_webhook(
+    State(s): State<DeploysState>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Result<Json<serde_json::Value>> {
+    let header = |n: &str| {
+        headers
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    Ok(Json(
+        crate::github::webhook(
+            &s,
+            &header("x-github-event"),
+            &header("x-hub-signature-256"),
+            &body,
+        )
+        .await?,
+    ))
 }

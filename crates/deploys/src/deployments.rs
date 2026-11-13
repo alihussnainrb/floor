@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::routing::{self, Serve};
-use crate::{DeploysState, apps, sites};
+use crate::{DeploysState, apps, github, sites};
 
 const SELECT: &str =
     "SELECT d.id, p.slug, t.name, t.kind, d.environment, d.pr, d.branch, d.commit_sha,
@@ -305,8 +305,8 @@ pub async fn create(
     sqlx::query(
         "INSERT INTO deploys.deployments
             (id, target_id, environment, pr, branch, commit_sha, message, author, ci_url, status,
-             created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10)",
+             created_by, repository)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10, $11)",
     )
     .bind(id)
     .bind(target.0)
@@ -318,6 +318,10 @@ pub async fn create(
     .bind(input.author.trim())
     .bind(&input.ci_url)
     .bind(who.actor())
+    .bind(match who {
+        Principal::Deploy { repository, .. } => Some(repository.clone()),
+        _ => None,
+    })
     .execute(&s.db)
     .await?;
     let what = match input.pr {
@@ -340,6 +344,7 @@ pub async fn create(
         ),
     )
     .await;
+    github::report(s, id);
     get(s, slug, id).await
 }
 
@@ -441,6 +446,7 @@ async fn fail(s: &DeploysState, id: Uuid, e: &Error) {
     let msg = e.to_string();
     event(s, id, "error", &msg).await;
     let _ = set_status(s, id, "failed", Some(&msg)).await;
+    github::report(s, id);
 }
 
 /// The worker's name in an environment: previews get their own.
@@ -574,6 +580,7 @@ async fn go_live(s: &DeploysState, p: &Plan) -> Result<()> {
         .await?;
     set_status(s, p.id, "ready", None).await?;
     event(s, p.id, "info", "Ready").await;
+    github::report(s, p.id);
     if let Some(old) = previous_container {
         apps::stop(s, &old).await;
     }
@@ -749,9 +756,9 @@ pub async fn promote(
     sqlx::query(
         "INSERT INTO deploys.deployments
             (id, target_id, environment, pr, branch, commit_sha, message, author, ci_url, status,
-             artifact, created_by)
+             artifact, created_by, repository)
          SELECT $1, target_id, 'production', NULL, branch, commit_sha, message, author, ci_url,
-                'deploying', $3, $4
+                'deploying', $3, $4, repository
            FROM deploys.deployments WHERE id = $2",
     )
     .bind(new_id)
@@ -881,6 +888,7 @@ pub async fn remove_previews(s: &DeploysState, slug: &str, pr: i32) -> Result<us
             tracing::warn!(deployment = %id, error = %e, "removing a preview's files failed");
         }
         event(s, *id, "info", format!("Removed with pull request #{pr}")).await;
+        github::report(s, *id);
     }
     Ok(active.len())
 }

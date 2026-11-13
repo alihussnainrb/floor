@@ -84,6 +84,23 @@ pub struct DeploysSection {
     pub registries: Vec<RegistryAuth>,
     /// The audience CI asks GitHub for; default server.public_url.
     pub github_audience: Option<String>,
+    /// The Floor GitHub App: check runs, deployments and PR comments, and its webhook.
+    pub github_app: Option<GithubAppConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GithubAppConfig {
+    pub app_id: u64,
+    /// The App's private key (PEM); or `private_key_file`.
+    pub private_key: Option<Redacted>,
+    pub private_key_file: Option<PathBuf>,
+    pub webhook_secret: Redacted,
+    #[serde(default = "default_github_api")]
+    pub api_url: String,
+}
+
+fn default_github_api() -> String {
+    "https://api.github.com".into()
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +119,7 @@ impl Default for DeploysSection {
             apps: true,
             registries: Vec::new(),
             github_audience: None,
+            github_app: None,
         }
     }
 }

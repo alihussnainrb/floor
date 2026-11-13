@@ -272,6 +272,28 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         gateway.clone(),
     )?
     .with_runtime(runtime.clone());
+    let deploys = match &cfg.deploys.github_app {
+        Some(g) => {
+            let pem = match (&g.private_key, &g.private_key_file) {
+                (Some(k), _) => k.expose().to_owned(),
+                (None, Some(f)) => std::fs::read_to_string(f)
+                    .with_context(|| format!("reading {}", f.display()))?,
+                (None, None) => {
+                    anyhow::bail!("deploys.github_app needs private_key or private_key_file")
+                }
+            };
+            deploys.with_github(
+                floor_deploys::github::GithubApp::new(
+                    g.app_id,
+                    &pem,
+                    g.webhook_secret.expose(),
+                    &g.api_url,
+                )
+                .context("deploys.github_app")?,
+            )
+        }
+        None => deploys,
+    };
     deploys.start().await.context("loading deployed sites")?;
 
     let ops = floor_ops::OpsState::new(

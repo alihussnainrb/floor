@@ -10,6 +10,7 @@
 
 pub mod apps;
 pub mod deployments;
+pub mod github;
 pub mod http;
 pub mod oidc;
 pub mod repos;
@@ -73,6 +74,8 @@ pub struct DeploysState {
     cache: Arc<sites::Cache>,
     http: reqwest::Client,
     jwks: Arc<tokio::sync::Mutex<Option<oidc::Jwks>>>,
+    /// The Floor GitHub App, when set up: check runs, deployments and PR comments.
+    pub github: Option<Arc<github::GithubApp>>,
 }
 
 impl DeploysState {
@@ -110,11 +113,17 @@ impl DeploysState {
                 .timeout(std::time::Duration::from_secs(10))
                 .build()?,
             jwks: Arc::default(),
+            github: None,
         })
     }
 
     pub fn with_runtime(mut self, runtime: floor_runtime::RuntimeState) -> Self {
         self.runtime = Some(runtime);
+        self
+    }
+
+    pub fn with_github(mut self, app: github::GithubApp) -> Self {
+        self.github = Some(Arc::new(app));
         self
     }
 

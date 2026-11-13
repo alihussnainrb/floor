@@ -1,0 +1,551 @@
+//! The Floor GitHub App: deployments that came from a linked repo's CI report back there.
+//!
+//! - A **check run** on the commit per target, in progress until it's live or failed.
+//! - A **GitHub deployment** with statuses, so production and previews show under the repo's
+//!   Environments.
+//! - One **comment per pull request** listing every target's preview, edited as they change.
+//!
+//! The App's webhook removes a pull request's previews when it closes, and keeps track of which
+//! installation reaches each repo. Everything here is best effort: GitHub being down never
+//! fails a deploy.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use floor_core::{Error, Result};
+use hmac::{Hmac, KeyInit, Mac};
+use reqwest::Method;
+use rsa::pkcs1::DecodeRsaPrivateKey;
+use rsa::pkcs1v15::SigningKey;
+use rsa::pkcs8::DecodePrivateKey;
+use rsa::signature::{SignatureEncoding, Signer};
+use serde_json::{Value, json};
+use sha2::Sha256;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::{DeploysState, deployments};
+
+const COMMENT_MARK: &str = "<!-- floor-previews -->";
+
+pub struct GithubApp {
+    pub app_id: u64,
+    key: SigningKey<rsa::sha2::Sha256>,
+    webhook_secret: String,
+    pub api_url: String,
+    /// Repository → (installation token, when it expires).
+    tokens: Mutex<HashMap<String, (String, Instant)>>,
+    /// One report at a time, so two never both create the same check run or comment.
+    reporting: tokio::sync::Mutex<()>,
+}
+
+impl GithubApp {
+    /// `private_key` is the App's PEM (PKCS#1 as GitHub hands it out, or PKCS#8).
+    pub fn new(
+        app_id: u64,
+        private_key: &str,
+        webhook_secret: &str,
+        api_url: &str,
+    ) -> anyhow::Result<Self> {
+        let key = rsa::RsaPrivateKey::from_pkcs1_pem(private_key)
+            .or_else(|_| rsa::RsaPrivateKey::from_pkcs8_pem(private_key))
+            .map_err(|e| anyhow::anyhow!("the GitHub App's private key isn't an RSA PEM: {e}"))?;
+        Ok(Self {
+            app_id,
+            key: SigningKey::new(key),
+            webhook_secret: webhook_secret.to_owned(),
+            api_url: api_url.trim_end_matches('/').to_owned(),
+            tokens: Mutex::new(HashMap::new()),
+            reporting: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    /// The App's own JWT (ten minutes at most, GitHub's limit).
+    fn jwt(&self) -> String {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let h = URL_SAFE_NO_PAD.encode(json!({"alg": "RS256", "typ": "JWT"}).to_string());
+        let c = URL_SAFE_NO_PAD.encode(
+            json!({"iat": now - 60, "exp": now + 540, "iss": self.app_id.to_string()}).to_string(),
+        );
+        let sig = self.key.sign(format!("{h}.{c}").as_bytes());
+        format!("{h}.{c}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+    }
+
+    /// `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(secret, body)>`.
+    pub fn verify(&self, header: &str, body: &[u8]) -> bool {
+        let Some(sig) = header.trim().strip_prefix("sha256=").and_then(hex_decode) else {
+            return false;
+        };
+        let Ok(mut mac) = <Hmac<Sha256> as KeyInit>::new_from_slice(self.webhook_secret.as_bytes())
+        else {
+            return false;
+        };
+        mac.update(body);
+        mac.verify_slice(&sig).is_ok()
+    }
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+
+async fn send(
+    s: &DeploysState,
+    method: Method,
+    url: &str,
+    bearer: &str,
+    body: Option<Value>,
+) -> Result<Value> {
+    let mut req = s
+        .http
+        .request(method, url)
+        .bearer_auth(bearer)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .header("user-agent", "Floor");
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let res = req
+        .send()
+        .await
+        .map_err(|e| Error::Upstream(format!("GitHub: {e}")))?;
+    let status = res.status();
+    let v: Value = res.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        return Err(Error::Upstream(format!(
+            "GitHub answered {status}: {}",
+            v["message"].as_str().unwrap_or("no message")
+        )));
+    }
+    Ok(v)
+}
+
+/// A token for the App's installation on `repo`, cached until shortly before it expires.
+async fn token(s: &DeploysState, app: &GithubApp, repo: &str) -> Result<String> {
+    if let Some((t, until)) = app.tokens.lock().ok().and_then(|g| g.get(repo).cloned())
+        && until > Instant::now()
+    {
+        return Ok(t);
+    }
+    let stored: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT installation_id FROM deploys.repos WHERE repository = $1")
+            .bind(repo)
+            .fetch_optional(&s.db)
+            .await?;
+    let installation = match stored.flatten() {
+        Some(id) => id,
+        None => {
+            let v = send(
+                s,
+                Method::GET,
+                &format!("{}/repos/{repo}/installation", app.api_url),
+                &app.jwt(),
+                None,
+            )
+            .await?;
+            let id = v["id"]
+                .as_i64()
+                .ok_or_else(|| Error::Upstream("GitHub gave no installation".into()))?;
+            sqlx::query("UPDATE deploys.repos SET installation_id = $2 WHERE repository = $1")
+                .bind(repo)
+                .bind(id)
+                .execute(&s.db)
+                .await?;
+            id
+        }
+    };
+    let v = send(
+        s,
+        Method::POST,
+        &format!(
+            "{}/app/installations/{installation}/access_tokens",
+            app.api_url
+        ),
+        &app.jwt(),
+        Some(json!({ "repositories": [repo.split('/').nth(1).unwrap_or_default()] })),
+    )
+    .await?;
+    let t = v["token"]
+        .as_str()
+        .ok_or_else(|| Error::Upstream("GitHub gave no token".into()))?
+        .to_owned();
+    // Installation tokens last an hour; renew after 50 minutes.
+    if let Ok(mut g) = app.tokens.lock() {
+        g.insert(
+            repo.to_owned(),
+            (t.clone(), Instant::now() + Duration::from_secs(50 * 60)),
+        );
+    }
+    Ok(t)
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    repository: Option<String>,
+    commit_sha: String,
+    pr: Option<i32>,
+    status: String,
+    url: Option<String>,
+    ci_url: Option<String>,
+    error: Option<String>,
+    check_run_id: Option<i64>,
+    github_deployment_id: Option<i64>,
+    target: String,
+    project: String,
+}
+
+/// Tell GitHub where a deployment stands. Spawned after each change; failures are logged.
+pub fn report(s: &DeploysState, id: Uuid) {
+    if s.github.is_none() {
+        return;
+    }
+    let s = s.clone();
+    tokio::spawn(async move {
+        if let Err(e) = sync(&s, id).await {
+            tracing::warn!(deployment = %id, error = %e, "reporting to GitHub failed");
+        }
+    });
+}
+
+pub async fn sync(s: &DeploysState, id: Uuid) -> Result<()> {
+    let Some(app) = s.github.as_deref() else {
+        return Ok(());
+    };
+    let _one = app.reporting.lock().await;
+    let r: Row = sqlx::query_as(
+        "SELECT d.repository, d.commit_sha, d.pr, d.status, d.url, d.ci_url, d.error,
+                d.check_run_id, d.github_deployment_id, t.name AS target, p.slug AS project
+           FROM deploys.deployments d
+           JOIN deploys.targets t ON t.id = d.target_id
+           JOIN core.projects p ON p.id = t.project_id
+          WHERE d.id = $1",
+    )
+    .bind(id)
+    .fetch_one(&s.db)
+    .await?;
+    let (Some(repo), false) = (r.repository.clone(), r.commit_sha.is_empty()) else {
+        return Ok(());
+    };
+    let tok = token(s, app, &repo).await?;
+    let api = format!("{}/repos/{repo}", app.api_url);
+    let env_label = match r.pr {
+        Some(n) => format!("Preview #{n} ({})", r.target),
+        None => format!("Production ({})", r.target),
+    };
+
+    // The check run.
+    let (status, conclusion, title) = match r.status.as_str() {
+        "ready" => (
+            "completed",
+            Some("success"),
+            format!("Live at {}", r.url.as_deref().unwrap_or("Floor")),
+        ),
+        "failed" => ("completed", Some("failure"), "Deploy failed".to_owned()),
+        "removed" => ("completed", Some("neutral"), "Preview removed".to_owned()),
+        _ => ("in_progress", None, "Deploying".to_owned()),
+    };
+    let events: Vec<String> = sqlx::query_scalar(
+        "SELECT message FROM deploys.events WHERE deployment_id = $1 ORDER BY id DESC LIMIT 12",
+    )
+    .bind(id)
+    .fetch_all(&s.db)
+    .await?;
+    let summary = events
+        .iter()
+        .rev()
+        .map(|e| format!("- {e}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut check = json!({
+        "name": format!("Floor · {}", r.target),
+        "head_sha": r.commit_sha,
+        "status": status,
+        "external_id": id.to_string(),
+        "output": { "title": title, "summary": if summary.is_empty() { "Waiting".into() } else { summary } },
+    });
+    if let Some(c) = conclusion {
+        check["conclusion"] = json!(c);
+        check["completed_at"] = json!(
+            OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default()
+        );
+    }
+    if let Some(u) = r.url.as_deref().filter(|_| r.status == "ready") {
+        check["details_url"] = json!(u);
+    }
+    match r.check_run_id {
+        Some(cid) => {
+            send(
+                s,
+                Method::PATCH,
+                &format!("{api}/check-runs/{cid}"),
+                &tok,
+                Some(check),
+            )
+            .await?;
+        }
+        None => {
+            let v = send(
+                s,
+                Method::POST,
+                &format!("{api}/check-runs"),
+                &tok,
+                Some(check),
+            )
+            .await?;
+            if let Some(cid) = v["id"].as_i64() {
+                sqlx::query("UPDATE deploys.deployments SET check_run_id = $2 WHERE id = $1")
+                    .bind(id)
+                    .bind(cid)
+                    .execute(&s.db)
+                    .await?;
+            }
+        }
+    }
+
+    // The GitHub deployment and its status.
+    let gid = match r.github_deployment_id {
+        Some(g) => g,
+        None => {
+            let v = send(
+                s,
+                Method::POST,
+                &format!("{api}/deployments"),
+                &tok,
+                Some(json!({
+                    "ref": r.commit_sha,
+                    "environment": env_label,
+                    "auto_merge": false,
+                    "required_contexts": [],
+                    "transient_environment": r.pr.is_some(),
+                    "production_environment": r.pr.is_none(),
+                    "description": format!("Floor: {} in {}", r.target, r.project),
+                })),
+            )
+            .await?;
+            let g = v["id"]
+                .as_i64()
+                .ok_or_else(|| Error::Upstream("GitHub made no deployment".into()))?;
+            sqlx::query("UPDATE deploys.deployments SET github_deployment_id = $2 WHERE id = $1")
+                .bind(id)
+                .bind(g)
+                .execute(&s.db)
+                .await?;
+            g
+        }
+    };
+    let state = match r.status.as_str() {
+        "ready" => "success",
+        "failed" => "failure",
+        "removed" => "inactive",
+        _ => "in_progress",
+    };
+    let mut st = json!({ "state": state, "auto_inactive": true, "description": r.error.as_deref().unwrap_or("").chars().take(140).collect::<String>() });
+    if let Some(u) = r.url.as_deref().filter(|_| state == "success") {
+        st["environment_url"] = json!(u);
+    }
+    if let Some(u) = &r.ci_url {
+        st["log_url"] = json!(u);
+    }
+    send(
+        s,
+        Method::POST,
+        &format!("{api}/deployments/{gid}/statuses"),
+        &tok,
+        Some(st),
+    )
+    .await?;
+
+    if let Some(pr) = r.pr {
+        comment(s, app, &tok, &repo, pr).await?;
+    }
+    Ok(())
+}
+
+/// One comment per pull request: every target's latest preview.
+async fn comment(s: &DeploysState, app: &GithubApp, tok: &str, repo: &str, pr: i32) -> Result<()> {
+    type Preview = (String, String, Option<String>, String, Option<String>);
+    let rows: Vec<Preview> = sqlx::query_as(
+        "SELECT DISTINCT ON (t.name) t.name, d.status, d.url, d.commit_sha, d.error
+           FROM deploys.deployments d JOIN deploys.targets t ON t.id = d.target_id
+          WHERE d.repository = $1 AND d.pr = $2
+          ORDER BY t.name, d.created_at DESC",
+    )
+    .bind(repo)
+    .bind(pr)
+    .fetch_all(&s.db)
+    .await?;
+    let mut body = format!(
+        "{COMMENT_MARK}\n**Floor previews** for #{pr}\n\n| Target | Status | Preview | Commit |\n|---|---|---|---|\n"
+    );
+    for (name, status, url, sha, error) in &rows {
+        let shown = match status.as_str() {
+            "ready" => "Ready".to_owned(),
+            "failed" => format!(
+                "Failed: {}",
+                error
+                    .as_deref()
+                    .unwrap_or("see the check run")
+                    .replace('|', "/")
+            ),
+            "removed" => "Removed".to_owned(),
+            _ => "Deploying".to_owned(),
+        };
+        let link = match (status.as_str(), url) {
+            ("ready", Some(u)) => format!(
+                "[{}]({u})",
+                u.trim_start_matches("https://")
+                    .trim_start_matches("http://")
+            ),
+            _ => "".to_owned(),
+        };
+        body.push_str(&format!(
+            "| {name} | {shown} | {link} | `{}` |\n",
+            sha.chars().take(7).collect::<String>()
+        ));
+    }
+    let existing: Option<i64> = sqlx::query_scalar(
+        "SELECT comment_id FROM deploys.pr_comments WHERE repository = $1 AND pr = $2",
+    )
+    .bind(repo)
+    .bind(pr)
+    .fetch_optional(&s.db)
+    .await?;
+    let api = format!("{}/repos/{repo}", app.api_url);
+    match existing {
+        Some(cid) => {
+            send(
+                s,
+                Method::PATCH,
+                &format!("{api}/issues/comments/{cid}"),
+                tok,
+                Some(json!({"body": body})),
+            )
+            .await?;
+        }
+        None => {
+            let v = send(
+                s,
+                Method::POST,
+                &format!("{api}/issues/{pr}/comments"),
+                tok,
+                Some(json!({"body": body})),
+            )
+            .await?;
+            if let Some(cid) = v["id"].as_i64() {
+                sqlx::query(
+                    "INSERT INTO deploys.pr_comments (repository, pr, comment_id) VALUES ($1, $2, $3)
+                     ON CONFLICT (repository, pr) DO UPDATE SET comment_id = $3, updated_at = now()",
+                )
+                .bind(repo)
+                .bind(pr)
+                .bind(cid)
+                .execute(&s.db)
+                .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The App's webhook: pull requests closing, and installations coming and going.
+pub async fn webhook(s: &DeploysState, event: &str, signature: &str, body: &[u8]) -> Result<Value> {
+    let app = s
+        .github
+        .as_deref()
+        .ok_or_else(|| Error::not_found("the GitHub App isn't set up on this Floor"))?;
+    if !app.verify(signature, body) {
+        return Err(Error::Unauthorized);
+    }
+    let v: Value =
+        serde_json::from_slice(body).map_err(|_| Error::invalid("the payload isn't JSON"))?;
+    match event {
+        "ping" => Ok(json!({"ok": true})),
+        "pull_request" if v["action"] == "closed" => {
+            let repo = v["repository"]["full_name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let pr = v["number"].as_i64().unwrap_or(0) as i32;
+            let Some((project, _)) = crate::repos::lookup(s, &repo).await? else {
+                return Ok(json!({"ignored": "repository isn't linked"}));
+            };
+            let ids: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM deploys.deployments WHERE repository = $1 AND pr = $2 AND status <> 'removed'",
+            )
+            .bind(&repo)
+            .bind(pr)
+            .fetch_all(&s.db)
+            .await?;
+            let n = deployments::remove_previews(s, &project, pr).await?;
+            for id in ids {
+                report(s, id);
+            }
+            Ok(json!({"removed": n}))
+        }
+        "installation" | "installation_repositories" => {
+            let installation = v["installation"]["id"].as_i64();
+            let gone = v["action"] == "deleted" || v["action"] == "suspend";
+            let mut repos: Vec<(&Value, bool)> = Vec::new();
+            for key in ["repositories", "repositories_added"] {
+                for r in v[key].as_array().into_iter().flatten() {
+                    repos.push((r, !gone));
+                }
+            }
+            for r in v["repositories_removed"].as_array().into_iter().flatten() {
+                repos.push((r, false));
+            }
+            for (r, present) in repos {
+                let name = r["full_name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                sqlx::query("UPDATE deploys.repos SET installation_id = $2 WHERE repository = $1")
+                    .bind(&name)
+                    .bind(if present { installation } else { None })
+                    .execute(&s.db)
+                    .await?;
+                if let Ok(mut g) = app.tokens.lock() {
+                    g.remove(&name);
+                }
+            }
+            Ok(json!({"ok": true}))
+        }
+        _ => Ok(json!({"ignored": event})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webhook_signatures() {
+        let key = rsa::RsaPrivateKey::new(&mut rand_core::OsRng, 1024).unwrap();
+        let pem = rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_pem(&key, rsa::pkcs8::LineEnding::LF)
+            .unwrap();
+        let app = GithubApp::new(1, &pem, "s3cret", "https://api.github.test").unwrap();
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"s3cret").unwrap();
+        mac.update(b"{}");
+        let hex: String = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert!(app.verify(&format!("sha256={hex}"), b"{}"));
+        assert!(!app.verify(&format!("sha256={hex}"), b"{ }"));
+        assert!(!app.verify("sha256=zz", b"{}"));
+    }
+}
