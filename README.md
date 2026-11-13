@@ -18,7 +18,8 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/push.md](docs/push.md) for push notifications through Expo,
 [docs/gateway.md](docs/gateway.md) for HTTPS, routes, certificates and MQTTS,
 [docs/workers.md](docs/workers.md) for workers (WebAssembly components) and `floor deploy`,
-[docs/media.md](docs/media.md) for cameras, viewer leases, snapshots and recording, and
+[docs/media.md](docs/media.md) for cameras, viewer leases, snapshots and recording,
+[docs/releases.md](docs/releases.md) for signed firmware and model rollouts, and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout

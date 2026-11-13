@@ -96,7 +96,7 @@ Topic conventions (from [architecture.md](architecture.md)):
 <project>/<device>/events, logs
 <project>/<device>/config      desired config (retained, from Floor); the device reports on state
 <project>/<device>/cmd         commands from Floor; the device answers on cmd/ack
-<project>/<device>/ota         update offers (progress on ota/status)
+<project>/<device>/ota         release offers, retained (progress on ota/status; docs/releases.md)
 <project>/<device>/app/...     anything product-specific
 ```
 

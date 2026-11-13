@@ -18,6 +18,7 @@ floor-notify.workspace = true
 floor-gateway.workspace = true
 floor-runtime.workspace = true
 floor-media.workspace = true
+floor-releases.workspace = true
 floor-realtime.workspace = true
 floor-identity.workspace = true
 

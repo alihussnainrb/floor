@@ -176,6 +176,14 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         media.spawn_workers();
     }
 
+    let releases = floor_releases::ReleasesState::new(
+        db.clone(),
+        secrets.clone(),
+        Some(data.clone()),
+        realtime.clone(),
+    )?;
+    releases.spawn_workers();
+
     let runtime = floor_runtime::RuntimeState::new(
         db.clone(),
         secrets.clone(),
@@ -199,6 +207,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             gateway: gateway.clone(),
             runtime,
             media,
+            releases,
             data,
             jobs,
             realtime,

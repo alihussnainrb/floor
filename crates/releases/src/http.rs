@@ -1,0 +1,164 @@
+//! Release routes, mounted by floord under `/v1`. Project routes are open to the project's
+//! service clients so CI can upload and roll out.
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{delete, get, post};
+use axum::{Extension, Json, Router};
+use floor_api::{
+    AddSigningKey, CreateRelease, CreatedRelease, PauseRollout, Release, ReleaseDetail, Rollout,
+    SigningKey, StartRollout,
+};
+use floor_core::Result;
+use floor_identity::Principal;
+use uuid::Uuid;
+
+use crate::{ReleasesState, keys, releases, rollout};
+
+pub fn operator_router(state: ReleasesState) -> Router {
+    Router::new().route("/releases", get(all)).with_state(state)
+}
+
+pub fn project_router(state: ReleasesState) -> Router {
+    Router::new()
+        .route("/projects/{slug}/releases", get(list).post(create))
+        .route("/projects/{slug}/releases/{id}", get(detail).delete(remove))
+        .route("/projects/{slug}/releases/{id}/verify", post(verify))
+        .route("/projects/{slug}/releases/{id}/rollout", post(start))
+        .route("/projects/{slug}/releases/{id}/rollout/pause", post(pause))
+        .route(
+            "/projects/{slug}/releases/{id}/rollout/resume",
+            post(resume),
+        )
+        .route("/projects/{slug}/releases/{id}/rollout/abort", post(abort))
+        .route(
+            "/projects/{slug}/releases/{id}/rollout/advance",
+            post(advance),
+        )
+        .route(
+            "/projects/{slug}/signing-keys",
+            get(keys_list).post(keys_add),
+        )
+        .route("/projects/{slug}/signing-keys/{name}", delete(keys_revoke))
+        .with_state(state)
+}
+
+async fn all(State(s): State<ReleasesState>) -> Result<Json<Vec<Release>>> {
+    Ok(Json(releases::list(&s, None).await?))
+}
+
+async fn list(
+    State(s): State<ReleasesState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<Release>>> {
+    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    Ok(Json(releases::list(&s, Some(&slug)).await?))
+}
+
+async fn create(
+    State(s): State<ReleasesState>,
+    Path(slug): Path<String>,
+    Extension(who): Extension<Principal>,
+    Json(input): Json<CreateRelease>,
+) -> Result<(StatusCode, Json<CreatedRelease>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(releases::create(&s, &slug, input, &who.actor()).await?),
+    ))
+}
+
+async fn detail(
+    State(s): State<ReleasesState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+) -> Result<Json<ReleaseDetail>> {
+    Ok(Json(releases::detail(&s, &slug, id).await?))
+}
+
+async fn remove(
+    State(s): State<ReleasesState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
+) -> Result<StatusCode> {
+    releases::delete(&s, &slug, id, &who.actor()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn verify(
+    State(s): State<ReleasesState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+) -> Result<Json<Release>> {
+    Ok(Json(releases::verify(&s, &slug, id).await?))
+}
+
+async fn start(
+    State(s): State<ReleasesState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
+    Json(input): Json<StartRollout>,
+) -> Result<(StatusCode, Json<Rollout>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(rollout::start(&s, &slug, id, input, &who.actor()).await?),
+    ))
+}
+
+async fn pause(
+    State(s): State<ReleasesState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
+    Json(input): Json<PauseRollout>,
+) -> Result<Json<Rollout>> {
+    Ok(Json(
+        rollout::pause(&s, &slug, id, &input.reason, &who.actor()).await?,
+    ))
+}
+
+async fn resume(
+    State(s): State<ReleasesState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
+) -> Result<Json<Rollout>> {
+    Ok(Json(rollout::resume(&s, &slug, id, &who.actor()).await?))
+}
+
+async fn abort(
+    State(s): State<ReleasesState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
+) -> Result<Json<Rollout>> {
+    Ok(Json(rollout::abort(&s, &slug, id, &who.actor()).await?))
+}
+
+async fn advance(
+    State(s): State<ReleasesState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
+) -> Result<Json<Rollout>> {
+    Ok(Json(rollout::advance(&s, &slug, id, &who.actor()).await?))
+}
+
+async fn keys_list(
+    State(s): State<ReleasesState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<SigningKey>>> {
+    Ok(Json(keys::list(&s.db, &slug).await?))
+}
+
+async fn keys_add(
+    State(s): State<ReleasesState>,
+    Path(slug): Path<String>,
+    Json(input): Json<AddSigningKey>,
+) -> Result<(StatusCode, Json<SigningKey>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(keys::add(&s.db, &slug, input).await?),
+    ))
+}
+
+async fn keys_revoke(
+    State(s): State<ReleasesState>,
+    Path((slug, name)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    keys::revoke(&s.db, &slug, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

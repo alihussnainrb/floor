@@ -11,6 +11,7 @@ mod media;
 mod messaging;
 mod push;
 mod realtime;
+mod releases;
 mod settings;
 mod storage;
 mod webhooks;
@@ -37,6 +38,7 @@ use crate::media::MediaCmd;
 use crate::messaging::{EmailCmd, MessagesCmd, TemplatesCmd};
 use crate::push::PushCmd;
 use crate::realtime::RealtimeCmd;
+use crate::releases::ReleasesCmd;
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
 use crate::webhooks::WebhooksCmd;
@@ -153,6 +155,9 @@ enum Command {
     /// Cameras, viewer leases, snapshots and recordings.
     #[command(subcommand, alias = "camera")]
     Media(MediaCmd),
+    /// Signed firmware and edge models: upload, verify, roll out in rings.
+    #[command(subcommand, alias = "release")]
+    Releases(ReleasesCmd),
 }
 
 #[derive(Subcommand)]
@@ -259,6 +264,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Workers(cmd) => workers::workers(&client, cmd, cli.json).await,
         Command::Deploy(args) => workers::deploy(&client, args, cli.json).await,
         Command::Media(cmd) => media::media(&client, cmd, cli.json).await,
+        Command::Releases(cmd) => releases::releases(&client, cmd, cli.json).await,
         Command::Invite(args) => identity::invite(&client, &endpoint, args, cli.json).await,
     }
 }

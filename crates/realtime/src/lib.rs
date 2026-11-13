@@ -25,7 +25,12 @@ pub struct RealtimeState {
     pub data: Option<floor_data::DataState>,
     /// Where device events go out to products (device.online, device.offline, device.command).
     pub webhooks: Option<floor_webhooks::WebhooksState>,
+    /// Who hears devices' update progress (`<project>/<device>/ota/status`): the releases module.
+    pub ota: Arc<std::sync::OnceLock<OtaHandler>>,
 }
+
+/// Called with (project, hardware id, payload) for each `ota/status` message.
+pub type OtaHandler = Arc<dyn Fn(String, String, Vec<u8>) + Send + Sync>;
 
 impl RealtimeState {
     pub fn new(identity: IdentityState) -> Self {
@@ -35,7 +40,14 @@ impl RealtimeState {
             bridge: Arc::default(),
             data: None,
             webhooks: None,
+            ota: Arc::default(),
         }
+    }
+
+    /// Hand devices' `ota/status` messages to `handler` (set once, after the releases module
+    /// exists; every clone sees it).
+    pub fn set_ota(&self, handler: OtaHandler) {
+        let _ = self.ota.set(handler);
     }
 
     /// Send device events to the project's webhook endpoints too.

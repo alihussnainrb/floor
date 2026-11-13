@@ -2312,6 +2312,199 @@ pub struct MediaOverview {
     pub recordings_bytes: i64,
 }
 
+// --- releases ------------------------------------------------------------------------------
+
+/// A P-256 public key that signs a project's releases.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SigningKey {
+    pub id: Uuid,
+    pub project: String,
+    pub name: String,
+    /// SHA-256 of the key (DER), hex: compare with `openssl pkey -pubin -outform DER | sha256sum`.
+    pub fingerprint: String,
+    pub public_key: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub revoked_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddSigningKey {
+    pub name: String,
+    /// PEM (`-----BEGIN PUBLIC KEY-----`), from `openssl ec -in key.pem -pubout`.
+    pub public_key: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseKind {
+    Firmware,
+    Model,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseStatus {
+    /// Waiting for the upload and its check.
+    Pending,
+    Verified,
+    /// The upload didn't match its hash or signature; see `problem`.
+    Rejected,
+}
+
+/// Announce a release; the answer has a signed URL to upload the file to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateRelease {
+    /// The device type it is for (devices whose `kind` matches), e.g. `sl-gateway`.
+    pub target: String,
+    pub kind: ReleaseKind,
+    pub version: String,
+    /// `stable` (every device of the type) or `beta` (devices labelled `channel=beta`).
+    #[serde(default = "default_channel")]
+    pub channel: String,
+    #[serde(default)]
+    pub notes: String,
+    pub size_bytes: i64,
+    /// Hex SHA-256 of the file.
+    pub sha256: String,
+    /// ECDSA P-256 over SHA-256 of the file, DER or raw r||s, base64
+    /// (`openssl dgst -sha256 -sign key.pem -out file.sig file`).
+    pub signature: String,
+}
+
+fn default_channel() -> String {
+    "stable".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Release {
+    pub id: Uuid,
+    pub project: String,
+    pub target: String,
+    pub kind: ReleaseKind,
+    pub version: String,
+    pub channel: String,
+    pub notes: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub status: ReleaseStatus,
+    pub problem: Option<String>,
+    /// The key whose signature matched.
+    pub signed_by: Option<String>,
+    pub uploaded_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    pub rollout: Option<Rollout>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatedRelease {
+    pub release: Release,
+    /// PUT the file here.
+    pub upload: SignedUrl,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RolloutState {
+    Rolling,
+    Paused,
+    Complete,
+    Aborted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StartRollout {
+    /// Cumulative percentages of the devices, ending at 100 (default 5, 25, 100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rings: Option<Vec<i32>>,
+    /// Wait after a ring finishes before the next (default 60).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soak_minutes: Option<i32>,
+    /// Pause when this share of attempted devices failed (default 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_percent: Option<i32>,
+    /// A device that doesn't report the new version within this long has failed (default 15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_minutes: Option<i32>,
+    /// Only these devices (hardware ids); default every device of the type on the channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RolloutRing {
+    pub ring: i32,
+    pub percent: i32,
+    pub devices: i64,
+    pub installed: i64,
+    pub failed: i64,
+    pub in_progress: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Rollout {
+    pub state: RolloutState,
+    pub ring: i32,
+    pub rings: Vec<RolloutRing>,
+    pub soak_minutes: i32,
+    pub fail_percent: i32,
+    pub install_minutes: i32,
+    /// Failed share of the devices offered so far.
+    pub failure_rate: f64,
+    pub attempted: i64,
+    pub failed: i64,
+    pub installed: i64,
+    pub total: i64,
+    pub paused_reason: Option<String>,
+    pub started_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+    /// When the current ring's soak ends, while soaking.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub soak_until: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+/// One device in a rollout.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RolloutDevice {
+    pub device: String,
+    pub name: String,
+    pub ring: i32,
+    /// `waiting`, `offered`, `downloading`, `installing`, `installed`, `failed`.
+    pub state: String,
+    pub progress: Option<i32>,
+    pub from_version: Option<String>,
+    pub error: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReleaseEvent {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub message: String,
+    pub actor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReleaseDetail {
+    #[serde(flatten)]
+    pub release: Release,
+    pub devices: Vec<RolloutDevice>,
+    pub timeline: Vec<ReleaseEvent>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PauseRollout {
+    #[serde(default)]
+    pub reason: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

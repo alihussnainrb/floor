@@ -54,6 +54,12 @@ pub struct BridgeStatus {
 impl BridgeStatus {
     /// Publish to a device (QoS 1). Fails when floord isn't connected to the broker.
     pub async fn publish(&self, topic: &str, payload: &Value, retain: bool) -> Result<()> {
+        self.publish_raw(topic, payload.to_string().as_bytes(), retain)
+            .await
+    }
+
+    /// Publish bytes as they are; an empty retained message clears the topic's retained one.
+    pub async fn publish_raw(&self, topic: &str, payload: &[u8], retain: bool) -> Result<()> {
         let client = self
             .client
             .lock()
@@ -65,13 +71,14 @@ impl BridgeStatus {
                 )
             })?;
         client
-            .publish(topic, QoS::AtLeastOnce, retain, payload.to_string())
+            .publish(topic, QoS::AtLeastOnce, retain, payload.to_vec())
             .await
             .map_err(|e| Error::Internal(anyhow::anyhow!("publishing to {topic}: {e}")))
     }
 }
 
-/// A token for floord's own broker login: read every topic and EMQX's client events.
+/// A token for floord's own broker login: read every topic and EMQX's client events, and send
+/// devices their config, commands and release offers.
 async fn mint(s: &RealtimeState) -> Result<String> {
     let key = keys::active(&s.identity.db, &s.identity.secrets).await?;
     let now = OffsetDateTime::now_utc().unix_timestamp();
@@ -86,6 +93,8 @@ async fn mint(s: &RealtimeState) -> Result<String> {
                 { "permission": "allow", "action": "subscribe", "topic": "$SYS/brokers/+/clients/#" },
                 { "permission": "allow", "action": "publish", "topic": "+/+/config" },
                 { "permission": "allow", "action": "publish", "topic": "+/+/cmd" },
+                // Release offers (retained; an empty message clears one).
+                { "permission": "allow", "action": "publish", "topic": "+/+/ota" },
             ],
         }),
     )
@@ -186,6 +195,11 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8]) {
         Some("health") => on_health(s, project, hw, payload, now),
         Some("state") => on_state(s, project, hw, payload, now),
         Some("cmd/ack") => on_ack(s, project, hw, payload, now),
+        Some("ota/status") => {
+            if let Some(handler) = s.ota.get() {
+                handler(project.to_owned(), hw.to_owned(), payload.to_vec());
+            }
+        }
         _ => {}
     }
     if s.hub.listening(project) {

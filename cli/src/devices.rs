@@ -97,6 +97,18 @@ pub enum DevicesCmd {
         /// MediaMTX's RTSP listener for --camera.
         #[arg(long, default_value = "rtsp://127.0.0.1:8554")]
         rtsp: String,
+        /// Take release offers: download, check the SHA-256, "install", report on ota/status.
+        #[arg(long)]
+        ota: bool,
+        /// With --ota: report every install as failed (to try automatic pauses).
+        #[arg(long)]
+        ota_fail: bool,
+        /// The device type it claims as (releases target it), e.g. sl-gateway.
+        #[arg(long, default_value = "Simulator")]
+        kind: String,
+        /// The firmware version it claims with.
+        #[arg(long)]
+        firmware: Option<String>,
     },
 }
 
@@ -406,6 +418,10 @@ pub async fn devices(
             health_every,
             camera,
             rtsp,
+            ota,
+            ota_fail,
+            kind,
+            firmware,
         } => {
             simulate(
                 endpoint,
@@ -418,6 +434,8 @@ pub async fn devices(
                 stay,
                 health_every,
                 camera.map(|ffmpeg| (ffmpeg, rtsp)),
+                ota.then_some(ota_fail),
+                (kind, firmware),
             )
             .await?
         }
@@ -557,6 +575,8 @@ async fn simulate(
     stay: u64,
     health_every: u64,
     camera: Option<(String, String)>,
+    ota: Option<bool>,
+    (kind, firmware): (String, Option<String>),
 ) -> anyhow::Result<()> {
     let anon = Client::new(endpoint, None)?;
     let mut pushing: std::collections::BTreeMap<String, tokio::process::Child> = Default::default();
@@ -581,8 +601,12 @@ async fn simulate(
                 hardware_id: hw.into(),
                 public_key: json!({ "kty": "EC", "crv": "P-256", "x": b64(&p[1..33]), "y": b64(&p[33..65]) }),
                 claim_code,
-                kind: Some("Simulator".into()),
-                firmware_version: Some(format!("floor-cli {}", env!("CARGO_PKG_VERSION"))),
+                kind: Some(kind.clone()),
+                firmware_version: Some(
+                    firmware
+                        .clone()
+                        .unwrap_or_else(|| format!("floor-cli {}", env!("CARGO_PKG_VERSION"))),
+                ),
             },
         )
         .await?;
@@ -684,6 +708,12 @@ async fn simulate(
         let ack_topic = format!("{project}/{hw}/cmd/ack");
         // `own` (…/cmd) is already subscribed; the desired config arrives retained on subscribe.
         client.subscribe(&config_topic, QoS::AtLeastOnce).await?;
+        let ota_topic = format!("{project}/{hw}/ota");
+        let ota_status = format!("{project}/{hw}/ota/status");
+        if ota.is_some() {
+            client.subscribe(&ota_topic, QoS::AtLeastOnce).await?;
+        }
+        let mut installing: Option<String> = None;
         let started = std::time::Instant::now();
         let deadline = tokio::time::sleep(Duration::from_secs(stay));
         tokio::pin!(deadline);
@@ -750,6 +780,52 @@ async fn simulate(
                             }
                         }
                         client.publish(&state_topic, QoS::AtLeastOnce, true, desired.to_string()).await?;
+                    }
+                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == ota_topic && !p.payload.is_empty() => {
+                        let offer: serde_json::Value = serde_json::from_slice(&p.payload).unwrap_or_default();
+                        let release = offer["release"].as_str().unwrap_or_default().to_owned();
+                        if installing.as_deref() == Some(release.as_str()) {
+                            continue;
+                        }
+                        installing = Some(release.clone());
+                        println!("  offer: {} {} {} ({} bytes)", offer["kind"], offer["target"], offer["version"], offer["size"]);
+                        let client = client.clone();
+                        let topic = ota_status.clone();
+                        let fail = ota == Some(true);
+                        tokio::spawn(async move {
+                            let report = |state: serde_json::Value| {
+                                let client = client.clone();
+                                let topic = topic.clone();
+                                async move {
+                                    client.publish(&topic, QoS::AtLeastOnce, false, state.to_string()).await.ok();
+                                }
+                            };
+                            report(json!({ "release": release, "state": "downloading", "progress": 0 })).await;
+                            let url = offer["url"].as_str().unwrap_or_default();
+                            let body = match reqwest::get(url).await {
+                                Ok(r) if r.status().is_success() => r.bytes().await.ok(),
+                                _ => None,
+                            };
+                            let Some(body) = body else {
+                                report(json!({ "release": release, "state": "failed", "error": "download failed" })).await;
+                                return;
+                            };
+                            report(json!({ "release": release, "state": "downloading", "progress": 100 })).await;
+                            use sha2::Digest as _;
+                            if hex::encode(sha2::Sha256::digest(&body)) != offer["sha256"].as_str().unwrap_or_default() {
+                                report(json!({ "release": release, "state": "failed", "error": "SHA-256 mismatch" })).await;
+                                return;
+                            }
+                            report(json!({ "release": release, "state": "installing" })).await;
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            if fail {
+                                println!("  update {}: rolled back (simulated)", offer["version"]);
+                                report(json!({ "release": release, "state": "rolled_back", "error": "watchdog reset after boot (simulated)" })).await;
+                            } else {
+                                println!("  update {}: installed", offer["version"]);
+                                report(json!({ "release": release, "state": "installed", "version": offer["version"] })).await;
+                            }
+                        });
                     }
                     Ok(Event::Incoming(Packet::Publish(p))) if p.topic == own => {
                         let cmd: serde_json::Value = serde_json::from_slice(&p.payload).unwrap_or_default();
