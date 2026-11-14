@@ -550,7 +550,8 @@ fn load_or_create_key(project: &str, hw: &str) -> anyhow::Result<SigningKey> {
     };
     let hex: String = key.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
     std::fs::write(&path, hex)?;
-    println!("  generated a new device key ({})", path.display());
+    // Progress, not output: `simulate --token-only` keeps stdout for the token's JSON.
+    eprintln!("  generated a new device key ({})", path.display());
     Ok(key)
 }
 

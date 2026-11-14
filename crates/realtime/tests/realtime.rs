@@ -682,4 +682,23 @@ async fn mqtt_over_websocket(db: PgPool) {
             .connected_usernames()
             .contains(&"sac:dev-1".to_owned())
     );
+
+    // The socket goes away without DISCONNECT (a power cut): the session ends properly, so the
+    // device is no longer connected (and its presence goes offline).
+    drop(ws);
+    let mut gone = false;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if !broker
+            .connected_usernames()
+            .contains(&"sac:dev-1".to_owned())
+        {
+            gone = true;
+            break;
+        }
+    }
+    assert!(
+        gone,
+        "the WebSocket session should end when its socket does"
+    );
 }

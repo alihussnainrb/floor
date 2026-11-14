@@ -13,6 +13,24 @@ process. There is no `$SYS` topic, REST API or second login to keep in step.
 - **Plain MQTT:** `[mqtt] listen`, `127.0.0.1:1883` by default. It serves this machine (the
   gateway) and, if you open it, the local network.
 
+In production, set `[gateway] mqtt_proxy_protocol = true`. The gateway then passes on each
+device's address, so presence shows it; without it every MQTTS device appears as `127.0.0.1`.
+
+**Tested with the products' own clients** (2026-11-14), all with real Floor device tokens:
+- **Floor's simulator** (rumqttc), on plain MQTT: enrolment, approval, token, access rules,
+  health, live config and a command acknowledged in 16 ms.
+- **Smart Access Control's `MqttLink`** (paho 1.6.1), over WebSocket:
+  - config and commands received;
+  - preview frames up to 200 KB;
+  - another device's topic denied;
+  - its retained last will on a killed container.
+- **libmosquitto 2.0** (Smart Traffic System's client library), over TLS through the gateway:
+  - retained config on subscribe;
+  - health delivered;
+  - another device's topics denied;
+  - a forged password refused;
+  - street-lights' retained will on a kill.
+
 **Signing in:** the username is the token's `mqtt_username` (`<project>:<hardware_id>`), and the
 password is the device token itself. The broker checks that:
 - Floor signed the token;

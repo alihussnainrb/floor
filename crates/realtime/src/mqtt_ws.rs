@@ -55,28 +55,46 @@ async fn upgrade(
                 }
                 let _ = to_broker.shutdown().await;
             };
+            // What the broker writes goes to the client; once the client is gone it's read and
+            // dropped, so the broker never blocks writing and finishes its session.
             let down = async {
                 let mut buf = vec![0u8; 16 * 1024];
+                let mut open = true;
                 loop {
                     match from_broker.read(&mut buf).await {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            if sink
-                                .send(Message::Binary(buf[..n].to_vec().into()))
-                                .await
-                                .is_err()
+                            if open
+                                && sink
+                                    .send(Message::Binary(buf[..n].to_vec().into()))
+                                    .await
+                                    .is_err()
                             {
-                                break;
+                                open = false;
                             }
                         }
                     }
                 }
-                let _ = sink.send(Message::Close(None)).await;
+                if open {
+                    let _ = sink.send(Message::Close(None)).await;
+                }
             };
+            tokio::pin!(up, down);
             tokio::select! {
-                () = up => {}
-                () = down => {}
+                // The broker ended the connection.
+                () = &mut down => {}
+                // The client went: the broker hears end-of-stream (no DISCONNECT, so its will
+                // goes out), cleans up the session and closes; keep draining until it has.
+                () = &mut up => {
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), &mut down).await;
+                }
             }
-            serving.abort();
+            // Never cut a session short: that skips presence, the will and the cleanup.
+            if tokio::time::timeout(std::time::Duration::from_secs(30), serving)
+                .await
+                .is_err()
+            {
+                tracing::warn!("an MQTT-over-WebSocket session didn't end within 30 s of its socket");
+            }
         })
 }
