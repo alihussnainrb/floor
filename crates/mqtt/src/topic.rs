@@ -104,14 +104,19 @@ impl Rule {
         if topic.is_empty() || (!exact && !valid_filter(&topic)) {
             return None;
         }
-        let retain = v.get("retain").and_then(serde_json::Value::as_bool);
-        let qos = v.get("qos").and_then(|q| match q {
-            serde_json::Value::Number(n) => Some(vec![n.as_u64()? as u8]),
-            serde_json::Value::Array(a) => {
-                Some(a.iter().filter_map(|x| Some(x.as_u64()? as u8)).collect())
+        let level = |x: &serde_json::Value| x.as_u64().filter(|q| *q <= 2).map(|q| q as u8);
+        // A qualifier that can't be read makes the rule unreadable (not one without it).
+        let qos = match v.get("qos") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::Array(a)) => {
+                Some(a.iter().map(level).collect::<Option<Vec<u8>>>()?)
             }
-            _ => None,
-        });
+            Some(q) => Some(vec![level(q)?]),
+        };
+        let retain = match v.get("retain") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(r) => Some(r.as_bool()?),
+        };
         Some(Rule {
             allow,
             publish,

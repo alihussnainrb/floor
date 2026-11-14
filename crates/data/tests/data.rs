@@ -755,9 +755,20 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
         .collect();
     assert_eq!(keys, ["clips/cam1.mp4", "photos/gate-1.jpg"]);
 
-    // The project's quota counts what's stored and what's been signed since the last scan.
+    // The project's quota counts what's stored (a fresh floord counts it before the first
+    // upload) and what's been signed since.
+    let stored: u64 = page["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["size"].as_u64().unwrap())
+        .sum();
     let state = test_state(&db);
-    state.blob.as_ref().unwrap().set_project_quota(2000);
+    state
+        .blob
+        .as_ref()
+        .unwrap()
+        .set_project_quota(stored + 2000);
     let ask = |size: u64| {
         floor_data::blob::upload_url(
             &state,

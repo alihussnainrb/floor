@@ -1,0 +1,25 @@
+# MediaMTX: cameras in over SRT, viewers out over WebRTC/WHEP (through floord's gateway).
+[Unit]
+Description=MediaMTX (Floor media)
+After=network-online.target floord.service
+Wants=network-online.target
+
+[Service]
+# As floor: recordings land in /var/lib/floor/recordings, which floord uploads and prunes.
+User=floor
+Group=floor
+ExecStart=/usr/local/bin/mediamtx /etc/floor/mediamtx.yml
+Restart=always
+RestartSec=2
+SyslogIdentifier=mediamtx
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/floor/recordings
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

@@ -27,7 +27,8 @@ data_project = "maps"                     # whose blob storage holds map data ve
 restart = ["floor-valhalla-1"]            # restarted after switching map data
 ```
 
-- **Valhalla** runs in Floor's compose stack, under the `maps` profile, with the 768 MB cap
+- **Valhalla** runs as a Podman quadlet on a server (`valhalla.service`,
+  [server.md](server.md)), or under compose's `maps` profile in development, with the 768 MB cap
   mapsd's server had. Martin and Photon are gone: floord reads the basemap itself and runs
   place search.
 

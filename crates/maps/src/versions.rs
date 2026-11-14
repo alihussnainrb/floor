@@ -406,8 +406,8 @@ impl MapsState {
     }
 
     async fn restart_daemons(&self) -> Result<(), String> {
-        let docker =
-            bollard::Docker::connect_with_local_defaults().map_err(|e| format!("Docker: {e}"))?;
+        let docker = crate::connect_engine(self.config.container_socket.as_deref())
+            .map_err(|e| format!("container engine: {e}"))?;
         for name in &self.config.restart {
             docker
                 .restart_container(name, None)

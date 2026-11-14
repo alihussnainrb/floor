@@ -1,0 +1,39 @@
+# /etc/floor/mediamtx.yml: MediaMTX on a Floor server. Cameras push SRT (public, token-checked);
+# viewers come through floord's gateway (WHEP on 127.0.0.1); the API, RTSP and metrics stay on
+# this machine.
+logLevel: info
+logDestinations: [stdout]
+
+api: yes
+apiAddress: 127.0.0.1:9997
+metrics: yes
+metricsAddress: 127.0.0.1:9998
+
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+# Over TCP only: floord reads it for snapshots, so no RTP/RTCP ports over UDP.
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+# Media over QUIC (on by default since 1.21): not used.
+moq: no
+srt: yes
+srtAddress: :8890
+webrtc: yes
+webrtcAddress: 127.0.0.1:8889
+# ICE over UDP goes straight to viewers: open 8189/udp. install.sh writes the public address.
+webrtcLocalUDPAddress: :8189
+webrtcAdditionalHosts: []
+
+# Every client presents a Floor token, checked against floord's JWKS (docs/media.md).
+authMethod: jwt
+authJWTJWKS: http://127.0.0.1:8080/.well-known/jwks.json
+authJWTClaimKey: mediamtx_permissions
+authJWTExclude:
+  - action: metrics
+
+pathDefaults:
+  record: no
+
+paths:
+  all_others:

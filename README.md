@@ -41,7 +41,7 @@ crates/floord   floord: the server binary
 cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme
 migrations      Postgres migrations for every module (one schema per module)
-deploy          dev compose, service configs, floord Dockerfile
+deploy          dev compose and service configs; deploy/server: the production server (systemd + Podman, no Docker)
 docs            architecture and runbooks
 ```
 
@@ -50,7 +50,9 @@ docs            architecture and runbooks
 You need Rust (stable), Bun (for the console) and Docker.
 
 1. Start the data plane: Postgres (TimescaleDB, PostGIS, pgvector), Valkey, MediaMTX,
-   Garage, Mailpit, OpenWA (WhatsApp), Vector, VictoriaMetrics, VictoriaLogs and Grafana. Everything binds to 127.0.0.1.
+   Garage, Mailpit, OpenWA (WhatsApp), Vector, VictoriaMetrics and VictoriaLogs (Grafana is
+   opt-in). Everything binds to 127.0.0.1. Production runs none of this in Docker: see
+   [docs/server.md](docs/server.md).
 
    ```bash
    docker compose -f deploy/compose.yml up -d

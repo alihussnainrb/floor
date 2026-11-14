@@ -41,9 +41,35 @@ export interface RequestOptions {
   throwIf?: (res: Response) => boolean
 }
 
-/** Encode one path segment (a slug, a key part, an id). */
+/** Whether a path segment is `.` or `..`, which URL parsing resolves (`%2e` forms too). */
+function isDotSegment(p: string): boolean {
+  const d = p.replace(/%2e/gi, '.')
+  return d === '.' || d === '..'
+}
+
+/**
+ * Encode one path segment (a slug, a key part, an id). `.` and `..` are refused: encoded or
+ * not, URL parsing resolves them and the request would reach another route.
+ */
 export function seg(s: string): string {
+  if (isDotSegment(s)) {
+    throw new FloorError(400, 'invalid', `${JSON.stringify(s)} can't be a name`)
+  }
   return encodeURIComponent(s)
+}
+
+/**
+ * A path below a worker (`/api/items?x=1`): kept as written, but no `.`/`..` segments, which
+ * would leave the worker for another of the project's routes.
+ */
+export function workerPath(path: string): string {
+  const p = path.startsWith('/') ? path : `/${path}`
+  const end = p.search(/[?#]/)
+  const pathPart = end < 0 ? p : p.slice(0, end)
+  if (pathPart.split('/').some(isDotSegment)) {
+    throw new FloorError(400, 'invalid', `${JSON.stringify(path)}: a worker path can't have . or .. segments`)
+  }
+  return p
 }
 
 /**
@@ -52,7 +78,7 @@ export function seg(s: string): string {
  */
 export function keyPath(key: string): string {
   const parts = key.split('/')
-  if (parts.some((p) => p === '.' || p === '..')) {
+  if (parts.some(isDotSegment)) {
     throw new FloorError(400, 'invalid', `${JSON.stringify(key)}: keys can't have . or .. segments`)
   }
   return parts.map(encodeURIComponent).join('/')

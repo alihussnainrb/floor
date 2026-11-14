@@ -113,8 +113,19 @@ export function subscribe(
       } finally {
         clearTimeout(idle)
         stop.signal.removeEventListener('abort', onStop)
+        // However this connection ended (a handler that threw included), let it go.
+        conn.abort()
       }
-      await new Promise((r) => setTimeout(r, backoff + Math.random() * 500))
+      // Waiting to reconnect ends early on close().
+      await new Promise<void>((r) => {
+        const t = setTimeout(done, backoff + Math.random() * 500)
+        function done() {
+          clearTimeout(t)
+          stop.signal.removeEventListener('abort', done)
+          r()
+        }
+        stop.signal.addEventListener('abort', done)
+      })
       backoff = Math.min(backoff * 2, 30_000)
     }
   })()

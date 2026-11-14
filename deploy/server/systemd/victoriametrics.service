@@ -1,0 +1,26 @@
+# VictoriaMetrics: scrapes floord, MediaMTX and the node exporter on this machine.
+[Unit]
+Description=VictoriaMetrics (Floor metrics)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=victoriametrics
+ExecStart=/usr/local/bin/victoria-metrics-prod \
+    -storageDataPath=/var/lib/victoriametrics \
+    -httpListenAddr=127.0.0.1:8428 \
+    -promscrape.config=/etc/floor/scrape.yml \
+    -retentionPeriod=30d \
+    -loggerFormat=json
+Restart=always
+RestartSec=2
+SyslogIdentifier=victoriametrics
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+MemoryHigh=256M
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target

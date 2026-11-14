@@ -130,8 +130,10 @@ async fn preview_network(s: &DeploysState, base: &str) -> Result<String> {
             return Err(docker_err("creating the previews' network failed", e));
         }
     }
-    // Inside Docker, HOSTNAME is floord's container id.
-    if let Ok(me) = std::env::var("HOSTNAME") {
+    // Inside a container, HOSTNAME is floord's container id: join, to reach previews by name.
+    if crate::in_container()
+        && let Ok(me) = std::env::var("HOSTNAME")
+    {
         let joined = docker
             .connect_network(
                 &name,
@@ -284,17 +286,21 @@ pub async fn start(
     if environment == "preview" {
         host.nano_cpus = Some(1_000_000_000);
     }
-    match &network {
-        Some(net) => host.network_mode = Some(net.clone()),
-        None => {
-            host.port_bindings = Some(HashMap::from([(
-                exposed.clone(),
-                Some(vec![PortBinding {
-                    host_ip: Some("127.0.0.1".into()),
-                    host_port: Some(String::new()),
-                }]),
-            )]));
-        }
+    // Reached by name when floord shares the network from a container of its own; otherwise
+    // (floord as a systemd service) through a port published on 127.0.0.1, the network still
+    // keeping previews apart.
+    let by_name = network.is_some() && crate::in_container();
+    if let Some(net) = &network {
+        host.network_mode = Some(net.clone());
+    }
+    if !by_name {
+        host.port_bindings = Some(HashMap::from([(
+            exposed.clone(),
+            Some(vec![PortBinding {
+                host_ip: Some("127.0.0.1".into()),
+                host_port: Some(String::new()),
+            }]),
+        )]));
     }
     let body = ContainerCreateBody {
         image: Some(image.to_owned()),
@@ -323,9 +329,9 @@ pub async fn start(
             .await
             .map_err(|e| docker_err("starting the container failed", e))?;
         event(s, id, "info", format!("Started {name}")).await;
-        Ok::<_, Error>(match &network {
-            Some(_) => format!("http://{name}:{port}"),
-            None => {
+        Ok::<_, Error>(match by_name {
+            true => format!("http://{name}:{port}"),
+            false => {
                 let info = docker
                     .inspect_container(&name, None::<InspectContainerOptions>)
                     .await
@@ -335,7 +341,9 @@ pub async fn start(
                     .and_then(|n| n.ports)
                     .and_then(|p| p.get(&exposed).cloned().flatten())
                     .and_then(|b| b.into_iter().find_map(|b| b.host_port))
-                    .ok_or_else(|| Error::invalid("Docker published no port for the app"))?;
+                    .ok_or_else(|| {
+                        Error::invalid("the container engine published no port for the app")
+                    })?;
                 format!("http://127.0.0.1:{host_port}")
             }
         })

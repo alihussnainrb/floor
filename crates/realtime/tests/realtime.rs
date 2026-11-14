@@ -608,6 +608,12 @@ async fn devices_on_floords_broker(db: PgPool) {
         }
     }
     assert!(!broker.connected_usernames().contains(&"sl:GW-1".to_owned()));
+    // ...and its token, still unexpired, no longer signs it in.
+    let (_c, mut el) = connect("sl:GW-1", token("sl:GW-1", "device"));
+    assert_eq!(
+        connack(&mut el).await,
+        rumqttc::ConnectReturnCode::NotAuthorized
+    );
     spin.abort();
 }
 

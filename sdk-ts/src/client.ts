@@ -1,4 +1,4 @@
-import { FloorError, keyPath, seg, type TokenSource, Transport } from './http.js'
+import { FloorError, keyPath, seg, type TokenSource, Transport, workerPath } from './http.js'
 import { subscribe, type Subscription, type SubscribeOptions } from './realtime.js'
 import type {
   BlobPage,
@@ -330,7 +330,7 @@ export class Floor {
      * when Floor refuses the call (no such worker, no access).
      */
     invoke: async (name: string, path = '/', init: { method?: string; body?: BodyInit; headers?: Record<string, string> } = {}): Promise<Response> => {
-      const p = path.startsWith('/') ? path : `/${path}`
+      const p = workerPath(path)
       const res = await this.http.raw(init.method ?? 'GET', this.p(`/workers/${seg(name)}/invoke${p}`), {
         body: init.body,
         headers: init.headers,

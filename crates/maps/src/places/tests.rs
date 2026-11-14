@@ -273,6 +273,93 @@ fn rebuilt_when_the_version_changes() {
     assert!(!is_built(d.path()));
 }
 
+/// A town that is only a point in the dump (most are) is still found by reverse lookup, and a
+/// damaged line costs only itself.
+#[test]
+fn point_towns_and_damaged_lines() {
+    let dir = tempdir::Dir::new();
+    let town = json!({"type": "Place", "content": [{
+        "place_id": "1", "object_type": "N", "object_id": 1, "osm_key": "place", "osm_value": "town",
+        "address_type": "city", "importance": 0.4, "name": {"name": "Murree"},
+        "address": {"state": "Punjab"}, "country_code": "pk", "centroid": [73.39, 33.907],
+    }]})
+    .to_string();
+    let dump = dir.path().join("dump.jsonl");
+    std::fs::write(&dump, ["{not json", &town].join("\n")).unwrap();
+    let out = dir.path().join("places-index");
+    assert_eq!(build::build(&dump, &out).unwrap().places, 1);
+    let p = Places::open(&out, None).unwrap();
+    let pairs = [("lat", "33.9075"), ("lon", "73.3905")].map(|(k, v)| (k.to_owned(), v.to_owned()));
+    assert_eq!(
+        names(&p.reverse(&Params::parse(&pairs)).unwrap()),
+        ["Murree"]
+    );
+}
+
+/// Two villages of one name in different districts are both answered; a named shop (which
+/// Photon types "house") isn't ranked down like a bare address.
+#[test]
+fn same_named_villages_and_named_houses() {
+    let dir = tempdir::Dir::new();
+    let village = |id: u64, district: &str, lonlat: [f64; 2]| {
+        place(
+            id,
+            "locality",
+            "place",
+            "village",
+            json!({"name": "Chak 12"}),
+            json!({"district": district, "state": "Punjab"}),
+            0.1,
+            lonlat,
+        )
+    };
+    let shop = json!({"type": "Place", "content": [{
+        "place_id": "5", "object_type": "N", "object_id": 5, "osm_key": "shop", "osm_value": "bakery",
+        "address_type": "house", "importance": 0.01, "name": {"name": "Chak Bakers"},
+        "address": {"city": "Faisalabad", "state": "Punjab"}, "country_code": "pk", "centroid": [73.08, 31.42],
+    }]})
+    .to_string();
+    let dump = dir.path().join("dump.jsonl");
+    std::fs::write(
+        &dump,
+        [
+            village(1, "Okara", [73.45, 30.81]),
+            village(2, "Sahiwal", [73.1, 30.66]),
+            shop,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let out = dir.path().join("places-index");
+    build::build(&dump, &out).unwrap();
+    let p = Places::open(&out, None).unwrap();
+    assert_eq!(ask(&p, "chak 12", &[])[..2], ["Chak 12", "Chak 12"]);
+    let recs: Vec<u8> = p.recs.iter().map(|r| r.kind).collect();
+    assert!(recs.iter().all(|k| k & NAMED != 0));
+}
+
+/// An index that no longer opens is built again, not left answering "unavailable".
+#[tokio::test]
+async fn a_broken_index_is_rebuilt() {
+    let (d, _p) = fixture();
+    let version = d.path();
+    std::fs::rename(version.join("dump.jsonl"), version.join("places.jsonl")).unwrap();
+    // Break it: its meta says built, its files are gone.
+    for e in std::fs::read_dir(index_dir(version).join("index")).unwrap() {
+        let _ = std::fs::remove_file(e.unwrap().path());
+    }
+    let m = std::sync::Arc::new(Manager::default());
+    assert!(matches!(m.get(version), Ready::Building));
+    for _ in 0..100 {
+        if let Ready::Yes(p) = m.get(version) {
+            assert!(p.places() > 10);
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("not rebuilt");
+}
+
 /// A directory removed when dropped.
 mod tempdir {
     pub struct Dir(std::path::PathBuf);

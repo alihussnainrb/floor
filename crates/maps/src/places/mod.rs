@@ -41,7 +41,10 @@ use tantivy::{DocAddress, DocId, Index, IndexReader, ReloadPolicy, Score, Segmen
 use text::{canonical, sound, tokens, typo_distance};
 
 /// Bumped when the index's layout or contents change: older ones are rebuilt.
-pub(crate) const INDEX_VERSION: u32 = 2;
+pub(crate) const INDEX_VERSION: u32 = 3;
+
+/// In [`Rec::kind`]: the place has a name (the rest is its [`Kind`]).
+pub(crate) const NAMED: u8 = 0x80;
 
 // --- the index's parts --------------------------------------------------------------------------
 
@@ -634,8 +637,8 @@ impl Places {
                     None => importance,
                 };
                 // A house is what's wanted only when a number was typed.
-                let kind = Kind::from_u8(r.kind);
-                let kind_factor = if kind == Kind::House && !numbered {
+                let kind = Kind::from_u8(r.kind & !NAMED);
+                let kind_factor = if kind == Kind::House && r.kind & NAMED == 0 && !numbered {
                     0.6
                 } else {
                     1.0
@@ -725,11 +728,12 @@ impl Places {
         let mut near: Vec<(f64, usize)> = Vec::new();
         let mut around: Vec<(f64, usize)> = Vec::new();
         for (i, r) in self.recs.iter().enumerate() {
-            if !layers.is_empty() && !layers.contains(&r.kind) {
+            if !layers.is_empty() && !layers.contains(&(r.kind & !NAMED)) {
                 continue;
             }
-            let kind = Kind::from_u8(r.kind);
-            if kind.is_area() {
+            let kind = Kind::from_u8(r.kind & !NAMED);
+            // Most towns and cities are only a point in the dump: those count as points.
+            if kind.is_area() && r.bbox[0] < r.bbox[2] && r.bbox[1] < r.bbox[3] {
                 let [w, s, e, n] = r.bbox.map(f64::from);
                 if lon >= w && lon <= e && lat >= s && lat <= n {
                     around.push(((e - w) * (n - s), i));
@@ -771,9 +775,9 @@ impl Places {
         let mut out = Vec::new();
         // The records' rows are the documents' rid: find each by its rid.
         for rid in picked {
-            let q = RangeQuery::new(
-                Bound::Included(Term::from_field_u64(self.f.rid, rid as u64)),
-                Bound::Included(Term::from_field_u64(self.f.rid, rid as u64)),
+            let q = TermQuery::new(
+                Term::from_field_u64(self.f.rid, rid as u64),
+                IndexRecordOption::Basic,
             );
             if let Some((_, addr)) = searcher
                 .search(&q, &TopDocs::with_limit(1).order_by_score())?
@@ -883,7 +887,24 @@ pub struct Manager {
     loaded: Mutex<Option<(PathBuf, Arc<Places>)>>,
     /// Version directories being built, and the last failure per directory.
     building: Mutex<HashSet<PathBuf>>,
-    failed: Mutex<HashMap<PathBuf, String>>,
+    failed: Mutex<HashMap<PathBuf, Failure>>,
+}
+
+/// A failed build: why, when, and how many in a row (each waits longer before the next try).
+struct Failure {
+    error: String,
+    at: std::time::Instant,
+    attempts: u32,
+}
+
+impl Failure {
+    /// 5 minutes after the first failure, doubling, at most 6 hours.
+    fn wait(&self) -> std::time::Duration {
+        let mins = 5u64
+            .saturating_mul(1 << self.attempts.saturating_sub(1).min(7))
+            .min(360);
+        std::time::Duration::from_secs(mins * 60)
+    }
 }
 
 impl Manager {
@@ -906,11 +927,17 @@ impl Manager {
                         Some((version_dir.to_owned(), p.clone()));
                     return Ready::Yes(p);
                 }
-                Err(e) => tracing::warn!(error = %e, "the place index didn't open; rebuilding it"),
+                Err(e) => {
+                    tracing::warn!(error = %e, "the place index didn't open; rebuilding it");
+                    // No longer counted as built, so it is built again (below).
+                    let _ = std::fs::remove_file(index_dir(version_dir).join("meta.json"));
+                }
             }
         }
-        if let Some(e) = self.failed.lock().expect("places lock").get(version_dir) {
-            return Ready::Failed(e.clone());
+        if let Some(f) = self.failed.lock().expect("places lock").get(version_dir)
+            && f.at.elapsed() < f.wait()
+        {
+            return Ready::Failed(f.error.clone());
         }
         if self
             .building
@@ -923,9 +950,23 @@ impl Manager {
             tokio::spawn(async move {
                 let res = prepare(&dir).await;
                 me.building.lock().expect("places lock").remove(&dir);
-                if let Err(e) = res {
-                    tracing::warn!(error = %e, dir = %dir.display(), "building place search failed");
-                    me.failed.lock().expect("places lock").insert(dir, e);
+                let mut failed = me.failed.lock().expect("places lock");
+                match res {
+                    Ok(()) => {
+                        failed.remove(&dir);
+                    }
+                    Err(e) => {
+                        let attempts = failed.get(&dir).map_or(0, |f| f.attempts) + 1;
+                        tracing::warn!(error = %e, dir = %dir.display(), attempts, "building place search failed; it will be tried again later");
+                        failed.insert(
+                            dir,
+                            Failure {
+                                error: e,
+                                at: std::time::Instant::now(),
+                                attempts,
+                            },
+                        );
+                    }
                 }
             });
         }
@@ -962,6 +1003,10 @@ impl Manager {
 /// or the one its `area.json` names (`photon_dump`), downloaded once and checked against its
 /// published MD5.
 pub async fn prepare(version_dir: &Path) -> Result<(), String> {
+    // One build at a time in floord (the Manager's and a version switch's), each needing
+    // memory and the same work folder.
+    static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = BUILDING.lock().await;
     if is_built(version_dir) {
         return Ok(());
     }
@@ -970,10 +1015,18 @@ pub async fn prepare(version_dir: &Path) -> Result<(), String> {
     let started = std::time::Instant::now();
     let tmp = version_dir.join(".places-index.partial");
     let tmp2 = tmp.clone();
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
     let built = tokio::task::spawn_blocking(move || build::build(&d, &tmp2))
         .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("indexing {}: {e:#}", dump.display()))?;
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.map_err(|e| format!("indexing {}: {e:#}", dump.display())));
+    let built = match built {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = tokio::fs::remove_dir_all(&tmp).await;
+            return Err(e);
+        }
+    };
     let _ = tokio::fs::remove_dir_all(&out).await;
     tokio::fs::rename(&tmp, &out)
         .await

@@ -85,6 +85,9 @@ pub struct Store {
     /// Single uploads signed per project: (URL expiry, bytes). Kept until a scan that started
     /// after the URL expired, so whatever was uploaded is counted by then.
     signed: Mutex<HashMap<String, Vec<(OffsetDateTime, u64)>>>,
+    /// Held from a quota check until its upload is counted, so two uploads can't both fit
+    /// in the same room.
+    reserving: tokio::sync::Mutex<()>,
 }
 
 impl Store {
@@ -111,6 +114,7 @@ impl Store {
             usage: RwLock::default(),
             quota: AtomicU64::new(DEFAULT_PROJECT_QUOTA),
             signed: Mutex::default(),
+            reserving: tokio::sync::Mutex::const_new(()),
         }))
     }
 
@@ -225,7 +229,8 @@ fn gib(bytes: u64) -> String {
 }
 
 /// Whether `size` more bytes fit in the project's quota: what the last scan counted, plus
-/// single uploads signed since and multipart uploads in progress.
+/// single uploads signed since and multipart uploads in progress. Call it holding
+/// `st.reserving`, and count the upload before letting go.
 async fn check_quota(
     s: &DataState,
     st: &Store,
@@ -233,6 +238,10 @@ async fn check_quota(
     project_id: uuid::Uuid,
     size: u64,
 ) -> Result<()> {
+    // Nothing counted yet (floord just started): count first rather than let anything in.
+    if st.usage.read().expect("usage lock").scanned_at.is_none() {
+        scan(s).await?;
+    }
     let in_parts: i64 = sqlx::query_scalar(
         "SELECT coalesce(sum(size), 0)::bigint FROM data.blob_uploads
           WHERE project_id = $1 AND created_at > now() - make_interval(days => $2)",
@@ -313,6 +322,7 @@ pub async fn upload_url(s: &DataState, slug: &str, req: UploadUrlRequest) -> Res
             gib(MAX_PUT_BYTES)
         )));
     }
+    let _reserving = st.reserving.lock().await;
     check_quota(s, st, slug, project_id, size).await?;
     let mut action = PutObject::new(&st.public, Some(&st.creds), &key);
     // Signed: the store refuses a body of any other length. Clients send it themselves
@@ -387,6 +397,7 @@ pub async fn create_multipart(
             size.div_ceil(MAX_PARTS)
         )));
     }
+    let _reserving = st.reserving.lock().await;
     check_quota(s, st, slug, project_id, size).await?;
     let content_type = req.content_type.as_deref().filter(|c| !c.is_empty());
     let mut action = CreateMultipartUpload::new(&st.bucket, Some(&st.creds), &key);
@@ -571,8 +582,22 @@ pub async fn complete_multipart(
         parts.iter().map(|p| p.1.as_str()),
     );
     let url = action.sign(SERVER_SIGN);
+    let (declared_size, _) = declared(s, slug, &req.key, &req.upload_id)
+        .await
+        .unwrap_or((0, 0));
     st.send(st.http.post(url).body(action.body())).await?;
-    forget_upload(s, &req.upload_id).await;
+    {
+        // Counted as signed until the next scan (which sees the object), not dropped from the
+        // quota when its upload record goes.
+        let _reserving = st.reserving.lock().await;
+        st.signed
+            .lock()
+            .expect("signed lock")
+            .entry(slug.to_owned())
+            .or_default()
+            .push((OffsetDateTime::now_utc(), declared_size));
+        forget_upload(s, &req.upload_id).await;
+    }
     let size = list(s, slug, Some(&req.key), None, Some(1))
         .await?
         .objects
@@ -744,12 +769,31 @@ pub async fn scan(s: &DataState) -> Result<()> {
     for v in st.signed.lock().expect("signed lock").values_mut() {
         v.retain(|(expires, _)| *expires >= started);
     }
-    sqlx::query(
-        "DELETE FROM data.blob_uploads WHERE created_at < now() - make_interval(days => $1)",
+    // Uploads never finished: abort them in the store (their parts take room, unlisted), then
+    // forget them.
+    let stale: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT u.upload_id, p.slug, u.key FROM data.blob_uploads u
+           JOIN core.projects p ON p.id = u.project_id
+          WHERE u.created_at < now() - make_interval(days => $1)",
     )
     .bind(UPLOAD_DAYS as i32)
-    .execute(&s.db)
+    .fetch_all(&s.db)
     .await?;
+    for (upload_id, slug, key) in stale {
+        let url = AbortMultipartUpload::new(
+            &st.bucket,
+            Some(&st.creds),
+            &format!("{slug}/{key}"),
+            &upload_id,
+        )
+        .sign(SERVER_SIGN);
+        match st.send(st.http.delete(url)).await {
+            Ok(_) | Err(Error::NotFound(_)) => forget_upload(s, &upload_id).await,
+            Err(e) => {
+                tracing::warn!(error = %e, %slug, %key, "aborting an unfinished upload failed")
+            }
+        }
+    }
     Ok(())
 }
 

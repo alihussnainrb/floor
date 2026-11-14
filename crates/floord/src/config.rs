@@ -41,6 +41,9 @@ pub struct Config {
     pub webhooks: WebhooksSection,
     #[serde(default)]
     pub deploys: DeploysSection,
+    /// The container engine floord drives (apps, previews, map daemons).
+    #[serde(default)]
+    pub containers: ContainersSection,
     #[serde(default)]
     pub maps: MapsSection,
     #[serde(default)]
@@ -76,6 +79,12 @@ pub struct ObservabilityConfig {
     pub victorialogs_url: Option<String>,
     /// Ship floord's (and workers') log lines to VictoriaLogs.
     pub ship_logs: bool,
+    /// Ship the system journal too (Linux): the daemons' and containers' logs, with no log agent.
+    pub journal: bool,
+    /// Only these units' entries; empty: the whole journal.
+    pub journal_units: Vec<String>,
+    /// Where the journal position is kept across restarts.
+    pub journal_cursor: PathBuf,
     /// Linked from the console's Metrics page.
     pub grafana_url: Option<String>,
 }
@@ -86,6 +95,9 @@ impl Default for ObservabilityConfig {
             victoriametrics_url: None,
             victorialogs_url: None,
             ship_logs: true,
+            journal: false,
+            journal_units: Vec::new(),
+            journal_cursor: PathBuf::from("journal.cursor"),
             grafana_url: None,
         }
     }
@@ -98,6 +110,15 @@ pub struct WebhooksSection {
     /// Let endpoints be on private networks (loopback, LAN, Docker names). Development only:
     /// a project's token could otherwise point Floor at its own network.
     pub allow_private_endpoints: bool,
+}
+
+/// Which container engine: Podman's socket by default when it exists (no daemon running), else
+/// Docker. Any engine with Docker's API works (`unix:///run/kiri/docker.sock`, say).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ContainersSection {
+    /// `unix:///run/podman/podman.sock`, a socket path, or `http://127.0.0.1:2375`.
+    pub socket: Option<String>,
 }
 
 /// Deploys from CI: sites, container apps and workers, with previews per pull request.

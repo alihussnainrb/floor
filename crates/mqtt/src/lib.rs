@@ -24,7 +24,7 @@ mod session;
 pub mod topic;
 mod trie;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -107,6 +107,10 @@ pub struct Config {
     pub publish_rate: u32,
     pub publish_burst: u32,
     pub max_retained: usize,
+    /// All retained messages' bytes (topics and payloads) together.
+    pub max_retained_bytes: usize,
+    /// Retained messages one username may keep (floord's own are never refused).
+    pub max_retained_per_client: usize,
     /// How long a persistent session outlives its connection.
     pub session_expiry: Duration,
     /// How long a new connection has to send CONNECT.
@@ -124,6 +128,8 @@ impl Default for Config {
             publish_rate: 50,
             publish_burst: 200,
             max_retained: 100_000,
+            max_retained_bytes: 64 * 1024 * 1024,
+            max_retained_per_client: 100,
             session_expiry: Duration::from_secs(2 * 3600),
             connect_timeout: Duration::from_secs(10),
         }
@@ -175,10 +181,105 @@ pub(crate) struct Online {
 
 #[derive(Default)]
 pub(crate) struct State {
+    /// By [`session_key`] (username and client id), as are sessions and subscriptions.
     pub online: HashMap<String, Online>,
     pub sessions: HashMap<String, Session>,
     pub subs: trie::Trie,
-    pub retained: HashMap<String, (Bytes, u8)>,
+    /// Sorted, so a subscription finds its retained messages by the filter's literal prefix.
+    pub retained: BTreeMap<String, Retained>,
+    pub retained_bytes: usize,
+    /// Retained messages kept per username.
+    pub retained_by: HashMap<String, usize>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Retained {
+    pub payload: Bytes,
+    pub qos: u8,
+    /// Who kept it: a username, or `None` for floord (and messages loaded at start).
+    pub owner: Option<String>,
+}
+
+/// A retained message to write to (or clear from) Postgres.
+type RetainedChange = (String, Option<(Bytes, u8)>);
+
+impl State {
+    fn forget_retained(&mut self, topic: &str) {
+        if let Some(old) = self.retained.remove(topic) {
+            self.retained_bytes -= topic.len() + old.payload.len();
+            if let Some(o) = &old.owner
+                && let Some(n) = self.retained_by.get_mut(o)
+            {
+                *n -= 1;
+                if *n == 0 {
+                    self.retained_by.remove(o);
+                }
+            }
+        }
+    }
+
+    /// Keep a retained message, within the limits (floord's own always). False: not kept.
+    fn keep_retained(
+        &mut self,
+        cfg: &Config,
+        topic: &str,
+        payload: Bytes,
+        qos: u8,
+        owner: Option<&str>,
+    ) -> bool {
+        let old = self.retained.get(topic);
+        if let Some(owner) = owner {
+            let replacing = old.map_or(0, |r| topic.len() + r.payload.len());
+            let mine = old.is_some_and(|r| r.owner.as_deref() == Some(owner));
+            let new_topic = old.is_none();
+            if (new_topic && self.retained.len() >= cfg.max_retained)
+                || self.retained_bytes - replacing + topic.len() + payload.len()
+                    > cfg.max_retained_bytes
+                || (!mine
+                    && self.retained_by.get(owner).copied().unwrap_or(0)
+                        >= cfg.max_retained_per_client)
+            {
+                return false;
+            }
+        }
+        self.forget_retained(topic);
+        self.retained_bytes += topic.len() + payload.len();
+        if let Some(o) = owner {
+            *self.retained_by.entry(o.to_owned()).or_insert(0) += 1;
+        }
+        self.retained.insert(
+            topic.to_owned(),
+            Retained {
+                payload,
+                qos,
+                owner: owner.map(str::to_owned),
+            },
+        );
+        true
+    }
+
+    /// Retained messages a filter matches: only the topics under its literal prefix are looked at.
+    pub fn retained_for(&self, filter: &str) -> Vec<(String, Retained)> {
+        let prefix = match filter.find(['+', '#']) {
+            Some(i) => &filter[..i],
+            None => {
+                return self
+                    .retained
+                    .get(filter)
+                    .map(|r| vec![(filter.to_owned(), r.clone())])
+                    .unwrap_or_default();
+            }
+        };
+        self.retained
+            .range::<str, _>((
+                std::ops::Bound::Included(prefix),
+                std::ops::Bound::Unbounded,
+            ))
+            .take_while(|(t, _)| t.starts_with(prefix))
+            .filter(|(t, _)| topic::matches(filter, t))
+            .map(|(t, r)| (t.clone(), r.clone()))
+            .collect()
+    }
 }
 
 pub(crate) struct Inner {
@@ -191,29 +292,56 @@ pub(crate) struct Inner {
     pub next_conn: AtomicU64,
     pub db: Option<PgPool>,
     pub flapping: Flapping,
+    /// Retained changes to keep, in the order they happened (queued under the state lock).
+    pub persist: mpsc::UnboundedSender<RetainedChange>,
+    pub persist_rx: Mutex<Option<mpsc::UnboundedReceiver<RetainedChange>>>,
 }
 
-/// Connects per client id in the last minute: past the limit, refused for five minutes.
+/// Events per key in the last minute (a signed-in client's connects, an address's failed
+/// sign-ins): past the limit, the key is refused for five minutes.
 #[derive(Default)]
-pub(crate) struct Flapping(Mutex<HashMap<String, Window>>);
+pub(crate) struct Flapping(Mutex<FlapState>);
 
-/// When the minute started, connects in it, and until when the client is refused.
+#[derive(Default)]
+pub(crate) struct FlapState {
+    windows: HashMap<String, Window>,
+    pruned: Option<Instant>,
+}
+
+/// When the minute started, events in it, and until when the key is refused.
 type Window = (Instant, u32, Option<Instant>);
 
 impl Flapping {
-    const PER_MINUTE: u32 = 15;
+    /// Connects a minute per signed-in client.
+    pub const CONNECTS: u32 = 15;
+    /// Failed sign-ins a minute per address.
+    pub const FAILURES: u32 = 30;
     const BAN: Duration = Duration::from_secs(300);
 
-    pub fn allow(&self, client_id: &str) -> bool {
+    /// Whether `key` is refused now (without counting anything).
+    pub fn banned(&self, key: &str) -> bool {
+        let m = self.0.lock().expect("flapping lock");
+        m.windows
+            .get(key)
+            .is_some_and(|w| w.2.is_some_and(|until| until > Instant::now()))
+    }
+
+    /// Count one event for `key`; false when it's refused (now or from before).
+    pub fn hit(&self, key: &str, per_minute: u32) -> bool {
         let now = Instant::now();
         let mut m = self.0.lock().expect("flapping lock");
-        if m.len() > 50_000 {
-            m.retain(|_, (start, _, banned)| {
+        // Forget finished windows now and then, not on every event.
+        if m.windows.len() > 10_000
+            && m.pruned
+                .is_none_or(|t| now.duration_since(t) > Duration::from_secs(10))
+        {
+            m.windows.retain(|_, (start, _, banned)| {
                 now.duration_since(*start) < Duration::from_secs(60)
                     || banned.is_some_and(|b| b > now)
             });
+            m.pruned = Some(now);
         }
-        let e = m.entry(client_id.to_owned()).or_insert((now, 0, None));
+        let e = m.windows.entry(key.to_owned()).or_insert((now, 0, None));
         if e.2.is_some_and(|until| until > now) {
             return false;
         }
@@ -221,13 +349,19 @@ impl Flapping {
             *e = (now, 0, None);
         }
         e.1 += 1;
-        if e.1 > Self::PER_MINUTE {
+        if e.1 > per_minute {
             e.2 = Some(now + Self::BAN);
-            tracing::warn!(%client_id, "MQTT client reconnects too often; refused for 5 minutes");
+            tracing::warn!(%key, "MQTT: too many connects or failed sign-ins; refused for 5 minutes");
             return false;
         }
         true
     }
+}
+
+/// A session's key: the username it signed in as and its client id. Another token naming the
+/// same client id is another session, so no client can take over or resume someone else's.
+pub(crate) fn session_key(username: &str, client_id: &str) -> String {
+    format!("{username}\u{1f}{client_id}")
 }
 
 #[derive(Clone)]
@@ -243,6 +377,7 @@ impl Broker {
         db: Option<PgPool>,
     ) -> Self {
         let slots = Arc::new(Semaphore::new(config.max_connections));
+        let (persist, persist_rx) = mpsc::unbounded_channel();
         Self {
             inner: Arc::new(Inner {
                 config,
@@ -254,6 +389,8 @@ impl Broker {
                 next_conn: AtomicU64::new(1),
                 db,
                 flapping: Flapping::default(),
+                persist,
+                persist_rx: Mutex::new(Some(persist_rx)),
             }),
         }
     }
@@ -265,15 +402,49 @@ impl Broker {
                 sqlx::query_as("SELECT topic, payload, qos FROM mqtt.retained")
                     .fetch_all(db)
                     .await?;
-            let mut st = self.inner.state.lock().expect("broker lock");
-            for (topic, payload, qos) in rows {
-                st.retained
-                    .insert(topic, (Bytes::from(payload), qos.clamp(0, 1) as u8));
+            {
+                let mut st = self.inner.state.lock().expect("broker lock");
+                for (topic, payload, qos) in rows {
+                    st.keep_retained(
+                        &self.inner.config,
+                        &topic,
+                        Bytes::from(payload),
+                        qos.clamp(0, 1) as u8,
+                        None,
+                    );
+                }
+                tracing::info!(
+                    retained = st.retained.len(),
+                    "MQTT retained messages loaded"
+                );
             }
-            tracing::info!(
-                retained = st.retained.len(),
-                "MQTT retained messages loaded"
-            );
+            // One writer, so changes reach Postgres in the order they happened.
+            if let Some(mut rx) = self.inner.persist_rx.lock().expect("persist lock").take() {
+                let db = db.clone();
+                tokio::spawn(async move {
+                    while let Some((topic, change)) = rx.recv().await {
+                        let res = match change {
+                            Some((payload, qos)) => sqlx::query(
+                                "INSERT INTO mqtt.retained (topic, payload, qos, updated_at) VALUES ($1, $2, $3, now())
+                                 ON CONFLICT (topic) DO UPDATE SET payload = EXCLUDED.payload, qos = EXCLUDED.qos,
+                                                                   updated_at = now()",
+                            )
+                            .bind(&topic)
+                            .bind(payload.as_ref())
+                            .bind(i16::from(qos))
+                            .execute(&db)
+                            .await,
+                            None => sqlx::query("DELETE FROM mqtt.retained WHERE topic = $1")
+                                .bind(&topic)
+                                .execute(&db)
+                                .await,
+                        };
+                        if let Err(e) = res {
+                            tracing::warn!(%topic, error = %e, "keeping a retained message failed");
+                        }
+                    }
+                });
+            }
         }
         let me = self.clone();
         tokio::spawn(async move {
@@ -384,25 +555,31 @@ impl Broker {
 
     /// Deliver a message to its subscribers; keep it when retained.
     pub(crate) async fn route(&self, m: Message) {
-        let persist = {
+        {
             let mut st = self.inner.state.lock().expect("broker lock");
-            let persist = if m.retain {
-                if m.payload.is_empty() {
-                    st.retained.remove(&m.topic);
+            if m.retain {
+                let change = if m.payload.is_empty() {
+                    st.forget_retained(&m.topic);
                     Some(None)
-                } else if st.retained.len() < self.inner.config.max_retained
-                    || st.retained.contains_key(&m.topic)
-                {
-                    st.retained
-                        .insert(m.topic.clone(), (m.payload.clone(), m.qos.min(1)));
+                } else if st.keep_retained(
+                    &self.inner.config,
+                    &m.topic,
+                    m.payload.clone(),
+                    m.qos.min(1),
+                    m.from.as_deref(),
+                ) {
                     Some(Some((m.payload.clone(), m.qos.min(1))))
                 } else {
-                    tracing::warn!(topic = %m.topic, "too many retained messages; not keeping this one");
+                    self.inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!(topic = %m.topic, from = ?m.from, "retained messages over their limits; not keeping this one");
                     None
+                };
+                if let Some(change) = change
+                    && self.inner.db.is_some()
+                {
+                    let _ = self.inner.persist.send((m.topic.clone(), change));
                 }
-            } else {
-                None
-            };
+            }
             let subs = st.subs.matching(&m.topic);
             for (client, granted) in subs {
                 let d = Delivery {
@@ -414,32 +591,10 @@ impl Broker {
                 };
                 deliver(&self.inner, &mut st, &client, d);
             }
-            persist
-        };
+        }
         // floord hears its own publishes too, as it did subscribed to `#` on EMQX.
         if let Some(hook) = &self.inner.hooks.message {
             hook(&m);
-        }
-        if let (Some(change), Some(db)) = (persist, &self.inner.db) {
-            let res = match change {
-                Some((payload, qos)) => sqlx::query(
-                    "INSERT INTO mqtt.retained (topic, payload, qos, updated_at) VALUES ($1, $2, $3, now())
-                     ON CONFLICT (topic) DO UPDATE SET payload = EXCLUDED.payload, qos = EXCLUDED.qos,
-                                                       updated_at = now()",
-                )
-                .bind(&m.topic)
-                .bind(payload.as_ref())
-                .bind(i16::from(qos))
-                .execute(db)
-                .await,
-                None => sqlx::query("DELETE FROM mqtt.retained WHERE topic = $1")
-                    .bind(&m.topic)
-                    .execute(db)
-                    .await,
-            };
-            if let Err(e) = res {
-                tracing::warn!(topic = %m.topic, error = %e, "keeping a retained message failed");
-            }
         }
     }
 

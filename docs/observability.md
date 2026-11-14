@@ -3,8 +3,10 @@
 The console's **Observability** pages read logs and metrics through floord. Its **Settings**
 pages show how Floor is set up and every change made through the API. The parts:
 
-- **Logs** live in VictoriaLogs (14 days). Vector ships every container's lines, and floord
-  ships its own and its workers' lines directly, so they're searchable wherever floord runs.
+- **Logs** live in VictoriaLogs (14 days). floord ships its own and its workers' lines
+  directly. On a server it also follows the system journal (`[observability] journal`), so the
+  daemons' and containers' lines arrive with no log agent ([server.md](server.md#logs)). In
+  development, Vector ships the compose containers' lines.
 - **Metrics** live in VictoriaMetrics (30 days). It scrapes floord (its MQTT broker included), MediaMTX, Garage and
   node-exporter (the server's CPU, memory, disk and network). floord also exports the platform's
   state for alerts: device last-seen times, WhatsApp number sessions, camera bitrates, the last
@@ -14,8 +16,9 @@ pages show how Floor is set up and every change made through the API. The parts:
 - **The audit log** records every change made in the console, the CLI or the API, for two years.
 
 Grafana is off by default: the console covers metrics, logs and alerts. For anything deeper,
-start it with `docker compose --profile grafana up -d grafana` (its dashboards come
-provisioned), and set `observability.grafana_url` to add a link in the console.
+start it in development with `docker compose --profile grafana up -d grafana` (its
+dashboards come provisioned), and set `observability.grafana_url` to add a link in the
+console.
 
 ## Logs
 
@@ -32,8 +35,8 @@ GET /v1/logs/hits?query=…&minutes=60     # counts over time by level, and per 
   - `floord.<module>` for floord itself (`floord.webhooks`, `floord.http`);
   - `worker <name>` for a worker's lines, with `project` and `worker` fields;
   - the service's name for containers (`openwa`, `mediamtx`, `postgres`).
-- **Levels** are `error`, `warn`, `info` or `debug`. Vector takes a container's level from its
-  JSON, or from the first level word in a plain-text line.
+- **Levels** are `error`, `warn`, `info` or `debug`. A service's level comes from its JSON, or
+  the first level word in a plain-text line, or (from the journal) its priority.
 
 ## Metrics
 
@@ -60,9 +63,9 @@ Both pass PromQL to VictoriaMetrics. Floor's own series:
 **Last seen** counts only what a device sends: not floord's own messages to it (desired config,
 commands, release offers), and not retained messages replayed when the bridge reconnects.
 
-**Bandwidth on a Linux server:** give node-exporter `network_mode: host` and scrape
-`host.docker.internal:9100`, so the Bandwidth chart counts the server's interfaces. Docker
-Desktop can't, so in dev it counts only the exporter's own container.
+**Bandwidth:** on a server the node exporter runs on the host (127.0.0.1:9100), so the
+Bandwidth chart counts the server's interfaces. In development it runs in a container and
+counts only that container's.
 
 ## Alerts
 

@@ -198,8 +198,12 @@ impl Client {
     }
 }
 
-/// Encode one path segment.
+/// Encode one path segment. `.` and `..` (also as `%2e`) can't be names: URL handling resolves
+/// them, so they become a name Floor refuses instead of reaching another route.
 pub(crate) fn seg(s: &str) -> String {
+    if is_dot_segment(s) {
+        return "%00invalid".to_owned();
+    }
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -213,8 +217,13 @@ pub(crate) fn seg(s: &str) -> String {
 
 /// A KV or blob key: each `/`-separated part encoded, the slashes kept. `.` and `..` parts are
 /// refused: URL handling would resolve them, so `x/../../messages` would reach another route.
+fn is_dot_segment(p: &str) -> bool {
+    let d = p.to_ascii_lowercase().replace("%2e", ".");
+    d == "." || d == ".."
+}
+
 pub(crate) fn key_path(key: &str) -> Result<String> {
-    if key.split('/').any(|p| p == "." || p == "..") {
+    if key.split('/').any(is_dot_segment) {
         return Err(Error::Invalid(format!(
             "{key:?}: keys can't have . or .. segments"
         )));
@@ -232,5 +241,23 @@ pub(crate) fn query(pairs: &[(&str, Option<String>)]) -> String {
         String::new()
     } else {
         format!("?{}", parts.join("&"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dot_segments_never_reach_another_route() {
+        assert_eq!(seg("a b/c"), "a%20b%2Fc");
+        assert_eq!(seg("v1.2"), "v1.2");
+        for s in [".", "..", "%2e", "%2E%2e"] {
+            assert!(!matches!(seg(s).as_str(), "." | ".."), "{s}");
+            assert!(seg(s).starts_with('%'), "{s}");
+        }
+        assert_eq!(key_path("logs/2026/a.txt").unwrap(), "logs/2026/a.txt");
+        assert!(key_path("x/../../messages").is_err());
+        assert!(key_path("x/%2e%2e/y").is_err());
     }
 }

@@ -20,7 +20,7 @@ use tantivy::schema::*;
 use tantivy::{Index, IndexWriter, TantivyDocument};
 
 use super::text::{clean, indexed_tokens, prefixes, sound, tokens};
-use super::{Fields, INDEX_VERSION, Kind, Meta, Rec, schema};
+use super::{Fields, INDEX_VERSION, Kind, Meta, NAMED, Rec, schema};
 
 /// The name keys searched. Other languages' names (French, Chinese, …) aren't: nobody here types
 /// them, and they'd only add noise.
@@ -122,13 +122,23 @@ pub(super) fn build(dump: &Path, dir: &Path) -> anyhow::Result<Built> {
     let mut lines_out = BufWriter::new(File::create(dir.join("lines.bin"))?);
     let mut country: Map<String, Value> = Map::new();
     let mut data_date = String::new();
+    let mut bad = 0u64;
     for (n, line) in lines.enumerate() {
         let line = line.with_context(|| format!("reading the dump at line {}", n + 1))?;
         if line.trim().is_empty() {
             continue;
         }
-        let v: Value = serde_json::from_str(&line)
-            .with_context(|| format!("dump line {} isn't JSON", n + 1))?;
+        // One damaged line costs its places, not the whole index.
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            bad += 1;
+            if bad <= 3 {
+                tracing::warn!(line = n + 1, "a place dump line isn't JSON; skipping it");
+            }
+            if bad > 1000 {
+                anyhow::bail!("over 1000 of the dump's lines aren't JSON: is it a place dump?");
+            }
+            continue;
+        };
         match v["type"].as_str() {
             Some("NominatimDumpFile") => {
                 data_date = v["content"]["data_timestamp"]
@@ -372,7 +382,9 @@ fn place(f: &Fields, p: &Map<String, Value>, rid: u64) -> Option<Indexed> {
     }
     doc.add_text(f.doc, stored.to_string());
 
-    // One result per name and kind in a town: a road comes as many segments.
+    // One result per name and kind in a town: a road comes as many segments. Anything else is
+    // one thing only where it also shares its district, postcode and neighbourhood (a building
+    // and its point), so two villages of one name stay two.
     let mut h = std::collections::hash_map::DefaultHasher::new();
     fulls
         .first()
@@ -393,6 +405,14 @@ fn place(f: &Fields, p: &Map<String, Value>, rid: u64) -> Option<Indexed> {
             .unwrap_or("")
             .hash(&mut h);
     }
+    if kind != Kind::Street {
+        for k in ["district", "suburb", "county", "state"] {
+            address.get(k).and_then(first).unwrap_or("").hash(&mut h);
+        }
+        postcode.hash(&mut h);
+        // About 5 km cells.
+        ((lat * 20.0).floor() as i64, (lon * 20.0).floor() as i64).hash(&mut h);
+    }
     let bb = bbox.map_or([lon, lat, lon, lat], |b| {
         [
             b[0].min(b[2]),
@@ -409,7 +429,9 @@ fn place(f: &Fields, p: &Map<String, Value>, rid: u64) -> Option<Indexed> {
             .and_then(Value::as_f64)
             .unwrap_or(0.0)
             .clamp(0.0, 1.0) as f32,
-        kind: kind as u8,
+        // The top bit marks a named place, so "house" (Photon's type for any addressed thing)
+        // ranks lower only when it's a bare address.
+        kind: kind as u8 | if fulls.is_empty() { 0 } else { NAMED },
         dedupe: h.finish(),
         bbox: bb.map(|x| x as f32),
     };

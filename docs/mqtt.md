@@ -38,8 +38,10 @@ password is the device token itself. The broker checks that:
 - it is a device token (`token_use`);
 - it names this username.
 
-A connection ends when its token expires, as with EMQX, so fetch a new token before then. A
-revoked or deleted device is disconnected at once.
+The broker also asks the registry that the device is still active, since a revoked device's
+token stays valid until it expires. A connection ends when its token expires, as with EMQX, so
+fetch a new token before then. A revoked or deleted device is disconnected at once, and can't
+sign in again.
 
 ## What a device may do
 
@@ -69,7 +71,7 @@ change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
 | Retained messages | Kept in Postgres (`mqtt.retained`), so desired config and release offers survive a restart. An empty retained payload clears one. |
 | Last will | Published when a connection drops without DISCONNECT. It must be a topic the device may publish to. |
 | Sessions | Clean sessions. A persistent one (`clean_session = false`) keeps its subscriptions and up to 1,000 queued QoS 1 messages for 2 hours. |
-| Takeover | The same client id connecting again closes the old connection; presence stays online. |
+| Takeover | The same client id signing in again as the same username closes the old connection; presence stays online. Another username with that client id is a different session, so no device can take over or resume another's. |
 | Keep-alive | A client silent for 1.5 × its keep-alive is disconnected. |
 
 **Limits** (`[mqtt]`):
@@ -77,10 +79,15 @@ change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
 - `max_packet_bytes`: 256 KiB. That allows Smart Access Control's preview frames, up to 200 KB.
 - `publish_rate`: 50 messages a second per client, with bursts of 4× that. Past it, messages are
   dropped and counted.
-- 100 subscriptions per client.
-- 100,000 retained messages.
-- **Reconnect throttling:** more than 15 connects a minute from one client id are refused for 5
-  minutes.
+- 100 subscriptions per client, and up to 100 filters in one SUBSCRIBE.
+- **Retained messages:** 100,000 and 64 MiB in all, and 100 per username. floord's own (desired
+  config, release offers) are always kept.
+- **Reconnect throttling:** more than 15 sign-ins a minute by one client (username and client
+  id) are refused for 5 minutes. They're counted only after the sign-in succeeds, so nobody can
+  get a device locked out by connecting as it.
+- **Failed sign-ins:** more than 30 a minute from one address are refused for 5 minutes.
+- **Slow clients:** a CONNECT must sign in within 10 s (64 KiB at most, its will included). A
+  client that takes over 30 s to read what it's sent is disconnected.
 
 **Not supported**, since no Floor device uses them:
 - shared subscriptions (`$share/…`);
@@ -114,5 +121,9 @@ device presence is in the console and `GET /v1/devices/{id}`.
 
 ## Memory
 
-The broker lives inside floord, which used 79 MB in all, idle, when measured. EMQX alone used
-287 MB idle.
+The broker lives inside floord. Measured on 2026-11-14:
+- **Idle:** floord used 53 MB in all, at 0.9 % of one core.
+- **Under load:** with 300 clients publishing 150 messages a second, it used 58 MB at 3.6 %,
+  and dropped nothing.
+
+EMQX alone used 287 MB idle.

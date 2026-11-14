@@ -1,0 +1,25 @@
+# VictoriaLogs: floord's own lines, and the journal that floord follows and ships.
+[Unit]
+Description=VictoriaLogs (Floor logs)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=victorialogs
+ExecStart=/usr/local/bin/victoria-logs-prod \
+    -storageDataPath=/var/lib/victorialogs \
+    -httpListenAddr=127.0.0.1:9428 \
+    -retentionPeriod=14d \
+    -loggerFormat=json
+Restart=always
+RestartSec=2
+SyslogIdentifier=victorialogs
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+MemoryHigh=192M
+MemoryMax=320M
+
+[Install]
+WantedBy=multi-user.target

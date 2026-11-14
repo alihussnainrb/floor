@@ -248,7 +248,14 @@ async fn set_admin_token(
 ) -> Result<Json<PlatformSettings>> {
     if !body.enabled {
         // Turning it off from an operator's own session proves that account works.
-        if !matches!(who, Principal::Operator { .. }) {
+        // A session, not a personal access token: a token says nothing about signing in.
+        if !matches!(
+            who,
+            Principal::Operator {
+                via_token: false,
+                ..
+            }
+        ) {
             return Err(Error::forbidden(
                 "sign in with your operator account to turn the admin token off, so you know it works",
             ));

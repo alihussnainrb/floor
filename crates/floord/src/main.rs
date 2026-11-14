@@ -73,6 +73,17 @@ async fn main() -> anyhow::Result<()> {
                 .as_deref()
                 .filter(|_| cfg.observability.ship_logs);
             telemetry::init_logging(&cfg.log, ship);
+            if let Some(url) = cfg.observability.victorialogs_url.as_deref()
+                && cfg.observability.journal
+            {
+                floor_ops::journal::follow(
+                    url,
+                    floor_ops::journal::JournalConfig {
+                        units: cfg.observability.journal_units.clone(),
+                        cursor_file: cfg.observability.journal_cursor.clone(),
+                    },
+                );
+            }
             serve(cfg).await
         }
     }
@@ -302,6 +313,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             preview_domain: cfg.deploys.preview_domain.clone(),
             scheme: cfg.deploys.scheme.clone(),
             docker_network: cfg.deploys.docker_network.clone(),
+            container_socket: cfg.containers.socket.clone(),
             registries: cfg
                 .deploys
                 .registries
@@ -367,6 +379,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             valhalla_url: cfg.maps.valhalla_url.clone(),
             data_project: cfg.maps.data_project.clone(),
             restart: cfg.maps.restart.clone(),
+            container_socket: cfg.containers.socket.clone(),
         },
     )
     .with_hub(realtime.hub.clone())

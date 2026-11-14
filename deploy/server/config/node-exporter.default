@@ -1,0 +1,2 @@
+# /etc/default/prometheus-node-exporter: on this machine only; VictoriaMetrics scrapes it.
+ARGS="--web.listen-address=127.0.0.1:9100 --collector.systemd"

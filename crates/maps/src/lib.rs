@@ -57,6 +57,8 @@ pub struct MapsConfig {
     pub data_project: Option<String>,
     /// Containers restarted after switching map data (Valhalla reads it at start).
     pub restart: Vec<String>,
+    /// The container engine's API for those restarts; unset: Podman's socket or Docker's.
+    pub container_socket: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -209,5 +211,28 @@ impl MapsState {
             }
         });
         Ok(())
+    }
+}
+
+/// The container engine's Docker-compatible API: `socket` when set (`unix:///run/podman/podman.sock`,
+/// a bare socket path, or `http://host:port`); else Podman's system socket when there is one (no
+/// daemon to keep running: systemd starts the API on demand); else Docker's usual place.
+pub fn connect_engine(socket: Option<&str>) -> Result<bollard::Docker, bollard::errors::Error> {
+    const PODMAN: &str = "/run/podman/podman.sock";
+    let found = socket.map(str::to_owned).or_else(|| {
+        std::path::Path::new(PODMAN)
+            .exists()
+            .then(|| format!("unix://{PODMAN}"))
+    });
+    match found.as_deref() {
+        Some(s) if s.starts_with("http://") || s.starts_with("tcp://") => {
+            bollard::Docker::connect_with_http(s, 120, bollard::API_DEFAULT_VERSION)
+        }
+        Some(s) => bollard::Docker::connect_with_socket(
+            s.strip_prefix("unix://").unwrap_or(s),
+            120,
+            bollard::API_DEFAULT_VERSION,
+        ),
+        None => bollard::Docker::connect_with_local_defaults(),
     }
 }

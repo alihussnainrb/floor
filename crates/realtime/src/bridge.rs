@@ -54,12 +54,34 @@ impl Authenticator for DeviceAuth {
             {
                 return Err(Refused::BadCredentials);
             }
+            // A revoked or deleted device's token stays valid until it expires: ask the
+            // registry, so it can't sign in again after being disconnected.
+            let device_id = claims["device_id"]
+                .as_str()
+                .or_else(|| {
+                    claims["sub"]
+                        .as_str()
+                        .and_then(|s| s.strip_prefix("device:"))
+                })
+                .and_then(|d| uuid::Uuid::parse_str(d).ok())
+                .ok_or(Refused::BadCredentials)?;
+            let status: Option<String> =
+                sqlx::query_scalar("SELECT status FROM devices.devices WHERE id = $1")
+                    .bind(device_id)
+                    .fetch_optional(&identity.db)
+                    .await
+                    .map_err(|_| Refused::NotAuthorized)?;
+            if status.as_deref() != Some("active") {
+                return Err(Refused::NotAuthorized);
+            }
+            // Every rule must be readable: dropping one (a deny, say) would allow more.
             let rules: Vec<Rule> = claims["acl"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(Rule::from_json)
-                .collect();
+                .map(Rule::from_json)
+                .collect::<Option<_>>()
+                .ok_or(Refused::NotAuthorized)?;
             if rules.is_empty() {
                 return Err(Refused::NotAuthorized);
             }

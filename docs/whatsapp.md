@@ -108,7 +108,9 @@ callback_url = "http://floord:8080/v1/whatsapp/openwa-events"
 ```
 
 - **Not configured:** without these settings WhatsApp is off.
-- **OpenWA runs next to floord** (`deploy/compose.yml`). It is never published to the internet.
+- **OpenWA runs next to floord:** a Podman quadlet on a server (`openwa.service`,
+  [server.md](server.md)), or `deploy/compose.yml` in development. It is never published to
+  the internet.
 - **Events endpoint:** OpenWA posts to `/v1/whatsapp/openwa-events`. That route takes no token;
   it checks the `X-OpenWA-Signature` HMAC-SHA256 of the body instead.
 - **OpenWA settings Floor relies on:**
@@ -121,3 +123,8 @@ callback_url = "http://floord:8080/v1/whatsapp/openwa-events"
 - **Ports:** OpenWA listens on `127.0.0.1:2785`, and `/api/docs` has its full API.
 - **Reaching floord:** floord runs on the host, so OpenWA reaches it through
   `host.docker.internal`.
+
+**On a server**, floord's API listens on 127.0.0.1 only. OpenWA's container maps floord's own
+hostname to the machine and calls back through the gateway, over TLS:
+`callback_url = "https://<floor host>/v1/whatsapp/openwa-events"`. `install.sh` writes the
+hostname into the quadlet ([server.md](server.md)).

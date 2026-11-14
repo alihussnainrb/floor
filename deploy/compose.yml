@@ -225,7 +225,6 @@ services:
       # Inlights Maps: map data on a volume Valhalla and Photon read too.
       FLOORD_MAPS__DATA_DIR: /maps
       FLOORD_MAPS__VALHALLA_URL: http://valhalla:8002
-      FLOORD_MAPS__PHOTON_URL: http://photon:2322
     volumes:
       - ./.data/maps:/maps
       # To restart Valhalla and Photon after switching map data ([maps] restart).

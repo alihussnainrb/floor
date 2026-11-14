@@ -21,8 +21,8 @@ Products stay on their current servers until Floor is ready for them, then move 
                    │      │      │       │      │       │
               Postgres  Valkey  MediaMTX  OpenWA  S3 (R2 / Garage)
             (Timescale,                            │
-             PostGIS,          ai worker (Rust + ONNX)   Vector → VictoriaMetrics,
-             pgvector)                                    VictoriaLogs → Grafana
+             PostGIS,          ai worker (Rust + ONNX)   VictoriaMetrics,
+             pgvector)                                    VictoriaLogs
 ```
 
 - **floord** holds every Floor module in one process, which keeps memory small (about
@@ -254,8 +254,11 @@ Operators sign in with their InLights account (email and password); the floord a
 
 - floord logs JSON to stdout and exposes Prometheus metrics on a private listener
   (`floor_http_requests_total`, `floor_http_request_duration_seconds`, `floor_build_info`).
-- Vector ships container logs to VictoriaLogs; VictoriaMetrics scrapes floord, MediaMTX
-  and Garage; Grafana reads both.
+- floord ships its own logs and, on a server, the system journal (every daemon's and
+  container's lines) to VictoriaLogs. VictoriaMetrics scrapes floord, MediaMTX and the node
+  exporter. Grafana is opt-in.
+- **No Docker in production.** The daemons are systemd services; OpenWA, Valhalla, apps and
+  previews run on Podman, which has no daemon ([server.md](server.md)).
 - Alert rules notify through `notify` (WhatsApp, email).
 
 ## Phase status

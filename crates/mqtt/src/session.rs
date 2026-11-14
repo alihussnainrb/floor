@@ -43,7 +43,8 @@ async fn read_packet<R: AsyncRead + Unpin>(
         match Packet::read(buf, max) {
             Ok(p) => return Ok(p),
             Err(rumqttc::mqttbytes::Error::InsufficientBytes(n)) => {
-                buf.reserve(n.max(1024));
+                // Grow as bytes arrive, not by what the header claims is coming.
+                buf.reserve(n.clamp(1024, 64 * 1024));
                 if r.read_buf(buf).await? == 0 {
                     bail!("connection closed");
                 }
@@ -51,6 +52,19 @@ async fn read_packet<R: AsyncRead + Unpin>(
             Err(e) => bail!("bad packet: {e:?}"),
         }
     }
+}
+
+/// The largest CONNECT read before sign-in (its will included).
+const MAX_CONNECT: usize = 64 * 1024;
+
+/// How long a write to a client may take before it is given up as too slow.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
+async fn send<W: AsyncWrite + Unpin>(wr: &mut W, bytes: &[u8]) -> anyhow::Result<()> {
+    tokio::time::timeout(WRITE_TIMEOUT, wr.write_all(bytes))
+        .await
+        .context("the client reads too slowly")??;
+    Ok(())
 }
 
 /// The protocol level a CONNECT asks for, read before parsing (3.1.1 is 4, 5.0 is 5).
@@ -177,7 +191,7 @@ where
         {
             return Ok(Err(level));
         }
-        read_packet(&mut rd, &mut buf, cfg.max_packet_bytes)
+        read_packet(&mut rd, &mut buf, MAX_CONNECT.min(cfg.max_packet_bytes))
             .await
             .map(Ok)
     })
@@ -189,7 +203,7 @@ where
         Err(level) => {
             // Only MQTT 3.1.1: refuse others plainly (the client may retry with 3.1.1).
             ConnAck::new(ConnectReturnCode::RefusedProtocolVersion, false).write(&mut out)?;
-            wr.write_all(&out).await?;
+            send(&mut wr, &out).await?;
             bail!("protocol level {level} isn't served");
         }
     };
@@ -200,8 +214,7 @@ where
     };
     let client_id = if connect.client_id.is_empty() {
         if !connect.clean_session {
-            wr.write_all(&refuse(ConnectReturnCode::BadClientId)?)
-                .await?;
+            send(&mut wr, &refuse(ConnectReturnCode::BadClientId)?).await?;
             bail!("an empty client id needs a clean session");
         }
         format!("auto-{}", inner.next_conn.fetch_add(1, Ordering::Relaxed))
@@ -209,36 +222,50 @@ where
         connect.client_id.clone()
     };
     if client_id.len() > 256 {
-        wr.write_all(&refuse(ConnectReturnCode::BadClientId)?)
-            .await?;
+        send(&mut wr, &refuse(ConnectReturnCode::BadClientId)?).await?;
         bail!("client id too long");
     }
     let (username, password) = match &connect.login {
         Some(l) => (Some(l.username.as_str()), Some(l.password.as_bytes())),
         None => (None, None),
     };
-    if !inner.flapping.allow(&client_id) {
-        wr.write_all(&refuse(ConnectReturnCode::ServiceUnavailable)?)
-            .await?;
-        bail!("{client_id} reconnects too often; refused for a while");
-    }
-    let grant: Grant = match inner
-        .auth
-        .authenticate(&client_id, username, password)
-        .await
+    // An address that keeps failing to sign in is refused for a while (before asking the
+    // authenticator again).
+    let addr_key = peer.map(|p| format!("addr {}", p.ip().to_canonical()));
+    if let Some(k) = &addr_key
+        && inner.flapping.banned(k)
     {
+        send(&mut wr, &refuse(ConnectReturnCode::ServiceUnavailable)?).await?;
+        bail!("{k} failed to sign in too often; refused for a while");
+    }
+    let signed_in = tokio::time::timeout(
+        cfg.connect_timeout,
+        inner.auth.authenticate(&client_id, username, password),
+    )
+    .await
+    .unwrap_or(Err(Refused::NotAuthorized));
+    let grant: Grant = match signed_in {
         Ok(g) => g,
         Err(why) => {
+            if let Some(k) = &addr_key {
+                inner.flapping.hit(k, crate::Flapping::FAILURES);
+            }
             inner.stats.auth_failures.fetch_add(1, Ordering::Relaxed);
             metrics::counter!("floor_mqtt_auth_failures_total").increment(1);
             let code = match why {
                 Refused::BadCredentials => ConnectReturnCode::BadUserNamePassword,
                 Refused::NotAuthorized => ConnectReturnCode::NotAuthorized,
             };
-            wr.write_all(&refuse(code)?).await?;
+            send(&mut wr, &refuse(code)?).await?;
             bail!("sign-in refused ({why:?})");
         }
     };
+    let key = crate::session_key(&grant.username, &client_id);
+    // Counted once signed in, so nobody else can get a device refused by connecting as it.
+    if !inner.flapping.hit(&key, crate::Flapping::CONNECTS) {
+        send(&mut wr, &refuse(ConnectReturnCode::ServiceUnavailable)?).await?;
+        bail!("{client_id} reconnects too often; refused for a while");
+    }
     // A will must be one the client could publish itself.
     let will = connect.last_will.clone().filter(|w| {
         topic::valid_name(&w.topic)
@@ -259,25 +286,25 @@ where
     let kick = Arc::new(Notify::new());
     let (session_present, resend, queued) = {
         let mut st = inner.state.lock().expect("broker lock");
-        // The same client id again: the old connection goes (§3.1.4).
-        if let Some(old) = st.online.remove(&client_id) {
+        // The same client (username and client id) again: the old connection goes (§3.1.4).
+        if let Some(old) = st.online.remove(&key) {
             old.kick.notify_one();
         }
-        let present = !connect.clean_session && st.sessions.contains_key(&client_id);
+        let present = !connect.clean_session && st.sessions.contains_key(&key);
         if connect.clean_session
-            && let Some(old) = st.sessions.remove(&client_id)
+            && let Some(old) = st.sessions.remove(&key)
         {
             for f in old.subscriptions.keys() {
-                st.subs.remove(f, &client_id);
+                st.subs.remove(f, &key);
             }
         }
-        let s = st.sessions.entry(client_id.clone()).or_default();
+        let s = st.sessions.entry(key.clone()).or_default();
         s.persistent = !connect.clean_session;
         s.offline_since = None;
         let resend = std::mem::take(&mut s.inflight);
         let queued: Vec<Delivery> = s.queued.drain(..).collect();
         st.online.insert(
-            client_id.clone(),
+            key.clone(),
             Online {
                 conn,
                 username: grant.username.clone(),
@@ -289,7 +316,7 @@ where
     };
     out.clear();
     ConnAck::new(ConnectReturnCode::Success, session_present).write(&mut out)?;
-    wr.write_all(&out).await?;
+    send(&mut wr, &out).await?;
     if let Some(hook) = &inner.hooks.connected {
         hook(&client_id, &grant.username, peer);
     }
@@ -298,6 +325,7 @@ where
     let result = connected(
         &broker,
         &client_id,
+        &key,
         &grant,
         connect.keep_alive,
         &mut rd,
@@ -315,12 +343,12 @@ where
     let still_ours = {
         let mut st = inner.state.lock().expect("broker lock");
         // Unless a newer connection took this client id over.
-        let ours = st.online.get(&client_id).is_some_and(|o| o.conn == conn);
+        let ours = st.online.get(&key).is_some_and(|o| o.conn == conn);
         if ours {
-            st.online.remove(&client_id);
-            let persistent = st.sessions.get(&client_id).is_some_and(|s| s.persistent);
+            st.online.remove(&key);
+            let persistent = st.sessions.get(&key).is_some_and(|s| s.persistent);
             if persistent {
-                if let Some(s) = st.sessions.get_mut(&client_id) {
+                if let Some(s) = st.sessions.get_mut(&key) {
                     s.offline_since = Some(Instant::now());
                     // What was still waiting goes back into the session.
                     while let Ok(d) = rx.try_recv() {
@@ -329,9 +357,9 @@ where
                         }
                     }
                 }
-            } else if let Some(s) = st.sessions.remove(&client_id) {
+            } else if let Some(s) = st.sessions.remove(&key) {
                 for f in s.subscriptions.keys() {
-                    st.subs.remove(f, &client_id);
+                    st.subs.remove(f, &key);
                 }
             }
         }
@@ -361,6 +389,7 @@ where
 async fn connected<R, W>(
     broker: &Broker,
     client_id: &str,
+    key: &str,
     grant: &Grant,
     keep_alive: u16,
     rd: &mut R,
@@ -415,7 +444,7 @@ where
         inflight.push((pkid, d));
     }
     if !out.is_empty() {
-        wr.write_all(&out).await?;
+        send(wr, &out).await?;
         out.clear();
     }
 
@@ -437,7 +466,7 @@ where
             inner.stats.messages_out.fetch_add(1, Ordering::Relaxed);
         }
         if !out.is_empty() {
-            wr.write_all(&out).await?;
+            send(wr, &out).await?;
             out.clear();
         }
 
@@ -457,11 +486,11 @@ where
         tokio::select! {
             biased;
             () = kick.notified() => {
-                save_inflight(broker, client_id, inflight, waiting);
+                save_inflight(broker, key, inflight, waiting);
                 bail!("closed: taken over or shut down");
             }
             () = expiry => {
-                save_inflight(broker, client_id, inflight, waiting);
+                save_inflight(broker, key, inflight, waiting);
                 bail!("its token expired");
             }
             d = rx.recv() => {
@@ -480,7 +509,7 @@ where
                         p
                     }
                     Err(e) => {
-                        save_inflight(broker, client_id, inflight, waiting);
+                        save_inflight(broker, key, inflight, waiting);
                         return Err(e);
                     }
                 };
@@ -542,10 +571,16 @@ where
                     Packet::Subscribe(s) => {
                         let mut codes = Vec::with_capacity(s.filters.len());
                         let mut retained: Vec<Delivery> = Vec::new();
+                        // The same filter twice in one SUBSCRIBE replays its retained messages once.
+                        let mut seen: HashSet<&str> = HashSet::new();
                         {
                             let mut st = inner.state.lock().expect("broker lock");
-                            for f in &s.filters {
-                                let count = st.sessions.get(client_id).map_or(0, |x| x.subscriptions.len());
+                            for (i, f) in s.filters.iter().enumerate() {
+                                if i >= cfg.max_subscriptions {
+                                    codes.push(SubscribeReasonCode::Failure);
+                                    continue;
+                                }
+                                let count = st.sessions.get(key).map_or(0, |x| x.subscriptions.len());
                                 let ok = topic::valid_filter(&f.path)
                                     && topic::permits(
                                         &grant.rules,
@@ -557,24 +592,24 @@ where
                                         },
                                     )
                                     && (count < cfg.max_subscriptions
-                                        || st.sessions.get(client_id).is_some_and(|x| x.subscriptions.contains_key(&f.path)));
+                                        || st.sessions.get(key).is_some_and(|x| x.subscriptions.contains_key(&f.path)));
                                 if !ok {
                                     inner.stats.denied.fetch_add(1, Ordering::Relaxed);
                                     codes.push(SubscribeReasonCode::Failure);
                                     continue;
                                 }
                                 let granted = level(f.qos).min(1);
-                                st.subs.insert(&f.path, client_id, granted);
-                                if let Some(x) = st.sessions.get_mut(client_id) {
+                                st.subs.insert(&f.path, key, granted);
+                                if let Some(x) = st.sessions.get_mut(key) {
                                     x.subscriptions.insert(f.path.clone(), granted);
                                 }
                                 codes.push(SubscribeReasonCode::Success(qos_of(granted)));
-                                for (t, (payload, q)) in &st.retained {
-                                    if topic::matches(&f.path, t) {
+                                if seen.insert(f.path.as_str()) {
+                                    for (t, r) in st.retained_for(&f.path) {
                                         retained.push(Delivery {
-                                            topic: t.clone(),
-                                            payload: payload.clone(),
-                                            qos: (*q).min(granted),
+                                            topic: t,
+                                            payload: r.payload,
+                                            qos: r.qos.min(granted),
                                             retain: true,
                                         });
                                     }
@@ -588,8 +623,8 @@ where
                         {
                             let mut st = inner.state.lock().expect("broker lock");
                             for t in &u.topics {
-                                st.subs.remove(t, client_id);
-                                if let Some(x) = st.sessions.get_mut(client_id) {
+                                st.subs.remove(t, key);
+                                if let Some(x) = st.sessions.get_mut(key) {
                                     x.subscriptions.remove(t);
                                 }
                             }
@@ -600,22 +635,22 @@ where
                         PingResp.write(&mut out).map_err(|e| anyhow!("{e:?}"))?;
                     }
                     Packet::Disconnect => {
-                        save_inflight(broker, client_id, inflight, waiting);
+                        save_inflight(broker, key, inflight, waiting);
                         return Ok(true);
                     }
                     Packet::Connect(_) => {
                         // A second CONNECT is a protocol violation (§3.1.0).
-                        save_inflight(broker, client_id, inflight, waiting);
+                        save_inflight(broker, key, inflight, waiting);
                         bail!("a second CONNECT");
                     }
                     Packet::ConnAck(_) | Packet::SubAck(_) | Packet::UnsubAck(_) | Packet::PingResp => {
-                        save_inflight(broker, client_id, inflight, waiting);
+                        save_inflight(broker, key, inflight, waiting);
                         bail!("a server packet from a client");
                     }
                 }
             }
             () = idle_sleep => {
-                save_inflight(broker, client_id, inflight, waiting);
+                save_inflight(broker, key, inflight, waiting);
                 bail!("keep-alive lapsed");
             }
         }
@@ -625,12 +660,12 @@ where
 /// A persistent session keeps what wasn't acknowledged or sent, for its next connection.
 fn save_inflight(
     broker: &Broker,
-    client_id: &str,
+    key: &str,
     inflight: Vec<(u16, Delivery)>,
     waiting: std::collections::VecDeque<Delivery>,
 ) {
     let mut st = broker.inner.state.lock().expect("broker lock");
-    if let Some(s) = st.sessions.get_mut(client_id)
+    if let Some(s) = st.sessions.get_mut(key)
         && s.persistent
     {
         s.inflight = inflight;

@@ -348,3 +348,174 @@ async fn proxy_header_from_the_gateway_gives_the_device_address() {
     let addrs = heard.addresses.lock().unwrap().clone();
     assert_eq!(addrs, [Some("203.0.113.5:4242".parse().unwrap())]);
 }
+
+/// Another token naming a device's client id gets a session of its own: it can't close the
+/// device's connection, resume its session or read what was queued for it.
+#[tokio::test]
+async fn a_client_id_is_no_way_into_someone_elses_session() {
+    let (b, port, heard) = broker().await;
+    let mut o = MqttOptions::new("gw1", "127.0.0.1", port);
+    o.set_credentials("sl:GW-1", "ok");
+    o.set_clean_session(false);
+    let (gw, mut el) = AsyncClient::new(o.clone(), 8);
+    connect(&mut el).await.unwrap();
+    gw.subscribe("sl/GW-1/cmd", QoS::AtLeastOnce).await.unwrap();
+    let _ = received(&mut el, Duration::from_millis(200)).await;
+
+    // Another device, same client id, persistent session asked for.
+    let mut other = MqttOptions::new("gw1", "127.0.0.1", port);
+    other.set_credentials("sl:GW-2", "ok");
+    other.set_clean_session(false);
+    let (_x, mut xel) = AsyncClient::new(other, 8);
+    connect(&mut xel).await.unwrap();
+    let x_spin = spin(xel);
+
+    // The first device is still connected, and still gets its commands.
+    b.publish("sl/GW-1/cmd", Bytes::from_static(b"one"), 1, false)
+        .await
+        .unwrap();
+    let got = received(&mut el, Duration::from_millis(400)).await;
+    assert_eq!(got, [("sl/GW-1/cmd".to_owned(), b"one".to_vec(), false)]);
+    assert!(
+        !heard
+            .disconnected
+            .lock()
+            .unwrap()
+            .contains(&"sl:GW-1".to_owned())
+    );
+
+    // While the device is away, what's queued for it stays its own.
+    gw.disconnect().await.unwrap();
+    let _ = received(&mut el, Duration::from_millis(200)).await;
+    drop(el);
+    b.publish("sl/GW-1/cmd", Bytes::from_static(b"two"), 1, false)
+        .await
+        .unwrap();
+    x_spin.abort();
+    let mut other = MqttOptions::new("gw1", "127.0.0.1", port);
+    other.set_credentials("sl:GW-2", "ok");
+    other.set_clean_session(false);
+    let (_x, mut xel) = AsyncClient::new(other, 8);
+    connect(&mut xel).await.unwrap();
+    assert!(
+        received(&mut xel, Duration::from_millis(400))
+            .await
+            .is_empty()
+    );
+    let (_gw, mut el) = AsyncClient::new(o, 8);
+    connect(&mut el).await.unwrap();
+    let got = received(&mut el, Duration::from_millis(400)).await;
+    assert_eq!(got, [("sl/GW-1/cmd".to_owned(), b"two".to_vec(), false)]);
+}
+
+/// Reconnect limits count signed-in clients only; failed sign-ins are limited per address.
+#[tokio::test]
+async fn reconnect_limits_are_per_signed_in_client() {
+    let (_b, port, _) = broker().await;
+    // Someone without the token hammering the device's client id doesn't lock it out...
+    for _ in 0..(Flapping::CONNECTS + 2) {
+        let (_c, mut el) = client(port, "gw1", "sl:GW-1", "nope");
+        assert!(connect(&mut el).await.is_err());
+    }
+    // ...though their address is refused once it has failed too often.
+    for _ in 0..Flapping::FAILURES {
+        let (_c, mut el) = client(port, "gw1", "sl:GW-1", "nope");
+        let _ = connect(&mut el).await;
+    }
+    let (_c, mut el) = client(port, "gw1", "sl:GW-1", "ok");
+    assert!(
+        connect(&mut el)
+            .await
+            .unwrap_err()
+            .contains("ServiceUnavailable")
+    );
+}
+
+#[test]
+fn flapping_counts_and_bans_per_key() {
+    let f = Flapping::default();
+    for _ in 0..3 {
+        assert!(f.hit("a", 3));
+    }
+    assert!(!f.hit("a", 3));
+    assert!(f.banned("a"));
+    assert!(!f.banned("b"));
+    assert!(f.hit("b", 3));
+}
+
+#[test]
+fn retained_limits_spare_floord() {
+    let cfg = Config {
+        max_retained: 4,
+        max_retained_bytes: 64,
+        max_retained_per_client: 2,
+        ..Config::default()
+    };
+    let mut st = State::default();
+    let b = |s: &'static str| Bytes::from_static(s.as_bytes());
+    // A client keeps up to its share, and may replace its own.
+    assert!(st.keep_retained(&cfg, "sl/A/1", b("x"), 1, Some("sl:A")));
+    assert!(st.keep_retained(&cfg, "sl/A/2", b("x"), 1, Some("sl:A")));
+    assert!(!st.keep_retained(&cfg, "sl/A/3", b("x"), 1, Some("sl:A")));
+    assert!(st.keep_retained(&cfg, "sl/A/1", b("yy"), 1, Some("sl:A")));
+    // Nobody may pass the byte budget...
+    assert!(!st.keep_retained(&cfg, "sl/B/1", Bytes::from(vec![0u8; 60]), 1, Some("sl:B")));
+    // ...except floord, which also passes the count.
+    assert!(st.keep_retained(&cfg, "sl/B/cfg", Bytes::from(vec![0u8; 60]), 1, None));
+    assert!(st.keep_retained(&cfg, "sl/C/cfg", b("z"), 1, None));
+    assert!(st.keep_retained(&cfg, "sl/D/cfg", b("z"), 1, None));
+    assert_eq!(st.retained.len(), 5);
+    // Clearing gives the share back.
+    st.forget_retained("sl/A/1");
+    assert_eq!(st.retained_by.get("sl:A"), Some(&1));
+    let total: usize = st
+        .retained
+        .iter()
+        .map(|(t, r)| t.len() + r.payload.len())
+        .sum();
+    assert_eq!(st.retained_bytes, total);
+}
+
+#[test]
+fn retained_found_by_the_filters_prefix() {
+    let cfg = Config::default();
+    let mut st = State::default();
+    for t in ["sl/A/cfg", "sl/A/x/y", "sl/AB/cfg", "sl/B/cfg", "other"] {
+        st.keep_retained(&cfg, t, Bytes::from_static(b"1"), 1, None);
+    }
+    let topics = |f: &str| {
+        st.retained_for(f)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(topics("sl/A/#"), ["sl/A/cfg", "sl/A/x/y"]);
+    assert_eq!(topics("sl/+/cfg"), ["sl/A/cfg", "sl/AB/cfg", "sl/B/cfg"]);
+    assert_eq!(topics("sl/B/cfg"), ["sl/B/cfg"]);
+    assert_eq!(topics("#").len(), 5);
+    assert!(topics("sl/C/#").is_empty());
+}
+
+#[test]
+fn unreadable_rule_qualifiers_make_the_rule_unreadable() {
+    let rule = |v: serde_json::Value| Rule::from_json(&v);
+    let base = |extra: serde_json::Value| {
+        let mut v =
+            serde_json::json!({ "permission": "deny", "action": "publish", "topic": "sl/#" });
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        v
+    };
+    assert!(rule(base(serde_json::json!({}))).is_some());
+    assert_eq!(
+        rule(base(serde_json::json!({ "qos": [0, 1] })))
+            .unwrap()
+            .qos,
+        Some(vec![0, 1])
+    );
+    // 256 isn't QoS 0, and "yes" isn't a retain flag: no rule, rather than a looser one.
+    assert!(rule(base(serde_json::json!({ "qos": 256 }))).is_none());
+    assert!(rule(base(serde_json::json!({ "qos": [1, "x"] }))).is_none());
+    assert!(rule(base(serde_json::json!({ "retain": "yes" }))).is_none());
+}

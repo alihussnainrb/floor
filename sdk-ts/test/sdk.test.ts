@@ -110,6 +110,50 @@ describe('client', () => {
     await expect(floor.workers.invoke('gone')).rejects.toThrow('no running worker')
   })
 
+  test('no . or .. segments reach another route', async () => {
+    const f = fake(() => new Response('ok', { headers: { 'x-floor-worker': '1' } }))
+    const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'tok', fetch: f.fetch })
+    for (const path of ['/../../kv/secret', '/a/%2e%2e/b', '/./x', '..']) {
+      await expect(floor.workers.invoke('hello', path)).rejects.toThrow('. or ..')
+    }
+    await expect(floor.workers.invoke('..', '/')).rejects.toThrow("can't be a name")
+    expect(f.seen).toHaveLength(0)
+    // Ordinary paths, queries with dots included, go as written.
+    await floor.workers.invoke('hello', '/api/v1.2/items?next=../x')
+    expect(new URL(f.seen[0]!.url).pathname).toBe('/v1/projects/sl/workers/hello/invoke/api/v1.2/items')
+  })
+
+  test('realtime: a handler that throws drops its connection; close() ends the wait', async () => {
+    let opened = 0
+    let aborted = 0
+    const f = fake((req) => {
+      opened++
+      req.signal.addEventListener('abort', () => aborted++)
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode('data: {"channel":"a","data":1}\n\n'))
+        },
+      })
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+    })
+    const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'tok', fetch: f.fetch })
+    const errors: unknown[] = []
+    const sub = floor.realtime.subscribe(['a'], {
+      onMessage: () => {
+        throw new Error('handler broke')
+      },
+      onError: (e) => errors.push(e),
+    })
+    await new Promise((r) => setTimeout(r, 100))
+    expect(opened).toBe(1)
+    expect(aborted).toBe(1)
+    expect(String(errors[0])).toContain('handler broke')
+    const t = Date.now()
+    sub.close()
+    await sub.done
+    expect(Date.now() - t).toBeLessThan(500)
+  })
+
   test('errors carry floord’s code and message', async () => {
     const f = fake(() => json({ error: { code: 'forbidden', message: 'this token belongs to another project' } }, 403))
     const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'x', fetch: f.fetch })

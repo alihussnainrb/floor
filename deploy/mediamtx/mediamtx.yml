@@ -9,8 +9,12 @@ metricsAddress: :9998
 
 rtsp: yes
 rtspAddress: :8554
+# Over TCP only: floord reads it for snapshots, so no RTP/RTCP ports over UDP.
+rtspTransports: [tcp]
 rtmp: no
 hls: no
+# Media over QUIC (on by default since 1.21): not used.
+moq: no
 srt: yes
 srtAddress: :8890
 webrtc: yes

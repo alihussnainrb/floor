@@ -111,9 +111,15 @@ pub(crate) async fn upload_finished(s: &MediaState) -> anyhow::Result<()> {
         .await
         {
             Ok(u) => u,
-            Err(e) => {
+            // No blob storage at all: nothing to upload to, for anyone.
+            Err(e) if data.blob.is_none() => {
                 tracing::debug!(error = %e, "recordings stay on MediaMTX's disk: no blob storage");
                 return Ok(());
+            }
+            // One project full (or its storage refusing): its segments wait, the rest go on.
+            Err(e) => {
+                tracing::warn!(project = %slug, camera = %name, error = %e, "a recording segment can't be uploaded yet");
+                continue;
             }
         };
         let mut req = s.http.put(&signed.url).timeout(Duration::from_secs(600));

@@ -26,13 +26,19 @@ pub struct ShipLayer {
 
 /// Start shipping to `url` (`http://victorialogs:9428`); call inside the tokio runtime.
 pub fn layer(url: &str) -> ShipLayer {
+    ShipLayer { tx: sender(url) }
+}
+
+/// A queue of JSON lines (with `_msg`, `_time` and `service`) sent to VictoriaLogs at `url` in
+/// batches; call inside the tokio runtime.
+pub fn sender(url: &str) -> mpsc::Sender<String> {
     let (tx, rx) = mpsc::channel(QUEUE);
     let endpoint = format!(
         "{}/insert/jsonline?_stream_fields=service&_msg_field=_msg&_time_field=_time",
         url.trim_end_matches('/')
     );
     tokio::spawn(send(endpoint, rx));
-    ShipLayer { tx }
+    tx
 }
 
 async fn send(endpoint: String, mut rx: mpsc::Receiver<String>) {

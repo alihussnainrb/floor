@@ -9,7 +9,7 @@ Three kinds of target:
 | Kind | What Floor runs | How it's served |
 |---|---|---|
 | `site` | The built files (an SPA, a dashboard), stored in blob storage | floord itself, behind a gateway route for the hostname |
-| `app` | A container image CI built and pushed | Docker on the Floor server, behind a gateway route to the container |
+| `app` | A container image CI built and pushed | Podman on the Floor server (any engine with Docker's API), behind a gateway route to the container |
 | `worker` | A WebAssembly component | The workers runtime; a gateway route if it has a hostname |
 
 ## floor.toml
@@ -204,7 +204,7 @@ floor deployments vars sl
 preview_domain = "preview.inlights.ai"     # unset: previews are off
 scheme = "https"
 docker_network = "floor_default"           # floord in compose: apps on its network, by name
-apps = true                                # ask Docker to run apps
+apps = true                                # run apps on the container engine
 github_audience = "https://floor.inlights.ai"   # default server.public_url
 
 [deploys.github_app]
@@ -223,9 +223,18 @@ username = "inlights-bot"
 password = "…"                             # a read-only package token
 ```
 
-floord reaches Docker through its socket (`/var/run/docker.sock`, or Docker Desktop's pipe). When
-floord runs in compose, mount the socket and set `docker_network` so the gateway reaches apps by
-container name.
+floord runs apps through a container engine's Docker-compatible API:
+
+```toml
+[containers]
+socket = "unix:///run/podman/podman.sock"   # unset: Podman's socket if there is one, else Docker's
+```
+
+- **On a server** it's Podman ([server.md](server.md#containers)). Its API starts when floord
+  connects, and each app is published on 127.0.0.1.
+- **In development** it's Docker's socket or Docker Desktop's pipe.
+- **floord in compose:** mount the socket and set `docker_network`, so the gateway reaches
+  apps by container name.
 
 ## API
 

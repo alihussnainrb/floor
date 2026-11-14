@@ -34,6 +34,8 @@ pub struct DeploysConfig {
     /// Run apps on this Docker network and reach them by container name (floord in compose);
     /// unset publishes each app on 127.0.0.1 and reaches it there (floord on the host).
     pub docker_network: Option<String>,
+    /// The container engine's API (see [`connect_engine`]); unset: Podman's socket or Docker's.
+    pub container_socket: Option<String>,
     /// Registry credentials for pulling private images: (server, username, password).
     pub registries: Vec<(String, String, String)>,
     /// GitHub Actions OIDC: the issuer and the audience CI asks for (floord's public URL).
@@ -51,6 +53,7 @@ impl Default for DeploysConfig {
             preview_domain: None,
             scheme: "http".into(),
             docker_network: None,
+            container_socket: None,
             registries: Vec::new(),
             github_issuer: oidc::GITHUB_ISSUER.into(),
             github_audience: String::new(),
@@ -99,10 +102,10 @@ impl DeploysState {
         gateway: floor_gateway::GatewayState,
     ) -> anyhow::Result<Self> {
         let docker = if config.apps {
-            match bollard::Docker::connect_with_local_defaults() {
+            match connect_engine(config.container_socket.as_deref()) {
                 Ok(d) => Some(d),
                 Err(e) => {
-                    tracing::warn!(error = %e, "Docker isn't reachable; app deploys are off");
+                    tracing::warn!(error = %e, "no container engine (Podman or Docker); app deploys are off");
                     None
                 }
             }
@@ -215,7 +218,12 @@ impl DeploysState {
                     error = CASE WHEN status = 'deploying'
                                  THEN 'it stopped part way; deploy again'
                                  ELSE 'nothing was uploaded within a day' END
-              WHERE (status = 'deploying' AND created_at < now() - interval '1 hour')
+              WHERE (status = 'deploying' AND created_at < now() - interval '1 hour'
+                     -- Deploying for an hour with nothing logged, not created an hour ago
+                     -- (it may have waited for its upload most of that).
+                     AND NOT EXISTS (SELECT 1 FROM deploys.events e
+                                      WHERE e.deployment_id = deployments.id
+                                        AND e.at > now() - interval '1 hour'))
                  OR (status = 'pending' AND created_at < now() - interval '1 day')",
         )
         .execute(&self.db)
@@ -226,4 +234,33 @@ impl DeploysState {
         }
         Ok(())
     }
+}
+
+/// The container engine's Docker-compatible API: `socket` when set (`unix:///run/podman/podman.sock`,
+/// a bare socket path, or `http://host:port`); else Podman's system socket when there is one (no
+/// daemon to keep running: systemd starts the API on demand); else Docker's usual place.
+pub fn connect_engine(socket: Option<&str>) -> Result<bollard::Docker, bollard::errors::Error> {
+    const PODMAN: &str = "/run/podman/podman.sock";
+    let found = socket.map(str::to_owned).or_else(|| {
+        std::path::Path::new(PODMAN)
+            .exists()
+            .then(|| format!("unix://{PODMAN}"))
+    });
+    match found.as_deref() {
+        Some(s) if s.starts_with("http://") || s.starts_with("tcp://") => {
+            bollard::Docker::connect_with_http(s, 120, bollard::API_DEFAULT_VERSION)
+        }
+        Some(s) => bollard::Docker::connect_with_socket(
+            s.strip_prefix("unix://").unwrap_or(s),
+            120,
+            bollard::API_DEFAULT_VERSION,
+        ),
+        None => bollard::Docker::connect_with_local_defaults(),
+    }
+}
+
+/// Whether floord itself runs in a container (and can reach others by name on a shared network).
+pub fn in_container() -> bool {
+    std::path::Path::new("/.dockerenv").exists()
+        || std::path::Path::new("/run/.containerenv").exists()
 }

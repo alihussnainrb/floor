@@ -1,0 +1,26 @@
+# /etc/containers/systemd/valhalla.container: routes for Inlights Maps (docs/maps.md).
+# Reads the map data floord keeps in /var/lib/floor/maps; floord restarts it after a switch
+# ([maps] restart = ["valhalla"]).
+[Unit]
+Description=Valhalla (Floor maps routes)
+After=network-online.target
+
+[Container]
+ContainerName=valhalla
+Image=ghcr.io/valhalla/valhalla:3.9.0
+Entrypoint=valhalla_service
+Exec=/maps/current/valhalla/valhalla.json 2
+Volume=/var/lib/floor/maps:/maps:ro
+PublishPort=127.0.0.1:8002:8002
+NoNewPrivileges=true
+DropCapability=NET_RAW
+PodmanArgs=--memory=768m --pids-limit=256
+
+[Service]
+Restart=always
+RestartSec=5
+# The first start pulls the image.
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

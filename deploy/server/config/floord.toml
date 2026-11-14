@@ -1,0 +1,92 @@
+# /etc/floor/floord.toml: floord on a Floor server (systemd, no Docker). Secrets are not here:
+# they come from /etc/floor/floord.env (FLOORD_SECURITY__MASTER_KEY and the rest), which
+# install.sh writes. See docs/server.md.
+
+[server]
+listen = "127.0.0.1:8080"
+public_url = "https://floor.inlights.ai"
+metrics_listen = "127.0.0.1:9464"
+console_dir = "/usr/share/floor/console"
+
+[database]
+# url: FLOORD_DATABASE__URL (postgres://floor:…@127.0.0.1:5432/floor)
+
+[data]
+postgres_host = "127.0.0.1:5432"
+valkey_host = "127.0.0.1:6379"
+# valkey_url: FLOORD_DATA__VALKEY_URL
+
+[data.backups]
+repository = "Cloudflare R2 · floor-backups"
+
+[data.blob]
+provider = "Cloudflare R2"
+endpoint = "https://<account-id>.r2.cloudflarestorage.com"
+region = "auto"
+bucket = "floor"
+# access_key_id, secret_access_key: FLOORD_DATA__BLOB__*
+
+[mqtt]
+listen = "127.0.0.1:1883"
+
+[gateway]
+http = "0.0.0.0:80"
+https = "0.0.0.0:443"
+mqtts = "0.0.0.0:8883"
+media_upstream = "http://127.0.0.1:8889"
+mqtt_upstream = "127.0.0.1:1883"
+trusted_proxies = ["cloudflare"]
+
+[gateway.acme]
+contact = ["mailto:ops@inlights.ai"]
+
+# The container engine: Podman's socket (systemd starts the API on demand). Any engine with
+# Docker's API works here.
+[containers]
+socket = "unix:///run/podman/podman.sock"
+
+[deploys]
+preview_domain = "preview.inlights.ai"
+scheme = "https"
+
+[maps]
+hostnames = ["maps.inlights.ai"]
+public_url = "https://maps.inlights.ai"
+data_dir = "/var/lib/floor/maps"
+data_project = "maps"
+valhalla_url = "http://127.0.0.1:8002"
+restart = ["valhalla"]
+
+[media]
+api_url = "http://127.0.0.1:9997"
+whep_base = "https://media.inlights.ai"
+rtsp_url = "rtsp://127.0.0.1:8554"
+ffmpeg = "/usr/bin/ffmpeg"
+# MediaMTX runs on this machine, so both see the same folder.
+mtx_recordings_path = "/var/lib/floor/recordings"
+recordings_dir = "/var/lib/floor/recordings"
+segment = "5m"
+
+[notify]
+relay = "Amazon SES"
+# smtp_url: FLOORD_NOTIFY__SMTP_URL
+
+[notify.whatsapp]
+openwa_url = "http://127.0.0.1:2785"
+# Through the gateway: OpenWA's container maps this hostname to this machine.
+callback_url = "https://floor.inlights.ai/v1/whatsapp/openwa-events"
+# api_key, webhook_secret: FLOORD_NOTIFY__WHATSAPP__*
+
+[notify.push]
+expo_url = "https://exp.host"
+
+[observability]
+victoriametrics_url = "http://127.0.0.1:8428"
+victorialogs_url = "http://127.0.0.1:9428"
+# The daemons' and containers' logs from the journal, so no log agent runs.
+journal = true
+journal_cursor = "/var/lib/floor/journal.cursor"
+
+[log]
+format = "json"
+filter = "info"

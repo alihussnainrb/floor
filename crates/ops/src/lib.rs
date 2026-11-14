@@ -5,6 +5,7 @@
 pub mod alerts;
 pub mod audit;
 pub mod http;
+pub mod journal;
 pub mod logs;
 pub mod metrics;
 pub mod ship;

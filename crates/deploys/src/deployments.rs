@@ -640,6 +640,8 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
                 },
             )
             .await?;
+            // It serves now: whatever fails after this mustn't stop it.
+            *new_container = None;
             event(s, p.id, "info", format!("Serving {h}")).await;
             Some(format!("{}://{h}", s.config.scheme))
         }
@@ -656,6 +658,7 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
             .bind(p.id)
             .execute(&s.db)
             .await?;
+            *new_container = None;
             None
         }
     };
