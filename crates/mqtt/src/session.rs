@@ -68,12 +68,23 @@ fn connect_level(buf: &[u8]) -> Option<u8> {
 
 const PROXY_SIG: [u8; 12] = *b"\r\n\r\n\0\r\nQUIT\n";
 
-/// Whether a connection starts with a PROXY protocol v2 header.
+/// Whether a connection starts with a PROXY protocol v2 header. A peek may see only part of
+/// it while the rest is still arriving: look again while what's there matches.
 pub(crate) async fn has_proxy_v2(tcp: &tokio::net::TcpStream) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let mut peek = [0u8; 12];
-    match tokio::time::timeout(Duration::from_secs(5), tcp.peek(&mut peek)).await {
-        Ok(Ok(12)) => peek == PROXY_SIG,
-        _ => false,
+    loop {
+        let n = match tokio::time::timeout_at(deadline, tcp.peek(&mut peek)).await {
+            Ok(Ok(n)) => n,
+            _ => return false,
+        };
+        if n == 0 || peek[..n] != PROXY_SIG[..n] {
+            return false;
+        }
+        if n == PROXY_SIG.len() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 

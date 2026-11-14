@@ -13,8 +13,8 @@ process. There is no `$SYS` topic, REST API or second login to keep in step.
 - **Plain MQTT:** `[mqtt] listen`, `127.0.0.1:1883` by default. It serves this machine (the
   gateway) and, if you open it, the local network.
 
-In production, set `[gateway] mqtt_proxy_protocol = true`. The gateway then passes on each
-device's address, so presence shows it; without it every MQTTS device appears as `127.0.0.1`.
+The gateway passes on each device's address (`[gateway] mqtt_proxy_protocol`, on by default),
+so presence shows it. Turned off, every MQTTS device would appear as `127.0.0.1`.
 
 **Tested with the products' own clients** (2026-11-14), all with real Floor device tokens:
 - **Floor's simulator** (rumqttc), on plain MQTT: enrolment, approval, token, access rules,

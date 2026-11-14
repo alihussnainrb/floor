@@ -111,8 +111,9 @@ device token ([mqtt.md](mqtt.md)).
 
 - **Hostname check.** The gateway only accepts TLS for hostnames with an `mqtt` route.
 - **Broker connection.** It connects to `mqtt_upstream` and passes the bytes both ways.
-- **Device addresses.** With `mqtt_proxy_protocol = true`, the broker sees each device's real
-  address (it believes a PROXY header only from this machine).
+- **Device addresses.** `mqtt_proxy_protocol` (on by default) sends a PROXY v2 header, so the
+  broker sees each device's real address. The broker believes the header only from this
+  machine.
 - **Status.** `floor gateway status` shows open connections.
 
 ## Access logs and traffic
@@ -141,7 +142,7 @@ https = "0.0.0.0:443"
 mqtts = "0.0.0.0:8883"
 media_upstream = "http://127.0.0.1:8889"
 mqtt_upstream = "127.0.0.1:1883"
-# mqtt_proxy_protocol = true
+mqtt_proxy_protocol = true                   # devices' addresses to the broker (the default)
 # floor_upstream = "http://127.0.0.1:8080"   # defaults to server.listen
 # redirect_http = true
 # upstream_timeout = "60s"

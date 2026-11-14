@@ -369,7 +369,13 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     .await
     .unwrap();
     let echoed = mqtts(ports.mqtts, "mqtt.test", &chain).await.unwrap();
-    assert_eq!(echoed, b"\x10\x0cMQTT-ish");
+    // A PROXY v2 header first (on by default: 16 bytes and two IPv4 addresses with ports), so
+    // the broker learns the device's address, then the device's own bytes.
+    assert!(
+        echoed.starts_with(b"\r\n\r\n\0\r\nQUIT\n\x21\x11"),
+        "{echoed:?}"
+    );
+    assert_eq!(&echoed[28..], b"\x10\x0cMQTT-ish");
     let sl_chain: String =
         sqlx::query_scalar("SELECT chain_pem FROM gateway.certificates WHERE hostname = 'sl.test'")
             .fetch_one(&db)
@@ -484,7 +490,8 @@ async fn mqtts(addr: SocketAddr, sni: &str, chain: &str) -> anyhow::Result<Vec<u
         .connect(ServerName::try_from(sni.to_owned())?, tcp)
         .await?;
     tls.write_all(b"\x10\x0cMQTT-ish").await?;
-    let mut buf = vec![0u8; 10];
+    // The PROXY header (28 bytes for IPv4) and the 10 echoed.
+    let mut buf = vec![0u8; 38];
     tokio::time::timeout(Duration::from_secs(3), tls.read_exact(&mut buf)).await??;
     Ok(buf)
 }

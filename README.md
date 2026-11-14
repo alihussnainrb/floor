@@ -143,7 +143,7 @@ variables, with `__` between sections:
 | `notify.push.*` | `FLOORD_NOTIFY__PUSH__EXPO_URL`, `…__ACCESS_TOKEN` | none (push off); see [docs/push.md](docs/push.md) |
 | `gateway.http`, `…https`, `…mqtts` | `FLOORD_GATEWAY__HTTP`, `…__HTTPS`, `…__MQTTS` | none (gateway off, API listener only); production `0.0.0.0:80`, `:443`, `:8883`; see [docs/gateway.md](docs/gateway.md) |
 | `gateway.media_upstream`, `…mqtt_upstream`, `…floor_upstream` | `FLOORD_GATEWAY__MEDIA_UPSTREAM`, … | none, none, `server.listen`; where `media`, `mqtt` and `floor` routes go |
-| `gateway.trusted_proxies`, `…redirect_http`, `…upstream_timeout`, `…mqtt_proxy_protocol` | `FLOORD_GATEWAY__TRUSTED_PROXIES`, … | `[]` (`cloudflare` for Cloudflare's ranges), true, `60s`, false |
+| `gateway.trusted_proxies`, `…redirect_http`, `…upstream_timeout`, `…mqtt_proxy_protocol` | `FLOORD_GATEWAY__TRUSTED_PROXIES`, … | `[]` (`cloudflare` for Cloudflare's ranges), true, `60s`, true |
 | `gateway.acme.*` | `FLOORD_GATEWAY__ACME__CONTACT`, `…__DIRECTORY`, `…__CA_PEM` | none (self-signed certificates); directory defaults to Let's Encrypt |
 | `runtime.max_memory_mb`, `…allow_private_http` | `FLOORD_RUNTIME__MAX_MEMORY_MB`, `…__ALLOW_PRIVATE_HTTP` | `512`, false; see [docs/workers.md](docs/workers.md) |
 | `media.*` | `FLOORD_MEDIA__API_URL`, `…__WHEP_BASE`, `…__RTSP_URL`, `…__FFMPEG`, `…__RECORDINGS_DIR`, … | none (media off); see [docs/media.md](docs/media.md) |

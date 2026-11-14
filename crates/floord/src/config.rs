@@ -289,9 +289,9 @@ pub struct GatewayConfig {
     pub media_upstream: Option<String>,
     /// floord's plain MQTT listener (`[mqtt] listen`), e.g. `127.0.0.1:1883`.
     pub mqtt_upstream: Option<String>,
-    /// Tell the broker the device's address with a PROXY protocol v2 header (it trusts one only
-    /// from this machine).
-    #[serde(default)]
+    /// Tell the broker the device's address with a PROXY protocol v2 header, so device presence
+    /// shows real addresses (it trusts one only from this machine). On unless turned off.
+    #[serde(default = "default_true")]
     pub mqtt_proxy_protocol: bool,
     /// Redirect plain HTTP to HTTPS; turn off only in development.
     #[serde(default = "default_true")]
@@ -653,7 +653,30 @@ mod tests {
             assert_eq!(config.server.listen.port(), 8080);
             assert!(config.database.run_migrations);
             // No [mqtt] section: the broker listens on this machine only.
+            assert!(config.gateway.is_none());
             assert_eq!(config.mqtt.listen, Some(([127, 0, 0, 1], 1883).into()));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn gateway_sends_device_addresses_by_default() {
+        Jail::expect_with(|jail| {
+            jail.create_file(
+                "floord.toml",
+                r#"
+                [database]
+                url = "postgres://file"
+                [security]
+                master_key = "k"
+                admin_token = "from-file-from-file-from-file-0000"
+                [gateway]
+                mqtts = "0.0.0.0:8883"
+                mqtt_upstream = "127.0.0.1:1883"
+                "#,
+            )?;
+            let config = Config::load(None).expect("config loads");
+            assert!(config.gateway.expect("gateway").mqtt_proxy_protocol);
             Ok(())
         });
     }

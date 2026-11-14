@@ -45,6 +45,7 @@ impl Authenticator for TestAuth {
 struct Heard {
     messages: StdMutex<Vec<(String, Vec<u8>)>>,
     connected: StdMutex<Vec<String>>,
+    addresses: StdMutex<Vec<Option<std::net::SocketAddr>>>,
     disconnected: StdMutex<Vec<String>>,
 }
 
@@ -58,8 +59,9 @@ async fn broker() -> (Broker, u16, Arc<Heard>) {
                 .unwrap()
                 .push((m.topic.clone(), m.payload.to_vec()));
         })),
-        connected: Some(Arc::new(move |_c: &str, u: &str, _a| {
+        connected: Some(Arc::new(move |_c: &str, u: &str, a| {
             h2.connected.lock().unwrap().push(u.to_owned());
+            h2.addresses.lock().unwrap().push(a);
         })),
         disconnected: Some(Arc::new(move |_c: &str, u: &str, _a| {
             h3.disconnected.lock().unwrap().push(u.to_owned());
@@ -314,4 +316,35 @@ async fn persistent_sessions_keep_qos1_while_offline() {
     connect(&mut el).await.unwrap();
     let got = received(&mut el, Duration::from_millis(500)).await;
     assert_eq!(got, [("sl/GW-1/cmd".to_owned(), b"reboot".to_vec(), false)]);
+}
+
+/// The gateway's PROXY v2 header (from this machine) gives the device's real address.
+#[tokio::test]
+async fn proxy_header_from_the_gateway_gives_the_device_address() {
+    use rumqttc::mqttbytes::v4::{Connect, Login};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (_b, port, heard) = broker().await;
+    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    // PROXY v2, TCP over IPv4, from 203.0.113.5:4242 to 10.0.0.1:8883.
+    let mut header = b"\r\n\r\n\0\r\nQUIT\n\x21\x11\x00\x0c".to_vec();
+    header.extend_from_slice(&[203, 0, 113, 5, 10, 0, 0, 1]);
+    header.extend_from_slice(&4242u16.to_be_bytes());
+    header.extend_from_slice(&8883u16.to_be_bytes());
+    let mut connect = Connect::new("gw1");
+    connect.login = Some(Login::new("sl:GW-1", "ok"));
+    let mut buf = bytes::BytesMut::new();
+    connect.write(&mut buf).unwrap();
+    header.extend_from_slice(&buf);
+    tcp.write_all(&header).await.unwrap();
+    let mut ack = [0u8; 4];
+    tokio::time::timeout(Duration::from_secs(5), tcp.read_exact(&mut ack))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ack, [0x20, 2, 0, 0], "CONNACK accepted");
+    let addrs = heard.addresses.lock().unwrap().clone();
+    assert_eq!(addrs, [Some("203.0.113.5:4242".parse().unwrap())]);
 }

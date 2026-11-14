@@ -169,7 +169,7 @@ impl GatewayConfig {
             floor_upstream,
             media_upstream: None,
             mqtt_upstream: None,
-            mqtt_proxy_protocol: false,
+            mqtt_proxy_protocol: true,
             redirect_http: true,
             trusted_proxies: vec![],
             upstream_timeout: Duration::from_secs(60),
