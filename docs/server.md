@@ -34,55 +34,90 @@ MemoryCurrent`):
 
 ## Installing
 
-On a fresh Debian 13 (trixie), amd64:
+On a fresh **Debian 13 (trixie) or Ubuntu 24.04 (noble)**, amd64:
 
 ```bash
-sudo FLOORD_BIN=./floord CONSOLE_DIR=./console/dist PUBLIC_IP=203.0.113.10 deploy/server/install.sh
+sudo FLOOR_HOST=floor.inlights.ai deploy/server/install.sh
 ```
 
 **What it does** (and it's safe to run again):
-1. **Packages:** TimescaleDB's apt repository, then Postgres 17 and its extensions, pgBackRest,
-   Valkey, Podman with crun and nftables, the node exporter, and ffmpeg.
+1. **Packages:**
+   - TimescaleDB's apt repository, then Postgres 17 and its extensions;
+   - on Ubuntu, Postgres 17, PostGIS and pgvector come from PostgreSQL's own repository;
+   - pgBackRest;
+   - Valkey (Debian 13), or Redis 7 on Ubuntu 24.04, which has no Valkey (floord speaks to either);
+   - Podman with crun and nftables, the node exporter, and ffmpeg.
 2. **Release binaries:** MediaMTX, VictoriaMetrics and VictoriaLogs, each checked against the
    SHA-256 pinned in the script.
-3. **Secrets:** once, into `/etc/floor/floord.env` (mode 0600). They are the master key, the
-   admin token, and the Postgres, Valkey and OpenWA passwords.
-4. **The `floor` role:** a Postgres superuser, since floord creates each project's database
+3. **Memory:**
+   - Postgres gets an eighth of RAM for shared buffers, and three eighths as its cache estimate;
+   - under 6 GB, a 2 GB swap file is added.
+4. **Secrets:** once, into `/etc/floor/floord.env` (mode 0600). They are:
+   - the master key and the admin token;
+   - the Postgres, Valkey and OpenWA passwords;
+   - pgBackRest's encryption passphrase.
+5. **The `floor` role:** a Postgres superuser, since floord creates each project's database
    and role.
-5. **Settings:**
-   - Postgres archives WAL to pgBackRest and logs to the journal;
+6. **Settings:**
+   - Postgres archives WAL to pgBackRest (on this machine, `/var/lib/pgbackrest`, until R2 is
+     set up) and logs to the journal;
    - Valkey listens on this machine only, with a password, 128 MB and no persistence;
    - Podman's socket is open to the `floor` group only.
-6. **Start:** every service starts, and starts again at boot.
+7. **Start:** every service starts, and starts again at boot. `FLOOR_HOST` goes into
+   `server.public_url`, the media URL and OpenWA's callback.
 
 **Fill in what it can't know:**
-- in `/etc/floor/floord.env`, R2's keys and the SMTP URL. Uncomment those lines: an empty
-  `FLOORD_…=` line still counts as set, and floord refuses to start;
-- in `/etc/floor/floord.toml`, `[data.blob]` and the hostnames;
-- `/etc/pgbackrest/pgbackrest.conf` for R2, with the secrets in
+- **R2 and SMTP:** in `/etc/floor/floord.env`, R2's keys and the SMTP URL. Uncomment those
+  lines: an empty `FLOORD_…=` line still counts as set, and floord refuses to start.
+- **`floord.toml`:** in `/etc/floor/floord.toml`, `[data.blob]`, and `[maps]` when maps move
+  here.
+- **pgBackRest for R2:** `/etc/pgbackrest/pgbackrest.conf`, with the keys in
   `/etc/pgbackrest/conf.d/secrets.conf`.
 
 Then run `systemctl restart floord`.
+
+**Gateway route:** floord's own hostname needs a gateway route to floord. The gateway gets its
+certificate from Let's Encrypt once the route exists and port 80 is reachable:
+
+```bash
+floor gateway add floor.inlights.ai --kind floor
+```
 
 **Firewall:** open these ports and nothing else. Every other service listens on 127.0.0.1.
 
 | Port | For |
 |---|---|
+| 22/tcp | SSH (yours, and GitHub Actions' deploys) |
 | 80, 443/tcp | the gateway (sites, the API, the console, WHEP) |
 | 8883/tcp | MQTTS |
 | 8890/udp | SRT, cameras |
 | 8189/udp | WebRTC ICE, viewers |
 
-## Upgrading floord
+## Deploying from GitHub
 
-Build it on CI (`cargo build --release -p floord`) or take a release, then:
+After CI passes on `main`, `.github/workflows/deploy.yml`:
+1. builds floord (on Ubuntu 24.04, like the server) and the console;
+2. sends them over SSH to the `floordeploy` user. That user's key can run only `floor-deploy`.
 
-```bash
-sudo FLOORD_BIN=./floord CONSOLE_DIR=./console/dist deploy/server/install.sh
-```
+`floor-deploy` (in `/usr/local/sbin`) does the rest:
+- installs the new floord and console, restarts floord, and waits for `/readyz`;
+- **rolls back:** if floord doesn't come up within 60 s, the previous floord and console go back
+  and the deploy fails;
+- runs the whole install again when `deploy/server/` changed since the last release, or when
+  the workflow is run by hand with mode `full`;
+- keeps the last 5 releases in `/var/lib/floor-releases`, and `current` says which commit runs.
 
-This replaces the binary and the console, and restarts floord. Migrations run at start. A
-restart takes about a second; devices reconnect on their own.
+**Setting it up once:**
+1. Make a key pair for the deploy user. Put its private half in the repository secret
+   `FLOOR_DEPLOY_KEY`, the server's address in `FLOOR_DEPLOY_HOST`, and its host key line
+   (`ssh-keyscan -t ed25519 <address>`) in `FLOOR_DEPLOY_KNOWN_HOSTS`.
+2. On the server: `sudo deploy/server/setup-deploy-access.sh "<the public key line>"`.
+
+A restart takes about a second; devices reconnect on their own, and migrations run at start.
+
+**Moving to a bigger plan:** snapshot the instance in Lightsail, create the bigger plan from
+the snapshot, and move the static IP to it. Then run `install.sh` again, which sizes Postgres
+for the new memory.
 
 ## Logs
 

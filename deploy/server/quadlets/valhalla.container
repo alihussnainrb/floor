@@ -8,13 +8,13 @@ After=network-online.target
 [Container]
 ContainerName=valhalla
 Image=ghcr.io/valhalla/valhalla:3.9.0
-Entrypoint=valhalla_service
 Exec=/maps/current/valhalla/valhalla.json 2
 Volume=/var/lib/floor/maps:/maps:ro
 PublishPort=127.0.0.1:8002:8002
 NoNewPrivileges=true
 DropCapability=NET_RAW
-PodmanArgs=--memory=768m --pids-limit=256
+# --entrypoint here, not Entrypoint=: quadlets before Podman 5 (Ubuntu 24.04's 4.9) don't know it.
+PodmanArgs=--entrypoint=valhalla_service --memory=768m --pids-limit=256
 
 [Service]
 Restart=always

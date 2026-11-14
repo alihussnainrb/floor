@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# /usr/local/sbin/floor-deploy: installs a release that GitHub Actions sends (deploy.yml). Run as
+# root through sudo by the deploy user's forced SSH command (floor-deploy-ssh); the release is a
+# gzipped tarball on standard input:
+#   floord            the server binary
+#   console/          the built console
+#   deploy/server/    this release's install files
+#   REVISION          the commit it was built from
+#
+#   floor-deploy upgrade   floord and the console; the whole server too when deploy/server changed
+#   floor-deploy full      the whole server (install.sh), whatever changed
+#
+# The last 5 releases are kept in /var/lib/floor-releases. install.sh puts the previous floord
+# back if the new one doesn't come up.
+set -euo pipefail
+
+mode="${1:-upgrade}"
+case "$mode" in upgrade|full) ;; *) echo "floor-deploy: upgrade or full" >&2; exit 2 ;; esac
+
+releases=/var/lib/floor-releases
+install -d -m 0750 "$releases"
+rel="$releases/$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir "$rel"
+# At most 512 MB: a release is about 30.
+head -c 536870912 | tar -xzf - -C "$rel" --no-same-owner
+for f in floord console deploy/server/install.sh; do
+    [ -e "$rel/$f" ] || { echo "floor-deploy: the release has no $f" >&2; rm -rf "$rel"; exit 1; }
+done
+chmod 0755 "$rel/floord" "$rel/deploy/server/install.sh" "$rel/deploy/server/floor-deploy"
+echo "release $(cat "$rel/REVISION" 2>/dev/null || echo '?') -> $rel"
+
+# What the server is set up from: when it changed, the whole install runs again.
+files_sum="$(cd "$rel/deploy/server" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)"
+last_sum="$(cat "$releases/server-files.sha256" 2>/dev/null || true)"
+if [ "$mode" = upgrade ] && [ "$files_sum" != "$last_sum" ]; then
+    echo "deploy/server changed since the last release: installing the whole server"
+    mode=full
+fi
+
+if [ "$mode" = full ]; then
+    FLOORD_BIN="$rel/floord" CONSOLE_DIR="$rel/console" bash "$rel/deploy/server/install.sh"
+else
+    FLOOR_UPGRADE=1 FLOORD_BIN="$rel/floord" CONSOLE_DIR="$rel/console" bash "$rel/deploy/server/install.sh"
+fi
+echo "$files_sum" > "$releases/server-files.sha256"
+cp "$rel/REVISION" "$releases/current" 2>/dev/null || true
+
+# Keep the last 5.
+ls -1dt "$releases"/*/ 2>/dev/null | tail -n +6 | xargs -r rm -rf
+echo "deployed"

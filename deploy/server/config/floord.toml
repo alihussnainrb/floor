@@ -1,10 +1,10 @@
-# /etc/floor/floord.toml: floord on a Floor server (systemd, no Docker). Secrets are not here:
-# they come from /etc/floor/floord.env (FLOORD_SECURITY__MASTER_KEY and the rest), which
-# install.sh writes. See docs/server.md.
+# /etc/floor/floord.toml: floord on a Floor server (systemd, no Docker). install.sh writes it
+# once, with FLOOR_HOST filled in. Secrets are not here: they come from /etc/floor/floord.env.
+# See docs/server.md.
 
 [server]
 listen = "127.0.0.1:8080"
-public_url = "https://floor.inlights.ai"
+public_url = "https://FLOOR_HOST"
 metrics_listen = "127.0.0.1:9464"
 console_dir = "/usr/share/floor/console"
 
@@ -17,14 +17,14 @@ valkey_host = "127.0.0.1:6379"
 # valkey_url: FLOORD_DATA__VALKEY_URL
 
 [data.backups]
-repository = "Cloudflare R2 · floor-backups"
+repository = "This server (/var/lib/pgbackrest), until R2"
 
-[data.blob]
-provider = "Cloudflare R2"
-endpoint = "https://<account-id>.r2.cloudflarestorage.com"
-region = "auto"
-bucket = "floor"
-# access_key_id, secret_access_key: FLOORD_DATA__BLOB__*
+# Blob storage (Cloudflare R2): uncomment with the keys in floord.env.
+# [data.blob]
+# provider = "Cloudflare R2"
+# endpoint = "https://<account-id>.r2.cloudflarestorage.com"
+# region = "auto"
+# bucket = "floor"
 
 [mqtt]
 listen = "127.0.0.1:1883"
@@ -40,26 +40,27 @@ trusted_proxies = ["cloudflare"]
 [gateway.acme]
 contact = ["mailto:ops@inlights.ai"]
 
-# The container engine: Podman's socket (systemd starts the API on demand). Any engine with
-# Docker's API works here.
+# The container engine: Podman's socket (systemd starts the API on demand).
 [containers]
 socket = "unix:///run/podman/podman.sock"
 
 [deploys]
-preview_domain = "preview.inlights.ai"
 scheme = "https"
+# Previews need a wildcard certificate (DNS-01 with a Cloudflare token): see docs/deploys.md.
+# preview_domain = "preview.inlights.ai"
 
-[maps]
-hostnames = ["maps.inlights.ai"]
-public_url = "https://maps.inlights.ai"
-data_dir = "/var/lib/floor/maps"
-data_project = "maps"
-valhalla_url = "http://127.0.0.1:8002"
-restart = ["valhalla"]
+# Inlights Maps, when it moves here (docs/maps.md):
+# [maps]
+# hostnames = ["maps.inlights.ai"]
+# public_url = "https://maps.inlights.ai"
+# data_dir = "/var/lib/floor/maps"
+# data_project = "maps"
+# valhalla_url = "http://127.0.0.1:8002"
+# restart = ["valhalla"]
 
 [media]
 api_url = "http://127.0.0.1:9997"
-whep_base = "https://media.inlights.ai"
+whep_base = "https://FLOOR_HOST"
 rtsp_url = "rtsp://127.0.0.1:8554"
 ffmpeg = "/usr/bin/ffmpeg"
 # MediaMTX runs on this machine, so both see the same folder.
@@ -74,7 +75,7 @@ relay = "Amazon SES"
 [notify.whatsapp]
 openwa_url = "http://127.0.0.1:2785"
 # Through the gateway: OpenWA's container maps this hostname to this machine.
-callback_url = "https://floor.inlights.ai/v1/whatsapp/openwa-events"
+callback_url = "https://FLOOR_HOST/v1/whatsapp/openwa-events"
 # api_key, webhook_secret: FLOORD_NOTIFY__WHATSAPP__*
 
 [notify.push]

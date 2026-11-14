@@ -14,12 +14,12 @@ Environment=AUTO_START_SESSIONS=true SEND_PACING_ENABLED=false SSRF_ALLOWED_HOST
 Volume=openwa-data:/app/data
 PublishPort=127.0.0.1:2785:2785
 # Events go to floord through its gateway, which also listens on the container network: floord's
-# own hostname (install.sh writes it in for FLOOR_HOST) leads to this machine, over TLS with the
-# real certificate. floord's API itself listens on 127.0.0.1 only.
-AddHost=FLOOR_HOST:host-gateway
+# own hostname (install.sh writes it in for FLOOR_HOST, and the container network's gateway for
+# FLOOR_GATEWAY) leads to this machine, over TLS with the real certificate. floord's API itself listens on 127.0.0.1 only.
 NoNewPrivileges=true
 DropCapability=NET_RAW
-PodmanArgs=--memory=384m --pids-limit=512
+# --add-host here, not AddHost=: quadlets before Podman 5 (Ubuntu 24.04's 4.9) don't know it.
+PodmanArgs=--add-host=FLOOR_HOST:FLOOR_GATEWAY --memory=384m --pids-limit=512
 
 [Service]
 Restart=always

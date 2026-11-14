@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# Sets up a Floor server on Debian 13 (trixie), amd64, with no Docker: the daemons run as systemd
-# services, and the few container images (OpenWA, Valhalla, product apps, previews) run on Podman,
-# which has no daemon. Safe to run again: it never overwrites secrets or data. See docs/server.md.
+# Sets up a Floor server with no Docker: the daemons run as systemd services, and the few
+# container images (OpenWA, Valhalla, product apps, previews) run on Podman, which has no
+# daemon. Debian 13 (trixie) or Ubuntu 24.04 (noble), amd64. Safe to run again: it never
+# overwrites secrets or data. See docs/server.md.
 #
-#   sudo FLOORD_BIN=./floord CONSOLE_DIR=./console/dist PUBLIC_IP=203.0.113.10 ./install.sh
+#   sudo FLOOR_HOST=floor.inlights.ai FLOORD_BIN=./floord CONSOLE_DIR=./console/dist ./install.sh
 #
-# FLOORD_BIN and CONSOLE_DIR are optional (install or upgrade floord and the console);
-# PUBLIC_IP is what WebRTC viewers reach MediaMTX at.
+#   FLOOR_HOST   floord's public hostname (server.public_url; OpenWA calls back through it).
+#                Needed the first time; later runs read it from /etc/floor/floord.toml.
+#   FLOORD_BIN, CONSOLE_DIR
+#                install or upgrade floord and the console (optional).
+#   PUBLIC_IP    what WebRTC viewers reach MediaMTX at (default: this machine's public address).
+#   FLOOR_UPGRADE=1
+#                only floord, the console and floord's unit: what a deploy changes. floord is
+#                restarted and checked; if it doesn't come up, the previous one goes back.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -24,23 +31,110 @@ die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root"
 . /etc/os-release
-[ "${ID:-}" = debian ] && [ "${VERSION_CODENAME:-}" = trixie ] || die "needs Debian 13 (trixie); this is ${PRETTY_NAME:-unknown}"
+case "${ID:-}:${VERSION_CODENAME:-}" in
+    debian:trixie) distro=debian ;;
+    ubuntu:noble) distro=ubuntu ;;
+    *) die "needs Debian 13 (trixie) or Ubuntu 24.04 (noble); this is ${PRETTY_NAME:-unknown}" ;;
+esac
 [ "$(dpkg --print-architecture)" = amd64 ] || die "needs amd64"
 
 secret() { head -c 96 /dev/urandom | base64 -w0 | tr -d '/+=' | head -c "${1:-40}"; }
 
+# --------------------------------------------------------------------------------- floord itself
+install_floord() {
+    if [ -n "${FLOORD_BIN:-}" ]; then
+        say "floord"
+        [ -x /usr/local/bin/floord ] && cp -p /usr/local/bin/floord /usr/local/bin/floord.prev
+        install -m 0755 "$FLOORD_BIN" /usr/local/bin/floord.new
+        mv -f /usr/local/bin/floord.new /usr/local/bin/floord
+    fi
+    if [ -n "${CONSOLE_DIR:-}" ]; then
+        rm -rf /usr/share/floor/console.new
+        cp -r "$CONSOLE_DIR" /usr/share/floor/console.new
+        rm -rf /usr/share/floor/console.prev
+        [ -d /usr/share/floor/console ] && mv /usr/share/floor/console /usr/share/floor/console.prev
+        mv /usr/share/floor/console.new /usr/share/floor/console
+    fi
+    install -m 0644 "$here/systemd/floord.service" /etc/systemd/system/floord.service
+    install -m 0755 "$here/floor-deploy" /usr/local/sbin/floor-deploy
+}
+
+# Restart floord and wait for it to answer; put the previous binary back if it doesn't.
+restart_floord() {
+    systemctl daemon-reload
+    systemctl enable floord >/dev/null 2>&1
+    systemctl restart floord
+    for _ in $(seq 60); do
+        if curl -fsS -o /dev/null http://127.0.0.1:8080/readyz; then
+            echo "floord is up"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "floord didn't come up in 60 s:" >&2
+    journalctl -u floord -n 30 --no-pager -o cat >&2 || true
+    if [ -x /usr/local/bin/floord.prev ]; then
+        echo "putting the previous floord back" >&2
+        cp -p /usr/local/bin/floord.prev /usr/local/bin/floord
+        if [ -d /usr/share/floor/console.prev ]; then
+            rm -rf /usr/share/floor/console && cp -r /usr/share/floor/console.prev /usr/share/floor/console
+        fi
+        systemctl restart floord
+    fi
+    return 1
+}
+
+if [ "${FLOOR_UPGRADE:-}" = 1 ]; then
+    [ -f /etc/floor/floord.toml ] || die "not installed yet: run install.sh without FLOOR_UPGRADE first"
+    install -d -m 0755 /usr/share/floor
+    install_floord
+    restart_floord
+    exit $?
+fi
+
+# ------------------------------------------------------------------------------- the whole server
+floor_host="${FLOOR_HOST:-}"
+if [ -z "$floor_host" ] && [ -f /etc/floor/floord.toml ]; then
+    floor_host="$(sed -n -E 's#^public_url = "https?://([^/":]+).*#\1#p' /etc/floor/floord.toml | head -n 1)"
+fi
+[ -n "$floor_host" ] || die "set FLOOR_HOST (floord's public hostname) the first time"
+
 say "Packages"
+export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q ca-certificates curl gnupg
+# TimescaleDB's own repository (the build with its policies, for retention and compression).
 if [ ! -f /usr/share/keyrings/timescaledb.gpg ]; then
     curl -fsSL https://packagecloud.io/timescale/timescaledb/gpgkey | gpg --dearmor -o /usr/share/keyrings/timescaledb.gpg
 fi
-echo "deb [signed-by=/usr/share/keyrings/timescaledb.gpg] https://packagecloud.io/timescale/timescaledb/debian/ trixie main" \
+echo "deb [signed-by=/usr/share/keyrings/timescaledb.gpg] https://packagecloud.io/timescale/timescaledb/$distro/ $VERSION_CODENAME main" \
     > /etc/apt/sources.list.d/timescaledb.list
+# Ubuntu 24.04 ships Postgres 16: Postgres 17 (and its PostGIS and pgvector) from PostgreSQL's.
+if [ "$distro" = ubuntu ]; then
+    if [ ! -f /usr/share/keyrings/postgresql.gpg ]; then
+        curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/postgresql.gpg
+    fi
+    echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list
+fi
 apt-get update -q
+# Valkey where the distribution has it (Debian 13); Redis 7 otherwise, which floord speaks to alike.
+if apt-cache show valkey-server >/dev/null 2>&1; then
+    kv=valkey; kv_pkg=valkey-server; kv_conf=/etc/valkey/valkey.conf; kv_unit=valkey-server
+else
+    kv=redis; kv_pkg=redis-server; kv_conf=/etc/redis/redis.conf; kv_unit=redis-server
+fi
 apt-get install -y -q --no-install-recommends \
     postgresql-17 postgresql-17-postgis-3 postgresql-17-pgvector timescaledb-2-postgresql-17 \
-    pgbackrest valkey-server podman crun nftables aardvark-dns prometheus-node-exporter ffmpeg
+    pgbackrest "$kv_pkg" podman crun nftables aardvark-dns prometheus-node-exporter ffmpeg
+
+say "Swap (on machines under 6 GB)"
+mem_mb=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
+if [ "$mem_mb" -lt 6000 ] && ! swapon --show | grep -q .; then
+    fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap -q /swapfile && swapon /swapfile
+    grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    echo "2 GB swap at /swapfile"
+fi
 
 say "The floor user and folders"
 id floor >/dev/null 2>&1 || useradd --system --home-dir /var/lib/floor --shell /usr/sbin/nologin floor
@@ -73,51 +167,58 @@ if ! have victoria-logs-prod "$VL_VERSION"; then
     echo "$VL_VERSION" > /usr/local/bin/victoria-logs-prod.version
 fi
 
-if [ -n "${FLOORD_BIN:-}" ]; then
-    say "floord"
-    install -m 0755 "$FLOORD_BIN" /usr/local/bin/floord
-fi
-if [ -n "${CONSOLE_DIR:-}" ]; then
-    rm -rf /usr/share/floor/console.new
-    cp -r "$CONSOLE_DIR" /usr/share/floor/console.new
-    rm -rf /usr/share/floor/console && mv /usr/share/floor/console.new /usr/share/floor/console
-fi
+install_floord
 
 say "Secrets (generated once)"
 if [ ! -f /etc/floor/floord.env ]; then
-    pg_pass="$(secret)"; valkey_pass="$(secret)"; openwa_key="$(secret)"
+    pg_pass="$(secret)"; kv_pass="$(secret)"; openwa_key="$(secret)"
     master_key="$(head -c 32 /dev/urandom | base64)"
     umask 077
     sed -e "s|^FLOORD_SECURITY__MASTER_KEY=.*|FLOORD_SECURITY__MASTER_KEY=$master_key|" \
         -e "s|^FLOORD_SECURITY__ADMIN_TOKEN=.*|FLOORD_SECURITY__ADMIN_TOKEN=$(secret 48)|" \
         -e "s|PASSWORD@127.0.0.1:5432|$pg_pass@127.0.0.1:5432|" \
-        -e "s|:PASSWORD@127.0.0.1:6379|:$valkey_pass@127.0.0.1:6379|" \
+        -e "s|:PASSWORD@127.0.0.1:6379|:$kv_pass@127.0.0.1:6379|" \
         -e "s|^FLOORD_NOTIFY__WHATSAPP__API_KEY=.*|FLOORD_NOTIFY__WHATSAPP__API_KEY=$openwa_key|" \
         -e "s|^FLOORD_NOTIFY__WHATSAPP__WEBHOOK_SECRET=.*|FLOORD_NOTIFY__WHATSAPP__WEBHOOK_SECRET=$(secret)|" \
         "$here/config/floord.env.example" > /etc/floor/floord.env
     printf 'API_MASTER_KEY=%s\n' "$openwa_key" > /etc/floor/openwa.env
-    printf 'requirepass %s\n' "$valkey_pass" > /etc/floor/valkey-secret.conf
+    printf 'requirepass %s\n' "$kv_pass" > /etc/floor/kv-secret.conf
     printf '%s' "$pg_pass" > /etc/floor/.pg-pass
+    printf 'repo1-cipher-pass=%s\n' "$(secret 64)" > /etc/floor/pgbackrest-secret.conf
     umask 022
     echo "wrote /etc/floor/floord.env: fill in blob storage, SMTP and the rest"
 fi
 chmod 0600 /etc/floor/floord.env /etc/floor/openwa.env
 
 say "Configuration"
-[ -f /etc/floor/floord.toml ] || install -m 0644 "$here/config/floord.toml" /etc/floor/floord.toml
+if [ ! -f /etc/floor/floord.toml ]; then
+    sed "s|FLOOR_HOST|$floor_host|g" "$here/config/floord.toml" > /etc/floor/floord.toml
+    chmod 0644 /etc/floor/floord.toml
+fi
 install -m 0644 "$here/config/scrape.yml" /etc/floor/scrape.yml
 install -m 0644 "$here/config/mediamtx.yml" /etc/floor/mediamtx.yml
-if [ -n "${PUBLIC_IP:-}" ]; then
-    sed -i "s|^webrtcAdditionalHosts: .*|webrtcAdditionalHosts: [$PUBLIC_IP]|" /etc/floor/mediamtx.yml
+public_ip="${PUBLIC_IP:-$(curl -fsS -m 5 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)}"
+if [ -n "$public_ip" ]; then
+    sed -i "s|^webrtcAdditionalHosts: .*|webrtcAdditionalHosts: [$public_ip]|" /etc/floor/mediamtx.yml
 fi
 
 say "Postgres 17 + TimescaleDB + PostGIS + pgvector, backed up by pgBackRest"
-install -m 0644 "$here/config/postgresql.conf" /etc/postgresql/17/main/conf.d/floor.conf
+# Sized from this machine's memory: it shares it with floord and the rest, so an eighth for
+# shared buffers (at least 256 MB) and three eighths as the cache estimate.
+shared_mb=$(( mem_mb / 8 )); [ "$shared_mb" -lt 256 ] && shared_mb=256
+cache_mb=$(( mem_mb * 3 / 8 ))
+sed -e "s|@SHARED_BUFFERS@|${shared_mb}MB|" -e "s|@EFFECTIVE_CACHE@|${cache_mb}MB|" \
+    "$here/config/postgresql.conf" > /etc/postgresql/17/main/conf.d/floor.conf
 # floord runs pgbackrest through the server (COPY FROM PROGRAM), which reads its stanza here.
 grep -q PGBACKREST_STANZA /etc/postgresql/17/main/environment 2>/dev/null \
     || echo "PGBACKREST_STANZA = 'floor'" >> /etc/postgresql/17/main/environment
-install -d -m 0750 -o postgres -g postgres /etc/pgbackrest /etc/pgbackrest/conf.d
+install -d -m 0750 -o postgres -g postgres /etc/pgbackrest /etc/pgbackrest/conf.d /var/lib/pgbackrest
 [ -f /etc/pgbackrest/pgbackrest.conf ] || install -m 0640 -o postgres -g postgres "$here/config/pgbackrest.conf" /etc/pgbackrest/pgbackrest.conf
+if [ -f /etc/floor/pgbackrest-secret.conf ]; then
+    { echo "[global]"; cat /etc/floor/pgbackrest-secret.conf; } > /etc/pgbackrest/conf.d/secrets.conf
+    chown postgres:postgres /etc/pgbackrest/conf.d/secrets.conf && chmod 0600 /etc/pgbackrest/conf.d/secrets.conf
+    rm -f /etc/floor/pgbackrest-secret.conf
+fi
 systemctl restart postgresql@17-main
 if [ -f /etc/floor/.pg-pass ]; then
     # floord is the server's admin: it makes each project's database and role.
@@ -131,15 +232,19 @@ SELECT 'CREATE DATABASE floor OWNER floor' WHERE NOT EXISTS (SELECT FROM pg_data
 SQL
     rm -f /etc/floor/.pg-pass
 fi
+# The backup repository exists before WAL is archived to it (floord also makes it when it starts).
+su postgres -c "pgbackrest --stanza=floor stanza-create" >/dev/null 2>&1 || true
 
-say "Valkey"
-install -d -m 0755 /etc/valkey/conf.d
-install -m 0644 "$here/config/valkey.conf" /etc/valkey/conf.d/floor.conf
-[ -f /etc/floor/valkey-secret.conf ] && install -m 0640 -o root -g valkey /etc/floor/valkey-secret.conf /etc/valkey/conf.d/floor-secret.conf \
-    && rm -f /etc/floor/valkey-secret.conf
-grep -q '^include /etc/valkey/conf.d/\*.conf' /etc/valkey/valkey.conf \
-    || echo 'include /etc/valkey/conf.d/*.conf' >> /etc/valkey/valkey.conf
-systemctl restart valkey-server
+say "$kv (caches, rate limits, pub/sub)"
+kv_dir="$(dirname "$kv_conf")/conf.d"
+install -d -m 0755 "$kv_dir"
+install -m 0644 "$here/config/valkey.conf" "$kv_dir/floor.conf"
+if [ -f /etc/floor/kv-secret.conf ]; then
+    install -m 0640 -o root -g "$kv" /etc/floor/kv-secret.conf "$kv_dir/floor-secret.conf"
+    rm -f /etc/floor/kv-secret.conf
+fi
+grep -q "^include $kv_dir/\*.conf" "$kv_conf" || echo "include $kv_dir/*.conf" >> "$kv_conf"
+systemctl restart "$kv_unit"
 
 say "Node exporter (this machine only)"
 install -m 0644 "$here/config/node-exporter.default" /etc/default/prometheus-node-exporter
@@ -149,26 +254,28 @@ say "Podman: the API on demand for floord, and the OpenWA and Valhalla quadlets"
 install -d -m 0755 /etc/containers/containers.conf.d /etc/containers/systemd /etc/systemd/system/podman.socket.d
 install -m 0644 "$here/podman/containers.conf" /etc/containers/containers.conf.d/floor.conf
 install -m 0644 "$here/podman/podman.socket.d-floor.conf" /etc/systemd/system/podman.socket.d/floor.conf
-# OpenWA calls floord back at floord's own hostname (server.public_url), through the gateway.
-floor_host="$(sed -n -E 's#^public_url = "https?://([^/":]+).*#\1#p' /etc/floor/floord.toml | head -n 1)"
-[ -n "$floor_host" ] || die "no server.public_url in /etc/floor/floord.toml"
-sed "s|FLOOR_HOST|$floor_host|g" "$here/quadlets/openwa.container" > /etc/containers/systemd/openwa.container
+# OpenWA calls floord back at floord's own hostname, through the gateway, which also listens on
+# the container network's gateway address.
+gateway_ip="$(podman network inspect podman --format '{{range .Subnets}}{{.Gateway}}{{end}}' 2>/dev/null || true)"
+[ -n "$gateway_ip" ] || gateway_ip=10.88.0.1
+sed -e "s|FLOOR_HOST|$floor_host|g" -e "s|FLOOR_GATEWAY|$gateway_ip|g" "$here/quadlets/openwa.container" \
+    > /etc/containers/systemd/openwa.container
 install -m 0644 "$here/quadlets/valhalla.container" /etc/containers/systemd/valhalla.container
 
 say "systemd services"
-for u in floord mediamtx victoriametrics victorialogs; do
+for u in mediamtx victoriametrics victorialogs; do
     install -m 0644 "$here/systemd/$u.service" "/etc/systemd/system/$u.service"
 done
 systemctl daemon-reload
 systemctl enable --now podman.socket victorialogs victoriametrics
-systemctl start openwa
+systemctl start openwa || echo "OpenWA didn't start yet (its image pull can take a while): systemctl status openwa"
 # Valhalla needs map data first (floor maps use <version>); it starts once that is there.
 [ -e /var/lib/floor/maps/current ] && systemctl start valhalla || true
+systemctl enable mediamtx
 if [ -x /usr/local/bin/floord ]; then
-    systemctl enable --now floord mediamtx
-    systemctl restart floord mediamtx
+    restart_floord
+    systemctl restart mediamtx
 else
-    systemctl enable mediamtx
     echo "floord isn't installed yet: run again with FLOORD_BIN=… (then it starts)"
 fi
 
