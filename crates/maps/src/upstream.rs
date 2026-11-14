@@ -1,4 +1,4 @@
-//! Search (Photon) and routes (Valhalla), forwarded once the key was checked. Neither publishes
+//! Routes (Valhalla), forwarded once the key was checked. Neither publishes
 //! a port of its own; floord is the one door.
 
 use std::time::Duration;
@@ -7,8 +7,6 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
-
-use crate::data::Area;
 
 const PASS_REQUEST: [header::HeaderName; 4] = [
     header::ACCEPT,
@@ -27,7 +25,6 @@ const PASS_RESPONSE: [header::HeaderName; 5] = [
 #[derive(Clone)]
 pub struct Upstreams {
     pub valhalla: Option<String>,
-    pub photon: Option<String>,
     pub client: reqwest::Client,
 }
 
@@ -54,10 +51,9 @@ fn not_here(what: &str) -> Response {
 }
 
 impl Upstreams {
-    pub fn new(valhalla: Option<String>, photon: Option<String>) -> Self {
+    pub fn new(valhalla: Option<String>) -> Self {
         Self {
             valhalla: valhalla.map(|u| u.trim_end_matches('/').to_owned()),
-            photon: photon.map(|u| u.trim_end_matches('/').to_owned()),
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
                 .build()
@@ -106,59 +102,6 @@ impl Upstreams {
         (status, out, Body::from(body)).into_response()
     }
 
-    /// `GET /v1/photon/{api|reverse}`: only Photon's own parameters, search kept inside the
-    /// map data's area.
-    pub async fn search(
-        &self,
-        headers: &HeaderMap,
-        endpoint: &str,
-        query: &[(String, String)],
-        area: &Area,
-    ) -> Response {
-        let Some(base) = &self.photon else {
-            return not_here("Search");
-        };
-        let qs = {
-            let mut q = url::form_urlencoded::Serializer::new(String::new());
-            let mut limit = None;
-            let mut bbox = None;
-            for (k, v) in query {
-                match k.as_str() {
-                    "limit" => limit = v.parse::<u32>().ok().filter(|n| (1..=20).contains(n)),
-                    "bbox" => bbox = Some(v.clone()),
-                    "q"
-                    | "lat"
-                    | "lon"
-                    | "lang"
-                    | "osm_tag"
-                    | "layer"
-                    | "location_bias_scale"
-                    | "zoom"
-                    | "radius" => {
-                        q.append_pair(k, v);
-                    }
-                    _ => {}
-                }
-            }
-            if endpoint == "api" && area.bbox != [0.0; 4] {
-                q.append_pair(
-                    "bbox",
-                    &clamp_bbox(bbox.as_deref().unwrap_or(""), area.bbox),
-                );
-            }
-            q.append_pair("limit", &limit.unwrap_or(10).to_string());
-            q.finish()
-        };
-        self.forward(
-            headers,
-            reqwest::Method::GET,
-            format!("{base}/{endpoint}?{qs}"),
-            None,
-            Some("private, max-age=60"),
-        )
-        .await
-    }
-
     /// `POST /v1/valhalla/{action}`, or `GET /v1/valhalla/status`.
     pub async fn route(
         &self,
@@ -178,8 +121,8 @@ impl Upstreams {
             .await
     }
 
-    /// Whether search and routes answer, for the status page.
-    pub async fn up(&self) -> (Option<bool>, Option<bool>) {
+    /// Whether routes answer, for the status page.
+    pub async fn up(&self) -> Option<bool> {
         let check = |url: Option<String>| {
             let client = self.client.clone();
             async move {
@@ -190,14 +133,7 @@ impl Upstreams {
                 ))
             }
         };
-        tokio::join!(
-            check(self.valhalla.as_ref().map(|b| format!("{b}/status"))),
-            check(
-                self.photon
-                    .as_ref()
-                    .map(|b| format!("{b}/api?q=islamabad&limit=1"))
-            ),
-        )
+        check(self.valhalla.as_ref().map(|b| format!("{b}/status"))).await
     }
 }
 

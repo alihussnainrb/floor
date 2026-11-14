@@ -208,7 +208,6 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
             public_url: format!("http://{HOST}"),
             data_dir: Some(data.clone()),
             valhalla_url: None,
-            photon_url: None,
             ..MapsConfig::default()
         },
     )
@@ -688,11 +687,15 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
         (status, headers[header::ETAG].to_str().unwrap()),
         (StatusCode::OK, "\"2026-11-01\"")
     );
-    // No search or routes on this server.
+    // No place dump in this map data: search can't be built, and says so.
     let (status, r) = call(&app, req(Method::GET, "/v1/photon/api?q=f7").key(server)).await;
-    assert_eq!(
-        (status, r["error"].as_str()),
-        (StatusCode::SERVICE_UNAVAILABLE, Some("not_configured"))
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{r}");
+    assert!(
+        matches!(
+            r["error"].as_str(),
+            Some("search_not_ready" | "search_unavailable")
+        ),
+        "{r}"
     );
 
     // The maps host's own health.

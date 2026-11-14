@@ -339,7 +339,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             hostnames: cfg.maps.hostnames.clone(),
             data_dir: cfg.maps.data_dir.clone(),
             valhalla_url: cfg.maps.valhalla_url.clone(),
-            photon_url: cfg.maps.photon_url.clone(),
             data_project: cfg.maps.data_project.clone(),
             restart: cfg.maps.restart.clone(),
         },

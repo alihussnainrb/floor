@@ -7,7 +7,8 @@
 //!   into its sprite;
 //! - basemap tiles read straight from the map data's `area.pmtiles`, things tiles made by
 //!   PostGIS (`maps.things`), fonts and sprites;
-//! - search and routes forwarded to Photon and Valhalla;
+//! - place search, built from the map data's Photon dump (see [`places`]);
+//! - routes forwarded to Valhalla;
 //! - layers and things, their status and live values, sync, and the `/v1/live` stream; every
 //!   change also reaches the owner's Floor project on the realtime hub.
 //!
@@ -23,6 +24,7 @@ pub mod import;
 pub mod keys;
 pub mod layers;
 pub mod live;
+pub mod places;
 pub mod seed;
 pub mod service;
 pub mod sprite;
@@ -51,10 +53,9 @@ pub struct MapsConfig {
     /// The map data (see [`data`]); unset serves things but no basemap.
     pub data_dir: Option<PathBuf>,
     pub valhalla_url: Option<String>,
-    pub photon_url: Option<String>,
     /// The Floor project whose blob storage holds map data versions (`maps-data/<version>.tar`).
     pub data_project: Option<String>,
-    /// Containers restarted after switching map data (Valhalla and Photon read it at start).
+    /// Containers restarted after switching map data (Valhalla reads it at start).
     pub restart: Vec<String>,
 }
 
@@ -127,6 +128,8 @@ pub struct MapsState {
     /// Blob storage, for fetching map data versions.
     pub blob: Option<floor_data::DataState>,
     pub switching: versions::Progress,
+    /// Place search, built from each map data version.
+    pub places: Arc<places::Manager>,
 }
 
 impl MapsState {
@@ -140,10 +143,8 @@ impl MapsState {
         config.public_url = config.public_url.trim_end_matches('/').to_owned();
         Self {
             data: Arc::new(data::MapData::new(config.data_dir.clone())),
-            upstreams: upstream::Upstreams::new(
-                config.valhalla_url.clone(),
-                config.photon_url.clone(),
-            ),
+            upstreams: upstream::Upstreams::new(config.valhalla_url.clone()),
+            places: Arc::default(),
             db,
             identity,
             config: Arc::new(config),
@@ -176,6 +177,10 @@ impl MapsState {
 
     /// Loads layers, owners and keys, then keeps usage written and history pruned.
     pub async fn start(&self) -> anyhow::Result<()> {
+        // Have place search ready before the first query (built once per map data version).
+        if let Ok(v) = self.data.current().await {
+            let _ = self.places.get(&v.dir);
+        }
         self.registry.load(&self.db).await?;
         self.owners.load(&self.db).await?;
         self.keys.load(&self.db).await?;

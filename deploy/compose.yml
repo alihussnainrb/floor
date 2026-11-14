@@ -201,8 +201,10 @@ services:
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
     depends_on: [victorialogs]
 
+  # Off unless asked for (`--profile grafana`): the console shows metrics, logs and alerts.
   grafana:
     <<: *restart
+    profiles: ["grafana"]
     image: grafana/grafana:12.2.0
     environment:
       GF_SECURITY_ADMIN_PASSWORD: floor-dev
@@ -274,14 +276,13 @@ services:
       postgres:
         condition: service_healthy
 
-  # Inlights Maps' routes and search, reached only through floord ([maps] valhalla_url and
-  # photon_url). Here they listen on 127.0.0.1 for a floord run outside compose; on a server
-  # they publish no ports at all. Both read the map data floord keeps in .data/maps
-  # (`floor maps use <version>` fetches a version and restarts them), so start them once some
-  # is there:
+  # Inlights Maps' routes, reached only through floord ([maps] valhalla_url). Place search runs
+  # inside floord. Here Valhalla listens on 127.0.0.1 for a floord run outside compose; on a
+  # server it publishes no ports at all. It reads the map data floord keeps in .data/maps
+  # (`floor maps use <version>` fetches a version and restarts it), so start it once some is
+  # there:
   #   docker compose -f deploy/compose.yml --profile maps up -d
-  # Memory caps as on maps.inlights.ai: a search index that grew past what was measured kills
-  # only search. Keep the Valhalla image in step with inlights-maps build/area.env.
+  # Memory cap as on maps.inlights.ai. Keep the image in step with inlights-maps build/area.env.
   valhalla:
     profiles: ["maps"]
     <<: *restart
@@ -291,23 +292,6 @@ services:
     volumes: ["./.data/maps:/maps:ro"]
     ports: ["127.0.0.1:8002:8002"]
     mem_limit: 768m
-
-  # Search as you type. Its OpenSearch writes lock files beside its data, so it serves a copy
-  # made at each start rather than the read-only map data.
-  photon:
-    profiles: ["maps"]
-    <<: *restart
-    image: eclipse-temurin:21-jre
-    entrypoint: ["sh", "-c"]
-    command:
-      - >-
-        rm -rf /run/photon/photon_data &&
-        cp -r /maps/current/photon/photon_data /run/photon/ &&
-        exec java -Xmx640m -jar /maps/current/photon/photon.jar serve
-        -data-dir /run/photon -listen-ip 0.0.0.0 -listen-port 2322
-    volumes: ["./.data/maps:/maps:ro"]
-    ports: ["127.0.0.1:2322:2322"]
-    mem_limit: 1g
 
   # A local ACME CA (Let's Encrypt's Pebble) to try certificate issuance end to end:
   #   docker compose -f deploy/compose.yml --profile acme up -d pebble

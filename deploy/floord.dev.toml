@@ -93,8 +93,8 @@ public_url = "http://maps.localhost:8080"
 data_dir = "deploy/.data/maps"
 # With `docker compose -f deploy/compose.yml --profile maps up -d`:
 # valhalla_url = "http://127.0.0.1:8002"
-# photon_url = "http://127.0.0.1:2322"
-# restart = ["floor-valhalla-1", "floor-photon-1"]
+# restart = ["floor-valhalla-1"]
+# Place search needs nothing: floord indexes it from the map data.
 # Where `floor maps use <version>` fetches map data from: maps-data/<version>.tar in this
 # project's blob storage.
 # data_project = "maps"

@@ -55,7 +55,8 @@ fn operator(p: &Principal) -> Caller {
 
 async fn status(State(s): State<MapsState>) -> Result<Json<Value>> {
     let data = s.data.current().await;
-    let (routing, search) = s.upstreams.up().await;
+    let routing = s.upstreams.up().await;
+    let search = data.as_ref().ok().and_then(|v| s.places.status(&v.dir));
     let word = |b: Option<bool>| match b {
         Some(true) => "up",
         Some(false) => "down",

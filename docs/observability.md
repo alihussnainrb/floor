@@ -13,7 +13,9 @@ pages show how Floor is set up and every change made through the API. The parts:
   own messaging and webhooks.
 - **The audit log** records every change made in the console, the CLI or the API, for two years.
 
-Grafana stays available for anything deeper (`observability.grafana_url` adds a link).
+Grafana is off by default: the console covers metrics, logs and alerts. For anything deeper,
+start it with `docker compose --profile grafana up -d grafana` (its dashboards come
+provisioned), and set `observability.grafana_url` to add a link in the console.
 
 ## Logs
 
@@ -161,7 +163,7 @@ PUT /v1/settings/admin-token   {"enabled": false}
 victoriametrics_url = "http://127.0.0.1:8428"
 victorialogs_url = "http://127.0.0.1:9428"
 ship_logs = true                       # floord's and workers' lines to VictoriaLogs
-grafana_url = "https://grafana.floor.inlights.ai"
+# grafana_url = "https://grafana.floor.inlights.ai"   # only when Grafana runs
 
 [alerts]
 project = "ops"                        # its WhatsApp numbers and email senders send alerts

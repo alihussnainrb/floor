@@ -529,13 +529,92 @@ async fn search(
     if endpoint != "api" && endpoint != "reverse" {
         return tile_not_found();
     }
-    let area = s
-        .data
-        .current()
-        .await
-        .map(|v| v.area.clone())
-        .unwrap_or_default();
-    s.upstreams.search(&headers, &endpoint, &q, &area).await
+    let version = match s.data.current().await {
+        Ok(v) => v,
+        Err(_) => {
+            return MapsError::new(
+                503,
+                "not_configured",
+                "Search needs map data on this server.",
+            )
+            .into_response();
+        }
+    };
+    let places = match s.places.get(&version.dir) {
+        crate::places::Ready::Yes(p) => p,
+        crate::places::Ready::Building => {
+            let mut r = MapsError::new(
+                503,
+                "search_not_ready",
+                "Place search is indexing this map data; try again in a minute.",
+            )
+            .into_response();
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
+            return r;
+        }
+        crate::places::Ready::Failed(e) => {
+            tracing::warn!(error = %e, "place search is unavailable");
+            return MapsError::new(
+                503,
+                "search_unavailable",
+                "Place search isn't available on this server.",
+            )
+            .into_response();
+        }
+    };
+    let mut params = crate::places::Params::parse(&q);
+    params.limit = params.limit.min(20);
+    // No `lang`: the browser's languages, as Photon reads them (English or Urdu, else local).
+    if q.iter().all(|(k, _)| k != "lang") {
+        let accept = header_str(&headers, header::ACCEPT_LANGUAGE).to_ascii_lowercase();
+        params.lang = accept
+            .split(',')
+            .map(|l| l.split(';').next().unwrap_or("").trim())
+            .map(|l| l.split('-').next().unwrap_or(""))
+            .find(|l| matches!(*l, "en" | "ur"))
+            .unwrap_or("")
+            .to_owned();
+    }
+    // Search stays inside the map data's area.
+    if endpoint == "api" && version.area.bbox != [0.0; 4] {
+        let asked = q
+            .iter()
+            .find(|(k, _)| k == "bbox")
+            .map(|(_, v)| v.as_str())
+            .unwrap_or("");
+        let clamped = crate::upstream::clamp_bbox(asked, version.area.bbox);
+        let v: Vec<f64> = clamped.split(',').filter_map(|x| x.parse().ok()).collect();
+        params.bbox =
+            (v.len() == 4 && v[0] < v[2] && v[1] < v[3]).then(|| [v[0], v[1], v[2], v[3]]);
+    }
+    let reverse = endpoint == "reverse";
+    if reverse && q.iter().all(|(k, _)| k != "limit") {
+        params.limit = 1;
+    }
+    let res = tokio::task::spawn_blocking(move || {
+        if reverse {
+            places.reverse(&params)
+        } else {
+            places.search(&params)
+        }
+    })
+    .await;
+    match res {
+        Ok(Ok(body)) => (
+            [(header::CACHE_CONTROL, "private, max-age=60")],
+            axum::Json(body),
+        )
+            .into_response(),
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "place search failed");
+            MapsError::new(500, "search_failed", "Place search failed.").into_response()
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "place search panicked");
+            MapsError::new(500, "search_failed", "Place search failed.").into_response()
+        }
+    }
 }
 
 const ROUTE_ACTIONS: [&str; 4] = ["route", "locate", "trace_attributes", "trace_route"];
@@ -829,7 +908,8 @@ async fn healthz(State(s): State<MapsState>) -> Response {
         .await
         .is_ok();
     let data = s.data.current().await;
-    let (routing, search) = s.upstreams.up().await;
+    let routing = s.upstreams.up().await;
+    let search = data.as_ref().ok().and_then(|v| s.places.status(&v.dir));
     let word = |b: Option<bool>| match b {
         Some(true) => "up",
         Some(false) => "down",

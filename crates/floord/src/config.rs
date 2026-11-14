@@ -56,12 +56,11 @@ pub struct MapsSection {
     pub public_url: Option<String>,
     /// The map data: a version directory, or one holding `current` (see floor-maps' data module).
     pub data_dir: Option<PathBuf>,
-    /// Routes and search, e.g. `http://valhalla:8002` and `http://photon:2322`.
+    /// Routes, e.g. `http://valhalla:8002`. Place search runs inside floord, from the map data.
     pub valhalla_url: Option<String>,
-    pub photon_url: Option<String>,
     /// The Floor project whose blob storage holds map data versions (`maps-data/<version>.tar`).
     pub data_project: Option<String>,
-    /// Containers restarted after switching map data, e.g. `["floor-valhalla-1", "floor-photon-1"]`.
+    /// Containers restarted after switching map data, e.g. `["floor-valhalla-1"]`.
     pub restart: Vec<String>,
 }
 

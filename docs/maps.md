@@ -10,7 +10,8 @@ same version 1 API that mapsd had. That contract is `docs/api.md` and `docs/laye
 | `/v1/style.json` | The basemap's style with every layer the key can see added on top. Our icons are merged into the sprite. |
 | Basemap tiles | Read straight from the map data's `area.pmtiles`. No Martin. |
 | Things tiles | Made by PostGIS (`maps.things`) in Floor's own Postgres. |
-| Search, routes | Forwarded to Photon and Valhalla, which publish no ports of their own. |
+| Search | Inside floord, from the map data (see [Place search](#place-search)). Photon's API, unchanged. |
+| Routes | Forwarded to Valhalla, which publishes no ports of its own. |
 | Layers and things | In the `maps` schema, with status, live values, sync and history. |
 | Live | `GET /v1/live` (SSE). Each change also goes to the owner's Floor project on the realtime hub, as `app:maps.<layer>`. |
 
@@ -22,14 +23,13 @@ hostnames = ["maps.inlights.ai"]
 public_url = "https://maps.inlights.ai"   # what the style's URLs start with
 data_dir = "/var/lib/floor/maps"          # see "Map data"
 valhalla_url = "http://valhalla:8002"     # unset: routes answer 503 not_configured
-photon_url = "http://photon:2322"         # unset: search answers 503 not_configured
 data_project = "maps"                     # whose blob storage holds map data versions
-restart = ["floor-valhalla-1", "floor-photon-1"]   # restarted after switching map data
+restart = ["floor-valhalla-1"]            # restarted after switching map data
 ```
 
-- **Valhalla and Photon** run in Floor's compose stack, under the `maps` profile. They have the
-  memory caps mapsd's server had: Valhalla 768 MB, Photon 1 GB. Martin is gone: floord reads
-  the basemap itself.
+- **Valhalla** runs in Floor's compose stack, under the `maps` profile, with the 768 MB cap
+  mapsd's server had. Martin and Photon are gone: floord reads the basemap itself and runs
+  place search.
 
 - **The gateway** routes the hostname to floord. floord answers it before its own API sees the
   request, since the maps API has its own `/v1`.
@@ -124,10 +124,10 @@ local disk:
 
 - **`floor maps use 2026-12-01`** switches to a version. floord then:
   1. downloads and unpacks it beside the others;
-  2. points `current` at it;
-  3. keeps the previous version for a rollback, and removes older ones;
-  4. restarts the containers in `restart`, since Valhalla and Photon read their data only at
-     start.
+  2. indexes its places for search (about 30 s for Pakistan);
+  3. points `current` at it;
+  4. keeps the previous version for a rollback, and removes older ones;
+  5. restarts the containers in `restart`, since Valhalla reads its data only at start.
 
   `floor maps data` lists the versions and follows a switch in progress. Rolling back is
   `floor maps use <the previous version>`, which is already on the server.
@@ -185,3 +185,61 @@ junction controller, for example, can send the aspects it shows. It publishes to
 Neither part of mapsd's dashboard comes over:
 - **Its users.** Floor's operators and the console replace them.
 - **Its audit.** Floor's audit log records from the move on.
+
+## Place search
+
+`GET /v1/photon/api` and `/v1/photon/reverse` take Photon's parameters and answer Photon's
+GeoJSON, so products change nothing. floord answers them itself, from an index of the map
+data's places.
+
+**The data** is GraphHopper's weekly Photon dump of Pakistan: Nominatim's export of OSM, with
+each place's names, address and importance. A data version may ship it as
+`places/<name>.jsonl.zst`. If not, floord downloads the dump the version's `area.json` names
+(`photon_dump`), once, and checks its published MD5.
+
+**The index** is built when a version is switched to, or on first use: about 30 s for 310,000
+places. It takes about 110 MB on disk (`<version>/places-index/`) and a few MB of memory.
+Photon needed a 1 GB Java heap. A query takes 1-6 ms.
+
+**Matching** requires every word of the query to match, in one of these ways:
+- **The name**, in any of its languages (English, Urdu, the local name, alternative and old
+  names).
+- **The start of the name**, for the word being typed.
+- **With a typo:** one in a word of 4-7 letters, two in a longer one.
+- **The address:** street, area, town, district, province, house number or postcode. So
+  `jinnah avenue islamabad` and `72 street 5 g9` work.
+- **By sound:** a consonant skeleton that Latin and Urdu spellings share. So `lahore` finds a
+  place named only لاہور.
+
+If nothing matches every word, results may miss one.
+
+**Text is read the same way for names and queries:**
+- **Case and marks:** lower case, without accents or Arabic diacritics.
+- **Letter forms:** Arabic forms of Urdu letters (ي ك ه) are folded into the Urdu ones, and
+  Urdu digits become 0-9.
+- **Splitting:** text is split between letters and digits, so `G-9/4`, `g9 4` and `G 9-4` are
+  the same.
+- **Synonyms:** `street`, `st` and `str` are one word, and so are `road` and `rd`, `sector` and
+  `sec`, `phase` and `ph`, `hospital` and `hosp`, `masjid` and `mosque`, and others.
+- **Aliases:** `aliases.json` in the map data (`pims`, `cmh`, …) searches for the full name
+  too, and puts it first.
+
+**Ranking:**
+- **By match:** a whole-name match (in either script) first, then the words in order, then
+  word by word. Each kind of match scores the same for every place.
+- **By prominence:** the place's importance and, given `lat`/`lon`, nearness.
+  `location_bias_scale` weighs the two (0: nearness only; default 0.4). `zoom` sets how far
+  near reaches (default 12, about 6 km).
+- **Houses** rank low unless the query has a number.
+- **One result per thing:** a road's segments come back once per town.
+
+**Language:** `lang=en` or `lang=ur` picks names in that language where there is one. Without
+`lang`, the browser's `Accept-Language` decides, as with Photon; otherwise the local name is
+used.
+
+**Reverse** returns the nearest houses, places and roads within `radius` km (default 1). A road
+counts by its line, not its middle. Where nothing is that near, it returns the smallest area
+around the point.
+
+**Filters:** `bbox` (kept inside the map's area), `layer` (house, street, locality, district,
+city, county, state, other) and `osm_tag` (`key:value`, `key`, `:value`, `!` to exclude).

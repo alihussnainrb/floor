@@ -9,7 +9,7 @@
 //!
 //! Using a version downloads and unpacks it beside the others in `data_dir`, points `current` at
 //! it, keeps the previous one for a rollback, removes older ones, and restarts the map daemons
-//! (Valhalla and Photon read their data only at start).
+//! (Valhalla reads its data only at start). Place search is indexed from the version first.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -25,7 +25,7 @@ pub const PREFIX: &str = "maps-data/";
 #[derive(Debug, Clone, Serialize)]
 pub struct Switching {
     pub version: String,
-    /// downloading, unpacking, switching, restarting, done or failed.
+    /// downloading, unpacking, indexing search, switching, restarting, done or failed.
     pub stage: &'static str,
     pub bytes: u64,
     pub total: Option<u64>,
@@ -375,6 +375,14 @@ impl MapsState {
             tokio::fs::rename(&partial, &target)
                 .await
                 .map_err(|e| format!("moving the new version in place: {e}"))?;
+        }
+        // Place search for the new version, before it goes live (a minute or two).
+        if !crate::places::is_built(&target) {
+            self.stage("indexing search");
+            if let Err(e) = crate::places::prepare(&target).await {
+                // Maps still switch; search for this version is retried on its first query.
+                tracing::warn!(%version, error = %e, "indexing place search failed");
+            }
         }
         self.stage("switching");
         let previous = current_name(dir);
