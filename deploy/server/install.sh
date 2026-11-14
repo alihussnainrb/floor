@@ -275,6 +275,17 @@ systemctl enable mediamtx
 if [ -x /usr/local/bin/floord ]; then
     restart_floord
     systemctl restart mediamtx
+    # floord's own hostname is a gateway route to floord (the console, the API, sign-in): with it,
+    # the gateway asks Let's Encrypt for its certificate. Already there: 409, nothing changes.
+    admin_token="$(sed -n 's/^FLOORD_SECURITY__ADMIN_TOKEN=//p' /etc/floor/floord.env)"
+    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/gateway/routes \
+        -H "authorization: Bearer $admin_token" -H 'content-type: application/json' \
+        -d "{\"hostname\": \"$floor_host\", \"kind\": \"floor\"}" || true)"
+    case "$code" in
+        201) echo "gateway route for $floor_host made" ;;
+        409) echo "gateway route for $floor_host already there" ;;
+        *) echo "couldn't make the gateway route for $floor_host (HTTP $code): floor gateway add $floor_host --kind floor" ;;
+    esac
 else
     echo "floord isn't installed yet: run again with FLOORD_BIN=… (then it starts)"
 fi
