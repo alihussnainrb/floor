@@ -180,8 +180,12 @@ impl MapsState {
     /// Loads layers, owners and keys, then keeps usage written and history pruned.
     pub async fn start(&self) -> anyhow::Result<()> {
         // Have place search ready before the first query (built once per map data version).
+        // Opening it (or starting its build) happens off the startup path.
         if let Ok(v) = self.data.current().await {
-            let _ = self.places.get(&v.dir);
+            let places = self.places.clone();
+            tokio::spawn(async move {
+                let _ = places.get(&v.dir).await;
+            });
         }
         self.registry.load(&self.db).await?;
         self.owners.load(&self.db).await?;

@@ -763,12 +763,24 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
         .iter()
         .map(|o| o["size"].as_u64().unwrap())
         .sum();
+    // ...and the uploads signed earlier in this test, whose URLs haven't expired (a scan
+    // clears what it has seen).
     let state = test_state(&db);
+    floor_data::blob::scan(&state).await.unwrap();
+    let reserved: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(r.size), 0)::bigint FROM data.blob_reservations r
+           JOIN core.projects p ON p.id = r.project_id WHERE p.slug = $1",
+    )
+    .bind(&slug)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(reserved > 0, "signed uploads are kept in Postgres");
     state
         .blob
         .as_ref()
         .unwrap()
-        .set_project_quota(stored + 2000);
+        .set_project_quota(stored + reserved as u64 + 2000);
     let ask = |size: u64| {
         floor_data::blob::upload_url(
             &state,

@@ -23,6 +23,7 @@ import {
 } from '@/lib/api'
 import { useDeliveries, useDelivery, useRedeliver, useRedeliverFailed, useWebhooks } from '@/lib/queries'
 import { cn, formatClock, formatTime } from '@/lib/utils'
+import { useForgetGone } from '@/lib/picked'
 
 const MAX_ATTEMPTS = 8
 
@@ -183,6 +184,8 @@ export function DeliveriesTab() {
   // A picked delivery that leaves the list (redelivered out of the filter) closes the detail
   // rather than handing it to another row, where a second tap would act on the wrong one.
   const pickedRow = picked !== null ? list.find((d) => d.id === picked) : undefined
+  // Forgotten as '' (nothing), not null (the default row): the detail stays closed.
+  useForgetGone(picked || null, deliveries.data?.map((d) => d.id), () => setPicked(''))
   const selected = picked !== null ? pickedRow : (list.find((d) => d.status === 'failed') ?? list[0])
   const counts: Partial<Record<DeliveryStatus, number>> = { failed, retrying }
 

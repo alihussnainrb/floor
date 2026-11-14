@@ -40,6 +40,7 @@ import {
   useSuppressions,
 } from '@/lib/queries'
 import { cn, formatWhen } from '@/lib/utils'
+import { useForgetGone } from '@/lib/picked'
 
 function DnsBadge({ state }: { state: EmailDomain['spf'] }) {
   if (state === 'pass') return <Badge tone="success">Pass</Badge>
@@ -311,6 +312,7 @@ export function EmailTab() {
   }
   const o = email.data
   const domains = o?.domains ?? []
+  useForgetGone(picked, o?.domains.map((d) => d.id), () => setPicked(null))
   const selected =
     domains.find((d) => d.id === picked) ?? domains.find((d) => d.records.some((r) => !r.ok)) ?? domains[0]
 

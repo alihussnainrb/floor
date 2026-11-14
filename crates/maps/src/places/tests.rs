@@ -338,6 +338,91 @@ fn same_named_villages_and_named_houses() {
     assert!(recs.iter().all(|k| k & NAMED != 0));
 }
 
+/// `osm_tag` as Photon reads it, `key:!value` included, in search and reverse.
+#[test]
+fn osm_tag_forms() {
+    let (_d, p) = fixture();
+    let tags = |q: &str, tag: &str| ask(&p, q, &[("osm_tag", tag)]);
+    assert_eq!(
+        tags("rawalpindi", "amenity:hospital"),
+        ["Rawalpindi General Hospital"]
+    );
+    // amenity, but not a hospital: the school is left.
+    assert_eq!(
+        tags("rawalpindi", "amenity:!hospital"),
+        ["Rawalpindi Model School"]
+    );
+    assert!(!tags("rawalpindi", ":!hospital").contains(&"Rawalpindi General Hospital".to_owned()));
+    assert!(
+        !tags("rawalpindi", "!amenity")
+            .iter()
+            .any(|n| n.contains("School"))
+    );
+    let pairs = [
+        ("lat", "33.60"),
+        ("lon", "73.07"),
+        ("radius", "20"),
+        ("limit", "3"),
+        ("osm_tag", "amenity:hospital"),
+    ]
+    .map(|(k, v)| (k.to_owned(), v.to_owned()));
+    let near = names(&p.reverse(&Params::parse(&pairs)).unwrap());
+    assert!(!near.is_empty());
+    assert!(
+        near.iter()
+            .all(|n| n.contains("Hospital") || n.contains("Medical")),
+        "{near:?}"
+    );
+}
+
+#[test]
+fn urdu_aspirates_sound_like_latin() {
+    use super::text::sound;
+    assert_eq!(sound("کھاریاں"), sound("Kharian"));
+    assert_eq!(sound("گھوٹکی"), sound("Ghotki"));
+    assert_eq!(sound("پھول نگر"), sound("Phool Nagar"));
+    assert_eq!(sound("خانیوال"), sound("Khanewal"));
+}
+
+/// A dump compressed in several zstd frames is read whole; an empty alias is ignored.
+#[test]
+fn multi_frame_dumps_and_empty_aliases() {
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+    let dir = tempdir::Dir::new();
+    let one = |id: u64, name: &str| {
+        place(
+            id,
+            "city",
+            "place",
+            "town",
+            json!({"name": name}),
+            json!({"state": "Punjab"}),
+            0.3,
+            [73.0 + id as f64, 31.0],
+        )
+    };
+    let mut bytes = compress_to_vec(
+        (one(1, "Okara") + "\n").as_bytes(),
+        CompressionLevel::Fastest,
+    );
+    bytes.extend(compress_to_vec(
+        one(2, "Sahiwal").as_bytes(),
+        CompressionLevel::Fastest,
+    ));
+    let dump = dir.path().join("dump.jsonl.zst");
+    std::fs::write(&dump, bytes).unwrap();
+    let out = dir.path().join("places-index");
+    assert_eq!(build::build(&dump, &out).unwrap().places, 2);
+    std::fs::write(
+        dir.path().join("aliases.json"),
+        json!({"aliases": {"x": "", "ok": "Okara"}}).to_string(),
+    )
+    .unwrap();
+    let p = Places::open(&out, Some(&dir.path().join("aliases.json"))).unwrap();
+    assert_eq!(p.aliases.len(), 1);
+    assert_eq!(ask(&p, "sahiwal", &[]), ["Sahiwal"]);
+}
+
 /// An index that no longer opens is built again, not left answering "unavailable".
 #[tokio::test]
 async fn a_broken_index_is_rebuilt() {
@@ -349,9 +434,9 @@ async fn a_broken_index_is_rebuilt() {
         let _ = std::fs::remove_file(e.unwrap().path());
     }
     let m = std::sync::Arc::new(Manager::default());
-    assert!(matches!(m.get(version), Ready::Building));
+    assert!(matches!(m.get(version).await, Ready::Building));
     for _ in 0..100 {
-        if let Ready::Yes(p) = m.get(version) {
+        if let Ready::Yes(p) = m.get(version).await {
             assert!(p.places() > 10);
             return;
         }

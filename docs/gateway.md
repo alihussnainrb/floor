@@ -103,6 +103,21 @@ new one and tries again.
 - **Client addresses:** add `trusted_proxies = ["cloudflare"]` so rate limits and logs use the
   visitor's address (`CF-Connecting-IP`), not Cloudflare's.
 
+## Connections
+
+- **10,000 open connections** per listener at most.
+- **256 per address.** IPv4 counts per address (an IPv4-mapped IPv6 address included). IPv6
+  counts per /64, which is one customer's network. Cloudflare's addresses and this machine
+  aren't limited, since everything proxied through Cloudflare comes from a few of them.
+- **Idle connections close after 5 minutes** with nothing sent either way:
+  - HTTP/1 keep-alive and HTTP/2 connections;
+  - WebSocket and other upgraded tunnels;
+  - clients that stopped sending a body or reading an answer.
+
+  SSE streams stay open, since they send a heartbeat every 15 s, and MQTT clients ping.
+- **Tunnels** (WebSocket and other upgrades) copy both ways at once. One side closing its
+  sending half lets the other finish.
+
 ## MQTT over TLS
 
 Devices connect to `mqtt.inlights.ai:8883`, check the certificate as usual (Let's Encrypt is in

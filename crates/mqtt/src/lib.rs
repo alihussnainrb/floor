@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -102,6 +102,13 @@ pub struct Config {
     pub max_inflight: usize,
     /// Messages waiting for a client (online, or offline with a persistent session).
     pub max_queued: usize,
+    /// The same, in bytes: a client's waiting messages together.
+    pub max_queued_bytes: usize,
+    /// Connections and sessions one username may hold at once (a device: one, maybe two).
+    pub max_per_username: usize,
+    /// Believe a PROXY v2 header from this machine (the gateway sends one when its
+    /// `mqtt_proxy_protocol` is on). Off: no client may claim another address.
+    pub proxy_protocol: bool,
     pub max_subscriptions: usize,
     /// Messages a client may publish per second (and in a burst).
     pub publish_rate: u32,
@@ -124,6 +131,9 @@ impl Default for Config {
             max_packet_bytes: 256 * 1024,
             max_inflight: 32,
             max_queued: 1000,
+            max_queued_bytes: 16 * 1024 * 1024,
+            max_per_username: 20,
+            proxy_protocol: true,
             max_subscriptions: 100,
             publish_rate: 50,
             publish_burst: 200,
@@ -163,6 +173,8 @@ pub(crate) struct Delivery {
 pub(crate) struct Session {
     pub subscriptions: HashMap<String, u8>,
     pub queued: VecDeque<Delivery>,
+    /// Bytes in `queued`.
+    pub queued_bytes: usize,
     /// QoS 1 sent and not acknowledged (resent on reconnect): packet id → message.
     pub inflight: Vec<(u16, Delivery)>,
     pub persistent: bool,
@@ -175,6 +187,8 @@ pub(crate) struct Online {
     pub conn: u64,
     pub username: String,
     pub tx: mpsc::Sender<Delivery>,
+    /// Bytes on their way to it (sent to `tx`, not yet written to the socket).
+    pub queued_bytes: Arc<AtomicUsize>,
     /// Closes the connection (a takeover, a shutdown).
     pub kick: Arc<Notify>,
 }
@@ -295,6 +309,8 @@ pub(crate) struct Inner {
     /// Retained changes to keep, in the order they happened (queued under the state lock).
     pub persist: mpsc::UnboundedSender<RetainedChange>,
     pub persist_rx: Mutex<Option<mpsc::UnboundedReceiver<RetainedChange>>>,
+    /// Retained changes queued and not yet written.
+    pub persist_pending: Arc<AtomicUsize>,
 }
 
 /// Events per key in the last minute (a signed-in client's connects, an address's failed
@@ -391,6 +407,7 @@ impl Broker {
                 flapping: Flapping::default(),
                 persist,
                 persist_rx: Mutex::new(Some(persist_rx)),
+                persist_pending: Arc::default(),
             }),
         }
     }
@@ -421,6 +438,7 @@ impl Broker {
             // One writer, so changes reach Postgres in the order they happened.
             if let Some(mut rx) = self.inner.persist_rx.lock().expect("persist lock").take() {
                 let db = db.clone();
+                let pending = self.inner.persist_pending.clone();
                 tokio::spawn(async move {
                     while let Some((topic, change)) = rx.recv().await {
                         let res = match change {
@@ -442,6 +460,7 @@ impl Broker {
                         if let Err(e) = res {
                             tracing::warn!(%topic, error = %e, "keeping a retained message failed");
                         }
+                        pending.fetch_sub(1, Ordering::Relaxed);
                     }
                 });
             }
@@ -495,7 +514,10 @@ impl Broker {
             let me = self.clone();
             tokio::spawn(async move {
                 let mut tcp = tcp;
-                let peer = if peer.ip().is_loopback() && session::has_proxy_v2(&tcp).await {
+                let peer = if me.inner.config.proxy_protocol
+                    && peer.ip().is_loopback()
+                    && session::has_proxy_v2(&tcp).await
+                {
                     match session::read_proxy_v2(&mut tcp).await {
                         Ok(Some(addr)) => addr,
                         Ok(None) => peer,
@@ -576,8 +598,9 @@ impl Broker {
                 };
                 if let Some(change) = change
                     && self.inner.db.is_some()
+                    && self.inner.persist.send((m.topic.clone(), change)).is_ok()
                 {
-                    let _ = self.inner.persist.send((m.topic.clone(), change));
+                    self.inner.persist_pending.fetch_add(1, Ordering::Relaxed);
                 }
             }
             let subs = st.subs.matching(&m.topic);
@@ -620,6 +643,24 @@ impl Broker {
         (st.online.len(), st.subs.len(), st.retained.len())
     }
 
+    /// Stop: close every connection (their sessions keep what wasn't acknowledged), then wait
+    /// up to `grace` for them to end and for retained changes to reach Postgres.
+    pub async fn shutdown(&self, grace: Duration) {
+        {
+            let st = self.inner.state.lock().expect("broker lock");
+            for o in st.online.values() {
+                o.kick.notify_one();
+            }
+        }
+        let end = tokio::time::Instant::now() + grace;
+        while tokio::time::Instant::now() < end
+            && (self.inner.stats.connections.load(Ordering::Relaxed) > 0
+                || self.inner.persist_pending.load(Ordering::Relaxed) > 0)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// Close the connections signed in as `username` (a revoked device). Returns how many.
     pub fn disconnect_username(&self, username: &str) -> usize {
         let st = self.inner.state.lock().expect("broker lock");
@@ -637,13 +678,21 @@ impl Broker {
 /// Queue a delivery for a client: online, to its connection; offline with a persistent session,
 /// QoS 1 into its session. A full queue drops it (counted).
 pub(crate) fn deliver(inner: &Inner, st: &mut State, client: &str, d: Delivery) {
+    let drop_it = || {
+        inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
+        metrics::counter!("floor_mqtt_dropped_total").increment(1);
+    };
+    let size = d.topic.len() + d.payload.len();
     if let Some(o) = st.online.get(client) {
+        if o.queued_bytes.load(Ordering::Relaxed) + size > inner.config.max_queued_bytes {
+            drop_it();
+            return;
+        }
         match o.tx.try_send(d) {
-            Ok(()) => {}
-            Err(_) => {
-                inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
-                metrics::counter!("floor_mqtt_dropped_total").increment(1);
+            Ok(()) => {
+                o.queued_bytes.fetch_add(size, Ordering::Relaxed);
             }
+            Err(_) => drop_it(),
         }
         return;
     }
@@ -653,11 +702,21 @@ pub(crate) fn deliver(inner: &Inner, st: &mut State, client: &str, d: Delivery) 
     if let Some(s) = st.sessions.get_mut(client)
         && s.persistent
     {
-        if s.queued.len() >= inner.config.max_queued {
-            s.queued.pop_front();
-            inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
-            metrics::counter!("floor_mqtt_dropped_total").increment(1);
+        // The oldest go first, to keep within the count and the bytes.
+        while !s.queued.is_empty()
+            && (s.queued.len() >= inner.config.max_queued
+                || s.queued_bytes + size > inner.config.max_queued_bytes)
+        {
+            if let Some(old) = s.queued.pop_front() {
+                s.queued_bytes -= old.topic.len() + old.payload.len();
+            }
+            drop_it();
         }
+        if size > inner.config.max_queued_bytes {
+            drop_it();
+            return;
+        }
+        s.queued_bytes += size;
         s.queued.push_back(d);
     }
 }

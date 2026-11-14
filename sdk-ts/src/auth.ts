@@ -180,25 +180,48 @@ export class FloorSignIn {
    * A token source for `new Floor({ token })` that refreshes the access token a minute before
    * it expires (one refresh at a time). `onChange` gets the new tokens to store: the refresh
    * token changes with every refresh.
+   *
+   * With tokens shared between browser tabs, pass `load` (read what's stored now): a refresh
+   * then waits for any other tab's (a Web Lock, where the browser has them) and uses the
+   * tokens that tab stored rather than refreshing again, since a refresh token used twice ends
+   * the sign-in. When a refresh fails while the access token still works, that token is used.
    */
-  tokenSource(tokens: Tokens, onChange?: (t: Tokens) => void): () => Promise<string> {
+  tokenSource(
+    tokens: Tokens,
+    onChange?: (t: Tokens) => void,
+    o: { load?: () => Tokens | null | undefined } = {},
+  ): () => Promise<string> {
     let current = tokens
     let pending: Promise<Tokens> | null = null
+    const due = (t: Tokens) => t.expires_at - Date.now() <= 60_000 && !!t.refresh_token
+    const newer = () => {
+      const stored = o.load?.()
+      if (stored && stored.expires_at > current.expires_at) current = stored
+    }
+    const refreshOnce = async (): Promise<Tokens> => {
+      newer()
+      if (!due(current)) return current
+      const t = await this.refresh(current.refresh_token!)
+      current = t
+      onChange?.(t)
+      return t
+    }
+    const locks = (globalThis.navigator as { locks?: { request: (n: string, f: () => Promise<Tokens>) => Promise<Tokens> } } | undefined)?.locks
     return async () => {
-      if (current.expires_at - Date.now() > 60_000 || !current.refresh_token) return current.access_token
-      pending ??= this.refresh(current.refresh_token).then(
-        (t) => {
-          current = t
+      newer()
+      if (!due(current)) return current.access_token
+      pending ??= (locks && o.load ? locks.request(`floor-refresh:${this.clientId}`, refreshOnce) : refreshOnce()).finally(
+        () => {
           pending = null
-          onChange?.(t)
-          return t
-        },
-        (e: unknown) => {
-          pending = null
-          throw e
         },
       )
-      return (await pending).access_token
+      try {
+        return (await pending).access_token
+      } catch (e) {
+        // Floor unreachable for a moment: the token in hand still has its last minute.
+        if (current.expires_at > Date.now()) return current.access_token
+        throw e
+      }
     }
   }
 

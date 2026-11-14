@@ -99,15 +99,41 @@ pub(super) struct Built {
 }
 
 /// Build everything into `dir` from the dump at `dump` (`.jsonl` or `.jsonl.zst`).
+/// Every frame of a zstd file, one after the other (parallel compressors write several).
+struct Frames<R: BufRead>(
+    Option<ruzstd::decoding::StreamingDecoder<R, ruzstd::decoding::FrameDecoder>>,
+);
+
+impl<R: BufRead> Read for Frames<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let Some(d) = self.0.as_mut() else {
+                return Ok(0);
+            };
+            let n = d.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            let mut inner = self.0.take().expect("decoder").into_inner();
+            if inner.fill_buf()?.is_empty() {
+                return Ok(0);
+            }
+            self.0 = Some(
+                ruzstd::decoding::StreamingDecoder::new(inner).map_err(std::io::Error::other)?,
+            );
+        }
+    }
+}
+
 pub(super) fn build(dump: &Path, dir: &Path) -> anyhow::Result<Built> {
     use anyhow::Context;
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir.join("index"))?;
     let file = File::open(dump).with_context(|| format!("opening {}", dump.display()))?;
     let reader: Box<dyn Read> = if dump.extension().is_some_and(|e| e == "zst") {
-        Box::new(ruzstd::decoding::StreamingDecoder::new(BufReader::new(
-            file,
-        ))?)
+        Box::new(Frames(Some(ruzstd::decoding::StreamingDecoder::new(
+            BufReader::new(file),
+        )?)))
     } else {
         Box::new(file)
     };

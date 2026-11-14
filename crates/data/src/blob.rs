@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
@@ -82,9 +82,6 @@ pub struct Store {
     usage: RwLock<Usage>,
     /// Bytes each project may keep.
     quota: AtomicU64,
-    /// Single uploads signed per project: (URL expiry, bytes). Kept until a scan that started
-    /// after the URL expired, so whatever was uploaded is counted by then.
-    signed: Mutex<HashMap<String, Vec<(OffsetDateTime, u64)>>>,
     /// Held from a quota check until its upload is counted, so two uploads can't both fit
     /// in the same room.
     reserving: tokio::sync::Mutex<()>,
@@ -113,7 +110,6 @@ impl Store {
             provider: cfg.provider.to_owned(),
             usage: RwLock::default(),
             quota: AtomicU64::new(DEFAULT_PROJECT_QUOTA),
-            signed: Mutex::default(),
             reserving: tokio::sync::Mutex::const_new(()),
         }))
     }
@@ -228,6 +224,24 @@ fn gib(bytes: u64) -> String {
     format!("{:.1} GiB", bytes as f64 / GIB as f64)
 }
 
+/// Count `size` bytes against the project until a scan that starts after `until`.
+async fn reserve(
+    s: &DataState,
+    project_id: uuid::Uuid,
+    size: u64,
+    until: OffsetDateTime,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO data.blob_reservations (project_id, size, expires_at) VALUES ($1, $2, $3)",
+    )
+    .bind(project_id)
+    .bind(i64::try_from(size).unwrap_or(i64::MAX))
+    .bind(until)
+    .execute(&s.db)
+    .await?;
+    Ok(())
+}
+
 /// Whether `size` more bytes fit in the project's quota: what the last scan counted, plus
 /// single uploads signed since and multipart uploads in progress. Call it holding
 /// `st.reserving`, and count the upload before letting go.
@@ -257,13 +271,14 @@ async fn check_quota(
         .by_prefix
         .get(slug)
         .map_or(0, |u| u.0);
-    let signed: u64 = st
-        .signed
-        .lock()
-        .expect("signed lock")
-        .get(slug)
-        .map_or(0, |v| v.iter().map(|x| x.1).sum());
-    let used = stored + signed + u64::try_from(in_parts).unwrap_or(0);
+    // Signed since a scan began that started after the URL expired (`data.blob_reservations`).
+    let signed: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(size), 0)::bigint FROM data.blob_reservations WHERE project_id = $1",
+    )
+    .bind(project_id)
+    .fetch_one(&s.db)
+    .await?;
+    let used = stored + u64::try_from(signed).unwrap_or(0) + u64::try_from(in_parts).unwrap_or(0);
     let quota = st.quota.load(Ordering::Relaxed);
     if used.saturating_add(size) > quota {
         return Err(Error::conflict(format!(
@@ -330,12 +345,7 @@ pub async fn upload_url(s: &DataState, slug: &str, req: UploadUrlRequest) -> Res
     action
         .headers_mut()
         .insert("content-length", size.to_string());
-    st.signed
-        .lock()
-        .expect("signed lock")
-        .entry(slug.to_owned())
-        .or_default()
-        .push((expires_at, size));
+    reserve(s, project_id, size, expires_at).await?;
     let mut headers = BTreeMap::new();
     if let Some(ct) = req.content_type.as_deref().filter(|c| !c.is_empty()) {
         action.headers_mut().insert("content-type", ct.to_owned());
@@ -587,15 +597,11 @@ pub async fn complete_multipart(
         .unwrap_or((0, 0));
     st.send(st.http.post(url).body(action.body())).await?;
     {
-        // Counted as signed until the next scan (which sees the object), not dropped from the
-        // quota when its upload record goes.
+        // Counted until the next scan (which sees the object), not dropped from the quota when
+        // its upload record goes.
         let _reserving = st.reserving.lock().await;
-        st.signed
-            .lock()
-            .expect("signed lock")
-            .entry(slug.to_owned())
-            .or_default()
-            .push((OffsetDateTime::now_utc(), declared_size));
+        let project_id = projects::id_for_slug(&s.db, slug).await?;
+        reserve(s, project_id, declared_size, OffsetDateTime::now_utc()).await?;
         forget_upload(s, &req.upload_id).await;
     }
     let size = list(s, slug, Some(&req.key), None, Some(1))
@@ -766,9 +772,10 @@ pub async fn scan(s: &DataState) -> Result<()> {
         by_prefix,
     };
     // This scan counted whatever went up through URLs that expired before it began.
-    for v in st.signed.lock().expect("signed lock").values_mut() {
-        v.retain(|(expires, _)| *expires >= started);
-    }
+    sqlx::query("DELETE FROM data.blob_reservations WHERE expires_at < $1")
+        .bind(started)
+        .execute(&s.db)
+        .await?;
     // Uploads never finished: abort them in the store (their parts take room, unlisted), then
     // forget them.
     let stale: Vec<(String, String, String)> = sqlx::query_as(

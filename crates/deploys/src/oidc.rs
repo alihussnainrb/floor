@@ -28,6 +28,8 @@ pub struct Jwks {
     fetched: Instant,
     /// The last fetch attempt, whether it worked or not.
     tried: Instant,
+    /// Whether `keys` came from a fetch that worked (not just a failure remembered).
+    ok: bool,
 }
 
 fn part(s: &str) -> Result<Value> {
@@ -44,9 +46,16 @@ async fn keys(s: &DeploysState, refresh: bool) -> Result<Vec<Value>> {
     {
         let g = s.jwks.lock().await;
         if let Some(j) = g.as_ref() {
-            let fresh = j.fetched.elapsed() < JWKS_TTL;
+            let fresh = j.ok && j.fetched.elapsed() < JWKS_TTL;
             let recent = j.tried.elapsed() < MIN_REFRESH;
-            if (fresh && !refresh) || (refresh && recent) {
+            // No keys yet and the last try failed a moment ago: don't make every request wait
+            // for (and repeat) another fetch.
+            if !j.ok && recent {
+                return Err(Error::Upstream(
+                    "GitHub's signing keys couldn't be fetched; try again in a minute".into(),
+                ));
+            }
+            if (fresh && !refresh) || (refresh && recent && j.ok) {
                 return Ok(j.keys.clone());
             }
         }
@@ -72,6 +81,22 @@ async fn keys(s: &DeploysState, refresh: bool) -> Result<Vec<Value>> {
         Ok(b) => b,
         Err(e) => {
             let mut g = s.jwks.lock().await;
+            if g.is_none() {
+                *g = Some(Jwks {
+                    keys: Vec::new(),
+                    fetched: Instant::now(),
+                    tried: Instant::now(),
+                    ok: false,
+                });
+                tracing::warn!(error = %e, "fetching GitHub's keys failed");
+                return Err(e);
+            }
+            if let Some(j) = g.as_mut()
+                && !j.ok
+            {
+                j.tried = Instant::now();
+                return Err(e);
+            }
             if let Some(j) = g.as_mut()
                 && refresh
             {
@@ -89,6 +114,7 @@ async fn keys(s: &DeploysState, refresh: bool) -> Result<Vec<Value>> {
         keys: keys.clone(),
         fetched: Instant::now(),
         tried: Instant::now(),
+        ok: true,
     });
     Ok(keys)
 }

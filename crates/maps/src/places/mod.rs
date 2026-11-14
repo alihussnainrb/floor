@@ -41,7 +41,7 @@ use tantivy::{DocAddress, DocId, Index, IndexReader, ReloadPolicy, Score, Segmen
 use text::{canonical, sound, tokens, typo_distance};
 
 /// Bumped when the index's layout or contents change: older ones are rebuilt.
-pub(crate) const INDEX_VERSION: u32 = 3;
+pub(crate) const INDEX_VERSION: u32 = 4;
 
 /// In [`Rec::kind`]: the place has a name (the rest is its [`Kind`]).
 pub(crate) const NAMED: u8 = 0x80;
@@ -318,7 +318,8 @@ impl Params {
                 .collect(),
             location_bias_scale: num("location_bias_scale").map_or(0.4, |v| v.clamp(0.0, 1.0)),
             zoom: num("zoom").map_or(12.0, |v| v.clamp(1.0, 22.0)),
-            radius_km: num("radius").map_or(1.0, |v| v.clamp(0.0, 5000.0)),
+            // Photon allows up to 5,000 km; anything past a city's size is a scan for nothing.
+            radius_km: num("radius").map_or(1.0, |v| v.clamp(0.0, 100.0)),
         }
     }
 }
@@ -353,20 +354,45 @@ fn line_km(lat: f64, lon: f64, pts: &[[f32; 2]]) -> f64 {
     best
 }
 
-/// An `osm_tag` filter: `key:value`, `key`, `:value`, each optionally `!` for "not".
-fn tag_terms(f: &Fields, filter: &str) -> Option<(bool, Term)> {
-    let (neg, s) = match filter.strip_prefix('!') {
-        Some(rest) => (true, rest),
-        None => (false, filter),
-    };
-    let t = match s.split_once(':') {
-        Some(("", v)) if !v.is_empty() => format!("v={v}"),
-        Some((k, "")) if !k.is_empty() => format!("k={k}"),
-        Some((k, v)) if !k.is_empty() => format!("kv={k}:{v}"),
-        None if !s.is_empty() => format!("k={s}"),
+/// What an `osm_tag` filter asks, as Photon reads it.
+enum TagFilter {
+    /// Any of these (several filters are alternatives).
+    Include(Box<dyn Query>),
+    /// None of these.
+    Exclude(Term),
+}
+
+/// An `osm_tag` filter: `key:value`, `key`, `:value`, `!` before any of them for "not", and
+/// `key:!value` (that key, but not that value).
+fn tag_filter(f: &Fields, filter: &str) -> Option<TagFilter> {
+    let term = |t: String| Term::from_field_text(f.tag, &t);
+    let tq = |t: Term| -> Box<dyn Query> { Box::new(TermQuery::new(t, IndexRecordOption::Basic)) };
+    if let Some(rest) = filter.strip_prefix('!') {
+        let t = match rest.split_once(':') {
+            Some(("", v)) if !v.is_empty() => format!("v={v}"),
+            Some((k, "")) if !k.is_empty() => format!("k={k}"),
+            Some((k, v)) if !k.is_empty() => format!("kv={k}:{v}"),
+            None if !rest.is_empty() => format!("k={rest}"),
+            _ => return None,
+        };
+        return Some(TagFilter::Exclude(term(t)));
+    }
+    Some(match filter.split_once(':') {
+        Some(("", v)) if v.starts_with('!') && v.len() > 1 => {
+            TagFilter::Exclude(term(format!("v={}", &v[1..])))
+        }
+        Some((k, v)) if !k.is_empty() && v.starts_with('!') && v.len() > 1 => {
+            TagFilter::Include(Box::new(BooleanQuery::new(vec![
+                (Occur::Must, tq(term(format!("k={k}")))),
+                (Occur::MustNot, tq(term(format!("kv={k}:{}", &v[1..])))),
+            ])))
+        }
+        Some(("", v)) if !v.is_empty() => TagFilter::Include(tq(term(format!("v={v}")))),
+        Some((k, "")) if !k.is_empty() => TagFilter::Include(tq(term(format!("k={k}")))),
+        Some((k, v)) if !k.is_empty() => TagFilter::Include(tq(term(format!("kv={k}:{v}")))),
+        None if !filter.is_empty() => TagFilter::Include(tq(term(format!("k={filter}")))),
         _ => return None,
-    };
-    Some((neg, Term::from_field_text(f.tag, &t)))
+    })
 }
 
 /// A match of a given kind scores the same for every place (unlike BM25, which favours places
@@ -430,7 +456,8 @@ impl Places {
                 let mut a: Vec<(String, String)> = m
                     .into_iter()
                     .filter_map(|(k, v)| Some((tokens(&k).join(" "), v.as_str()?.to_owned())))
-                    .filter(|(k, _)| !k.is_empty())
+                    // An empty name would match every place.
+                    .filter(|(k, v)| !k.is_empty() && !tokens(v).is_empty())
                     .collect();
                 // Longest first, so "civil hospital karachi" wins over a shorter alias.
                 a.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
@@ -459,8 +486,14 @@ impl Places {
         loose: bool,
     ) -> Vec<(Occur, Box<dyn Query>)> {
         use weight::*;
+        // A long query costs more without finding better: its first words decide, and only so
+        // many get typo-tolerant terms (each one walks the dictionary).
+        const MAX_WORDS: usize = 10;
+        const MAX_FUZZY: usize = 5;
+        let words = &words[..words.len().min(MAX_WORDS)];
         let f = &self.f;
         let mut per_word: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        let mut fuzzy = 0;
         for (i, w) in words.iter().enumerate() {
             let last = typing && i + 1 == words.len();
             let mut alts: Vec<Box<dyn Query>> =
@@ -470,7 +503,8 @@ impl Places {
                 alts.push(term_q(f.ctx, c, ADDRESS));
             }
             let d = typo_distance(w);
-            if d > 0 {
+            if d > 0 && fuzzy < MAX_FUZZY {
+                fuzzy += 1;
                 alts.push(konst(
                     Box::new(FuzzyTermQuery::new(
                         Term::from_field_text(f.name, w),
@@ -483,7 +517,8 @@ impl Places {
             if last && w.chars().count() >= text::MIN_PREFIX {
                 alts.push(term_q(f.pre, w, PREFIX));
                 alts.push(term_q(f.cpre, w, ADDRESS_PREFIX));
-                if w.chars().count() >= 4 {
+                if w.chars().count() >= 4 && fuzzy < MAX_FUZZY {
+                    fuzzy += 1;
                     alts.push(konst(
                         Box::new(FuzzyTermQuery::new_prefix(
                             Term::from_field_text(f.name, w),
@@ -537,13 +572,28 @@ impl Places {
             _ => out.push(term(f.sfull, &key, IndexRecordOption::Basic, SOUND_FULL)),
         }
         if n > 1 {
-            let phrase: Box<dyn Query> = Box::new(PhraseQuery::new(
-                words
-                    .iter()
-                    .map(|w| Term::from_field_text(f.name, w))
-                    .collect(),
-            ));
-            out.push((Occur::Should, konst(phrase, PHRASE)));
+            // The words in order, as typed or in their canonical forms ("st" for "street").
+            let phrase = |ws: &[&str]| -> Box<dyn Query> {
+                Box::new(PhraseQuery::new(
+                    ws.iter()
+                        .map(|w| Term::from_field_text(f.name, w))
+                        .collect(),
+                ))
+            };
+            let typed: Vec<&str> = words.iter().map(String::as_str).collect();
+            let canon: Vec<&str> = words
+                .iter()
+                .map(|w| canonical(w).unwrap_or(w.as_str()))
+                .collect();
+            let q: Box<dyn Query> = if canon != typed {
+                Box::new(DisjunctionMaxQuery::new(vec![
+                    phrase(&typed),
+                    phrase(&canon),
+                ]))
+            } else {
+                phrase(&typed)
+            };
+            out.push((Occur::Should, konst(q, PHRASE)));
         }
         out
     }
@@ -585,13 +635,13 @@ impl Places {
         }
         let mut include: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         for t in &p.osm_tags {
-            if let Some((neg, term)) = tag_terms(f, t) {
-                let q: Box<dyn Query> = Box::new(TermQuery::new(term, IndexRecordOption::Basic));
-                if neg {
-                    out.push((Occur::MustNot, q));
-                } else {
-                    include.push((Occur::Should, q));
-                }
+            match tag_filter(f, t) {
+                Some(TagFilter::Include(q)) => include.push((Occur::Should, q)),
+                Some(TagFilter::Exclude(t)) => out.push((
+                    Occur::MustNot,
+                    Box::new(TermQuery::new(t, IndexRecordOption::Basic)),
+                )),
+                None => {}
             }
         }
         if !include.is_empty() {
@@ -757,21 +807,54 @@ impl Places {
             }
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let searcher = self.reader.searcher();
+        // `osm_tag` filters, checked on each candidate in turn (a few hundred at most).
+        let mut checks = 0;
+        let mut tags_ok = |i: usize| -> bool {
+            if p.osm_tags.is_empty() {
+                return true;
+            }
+            checks += 1;
+            if checks > 300 {
+                return false;
+            }
+            let mut clauses = self.filters(&Params {
+                bbox: None,
+                layers: vec![],
+                ..p.clone()
+            });
+            clauses.push((
+                Occur::Must,
+                Box::new(TermQuery::new(
+                    Term::from_field_u64(self.f.rid, i as u64),
+                    IndexRecordOption::Basic,
+                )),
+            ));
+            searcher
+                .search(&BooleanQuery::new(clauses), &tantivy::collector::Count)
+                .is_ok_and(|n| n > 0)
+        };
         let mut picked: Vec<usize> = Vec::new();
         let mut seen = HashSet::new();
         for (_, i) in &near {
             if picked.len() >= p.limit {
                 break;
             }
-            if seen.insert(self.recs[*i].dedupe) {
+            if seen.insert(self.recs[*i].dedupe) && tags_ok(*i) {
                 picked.push(*i);
             }
         }
         if picked.is_empty() {
             around.sort_by(|a, b| a.0.total_cmp(&b.0));
-            picked.extend(around.iter().take(p.limit).map(|(_, i)| *i));
+            for (_, i) in &around {
+                if picked.len() >= p.limit {
+                    break;
+                }
+                if tags_ok(*i) {
+                    picked.push(*i);
+                }
+            }
         }
-        let searcher = self.reader.searcher();
         let mut out = Vec::new();
         // The records' rows are the documents' rid: find each by its rid.
         for rid in picked {
@@ -888,6 +971,8 @@ pub struct Manager {
     /// Version directories being built, and the last failure per directory.
     building: Mutex<HashSet<PathBuf>>,
     failed: Mutex<HashMap<PathBuf, Failure>>,
+    /// One open at a time: requests arriving together wait for it rather than open it too.
+    opening: tokio::sync::Mutex<()>,
 }
 
 /// A failed build: why, when, and how many in a row (each waits longer before the next try).
@@ -909,17 +994,31 @@ impl Failure {
 
 impl Manager {
     /// The index for this version: loaded, opened, or (once) built in the background.
-    pub fn get(self: &Arc<Self>, version_dir: &Path) -> Ready {
-        if let Some((dir, p)) = self.loaded.lock().expect("places lock").as_ref()
-            && dir == version_dir
-        {
-            return Ready::Yes(p.clone());
+    pub async fn get(self: &Arc<Self>, version_dir: &Path) -> Ready {
+        let loaded = |me: &Self| {
+            me.loaded
+                .lock()
+                .expect("places lock")
+                .as_ref()
+                .filter(|(dir, _)| dir == version_dir)
+                .map(|(_, p)| p.clone())
+        };
+        if let Some(p) = loaded(self) {
+            return Ready::Yes(p);
         }
-        if is_built(version_dir) {
-            match Places::open(
-                &index_dir(version_dir),
-                Some(&version_dir.join("aliases.json")),
-            ) {
+        let _opening = self.opening.lock().await;
+        if let Some(p) = loaded(self) {
+            return Ready::Yes(p);
+        }
+        let dir = version_dir.to_owned();
+        let opened = tokio::task::spawn_blocking(move || {
+            is_built(&dir).then(|| Places::open(&index_dir(&dir), Some(&dir.join("aliases.json"))))
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(opened) = opened {
+            match opened {
                 Ok(p) => {
                     let p = Arc::new(p);
                     tracing::info!(places = p.places(), dir = %version_dir.display(), "place search loaded");
@@ -1065,49 +1164,102 @@ async fn find_dump(version_dir: &Path) -> Result<PathBuf, String> {
             "this map data has no place dump (places/*.jsonl.zst) and names none to fetch".into(),
         );
     };
-    let dest = version_dir.join("places").join("dump.jsonl.zst");
+    let name = if url.ends_with(".jsonl") {
+        "dump.jsonl"
+    } else {
+        "dump.jsonl.zst"
+    };
+    let dest = version_dir.join("places").join(name);
     download(url, &dest).await?;
     Ok(dest)
 }
 
+/// The largest place dump fetched (all of Pakistan is about 250 MB compressed).
+const MAX_DUMP_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
 async fn download(url: &str, dest: &Path) -> Result<(), String> {
     use md5::{Digest, Md5};
+    use tokio::io::AsyncWriteExt;
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(1800))
+        // Redirects stay on https, and few.
+        .redirect(reqwest::redirect::Policy::custom(|a| {
+            if a.url().scheme() == "https" && a.previous().len() < 5 {
+                a.follow()
+            } else {
+                a.stop()
+            }
+        }))
         .build()
         .map_err(|e| e.to_string())?;
+    // GraphHopper publishes `<file>.md5` beside each dump. Without one, nothing says the file
+    // is whole, so it isn't used.
+    let want = client
+        .get(format!("{url}.md5"))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| format!("{url}.md5: {e} (a dump is used only with its published MD5)"))?
+        .text()
+        .await
+        .map_err(|e| format!("{url}.md5: {e}"))?;
+    let want = want
+        .split_whitespace()
+        .next()
+        .filter(|w| w.len() == 32)
+        .ok_or_else(|| format!("{url}.md5 holds no MD5"))?
+        .to_ascii_lowercase();
     tracing::info!(%url, "downloading the place dump this map data names");
-    let res = client
+    let mut res = client
         .get(url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|e| format!("downloading {url}: {e}"))?;
-    let bytes = res
-        .bytes()
-        .await
-        .map_err(|e| format!("downloading {url}: {e}"))?;
-    // GraphHopper publishes `<file>.md5` beside each dump: check it when it's there.
-    if let Ok(r) = client.get(format!("{url}.md5")).send().await
-        && r.status().is_success()
-        && let Ok(text) = r.text().await
-        && let Some(want) = text.split_whitespace().next()
-    {
-        let got = hex::encode(Md5::digest(&bytes));
-        if !got.eq_ignore_ascii_case(want) {
-            return Err(format!("{url}: MD5 is {got}, not the published {want}"));
-        }
+    if res.content_length().is_some_and(|n| n > MAX_DUMP_BYTES) {
+        return Err(format!("{url} is over {} GiB", MAX_DUMP_BYTES >> 30));
     }
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent)
             .await
             .map_err(|e| e.to_string())?;
     }
+    // To disk as it arrives (not in memory), hashed on the way.
     let part = dest.with_extension("part");
-    tokio::fs::write(&part, &bytes)
-        .await
-        .map_err(|e| format!("saving the place dump: {e}"))?;
+    let saved = async {
+        let mut file = tokio::fs::File::create(&part)
+            .await
+            .map_err(|e| format!("saving the place dump: {e}"))?;
+        let (mut md5, mut total) = (Md5::new(), 0u64);
+        while let Some(chunk) = res
+            .chunk()
+            .await
+            .map_err(|e| format!("downloading {url}: {e}"))?
+        {
+            total += chunk.len() as u64;
+            if total > MAX_DUMP_BYTES {
+                return Err(format!("{url} is over {} GiB", MAX_DUMP_BYTES >> 30));
+            }
+            md5.update(&chunk);
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("saving the place dump: {e}"))?;
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("saving the place dump: {e}"))?;
+        let got = hex::encode(md5.finalize());
+        if got != want {
+            return Err(format!("{url}: MD5 is {got}, not the published {want}"));
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = saved {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(e);
+    }
     tokio::fs::rename(&part, dest)
         .await
         .map_err(|e| format!("saving the place dump: {e}"))?;

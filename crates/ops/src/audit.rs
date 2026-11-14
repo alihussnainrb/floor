@@ -31,10 +31,16 @@ fn skip(route: &str) -> bool {
         || route.starts_with("/v1/devices/token")
         || route.contains("/kv/")
         // Workers' and products' data plane: thousands a minute, logged elsewhere.
-        || route.contains("/jobs/{id}/")
+        // A worker finishing its job; an operator's retry is still audited.
+        || route.ends_with("/jobs/{id}/complete")
+        || route.ends_with("/jobs/{id}/fail")
+        || route.ends_with("/jobs/{id}/extend")
         || route.ends_with("/queues/{queue}/jobs")
         || route.ends_with("/queues/{queue}/claim")
-        || route.contains("/blobs/")
+        // Signing uploads and downloads; deleting an object is still audited.
+        || route.ends_with("/blobs/upload-url")
+        || route.ends_with("/blobs/download-url")
+        || route.contains("/blobs/multipart")
         || route.ends_with("/realtime/publish")
         || route.contains("openwa")
 }
@@ -514,6 +520,16 @@ mod tests {
         assert_eq!(t, "…");
         assert!(!skip("/v1/ai/limits/{slug}"));
         assert!(skip("/v1/projects/{slug}/ai/chat"));
+    }
+
+    #[test]
+    fn the_data_plane_is_skipped_but_not_what_changes_it() {
+        assert!(skip("/v1/projects/{slug}/blobs/upload-url"));
+        assert!(skip("/v1/projects/{slug}/blobs/multipart/sign"));
+        assert!(skip("/v1/projects/{slug}/jobs/{id}/complete"));
+        assert!(!skip("/v1/projects/{slug}/blobs/objects/{*key}"));
+        assert!(!skip("/v1/projects/{slug}/jobs/{id}/retry"));
+        assert!(!skip("/v1/blobs/scan"));
     }
 
     #[test]

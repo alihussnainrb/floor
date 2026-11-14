@@ -22,6 +22,10 @@ pub struct JobsState {
     pub db: PgPool,
     /// Wakes long-polling claims when a job becomes ready in this floord.
     ready: Arc<Notify>,
+    /// Jobs waiting per project, as last counted and since added here: counting a long
+    /// backlog on every enqueue would cost more than the enqueue.
+    pub(crate) waiting:
+        Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, (i64, std::time::Instant)>>>,
 }
 
 impl JobsState {
@@ -29,6 +33,7 @@ impl JobsState {
         Self {
             db,
             ready: Arc::default(),
+            waiting: Arc::default(),
         }
     }
 

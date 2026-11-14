@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { Floor, FloorError, serviceToken, signWebhook, verifyToken, verifyWebhook, WebhookError } from '../src'
 import { sseData } from '../src/realtime'
+import { FloorSignIn, type Tokens } from '../src/auth'
 
 /** A fake floord: records requests, answers from `route`. */
 function fake(route: (req: Request) => Response | Promise<Response>) {
@@ -217,6 +218,69 @@ describe('client', () => {
     const out: string[] = []
     for await (const d of sseData(body)) out.push(d)
     expect(out.map((d) => JSON.parse(d).channel)).toEqual(['_ready', 'app:x'])
+  })
+})
+
+describe('streamed uploads', () => {
+  test('a stream goes with its length, not chunked (Node)', async () => {
+    const seen: { headers: Headers; duplex?: string; bytes: number }[] = []
+    const f = (async (input: RequestInfo | URL, init?: RequestInit & { duplex?: string }) => {
+      const url = String(input)
+      if (url.includes('/blobs/upload-url')) {
+        return json({ url: 'https://store.test/b/k', method: 'PUT', headers: {}, expires_at: '2026-11-14T00:00:00Z' })
+      }
+      const bytes = (await new Response(init?.body).arrayBuffer()).byteLength
+      seen.push({ headers: new Headers(init?.headers), duplex: init?.duplex, bytes })
+      return new Response(null, { status: 200 })
+    }) as typeof fetch
+    const floor = new Floor({ url: 'https://floor.test', project: 'sl', token: 'tok', fetch: f })
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array(3))
+        c.enqueue(new Uint8Array(4))
+        c.close()
+      },
+    })
+    await floor.blobs.upload('k', stream, { size: 7 })
+    expect(seen[0]!.headers.get('content-length')).toBe('7')
+    expect(seen[0]!.duplex).toBe('half')
+    expect(seen[0]!.bytes).toBe(7)
+  })
+})
+
+describe('token source', () => {
+  const tokens = (n: number, inSecs: number): Tokens => ({
+    access_token: `a${n}`,
+    refresh_token: `r${n}`,
+    token_type: 'Bearer',
+    expires_in: inSecs,
+    expires_at: Date.now() + inSecs * 1000,
+  })
+
+  test('another tab’s refresh is used, not repeated; a failed refresh keeps the live token', async () => {
+    let refreshes = 0
+    let failing = false
+    const f = (async () => {
+      refreshes++
+      if (failing) return new Response('down', { status: 503 })
+      return json({ access_token: 'a9', refresh_token: 'r9', token_type: 'Bearer', expires_in: 3600 })
+    }) as unknown as typeof fetch
+    const signIn = new FloorSignIn({ issuer: 'https://floor.test', clientId: 'c', redirectUri: 'https://app.test/cb', fetch: f, storage: new Map() as never })
+    // This tab holds tokens about to expire; another tab already refreshed and stored newer ones.
+    let stored: Tokens = tokens(2, 3600)
+    const source = signIn.tokenSource(tokens(1, 30), (t) => (stored = t), { load: () => stored })
+    expect(await source()).toBe('a2')
+    expect(refreshes).toBe(0)
+    // Both near expiry: one refresh, kept.
+    stored = tokens(3, 30)
+    const again = signIn.tokenSource(tokens(3, 30), (t) => (stored = t), { load: () => stored })
+    expect(await again()).toBe('a9')
+    expect(stored.access_token).toBe('a9')
+    expect(refreshes).toBe(1)
+    // Floor down while the token still has seconds left: that token, not an error.
+    failing = true
+    const third = signIn.tokenSource(tokens(4, 30))
+    expect(await third()).toBe('a4')
   })
 })
 

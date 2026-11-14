@@ -43,6 +43,7 @@ import {
   useTestTemplate,
 } from '@/lib/queries'
 import { cn, formatDate } from '@/lib/utils'
+import { useForgetGone } from '@/lib/picked'
 
 function channelName(c: Channel) {
   return c === 'email' ? 'Email' : c === 'push' ? 'Push' : 'WhatsApp'
@@ -448,19 +449,23 @@ function TemplateEditor({
           </Button>
           <Button
             disabled={!changed || put.isPending}
-            onClick={() =>
+            onClick={() => {
+              const sent = draft
               put.mutate(
-                { slug: t.project, name: t.name, body: draft },
+                { slug: t.project, name: t.name, body: sent },
                 {
                   // What the server keeps may differ in shape from the draft (defaults filled
-                  // in): the draft follows it, or the template would stay "changed".
+                  // in): the draft follows it, or the template would stay "changed". Edits
+                  // typed while it saved are kept, still to save.
                   onSuccess: (saved) => {
                     setBase(saved as MessageTemplate)
-                    setDraft(draftOf(saved as MessageTemplate))
+                    setDraft((now) =>
+                      JSON.stringify(now) === JSON.stringify(sent) ? draftOf(saved as MessageTemplate) : now,
+                    )
                   },
                 },
               )
-            }
+            }}
           >
             {put.isPending ? 'Saving…' : `Save as v${t.version + 1}`}
           </Button>
@@ -706,6 +711,10 @@ export function TemplatesTab() {
   const [creating, setCreating] = useState(false)
   const [createKey, setCreateKey] = useState(0)
   const list = templates.data ?? []
+  useForgetGone(picked, templates.data?.map((t) => t.id), () => {
+    setDirty(false)
+    setPickedNow(null)
+  })
   const selected = list.find((t) => t.id === picked) ?? list[0]
   const openCreate = () => {
     setCreateKey((k) => k + 1)

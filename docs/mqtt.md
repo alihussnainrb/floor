@@ -76,6 +76,8 @@ change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
 
 **Limits** (`[mqtt]`):
 - `max_connections`: 10,000.
+- **Per device:** 20 connections and 20 sessions for one username at once. Its own client id
+  again is a takeover, not one more.
 - `max_packet_bytes`: 256 KiB. That allows Smart Access Control's preview frames, up to 200 KB.
 - `publish_rate`: 50 messages a second per client, with bursts of 4× that. Past it, messages are
   dropped and counted.
@@ -88,6 +90,16 @@ change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
 - **Failed sign-ins:** more than 30 a minute from one address are refused for 5 minutes.
 - **Slow clients:** a CONNECT must sign in within 10 s (64 KiB at most, its will included). A
   client that takes over 30 s to read what it's sent is disconnected.
+- **Waiting messages:** up to 1,000 and 16 MiB per client, online or offline; past that the
+  oldest go first (counted as dropped).
+- **Packet ids** never reuse one still waiting for its acknowledgement.
+
+**By design:**
+- **Rate-limited messages are acknowledged.** A QoS 1 message dropped for the rate limit still
+  gets its PUBACK. 3.1.1 has no way to say no, and an unacknowledged message would only come
+  back.
+- **Resending happens on reconnect.** Unacknowledged messages are resent then, as 3.1.1 says
+  (§4.4), not again within the same connection.
 
 **Not supported**, since no Floor device uses them:
 - shared subscriptions (`$share/…`);
@@ -105,7 +117,14 @@ publish_rate = 50
 ```
 
 The gateway's `mqtt_upstream` points at `listen`. A PROXY v2 header carrying the device's address
-is believed only from this machine.
+is believed only from this machine, and only while the gateway's `mqtt_proxy_protocol` is on.
+Off, no local client can claim another address.
+
+**On shutdown** floord closes every connection (sessions keep what wasn't acknowledged, and
+wills are published), then waits up to 5 s for retained changes to reach Postgres.
+
+**Sign-in** checks the token against Floor's signing keys, which floord keeps in memory once
+read, and asks the registry that the device is still active.
 
 ## Watching it
 

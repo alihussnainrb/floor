@@ -180,6 +180,43 @@ pub fn sign(key: &ActiveKey, claims: &Value) -> Result<String> {
 pub struct InvalidToken(pub &'static str);
 
 /// Check signature, issuer and expiry; return the claims.
+/// Verifying keys by kid, so checking a token (every device's MQTT sign-in, every API call
+/// with a Floor token) needn't ask Postgres. Keys are never deleted, only retired from signing,
+/// so a key found stays right; an unknown kid is asked again after a minute.
+type KeyCache = std::collections::HashMap<String, (Option<VerifyingKey>, std::time::Instant)>;
+static KEYS: std::sync::LazyLock<std::sync::Mutex<KeyCache>> =
+    std::sync::LazyLock::new(Default::default);
+
+async fn verifying_key(db: &PgPool, kid: &str) -> std::result::Result<VerifyingKey, InvalidToken> {
+    const UNKNOWN_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+    if let Some((found, at)) = KEYS.lock().expect("keys cache").get(kid).cloned() {
+        match found {
+            Some(vk) => return Ok(vk),
+            None if at.elapsed() < UNKNOWN_FOR => return Err(InvalidToken("unknown kid")),
+            None => {}
+        }
+    }
+    let jwk: Option<Value> =
+        sqlx::query_scalar("SELECT public_jwk FROM identity.signing_keys WHERE kid = $1")
+            .bind(kid)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| InvalidToken("key lookup failed"))?;
+    let vk = match jwk {
+        Some(j) => Some(verifying_key_from_jwk(&j).map_err(|_| InvalidToken("bad key"))?),
+        None => None,
+    };
+    let mut cache = KEYS.lock().expect("keys cache");
+    // Made-up kids can't grow it without bound.
+    if cache.len() > 1000 {
+        cache.retain(|_, (k, _)| k.is_some());
+    }
+    if cache.len() <= 1000 || vk.is_some() {
+        cache.insert(kid.to_owned(), (vk, std::time::Instant::now()));
+    }
+    vk.ok_or(InvalidToken("unknown kid"))
+}
+
 pub async fn verify(
     db: &PgPool,
     token: &str,
@@ -202,14 +239,7 @@ pub async fn verify(
         return Err(InvalidToken("unexpected alg"));
     }
     let kid = header["kid"].as_str().ok_or(InvalidToken("no kid"))?;
-    let jwk: Option<Value> =
-        sqlx::query_scalar("SELECT public_jwk FROM identity.signing_keys WHERE kid = $1")
-            .bind(kid)
-            .fetch_optional(db)
-            .await
-            .map_err(|_| InvalidToken("key lookup failed"))?;
-    let vk = verifying_key_from_jwk(&jwk.ok_or(InvalidToken("unknown kid"))?)
-        .map_err(|_| InvalidToken("bad key"))?;
+    let vk = verifying_key(db, kid).await?;
     let sig = Signature::from_slice(&decode(s)?).map_err(|_| InvalidToken("bad signature"))?;
     vk.verify(format!("{h}.{p}").as_bytes(), &sig)
         .map_err(|_| InvalidToken("signature mismatch"))?;

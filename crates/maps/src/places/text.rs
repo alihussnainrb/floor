@@ -163,7 +163,11 @@ pub fn sound(text: &str) -> String {
             ('b' | 'd' | 'f' | 'g' | 'j' | 'l' | 'm' | 'n' | 'p' | 'r' | 's' | 't' | 'z', _) => {
                 (Some(c), 1)
             }
-            // Urdu (and the Arabic letters it shares).
+            // Urdu (and the Arabic letters it shares). The aspirates written with ھ sound as
+            // their Latin spellings do: کھ as kh, گھ as gh, پھ as ph.
+            ('ک', Some('ھ')) => (Some('K'), 2),
+            ('گ', Some('ھ')) => (Some('G'), 2),
+            ('پ', Some('ھ')) => (Some('f'), 2),
             ('ا' | 'و' | 'ی' | 'ے' | 'ہ' | 'ھ' | 'ح' | 'ع' | 'ء' | 'ئ', _) => (None, 1),
             ('ب', _) => (Some('b'), 1),
             ('پ', _) => (Some('p'), 1),

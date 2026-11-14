@@ -19,8 +19,8 @@ use crate::{
 };
 
 /// Routes for platform operators. floord wraps these in `require_operator`.
-/// Accounts, passwords, sign-in links, invites, roles, clients and tokens change only from a
-/// signed-in session: an access token (a script's, an AI tool's) could otherwise turn itself
+/// Accounts, passwords, sign-in links, invites, roles (who has them and what they grant),
+/// organisations, clients and tokens change only from a signed-in session: an access token (a script's, an AI tool's) could otherwise turn itself
 /// into a permanent operator account.
 async fn sessions_only(
     req: axum::extract::Request,
@@ -34,7 +34,10 @@ async fn sessions_only(
     let guarded = path.starts_with("/users")
         || path.starts_with("/invites")
         || path.starts_with("/access-tokens")
-        || path.contains("/clients");
+        || path.contains("/clients")
+        // What roles grant, and the organisations accounts belong to.
+        || path.ends_with("/roles")
+        || path.starts_with("/orgs");
     if from_token
         && guarded
         && !matches!(

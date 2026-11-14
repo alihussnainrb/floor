@@ -78,13 +78,19 @@ pub(crate) async fn stop_orphans(s: &DeploysState) -> Result<()> {
         else {
             continue;
         };
-        let serving: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM deploys.active WHERE deployment_id = $1)",
+        // Only this Floor's own: another Floor on the same machine labels its containers the
+        // same way, and its deployments aren't in this database.
+        let (ours, serving): (bool, bool) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM deploys.deployments WHERE id = $1),
+                    EXISTS (SELECT 1 FROM deploys.active WHERE deployment_id = $1)",
         )
         .bind(id)
         .fetch_one(&s.db)
         .await?;
-        if !serving && let Some(name) = c.names.as_ref().and_then(|n| n.first()) {
+        if ours
+            && !serving
+            && let Some(name) = c.names.as_ref().and_then(|n| n.first())
+        {
             let name = name.trim_start_matches('/').to_owned();
             tracing::info!(container = %name, deployment = %id, "stopping an app container nothing serves");
             stop(s, &name).await;

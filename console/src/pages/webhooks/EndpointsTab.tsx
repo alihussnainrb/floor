@@ -48,6 +48,7 @@ import {
   useWebhooks,
 } from '@/lib/queries'
 import { cn, formatTime, formatWhen } from '@/lib/utils'
+import { useForgetGone } from '@/lib/picked'
 
 function EndpointDetail({
   endpoint: e,
@@ -234,6 +235,7 @@ export function EndpointsTab() {
   const [secret, setSecret] = useState<{ result: WebhookSecret; rotated: boolean } | null>(null)
   const [secretOpen, setSecretOpen] = useState(false)
   const list = endpoints.data ?? []
+  useForgetGone(picked, endpoints.data?.map((e) => e.id), () => setPicked(null))
   const openAdd = () => {
     setAddKey((k) => k + 1)
     setAdding(true)

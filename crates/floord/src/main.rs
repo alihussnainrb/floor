@@ -201,6 +201,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             max_packet_bytes: cfg.mqtt.max_packet_bytes,
             publish_rate: cfg.mqtt.publish_rate,
             publish_burst: cfg.mqtt.publish_rate.saturating_mul(4),
+            // A PROXY header is believed only when the gateway is set to send one.
+            proxy_protocol: cfg.gateway.as_ref().is_none_or(|g| g.mqtt_proxy_protocol),
             ..floor_mqtt::Config::default()
         },
         std::sync::Arc::new(floor_realtime::DeviceAuth(identity.clone())),
@@ -466,6 +468,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         cfg.server.request_timeout,
     );
     let served = server::serve(&cfg.server, app, metrics, Some(sampler), gateway).await;
+    // Devices are told to go, and retained changes still queued reach Postgres.
+    broker.shutdown(std::time::Duration::from_secs(5)).await;
     // Map usage is written once a minute; what the last minute counted goes now.
     if let Err(e) = maps.usage.flush(&maps.db).await {
         tracing::warn!(error = %e, "maps usage: the last flush failed");

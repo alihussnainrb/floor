@@ -128,16 +128,25 @@ pub async fn put(
         return Err(Error::invalid("content type is longer than 200 characters"));
     }
     let project_id = projects::id_for_slug(&s.db, slug).await?;
-    // Quotas: what the project holds, less what this write replaces.
-    let (keys, bytes, replaced): (i64, i64, Option<i64>) = sqlx::query_as(
-        "SELECT count(*), coalesce(sum(octet_length(value)), 0)::bigint,
-                max(octet_length(value)) FILTER (WHERE key = $2)::bigint
-           FROM data.kv_entries
-          WHERE project_id = $1 AND (expires_at IS NULL OR expires_at > now())",
+    // Quotas: what the project holds (`data.kv_usage`, kept by a trigger), less what this
+    // write replaces. The project's usage row stays locked until the write commits, so writes
+    // at once are checked one after the other.
+    let mut tx = s.db.begin().await?;
+    sqlx::query("INSERT INTO data.kv_usage (project_id) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    let (keys, bytes): (i64, i64) =
+        sqlx::query_as("SELECT keys, bytes FROM data.kv_usage WHERE project_id = $1 FOR UPDATE")
+            .bind(project_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let replaced: Option<i64> = sqlx::query_scalar(
+        "SELECT octet_length(value)::bigint FROM data.kv_entries WHERE project_id = $1 AND key = $2",
     )
     .bind(project_id)
     .bind(key)
-    .fetch_one(&s.db)
+    .fetch_optional(&mut *tx)
     .await?;
     if replaced.is_none() && keys >= MAX_KEYS {
         return Err(Error::conflict(format!(
@@ -163,8 +172,9 @@ pub async fn put(
         .bind(value)
         .bind(content_type)
         .bind(ttl.map(|t| t as f64))
-        .fetch_one(&s.db)
+        .fetch_one(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(KvKey {
         key: key.to_owned(),
         size: i64::from(size),

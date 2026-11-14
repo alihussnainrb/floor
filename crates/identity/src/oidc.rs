@@ -291,6 +291,12 @@ async fn authorize_inner(
     if !client.redirect_uris.contains(&q.redirect_uri) {
         return Ok(plain_error("redirect_uri isn't registered for this client"));
     }
+    // An AI tool registered before redirects were limited may hold one that's refused now.
+    if client.project_id.is_none() && !crate::oauth::agent_redirect_ok(&q.redirect_uri) {
+        return Ok(plain_error(
+            "this AI tool's redirect_uri is no longer allowed; register the tool again",
+        ));
+    }
     let state = q.state.as_deref();
     // A self-registered AI tool's errors stay on Floor's page: anyone can register one, and
     // its redirect would make Floor an open redirect.
@@ -774,6 +780,27 @@ async fn code_grant(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // A second use that came while these were being made found no family to revoke: revoke
+    // it now, and hand nothing out.
+    let reused: bool = sqlx::query_scalar(
+        "SELECT reused_at IS NOT NULL FROM identity.oidc_codes WHERE code_hash = $1",
+    )
+    .bind(tokens::hash(&code))
+    .fetch_one(&s.db)
+    .await?;
+    if reused {
+        sqlx::query(
+            "UPDATE identity.refresh_tokens SET revoked_at = now()
+              WHERE family_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(family)
+        .execute(&s.db)
+        .await?;
+        tracing::warn!(%family, "an authorization code was used twice; its tokens are revoked");
+        return Err(OAuthError::grant(
+            "the code was used twice; its tokens are revoked",
+        ));
+    }
     Ok(body)
 }
 

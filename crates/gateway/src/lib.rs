@@ -16,6 +16,7 @@
 //! BoringSSL builds. See docs/gateway.md.
 
 pub mod certs;
+mod conns;
 pub mod dns;
 pub mod http;
 mod limit;
@@ -507,6 +508,7 @@ async fn serve_http(
     // A cap on open connections per listener: past it, new ones are closed at once rather than
     // using up floord's file descriptors.
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+    let per_address = conns::PerAddress::default();
     loop {
         let (tcp, peer) = tokio::select! {
             r = listener.accept() => match r {
@@ -523,12 +525,29 @@ async fn serve_http(
             tracing::warn!(%peer, "too many open connections; closing a new one");
             continue;
         };
+        // One address can't take all the slots (Cloudflare's, which carry everyone's
+        // traffic, and this machine's aren't counted).
+        let ip = peer.ip().to_canonical();
+        let mine = if ip.is_loopback() || is_cloudflare(ip) {
+            None
+        } else {
+            match per_address.acquire(ip, conns::PER_ADDRESS) {
+                Some(s) => Some(s),
+                None => {
+                    tracing::debug!(%peer, "this address has too many open connections");
+                    continue;
+                }
+            }
+        };
         let _ = tcp.set_nodelay(true);
+        // Nothing moving for a while closes it: idle HTTP/2 and keep-alive connections, and
+        // clients that stopped sending or reading.
+        let tcp = conns::IdleIo::new(tcp, conns::IDLE);
         let watcher = graceful.watcher();
         let state = state.clone();
         let tls = tls.clone();
         tokio::spawn(async move {
-            let _slot = slot;
+            let _slot = (slot, mine);
             let conn = Conn {
                 peer,
                 tls: tls.is_some(),
@@ -542,11 +561,12 @@ async fn serve_http(
                 .http1()
                 .timer(TokioTimer::new())
                 .header_read_timeout(Duration::from_secs(20));
+            // No HTTP/2 pings: they would keep an idle connection open for ever. A dead peer's
+            // connection goes once it has been idle for `conns::IDLE`.
             builder
                 .http2()
                 .timer(TokioTimer::new())
-                .keep_alive_interval(Some(Duration::from_secs(30)))
-                .keep_alive_timeout(Duration::from_secs(20));
+                .max_concurrent_streams(250);
             let result = match tls {
                 Some(acceptor) => {
                     let stream =

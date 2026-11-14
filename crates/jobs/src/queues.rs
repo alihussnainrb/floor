@@ -177,16 +177,37 @@ pub(crate) async fn enqueue_from(
 ) -> Result<Enqueued> {
     check_enqueue(queue, &input)?;
     let project_id = projects::id_for_slug(&s.db, slug).await?;
-    // A cap on waiting jobs, so a runaway producer can't fill Floor's database. Counting stops
-    // at the cap, so the check stays cheap however long the backlog is.
-    let waiting: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM (SELECT 1 FROM jobs.jobs
-                                 WHERE project_id = $1 AND state = 'waiting' LIMIT $2) w",
-    )
-    .bind(project_id)
-    .bind(MAX_WAITING)
-    .fetch_one(&s.db)
-    .await?;
+    // A cap on waiting jobs, so a runaway producer can't fill Floor's database. The count is
+    // taken again every 2 s (and whenever the project nears the cap); in between, what this
+    // floord enqueued is added to it. Counting stops at the cap.
+    let cached = s
+        .waiting
+        .lock()
+        .expect("waiting lock")
+        .get(&project_id)
+        .copied()
+        .filter(|(n, at)| {
+            at.elapsed() < std::time::Duration::from_secs(2) && n + 1 < MAX_WAITING * 9 / 10
+        })
+        .map(|(n, _)| n);
+    let waiting = match cached {
+        Some(n) => n,
+        None => {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM (SELECT 1 FROM jobs.jobs
+                                         WHERE project_id = $1 AND state = 'waiting' LIMIT $2) w",
+            )
+            .bind(project_id)
+            .bind(MAX_WAITING)
+            .fetch_one(&s.db)
+            .await?;
+            s.waiting
+                .lock()
+                .expect("waiting lock")
+                .insert(project_id, (n, std::time::Instant::now()));
+            n
+        }
+    };
     if waiting >= MAX_WAITING {
         return Err(Error::conflict(format!(
             "this project already has {MAX_WAITING} jobs waiting; let workers catch up first"
@@ -194,6 +215,9 @@ pub(crate) async fn enqueue_from(
     }
     match insert(&s.db, project_id, queue, &input, source).await? {
         Some(id) => {
+            if let Some(e) = s.waiting.lock().expect("waiting lock").get_mut(&project_id) {
+                e.0 += 1;
+            }
             s.wake();
             Ok(Enqueued {
                 job: job(&s.db, slug, id).await?,

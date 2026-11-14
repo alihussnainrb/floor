@@ -50,6 +50,10 @@ struct Heard {
 }
 
 async fn broker() -> (Broker, u16, Arc<Heard>) {
+    broker_with(Config::default()).await
+}
+
+async fn broker_with(config: Config) -> (Broker, u16, Arc<Heard>) {
     let heard = Arc::new(Heard::default());
     let (h1, h2, h3) = (heard.clone(), heard.clone(), heard.clone());
     let hooks = Hooks {
@@ -67,7 +71,7 @@ async fn broker() -> (Broker, u16, Arc<Heard>) {
             h3.disconnected.lock().unwrap().push(u.to_owned());
         })),
     };
-    let b = Broker::new(Config::default(), Arc::new(TestAuth), hooks, None);
+    let b = Broker::new(config, Arc::new(TestAuth), hooks, None);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let b2 = b.clone();
@@ -518,4 +522,85 @@ fn unreadable_rule_qualifiers_make_the_rule_unreadable() {
     assert!(rule(base(serde_json::json!({ "qos": 256 }))).is_none());
     assert!(rule(base(serde_json::json!({ "qos": [1, "x"] }))).is_none());
     assert!(rule(base(serde_json::json!({ "retain": "yes" }))).is_none());
+}
+
+/// One device holds only so many connections at once; its own client id again is a takeover.
+#[tokio::test]
+async fn connections_per_username_are_capped() {
+    let (_b, port, _) = broker_with(Config {
+        max_per_username: 2,
+        ..Config::default()
+    })
+    .await;
+    let (_a, mut ael) = client(port, "a", "sl:GW-1", "ok");
+    connect(&mut ael).await.unwrap();
+    let _a = spin(ael);
+    let (_b2, mut bel) = client(port, "b", "sl:GW-1", "ok");
+    connect(&mut bel).await.unwrap();
+    let _b2 = spin(bel);
+    let (_c, mut cel) = client(port, "c", "sl:GW-1", "ok");
+    assert!(
+        connect(&mut cel)
+            .await
+            .unwrap_err()
+            .contains("ServiceUnavailable")
+    );
+    // A takeover of "a" is fine, and another device isn't affected.
+    let (_a2, mut a2el) = client(port, "a", "sl:GW-1", "ok");
+    connect(&mut a2el).await.unwrap();
+    let (_o, mut oel) = client(port, "c", "sl:GW-2", "ok");
+    connect(&mut oel).await.unwrap();
+}
+
+/// What waits for an offline device is bounded in bytes: the oldest go first.
+#[tokio::test]
+async fn offline_queues_are_bounded_in_bytes() {
+    let (b, port, _) = broker_with(Config {
+        max_queued_bytes: 100,
+        ..Config::default()
+    })
+    .await;
+    let mut o = MqttOptions::new("gw1", "127.0.0.1", port);
+    o.set_credentials("sl:GW-1", "ok");
+    o.set_clean_session(false);
+    let (gw, mut el) = AsyncClient::new(o.clone(), 8);
+    connect(&mut el).await.unwrap();
+    gw.subscribe("sl/GW-1/cmd", QoS::AtLeastOnce).await.unwrap();
+    let _ = received(&mut el, Duration::from_millis(200)).await;
+    gw.disconnect().await.unwrap();
+    let _ = received(&mut el, Duration::from_millis(200)).await;
+    drop(el);
+    for n in 1..=3u8 {
+        b.publish("sl/GW-1/cmd", Bytes::from(vec![b'0' + n; 50]), 1, false)
+            .await
+            .unwrap();
+    }
+    let (_gw, mut el) = AsyncClient::new(o, 8);
+    connect(&mut el).await.unwrap();
+    let got = received(&mut el, Duration::from_millis(500)).await;
+    assert_eq!(got, [("sl/GW-1/cmd".to_owned(), vec![b'3'; 50], false)]);
+}
+
+/// With the gateway not sending PROXY headers, a local client can't claim an address.
+#[tokio::test]
+async fn proxy_headers_ignored_when_not_expected() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (_b, port, heard) = broker_with(Config {
+        proxy_protocol: false,
+        ..Config::default()
+    })
+    .await;
+    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut header = b"\r\n\r\n\0\r\nQUIT\n\x21\x11\x00\x0c".to_vec();
+    header.extend_from_slice(&[203, 0, 113, 5, 10, 0, 0, 1, 0x10, 0x92, 0x22, 0xb3]);
+    tcp.write_all(&header).await.unwrap();
+    let mut buf = [0u8; 4];
+    let n = tokio::time::timeout(Duration::from_secs(5), tcp.read(&mut buf))
+        .await
+        .unwrap()
+        .unwrap_or(0);
+    assert_eq!(n, 0, "closed: not MQTT");
+    assert!(heard.addresses.lock().unwrap().is_empty());
 }

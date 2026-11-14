@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { errorMessage, type Message, type MessageStats } from '@/lib/api'
 import { useMessage, useMessageStats, useMessages, useRetryMessage } from '@/lib/queries'
 import { cn, formatClock } from '@/lib/utils'
+import { useForgetGone } from '@/lib/picked'
 
 const FILTERS: { value: string; label: string; count: (s: MessageStats) => number }[] = [
   { value: '', label: 'All', count: (s) => s.total },
@@ -210,6 +211,8 @@ export function MessageLogTab() {
   // A picked message that leaves the list (retried out of the filter) closes the detail rather
   // than handing it to another row, where a second tap would act on the wrong message.
   const pickedRow = picked !== null ? list.find((m) => m.id === picked) : undefined
+  // Forgotten as '' (nothing), not null (the default row): the detail stays closed.
+  useForgetGone(picked || null, messages.data?.map((m) => m.id), () => setPicked(''))
   const selected =
     picked !== null ? pickedRow : (list.find((m) => m.status === 'failed') ?? list[0])
 

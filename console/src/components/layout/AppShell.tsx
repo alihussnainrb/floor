@@ -15,11 +15,15 @@ function typing(e: KeyboardEvent) {
   return !!t.closest('[role="combobox"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"]')
 }
 
-/** A dialog, sheet or menu is open: shortcuts would act on the page under it. */
-function overlayOpen() {
-  return !!document.querySelector(
+/**
+ * A dialog, sheet or menu is open: shortcuts would act on the page under it. The navigation
+ * drawer doesn't count when `exceptMenu` (Ctrl+K closes it and opens the palette).
+ */
+function overlayOpen(exceptMenu = false) {
+  const open = document.querySelectorAll(
     '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]',
   )
+  return Array.from(open).some((el) => !(exceptMenu && el.id === 'main-menu'))
 }
 
 /** Ctrl/Cmd+K opens the palette; `/` focuses the page's search; `g` then a letter navigates. */
@@ -28,12 +32,14 @@ function useShortcuts(openPalette: () => void) {
   const pendingG = useRef(0)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || overlayOpen()) return
+      if (e.defaultPrevented) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (overlayOpen(true)) return
         e.preventDefault()
         openPalette()
         return
       }
+      if (overlayOpen()) return
       if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === '/') {
         const search = document.querySelector<HTMLInputElement>('main input[type="search"]')

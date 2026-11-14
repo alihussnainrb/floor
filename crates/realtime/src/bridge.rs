@@ -237,16 +237,25 @@ async fn client_event(
 
 /// What floord hears from the broker.
 pub fn hooks(s: &RealtimeState) -> Hooks {
-    let (on_msg, on_conn, on_disc) = (s.clone(), s.clone(), s.clone());
-    let event = |s: RealtimeState, connected: bool| {
-        move |_client: &str, username: &str, addr: Option<std::net::SocketAddr>| {
-            let (s, username) = (s.clone(), username.to_owned());
-            let ip = addr.map(|a| a.ip().to_string());
-            tokio::spawn(async move {
+    let on_msg = s.clone();
+    // Connects and disconnects are handled one at a time, in the order they happened: a quick
+    // reconnect can't leave a device showing offline.
+    let (events, mut rx) = tokio::sync::mpsc::unbounded_channel::<(bool, String, Option<String>)>();
+    {
+        let s = s.clone();
+        tokio::spawn(async move {
+            while let Some((connected, username, ip)) = rx.recv().await {
                 if let Err(e) = client_event(&s, connected, &username, ip).await {
                     tracing::warn!(error = %e, "handling a client event failed");
                 }
-            });
+            }
+        });
+    }
+    let event = |connected: bool| {
+        let events = events.clone();
+        move |_client: &str, username: &str, addr: Option<std::net::SocketAddr>| {
+            let ip = addr.map(|a| a.ip().to_string());
+            let _ = events.send((connected, username.to_owned(), ip));
         }
     };
     Hooks {
@@ -254,8 +263,8 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
         message: Some(Arc::new(move |m: &floor_mqtt::Message| {
             on_message(&on_msg, &m.topic, &m.payload, false);
         })),
-        connected: Some(Arc::new(event(on_conn, true))),
-        disconnected: Some(Arc::new(event(on_disc, false))),
+        connected: Some(Arc::new(event(true))),
+        disconnected: Some(Arc::new(event(false))),
     }
 }
 

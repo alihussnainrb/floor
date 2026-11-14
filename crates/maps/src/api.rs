@@ -540,7 +540,7 @@ async fn search(
             .into_response();
         }
     };
-    let places = match s.places.get(&version.dir) {
+    let places = match s.places.get(&version.dir).await {
         crate::places::Ready::Yes(p) => p,
         crate::places::Ready::Building => {
             let mut r = MapsError::new(

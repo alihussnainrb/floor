@@ -20,14 +20,9 @@ impl Limiter {
     pub fn check(&self, route: Uuid, client: IpAddr, limit: u32, now_secs: u64) -> Result<(), u64> {
         let minute = now_secs / 60;
         // One IPv6 client usually holds a whole /64: count it as one, so rotating addresses
-        // inside it neither escapes the limit nor grows the table.
-        let client = match client {
-            IpAddr::V6(v6) => {
-                let s = v6.segments();
-                IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
-            }
-            v4 => v4,
-        };
+        // inside it neither escapes the limit nor grows the table. IPv4 (also as IPv4-mapped
+        // IPv6) counts per address.
+        let client = crate::conns::bucket(client);
         let mut windows = self.windows.lock().expect("limiter lock");
         if windows.len() > MAX_TRACKED {
             windows.retain(|_, (m, _)| *m >= minute);

@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, anyhow, bail};
@@ -281,7 +281,21 @@ where
     });
 
     // --- the session -------------------------------------------------------------------------
+    // One username (a device) may hold only so many connections and sessions; its own client
+    // id again is a takeover, not one more.
+    let crowded = {
+        let st = inner.state.lock().expect("broker lock");
+        let prefix = crate::session_key(&grant.username, "");
+        let mine = |k: &&String| k.starts_with(&prefix) && **k != key;
+        st.online.keys().filter(mine).count() >= cfg.max_per_username
+            || st.sessions.keys().filter(mine).count() >= cfg.max_per_username
+    };
+    if crowded {
+        send(&mut wr, &refuse(ConnectReturnCode::ServiceUnavailable)?).await?;
+        bail!("{} holds too many connections or sessions", grant.username);
+    }
     let conn = inner.next_conn.fetch_add(1, Ordering::Relaxed);
+    let queued_bytes = Arc::new(AtomicUsize::new(0));
     let (tx, mut rx) = mpsc::channel::<Delivery>(cfg.max_queued);
     let kick = Arc::new(Notify::new());
     let (session_present, resend, queued) = {
@@ -303,12 +317,18 @@ where
         s.offline_since = None;
         let resend = std::mem::take(&mut s.inflight);
         let queued: Vec<Delivery> = s.queued.drain(..).collect();
+        s.queued_bytes = 0;
+        queued_bytes.store(
+            queued.iter().map(|d| d.topic.len() + d.payload.len()).sum(),
+            Ordering::Relaxed,
+        );
         st.online.insert(
             key.clone(),
             Online {
                 conn,
                 username: grant.username.clone(),
                 tx: tx.clone(),
+                queued_bytes: queued_bytes.clone(),
                 kick: kick.clone(),
             },
         );
@@ -333,6 +353,7 @@ where
         buf,
         &mut rx,
         &kick,
+        &queued_bytes,
         resend,
         queued,
     )
@@ -352,7 +373,12 @@ where
                     s.offline_since = Some(Instant::now());
                     // What was still waiting goes back into the session.
                     while let Ok(d) = rx.try_recv() {
-                        if d.qos > 0 && s.queued.len() < cfg.max_queued {
+                        let size = d.topic.len() + d.payload.len();
+                        if d.qos > 0
+                            && s.queued.len() < cfg.max_queued
+                            && s.queued_bytes + size <= cfg.max_queued_bytes
+                        {
+                            s.queued_bytes += size;
                             s.queued.push_back(d);
                         }
                     }
@@ -397,6 +423,7 @@ async fn connected<R, W>(
     mut buf: BytesMut,
     rx: &mut mpsc::Receiver<Delivery>,
     kick: &Notify,
+    queued_bytes: &AtomicUsize,
     resend: Vec<(u16, Delivery)>,
     queued: Vec<Delivery>,
 ) -> anyhow::Result<bool>
@@ -437,6 +464,17 @@ where
         Ok(())
     };
 
+    // The next packet id not in flight (ids wrap at 65535; one still unacknowledged is skipped).
+    let take_pkid = |next: &mut u16, inflight: &[(u16, Delivery)]| -> u16 {
+        loop {
+            let id = *next;
+            *next = next.wrapping_add(1).max(1);
+            if !inflight.iter().any(|(i, _)| *i == id) {
+                return id;
+            }
+        }
+    };
+
     // Unacknowledged messages of a resumed session go again, marked as duplicates.
     for (pkid, d) in resend {
         encode(&d, pkid, true, &mut out)?;
@@ -455,9 +493,12 @@ where
                 break;
             }
             let d = waiting.pop_front().expect("front");
+            queued_bytes.fetch_sub(
+                (d.topic.len() + d.payload.len()).min(queued_bytes.load(Ordering::Relaxed)),
+                Ordering::Relaxed,
+            );
             if d.qos > 0 {
-                let pkid = next_pkid;
-                next_pkid = next_pkid.wrapping_add(1).max(1);
+                let pkid = take_pkid(&mut next_pkid, &inflight);
                 encode(&d, pkid, false, &mut out)?;
                 inflight.push((pkid, d));
             } else {
@@ -498,6 +539,10 @@ where
                     if waiting.len() < cfg.max_queued {
                         waiting.push_back(d);
                     } else {
+                        queued_bytes.fetch_sub(
+                            (d.topic.len() + d.payload.len()).min(queued_bytes.load(Ordering::Relaxed)),
+                            Ordering::Relaxed,
+                        );
                         inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
                     }
                 }
@@ -669,8 +714,14 @@ fn save_inflight(
         && s.persistent
     {
         s.inflight = inflight;
+        let cfg = &broker.inner.config;
         for d in waiting {
-            if d.qos > 0 && s.queued.len() < broker.inner.config.max_queued {
+            let size = d.topic.len() + d.payload.len();
+            if d.qos > 0
+                && s.queued.len() < cfg.max_queued
+                && s.queued_bytes + size <= cfg.max_queued_bytes
+            {
+                s.queued_bytes += size;
                 s.queued.push_back(d);
             }
         }

@@ -636,38 +636,17 @@ mod tests {
     }
 }
 
-/// Copy both ways until either side closes, or nothing moves for `idle`.
+/// Copy both ways at once until both sides are done (one closing its sending half lets the
+/// other finish), or nothing moves for `idle`. A peer that stops reading can't stall the other
+/// direction.
 async fn copy_with_idle_timeout<A, B>(a: A, b: B, idle: Duration)
 where
     A: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     B: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let (mut ar, mut aw) = tokio::io::split(a);
-    let (mut br, mut bw) = tokio::io::split(b);
-    let (mut abuf, mut bbuf) = (vec![0u8; 16 * 1024], vec![0u8; 16 * 1024]);
-    loop {
-        tokio::select! {
-            r = tokio::time::timeout(idle, ar.read(&mut abuf)) => match r {
-                Ok(Ok(n)) if n > 0 => {
-                    if bw.write_all(&abuf[..n]).await.is_err() {
-                        break;
-                    }
-                }
-                _ => break,
-            },
-            r = tokio::time::timeout(idle, br.read(&mut bbuf)) => match r {
-                Ok(Ok(n)) if n > 0 => {
-                    if aw.write_all(&bbuf[..n]).await.is_err() {
-                        break;
-                    }
-                }
-                _ => break,
-            },
-        }
-    }
-    let _ = aw.shutdown().await;
-    let _ = bw.shutdown().await;
+    let mut a = crate::conns::IdleIo::new(a, idle);
+    let mut b = crate::conns::IdleIo::new(b, idle);
+    let _ = tokio::io::copy_bidirectional(&mut a, &mut b).await;
 }
 
 #[cfg(test)]
@@ -680,5 +659,30 @@ mod dot_tests {
         for ok in ["/", "/a.b/c", "/.well-known/acme", "/v1/x..y"] {
             assert!(!super::has_dot_segment(ok), "{ok}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tunnel_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A client that finishes sending still gets the answer that follows (half-close).
+    #[tokio::test]
+    async fn tunnels_keep_the_other_direction_after_one_closes() {
+        let (mut client, a) = tokio::io::duplex(1024);
+        let (b, mut upstream) = tokio::io::duplex(1024);
+        let tunnel = tokio::spawn(copy_with_idle_timeout(a, b, Duration::from_secs(5)));
+        client.write_all(b"hello").await.unwrap();
+        client.shutdown().await.unwrap();
+        let mut got = Vec::new();
+        upstream.read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, b"hello");
+        upstream.write_all(b"bye").await.unwrap();
+        upstream.shutdown().await.unwrap();
+        let mut back = Vec::new();
+        client.read_to_end(&mut back).await.unwrap();
+        assert_eq!(back, b"bye");
+        tunnel.await.unwrap();
     }
 }

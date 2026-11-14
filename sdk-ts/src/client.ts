@@ -153,7 +153,22 @@ export class Floor {
       const headers: Record<string, string> = { ...signed.headers }
       const signedType = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')
       if (o.contentType && !signedType) headers['content-type'] = o.contentType
-      const res = await this.http.fetch(signed.url, { method: signed.method, headers, body })
+      // The URL is signed for exactly `size` bytes, so a stream must go with its length, not
+      // chunked. Node's fetch can send one so (`duplex: 'half'` and the length); a browser
+      // can't set the length, so there the stream is read first.
+      const init: RequestInit & { duplex?: 'half' } = { method: signed.method, headers, body }
+      if (typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) {
+        const node = typeof process !== 'undefined' && !!process.versions?.node
+        if (node) {
+          headers['content-length'] = String(size)
+          init.duplex = 'half'
+        } else {
+          const blob = await new Response(body).blob()
+          if (blob.size !== size) throw new Error(`blobs.upload: the stream had ${blob.size} bytes, not ${size}`)
+          init.body = blob
+        }
+      }
+      const res = await this.http.fetch(signed.url, init)
       if (!res.ok) throw new Error(`blob storage refused the upload: ${res.status} ${await res.text()}`)
     },
     /** The object's bytes, or `null` when there's no such key. */

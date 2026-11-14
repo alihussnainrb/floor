@@ -1,0 +1,31 @@
+# Changelog
+
+## Unreleased
+
+- **Fixed:** `workers.invoke` and every other call refuse `.` and `..` path segments, encoded
+  (`%2e`) or not. Before, `workers.invoke('w', '/../../kv/x')` could reach another of the
+  project's routes.
+- **Fixed:** `blobs.upload` with a `ReadableStream` works on Node (it is sent with its length;
+  before, Node sent it chunked and blob storage refused it). In a browser the stream is read
+  first, since a browser can't set the length.
+- **Fixed:** `realtime.subscribe` closes its connection when `onMessage` throws, and `close()`
+  ends the wait before a reconnect at once.
+- **New:** `FloorSignIn.tokenSource(tokens, onChange, { load })`. With `load` (read the tokens
+  stored now), tabs sharing tokens refresh one at a time (a Web Lock) and use each other's new
+  tokens, instead of each using the same refresh token, which ends the sign-in. A refresh that
+  fails while the access token still works returns that token.
+
+## 0.2.0 (2026-11-13)
+
+**Breaking:** uploads are signed for their exact size.
+- `blobs.uploadUrl(key, { size })`: `size` is required. The URL accepts a body of exactly that
+  many bytes.
+- `blobs.upload(key, body)` reads the size from strings, buffers and Blobs. A stream needs
+  `{ size }`.
+
+Projects also have a blob quota now (50 GiB by default). An upload that wouldn't fit is refused
+with `409`.
+
+## 0.1.0 (2026-11-13)
+
+First release.

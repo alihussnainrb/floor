@@ -158,11 +158,31 @@ async fn access_tokens_read_write_and_revoke(db: PgPool) {
     // Read tokens read; only write tokens change things.
     let r = call(&app, Method::GET, "/v1/users", Some(&read), Value::Null).await;
     assert_eq!(r.status, StatusCode::OK);
-    let org = json!({ "slug": "cta", "name": "CTA" });
-    let r = call(&app, Method::POST, "/v1/orgs", Some(&read), org.clone()).await;
+    let project = json!({ "slug": "cta", "name": "CTA" });
+    let r = call(
+        &app,
+        Method::POST,
+        "/v1/projects",
+        Some(&read),
+        project.clone(),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
-    let r = call(&app, Method::POST, "/v1/orgs", Some(&write), org).await;
+    let r = call(&app, Method::POST, "/v1/projects", Some(&write), project).await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    // Organisations and what roles grant change only from a session, like accounts.
+    let org = json!({ "slug": "cta", "name": "CTA" });
+    let r = call(&app, Method::POST, "/v1/orgs", Some(&write), org).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+    let r = call(
+        &app,
+        Method::PUT,
+        "/v1/projects/cta/roles",
+        Some(&write),
+        json!([]),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
 
     // Tokens can't make tokens, and the admin token can't either (it belongs to no one).
     for t in [&write, ADMIN] {

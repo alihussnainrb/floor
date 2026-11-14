@@ -262,7 +262,7 @@ pub async fn create(
         }
         _ => e.into(),
     })?;
-    let upload = floor_data::blob::upload_url(
+    let upload = match floor_data::blob::upload_url(
         data,
         slug,
         UploadUrlRequest {
@@ -273,7 +273,19 @@ pub async fn create(
             expires_in: Some(6 * 3600),
         },
     )
-    .await?;
+    .await
+    {
+        Ok(u) => u,
+        Err(e) => {
+            // No URL (the project's storage is full, say): the release isn't left announced
+            // with nothing able to fill it, holding its version.
+            let _ = sqlx::query("DELETE FROM releases.releases WHERE id = $1")
+                .bind(id)
+                .execute(&s.db)
+                .await;
+            return Err(e);
+        }
+    };
     event(
         s,
         id,

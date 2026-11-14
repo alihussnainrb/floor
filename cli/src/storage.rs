@@ -89,6 +89,9 @@ pub enum BlobCmd {
         key: String,
         #[arg(short, long)]
         output: Option<PathBuf>,
+        /// Replace a file of the same name here (without `-o`, one is never overwritten).
+        #[arg(long)]
+        force: bool,
     },
     /// Print a signed download URL.
     Url {
@@ -332,98 +335,135 @@ async fn upload(
     // Large file: multipart, one signed URL per part. An upload cut short is picked up where it
     // stopped: its id is kept in a note beside the credentials until it completes.
     let note = resume_note(project, key, file, len);
-    let mut done: std::collections::HashSet<u16> = Default::default();
-    let resumed = match note.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
-        Some(upload_id) => {
-            let upload_id = upload_id.trim().to_owned();
-            let listed: anyhow::Result<Vec<UploadedPart>> = client
-                .call(
-                    Method::POST,
-                    &format!("{base}/multipart/parts"),
-                    &MultipartRef {
-                        key: key.to_owned(),
-                        upload_id: upload_id.clone(),
-                    },
-                )
-                .await;
-            match listed {
-                Ok(parts) => {
-                    done = parts.iter().map(|p| p.part_number).collect();
-                    eprintln!("Resuming: {} parts are already up", done.len());
-                    Some(Multipart {
-                        key: key.to_owned(),
-                        upload_id,
-                        part_size: PART_SIZE as u64,
-                        parts: u16::try_from(len.div_ceil(PART_SIZE as u64)).unwrap_or(u16::MAX),
-                    })
-                }
-                // Gone (completed, aborted or expired): start over.
-                Err(_) => None,
-            }
-        }
-        None => None,
-    };
-    let mp: Multipart = match resumed {
-        Some(mp) => mp,
-        None => {
-            let mp: Multipart = client
-                .call(
-                    Method::POST,
-                    &format!("{base}/multipart"),
-                    &CreateMultipart {
-                        key: key.to_owned(),
-                        content_type,
-                        size: Some(len),
-                        part_size: Some(PART_SIZE as u64),
-                    },
-                )
-                .await?;
-            if let Some(p) = &note {
-                if let Some(dir) = p.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                let _ = std::fs::write(p, &mp.upload_id);
-            }
-            mp
-        }
-    };
     let parts = len.div_ceil(PART_SIZE as u64);
     let numbers: Vec<u16> = (1..=parts)
         .map(u16::try_from)
         .collect::<Result<_, _>>()
         .context("file too large for 10,000 parts")?;
-    let signed: SignedParts = client
-        .call(
-            Method::POST,
-            &format!("{base}/multipart/sign"),
-            &SignParts {
-                key: key.to_owned(),
-                upload_id: mp.upload_id.clone(),
-                part_numbers: numbers.into_iter().filter(|n| !done.contains(n)).collect(),
-                expires_in: Some(24 * 3600),
-            },
-        )
-        .await?;
-    let mut f = std::fs::File::open(file)?;
-    for part in &signed.parts {
-        let mut buf = vec![0u8; PART_SIZE];
-        std::io::Seek::seek(
-            &mut f,
-            std::io::SeekFrom::Start(u64::from(part.part_number - 1) * PART_SIZE as u64),
-        )?;
-        let n = read_full(&mut f, &mut buf)?;
-        buf.truncate(n);
-        let res = http.put(&part.url).body(buf).send().await?;
-        if !res.status().is_success() {
-            bail!(
-                "part {} failed ({}); run the same command again to resume, or abort upload {}",
-                part.part_number,
-                res.status(),
-                mp.upload_id
-            );
+    // A remembered upload Floor no longer knows (finished, aborted, or forgotten after a week)
+    // is dropped and the file starts over, once.
+    let mut fresh_start = false;
+    let mp = loop {
+        let mut done: std::collections::HashSet<u16> = Default::default();
+        let remembered = if fresh_start {
+            None
+        } else {
+            note.as_ref().and_then(|p| std::fs::read_to_string(p).ok())
+        };
+        let resumed = match remembered {
+            Some(upload_id) => {
+                let upload_id = upload_id.trim().to_owned();
+                let listed: anyhow::Result<Vec<UploadedPart>> = client
+                    .call(
+                        Method::POST,
+                        &format!("{base}/multipart/parts"),
+                        &MultipartRef {
+                            key: key.to_owned(),
+                            upload_id: upload_id.clone(),
+                        },
+                    )
+                    .await;
+                match listed {
+                    Ok(parts) => {
+                        done = parts.iter().map(|p| p.part_number).collect();
+                        eprintln!("Resuming: {} parts are already up", done.len());
+                        Some(Multipart {
+                            key: key.to_owned(),
+                            upload_id,
+                            part_size: PART_SIZE as u64,
+                            parts: u16::try_from(numbers.len()).unwrap_or(u16::MAX),
+                        })
+                    }
+                    Err(_) => None,
+                }
+            }
+            None => None,
+        };
+        let was_resumed = resumed.is_some();
+        let mp: Multipart = match resumed {
+            Some(mp) => mp,
+            None => {
+                let mp: Multipart = client
+                    .call(
+                        Method::POST,
+                        &format!("{base}/multipart"),
+                        &CreateMultipart {
+                            key: key.to_owned(),
+                            content_type: content_type.clone(),
+                            size: Some(len),
+                            part_size: Some(PART_SIZE as u64),
+                        },
+                    )
+                    .await?;
+                if let Some(p) = &note {
+                    if let Some(dir) = p.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    let _ = std::fs::write(p, &mp.upload_id);
+                }
+                mp
+            }
+        };
+        // Signed 1,000 at a time (Floor's limit per request); nothing to sign when every
+        // part is already up.
+        let todo: Vec<u16> = numbers
+            .iter()
+            .copied()
+            .filter(|n| !done.contains(n))
+            .collect();
+        let mut gone = false;
+        let mut f = std::fs::File::open(file)?;
+        for batch in todo.chunks(1000) {
+            let signed: anyhow::Result<SignedParts> = client
+                .call(
+                    Method::POST,
+                    &format!("{base}/multipart/sign"),
+                    &SignParts {
+                        key: key.to_owned(),
+                        upload_id: mp.upload_id.clone(),
+                        part_numbers: batch.to_vec(),
+                        expires_in: Some(24 * 3600),
+                    },
+                )
+                .await;
+            let signed = match signed {
+                Ok(s) => s,
+                Err(_) if was_resumed && !fresh_start => {
+                    gone = true;
+                    break;
+                }
+                Err(e) => return Err(e),
+            };
+            for part in &signed.parts {
+                let mut buf = vec![0u8; PART_SIZE];
+                std::io::Seek::seek(
+                    &mut f,
+                    std::io::SeekFrom::Start(u64::from(part.part_number - 1) * PART_SIZE as u64),
+                )?;
+                let n = read_full(&mut f, &mut buf)?;
+                buf.truncate(n);
+                let res = http.put(&part.url).body(buf).send().await?;
+                if !res.status().is_success() {
+                    bail!(
+                        "part {} failed ({}); run the same command again to resume, or abort upload {}",
+                        part.part_number,
+                        res.status(),
+                        mp.upload_id
+                    );
+                }
+                eprint!("\rUploaded part {}/{}", part.part_number, parts);
+            }
         }
-        eprint!("\rUploaded part {}/{}", part.part_number, parts);
-    }
+        if gone {
+            eprintln!("The upload being resumed is gone from Floor; starting over");
+            if let Some(p) = &note {
+                let _ = std::fs::remove_file(p);
+            }
+            fresh_start = true;
+            continue;
+        }
+        break mp;
+    };
     eprintln!();
     let done: BlobObject = client
         .call(
@@ -565,6 +605,7 @@ pub async fn blob(client: &Client, cmd: BlobCmd, json: bool) -> anyhow::Result<(
             project,
             key,
             output,
+            force,
         } => {
             let signed: SignedUrl = client
                 .call(
@@ -584,7 +625,15 @@ pub async fn blob(client: &Client, cmd: BlobCmd, json: bool) -> anyhow::Result<(
             match output.as_deref().and_then(|p| p.to_str()) {
                 Some("-") => std::io::stdout().write_all(&bytes)?,
                 _ => {
+                    // A name taken from the key never replaces a file already here.
+                    let named_by_key = output.is_none();
                     let path = output.unwrap_or_else(|| PathBuf::from(local_name(&key)));
+                    if named_by_key && !force && path.exists() {
+                        bail!(
+                            "{} is already here; pass --force to replace it, or -o to pick another name",
+                            path.display()
+                        );
+                    }
                     std::fs::write(&path, &bytes)?;
                     println!("Saved {} ({})", path.display(), size(bytes.len() as u64));
                 }
@@ -676,7 +725,16 @@ fn local_name(key: &str) -> String {
         .collect();
     let name = name.trim_matches([' ', '.']);
     if name.is_empty() {
-        "download".to_owned()
+        return "download".to_owned();
+    }
+    // Windows keeps these names for devices, with any extension (`nul.txt` too).
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit());
+    if device {
+        format!("_{name}")
     } else {
         name.to_owned()
     }
@@ -691,5 +749,10 @@ mod name_tests {
         assert_eq!(super::local_name("C:evil"), "C_evil");
         assert_eq!(super::local_name("dir/.."), "download");
         assert_eq!(super::local_name("dir/"), "download");
+        assert_eq!(super::local_name("x/CON"), "_CON");
+        assert_eq!(super::local_name("nul.txt"), "_nul.txt");
+        assert_eq!(super::local_name("logs/com1.log"), "_com1.log");
+        assert_eq!(super::local_name("console.log"), "console.log");
+        assert_eq!(super::local_name("COM10"), "COM10");
     }
 }

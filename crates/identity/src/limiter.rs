@@ -14,9 +14,15 @@ pub const MAX_FAILURES: u32 = 10;
 pub const MAX_PER_ADDRESS: u32 = 50;
 const WINDOW: Duration = Duration::from_secs(15 * 60);
 
+/// Successful sign-ins that give an attempt back, per key and window. Past it, successes
+/// count like any attempt: an attacker with one good account can't keep resetting the
+/// address's count by signing in between guesses.
+pub const MAX_FORGIVEN: u32 = 20;
+
 #[derive(Debug, Default)]
 pub struct LoginLimiter {
     failures: Mutex<HashMap<String, (u32, Instant)>>,
+    forgiven: Mutex<HashMap<String, (u32, Instant)>>,
 }
 
 impl LoginLimiter {
@@ -39,8 +45,22 @@ impl LoginLimiter {
         Ok(())
     }
 
-    /// Give back one attempt (it succeeded).
+    /// Give back one attempt (it succeeded), up to [`MAX_FORGIVEN`] in a window.
     pub fn release(&self, key: &str) {
+        {
+            let mut f = self.forgiven.lock().expect("limiter poisoned");
+            if f.len() > 10_000 {
+                f.retain(|_, (_, since)| since.elapsed() < WINDOW);
+            }
+            let e = f.entry(key.to_owned()).or_insert((0, Instant::now()));
+            if e.1.elapsed() >= WINDOW {
+                *e = (0, Instant::now());
+            }
+            if e.0 >= MAX_FORGIVEN {
+                return;
+            }
+            e.0 += 1;
+        }
         if let Some(e) = self.failures.lock().expect("limiter poisoned").get_mut(key) {
             e.0 = e.0.saturating_sub(1);
         }
@@ -66,5 +86,20 @@ mod tests {
         assert!(l.begin("b@x.pk", MAX_FAILURES).is_ok());
         l.clear("a@x.pk");
         assert!(l.begin("a@x.pk", MAX_FAILURES).is_ok());
+    }
+
+    #[test]
+    fn successes_forgive_only_so_many() {
+        let l = LoginLimiter::default();
+        // Guess, then sign in with a good account, over and over: forgiven only so often.
+        let mut allowed = 0;
+        for _ in 0..200 {
+            if l.begin("ip:1", 10).is_err() {
+                break;
+            }
+            allowed += 1;
+            l.release("ip:1");
+        }
+        assert_eq!(allowed, MAX_FORGIVEN + 10);
     }
 }

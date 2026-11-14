@@ -38,10 +38,15 @@ const REGISTRATIONS_PER_HOUR: i64 = 30;
 const REGISTRATIONS_PER_ADDRESS: u32 = 5;
 
 /// Where a self-registered AI tool may send the browser back to: its own machine (loopback,
-/// any port: Claude Code, Codex, Cursor), or one of these hosted tools' https callbacks. Any
-/// other https host would let a stranger collect an operator's code.
-pub const AGENT_HTTPS_HOSTS: &[&str] =
-    &["claude.ai", "claude.com", "chatgpt.com", "chat.openai.com"];
+/// any port: Claude Code, Codex, Cursor), or one of these hosted tools' own OAuth callbacks
+/// (the page, not the whole site). Any other https address would let a stranger collect an
+/// operator's code.
+pub const AGENT_HTTPS_CALLBACKS: &[&str] = &[
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://claude.com/api/mcp/auth_callback",
+    "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://chat.openai.com/connector_platform_oauth_redirect",
+];
 
 /// Whether a self-registered client may use `uri`.
 pub(crate) fn agent_redirect_ok(uri: &str) -> bool {
@@ -67,7 +72,8 @@ pub(crate) fn agent_redirect_ok(uri: &str) -> bool {
     };
     match scheme {
         "http" => matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]"),
-        "https" => AGENT_HTTPS_HOSTS.contains(&host.as_str()),
+        // Exactly the callback, without a query or fragment to smuggle anything past it.
+        "https" => AGENT_HTTPS_CALLBACKS.contains(&uri),
         _ => false,
     }
 }
@@ -202,7 +208,7 @@ async fn register_inner(
                 "invalid_redirect_uri",
                 format!(
                     "an AI tool goes back to this machine (http://127.0.0.1:<port>/…) or to one of {}",
-                    AGENT_HTTPS_HOSTS.join(", ")
+                    AGENT_HTTPS_CALLBACKS.join(", ")
                 ),
             ));
         }
@@ -288,4 +294,29 @@ async fn register_inner(
         Json(body),
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::agent_redirect_ok;
+
+    #[test]
+    fn ai_tools_go_back_only_to_their_own_callbacks() {
+        assert!(agent_redirect_ok("http://127.0.0.1:33418/callback"));
+        assert!(agent_redirect_ok("http://localhost:8976/oauth"));
+        assert!(agent_redirect_ok("https://claude.ai/api/mcp/auth_callback"));
+        assert!(agent_redirect_ok(
+            "https://chatgpt.com/connector_platform_oauth_redirect"
+        ));
+        // Another page on an allowed site, a query tacked on, another host: no.
+        assert!(!agent_redirect_ok("https://claude.ai/some/page"));
+        assert!(!agent_redirect_ok(
+            "https://claude.ai/api/mcp/auth_callback?next=x"
+        ));
+        assert!(!agent_redirect_ok(
+            "https://evil.example/api/mcp/auth_callback"
+        ));
+        assert!(!agent_redirect_ok("http://claude.ai/api/mcp/auth_callback"));
+        assert!(!agent_redirect_ok("http://127.0.0.1@evil.example/"));
+    }
 }
