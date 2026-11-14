@@ -1,8 +1,8 @@
 //! What devices call (no auth): claim, then exchange a key-signed assertion for a device token.
 //!
-//! The device token is an ES256 JWT signed with Floor's key, so EMQX and MediaMTX verify it
+//! The device token is an ES256 JWT signed with Floor's key, so floord's broker and MediaMTX verify it
 //! against Floor's JWKS. Its claims carry the device's permissions:
-//! - `acl`: EMQX rules, allowing only `<project>/<hardware_id>/#`;
+//! - `acl`: broker rules (EMQX's format), allowing only `<project>/<hardware_id>/#`;
 //! - `mediamtx_permissions`: publishing only under `<project>/<hardware_id>`.
 
 use base64::Engine;

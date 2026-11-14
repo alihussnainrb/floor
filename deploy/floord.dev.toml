@@ -23,11 +23,10 @@ url = "postgres://floor:floor@127.0.0.1:5432/floor"
 valkey_url = "redis://:floor-dev@127.0.0.1:6379"
 
 # pgBackRest runs in the Postgres container (deploy/pgbackrest); floord schedules and reports.
-[realtime]
-mqtt = "127.0.0.1:1883"
-emqx_api = "http://127.0.0.1:18083"
-emqx_api_key = "floor-dev"
-emqx_api_secret = "floor-dev-emqx-api-secret-change-me"
+[mqtt]
+# floord's own broker (EMQX is gone). Devices sign in with their Floor token as the password.
+# The gateway's MQTTS (8883) passes here; MQTT over WebSocket is /mqtt on floord's listener.
+listen = "127.0.0.1:1883"
 
 [data.backups]
 repository = "Dev volume pgbackrest-repo (encrypted)"

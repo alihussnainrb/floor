@@ -1,7 +1,8 @@
 //! Device presence and health, fed by floord's MQTT bridge.
 //!
-//! EMQX reports every client connect and disconnect; devices sign in as `<project>:<hardware_id>`,
-//! so each event maps to one device. The bridge also reconciles against EMQX's list of connected
+//! floord's broker reports every client connect and disconnect; devices sign in as
+//! `<project>:<hardware_id>`, so each event maps to one device. The bridge also reconciles against
+//! the broker's list of connected
 //! clients at startup and every minute, so a missed event (floord restarting, say) heals itself.
 //! Every change between online and offline is kept for 30 days for the connection history.
 
@@ -87,7 +88,7 @@ pub async fn connected(
     Ok(Some(c))
 }
 
-/// A client went away. Ignored when it is older than the device's current connection (EMQX
+/// A client went away. Ignored when it is older than the device's current connection (the broker
 /// can report a replaced session's disconnect after the new connect).
 pub async fn disconnected(
     db: &PgPool,

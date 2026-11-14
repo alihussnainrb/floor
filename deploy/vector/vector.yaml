@@ -17,7 +17,7 @@ transforms:
       if err == null && is_object(parsed) {
         . = merge!(., parsed)
       }
-      # `source` names the service (emqx, openwa, mediamtx) for the console's log filters.
+      # `source` names the service (openwa, mediamtx, postgres) for the console's log filters.
       if !exists(.source) {
         name = to_string(.container_name) ?? ""
         name = replace(name, r'^/?floor-', "")

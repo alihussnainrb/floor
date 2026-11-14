@@ -154,7 +154,7 @@ fn target(r: &GatewayRoute) -> String {
             .join(", "),
         RouteKind::Floor => "floord".into(),
         RouteKind::Media => "MediaMTX".into(),
-        RouteKind::Mqtt => "EMQX".into(),
+        RouteKind::Mqtt => "floord's MQTT broker".into(),
         RouteKind::Redirect => r.redirect_to.clone().unwrap_or_default(),
         RouteKind::Worker => format!("worker {}", r.worker.as_deref().unwrap_or("?")),
     }

@@ -1,10 +1,9 @@
-//! floord's own MQTT connection to EMQX.
+//! floord and its MQTT broker (floor-mqtt, in the same process).
 //!
-//! floord signs in as `floor` with a token it mints itself (signed by the same key as device
-//! tokens, so EMQX checks it against Floor's JWKS), renewed on every reconnect. It subscribes to
-//! every topic and to EMQX's client connect/disconnect events, and turns them into device
-//! presence, last-seen times, health, reported config, command acks, and messages on the realtime
-//! hub. It also publishes desired config (retained) and commands to devices.
+//! The broker tells floord of every message, connect and disconnect ([`hooks`]); floord turns
+//! them into device presence, last-seen times, health, reported config, command acks, and
+//! messages on the realtime hub. It publishes desired config (retained) and commands to devices
+//! through the broker. Devices sign in with their Floor device token ([`DeviceAuth`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -16,26 +15,65 @@ use base64::engine::general_purpose::STANDARD;
 use floor_core::{Error, Result};
 use floor_devices::control;
 use floor_devices::presence::{self, Change};
-use floor_identity::keys;
-use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+use floor_identity::{IdentityState, keys};
+use floor_mqtt::{AuthFuture, Authenticator, Broker, Grant, Hooks, Refused, Rule};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
-use uuid::Uuid;
 
 use crate::RealtimeState;
 
-const TOKEN_TTL: i64 = 3600;
 const FLUSH_SEEN_EVERY: Duration = Duration::from_secs(15);
 const RECONCILE_EVERY: Duration = Duration::from_secs(60);
 
-#[derive(Debug, Clone)]
-pub struct BridgeConfig {
-    /// `host:port` of the broker's MQTT listener.
-    pub mqtt: String,
-    /// EMQX's REST API (`http://host:18083`) and an API key, to reconcile presence.
-    pub emqx_api: Option<String>,
-    pub emqx_api_key: Option<String>,
-    pub emqx_api_secret: Option<String>,
+/// Devices sign in to the broker with their Floor device token as the password: signed by
+/// Floor, unexpired, for devices (`token_use`), and naming the username it signs in with
+/// (`mqtt_username`). Its `acl` claim is what it may publish and subscribe to.
+pub struct DeviceAuth(pub IdentityState);
+
+impl Authenticator for DeviceAuth {
+    fn authenticate(
+        &self,
+        _client_id: &str,
+        username: Option<&str>,
+        password: Option<&[u8]>,
+    ) -> AuthFuture {
+        let identity = self.0.clone();
+        let username = username.map(str::to_owned);
+        let password = password
+            .and_then(|p| std::str::from_utf8(p).ok())
+            .map(str::to_owned);
+        Box::pin(async move {
+            let (Some(username), Some(token)) = (username, password) else {
+                return Err(Refused::NotAuthorized);
+            };
+            let claims = keys::verify(&identity.db, &token, &identity.issuer)
+                .await
+                .map_err(|_| Refused::BadCredentials)?;
+            if claims["token_use"] != "device"
+                || claims["mqtt_username"].as_str() != Some(username.as_str())
+            {
+                return Err(Refused::BadCredentials);
+            }
+            let rules: Vec<Rule> = claims["acl"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Rule::from_json)
+                .collect();
+            if rules.is_empty() {
+                return Err(Refused::NotAuthorized);
+            }
+            let expires_at = claims["exp"]
+                .as_i64()
+                .and_then(|e| u64::try_from(e).ok())
+                .map(|e| std::time::UNIX_EPOCH + Duration::from_secs(e));
+            Ok(Grant {
+                username,
+                rules,
+                expires_at,
+            })
+        })
+    }
 }
 
 /// Device messages being saved at once. A device flooding `health` gets the rest dropped (and
@@ -50,8 +88,8 @@ pub struct BridgeStatus {
     pub last_error: Mutex<Option<String>>,
     /// Devices that sent something since the last flush: (project, hardware_id) → when.
     seen: Mutex<HashMap<(String, String), OffsetDateTime>>,
-    /// The live connection, for publishing to devices.
-    client: Mutex<Option<AsyncClient>>,
+    /// The broker, for publishing to devices.
+    client: Mutex<Option<Broker>>,
     saving: Arc<tokio::sync::Semaphore>,
     /// Device messages dropped because saving was saturated.
     pub dropped: AtomicU64,
@@ -93,49 +131,31 @@ impl BridgeStatus {
 
     /// Publish bytes as they are; an empty retained message clears the topic's retained one.
     pub async fn publish_raw(&self, topic: &str, payload: &[u8], retain: bool) -> Result<()> {
-        let client = self
+        let broker = self
             .client
             .lock()
             .expect("bridge lock")
             .clone()
-            .ok_or_else(|| {
-                Error::conflict(
-                    "Floor isn't connected to the MQTT broker right now; try again shortly",
-                )
-            })?;
-        client
-            .publish(topic, QoS::AtLeastOnce, retain, payload.to_vec())
+            .ok_or_else(|| Error::conflict("Floor's MQTT broker isn't running"))?;
+        broker
+            .publish(topic, bytes::Bytes::copy_from_slice(payload), 1, retain)
             .await
-            .map_err(|e| Error::Internal(anyhow::anyhow!("publishing to {topic}: {e}")))
+            .map_err(|e| Error::Internal(e.context(format!("publishing to {topic}"))))
     }
-}
 
-/// A token for floord's own broker login: read every topic and EMQX's client events, and send
-/// devices their config, commands and release offers.
-async fn mint(s: &RealtimeState) -> Result<String> {
-    let key = keys::active(&s.identity.db, &s.identity.secrets).await?;
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    keys::sign(
-        &key,
-        &json!({
-            "iss": s.identity.issuer, "sub": "floor:bridge", "aud": "floor-mqtt",
-            "iat": now, "exp": now + TOKEN_TTL, "jti": Uuid::now_v7(), "token_use": "bridge",
-            "mqtt_username": "floor",
-            "acl": [
-                { "permission": "allow", "action": "subscribe", "topic": "#" },
-                { "permission": "allow", "action": "subscribe", "topic": "$SYS/brokers/+/clients/#" },
-                { "permission": "allow", "action": "publish", "topic": "+/+/config" },
-                { "permission": "allow", "action": "publish", "topic": "+/+/cmd" },
-                // Release offers (retained; an empty message clears one).
-                { "permission": "allow", "action": "publish", "topic": "+/+/ota" },
-            ],
-        }),
-    )
-}
+    /// The broker, once floord started it.
+    pub fn broker(&self) -> Option<Broker> {
+        self.client.lock().expect("bridge lock").clone()
+    }
 
-fn ms(v: &Value) -> Option<OffsetDateTime> {
-    let n = v.as_i64()?;
-    OffsetDateTime::from_unix_timestamp_nanos(i128::from(n) * 1_000_000).ok()
+    /// Close a device's connections (it was revoked or deleted).
+    pub fn disconnect(&self, username: &str) -> usize {
+        self.client
+            .lock()
+            .expect("bridge lock")
+            .as_ref()
+            .map_or(0, |b| b.disconnect_username(username))
+    }
 }
 
 /// The hub message for a presence change.
@@ -172,23 +192,19 @@ fn payload_value(bytes: &[u8]) -> Value {
     }
 }
 
-/// EMQX's `$SYS/brokers/<node>/clients/<clientid>/connected|disconnected`.
-async fn client_event(s: &RealtimeState, connected: bool, payload: &[u8]) -> Result<()> {
-    let v: Value = serde_json::from_slice(payload).map_err(|e| Error::Internal(e.into()))?;
-    let Some(username) = v["username"].as_str() else {
-        return Ok(());
-    };
+/// A client connected or disconnected: device presence.
+async fn client_event(
+    s: &RealtimeState,
+    connected: bool,
+    username: &str,
+    ip: Option<String>,
+) -> Result<()> {
     let db = &s.identity.db;
+    let at = OffsetDateTime::now_utc();
     let change = if connected {
-        let at = ms(&v["connected_at"])
-            .or_else(|| ms(&v["ts"]))
-            .unwrap_or_else(OffsetDateTime::now_utc);
-        presence::connected(db, username, at, v["ipaddress"].as_str()).await?
+        presence::connected(db, username, at, ip.as_deref()).await?
     } else {
-        let at = ms(&v["disconnected_at"])
-            .or_else(|| ms(&v["ts"]))
-            .unwrap_or_else(OffsetDateTime::now_utc);
-        presence::disconnected(db, username, at, v["reason"].as_str()).await?
+        presence::disconnected(db, username, at, None).await?
     };
     if let Some(c) = change {
         tracing::info!(device = %c.hardware_id, project = %c.project, online = c.online, "device presence");
@@ -197,20 +213,32 @@ async fn client_event(s: &RealtimeState, connected: bool, payload: &[u8]) -> Res
     Ok(())
 }
 
-fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
-    s.bridge.messages.fetch_add(1, Ordering::Relaxed);
-    if let Some(rest) = topic.strip_prefix("$SYS/brokers/") {
-        let connected = rest.ends_with("/connected");
-        if connected || rest.ends_with("/disconnected") {
-            let (s, payload) = (s.clone(), payload.to_vec());
+/// What floord hears from the broker.
+pub fn hooks(s: &RealtimeState) -> Hooks {
+    let (on_msg, on_conn, on_disc) = (s.clone(), s.clone(), s.clone());
+    let event = |s: RealtimeState, connected: bool| {
+        move |_client: &str, username: &str, addr: Option<std::net::SocketAddr>| {
+            let (s, username) = (s.clone(), username.to_owned());
+            let ip = addr.map(|a| a.ip().to_string());
             tokio::spawn(async move {
-                if let Err(e) = client_event(&s, connected, &payload).await {
+                if let Err(e) = client_event(&s, connected, &username, ip).await {
                     tracing::warn!(error = %e, "handling a client event failed");
                 }
             });
         }
-        return;
+    };
+    Hooks {
+        // Live messages: not retained replays (the broker only replays to subscribers).
+        message: Some(Arc::new(move |m: &floor_mqtt::Message| {
+            on_message(&on_msg, &m.topic, &m.payload, false);
+        })),
+        connected: Some(Arc::new(event(on_conn, true))),
+        disconnected: Some(Arc::new(event(on_disc, false))),
     }
+}
+
+fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
+    s.bridge.messages.fetch_add(1, Ordering::Relaxed);
     let mut levels = topic.splitn(3, '/');
     let (Some(project), Some(hw)) = (levels.next(), levels.next()) else {
         return;
@@ -348,52 +376,9 @@ async fn republish_config(s: &RealtimeState) -> Result<usize> {
     Ok(all.len())
 }
 
-/// Usernames of every client connected to the broker, from EMQX's REST API.
-async fn connected_usernames(cfg: &BridgeConfig) -> Result<Option<HashSet<String>>> {
-    let (Some(api), Some(key), Some(secret)) =
-        (&cfg.emqx_api, &cfg.emqx_api_key, &cfg.emqx_api_secret)
-    else {
-        return Ok(None);
-    };
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| Error::Internal(e.into()))?;
-    let mut names = HashSet::new();
-    for page in 1..=1000 {
-        let res = http
-            .get(format!(
-                "{}/api/v5/clients?limit=1000&page={page}&conn_state=connected",
-                api.trim_end_matches('/')
-            ))
-            .basic_auth(key, Some(secret))
-            .send()
-            .await
-            .map_err(|e| Error::Internal(anyhow::Error::from(e).context("EMQX API")))?;
-        if !res.status().is_success() {
-            return Err(Error::Internal(anyhow::anyhow!(
-                "EMQX API answered {}",
-                res.status()
-            )));
-        }
-        let body: Value = res.json().await.map_err(|e| Error::Internal(e.into()))?;
-        for c in body["data"].as_array().into_iter().flatten() {
-            if let Some(u) = c["username"].as_str() {
-                names.insert(u.to_owned());
-            }
-        }
-        if body["meta"]["hasnext"] != true {
-            break;
-        }
-    }
-    Ok(Some(names))
-}
-
-async fn reconcile(s: &RealtimeState, cfg: &BridgeConfig) -> Result<Option<String>> {
+async fn reconcile(s: &RealtimeState, broker: &Broker) -> Result<Option<String>> {
     let as_of = OffsetDateTime::now_utc();
-    let Some(names) = connected_usernames(cfg).await? else {
-        return Ok(None);
-    };
+    let names: HashSet<String> = broker.connected_usernames().into_iter().collect();
     let changes = presence::reconcile(&s.identity.db, &names, as_of).await?;
     announce(s, &changes);
     let devices = names
@@ -415,20 +400,13 @@ async fn flush_seen(s: &RealtimeState) -> Result<()> {
     presence::touch(&s.identity.db, &batch).await
 }
 
-/// Connect, and reconnect for as long as floord runs.
-pub fn spawn(s: RealtimeState, cfg: BridgeConfig) {
+/// Work with the broker for as long as floord runs: last-seen times, presence, history, command
+/// timeouts, and desired config published again at start.
+pub fn spawn(s: RealtimeState, broker: Broker) {
     s.bridge.configured.store(true, Ordering::Relaxed);
-    let (host, port) = match cfg
-        .mqtt
-        .rsplit_once(':')
-        .and_then(|(h, p)| Some((h.to_owned(), p.parse::<u16>().ok()?)))
-    {
-        Some(hp) => hp,
-        None => {
-            tracing::error!(mqtt = %cfg.mqtt, "realtime.mqtt must be host:port; the MQTT bridge is off");
-            return;
-        }
-    };
+    *s.bridge.client.lock().expect("bridge lock") = Some(broker.clone());
+    s.bridge.connected.store(true, Ordering::Relaxed);
+    *s.bridge.since.lock().expect("bridge lock") = Some(OffsetDateTime::now_utc());
 
     let flusher = s.clone();
     tokio::spawn(async move {
@@ -441,7 +419,7 @@ pub fn spawn(s: RealtimeState, cfg: BridgeConfig) {
         }
     });
 
-    let (reconciler, rcfg) = (s.clone(), cfg.clone());
+    let (reconciler, rbroker) = (s.clone(), broker.clone());
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(RECONCILE_EVERY);
         loop {
@@ -450,7 +428,7 @@ pub fn spawn(s: RealtimeState, cfg: BridgeConfig) {
                 &reconciler.identity.db,
                 "devices.presence",
                 "every minute",
-                async { reconcile(&reconciler, &rcfg).await },
+                async { reconcile(&reconciler, &rbroker).await },
             )
             .await;
         }
@@ -490,69 +468,15 @@ pub fn spawn(s: RealtimeState, cfg: BridgeConfig) {
         }
     });
 
+    // Retained config survives in the broker's store; publish it again anyway, so a device
+    // whose desired config changed while floord was down gets the newest.
     tokio::spawn(async move {
-        let mut backoff = Duration::from_secs(1);
-        loop {
-            match run_once(&s, &host, port).await {
-                Ok(()) => backoff = Duration::from_secs(1),
-                Err(e) => {
-                    tracing::warn!(error = %e, "MQTT bridge disconnected; reconnecting");
-                    *s.bridge.last_error.lock().expect("bridge lock") = Some(e.to_string());
-                }
-            }
-            s.bridge.connected.store(false, Ordering::Relaxed);
-            *s.bridge.client.lock().expect("bridge lock") = None;
-            tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(Duration::from_secs(30));
+        match republish_config(&s).await {
+            Ok(n) if n > 0 => tracing::info!(devices = n, "desired configs published"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "publishing desired configs failed"),
         }
     });
-}
-
-/// One connection, until the broker drops it (the token expires after an hour, for one).
-async fn run_once(s: &RealtimeState, host: &str, port: u16) -> Result<()> {
-    let token = mint(s).await?;
-    let mut opts = MqttOptions::new(format!("floord-{}", Uuid::now_v7().simple()), host, port);
-    opts.set_credentials("floor", token);
-    opts.set_keep_alive(Duration::from_secs(30));
-    opts.set_max_packet_size(1024 * 1024, 1024 * 1024);
-    opts.set_clean_session(true);
-    let (client, mut events) = AsyncClient::new(opts, 100);
-    loop {
-        match events.poll().await {
-            Ok(Event::Incoming(Packet::ConnAck(_))) => {
-                client
-                    .subscribe("$SYS/brokers/+/clients/+/connected", QoS::AtMostOnce)
-                    .await
-                    .map_err(|e| Error::Internal(e.into()))?;
-                client
-                    .subscribe("$SYS/brokers/+/clients/+/disconnected", QoS::AtMostOnce)
-                    .await
-                    .map_err(|e| Error::Internal(e.into()))?;
-                client
-                    .subscribe("#", QoS::AtMostOnce)
-                    .await
-                    .map_err(|e| Error::Internal(e.into()))?;
-                *s.bridge.client.lock().expect("bridge lock") = Some(client.clone());
-                s.bridge.connected.store(true, Ordering::Relaxed);
-                let republisher = s.clone();
-                tokio::spawn(async move {
-                    match republish_config(&republisher).await {
-                        Ok(n) if n > 0 => tracing::info!(devices = n, "desired configs published"),
-                        Ok(_) => {}
-                        Err(e) => tracing::warn!(error = %e, "publishing desired configs failed"),
-                    }
-                });
-                *s.bridge.since.lock().expect("bridge lock") = Some(OffsetDateTime::now_utc());
-                *s.bridge.last_error.lock().expect("bridge lock") = None;
-                tracing::info!(%host, port, "MQTT bridge connected");
-            }
-            Ok(Event::Incoming(Packet::Publish(p))) => {
-                on_message(s, &p.topic, &p.payload, p.retain)
-            }
-            Ok(_) => {}
-            Err(e) => return Err(Error::Internal(anyhow::anyhow!("{e}"))),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -564,9 +488,5 @@ mod tests {
         assert_eq!(payload_value(br#"{"lux":40}"#), json!({ "lux": 40 }));
         assert_eq!(payload_value(b"online"), json!("online"));
         assert_eq!(payload_value(&[0xff, 0x00]), json!({ "base64": "/wA=" }));
-        assert_eq!(
-            ms(&json!(1_794_000_000_123_i64)).unwrap().unix_timestamp(),
-            1_794_000_000
-        );
     }
 }

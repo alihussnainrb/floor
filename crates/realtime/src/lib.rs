@@ -1,4 +1,4 @@
-//! Floor realtime module: floord's MQTT bridge to EMQX (device presence, last seen, health) and
+//! Floor realtime module: floord's MQTT bridge to its broker (device presence, last seen, health) and
 //! the realtime hub that product dashboards and backends subscribe to over WebSocket or SSE.
 //!
 //! This replaces each product's own realtime layer (native WebSocket in SAC and street-lights,
@@ -9,12 +9,13 @@ pub mod bridge;
 pub mod control;
 pub mod http;
 pub mod hub;
+pub mod mqtt_ws;
 
 use std::sync::Arc;
 
 use floor_identity::IdentityState;
 
-pub use bridge::BridgeConfig;
+pub use bridge::{DeviceAuth, hooks};
 
 #[derive(Clone)]
 pub struct RealtimeState {
@@ -83,11 +84,8 @@ impl RealtimeState {
         self
     }
 
-    /// Start the MQTT bridge (when configured).
-    pub fn spawn_bridge(&self, cfg: Option<BridgeConfig>) {
-        match cfg {
-            Some(cfg) => bridge::spawn(self.clone(), cfg),
-            None => tracing::info!("realtime.mqtt not set: no device presence or MQTT channels"),
-        }
+    /// Work with floord's MQTT broker (presence, last seen, health, commands).
+    pub fn spawn_bridge(&self, broker: floor_mqtt::Broker) {
+        bridge::spawn(self.clone(), broker);
     }
 }

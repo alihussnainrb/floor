@@ -183,8 +183,24 @@ pub async fn approve(
     get(db, id).await
 }
 
-/// Reject a pending claim or revoke an active device. Tokens already issued expire within the
-/// hour; the device can't get new ones.
+/// Told the MQTT username (`<project>:<hardware_id>`) of a device revoked or deleted, so its
+/// connection ends at once rather than when its token expires.
+type Removed = Box<dyn Fn(&str) + Send + Sync>;
+static ON_REMOVED: std::sync::OnceLock<Removed> = std::sync::OnceLock::new();
+
+/// Set (once) what happens to a revoked or deleted device's connection.
+pub fn on_removed(f: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = ON_REMOVED.set(Box::new(f));
+}
+
+fn removed(project: &str, hardware_id: &str) {
+    if let Some(f) = ON_REMOVED.get() {
+        f(&format!("{project}:{hardware_id}"));
+    }
+}
+
+/// Reject a pending claim or revoke an active device. It can't get new tokens, and is
+/// disconnected from MQTT at once.
 pub async fn revoke(db: &PgPool, id: Uuid, actor: &str) -> Result<Device> {
     let done = sqlx::query(
         "UPDATE devices.devices SET status = 'revoked', revoked_at = now() WHERE id = $1",
@@ -196,16 +212,21 @@ pub async fn revoke(db: &PgPool, id: Uuid, actor: &str) -> Result<Device> {
         return Err(Error::not_found("device not found"));
     }
     tracing::info!(device = %id, %actor, "device revoked");
-    get(db, id).await
+    let d = get(db, id).await?;
+    removed(&d.project, &d.hardware_id);
+    Ok(d)
 }
 
 pub async fn delete(db: &PgPool, id: Uuid) -> Result<()> {
-    let done = sqlx::query("DELETE FROM devices.devices WHERE id = $1")
-        .bind(id)
-        .execute(db)
-        .await?;
-    if done.rows_affected() == 0 {
-        return Err(Error::not_found("device not found"));
-    }
+    let gone: Option<(String, String)> = sqlx::query_as(
+        "DELETE FROM devices.devices d USING core.projects p
+          WHERE d.id = $1 AND p.id = d.project_id
+         RETURNING p.slug, d.hardware_id",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let (project, hardware_id) = gone.ok_or_else(|| Error::not_found("device not found"))?;
+    removed(&project, &hardware_id);
     Ok(())
 }

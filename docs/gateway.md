@@ -7,7 +7,7 @@ serves, routes each request by hostname and path, and passes MQTT over TLS to th
 |---|---|---|
 | HTTP | `:80` | Answers ACME challenges; redirects everything else to HTTPS |
 | HTTPS | `:443` | HTTP/1.1 and HTTP/2; each request goes where its route says |
-| MQTTS | `:8883` | TLS for MQTT hostnames, then the bytes go to EMQX's plain listener |
+| MQTTS | `:8883` | TLS for MQTT hostnames, then the bytes go to floord's MQTT broker |
 
 floord's own API listener (`server.listen`, `:8080`) stays on 127.0.0.1 behind it.
 
@@ -106,12 +106,13 @@ new one and tries again.
 ## MQTT over TLS
 
 Devices connect to `mqtt.inlights.ai:8883`, check the certificate as usual (Let's Encrypt is in
-every trust store, ESP-IDF's bundle included), and sign in to EMQX with their Floor device token.
+every trust store, ESP-IDF's bundle included), and sign in to floord's broker with their Floor
+device token ([mqtt.md](mqtt.md)).
 
 - **Hostname check.** The gateway only accepts TLS for hostnames with an `mqtt` route.
 - **Broker connection.** It connects to `mqtt_upstream` and passes the bytes both ways.
-- **Device addresses.** With `mqtt_proxy_protocol = true` (and `proxy_protocol = true` on that
-  EMQX listener), EMQX sees each device's real address.
+- **Device addresses.** With `mqtt_proxy_protocol = true`, the broker sees each device's real
+  address (it believes a PROXY header only from this machine).
 - **Status.** `floor gateway status` shows open connections.
 
 ## Access logs and traffic

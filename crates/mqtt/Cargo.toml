@@ -1,0 +1,24 @@
+[package]
+name = "floor-mqtt"
+description = "Floor's MQTT broker, inside floord: token sign-in, per-device access, retained messages in Postgres"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+metrics.workspace = true
+rumqttc.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

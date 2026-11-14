@@ -2,7 +2,7 @@
 
 Every InLights device (ESP32 gateway, Raspberry Pi controller, Jetson edge box) gets its
 identity from Floor. The device keeps its own private key; Floor never sees it. Floor stores
-the public key and hands out 1-hour **device tokens** that EMQX and MediaMTX accept, confined
+the public key and hands out 1-hour **device tokens** that floord's MQTT broker and MediaMTX accept, confined
 to the device's own topics and video paths.
 
 `floor devices simulate <project>` runs this whole protocol from a laptop. Read
@@ -82,10 +82,11 @@ Content-Type: application/json
 
 ## 4. Use the token
 
-**MQTT (EMQX):** connect with username = `mqtt_username` and password = `access_token`.
-The device may publish and subscribe only under `sl/SL-GW-0142/#`; everything else is denied.
-EMQX disconnects the client when the token expires, so fetch a new token a few minutes before
-`expires_in` runs out and reconnect with it.
+**MQTT** ([mqtt.md](mqtt.md)): connect with username = `mqtt_username` and password =
+`access_token`. The device may publish and subscribe only under `sl/SL-GW-0142/#`; everything
+else is denied. The broker disconnects the client when the token expires (and at once when the
+device is revoked), so fetch a new token a few minutes before `expires_in` runs out and reconnect
+with it.
 
 Topic conventions (from [architecture.md](architecture.md)):
 
@@ -167,5 +168,6 @@ floor devices revoke sl/SL-GW-0217     # no new tokens; the current one stops wi
 ## Moving an existing product
 
 SAC, STS and street-lights already use P-256 device keys with claim codes and JWT passwords
-for EMQX, so the change on the device is small: point the claim and token calls at Floor, use
+for EMQX, and Floor's broker takes the same tokens and ACL format, so the change on the device is
+small: point the claim and token calls at Floor, use
 `<project>/<hardware_id>/` topics, and drop the product's own JWKS endpoint and ACL files.

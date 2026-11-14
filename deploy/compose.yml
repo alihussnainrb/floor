@@ -94,41 +94,6 @@ services:
       - "openwa-data:/app/data"
     ports: ["127.0.0.1:2785:2785"]
 
-  emqx:
-    <<: *restart
-    # Same broker and version the products run today. Devices sign in with a Floor device
-    # token as the password (checked against Floor's JWKS); the token's `acl` claim confines
-    # them to <project>/<hardware_id>/#, and anything not allowed is denied.
-    image: emqx/emqx:5.8.6
-    environment:
-      EMQX_NODE__NAME: emqx@127.0.0.1
-      EMQX_DASHBOARD__DEFAULT_PASSWORD: floor-dev
-      EMQX_AUTHENTICATION__1__MECHANISM: jwt
-      EMQX_AUTHENTICATION__1__FROM: password
-      EMQX_AUTHENTICATION__1__USE_JWKS: "true"
-      EMQX_AUTHENTICATION__1__ENDPOINT: ${FLOOR_JWKS_URL:-http://host.docker.internal:8080/.well-known/jwks.json}
-      EMQX_AUTHENTICATION__1__REFRESH_INTERVAL: "60"
-      EMQX_AUTHENTICATION__1__VERIFY_CLAIMS: '{mqtt_username = "$${username}"}'
-      # Drop EMQX's default file rules (they end in allow-all), so only the token's ACL applies.
-      EMQX_AUTHORIZATION__SOURCES: "[]"
-      EMQX_AUTHORIZATION__NO_MATCH: deny
-      # floord lists connected clients with this key to reconcile device presence (the open-source
-      # edition has no read-only API roles, so keep the key in floord's environment only).
-      # DEV ONLY: the key in deploy/emqx/api_keys.conf is public.
-      EMQX_API_KEY__BOOTSTRAP_FILE: /opt/emqx/etc/floor_api_keys.conf
-    ports:
-      - "127.0.0.1:1883:1883"   # MQTT
-      - "127.0.0.1:8083:8083"   # MQTT over WebSocket
-      - "127.0.0.1:18083:18083" # dashboard (admin / floor-dev)
-    volumes:
-      - "emqx-data:/opt/emqx/data"
-      - "./emqx/api_keys.conf:/opt/emqx/etc/floor_api_keys.conf:ro"
-    healthcheck:
-      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-
   mediamtx:
     <<: *restart
     image: bluenviron/mediamtx:1.21.2
@@ -225,10 +190,8 @@ services:
       FLOORD_DATA__POSTGRES_HOST: 127.0.0.1:5432
       FLOORD_DATA__VALKEY_URL: redis://:floor-dev@valkey:6379
       FLOORD_DATA__VALKEY_HOST: 127.0.0.1:6379
-      FLOORD_REALTIME__MQTT: emqx:1883
-      FLOORD_REALTIME__EMQX_API: http://emqx:18083
-      FLOORD_REALTIME__EMQX_API_KEY: floor-dev
-      FLOORD_REALTIME__EMQX_API_SECRET: floor-dev-emqx-api-secret-change-me
+      # floord's own MQTT broker; the gateway's MQTTS passes to it.
+      FLOORD_MQTT__LISTEN: 127.0.0.1:1883
       FLOORD_DATA__BACKUPS__REPOSITORY: Dev volume pgbackrest-repo (encrypted)
       FLOORD_NOTIFY__SMTP_URL: smtp://mailpit:1025
       FLOORD_NOTIFY__RELAY: Mailpit (dev)
@@ -258,7 +221,7 @@ services:
       FLOORD_GATEWAY__HTTPS: 0.0.0.0:8443
       FLOORD_GATEWAY__MQTTS: 0.0.0.0:8883
       FLOORD_GATEWAY__MEDIA_UPSTREAM: http://mediamtx:8889
-      FLOORD_GATEWAY__MQTT_UPSTREAM: emqx:1883
+      FLOORD_GATEWAY__MQTT_UPSTREAM: 127.0.0.1:1883
       # Inlights Maps: map data on a volume Valhalla and Photon read too.
       FLOORD_MAPS__DATA_DIR: /maps
       FLOORD_MAPS__VALHALLA_URL: http://valhalla:8002
@@ -322,7 +285,6 @@ volumes:
   pgdata:
   openwa-data:
   pgbackrest-repo:
-  emqx-data:
   garage-meta:
   garage-data:
   vm-data:

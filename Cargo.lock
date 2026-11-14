@@ -1956,6 +1956,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "floor-mqtt"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "metrics",
+ "rumqttc",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "floor-notify"
 version = "0.1.0"
 dependencies = [
@@ -2018,11 +2032,13 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "bytes",
  "floor-core",
  "floor-data",
  "floor-devices",
  "floor-identity",
  "floor-jobs",
+ "floor-mqtt",
  "floor-webhooks",
  "futures-util",
  "http-body-util",
@@ -2034,6 +2050,7 @@ dependencies = [
  "sqlx",
  "time",
  "tokio",
+ "tokio-tungstenite",
  "tower",
  "tracing",
  "uuid",
@@ -2147,6 +2164,7 @@ dependencies = [
  "floor-maps",
  "floor-mcp",
  "floor-media",
+ "floor-mqtt",
  "floor-notify",
  "floor-ops",
  "floor-realtime",

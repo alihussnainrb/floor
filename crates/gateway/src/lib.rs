@@ -5,7 +5,7 @@
 //!   each request on by its route: a product's upstream servers (round robin, health checked),
 //!   floord itself (API, console, sign-in), MediaMTX (WHEP playback, a project's paths only), or a
 //!   redirect. Websockets pass through.
-//! - **MQTTS (8883)** ends TLS for MQTT hostnames and passes the connection to EMQX.
+//! - **MQTTS (8883)** ends TLS for MQTT hostnames and passes the connection to floord's broker.
 //!
 //! Certificates come from Let's Encrypt (any ACME CA) over HTTP-01, or are self-signed when no
 //! ACME directory is configured (development). Routes can carry a per-client rate limit. Every
@@ -66,9 +66,10 @@ pub struct GatewayConfig {
     pub floor_upstream: String,
     /// MediaMTX's WebRTC listener, for `media` routes, e.g. `http://127.0.0.1:8889`.
     pub media_upstream: Option<String>,
-    /// EMQX's plain MQTT listener, `127.0.0.1:1883`.
+    /// floord's plain MQTT listener, `127.0.0.1:1883`.
     pub mqtt_upstream: Option<String>,
-    /// Send a PROXY protocol v2 header to EMQX (its listener must expect it).
+    /// Send a PROXY protocol v2 header with the device's address (the broker reads it from
+    /// this machine).
     pub mqtt_proxy_protocol: bool,
     /// Redirect plain HTTP to HTTPS. Off only in development.
     pub redirect_http: bool,

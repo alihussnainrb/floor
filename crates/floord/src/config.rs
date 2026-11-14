@@ -19,8 +19,9 @@ pub struct Config {
     pub security: SecurityConfig,
     #[serde(default)]
     pub data: DataConfig,
-    /// floord's MQTT bridge (device presence, MQTT channels on the realtime hub).
-    pub realtime: Option<RealtimeConfig>,
+    /// floord's MQTT broker (devices sign in with their Floor tokens).
+    #[serde(default)]
+    pub mqtt: MqttSection,
     #[serde(default)]
     pub notify: NotifyConfig,
     /// The gateway in front of everything (HTTPS with certificates, host routing, MQTTS). Unset:
@@ -286,10 +287,10 @@ pub struct GatewayConfig {
     pub floor_upstream: Option<String>,
     /// MediaMTX's WebRTC listener, e.g. `http://127.0.0.1:8889`, for `media` routes.
     pub media_upstream: Option<String>,
-    /// EMQX's plain MQTT listener, e.g. `127.0.0.1:1883`.
+    /// floord's plain MQTT listener (`[mqtt] listen`), e.g. `127.0.0.1:1883`.
     pub mqtt_upstream: Option<String>,
-    /// Tell EMQX the device's address with a PROXY protocol v2 header (EMQX's listener needs
-    /// `proxy_protocol = true`).
+    /// Tell the broker the device's address with a PROXY protocol v2 header (it trusts one only
+    /// from this machine).
     #[serde(default)]
     pub mqtt_proxy_protocol: bool,
     /// Redirect plain HTTP to HTTPS; turn off only in development.
@@ -390,16 +391,28 @@ pub struct SecurityConfig {
     pub admin_token: Redacted,
 }
 
-/// The broker floord bridges from. EMQX must accept Floor's JWKS (deploy/compose.yml).
+/// floord's MQTT broker. Devices reach it through the gateway's MQTTS (8883, which passes to
+/// `listen`) or MQTT over WebSocket at `/mqtt` on floord's own listener.
 #[derive(Debug, Deserialize)]
-pub struct RealtimeConfig {
-    /// `host:port` of EMQX's MQTT listener.
-    pub mqtt: String,
-    /// EMQX's REST API, e.g. `http://127.0.0.1:18083`, and an API key to list connected clients,
-    /// so device presence heals after a restart. Without them presence relies on events only.
-    pub emqx_api: Option<String>,
-    pub emqx_api_key: Option<String>,
-    pub emqx_api_secret: Option<Redacted>,
+#[serde(default)]
+pub struct MqttSection {
+    /// Plain MQTT, for the gateway and this machine; unset: no TCP listener.
+    pub listen: Option<SocketAddr>,
+    pub max_connections: usize,
+    pub max_packet_bytes: usize,
+    /// Messages a client may publish per second.
+    pub publish_rate: u32,
+}
+
+impl Default for MqttSection {
+    fn default() -> Self {
+        Self {
+            listen: Some(([127, 0, 0, 1], 1883).into()),
+            max_connections: 10_000,
+            max_packet_bytes: 256 * 1024,
+            publish_rate: 50,
+        }
+    }
 }
 
 /// Messaging: email through an SMTP relay.
@@ -639,6 +652,8 @@ mod tests {
             assert_eq!(config.database.url.expose(), "postgres://env");
             assert_eq!(config.server.listen.port(), 8080);
             assert!(config.database.run_migrations);
+            // No [mqtt] section: the broker listens on this machine only.
+            assert_eq!(config.mqtt.listen, Some(([127, 0, 0, 1], 1883).into()));
             Ok(())
         });
     }

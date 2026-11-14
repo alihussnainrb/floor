@@ -488,3 +488,198 @@ async fn config_and_commands(db: PgPool) {
     assert_eq!(expired.len(), 1);
     assert_eq!(expired[0].1.status, floor_api::CommandStatus::TimedOut);
 }
+
+/// A real device token signs in to floord's broker; presence, health and a revoke follow.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn devices_on_floords_broker(db: PgPool) {
+    use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+
+    project(&db, "sl").await;
+    let id = device(&db, "sl", "GW-1").await;
+    let state = RealtimeState::new(identity(&db));
+    let broker = floor_mqtt::Broker::new(
+        floor_mqtt::Config::default(),
+        std::sync::Arc::new(floor_realtime::DeviceAuth(state.identity.clone())),
+        floor_realtime::hooks(&state),
+        Some(db.clone()),
+    );
+    broker.start().await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let b = broker.clone();
+    tokio::spawn(async move { b.serve(listener).await });
+    state.spawn_bridge(broker.clone());
+
+    // A token as the claim flow mints it.
+    let key = keys::active(&db, &state.identity.secrets).await.unwrap();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let token = |username: &str, token_use: &str| {
+        keys::sign(
+            &key,
+            &json!({
+                "iss": ISSUER, "sub": format!("device:{id}"), "aud": "floor-device",
+                "iat": now, "exp": now + 3600, "token_use": token_use,
+                "mqtt_username": username,
+                "acl": [{ "permission": "allow", "action": "all", "topic": "sl/GW-1/#" }],
+            }),
+        )
+        .unwrap()
+    };
+    let connect = |user: &str, pass: String| {
+        let mut o = MqttOptions::new(format!("c-{}", Uuid::now_v7().simple()), "127.0.0.1", port);
+        o.set_credentials(user, pass);
+        AsyncClient::new(o, 16)
+    };
+    async fn connack(el: &mut rumqttc::EventLoop) -> rumqttc::ConnectReturnCode {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), el.poll())
+                .await
+                .unwrap()
+            {
+                Ok(Event::Incoming(Packet::ConnAck(a))) => return a.code,
+                Ok(_) => {}
+                Err(rumqttc::ConnectionError::ConnectionRefused(code)) => return code,
+                Err(e) => panic!("{e}"),
+            }
+        }
+    }
+
+    // The wrong username, a non-device token, a forged password: refused.
+    let (_c, mut el) = connect("sl:GW-2", token("sl:GW-1", "device"));
+    assert_eq!(
+        connack(&mut el).await,
+        rumqttc::ConnectReturnCode::BadUserNamePassword
+    );
+    let (_c, mut el) = connect("sl:GW-1", token("sl:GW-1", "access"));
+    assert_eq!(
+        connack(&mut el).await,
+        rumqttc::ConnectReturnCode::BadUserNamePassword
+    );
+    let (_c, mut el) = connect("sl:GW-1", "not-a-token".into());
+    assert_eq!(
+        connack(&mut el).await,
+        rumqttc::ConnectReturnCode::BadUserNamePassword
+    );
+
+    // The device: online, and its health is saved.
+    let (gw, mut el) = connect("sl:GW-1", token("sl:GW-1", "device"));
+    assert_eq!(connack(&mut el).await, rumqttc::ConnectReturnCode::Success);
+    gw.publish(
+        "sl/GW-1/health",
+        QoS::AtLeastOnce,
+        false,
+        r#"{"rssi": -61}"#,
+    )
+    .await
+    .unwrap();
+    let spin = tokio::spawn(async move { while el.poll().await.is_ok() {} });
+    let mut online = false;
+    let mut health = Value::Null;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let row: (bool, Option<Value>) =
+            sqlx::query_as("SELECT online, health FROM devices.devices WHERE id = $1")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        (online, health) = (row.0, row.1.unwrap_or(Value::Null));
+        if online && health != Value::Null {
+            break;
+        }
+    }
+    assert!(online, "the device should be online");
+    assert_eq!(health["rssi"], -61);
+
+    // Revoked: its connection ends, and it's offline.
+    floor_devices::registry::on_removed({
+        let b = broker.clone();
+        move |u| {
+            b.disconnect_username(u);
+        }
+    });
+    floor_devices::registry::revoke(&db, id, "test")
+        .await
+        .unwrap();
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if !broker.connected_usernames().contains(&"sl:GW-1".to_owned()) {
+            break;
+        }
+    }
+    assert!(!broker.connected_usernames().contains(&"sl:GW-1".to_owned()));
+    spin.abort();
+}
+
+/// MQTT over WebSocket at `/mqtt` (subprotocol `mqtt`), as Smart Access Control's devices use it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn mqtt_over_websocket(db: PgPool) {
+    use bytes::BytesMut;
+    use futures_util::{SinkExt, StreamExt};
+    use rumqttc::mqttbytes::v4::{Connect, Login, Packet};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    project(&db, "sac").await;
+    let id = device(&db, "sac", "dev-1").await;
+    let state = RealtimeState::new(identity(&db));
+    let broker = floor_mqtt::Broker::new(
+        floor_mqtt::Config::default(),
+        std::sync::Arc::new(floor_realtime::DeviceAuth(state.identity.clone())),
+        floor_realtime::hooks(&state),
+        None,
+    );
+    state.spawn_bridge(broker.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = floor_realtime::mqtt_ws::router(state.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let key = keys::active(&db, &state.identity.secrets).await.unwrap();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let token = keys::sign(
+        &key,
+        &json!({
+            "iss": ISSUER, "sub": format!("device:{id}"), "iat": now, "exp": now + 3600,
+            "token_use": "device", "mqtt_username": "sac:dev-1",
+            "acl": [{ "permission": "allow", "action": "all", "topic": "sac/dev-1/#" }],
+        }),
+    )
+    .unwrap();
+
+    let mut req = format!("ws://127.0.0.1:{port}/mqtt")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("sec-websocket-protocol", "mqtt".parse().unwrap());
+    let (mut ws, res) = tokio_tungstenite::connect_async(req).await.unwrap();
+    assert_eq!(res.headers()["sec-websocket-protocol"], "mqtt");
+    let mut connect = Connect::new("dev-1");
+    connect.login = Some(Login::new("sac:dev-1", token));
+    let mut buf = BytesMut::new();
+    connect.write(&mut buf).unwrap();
+    ws.send(Message::Binary(buf.to_vec().into())).await.unwrap();
+    let mut got = BytesMut::new();
+    let packet = loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(Message::Binary(b))) => {
+                got.extend_from_slice(&b);
+                if let Ok(p) = Packet::read(&mut got, 1024) {
+                    break p;
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    match packet {
+        Packet::ConnAck(a) => assert_eq!(a.code, rumqttc::ConnectReturnCode::Success),
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        broker
+            .connected_usernames()
+            .contains(&"sac:dev-1".to_owned())
+    );
+}

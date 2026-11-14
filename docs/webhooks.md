@@ -9,7 +9,7 @@ the same channel as those modules ship.
 | Type | When | `data` |
 |---|---|---|
 | `device.online` | A device connected to MQTT | `device` (hardware ID), `device_id`, `at` (unix seconds), `reason` |
-| `device.offline` | A device disconnected or its keepalive ran out (also found by the minute-by-minute reconcile) | same, `reason` from EMQX (`keepalive_timeout`, `normal`, …) |
+| `device.offline` | A device disconnected or its keepalive ran out (also found by the minute-by-minute reconcile) | same |
 | `device.command` | A command was acked, failed or timed out | `command`: id, device, name, args, status, result, error, timestamps |
 | `webhook.test` | Sent from the console or `floor webhooks test`, to that endpoint only | `message`, `sent_by` |
 

@@ -25,6 +25,7 @@ floor-deploys.workspace = true
 floor-maps.workspace = true
 floor-mcp.workspace = true
 floor-realtime.workspace = true
+floor-mqtt.workspace = true
 floor-identity.workspace = true
 
 anyhow.workspace = true

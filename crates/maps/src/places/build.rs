@@ -220,11 +220,7 @@ fn line_points(geometry: &Value) -> Option<Vec<[f32; 2]>> {
 type Indexed = (TantivyDocument, Rec, Option<Vec<[f32; 2]>>);
 
 /// One place: its index document, its ranking record and, for a road, its line.
-fn place(
-    f: &Fields,
-    p: &Map<String, Value>,
-    rid: u64,
-) -> Option<Indexed> {
+fn place(f: &Fields, p: &Map<String, Value>, rid: u64) -> Option<Indexed> {
     let centroid = p.get("centroid")?.as_array()?;
     let lon = centroid.first()?.as_f64()?;
     let lat = centroid.get(1)?.as_f64()?;

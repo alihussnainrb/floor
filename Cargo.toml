@@ -10,6 +10,7 @@ members = [
     "crates/data",
     "crates/jobs",
     "crates/realtime",
+    "crates/mqtt",
     "crates/webhooks",
     "crates/notify",
     "crates/gateway",
@@ -43,6 +44,7 @@ floor-devices = { path = "crates/devices" }
 floor-data = { path = "crates/data" }
 floor-jobs = { path = "crates/jobs" }
 floor-realtime = { path = "crates/realtime" }
+floor-mqtt = { path = "crates/mqtt" }
 floor-webhooks = { path = "crates/webhooks" }
 floor-notify = { path = "crates/notify" }
 floor-gateway = { path = "crates/gateway" }

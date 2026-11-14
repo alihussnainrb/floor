@@ -456,7 +456,7 @@ pub struct Device {
     pub token_count: i64,
     /// MQTT topic filter the device may use, e.g. `sl/SL-GW-0142/#`.
     pub mqtt_topics: String,
-    /// Connected to the broker now (from EMQX, through floord's bridge).
+    /// Connected to the broker now (floord's own).
     pub online: bool,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub connected_at: Option<OffsetDateTime>,
@@ -556,7 +556,7 @@ pub struct ConnectionSegment {
     #[serde(with = "time::serde::rfc3339")]
     pub to: OffsetDateTime,
     pub online: bool,
-    /// Why it went offline, as EMQX reported it (`keepalive_timeout`, `normal`, …).
+    /// Why it went offline, when known.
     pub reason: Option<String>,
 }
 
@@ -2674,7 +2674,7 @@ pub struct LogLine {
     pub time: OffsetDateTime,
     /// `error`, `warn`, `info`, `debug`, or empty when the source doesn't say.
     pub level: String,
-    /// `floord.webhooks`, `worker sl-fault-alerts`, `emqx`, …
+    /// `floord.webhooks`, `worker sl-fault-alerts`, `mediamtx`, …
     pub source: String,
     pub message: String,
     /// Every other field of the line.

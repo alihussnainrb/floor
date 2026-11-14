@@ -6,7 +6,7 @@ SAC and street-lights, Socket.IO in STS, SSE in maps). Dashboards and backends s
 
 | Channel | What arrives |
 |---|---|
-| `devices` | `device.online`, `device.offline` (with EMQX's reason), `device.health`, `device.config` (desired or reported changed) and `device.command` (sent, then answered or timed out) for the project's devices |
+| `devices` | `device.online`, `device.offline`, `device.health`, `device.config` (desired or reported changed) and `device.command` (sent, then answered or timed out) for the project's devices |
 | `mqtt:<topic filter>` | messages devices publish, e.g. `mqtt:sl/+/telemetry` or `mqtt:sl/SL-GW-0142/#`; the filter must start with the project's prefix |
 | `app:<name>` | whatever the product's backend publishes, e.g. `app:alerts` |
 
@@ -77,11 +77,10 @@ it. Use the job queue or webhooks (Phase 4) for things that must arrive.
 
 ## Device presence and health
 
-floord keeps its own connection to EMQX (signed in as `floor` with a token it mints, renewed on
-every reconnect) and follows EMQX's client connect and disconnect events. Devices sign in as
-`<project>:<hardware_id>`, so each event maps to one device: **no firmware change is needed for
-online/offline.** Every minute floord also compares with EMQX's list of connected clients (its
-REST API), so a missed event (floord restarting, say) is corrected within a minute.
+The MQTT broker runs inside floord ([mqtt.md](mqtt.md)), so floord hears every client connect
+and disconnect directly. Devices sign in as `<project>:<hardware_id>`, so each event maps to one
+device: **no firmware change is needed for online/offline.** Every minute floord also compares
+with the broker's list of connected clients, so nothing missed lasts more than a minute.
 
 - **Online / offline**, **connected since** and the client's IP are on every device
   (`GET /v1/devices/{id}`), and changes go out on the `devices` channel.
@@ -91,7 +90,7 @@ REST API), so a missed event (floord restarting, say) is corrected within a minu
   `rssi_dbm`, `uptime_s`, `free_heap_kb`, `temp_c`; any other short fields are shown as they
   are (`firmware`, `lora_switches`, …).
 - **Connection history**: `GET /v1/devices/{id}/connection?hours=24` gives online and offline
-  stretches with EMQX's reason for each drop (`keepalive_timeout`, `normal`, …), the share of
+  stretches, the share of
   time connected and the number of drops. Kept 30 days.
 
 Try it without hardware:
@@ -113,9 +112,9 @@ POST  /v1/projects/sl/devices/SL-GW-0142/commands    {"name": "relay.set", "args
 GET   /v1/projects/sl/devices/SL-GW-0142/commands    # recent commands with their answers
 ```
 
-Desired config is saved even while floord is reconnecting to the broker, and floord publishes
-every device's desired config again whenever it reconnects (EMQX keeps retained messages in
-memory). Commands need the device online and are kept 30 days.
+Desired config is published retained; the broker keeps retained messages in Postgres, and floord
+publishes every device's desired config again when it starts. Commands need the device online
+and are kept 30 days.
 
 ```bash
 floor devices config sl/SL-GW-0142 --set schedule_version=15 --set dimming_profile=night-70
@@ -125,17 +124,8 @@ floor devices commands sl/SL-GW-0142
 
 ## Operating
 
-```toml
-[realtime]
-mqtt = "127.0.0.1:1883"                  # EMQX's MQTT listener
-emqx_api = "http://127.0.0.1:18083"      # EMQX's REST API, to reconcile presence
-emqx_api_key = "floor"
-emqx_api_secret = "…"                    # FLOORD_REALTIME__EMQX_API_SECRET
-```
-
-The API key comes from EMQX's bootstrap file (`deploy/emqx/api_keys.conf`). The open-source
-EMQX has no read-only API roles, so it is an administrator key: keep it in floord's environment
-only. `floor realtime status` shows whether the bridge is connected and who is listening;
+The broker is configured under `[mqtt]` ([mqtt.md](mqtt.md)). `floor realtime status` shows
+whether the bridge is running and who is listening;
 `floor cron list` shows the `devices.presence` reconcile and `devices.history` cleanup tasks.
 
 One floord holds every realtime connection in memory. Running two floord instances behind a load

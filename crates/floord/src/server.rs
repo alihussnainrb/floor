@@ -122,7 +122,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         )
         .merge(floor_deploys::http::public_router(parts.deploys.clone()))
         // Realtime authenticates in its handlers (browsers pass ?access_token=).
-        .merge(floor_realtime::http::router(parts.realtime))
+        .merge(floor_realtime::http::router(parts.realtime.clone()))
         .merge(floor_identity::http::public_router(identity.clone()))
         .merge(floor_devices::http::device_router(identity))
         // OpenWA's events carry an HMAC signature instead of a token.
@@ -159,6 +159,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         // OAuth metadata and registration for AI tools, and the MCP server they sign in to.
         .merge(floor_identity::oauth::router(identity_root))
         .merge(mcp)
+        // MQTT over WebSocket, where EMQX served it (devices behind HTTPS-only proxies).
+        .merge(floor_realtime::mqtt_ws::router(parts.realtime.clone()))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz).with_state(db))
         .nest("/v1", v1)

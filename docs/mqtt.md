@@ -1,0 +1,100 @@
+# MQTT
+
+floord runs its own MQTT broker (the `floor-mqtt` crate), in place of EMQX. Devices sign in
+with their Floor device token, and floord sees every message, connect and disconnect in its own
+process. There is no `$SYS` topic, REST API or second login to keep in step.
+
+## Connecting
+
+- **MQTT over TLS:** `<mqtt hostname>:8883`. The gateway ends TLS and passes the connection
+  on, with the device's address (see [gateway.md](gateway.md)).
+- **MQTT over WebSocket:** `wss://<floor hostname>/mqtt`, subprotocol `mqtt`. This is for
+  devices that can only reach HTTPS (Smart Access Control's edge agents use it).
+- **Plain MQTT:** `[mqtt] listen`, `127.0.0.1:1883` by default. It serves this machine (the
+  gateway) and, if you open it, the local network.
+
+**Signing in:** the username is the token's `mqtt_username` (`<project>:<hardware_id>`), and the
+password is the device token itself. The broker checks that:
+- Floor signed the token;
+- it hasn't expired;
+- it is a device token (`token_use`);
+- it names this username.
+
+A connection ends when its token expires, as with EMQX, so fetch a new token before then. A
+revoked or deleted device is disconnected at once.
+
+## What a device may do
+
+The token's `acl` claim says what the device may do, in EMQX's JWT format, so tokens didn't
+change. Floor's tokens allow `<project>/<hardware_id>/#` and nothing else.
+
+```json
+[{ "permission": "allow", "action": "all", "topic": "sl/GW-1/#" }]
+```
+
+- **Actions:** `publish`, `subscribe` or `all`. The first rule that applies decides, and
+  anything no rule allows is denied.
+- **Literal topics:** `eq <topic>` matches only that topic, with `+` and `#` taken as plain
+  characters.
+- **Qualifiers:** `"retain": true|false` and `"qos": [0, 1]` narrow a publish rule.
+- **A subscription** is allowed only when every topic it could match is allowed, so `sl/+/health`
+  isn't allowed to `sl/GW-1/#`.
+- **When something is refused:** a refused publish is dropped (counted, and acknowledged so the
+  device doesn't resend it). A refused subscription gets SUBACK failure (0x80).
+
+## What it supports
+
+| | |
+|---|---|
+| Protocol | MQTT 3.1.1, which all three products' devices use. MQTT 5 is refused with "unacceptable protocol version". |
+| QoS | 0 and 1 to subscribers; a QoS 2 subscription is granted 1. QoS 2 publishes are accepted and delivered once. |
+| Retained messages | Kept in Postgres (`mqtt.retained`), so desired config and release offers survive a restart. An empty retained payload clears one. |
+| Last will | Published when a connection drops without DISCONNECT. It must be a topic the device may publish to. |
+| Sessions | Clean sessions. A persistent one (`clean_session = false`) keeps its subscriptions and up to 1,000 queued QoS 1 messages for 2 hours. |
+| Takeover | The same client id connecting again closes the old connection; presence stays online. |
+| Keep-alive | A client silent for 1.5 × its keep-alive is disconnected. |
+
+**Limits** (`[mqtt]`):
+- `max_connections`: 10,000.
+- `max_packet_bytes`: 256 KiB. That allows Smart Access Control's preview frames, up to 200 KB.
+- `publish_rate`: 50 messages a second per client, with bursts of 4× that. Past it, messages are
+  dropped and counted.
+- 100 subscriptions per client.
+- 100,000 retained messages.
+- **Reconnect throttling:** more than 15 connects a minute from one client id are refused for 5
+  minutes.
+
+**Not supported**, since no Floor device uses them:
+- shared subscriptions (`$share/…`);
+- MQTT 5 properties;
+- `$SYS` topics.
+
+## Configuration
+
+```toml
+[mqtt]
+listen = "127.0.0.1:1883"     # unset: no plain listener (WebSocket and MQTTS still work)
+max_connections = 10000
+max_packet_bytes = 262144
+publish_rate = 50
+```
+
+The gateway's `mqtt_upstream` points at `listen`. A PROXY v2 header carrying the device's address
+is believed only from this machine.
+
+## Watching it
+
+Metrics, on floord's metrics port:
+- `floor_mqtt_connections`;
+- `floor_mqtt_messages_in_total`;
+- `floor_mqtt_dropped_total`;
+- `floor_mqtt_denied_total`;
+- `floor_mqtt_auth_failures_total`.
+
+The console's Metrics tab charts the messages. `floor realtime status` shows the bridge, and
+device presence is in the console and `GET /v1/devices/{id}`.
+
+## Memory
+
+The broker lives inside floord, which used 79 MB in all, idle, when measured. EMQX alone used
+287 MB idle.

@@ -49,7 +49,7 @@ docs            architecture and runbooks
 
 You need Rust (stable), Bun (for the console) and Docker.
 
-1. Start the data plane: Postgres (TimescaleDB, PostGIS, pgvector), Valkey, EMQX, MediaMTX,
+1. Start the data plane: Postgres (TimescaleDB, PostGIS, pgvector), Valkey, MediaMTX,
    Garage, Mailpit, OpenWA (WhatsApp), Vector, VictoriaMetrics, VictoriaLogs and Grafana. Everything binds to 127.0.0.1.
 
    ```bash
@@ -112,8 +112,8 @@ You need Rust (stable), Bun (for the console) and Docker.
    ```
 
 Dev endpoints: floord `http://127.0.0.1:8080` (health at `/healthz` and `/readyz`, metrics at
-`:9464/metrics`), Grafana `http://127.0.0.1:3000` (admin / floor-dev), EMQX dashboard
-`http://127.0.0.1:18083` (admin / floor-dev), S3 `http://127.0.0.1:3900`, Mailpit (every email
+`:9464/metrics`), MQTT `127.0.0.1:1883` (floord's own broker), S3 `http://127.0.0.1:3900`,
+Grafana `http://127.0.0.1:3000` if started (`--profile grafana`, admin / floor-dev), Mailpit (every email
 floord sends in development) `http://127.0.0.1:8025`.
 
 ## Configuration
@@ -136,8 +136,7 @@ variables, with `__` between sections:
 | `data.postgres_host` | `FLOORD_DATA__POSTGRES_HOST` | the URL's host; what products connect to |
 | `data.valkey_url` | `FLOORD_DATA__VALKEY_URL` | none (project caches off) |
 | `data.valkey_host` | `FLOORD_DATA__VALKEY_HOST` | the URL's host; what products connect to |
-| `realtime.mqtt` | `FLOORD_REALTIME__MQTT` | none (no presence or MQTT channels); EMQX `host:port` |
-| `realtime.emqx_api`, `…_key`, `…_secret` | `FLOORD_REALTIME__EMQX_API`, `…__EMQX_API_KEY`, `…__EMQX_API_SECRET` | none; EMQX REST API to reconcile presence |
+| `mqtt.listen` | `FLOORD_MQTT__LISTEN` | `127.0.0.1:1883`: floord's MQTT broker (see [docs/mqtt.md](docs/mqtt.md)) |
 | `notify.smtp_url` | `FLOORD_NOTIFY__SMTP_URL` | none (email off, messages stay queued); see [docs/messaging.md](docs/messaging.md) |
 | `notify.relay`, `…spf_include`, `…dmarc_rua`, `…enforce_dns` | `FLOORD_NOTIFY__RELAY`, … | how the relay is shown; the SPF include and DMARC address for suggested records; `enforce_dns` defaults to true |
 | `notify.whatsapp.*` | `FLOORD_NOTIFY__WHATSAPP__OPENWA_URL`, `…__API_KEY`, `…__WEBHOOK_SECRET`, `…__CALLBACK_URL` | none (WhatsApp off); see [docs/whatsapp.md](docs/whatsapp.md) |

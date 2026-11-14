@@ -166,7 +166,7 @@ pub async fn patch_config(
 }
 
 /// Every device's desired config as (topic, message), to publish again after the broker restarts
-/// (EMQX keeps retained messages in memory).
+/// (the broker keeps them too, but desired config is the source of truth).
 pub async fn all_desired(db: &PgPool) -> Result<Vec<(String, Value)>> {
     let rows: Vec<(String, String, i32, Settings)> = sqlx::query_as(
         "SELECT p.slug, d.hardware_id, d.desired_version, d.desired

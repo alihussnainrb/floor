@@ -5,7 +5,7 @@ pages show how Floor is set up and every change made through the API. The parts:
 
 - **Logs** live in VictoriaLogs (14 days). Vector ships every container's lines, and floord
   ships its own and its workers' lines directly, so they're searchable wherever floord runs.
-- **Metrics** live in VictoriaMetrics (30 days). It scrapes floord, EMQX, MediaMTX, Garage and
+- **Metrics** live in VictoriaMetrics (30 days). It scrapes floord (its MQTT broker included), MediaMTX, Garage and
   node-exporter (the server's CPU, memory, disk and network). floord also exports the platform's
   state for alerts: device last-seen times, WhatsApp number sessions, camera bitrates, the last
   good backup.
@@ -31,7 +31,7 @@ GET /v1/logs/hits?query=…&minutes=60     # counts over time by level, and per 
 - **Every line has a `source` and usually a `level`:**
   - `floord.<module>` for floord itself (`floord.webhooks`, `floord.http`);
   - `worker <name>` for a worker's lines, with `project` and `worker` fields;
-  - the service's name for containers (`emqx`, `openwa`, `mediamtx`).
+  - the service's name for containers (`openwa`, `mediamtx`, `postgres`).
 - **Levels** are `error`, `warn`, `info` or `debug`. Vector takes a container's level from its
   JSON, or from the first level word in a plain-text line.
 

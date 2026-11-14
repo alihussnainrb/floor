@@ -217,8 +217,8 @@ export function MetricsTab() {
           unit="/s"
           digits={1}
           minutes={m}
-          query="sum(rate(emqx_messages_received[5m]))"
-          describe="MQTT messages received by the broker per second"
+          query="sum(rate(floor_mqtt_messages_in_total[5m]))"
+          describe="MQTT messages received from devices per second"
         />
         <MemoryPanel />
         <RangePanel

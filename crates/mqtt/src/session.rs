@@ -1,0 +1,632 @@
+//! One client connection: CONNECT and sign-in, then packets in (publishes, subscriptions, acks)
+//! and deliveries out, until it closes, its keep-alive lapses, its token expires or the same
+//! client id connects again.
+
+use std::collections::HashSet;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{Context, anyhow, bail};
+use bytes::{Bytes, BytesMut};
+use rumqttc::mqttbytes::QoS;
+use rumqttc::mqttbytes::v4::{
+    ConnAck, ConnectReturnCode, Packet, PingResp, PubAck, PubComp, PubRec, Publish, SubAck,
+    SubscribeReasonCode, UnsubAck,
+};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{Notify, mpsc};
+
+use crate::topic::{self, Action};
+use crate::{Broker, Delivery, Grant, Message, Online, Refused};
+
+fn qos_of(n: u8) -> QoS {
+    match n {
+        0 => QoS::AtMostOnce,
+        1 => QoS::AtLeastOnce,
+        _ => QoS::ExactlyOnce,
+    }
+}
+
+fn level(q: QoS) -> u8 {
+    q as u8
+}
+
+/// Read one packet, reading more from `r` as needed.
+async fn read_packet<R: AsyncRead + Unpin>(
+    r: &mut R,
+    buf: &mut BytesMut,
+    max: usize,
+) -> anyhow::Result<Packet> {
+    loop {
+        match Packet::read(buf, max) {
+            Ok(p) => return Ok(p),
+            Err(rumqttc::mqttbytes::Error::InsufficientBytes(n)) => {
+                buf.reserve(n.max(1024));
+                if r.read_buf(buf).await? == 0 {
+                    bail!("connection closed");
+                }
+            }
+            Err(e) => bail!("bad packet: {e:?}"),
+        }
+    }
+}
+
+/// The protocol level a CONNECT asks for, read before parsing (3.1.1 is 4, 5.0 is 5).
+fn connect_level(buf: &[u8]) -> Option<u8> {
+    // Fixed header: type byte, then 1-4 bytes of remaining length.
+    let mut i = 1;
+    while i < buf.len() && i <= 4 && buf[i] & 0x80 != 0 {
+        i += 1;
+    }
+    i += 1;
+    // Protocol name: two length bytes and the name.
+    let len = usize::from(u16::from_be_bytes([*buf.get(i)?, *buf.get(i + 1)?]));
+    buf.get(i + 2 + len).copied()
+}
+
+const PROXY_SIG: [u8; 12] = *b"\r\n\r\n\0\r\nQUIT\n";
+
+/// Whether a connection starts with a PROXY protocol v2 header.
+pub(crate) async fn has_proxy_v2(tcp: &tokio::net::TcpStream) -> bool {
+    let mut peek = [0u8; 12];
+    match tokio::time::timeout(Duration::from_secs(5), tcp.peek(&mut peek)).await {
+        Ok(Ok(12)) => peek == PROXY_SIG,
+        _ => false,
+    }
+}
+
+/// A PROXY protocol v2 header's source address (`None` for a LOCAL command).
+pub(crate) async fn read_proxy_v2(
+    tcp: &mut tokio::net::TcpStream,
+) -> anyhow::Result<Option<SocketAddr>> {
+    const SIG: [u8; 12] = PROXY_SIG;
+    let mut head = [0u8; 16];
+    tokio::time::timeout(Duration::from_secs(5), tcp.read_exact(&mut head)).await??;
+    if head[..12] != SIG {
+        bail!("not a PROXY v2 header");
+    }
+    let len = usize::from(u16::from_be_bytes([head[14], head[15]]));
+    if len > 512 {
+        bail!("PROXY header too long");
+    }
+    let mut body = vec![0u8; len];
+    tcp.read_exact(&mut body).await?;
+    if head[12] & 0x0f == 0 {
+        return Ok(None); // LOCAL
+    }
+    Ok(match head[13] >> 4 {
+        1 if body.len() >= 12 => Some(SocketAddr::from((
+            [body[0], body[1], body[2], body[3]],
+            u16::from_be_bytes([body[8], body[9]]),
+        ))),
+        2 if body.len() >= 36 => {
+            let mut ip = [0u8; 16];
+            ip.copy_from_slice(&body[..16]);
+            Some(SocketAddr::from((
+                ip,
+                u16::from_be_bytes([body[32], body[33]]),
+            )))
+        }
+        _ => None,
+    })
+}
+
+/// A token bucket for a client's publishes.
+struct Rate {
+    tokens: f64,
+    last: Instant,
+    per_sec: f64,
+    burst: f64,
+}
+
+impl Rate {
+    fn take(&mut self) -> bool {
+        let now = Instant::now();
+        self.tokens = (self.tokens + now.duration_since(self.last).as_secs_f64() * self.per_sec)
+            .min(self.burst);
+        self.last = now;
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+pub(crate) async fn run<S>(
+    broker: Broker,
+    stream: S,
+    peer: Option<SocketAddr>,
+) -> anyhow::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let inner = broker.inner.clone();
+    let cfg = inner.config.clone();
+    let (mut rd, mut wr) = tokio::io::split(stream);
+    let mut buf = BytesMut::with_capacity(4096);
+    let mut out = BytesMut::with_capacity(4096);
+
+    // --- CONNECT -----------------------------------------------------------------------------
+    let first = tokio::time::timeout(cfg.connect_timeout, async {
+        // Enough of it to see the protocol level.
+        while buf.len() < 12 {
+            if rd.read_buf(&mut buf).await? == 0 {
+                bail!("closed before CONNECT");
+            }
+        }
+        if buf[0] >> 4 != 1 {
+            bail!("the first packet isn't CONNECT");
+        }
+        if let Some(level) = connect_level(&buf)
+            && level != 4
+        {
+            return Ok(Err(level));
+        }
+        read_packet(&mut rd, &mut buf, cfg.max_packet_bytes)
+            .await
+            .map(Ok)
+    })
+    .await
+    .context("no CONNECT in time")??;
+    let connect = match first {
+        Ok(Packet::Connect(c)) => c,
+        Ok(_) => bail!("the first packet isn't CONNECT"),
+        Err(level) => {
+            // Only MQTT 3.1.1: refuse others plainly (the client may retry with 3.1.1).
+            ConnAck::new(ConnectReturnCode::RefusedProtocolVersion, false).write(&mut out)?;
+            wr.write_all(&out).await?;
+            bail!("protocol level {level} isn't served");
+        }
+    };
+    let refuse = |code: ConnectReturnCode| -> anyhow::Result<BytesMut> {
+        let mut b = BytesMut::new();
+        ConnAck::new(code, false).write(&mut b)?;
+        Ok(b)
+    };
+    let client_id = if connect.client_id.is_empty() {
+        if !connect.clean_session {
+            wr.write_all(&refuse(ConnectReturnCode::BadClientId)?)
+                .await?;
+            bail!("an empty client id needs a clean session");
+        }
+        format!("auto-{}", inner.next_conn.fetch_add(1, Ordering::Relaxed))
+    } else {
+        connect.client_id.clone()
+    };
+    if client_id.len() > 256 {
+        wr.write_all(&refuse(ConnectReturnCode::BadClientId)?)
+            .await?;
+        bail!("client id too long");
+    }
+    let (username, password) = match &connect.login {
+        Some(l) => (Some(l.username.as_str()), Some(l.password.as_bytes())),
+        None => (None, None),
+    };
+    if !inner.flapping.allow(&client_id) {
+        wr.write_all(&refuse(ConnectReturnCode::ServiceUnavailable)?)
+            .await?;
+        bail!("{client_id} reconnects too often; refused for a while");
+    }
+    let grant: Grant = match inner
+        .auth
+        .authenticate(&client_id, username, password)
+        .await
+    {
+        Ok(g) => g,
+        Err(why) => {
+            inner.stats.auth_failures.fetch_add(1, Ordering::Relaxed);
+            metrics::counter!("floor_mqtt_auth_failures_total").increment(1);
+            let code = match why {
+                Refused::BadCredentials => ConnectReturnCode::BadUserNamePassword,
+                Refused::NotAuthorized => ConnectReturnCode::NotAuthorized,
+            };
+            wr.write_all(&refuse(code)?).await?;
+            bail!("sign-in refused ({why:?})");
+        }
+    };
+    // A will must be one the client could publish itself.
+    let will = connect.last_will.clone().filter(|w| {
+        topic::valid_name(&w.topic)
+            && topic::permits(
+                &grant.rules,
+                topic::Request {
+                    action: Action::Publish,
+                    topic: &w.topic,
+                    qos: level(w.qos),
+                    retain: w.retain,
+                },
+            )
+    });
+
+    // --- the session -------------------------------------------------------------------------
+    let conn = inner.next_conn.fetch_add(1, Ordering::Relaxed);
+    let (tx, mut rx) = mpsc::channel::<Delivery>(cfg.max_queued);
+    let kick = Arc::new(Notify::new());
+    let (session_present, resend, queued) = {
+        let mut st = inner.state.lock().expect("broker lock");
+        // The same client id again: the old connection goes (§3.1.4).
+        if let Some(old) = st.online.remove(&client_id) {
+            old.kick.notify_one();
+        }
+        let present = !connect.clean_session && st.sessions.contains_key(&client_id);
+        if connect.clean_session
+            && let Some(old) = st.sessions.remove(&client_id)
+        {
+            for f in old.subscriptions.keys() {
+                st.subs.remove(f, &client_id);
+            }
+        }
+        let s = st.sessions.entry(client_id.clone()).or_default();
+        s.persistent = !connect.clean_session;
+        s.offline_since = None;
+        let resend = std::mem::take(&mut s.inflight);
+        let queued: Vec<Delivery> = s.queued.drain(..).collect();
+        st.online.insert(
+            client_id.clone(),
+            Online {
+                conn,
+                username: grant.username.clone(),
+                tx: tx.clone(),
+                kick: kick.clone(),
+            },
+        );
+        (present, resend, queued)
+    };
+    out.clear();
+    ConnAck::new(ConnectReturnCode::Success, session_present).write(&mut out)?;
+    wr.write_all(&out).await?;
+    if let Some(hook) = &inner.hooks.connected {
+        hook(&client_id, &grant.username, peer);
+    }
+    tracing::debug!(%client_id, username = %grant.username, ?peer, "MQTT client connected");
+
+    let result = connected(
+        &broker,
+        &client_id,
+        &grant,
+        connect.keep_alive,
+        &mut rd,
+        &mut wr,
+        buf,
+        &mut rx,
+        &kick,
+        resend,
+        queued,
+    )
+    .await;
+
+    // --- the end -----------------------------------------------------------------------------
+    let clean_end = matches!(result, Ok(true));
+    let still_ours = {
+        let mut st = inner.state.lock().expect("broker lock");
+        // Unless a newer connection took this client id over.
+        let ours = st.online.get(&client_id).is_some_and(|o| o.conn == conn);
+        if ours {
+            st.online.remove(&client_id);
+            let persistent = st.sessions.get(&client_id).is_some_and(|s| s.persistent);
+            if persistent {
+                if let Some(s) = st.sessions.get_mut(&client_id) {
+                    s.offline_since = Some(Instant::now());
+                    // What was still waiting goes back into the session.
+                    while let Ok(d) = rx.try_recv() {
+                        if d.qos > 0 && s.queued.len() < cfg.max_queued {
+                            s.queued.push_back(d);
+                        }
+                    }
+                }
+            } else if let Some(s) = st.sessions.remove(&client_id) {
+                for f in s.subscriptions.keys() {
+                    st.subs.remove(f, &client_id);
+                }
+            }
+        }
+        ours
+    };
+    if !clean_end && let Some(w) = will {
+        broker
+            .route(Message {
+                topic: w.topic,
+                payload: w.message,
+                qos: level(w.qos).min(1),
+                retain: w.retain,
+                from: Some(grant.username.clone()),
+            })
+            .await;
+    }
+    // Taken over by the same client: it's still connected, so no disconnect to tell.
+    if still_ours && let Some(hook) = &inner.hooks.disconnected {
+        hook(&client_id, &grant.username, peer);
+    }
+    tracing::debug!(%client_id, "MQTT client disconnected");
+    result.map(|_| ())
+}
+
+/// Serve a signed-in client. Ok(true): it sent DISCONNECT (no will).
+#[allow(clippy::too_many_arguments)]
+async fn connected<R, W>(
+    broker: &Broker,
+    client_id: &str,
+    grant: &Grant,
+    keep_alive: u16,
+    rd: &mut R,
+    wr: &mut W,
+    mut buf: BytesMut,
+    rx: &mut mpsc::Receiver<Delivery>,
+    kick: &Notify,
+    resend: Vec<(u16, Delivery)>,
+    queued: Vec<Delivery>,
+) -> anyhow::Result<bool>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let inner = &broker.inner;
+    let cfg = &inner.config;
+    let mut out = BytesMut::with_capacity(4096);
+    let mut next_pkid: u16 = 1;
+    // QoS 1 sent, not yet acknowledged.
+    let mut inflight: Vec<(u16, Delivery)> = Vec::new();
+    // Deliveries waiting for an inflight slot.
+    let mut waiting: std::collections::VecDeque<Delivery> = queued.into();
+    // QoS 2 publishes received, waiting for PUBREL (delivered once, on arrival).
+    let mut incoming_qos2: HashSet<u16> = HashSet::new();
+    let mut rate = Rate {
+        tokens: f64::from(cfg.publish_burst),
+        last: Instant::now(),
+        per_sec: f64::from(cfg.publish_rate),
+        burst: f64::from(cfg.publish_burst),
+    };
+    // The client must send something within 1.5 × its keep-alive (§3.1.2.10).
+    let idle = (keep_alive > 0).then(|| Duration::from_millis(u64::from(keep_alive) * 1500));
+    let mut last_heard = tokio::time::Instant::now();
+    let expires = grant.expires_at.map(|t| {
+        let left = t.duration_since(SystemTime::now()).unwrap_or_default();
+        tokio::time::Instant::now() + left
+    });
+
+    let encode = |d: &Delivery, pkid: u16, dup: bool, out: &mut BytesMut| -> anyhow::Result<()> {
+        let mut p = Publish::new(d.topic.clone(), qos_of(d.qos), d.payload.to_vec());
+        p.pkid = pkid;
+        p.retain = d.retain;
+        p.dup = dup;
+        p.write(out).map_err(|e| anyhow!("{e:?}"))?;
+        Ok(())
+    };
+
+    // Unacknowledged messages of a resumed session go again, marked as duplicates.
+    for (pkid, d) in resend {
+        encode(&d, pkid, true, &mut out)?;
+        next_pkid = next_pkid.max(pkid.wrapping_add(1)).max(1);
+        inflight.push((pkid, d));
+    }
+    if !out.is_empty() {
+        wr.write_all(&out).await?;
+        out.clear();
+    }
+
+    loop {
+        // Send what can go now: QoS 0 at once, QoS 1 while inflight has room.
+        while let Some(d) = waiting.front() {
+            if d.qos > 0 && inflight.len() >= cfg.max_inflight {
+                break;
+            }
+            let d = waiting.pop_front().expect("front");
+            if d.qos > 0 {
+                let pkid = next_pkid;
+                next_pkid = next_pkid.wrapping_add(1).max(1);
+                encode(&d, pkid, false, &mut out)?;
+                inflight.push((pkid, d));
+            } else {
+                encode(&d, 0, false, &mut out)?;
+            }
+            inner.stats.messages_out.fetch_add(1, Ordering::Relaxed);
+        }
+        if !out.is_empty() {
+            wr.write_all(&out).await?;
+            out.clear();
+        }
+
+        // Only what the client sends counts as hearing from it.
+        let idle_sleep = async {
+            match idle {
+                Some(d) => tokio::time::sleep_until(last_heard + d).await,
+                None => std::future::pending().await,
+            }
+        };
+        let expiry = async {
+            match expires {
+                Some(t) => tokio::time::sleep_until(t).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            () = kick.notified() => {
+                save_inflight(broker, client_id, inflight, waiting);
+                bail!("closed: taken over or shut down");
+            }
+            () = expiry => {
+                save_inflight(broker, client_id, inflight, waiting);
+                bail!("its token expired");
+            }
+            d = rx.recv() => {
+                if let Some(d) = d {
+                    if waiting.len() < cfg.max_queued {
+                        waiting.push_back(d);
+                    } else {
+                        inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+            p = read_packet(rd, &mut buf, cfg.max_packet_bytes) => {
+                let p = match p {
+                    Ok(p) => {
+                        last_heard = tokio::time::Instant::now();
+                        p
+                    }
+                    Err(e) => {
+                        save_inflight(broker, client_id, inflight, waiting);
+                        return Err(e);
+                    }
+                };
+                match p {
+                    Packet::Publish(p) => {
+                        let qos = level(p.qos);
+                        let ok_topic = topic::valid_name(&p.topic);
+                        let allowed = ok_topic
+                            && topic::permits(
+                                &grant.rules,
+                                topic::Request {
+                                    action: Action::Publish,
+                                    topic: &p.topic,
+                                    qos,
+                                    retain: p.retain,
+                                },
+                            );
+                        let fresh = !(qos == 2 && incoming_qos2.contains(&p.pkid));
+                        if !allowed {
+                            inner.stats.denied.fetch_add(1, Ordering::Relaxed);
+                            metrics::counter!("floor_mqtt_denied_total").increment(1);
+                            tracing::debug!(%client_id, topic = %p.topic, "publish denied");
+                        } else if fresh && !rate.take() {
+                            inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                            metrics::counter!("floor_mqtt_dropped_total").increment(1);
+                        } else if fresh {
+                            inner.stats.messages_in.fetch_add(1, Ordering::Relaxed);
+                            metrics::counter!("floor_mqtt_messages_in_total").increment(1);
+                            broker
+                                .route(Message {
+                                    topic: p.topic.clone(),
+                                    payload: Bytes::from(p.payload.to_vec()),
+                                    qos: qos.min(1),
+                                    retain: p.retain,
+                                    from: Some(grant.username.clone()),
+                                })
+                                .await;
+                        }
+                        // Acknowledged even when refused: 3.1.1 has no way to say no, and an
+                        // unacknowledged QoS 1 would only come back again.
+                        match qos {
+                            1 => PubAck::new(p.pkid).write(&mut out).map(|_| ()),
+                            2 => {
+                                incoming_qos2.insert(p.pkid);
+                                PubRec::new(p.pkid).write(&mut out).map(|_| ())
+                            }
+                            _ => Ok(()),
+                        }
+                        .map_err(|e| anyhow!("{e:?}"))?;
+                    }
+                    Packet::PubRel(r) => {
+                        incoming_qos2.remove(&r.pkid);
+                        PubComp::new(r.pkid).write(&mut out).map_err(|e| anyhow!("{e:?}"))?;
+                    }
+                    Packet::PubAck(a) => inflight.retain(|(id, _)| *id != a.pkid),
+                    // We send QoS 1 at most; tolerate a client acknowledging otherwise.
+                    Packet::PubRec(r) => inflight.retain(|(id, _)| *id != r.pkid),
+                    Packet::PubComp(_) => {}
+                    Packet::Subscribe(s) => {
+                        let mut codes = Vec::with_capacity(s.filters.len());
+                        let mut retained: Vec<Delivery> = Vec::new();
+                        {
+                            let mut st = inner.state.lock().expect("broker lock");
+                            for f in &s.filters {
+                                let count = st.sessions.get(client_id).map_or(0, |x| x.subscriptions.len());
+                                let ok = topic::valid_filter(&f.path)
+                                    && topic::permits(
+                                        &grant.rules,
+                                        topic::Request {
+                                            action: Action::Subscribe,
+                                            topic: &f.path,
+                                            qos: level(f.qos),
+                                            retain: false,
+                                        },
+                                    )
+                                    && (count < cfg.max_subscriptions
+                                        || st.sessions.get(client_id).is_some_and(|x| x.subscriptions.contains_key(&f.path)));
+                                if !ok {
+                                    inner.stats.denied.fetch_add(1, Ordering::Relaxed);
+                                    codes.push(SubscribeReasonCode::Failure);
+                                    continue;
+                                }
+                                let granted = level(f.qos).min(1);
+                                st.subs.insert(&f.path, client_id, granted);
+                                if let Some(x) = st.sessions.get_mut(client_id) {
+                                    x.subscriptions.insert(f.path.clone(), granted);
+                                }
+                                codes.push(SubscribeReasonCode::Success(qos_of(granted)));
+                                for (t, (payload, q)) in &st.retained {
+                                    if topic::matches(&f.path, t) {
+                                        retained.push(Delivery {
+                                            topic: t.clone(),
+                                            payload: payload.clone(),
+                                            qos: (*q).min(granted),
+                                            retain: true,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        SubAck::new(s.pkid, codes).write(&mut out).map_err(|e| anyhow!("{e:?}"))?;
+                        waiting.extend(retained);
+                    }
+                    Packet::Unsubscribe(u) => {
+                        {
+                            let mut st = inner.state.lock().expect("broker lock");
+                            for t in &u.topics {
+                                st.subs.remove(t, client_id);
+                                if let Some(x) = st.sessions.get_mut(client_id) {
+                                    x.subscriptions.remove(t);
+                                }
+                            }
+                        }
+                        UnsubAck::new(u.pkid).write(&mut out).map_err(|e| anyhow!("{e:?}"))?;
+                    }
+                    Packet::PingReq => {
+                        PingResp.write(&mut out).map_err(|e| anyhow!("{e:?}"))?;
+                    }
+                    Packet::Disconnect => {
+                        save_inflight(broker, client_id, inflight, waiting);
+                        return Ok(true);
+                    }
+                    Packet::Connect(_) => {
+                        // A second CONNECT is a protocol violation (§3.1.0).
+                        save_inflight(broker, client_id, inflight, waiting);
+                        bail!("a second CONNECT");
+                    }
+                    Packet::ConnAck(_) | Packet::SubAck(_) | Packet::UnsubAck(_) | Packet::PingResp => {
+                        save_inflight(broker, client_id, inflight, waiting);
+                        bail!("a server packet from a client");
+                    }
+                }
+            }
+            () = idle_sleep => {
+                save_inflight(broker, client_id, inflight, waiting);
+                bail!("keep-alive lapsed");
+            }
+        }
+    }
+}
+
+/// A persistent session keeps what wasn't acknowledged or sent, for its next connection.
+fn save_inflight(
+    broker: &Broker,
+    client_id: &str,
+    inflight: Vec<(u16, Delivery)>,
+    waiting: std::collections::VecDeque<Delivery>,
+) {
+    let mut st = broker.inner.state.lock().expect("broker lock");
+    if let Some(s) = st.sessions.get_mut(client_id)
+        && s.persistent
+    {
+        s.inflight = inflight;
+        for d in waiting {
+            if d.qos > 0 && s.queued.len() < broker.inner.config.max_queued {
+                s.queued.push_back(d);
+            }
+        }
+    }
+}

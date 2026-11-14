@@ -19,7 +19,7 @@ Products stay on their current servers until Floor is ready for them, then move 
                 │  media · notify                                │
                 └──┬──────┬──────┬───────┬──────┬───────┬───────┘
                    │      │      │       │      │       │
-              Postgres  Valkey  EMQX  MediaMTX OpenWA  S3 (R2 / Garage)
+              Postgres  Valkey  MediaMTX  OpenWA  S3 (R2 / Garage)
             (Timescale,                            │
              PostGIS,          ai worker (Rust + ONNX)   Vector → VictoriaMetrics,
              pgvector)                                    VictoriaLogs → Grafana
@@ -27,7 +27,9 @@ Products stay on their current servers until Floor is ready for them, then move 
 
 - **floord** holds every Floor module in one process, which keeps memory small (about
   100–200 MB) and deploys simple.
-- **Reused daemons**: Postgres, Valkey, EMQX, MediaMTX and OpenWA. Floor wraps each with a Rust
+- **Reused daemons**: Postgres, Valkey, MediaMTX and OpenWA. (EMQX and Photon were replaced by
+  an MQTT broker and place search inside floord, which uses about 80 MB idle; see
+  [mqtt.md](mqtt.md) and [maps.md](maps.md).) Floor wraps each with a Rust
   control plane instead of rewriting it.
 - **Portability**: no AWS-only services. Storage is reached through the S3 API and Postgres by
   URL, both set in config, so Floor can move to a Pakistani data centre by restoring a backup
@@ -113,7 +115,7 @@ Based on street-lights' flow, the most complete of the three products:
    automatically if the claim code was pre-registered for that site.
 4. The device signs a short assertion with its private key. Floor answers with a 1-hour
    device token (ES256) whose claims list the MQTT topics and media paths it may use.
-5. EMQX and MediaMTX check that token against Floor's JWKS, with the ACL taken from the token,
+5. floord's MQTT broker checks that token itself, and MediaMTX against Floor's JWKS, with the ACL taken from the token,
    so per-product ACL files go away.
 
 Revoking a device stops token renewal and publishes to its `revoke` topic.
@@ -252,7 +254,7 @@ Operators sign in with their InLights account (email and password); the floord a
 
 - floord logs JSON to stdout and exposes Prometheus metrics on a private listener
   (`floor_http_requests_total`, `floor_http_request_duration_seconds`, `floor_build_info`).
-- Vector ships container logs to VictoriaLogs; VictoriaMetrics scrapes floord, EMQX, MediaMTX
+- Vector ships container logs to VictoriaLogs; VictoriaMetrics scrapes floord, MediaMTX
   and Garage; Grafana reads both.
 - Alert rules notify through `notify` (WhatsApp, email).
 
@@ -291,3 +293,4 @@ Operators sign in with their InLights account (email and password); the floord a
 | 10a | `maps`: Inlights Maps in floord with mapsd's v1 API on the maps hostnames: map keys (server, browser, public; sites, rates, usage, rotation), the style with every visible layer drawn (pies, signal heads) and our icons merged into the sprite, basemap tiles straight from PMTiles (no Martin), things tiles from PostGIS, search and routes forwarded to Photon and Valhalla, layers, things, status, live values, sync and SSE, changes on the owner's realtime hub, the signals layer with relinking, and an operator API ([docs/maps.md](maps.md)) | Done |
 | 10b | Maps daemons and data: Valhalla and Photon in compose (the `maps` profile), map data versions fetched from blob storage, unpacked, switched and the daemons restarted (`floor maps use`), `floord maps-import` from mapsd's database (keys keep their hashes), live values from devices over MQTT, and the move from maps.inlights.ai | Done |
 | 10c | Console Map section: the live map of every layer (MapLibre on the maps hostname with the operator's token, live changes as feature state, search, a thing's live value and history), layers and their style, keys and usage, owners linked to projects, map data versions and the signals ([docs/maps.md](maps.md)) | Done |
+| 13 | Fewer daemons: place search inside floord on tantivy, from the same Photon dump, with Photon's API (Photon's 1 GB heap gone; [maps.md](maps.md)); an MQTT broker inside floord, with device tokens, EMQX-format ACLs, retained messages in Postgres, last will, MQTT over WebSocket and kick-on-revoke ([mqtt.md](mqtt.md)), in place of EMQX; Grafana opt-in | Done |

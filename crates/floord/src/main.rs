@@ -183,12 +183,38 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let realtime = floor_realtime::RealtimeState::new(identity.clone())
         .with_ingest(data.clone())
         .with_webhooks(webhooks.clone());
-    realtime.spawn_bridge(cfg.realtime.as_ref().map(|r| floor_realtime::BridgeConfig {
-        mqtt: r.mqtt.clone(),
-        emqx_api: r.emqx_api.clone(),
-        emqx_api_key: r.emqx_api_key.clone(),
-        emqx_api_secret: r.emqx_api_secret.as_ref().map(|s| s.expose().to_owned()),
-    }));
+    // The MQTT broker, in this process: devices sign in with their Floor tokens.
+    let broker = floor_mqtt::Broker::new(
+        floor_mqtt::Config {
+            max_connections: cfg.mqtt.max_connections,
+            max_packet_bytes: cfg.mqtt.max_packet_bytes,
+            publish_rate: cfg.mqtt.publish_rate,
+            publish_burst: cfg.mqtt.publish_rate.saturating_mul(4),
+            ..floor_mqtt::Config::default()
+        },
+        std::sync::Arc::new(floor_realtime::DeviceAuth(identity.clone())),
+        floor_realtime::hooks(&realtime),
+        Some(db.clone()),
+    );
+    broker.start().await.context("starting the MQTT broker")?;
+    if let Some(addr) = cfg.mqtt.listen {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("MQTT can't listen on {addr}"))?;
+        tracing::info!(%addr, "MQTT listening");
+        let b = broker.clone();
+        tokio::spawn(async move { b.serve(listener).await });
+    }
+    {
+        let b = broker.clone();
+        floor_devices::registry::on_removed(move |username| {
+            let n = b.disconnect_username(username);
+            if n > 0 {
+                tracing::info!(%username, "disconnected a revoked device");
+            }
+        });
+    }
+    realtime.spawn_bridge(broker.clone());
 
     let media_cfg = match &cfg.media {
         Some(m) => floor_media::MediaConfig {
