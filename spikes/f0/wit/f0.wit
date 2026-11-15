@@ -1,0 +1,40 @@
+/// F0 spike: what a whole backend would need from floord if it ran as a wasm component.
+package f0:spike;
+
+/// SQL on the project's database, through floord's pool. Parameters and rows are JSON.
+interface sql {
+    /// Rows as a JSON array of objects.
+    query: func(sql: string, params: string) -> result<string, string>;
+    /// Holds one connection for the rest of the invocation until commit or rollback.
+    begin: func() -> result<_, string>;
+    commit: func() -> result<_, string>;
+    rollback: func() -> result<_, string>;
+}
+
+/// Everything else Floor does: device commands, realtime.
+interface floor {
+    call: func(svc: string, method: string, args: string) -> result<string, string>;
+}
+
+interface handler {
+    record request {
+        method: string,
+        path: string,
+        query: string,
+        /// The caller's organization, checked by the gateway.
+        org: s64,
+    }
+    record response {
+        status: u16,
+        body: string,
+    }
+    http: func(req: request) -> response;
+    /// An MQTT message for the backend; ok acks it.
+    trigger: func(topic: string, body: string) -> result<_, string>;
+}
+
+world backend {
+    import sql;
+    import floor;
+    export handler;
+}

@@ -1,0 +1,57 @@
+{
+  "after_events": {
+    "peak_rss_mb": 26.9,
+    "pss_mb": 24.6,
+    "rss_mb": 26.9
+  },
+  "after_list": {
+    "peak_rss_mb": 19.8,
+    "pss_mb": 16.4,
+    "rss_mb": 18.7
+  },
+  "backend": "wasm-precompiled",
+  "compile_ms": 1.774,
+  "events": {
+    "ack_p50_ms": 9.721,
+    "ack_p99_ms": 13.299,
+    "backend_cpu_us": null,
+    "errors": 0,
+    "events": 4000,
+    "first_error": null,
+    "open_gate_p50_ms": 9.621,
+    "open_gate_p99_ms": 13.188,
+    "opens": 3590,
+    "per_s": 808.0,
+    "total_cpu_us": 990.0
+  },
+  "first_request_ms": 6.75,
+  "host_before_load": {
+    "peak_rss_mb": 7.7,
+    "pss_mb": 5.4,
+    "rss_mb": 7.7
+  },
+  "idle": {
+    "peak_rss_mb": 12.1,
+    "pss_mb": 9.9,
+    "rss_mb": 12.1
+  },
+  "list": {
+    "backend_cpu_us": null,
+    "errors": 0,
+    "p50_ms": 15.997,
+    "p99_ms": 23.383,
+    "requests": 9805,
+    "rps": 979.0,
+    "total_cpu_us": 826.0
+  },
+  "pooling": true,
+  "swap": {
+    "events_lost": 0,
+    "events_sent": 1339,
+    "first_error": null,
+    "new_ready_ms": 1.836,
+    "request_errors": 0,
+    "request_retries": 0,
+    "requests": 3944
+  }
+}

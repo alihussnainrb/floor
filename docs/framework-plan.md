@@ -475,6 +475,11 @@ event opened gate 3 and published a lane card".
 
 ## 6. Footprint on the 4 GB server
 
+**Measured in F0 (2026-11-16, on a laptop; see [framework-f0.md](framework-f0.md)):** a native
+backend used 3.1 MB idle and 8.4 MB under load (PSS), against 55.7 and 125.1 MB for Bun. Gate
+events went from 14.4 to 9.7 ms at p50. A native backend started in 12 ms, and a swap under load
+lost nothing. The estimates below are kept for reference.
+
 Estimates, to be replaced by F0's measurements. No reliable published figure exists for an idle
 Rust web server with a database pool, so ours must be measured.
 

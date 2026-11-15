@@ -1,0 +1,59 @@
+{
+  "after_events": {
+    "peak_rss_mb": 129.5,
+    "pss_mb": 125.1,
+    "rss_mb": 127.5
+  },
+  "after_list": {
+    "peak_rss_mb": 129.3,
+    "pss_mb": 122.1,
+    "rss_mb": 124.5
+  },
+  "after_swap_new": {
+    "peak_rss_mb": 126.8,
+    "pss_mb": 121.5,
+    "rss_mb": 123.8
+  },
+  "backend": "bun",
+  "cold_start_ms": 89.604,
+  "events": {
+    "ack_p50_ms": 14.657,
+    "ack_p99_ms": 21.657,
+    "backend_cpu_us": 1378.0,
+    "errors": 0,
+    "events": 4000,
+    "first_error": null,
+    "open_gate_p50_ms": 14.378,
+    "open_gate_p99_ms": 21.104,
+    "opens": 3590,
+    "per_s": 534.0,
+    "total_cpu_us": 1618.0
+  },
+  "first_request_ms": 23.764,
+  "idle": {
+    "peak_rss_mb": 58.8,
+    "pss_mb": 55.7,
+    "rss_mb": 58.1
+  },
+  "list": {
+    "backend_cpu_us": 704.0,
+    "errors": 0,
+    "p50_ms": 16.145,
+    "p99_ms": 21.514,
+    "requests": 9748,
+    "rps": 974.0,
+    "total_cpu_us": 762.0
+  },
+  "swap": {
+    "events_lost": 0,
+    "events_sent": 1033,
+    "first_error": null,
+    "new_pid": 10813,
+    "new_ready_ms": 89.467,
+    "old_stopped_ms": 30.455,
+    "request_errors": 0,
+    "request_retries": 0,
+    "requests": 3516,
+    "total_ms": 120.02
+  }
+}
