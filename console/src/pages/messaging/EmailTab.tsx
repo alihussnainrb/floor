@@ -39,6 +39,7 @@ import {
   useRemoveSuppression,
   useSuppressions,
 } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatWhen } from '@/lib/utils'
 import { useForgetGone } from '@/lib/picked'
 
@@ -141,7 +142,10 @@ function AddDomainDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpe
   const projects = useProjects()
   const add = useAddEmailDomain()
   const [domain, setDomain] = useState('')
-  const [project, setProject] = useState('')
+  // On a project's page the domain is that project's.
+  const scoped = useProjectSlug()
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const valid = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain)
 
   async function submit(e: React.FormEvent) {
@@ -168,17 +172,19 @@ function AddDomainDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpe
           <Field label="Domain" htmlFor="em-domain" error={domain && !valid ? 'A domain name, lowercase, like street-lights.inlights.ai' : null}>
             <Input id="em-domain" value={domain} onChange={(e) => setDomain(e.target.value.trim().toLowerCase())} placeholder="street-lights.inlights.ai" className="font-mono" />
           </Field>
-          <Field label="Used by" htmlFor="em-project">
-            <Select
-              id="em-project"
-              value={project}
-              onValueChange={setProject}
-              options={[
-                { value: '', label: 'The platform (invites, password resets)' },
-                ...(projects.data ?? []).map((p) => ({ value: p.slug, label: `${p.slug} · ${p.name}` })),
-              ]}
-            />
-          </Field>
+          {scoped ? null : (
+            <Field label="Used by" htmlFor="em-project">
+              <Select
+                id="em-project"
+                value={project}
+                onValueChange={setProject}
+                options={[
+                  { value: '', label: 'The platform (invites, password resets)' },
+                  ...(projects.data ?? []).map((p) => ({ value: p.slug, label: `${p.slug} · ${p.name}` })),
+                ]}
+              />
+            </Field>
+          )}
           {add.error ? <Alert tone="danger">{errorMessage(add.error)}</Alert> : null}
           <DialogFooter>
             <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -297,6 +303,8 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
 export function EmailTab() {
   const email = useEmail()
+  // On a project's page, only its own domains and senders (not the platform's).
+  const scoped = useProjectSlug()
   const removeDomain = useRemoveEmailDomain()
   const removeSender = useRemoveEmailSender()
   const check = useCheckEmailDomain()
@@ -311,16 +319,21 @@ export function EmailTab() {
     setRemoveOpen(true)
   }
   const o = email.data
-  const domains = o?.domains ?? []
-  useForgetGone(picked, o?.domains.map((d) => d.id), () => setPicked(null))
+  const domains = (o?.domains ?? []).filter((d) => !scoped || d.project === scoped)
+  const senders = (o?.senders ?? []).filter((s) => !scoped || s.project === scoped)
+  useForgetGone(picked, o ? domains.map((d) => d.id) : undefined, () => setPicked(null))
   const selected =
     domains.find((d) => d.id === picked) ?? domains.find((d) => d.records.some((r) => !r.ok)) ?? domains[0]
 
   return (
     <>
       <MessagingHeader
-        title="Email senders"
-        description="Floor sends through one SMTP relay. Each sending domain needs SPF, DKIM and DMARC so mail lands in the inbox."
+        title={scoped ? 'Email' : 'Email senders'}
+        description={
+          scoped
+            ? "The domains and addresses this project's email comes from. Each domain needs SPF, DKIM and DMARC so mail lands in the inbox."
+            : 'Floor sends through one SMTP relay. Each sending domain needs SPF, DKIM and DMARC so mail lands in the inbox.'
+        }
         actions={
           <Button onClick={() => setAdding('domain')}>
             <PlusIcon className="size-4" />
@@ -336,7 +349,21 @@ export function EmailTab() {
         </Alert>
       ) : null}
 
-      {o ? (
+      {/* The relay and its counts are Floor's, shared by every project. */}
+      {o && scoped ? (
+        <p className="m-0 text-[13px] text-subtle">
+          Floor doesn&apos;t send to {o.suppressed.toLocaleString('en-US')} suppressed address
+          {o.suppressed === 1 ? '' : 'es'}, for any project.{' '}
+          <button
+            type="button"
+            onClick={() => setSuppressions(true)}
+            className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-primary hover:text-primary-hover"
+          >
+            View list
+          </button>
+        </p>
+      ) : null}
+      {o && !scoped ? (
         <section aria-label="Relay" className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
           <Stat label="SMTP relay">
             <div className="font-bold break-words text-heading">{o.relay}</div>
@@ -365,8 +392,10 @@ export function EmailTab() {
         <Card className="flex flex-col items-start gap-3 px-6 py-8">
           <h2 className="m-0 text-base font-bold">No sending domains yet</h2>
           <p className="m-0 max-w-[560px] text-subtle">
-            Add a domain per product (and one for the platform). Floor signs every email with the
-            domain&apos;s DKIM key and shows the DNS records to add.
+            {scoped
+              ? 'Add the domain this project sends from, like street-lights.inlights.ai.'
+              : 'Add a domain per product (and one for the platform).'}{' '}
+            Floor signs every email with the domain&apos;s DKIM key and shows the DNS records to add.
           </p>
           <Button onClick={() => setAdding('domain')}>
             <PlusIcon className="size-4" />
@@ -387,7 +416,7 @@ export function EmailTab() {
                 <TableHead>SPF</TableHead>
                 <TableHead>DKIM</TableHead>
                 <TableHead>DMARC</TableHead>
-                <TableHead>Used by</TableHead>
+                <TableHead>{scoped ? 'Senders' : 'Used by'}</TableHead>
                 <TableHead>
                   <span className="sr-only">Actions</span>
                 </TableHead>
@@ -409,8 +438,11 @@ export function EmailTab() {
                   <TableCell><DnsBadge state={d.dkim} /></TableCell>
                   <TableCell><DmarcBadge policy={d.dmarc} /></TableCell>
                   <TableCell className="break-words">
-                    {d.project ?? 'platform'}
-                    {d.senders.length ? ` · ${d.senders.length} sender${d.senders.length === 1 ? '' : 's'}` : ' · no senders'}
+                    {scoped
+                      ? d.senders.length
+                        ? `${d.senders.length} sender${d.senders.length === 1 ? '' : 's'}`
+                        : 'No senders'
+                      : `${d.project ?? 'platform'}${d.senders.length ? ` · ${d.senders.length} sender${d.senders.length === 1 ? '' : 's'}` : ' · no senders'}`}
                     {!d.can_send ? <strong className="text-destructive"> · sending paused</strong> : null}
                   </TableCell>
                   <TableCell data-actions onClick={(e) => e.stopPropagation()}>
@@ -451,14 +483,14 @@ export function EmailTab() {
                 Add sender
               </Button>
             </div>
-            {o.senders.length ? (
+            {senders.length ? (
               <ul className="m-0 list-none p-0 text-[13px]">
-                {o.senders.map((s) => (
+                {senders.map((s) => (
                   <li key={s.id} className="flex items-start justify-between gap-2 border-b border-divider py-2 last:border-b-0">
                     <div className="min-w-0">
                       <div className="font-semibold break-all text-heading">{s.address}</div>
                       <div className={s.can_send ? 'text-muted-foreground' : 'text-destructive'}>
-                        &ldquo;{s.name}&rdquo; · {s.project ?? 'platform'}
+                        &ldquo;{s.name}&rdquo;{scoped ? '' : ` · ${s.project ?? 'platform'}`}
                         {s.can_send ? '' : ' · paused until DKIM and SPF pass'}
                       </div>
                     </div>
@@ -470,7 +502,8 @@ export function EmailTab() {
               </ul>
             ) : (
               <p className="m-0 text-[13px] text-subtle">
-                No senders yet. Add the From address products send as, like alerts@{domains[0].domain}.
+                No senders yet. Add the From address {scoped ? 'this project sends' : 'products send'} as, like
+                alerts@{domains[0].domain}.
               </p>
             )}
           </section>

@@ -15,6 +15,9 @@ pub struct Project {
     pub slug: String,
     pub name: String,
     pub hostnames: Vec<String>,
+    /// The console's colour for it, `#rrggbb`; `None` lets the console pick one from the slug.
+    #[serde(default)]
+    pub color: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -36,6 +39,9 @@ pub struct UpdateProject {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostnames: Option<Vec<String>>,
+    /// `#rrggbb`, or `""` to go back to the colour picked from the slug.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// Secret metadata. Values are write-only over the API; only Floor modules read them.
@@ -3058,7 +3064,7 @@ mod tests {
     fn update_project_omits_unset_fields() {
         let body = serde_json::to_value(UpdateProject {
             name: Some("Street Lights".into()),
-            hostnames: None,
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(body, serde_json::json!({ "name": "Street Lights" }));
@@ -3071,6 +3077,7 @@ mod tests {
             slug: "sl".into(),
             name: "Street Lights".into(),
             hostnames: vec![],
+            color: None,
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,
         };

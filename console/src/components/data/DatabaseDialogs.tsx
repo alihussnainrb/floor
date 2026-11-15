@@ -15,6 +15,7 @@ import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { type Database, errorMessage, type Extension } from '@/lib/api'
 import { useCreateDatabase, useProjects, useUpdateDatabase } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 
 function ExtensionList({
   extensions,
@@ -88,7 +89,10 @@ export function CreateDatabaseDialog({
 }) {
   const projects = useProjects()
   const create = useCreateDatabase()
-  const [project, setProject] = useState('')
+  // On a project's page the database is that project's.
+  const scoped = useProjectSlug()
+  const [picked, setProject] = useState('')
+  const project = scoped ?? picked
   const [chosen, setChosen] = useState<string[]>([])
   const [limit, setLimit] = useState('20')
   const limitProblem = limitError(limit)
@@ -128,16 +132,18 @@ export function CreateDatabaseDialog({
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
-            <Field label="Project" htmlFor="db-project">
-              <Select
-                id="db-project"
-                value={project}
-                onValueChange={setProject}
-                placeholder={free.length ? 'Choose…' : 'Every project has one'}
-                disabled={!free.length}
-                options={free.map((p) => ({ value: p.slug, label: p.name }))}
-              />
-            </Field>
+            {scoped ? null : (
+              <Field label="Project" htmlFor="db-project">
+                <Select
+                  id="db-project"
+                  value={project}
+                  onValueChange={setProject}
+                  placeholder={free.length ? 'Choose…' : 'Every project has one'}
+                  disabled={!free.length}
+                  options={free.map((p) => ({ value: p.slug, label: p.name }))}
+                />
+              </Field>
+            )}
             <Field
               label="Connection limit"
               htmlFor="db-limit"

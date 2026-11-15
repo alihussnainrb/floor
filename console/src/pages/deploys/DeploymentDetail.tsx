@@ -10,7 +10,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { type Deployment, errorMessage } from '@/lib/api'
-import { useDeployAction, useDeployment, useProjects, useRemovePreviews, useTargetDeployments } from '@/lib/queries'
+import { paths } from '@/lib/paths'
+import { useDeployAction, useDeployment, useRemovePreviews, useTargetDeployments } from '@/lib/queries'
 import { formatClock, formatDateTime, formatDuration, formatWhen } from '@/lib/utils'
 
 function Facts({ rows }: { rows: [string, React.ReactNode][] }) {
@@ -38,7 +39,6 @@ export function DeploymentDetail() {
   const detail = useDeployment(slug, id)
   useDocumentTitle(detail.data ? `${detail.data.target} deployment` : 'Deployment')
   const all = useTargetDeployments(detail.data?.target)
-  const projects = useProjects()
   const act = useDeployAction()
   const removePreviews = useRemovePreviews()
   const [confirm, setConfirm] = useState<{
@@ -52,7 +52,7 @@ export function DeploymentDetail() {
   const d = detail.data
   const crumb = (
     <div className="text-[13px] text-muted-foreground">
-      <Link to="/deploys" className="text-subtle no-underline">
+      <Link to={paths.deploys(slug)} className="text-subtle no-underline">
         Deploys
       </Link>{' '}
       / {d?.target ?? '…'}
@@ -60,7 +60,7 @@ export function DeploymentDetail() {
     </div>
   )
   if (detail.error || !d) {
-    return <DetailState crumb={crumb} error={detail.error} what="deployment" back={{ to: '/deploys', label: 'Back to deploys' }} />
+    return <DetailState crumb={crumb} error={detail.error} what="deployment" back={{ to: paths.deploys(slug), label: 'Back to deploys' }} />
   }
 
   const same = (all.data ?? []).filter((x) => x.project === d.project && x.target === d.target)
@@ -70,7 +70,6 @@ export function DeploymentDetail() {
   const previews = same.filter((x) => x.environment === 'preview' && x.active)
   const live = history.find((x) => x.active)
   const rollbackTo = live ? history.find((x) => x.status === 'ready' && !x.active && x.created_at < live.created_at) : null
-  const projectName = projects.data?.find((p) => p.slug === d.project)?.name ?? d.project
   const pr = prUrl(d)
   const took =
     d.ready_at !== null ? Math.max(1, Math.round((new Date(d.ready_at).getTime() - new Date(d.created_at).getTime()) / 1000)) : null
@@ -103,7 +102,7 @@ export function DeploymentDetail() {
             {status ? <Badge tone="success">{status}</Badge> : <StatusBadge d={d} />}
           </div>
           <div className="mt-0.5 text-subtle">
-            {projectName} · {d.kind}
+            {d.kind}
             {d.repository ? (
               <>
                 {' '}
@@ -214,7 +213,7 @@ export function DeploymentDetail() {
                 {history.slice(0, 8).map((x) => (
                   <li key={x.id} className="flex items-center justify-between gap-3 border-b border-divider py-2 last:border-b-0">
                     <div className="min-w-0">
-                      <Link to={`/deploys/${x.project}/${x.id}`} className="font-mono text-heading no-underline">
+                      <Link to={paths.deploy(x.project, x.id)} className="font-mono text-heading no-underline">
                         {shortSha(x.commit) || x.id.slice(0, 8)}
                       </Link>{' '}
                       {x.message}

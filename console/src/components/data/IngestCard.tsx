@@ -27,6 +27,7 @@ import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { errorMessage, type IngestRule } from '@/lib/api'
 import { useDatabaseServer, useDeleteIngestRule, useIngestRules, usePutIngestRule } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { formatWhen } from '@/lib/utils'
 
 const TYPES = ['double', 'bigint', 'integer', 'boolean', 'text', 'jsonb', 'timestamptz'].map((t) => ({
@@ -50,9 +51,12 @@ function RuleDialog({
 }) {
   const dbs = useDatabaseServer()
   const put = usePutIngestRule()
-  const [project, setProject] = useState(rule?.project ?? '')
+  // On a project's page the rule is that project's.
+  const scoped = useProjectSlug()
+  const [chosen, setProject] = useState(rule?.project ?? '')
+  const project = scoped ?? chosen
   const [name, setName] = useState(rule?.name ?? '')
-  const [topic, setTopic] = useState(rule?.topic ?? '')
+  const [topic, setTopic] = useState(rule?.topic ?? (scoped ? `${scoped}/+/telemetry` : ''))
   const [table, setTable] = useState(rule?.table ?? '')
   const [cols, setCols] = useState<Col[]>(
     rule?.columns.map((c) => ({ name: c.name, type: c.type, field: c.field ?? '' })) ?? [
@@ -102,7 +106,7 @@ function RuleDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[680px]">
         <DialogHeader>
-          <DialogTitle>{rule ? `Edit ${rule.project}/${rule.name}` : 'New ingest rule'}</DialogTitle>
+          <DialogTitle>{rule ? `Edit ${scoped ? rule.name : `${rule.project}/${rule.name}`}` : 'New ingest rule'}</DialogTitle>
           <DialogDescription>
             Matching device messages become rows in a table of the project&apos;s database, with{' '}
             <span className="font-mono">time</span> and <span className="font-mono">device</span> added.
@@ -112,19 +116,21 @@ function RuleDialog({
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
-            <Field label="Project" htmlFor="ing-project">
-              <Select
-                id="ing-project"
-                value={project}
-                onValueChange={(p) => {
-                  setProject(p)
-                  if (!topic) setTopic(`${p}/+/telemetry`)
-                }}
-                disabled={!!rule}
-                placeholder={withDb.length ? 'Choose…' : 'No project has a database yet'}
-                options={withDb.map((p) => ({ value: p, label: p }))}
-              />
-            </Field>
+            {scoped ? null : (
+              <Field label="Project" htmlFor="ing-project">
+                <Select
+                  id="ing-project"
+                  value={project}
+                  onValueChange={(p) => {
+                    setProject(p)
+                    if (!topic) setTopic(`${p}/+/telemetry`)
+                  }}
+                  disabled={!!rule}
+                  placeholder={withDb.length ? 'Choose…' : 'No project has a database yet'}
+                  options={withDb.map((p) => ({ value: p, label: p }))}
+                />
+              </Field>
+            )}
             <Field label="Rule name" htmlFor="ing-name" error={problems.name}>
               <Input
                 id="ing-name"
@@ -239,11 +245,16 @@ function RuleDialog({
 
 export function IngestCard() {
   const rules = useIngestRules()
+  const dbs = useDatabaseServer()
   const remove = useDeleteIngestRule()
+  const scoped = useProjectSlug()
   const [editing, setEditing] = useState<IngestRule | null>(null)
   const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState<IngestRule | null>(null)
-  const list = rules.data ?? []
+  // On a project's page, only its own rules; they need its database.
+  const list = (rules.data ?? []).filter((r) => !scoped || r.project === scoped)
+  const noDatabase = !!scoped && !!dbs.data && !dbs.data.databases.some((d) => d.project === scoped)
+  const label = (r: IngestRule) => (scoped ? r.name : `${r.project}/${r.name}`)
 
   return (
     <Card aria-labelledby="db-ingest" className="overflow-hidden">
@@ -251,10 +262,12 @@ export function IngestCard() {
         <div>
           <CardTitle id="db-ingest">Telemetry ingest</CardTitle>
           <p className="m-0 text-[13px] text-muted-foreground">
-            Device messages written into project databases, in batches every second.
+            {scoped
+              ? "Device messages written into this project's database, in batches every second."
+              : 'Device messages written into project databases, in batches every second.'}
           </p>
         </div>
-        <Button size="sm" variant="secondary" onClick={() => setCreating(true)}>
+        <Button size="sm" variant="secondary" onClick={() => setCreating(true)} disabled={noDatabase}>
           <PlusIcon className="size-4" aria-hidden="true" />
           New rule
         </Button>
@@ -263,6 +276,10 @@ export function IngestCard() {
         <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(rules.error)}</p>
       ) : rules.isPending ? (
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading rules…</p>
+      ) : list.length === 0 && noDatabase ? (
+        <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+          Rules write into this project&apos;s database: create it first.
+        </p>
       ) : list.length === 0 ? (
         <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
           No rules yet. A rule like <span className="font-mono">sl/+/telemetry → readings</span> replaces a
@@ -285,10 +302,12 @@ export function IngestCard() {
             {list.map((r) => (
               <TableRow key={`${r.project}/${r.name}`} className={r.enabled ? '' : 'opacity-60'}>
                 <TableCell>
-                  <span className="font-mono font-semibold" style={{ color: projectColor(r.project) }}>
-                    {r.project}
-                  </span>
-                  <span className="font-mono text-heading">/{r.name}</span>
+                  {scoped ? null : (
+                    <span className="font-mono font-semibold" style={{ color: projectColor(r.project) }}>
+                      {r.project}/
+                    </span>
+                  )}
+                  <span className="font-mono text-heading">{r.name}</span>
                   <div className="text-muted-foreground">
                     {r.columns.map((c) => c.name).join(', ')}
                     {r.retention_days ? ` · keep ${r.retention_days} days` : ''}
@@ -318,7 +337,7 @@ export function IngestCard() {
                 <TableCell data-actions className="w-12 py-1.5 text-right">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" aria-label={`Actions for ${r.project}/${r.name}`}>
+                      <Button variant="ghost" size="icon" aria-label={`Actions for ${label(r)}`}>
                         <EllipsisIcon className="size-[18px]" />
                       </Button>
                     </DropdownMenuTrigger>
@@ -341,7 +360,7 @@ export function IngestCard() {
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
-        title={`Delete ${deleting?.project}/${deleting?.name}?`}
+        title={`Delete ${deleting ? label(deleting) : ''}?`}
         description={
           <p className="m-0">
             Floor stops writing these messages. The <span className="font-mono">{deleting?.table}</span> table

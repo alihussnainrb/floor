@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { useMediaQuery } from '@/lib/media'
+import { layersFor } from '@/components/maps/scope'
 import { drawnAs, LAMP, ProjectChip, statusLook, visibilityLabel, visibilityTone } from '@/components/maps/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -13,6 +14,7 @@ import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { errorMessage, type MapLayer, type MapStyle, type MapVisibility } from '@/lib/api'
 import { useMapLayers, useMapOwners, useUpdateMapLayer } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatWhen } from '@/lib/utils'
 
 const ICONS = ['dot', 'signal', 'junction', 'lamp', 'gateway', 'parking']
@@ -318,24 +320,35 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
 }
 
 export function MapLayersTab() {
+  const slug = useProjectSlug()
   const layers = useMapLayers()
   const owners = useMapOwners()
   const [editing, setEditing] = useState<string | null>(null)
   const project = (owner: string) => owners.data?.find((o) => o.id === owner)?.project
-  const current = layers.data?.find((l) => l.id === editing)
+  // On a project's page: its own layers, then the ones other products share with it.
+  const ready = !!layers.data && (!slug || !!owners.data)
+  const rows = ready && layers.data ? layersFor(layers.data, owners.data, slug) : []
+  const current = rows.find((r) => r.own && r.layer.id === editing)?.layer
   const wide = useMediaQuery('(min-width: 900px)')
+  const error = layers.error ?? (slug ? owners.error : null)
 
   return (
     <div className="flex flex-col gap-3">
       <p className="m-0 text-subtle">
-        Each product makes its own layers with its server key. Here you choose who sees them and how they are drawn.
+        {slug
+          ? "The project makes its layers with its server key. Here you choose who sees them and how they're drawn. Layers other products share with it are listed after its own."
+          : 'Each product makes its own layers with its server key. Here you choose who sees them and how they are drawn.'}
       </p>
       <div className="flex flex-wrap items-start gap-4">
         <Card aria-label="Layers" className="min-w-0 flex-[999_1_560px] overflow-hidden">
-          {layers.error ? (
-            <p className="m-0 p-5 text-destructive">{errorMessage(layers.error)}</p>
-          ) : !layers.data ? (
+          {error ? (
+            <p className="m-0 p-5 text-destructive">{errorMessage(error)}</p>
+          ) : !ready ? (
             <p className="m-0 p-5 text-muted-foreground">Loading layers…</p>
+          ) : rows.length === 0 ? (
+            <p className="m-0 p-5 text-[13px] text-subtle">
+              {slug ? 'No layers yet. The project makes them with its server key.' : 'No layers yet.'}
+            </p>
           ) : (
             <Table stackBelow={900} className="text-[13px]">
               <TableHeader>
@@ -348,22 +361,33 @@ export function MapLayersTab() {
                 </tr>
               </TableHeader>
               <TableBody>
-                {layers.data.map((l) => (
+                {rows.map(({ layer: l, own }) => (
                   <TableRow key={l.id} className={editing === l.id ? 'bg-[#FBFCFC]' : undefined}>
                     <TableCell className="py-3">
-                      <button
-                        type="button"
-                        onClick={() => setEditing(l.id)}
-                        className="cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] font-bold text-primary hover:underline"
-                      >
-                        {l.name}
-                      </button>
+                      {own ? (
+                        <button
+                          type="button"
+                          onClick={() => setEditing(l.id)}
+                          className="cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] font-bold text-primary hover:underline"
+                        >
+                          {l.name}
+                        </button>
+                      ) : (
+                        <span className="font-bold text-heading">{l.name}</span>
+                      )}
                       <div className="font-mono text-muted-foreground">{l.id}</div>
                       <div className="text-muted-foreground">{drawnAs(l)}</div>
                     </TableCell>
                     <TableCell>
                       <span className="font-semibold text-heading">{l.owner_name}</span>
-                      <div>{l.owner === 'maps' ? <span className="text-muted-foreground">platform</span> : <ProjectChip project={project(l.owner)} />}</div>
+                      <div>
+                        {l.owner === 'maps' ? (
+                          <span className="text-muted-foreground">platform</span>
+                        ) : (
+                          <ProjectChip project={project(l.owner)} />
+                        )}
+                        {!own ? <span className="text-muted-foreground"> · shared with this project</span> : null}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <Badge tone={visibilityTone[l.visibility]}>{visibilityLabel[l.visibility]}</Badge>

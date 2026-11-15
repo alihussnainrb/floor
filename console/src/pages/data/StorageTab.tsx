@@ -34,6 +34,7 @@ import {
   useRunCron,
   useScanBlobs,
 } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { formatBytes, formatWhen } from '@/lib/utils'
 
 /** R2 charges $0.015 per GB-month after the first 10 GB. */
@@ -52,19 +53,28 @@ function lifecycle(p: BlobPrefix) {
 function BlobCard() {
   const store = useBlobStore()
   const scan = useScanBlobs()
+  const scoped = useProjectSlug()
   const [browsing, setBrowsing] = useState<string | null>(null)
   const [rules, setRules] = useState<BlobPrefix | null>(null)
   const s = store.data
-  const used = s?.prefixes.filter((p) => (p.bytes ?? 0) > 0) ?? []
+  // On a project's page, only its own prefix.
+  const prefixes = (s?.prefixes ?? []).filter((p) => !scoped || p.project === scoped)
+  const mine = scoped ? prefixes[0] : undefined
+  const used = scoped ? [] : prefixes.filter((p) => (p.bytes ?? 0) > 0)
 
   return (
     <Card aria-labelledby="ds-blob" className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-1.5">
         <div>
           <h2 id="ds-blob" className="m-0 text-base font-bold text-heading">
-            Blob storage
+            {scoped ? 'Storage' : 'Blob storage'}
           </h2>
-          {s?.configured ? (
+          {s?.configured && mine ? (
+            <div className="text-[13px] text-muted-foreground">
+              <span className="font-mono">{mine.project}/</span> in {s.provider}
+              {mine.bytes !== null ? ` · ${formatBytes(mine.bytes)} in ${(mine.objects ?? 0).toLocaleString()} files` : ''}
+            </div>
+          ) : s?.configured ? (
             <div className="text-[13px] text-muted-foreground">
               {s.provider} · bucket <span className="font-mono">{s.bucket}</span>
               {s.total_bytes !== null ? ` · ${formatBytes(s.total_bytes)} in ${s.total_objects} files` : ''}
@@ -92,6 +102,7 @@ function BlobCard() {
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading storage…</p>
       ) : !s.configured ? (
         <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+          {scoped ? 'Floor has no file storage yet, so this project has nowhere to keep files. ' : ''}
           Blob storage is off: add a <span className="font-mono">[data.blob]</span> section to
           floord&apos;s config (R2, Garage or any S3-compatible store).
         </p>
@@ -132,7 +143,7 @@ function BlobCard() {
               </tr>
             </TableHeader>
             <TableBody>
-              {s.prefixes.map((p) => (
+              {prefixes.map((p) => (
                 <TableRow key={p.project}>
                   <TableCell className="font-mono font-semibold" style={{ color: projectColor(p.project) }}>
                     {p.project}/
@@ -172,8 +183,9 @@ function BlobCard() {
 
 function QueuesCard() {
   const queues = useQueues()
+  const scoped = useProjectSlug()
   const [open, setOpen] = useState<QueueStats | null>(null)
-  const list = queues.data ?? []
+  const list = (queues.data ?? []).filter((q) => !scoped || q.project === scoped)
 
   return (
     <Card aria-labelledby="ds-queues" className="min-w-0 overflow-hidden">
@@ -189,7 +201,7 @@ function QueuesCard() {
       ) : list.length === 0 ? (
         <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
           No jobs yet. Products add them with{' '}
-          <span className="font-mono break-all">POST /v1/projects/&lt;project&gt;/queues/&lt;queue&gt;/jobs</span>{' '}
+          <span className="font-mono break-all">POST /v1/projects/{scoped ?? '<project>'}/queues/&lt;queue&gt;/jobs</span>{' '}
           and their workers claim them; schedules below add them on time.
         </p>
       ) : (
@@ -209,8 +221,8 @@ function QueuesCard() {
             {list.map((q) => (
               <TableRow key={`${q.project}/${q.queue}`}>
                 <TableCell className="font-mono">
-                  <span style={{ color: projectColor(q.project) }}>{q.project}</span>
-                  <span className="text-heading">/{q.queue}</span>
+                  {scoped ? null : <span style={{ color: projectColor(q.project) }}>{q.project}/</span>}
+                  <span className="text-heading">{q.queue}</span>
                 </TableCell>
                 <TableCell>
                   {q.waiting}
@@ -253,7 +265,12 @@ function lastRunTone(state: CronEntry['last_job_state']) {
   return 'text-heading'
 }
 
+/**
+ * Schedules. On a project's page, the project's own; on Floor's Jobs page, Floor's built-in
+ * jobs (projects' schedules are on their own pages).
+ */
 function CronCard() {
+  const scoped = useProjectSlug()
   const cron = useCron()
   const put = usePutCron()
   const run = useRunCron()
@@ -262,6 +279,8 @@ function CronCard() {
   const [deleting, setDeleting] = useState<CronEntry | null>(null)
   const error = put.error ?? run.error
   const data = cron.data
+  const entries = scoped ? (data?.entries ?? []).filter((c) => c.project === scoped) : []
+  const platform = scoped ? [] : (data?.platform ?? [])
 
   function toggle(c: CronEntry) {
     put.mutate({
@@ -275,12 +294,14 @@ function CronCard() {
     <Card aria-labelledby="ds-cron" className="min-w-0 overflow-hidden">
       <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-1.5">
         <h2 id="ds-cron" className="m-0 text-base font-bold text-heading">
-          Cron
+          {scoped ? 'Schedules' : "Floor's own jobs"}
         </h2>
-        <Button size="sm" variant="secondary" onClick={() => setCreating(true)}>
-          <PlusIcon className="size-4" aria-hidden="true" />
-          New schedule
-        </Button>
+        {scoped ? (
+          <Button size="sm" variant="secondary" onClick={() => setCreating(true)}>
+            <PlusIcon className="size-4" aria-hidden="true" />
+            New schedule
+          </Button>
+        ) : null}
       </div>
       {error ? (
         <p className="m-0 px-5 pb-2 text-[13px] text-destructive" role="alert">
@@ -291,6 +312,10 @@ function CronCard() {
         <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(cron.error)}</p>
       ) : !data ? (
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading schedules…</p>
+      ) : scoped && entries.length === 0 ? (
+        <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+          No schedules yet. A schedule puts a job on one of this project&apos;s queues at set times.
+        </p>
       ) : (
         <Table stackBelow={460} className="text-[13px]">
           <TableHeader>
@@ -304,13 +329,11 @@ function CronCard() {
             </tr>
           </TableHeader>
           <TableBody>
-            {data.entries.map((c) => (
+            {entries.map((c) => (
               <TableRow key={`${c.project}/${c.name}`} className={c.enabled ? '' : 'opacity-60'}>
                 <TableCell>
                   <div className="font-mono text-heading">{c.name}</div>
-                  <div className="text-muted-foreground">
-                    <span style={{ color: projectColor(c.project) }}>{c.project}</span> → {c.queue}
-                  </div>
+                  <div className="text-muted-foreground">Puts a job on {c.queue}</div>
                 </TableCell>
                 <TableCell>
                   {c.enabled ? describeCron(c.schedule) : 'Paused'}
@@ -352,11 +375,10 @@ function CronCard() {
                 </TableCell>
               </TableRow>
             ))}
-            {data.platform.map((t) => (
+            {platform.map((t) => (
               <TableRow key={t.name}>
                 <TableCell>
                   <div className="font-mono text-heading">{t.name}</div>
-                  <div className="text-muted-foreground">platform</div>
                 </TableCell>
                 <TableCell>{t.every.charAt(0).toUpperCase() + t.every.slice(1)}</TableCell>
                 <TableCell>
@@ -386,7 +408,7 @@ function CronCard() {
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
-        title={`Delete ${deleting?.project}/${deleting?.name}?`}
+        title={`Delete the schedule ${deleting?.name}?`}
         description={<p className="m-0">It stops adding jobs. Jobs it already queued stay in the queue.</p>}
         confirmLabel="Delete schedule"
         onConfirm={async () => {
@@ -397,14 +419,27 @@ function CronCard() {
   )
 }
 
-export function StorageTab() {
+/** A project's files. */
+export function FilesTab() {
+  return <BlobCard />
+}
+
+/** A project's queues and schedules. */
+export function QueuesTab() {
   return (
     <>
-      <BlobCard />
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(480px,100%),1fr))] items-start gap-4">
-        <QueuesCard />
-        <CronCard />
-      </div>
+      <QueuesCard />
+      <CronCard />
+    </>
+  )
+}
+
+/** Floor's Jobs: its own jobs, and every project's queues. */
+export function JobsTab() {
+  return (
+    <>
+      <CronCard />
+      <QueuesCard />
     </>
   )
 }

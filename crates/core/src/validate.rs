@@ -29,6 +29,20 @@ pub fn project_name(s: &str) -> Result<()> {
     }
 }
 
+/// A console colour: `#rrggbb`, lowercase.
+pub fn color(s: &str) -> Result<()> {
+    let hex = s.strip_prefix('#').unwrap_or("");
+    if hex.len() == 6
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        Ok(())
+    } else {
+        Err(Error::invalid("color must look like #0e92ae"))
+    }
+}
+
 /// Lowercased DNS hostname, e.g. `street-lights.inlights.ai`. No wildcards, ports or schemes.
 pub fn hostname(s: &str) -> Result<()> {
     let valid_label = |l: &str| {
@@ -68,6 +82,22 @@ pub const MAX_SECRET_BYTES: usize = 64 * 1024;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colors() {
+        assert!(color("#0e92ae").is_ok());
+        for bad in [
+            "0e92ae",
+            "#0E92AE",
+            "#0e92a",
+            "#0e92aeff",
+            "#gggggg",
+            "",
+            "#",
+        ] {
+            assert!(color(bad).is_err(), "{bad:?} passed");
+        }
+    }
 
     #[test]
     fn slugs() {

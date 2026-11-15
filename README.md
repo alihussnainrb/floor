@@ -94,8 +94,8 @@ You need Rust (stable), Bun (for the console) and Docker.
    ```
 
 5. Create your own operator account, so you can stop using the admin token. Either sign in to
-   the console with the admin token and use **Identity → Invite user** (tick *Platform
-   operator*), or from the CLI (it prompts for a password):
+   the console with the admin token and use **Floor itself › People › Invite someone** (tick
+   *Platform operator*), or from the CLI (it prompts for a password):
 
    ```bash
    cargo run -p floor-cli -- users create --email you@inlights.ai --name "Your Name" --org inlights --operator --password

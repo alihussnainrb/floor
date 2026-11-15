@@ -24,6 +24,7 @@ import {
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { errorMessage, type Link as LinkT, type User, type UserEvent } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import {
   useAllRoleDefs,
   useDeleteUser,
@@ -166,9 +167,16 @@ function RolesCard({ user }: { user: User }) {
                     <TableCell>
                       <div className="flex items-center gap-2.5">
                         <ProjectAvatar slug={p.slug} size="sm" />
-                        <span className={role ? 'font-bold text-heading' : 'font-semibold text-subtle'}>
+                        <Link
+                          to={paths.access(p.slug)}
+                          className={
+                            role
+                              ? 'font-bold text-heading no-underline hover:text-primary'
+                              : 'font-semibold text-subtle no-underline hover:text-primary'
+                          }
+                        >
                           {p.name}
-                        </span>
+                        </Link>
                       </div>
                     </TableCell>
                     <TableCell>
@@ -198,11 +206,7 @@ function RolesCard({ user }: { user: User }) {
           </Table>
         )}
         <p className="m-0 text-[13px] text-muted-foreground">
-          Roles are defined per project under{' '}
-          <Link to="/identity/roles" className="font-semibold text-primary">
-            Identity → Roles
-          </Link>
-          .
+          Each project sets up its roles on its access page. Open a project's name to go there.
         </p>
         {setRoles.error ? (
           <p className="m-0 text-[13px] text-destructive" role="alert">
@@ -394,7 +398,7 @@ export function UserDetail() {
   const [deleting, setDeleting] = useState(false)
 
   if (user.isPending || user.error) {
-    return <DetailState error={user.error} what="user" back={{ to: '/identity', label: 'Back to users' }} />
+    return <DetailState error={user.error} what="user" back={{ to: paths.people, label: 'Back to people' }} />
   }
 
   const u = user.data
@@ -408,10 +412,10 @@ export function UserDetail() {
   return (
     <>
       <div className="text-[13px] text-muted-foreground">
-        <Link to="/identity" className="text-subtle no-underline hover:text-primary">
-          Identity
+        <Link to={paths.people} className="text-subtle no-underline hover:text-primary">
+          People
         </Link>{' '}
-        / Users / {u.name}
+        / {u.name}
       </div>
       <div className="-mt-2 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
@@ -507,7 +511,7 @@ export function UserDetail() {
         typeToConfirm={u.email}
         onConfirm={async () => {
           await del.mutateAsync(u.id)
-          navigate('/identity', { replace: true })
+          navigate(paths.people, { replace: true })
         }}
       />
     </>

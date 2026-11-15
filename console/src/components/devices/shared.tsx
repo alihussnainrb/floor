@@ -10,7 +10,7 @@ export function shortFingerprint(fp: string) {
 
 /** Approval state, then presence for active devices: Online, Offline 23 min, Never connected. */
 export function DeviceStatusBadge({ device, detail }: { device: Device; detail?: boolean }) {
-  if (device.status === 'pending') return <Badge tone="brand">Waiting for approval</Badge>
+  if (device.status === 'pending') return <Badge tone="brand">Waiting to join</Badge>
   if (device.status === 'revoked') return <Badge tone="neutral">Revoked</Badge>
   if (device.online) {
     return (

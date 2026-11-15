@@ -1,5 +1,6 @@
 import { CheckIcon, CopyIcon } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 
 import { MasterDetail } from '@/components/layout/MasterDetail'
 import { LangText, MessageBadge, MessagingHeader, maskRecipient } from '@/components/messaging/shared'
@@ -10,7 +11,9 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { errorMessage, type Message, type MessageStats } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import { useMessage, useMessageStats, useMessages, useRetryMessage } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatClock } from '@/lib/utils'
 import { useForgetGone } from '@/lib/picked'
 
@@ -160,7 +163,8 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
         {m.project ? (
           <>
             The {m.project} backend gets every change as a{' '}
-            <span className="font-mono">message.status</span> webhook.
+            <span className="font-mono">message.status</span>{' '}
+            <Link to={paths.webhooks(m.project)}>webhook</Link>.
           </>
         ) : (
           'Platform mail (invites, password resets) has no product webhook.'
@@ -203,16 +207,18 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
 }
 
 export function MessageLogTab() {
+  // On a project's page, only its own messages (not the platform's mail).
+  const scoped = useProjectSlug()
   const [status, setStatus] = useState('')
   const [picked, setPicked] = useState<string | null>(null)
   const stats = useMessageStats()
-  const messages = useMessages(status)
-  const list = messages.data ?? []
+  const messages = useMessages(status, scoped)
+  const list = (messages.data ?? []).filter((m) => !scoped || m.project === scoped)
   // A picked message that leaves the list (retried out of the filter) closes the detail rather
   // than handing it to another row, where a second tap would act on the wrong message.
   const pickedRow = picked !== null ? list.find((m) => m.id === picked) : undefined
   // Forgotten as '' (nothing), not null (the default row): the detail stays closed.
-  useForgetGone(picked || null, messages.data?.map((m) => m.id), () => setPicked(''))
+  useForgetGone(picked || null, messages.data ? list.map((m) => m.id) : undefined, () => setPicked(''))
   const selected =
     picked !== null ? pickedRow : (list.find((m) => m.status === 'failed') ?? list[0])
 
@@ -220,13 +226,18 @@ export function MessageLogTab() {
     <>
       <MessagingHeader
         title="Message log"
-        description="Every WhatsApp and email message Floor queued, sent or received for a product. Kept 30 days."
+        description={
+          scoped
+            ? 'Every message Floor queued, sent or received for this project. Kept 30 days.'
+            : 'Every WhatsApp and email message Floor queued, sent or received for a product. Kept 30 days.'
+        }
       />
 
       <div role="group" aria-label="Status filter" className="flex flex-wrap gap-2">
         {FILTERS.map((f) => {
           const on = status === f.value
-          const n = stats.data ? f.count(stats.data) : undefined
+          // The counts are every project's, so a project's page leaves them out.
+          const n = stats.data && !scoped ? f.count(stats.data) : undefined
           return (
             <button
               key={f.value || 'all'}
@@ -255,7 +266,7 @@ export function MessageLogTab() {
         <Card className="px-6 py-8 text-subtle">
           {status
             ? `No ${status} messages in the last 30 days.`
-            : 'No messages yet. Products send with POST /v1/projects/<project>/messages; a template test shows here too.'}
+            : `No messages yet. ${scoped ? 'This project sends' : 'Products send'} with POST /v1/projects/${scoped ?? '<project>'}/messages; a template test shows here too.`}
         </Card>
       ) : null}
 
@@ -275,7 +286,7 @@ export function MessageLogTab() {
                 <TableRow>
                   <TableHead>Time</TableHead>
                   <TableHead>Message</TableHead>
-                  <TableHead>Project</TableHead>
+                  {scoped ? null : <TableHead>Project</TableHead>}
                   <TableHead>Status</TableHead>
                 </TableRow>
               </TableHeader>
@@ -300,9 +311,11 @@ export function MessageLogTab() {
                         {m.status === 'queued' && m.error ? m.error : m.preview || m.subject}
                       </LangText>
                     </TableCell>
-                    <TableCell className="font-mono" style={{ color: m.project ? projectColor(m.project) : undefined }}>
-                      {m.project ?? 'platform'}
-                    </TableCell>
+                    {scoped ? null : (
+                      <TableCell className="font-mono" style={{ color: m.project ? projectColor(m.project) : undefined }}>
+                        {m.project ?? 'platform'}
+                      </TableCell>
+                    )}
                     <TableCell>
                       <MessageBadge status={m.status} />
                     </TableCell>

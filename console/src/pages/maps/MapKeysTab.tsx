@@ -2,6 +2,7 @@ import { TriangleAlertIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { projectOwners } from '@/components/maps/scope'
 import { kindLabel, kindTone } from '@/components/maps/shared'
 import { SecretOnce } from '@/components/SecretOnce'
 import { Badge } from '@/components/ui/badge'
@@ -19,7 +20,14 @@ import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { errorMessage, type MapKey, type MapKeyKind, type MapKeySecret, type MapUsageRow } from '@/lib/api'
+import {
+  errorMessage,
+  type MapKey,
+  type MapKeyKind,
+  type MapKeySecret,
+  type MapOwner,
+  type MapUsageRow,
+} from '@/lib/api'
 import {
   useCreateMapKey,
   useLinkMapOwner,
@@ -30,6 +38,7 @@ import {
   useRevokeMapKey,
   useRotateMapKey,
 } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { formatWhen } from '@/lib/utils'
 
 const DEFAULT_RPM: Record<MapKeyKind, number> = { server: 6000, browser: 3000, public: 1200 }
@@ -82,16 +91,19 @@ function Shown({ result, onClose }: { result: MapKeySecret | null; onClose: () =
 
 function NewKeyDialog({
   open,
+  owners,
   onOpenChange,
   onCreated,
 }: {
   open: boolean
+  /** Who the key can be for: on a project's page, the owners linked to it. */
+  owners: MapOwner[]
   onOpenChange: (o: boolean) => void
   onCreated: (r: MapKeySecret) => void
 }) {
-  const owners = useMapOwners()
   const create = useCreateMapKey()
-  const [owner, setOwner] = useState('')
+  const [picked, setPicked] = useState('')
+  const owner = owners.some((o) => o.id === picked) ? picked : owners.length === 1 ? owners[0]!.id : ''
   const [name, setName] = useState('')
   const [kind, setKind] = useState<MapKeyKind>('browser')
   const [origins, setOrigins] = useState('')
@@ -145,9 +157,10 @@ function NewKeyDialog({
                 <Select
                   id="mk-owner"
                   value={owner}
-                  onValueChange={setOwner}
-                  placeholder="Choose"
-                  options={(owners.data ?? []).map((o) => ({ value: o.id, label: o.name }))}
+                  onValueChange={setPicked}
+                  placeholder={owners.length ? 'Choose' : 'None linked'}
+                  disabled={owners.length === 0}
+                  options={owners.map((o) => ({ value: o.id, label: o.name }))}
                 />
               </Field>
             </div>
@@ -162,6 +175,11 @@ function NewKeyDialog({
               </Field>
             </div>
           </div>
+          {owners.length === 0 ? (
+            <p className="m-0 text-[13px] text-subtle">
+              No map owner is linked to this project yet. Link one under Owners first.
+            </p>
+          ) : null}
           <Field label="Name" htmlFor="mk-name" hint="What it is for, e.g. portal or backend">
             <Input id="mk-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
           </Field>
@@ -198,7 +216,7 @@ function NewKeyDialog({
   )
 }
 
-function UsageChart({ rows }: { rows: MapUsageRow[] }) {
+function UsageChart({ rows, scoped }: { rows: MapUsageRow[]; scoped: boolean }) {
   const [today] = useState(() => new Date())
   const days = useMemo(() => {
     const out: string[] = []
@@ -219,7 +237,7 @@ function UsageChart({ rows }: { rows: MapUsageRow[] }) {
     <Card aria-label="Requests a day" className="flex min-w-0 flex-[999_1_520px] flex-col gap-3 px-5 py-[18px]">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 text-base font-extrabold text-heading">Requests a day</h2>
-        <span className="text-[13px] text-subtle">Last 14 days · all keys · {short(sum)}</span>
+        <span className="text-[13px] text-subtle">Last 14 days · {scoped ? "this project's keys" : 'all keys'} · {short(sum)}</span>
       </div>
       <svg
         viewBox="0 0 700 170"
@@ -267,6 +285,46 @@ function UsageChart({ rows }: { rows: MapUsageRow[] }) {
   )
 }
 
+/** On a project's page: its owners, and the ones no project has yet, to link or unlink. */
+function ProjectOwners({ slug }: { slug: string }) {
+  const owners = useMapOwners()
+  const link = useLinkMapOwner()
+  const list = (owners.data ?? []).filter((o) => o.project === slug || (!o.project && o.id !== 'maps'))
+  return (
+    <Card aria-label="Owners" className="flex max-w-[380px] flex-[1_1_300px] flex-col gap-2.5 px-5 py-[18px]">
+      <h2 className="m-0 text-base font-extrabold text-heading">Owners</h2>
+      <p className="m-0 text-[13px] text-subtle">
+        A layer's id starts with its owner. Once an owner is linked to this project, its keys and layers show here and
+        the project's devices may send it live values.
+      </p>
+      {owners.isSuccess && list.length === 0 ? (
+        <p className="m-0 text-[13px] text-muted-foreground">No owner is linked, and none is free to link.</p>
+      ) : null}
+      <ul className="m-0 flex list-none flex-col p-0">
+        {list.map((o) => (
+          <li key={o.id} className="flex items-center gap-2.5 border-t border-divider py-2">
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-heading">{o.name}</span>
+              <span className="block font-mono text-xs text-muted-foreground">
+                {o.id}.*{o.project ? ' · linked' : ''}
+              </span>
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={link.isPending}
+              onClick={() => link.mutate({ id: o.id, project: o.project ? '' : slug })}
+            >
+              {o.project ? 'Unlink' : 'Link'}
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {link.error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(link.error)}</p> : null}
+    </Card>
+  )
+}
+
 function Owners() {
   const owners = useMapOwners()
   const projects = useProjects()
@@ -308,7 +366,9 @@ function Owners() {
 }
 
 export function MapKeysTab() {
-  const keys = useMapKeys()
+  const slug = useProjectSlug()
+  const allKeys = useMapKeys()
+  const owners = useMapOwners()
   const usage = useMapUsage(14)
   const rotate = useRotateMapKey()
   const revoke = useRevokeMapKey()
@@ -322,17 +382,30 @@ export function MapKeysTab() {
     setConfirming(true)
   }
   const [now] = useState(() => Date.now())
+  // On a project's page: the keys of the owners linked to it, and only their usage.
+  const mine = useMemo(() => (slug ? projectOwners(owners.data, slug) : null), [owners.data, slug])
+  const keyData = useMemo(
+    () => (mine ? (owners.data ? allKeys.data?.filter((k) => mine.has(k.owner)) : undefined) : allKeys.data),
+    [allKeys.data, owners.data, mine],
+  )
+  const keys = { data: keyData, error: allKeys.error ?? (slug ? owners.error : null) }
+  const usageRows = useMemo(() => {
+    if (!slug) return usage.data ?? []
+    const ids = new Set((keyData ?? []).map((k) => k.id))
+    return (usage.data ?? []).filter((r) => ids.has(r.key))
+  }, [usage.data, keyData, slug])
+  const keyOwners = (owners.data ?? []).filter((o) => (mine ? mine.has(o.id) : true))
   const week = useMemo(() => {
     const since = new Date(now - 7 * 86_400_000).toISOString().slice(0, 10)
     const m = new Map<string, number>()
-    for (const r of usage.data ?? []) if (r.day > since) m.set(r.key, (m.get(r.key) ?? 0) + r.count)
+    for (const r of usageRows) if (r.day > since) m.set(r.key, (m.get(r.key) ?? 0) + r.count)
     return m
-  }, [usage.data, now])
+  }, [usageRows, now])
   const limited = useMemo(() => {
     const m = new Map<string, number>()
-    for (const r of usage.data ?? []) m.set(r.key, (m.get(r.key) ?? 0) + r.limited)
+    for (const r of usageRows) m.set(r.key, (m.get(r.key) ?? 0) + r.limited)
     return m
-  }, [usage.data])
+  }, [usageRows])
   const grace = (keys.data ?? []).filter((k) => k.working && k.stops_at && new Date(k.stops_at).getTime() > now)
 
   return (
@@ -366,7 +439,11 @@ export function MapKeysTab() {
         ) : !keys.data ? (
           <p className="m-0 p-5 text-muted-foreground">Loading keys…</p>
         ) : keys.data.length === 0 ? (
-          <p className="m-0 p-5 text-[13px] text-subtle">No map keys yet. Make one for each product's backend and map.</p>
+          <p className="m-0 p-5 text-[13px] text-subtle">
+            {slug
+              ? "No map keys yet. Make one for the project's backend and one for its map."
+              : "No map keys yet. Make one for each product's backend and map."}
+          </p>
         ) : (
           <Table stackBelow={1000} className="text-[13px]">
             <TableHeader>
@@ -437,11 +514,11 @@ export function MapKeysTab() {
       </Card>
 
       <div className="flex flex-wrap items-stretch gap-4">
-        <UsageChart rows={usage.data ?? []} />
-        <Owners />
+        <UsageChart rows={usageRows} scoped={!!slug} />
+        {slug ? <ProjectOwners slug={slug} /> : <Owners />}
       </div>
 
-      <NewKeyDialog open={creating} onOpenChange={setCreating} onCreated={setShown} />
+      <NewKeyDialog open={creating} owners={keyOwners} onOpenChange={setCreating} onCreated={setShown} />
       <Shown result={shown} onClose={() => setShown(null)} />
       <ConfirmDialog
         open={confirming}

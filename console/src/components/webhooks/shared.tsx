@@ -2,6 +2,8 @@ import type * as React from 'react'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { SectionTabs } from '@/components/layout/SectionTabs'
+import { paths } from '@/lib/paths'
+import { useProjectSlug } from '@/lib/scope'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { DeliveryStatus, WebhookEndpoint } from '@/lib/api'
@@ -74,14 +76,15 @@ export function WebhooksHeader({
   description: React.ReactNode
   actions?: React.ReactNode
 }) {
+  const slug = useProjectSlug() ?? ''
   return (
     <>
       <PageHeader title="Webhooks" description={description} actions={actions} />
       <SectionTabs
         label="Webhook sections"
         tabs={[
-          { to: '/webhooks', end: true, label: 'Endpoints' },
-          { to: '/webhooks/deliveries', label: 'Delivery log' },
+          { to: paths.webhooks(slug), end: true, label: 'Addresses' },
+          { to: paths.deliveries(slug), label: 'Delivery log' },
         ]}
       />
     </>

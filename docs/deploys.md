@@ -122,14 +122,19 @@ Apps get the project's variables for their environment as environment variables,
 
 ## In the console
 
-- **Deploys:** what's live per target (and which production deploy failed), then every
-  deployment, filterable by environment and project.
+Everything here is on the project's own pages (`/p/<slug>`):
+
+- **Code › Deploys:** what's live per target (and which production deploy failed), then every
+  deployment, filterable by environment.
 - **A deployment's page:**
   - its details and production history, with roll back and "serve again";
   - the target's open previews, with promote and remove;
   - its deploy log, updated as it runs.
-- **Repos & variables:** link and unlink repos (and see whether the GitHub App reaches them), and
-  set each project's variables per environment. Secret values are never shown again.
+- **Settings › General › Repository:** link and unlink the project's repository, and see whether
+  the GitHub App reaches it.
+- **Settings › Variables and secrets:** the variables its deploys get, per environment, and the
+  secrets its workers read. Secret values are never shown again.
+- **New project** (from the project switcher): make a project and link its repository in one go.
 
 ## Rollback and promote
 

@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { errorMessage, type LogHits, type LogLine, type LogParams } from '@/lib/api'
 import { useLogHits, useLogs } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatClock, formatTime } from '@/lib/utils'
 
 const RANGES = [
@@ -161,7 +162,15 @@ function Line({ line }: { line: LogLine }) {
   )
 }
 
+/** LogsQL that keeps a project's lines only; the user's query goes inside it. */
+function scopedQuery(slug: string | undefined, query: string): string {
+  if (!slug) return query
+  const only = `project:"${slug.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+  return query ? `${only} AND (${query})` : only
+}
+
 export function LogsTab() {
+  const slug = useProjectSlug()
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
   const [minutes, setMinutes] = useState('60')
@@ -169,7 +178,8 @@ export function LogsTab() {
   const [hiddenLevels, setHiddenLevels] = useState<Set<string>>(new Set())
 
   // The filter lists come from an unfiltered count; unticking leaves the rest in the query.
-  const base: LogParams = { query, minutes: Number(minutes) }
+  // On a project's page every query keeps to that project; the user can't type it away.
+  const base: LogParams = { query: scopedQuery(slug, query), minutes: Number(minutes) }
   const overview = useLogHits(base)
   const sources = Object.entries(overview.data?.sources ?? {}).sort((a, b) => b[1] - a[1])
   const levels = LEVELS.map((l) => [l, overview.data?.level_counts[l] ?? 0] as [string, number]).filter(
@@ -209,13 +219,31 @@ export function LogsTab() {
         <label htmlFor="ol-q" className="sr-only">
           Log query (LogsQL)
         </label>
-        <Input
-          id="ol-q"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder='project:sl AND "timeout"'
-          className="min-h-[42px] flex-[1_1_420px] font-mono text-[13px]"
-        />
+        {slug ? (
+          <div className="flex min-w-0 flex-[1_1_420px]">
+            <span
+              title="Only this project's lines"
+              className="flex shrink-0 items-center rounded-l-sm border border-r-0 border-input bg-muted px-3 font-mono text-[13px] text-subtle"
+            >
+              project:{slug} AND
+            </span>
+            <Input
+              id="ol-q"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder='"timeout"'
+              className="min-h-[42px] rounded-l-none font-mono text-[13px]"
+            />
+          </div>
+        ) : (
+          <Input
+            id="ol-q"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder='project:sl AND "timeout"'
+            className="min-h-[42px] flex-[1_1_420px] font-mono text-[13px]"
+          />
+        )}
         <Select aria-label="Time range" value={minutes} onValueChange={setMinutes} options={RANGES} className="min-w-44" />
         <Button type="submit" className="min-h-[42px]">
           Run
@@ -263,6 +291,13 @@ export function LogsTab() {
           <p className="m-0 border-t border-divider pt-3 text-xs text-muted-foreground">
             Queries are LogsQL: words match the message, <span className="font-mono">field:value</span> matches a
             field, joined with AND, OR and NOT.
+            {slug ? (
+              <>
+                {' '}
+                Only this project's lines show: Floor adds <span className="font-mono">project:{slug}</span> to every
+                query.
+              </>
+            ) : null}
           </p>
         </Card>
 

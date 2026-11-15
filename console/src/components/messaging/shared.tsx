@@ -1,7 +1,6 @@
 import type * as React from 'react'
 
 import { PageHeader } from '@/components/layout/PageHeader'
-import { SectionTabs } from '@/components/layout/SectionTabs'
 import { Badge } from '@/components/ui/badge'
 import type { MessageStatus } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -49,7 +48,7 @@ export function LangText({
 }
 
 
-/** Each tab's own title and action, then the Messaging tabs. */
+/** Each Messages page's title and action (the group menu lists the pages). */
 export function MessagingHeader({
   title,
   description,
@@ -59,20 +58,7 @@ export function MessagingHeader({
   description: React.ReactNode
   actions?: React.ReactNode
 }) {
-  return (
-    <>
-      <PageHeader title={title} description={description} actions={actions} />
-      <SectionTabs
-        label="Messaging sections"
-        tabs={[
-          { to: '/messaging', end: true, label: 'Numbers' },
-          { to: '/messaging/templates', label: 'Templates' },
-          { to: '/messaging/log', label: 'Message log' },
-          { to: '/messaging/email', label: 'Email senders' },
-        ]}
-      />
-    </>
-  )
+  return <PageHeader title={title} description={description} actions={actions} />
 }
 
 /** "+92 3•• ••• 6612" for phone numbers, "nadia.hussain@…" for email: who, without all of it. */

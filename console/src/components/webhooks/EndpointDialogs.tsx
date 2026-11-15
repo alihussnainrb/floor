@@ -17,6 +17,7 @@ import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { errorMessage, type WebhookEndpoint, type WebhookSecret } from '@/lib/api'
 import { useCreateWebhook, useProjects, useUpdateWebhook } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 
 export const SEALED_NOTE =
   'Store it in the product backend now. Floor keeps it sealed for signing and shows it only this once.'
@@ -80,7 +81,10 @@ export function AddEndpointDialog({
 }) {
   const projects = useProjects()
   const create = useCreateWebhook()
-  const [project, setProject] = useState('')
+  // On a project's page the endpoint is that project's.
+  const scoped = useProjectSlug()
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const [url, setUrl] = useState('')
   const [description, setDescription] = useState('')
   const [events, setEvents] = useState<string[]>([])
@@ -110,15 +114,17 @@ export function AddEndpointDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <Field label="Project" htmlFor="wh-project">
-            <Select
-              id="wh-project"
-              value={project}
-              onValueChange={setProject}
-              placeholder="Choose…"
-              options={(projects.data ?? []).map((p) => ({ value: p.slug, label: `${p.slug} · ${p.name}` }))}
-            />
-          </Field>
+          {scoped ? null : (
+            <Field label="Project" htmlFor="wh-project">
+              <Select
+                id="wh-project"
+                value={project}
+                onValueChange={setProject}
+                placeholder="Choose…"
+                options={(projects.data ?? []).map((p) => ({ value: p.slug, label: `${p.slug} · ${p.name}` }))}
+              />
+            </Field>
+          )}
           <Field label="URL" htmlFor="wh-url" error={problem}>
             <Input
               id="wh-url"

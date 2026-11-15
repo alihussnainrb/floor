@@ -30,8 +30,9 @@ export function workerTriggers(w: Worker, routes: GatewayRoute[], cron: CronEntr
 
 export function TriggerChip({ trigger }: { trigger: Trigger }) {
   return (
-    <span className="mr-1 mb-1 inline-block rounded-md bg-muted px-2 py-0.5 text-[13px]">
-      {trigger.kind} <span className="font-mono">{trigger.label}</span>
+    <span className="mr-1 mb-1 inline-flex max-w-full items-baseline gap-1.5 rounded-full border border-border bg-muted px-2.5 py-0.5 text-[13px]">
+      <span className="font-semibold text-subtle">{trigger.kind}</span>
+      <span className="truncate font-mono">{trigger.label}</span>
     </span>
   )
 }

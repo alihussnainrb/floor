@@ -16,6 +16,7 @@ import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { errorMessage } from '@/lib/api'
 import { useCreateClaimCodes, useProjects } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 
 export function ClaimCodesDialog({
   open,
@@ -24,9 +25,11 @@ export function ClaimCodesDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const scoped = useProjectSlug()
   const projects = useProjects()
   const create = useCreateClaimCodes()
-  const [project, setProject] = useState('')
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const [count, setCount] = useState('10')
   const [label, setLabel] = useState('')
   const [autoApprove, setAutoApprove] = useState(true)
@@ -97,15 +100,17 @@ export function ClaimCodesDialog({
         ) : (
           <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3.5">
-              <Field label="Project" htmlFor="cc-project">
-                <Select
-                  id="cc-project"
-                  value={project}
-                  onValueChange={setProject}
-                  placeholder="Choose…"
-                  options={(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name }))}
-                />
-              </Field>
+              {scoped ? null : (
+                <Field label="Project" htmlFor="cc-project">
+                  <Select
+                    id="cc-project"
+                    value={project}
+                    onValueChange={setProject}
+                    placeholder="Choose…"
+                    options={(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name }))}
+                  />
+                </Field>
+              )}
               <Field label="How many" htmlFor="cc-count" error={countError}>
                 <Input
                   id="cc-count"
@@ -131,10 +136,10 @@ export function ClaimCodesDialog({
                 className="mt-0.5"
               />
               <label htmlFor="cc-auto" className="cursor-pointer">
-                <span className="font-semibold text-heading">Approve automatically</span>
+                <span className="font-semibold text-heading">Let in automatically</span>
                 <br />
                 <span className="text-[13px] text-muted-foreground">
-                  Each code works once. Leave off to review every device by its key fingerprint.
+                  Each code works once. Leave off to check every device by its key fingerprint.
                 </span>
               </label>
             </div>

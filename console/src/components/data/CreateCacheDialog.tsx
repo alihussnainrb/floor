@@ -14,6 +14,7 @@ import { Field } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { errorMessage } from '@/lib/api'
 import { useCreateCache, useProjects } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 
 export function CreateCacheDialog({
   open,
@@ -29,7 +30,10 @@ export function CreateCacheDialog({
 }) {
   const projects = useProjects()
   const create = useCreateCache()
-  const [project, setProject] = useState('')
+  // On a project's page the cache is that project's.
+  const scoped = useProjectSlug()
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const free = (projects.data ?? []).filter((p) => !taken.includes(p.slug))
 
   function close(o: boolean) {
@@ -61,16 +65,18 @@ export function CreateCacheDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <Field label="Project" htmlFor="cache-project">
-            <Select
-              id="cache-project"
-              value={project}
-              onValueChange={setProject}
-              placeholder={free.length ? 'Choose…' : 'Every project has one'}
-              disabled={!free.length}
-              options={free.map((p) => ({ value: p.slug, label: p.name }))}
-            />
-          </Field>
+          {scoped ? null : (
+            <Field label="Project" htmlFor="cache-project">
+              <Select
+                id="cache-project"
+                value={project}
+                onValueChange={setProject}
+                placeholder={free.length ? 'Choose…' : 'Every project has one'}
+                disabled={!free.length}
+                options={free.map((p) => ({ value: p.slug, label: p.name }))}
+              />
+            </Field>
+          )}
           {project ? (
             <p className="m-0 text-[13px] text-subtle">
               User <span className="font-mono text-heading">{project}</span>, keys{' '}

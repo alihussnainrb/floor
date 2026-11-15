@@ -30,6 +30,7 @@ import {
   useStartWarmup,
   useUpdateNumber,
 } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatTime, formatWhen } from '@/lib/utils'
 
 /** The daily cap on each warm-up day (same as floor-notify). */
@@ -366,7 +367,10 @@ export function AddNumberSheet({
   const [step, setStep] = useState<Step>(start)
   const [id, setId] = useState<string | undefined>(existing?.id)
   const [label, setLabel] = useState('')
-  const [project, setProject] = useState('')
+  // On a project's page the number is that project's.
+  const scoped = useProjectSlug()
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const [purpose, setPurpose] = useState('')
   const n = numbers.data?.find((x) => x.id === id) ?? existing
   const projectName = (slug?: string | null) => projects.data?.find((p) => p.slug === slug)?.name ?? slug
@@ -404,17 +408,19 @@ export function AddNumberSheet({
             <Field label="Label" htmlFor="wa-label" hint="What the number is for, as people will recognise it.">
               <Input id="wa-label" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} placeholder="Lahore field crew" />
             </Field>
-            <Field label="Project" htmlFor="wa-project">
-              <Select
-                id="wa-project"
-                value={project}
-                onValueChange={setProject}
-                options={[
-                  { value: '', label: 'Not assigned yet' },
-                  ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
-                ]}
-              />
-            </Field>
+            {scoped ? null : (
+              <Field label="Project" htmlFor="wa-project">
+                <Select
+                  id="wa-project"
+                  value={project}
+                  onValueChange={setProject}
+                  options={[
+                    { value: '', label: 'Not assigned yet' },
+                    ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
+                  ]}
+                />
+              </Field>
+            )}
             <Field label="Purpose" htmlFor="wa-purpose">
               <Input id="wa-purpose" value={purpose} maxLength={200} onChange={(e) => setPurpose(e.target.value)} placeholder="Fault alerts and crew replies" />
             </Field>
@@ -430,7 +436,9 @@ export function AddNumberSheet({
           <>
             <div className="rounded-[10px] border border-divider bg-background px-3.5 py-3 text-[13px] leading-relaxed">
               <div><span className="text-muted-foreground">Label</span> {n.label}</div>
-              <div><span className="text-muted-foreground">Project</span> {projectName(n.project) ?? 'Not assigned yet'}</div>
+              {scoped ? null : (
+                <div><span className="text-muted-foreground">Project</span> {projectName(n.project) ?? 'Not assigned yet'}</div>
+              )}
               {n.purpose ? <div><span className="text-muted-foreground">Purpose</span> {n.purpose}</div> : null}
             </div>
             <LinkStep n={n} onLinked={() => setStep('linked')} />
@@ -446,7 +454,7 @@ export function AddNumberSheet({
               <h3 className="m-0 text-xl font-extrabold">Phone linked</h3>
               <p className="m-0 text-subtle">
                 <span className="font-mono text-heading">{formatPhone(n.phone)}</span> is connected to Floor
-                {n.project ? <> and assigned to {projectName(n.project)}</> : null}.
+                {n.project && !scoped ? <> and assigned to {projectName(n.project)}</> : null}.
               </p>
             </div>
             <dl className="m-0 grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 rounded-[10px] bg-background p-3.5 text-[13px]">
@@ -488,6 +496,8 @@ function pct(part: number, whole: number) {
 function EditNumberDialog({ n, open, onOpenChange }: { n: WhatsappNumber; open: boolean; onOpenChange: (o: boolean) => void }) {
   const projects = useProjects()
   const update = useUpdateNumber()
+  // On a project's page the number stays that project's.
+  const scoped = useProjectSlug()
   const [label, setLabel] = useState(n.label)
   const [purpose, setPurpose] = useState(n.purpose)
   const [project, setProject] = useState(n.project ?? '')
@@ -518,9 +528,11 @@ function EditNumberDialog({ n, open, onOpenChange }: { n: WhatsappNumber; open: 
           <Field label="Label" htmlFor="wa-e-label"><Input id="wa-e-label" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} /></Field>
           <Field label="Purpose" htmlFor="wa-e-purpose"><Input id="wa-e-purpose" value={purpose} maxLength={200} onChange={(e) => setPurpose(e.target.value)} /></Field>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
-            <Field label="Project" htmlFor="wa-e-project">
-              <Select id="wa-e-project" value={project} onValueChange={setProject} options={[{ value: '', label: 'Not assigned' }, ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name }))]} />
-            </Field>
+            {scoped ? null : (
+              <Field label="Project" htmlFor="wa-e-project">
+                <Select id="wa-e-project" value={project} onValueChange={setProject} options={[{ value: '', label: 'Not assigned' }, ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name }))]} />
+              </Field>
+            )}
             <Field label="Role" htmlFor="wa-e-role">
               <Select id="wa-e-role" value={role} onValueChange={(v) => setRole(v as 'primary' | 'backup')} options={[{ value: 'primary', label: 'Primary' }, { value: 'backup', label: 'Backup' }]} />
             </Field>
@@ -550,6 +562,7 @@ function EditNumberDialog({ n, open, onOpenChange }: { n: WhatsappNumber; open: 
 /** One number: today's sends against the cap, how it's doing, and what can be done. */
 export function NumberSheet({ n, open, onOpenChange }: { n: WhatsappNumber | undefined; open: boolean; onOpenChange: (o: boolean) => void }) {
   const projects = useProjects()
+  const scoped = useProjectSlug()
   const action = useNumberAction()
   const remove = useRemoveNumber()
   const [asking, setAsking] = useState<'skip' | 'remove' | null>(null)
@@ -569,7 +582,7 @@ export function NumberSheet({ n, open, onOpenChange }: { n: WhatsappNumber | und
         <DialogHeader>
           <DialogTitle className="font-mono text-lg">{formatPhone(n.phone) ?? n.label}</DialogTitle>
           <DialogDescription id="wa-n-desc">
-            {n.label} · {projectName ? `${projectName} ${n.role}` : 'not assigned'}
+            {n.label} · {scoped ? n.role : projectName ? `${projectName} ${n.role}` : 'not assigned'}
           </DialogDescription>
         </DialogHeader>
         <NumberBadge n={n} withNote />

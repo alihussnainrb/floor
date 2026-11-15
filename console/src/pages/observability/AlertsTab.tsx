@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type * as React from 'react'
+import { Link } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Alert as Banner } from '@/components/ui/alert'
@@ -19,7 +20,9 @@ import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type Alert, type AlertRule, type AlertSeverity, errorMessage } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import { useAlertAction, useAlerts, useDeleteAlertRule, usePutAlertRule } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { formatDuration, formatTime, formatWhen, secondsSince } from '@/lib/utils'
 
 function labelLine(a: Alert) {
@@ -232,6 +235,7 @@ function notifyText(r: AlertRule) {
 }
 
 export function AlertsTab() {
+  const slug = useProjectSlug()
   const alerts = useAlerts()
   const del = useDeleteAlertRule()
   const put = usePutAlertRule()
@@ -241,6 +245,11 @@ export function AlertsTab() {
 
   if (alerts.error) return <p className="m-0 text-destructive">{errorMessage(alerts.error)}</p>
   if (alerts.isPending) return <p className="m-0 text-muted-foreground">Loading alerts…</p>
+  // On a project's page: the alerts whose series carry this project. Rules are Floor's, shared by
+  // every project, so they show here without the controls to change them.
+  const mine = (a: Alert) => !slug || a.labels.project === slug
+  const active = alerts.data.active.filter(mine)
+  const recent = alerts.data.recent.filter(mine)
   const o = alerts.data
   const toggle = (r: AlertRule) =>
     put.mutate({
@@ -260,10 +269,19 @@ export function AlertsTab() {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="m-0 max-w-[640px] text-[13px] text-subtle">
-          Alerts go to the ops recipients through Floor's own messaging, and to each product's webhooks.
-        </p>
-        <Button onClick={() => setCreating(true)}>New alert rule</Button>
+        {slug ? (
+          <p className="m-0 max-w-[640px] text-[13px] text-subtle">
+            Alerts about {slug}: the ones whose series have project {slug}. They go to the ops recipients and to this
+            project's webhooks.
+          </p>
+        ) : (
+          <>
+            <p className="m-0 max-w-[640px] text-[13px] text-subtle">
+              Alerts go to the ops recipients through Floor's own messaging, and to each product's webhooks.
+            </p>
+            <Button onClick={() => setCreating(true)}>New alert rule</Button>
+          </>
+        )}
       </div>
 
       {!o.metrics_ok ? (
@@ -274,17 +292,28 @@ export function AlertsTab() {
         <h2 id="oa-firing" className="m-0 text-base font-bold text-heading">
           Firing now
         </h2>
-        {o.active.length === 0 ? (
+        {active.length === 0 ? (
           <Card className="px-4 py-3.5 text-[13px] text-subtle">Nothing is firing.</Card>
         ) : (
-          o.active.map((a) => <ActiveAlert key={a.id} alert={a} />)
+          active.map((a) => <ActiveAlert key={a.id} alert={a} />)
         )}
       </section>
 
       <div className="flex flex-wrap items-start gap-4">
         <Card aria-labelledby="oa-rules" className="min-w-0 flex-[999_1_600px] overflow-hidden">
-          <CardHeader>
-            <CardTitle id="oa-rules">Rules</CardTitle>
+          <CardHeader className="flex-wrap">
+            <div>
+              <CardTitle id="oa-rules">Rules</CardTitle>
+              {slug ? (
+                <p className="m-0 mt-0.5 text-[13px] text-muted-foreground">
+                  Shared across Floor: each rule watches every project. Change them in{' '}
+                  <Link to={paths.watchAlerts} className="font-semibold text-primary">
+                    Floor's alerts
+                  </Link>
+                  .
+                </p>
+              ) : null}
+            </div>
           </CardHeader>
           {put.error ? <p className="m-0 px-5 text-[13px] text-destructive">{errorMessage(put.error)}</p> : null}
           <Table stackBelow={760} className="text-[13px]">
@@ -295,9 +324,11 @@ export function AlertsTab() {
                 <TableHead>Severity</TableHead>
                 <TableHead>Notify</TableHead>
                 <TableHead>On</TableHead>
-                <TableHead>
-                  <span className="sr-only">Actions</span>
-                </TableHead>
+                {!slug ? (
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                ) : null}
               </tr>
             </TableHeader>
             <TableBody>
@@ -314,25 +345,35 @@ export function AlertsTab() {
                   <TableCell>{r.severity === 'critical' ? 'Critical' : 'Warning'}</TableCell>
                   <TableCell>{notifyText(r)}</TableCell>
                   <TableCell>
-                    <Switch
-                      checked={r.enabled}
-                      disabled={put.isPending}
-                      onCheckedChange={() => toggle(r)}
-                      aria-label={`${r.name} on`}
-                    />
+                    {slug ? (
+                      r.enabled ? (
+                        'On'
+                      ) : (
+                        <span className="text-muted-foreground">Off</span>
+                      )
+                    ) : (
+                      <Switch
+                        checked={r.enabled}
+                        disabled={put.isPending}
+                        onCheckedChange={() => toggle(r)}
+                        aria-label={`${r.name} on`}
+                      />
+                    )}
                   </TableCell>
-                  <TableCell>
-                    <div className="flex justify-end gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => setEditing(r)}>
-                        Edit
-                      </Button>
-                      {!r.builtin ? (
-                        <Button size="sm" variant="danger-outline" onClick={() => setDeleting(r)}>
-                          Delete
+                  {!slug ? (
+                    <TableCell>
+                      <div className="flex justify-end gap-2">
+                        <Button size="sm" variant="secondary" onClick={() => setEditing(r)}>
+                          Edit
                         </Button>
-                      ) : null}
-                    </div>
-                  </TableCell>
+                        {!r.builtin ? (
+                          <Button size="sm" variant="danger-outline" onClick={() => setDeleting(r)}>
+                            Delete
+                          </Button>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                  ) : null}
                 </TableRow>
               ))}
             </TableBody>
@@ -357,13 +398,21 @@ export function AlertsTab() {
             </div>
           )}
           <div className="rounded-[10px] border border-divider px-3 py-2.5 text-[13px]">
-            <div className="font-bold text-heading">Project webhooks</div>
-            <div className="text-muted-foreground">alert.fired / alert.resolved to each product</div>
+            {slug ? (
+              <Link to={paths.webhooks(slug)} className="font-bold text-heading no-underline hover:text-primary">
+                This project's webhooks
+              </Link>
+            ) : (
+              <div className="font-bold text-heading">Project webhooks</div>
+            )}
+            <div className="text-muted-foreground">
+              alert.fired / alert.resolved {slug ? 'for rules that notify the project webhook' : 'to each product'}
+            </div>
           </div>
-          {o.recent.length ? (
+          {recent.length ? (
             <div className="flex flex-col gap-1 border-t border-divider pt-2.5 text-[13px]">
               <div className="font-semibold text-heading">Resolved today</div>
-              {o.recent.slice(0, 6).map((a) => (
+              {recent.slice(0, 6).map((a) => (
                 <div key={a.id} className="text-subtle">
                   {a.summary} <span className="text-muted-foreground">· {formatWhen(a.resolved_at!)}</span>
                 </div>

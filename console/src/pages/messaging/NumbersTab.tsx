@@ -18,6 +18,7 @@ import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { errorMessage } from '@/lib/api'
 import { useNumbers, useProjects } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { formatWhen } from '@/lib/utils'
 
 const STATUSES = [
@@ -35,14 +36,17 @@ const TROUBLE = ['reconnecting', 'disconnected', 'logged_out', 'banned']
 export function NumbersTab() {
   const numbers = useNumbers()
   const projects = useProjects()
+  // On a project's page, only its own numbers (not unassigned ones).
+  const scoped = useProjectSlug()
   const [query, setQuery] = useState('')
-  const [project, setProject] = useState('')
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const [status, setStatus] = useState('')
   const [adding, setAdding] = useState(false)
   const [addKey, setAddKey] = useState(0)
   const [openId, setOpenId] = useState<string | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
-  const all = numbers.data ?? []
+  const all = (numbers.data ?? []).filter((n) => !scoped || n.project === scoped)
   const projectName = (slug?: string | null) => projects.data?.find((p) => p.slug === slug)?.name ?? slug
   const q = query.trim().toLowerCase().replace(/\s/g, '')
   const list = all.filter(
@@ -59,8 +63,12 @@ export function NumbersTab() {
   return (
     <>
       <MessagingHeader
-        title="WhatsApp numbers"
-        description="Phones linked through OpenWA. Products send with the messages API and get replies on their webhooks; Floor picks the number, paces sends and fails over to backups."
+        title={scoped ? 'WhatsApp' : 'WhatsApp numbers'}
+        description={
+          scoped
+            ? 'The numbers this project sends from.'
+            : 'Phones linked through OpenWA. Products send with the messages API and get replies on their webhooks; Floor picks the number, paces sends and fails over to backups.'
+        }
         actions={
           <Button onClick={openAdd}>
             <PlusIcon className="size-4" />
@@ -81,18 +89,20 @@ export function NumbersTab() {
             placeholder="Filter by number or label"
             className="max-w-[360px] min-w-0 flex-[1_1_240px]"
           />
-          <div className="w-[190px]">
-            <Select
-              aria-label="Project"
-              value={project}
-              onValueChange={setProject}
-              options={[
-                { value: '', label: 'All projects' },
-                ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
-                { value: '-', label: 'Not assigned' },
-              ]}
-            />
-          </div>
+          {scoped ? null : (
+            <div className="w-[190px]">
+              <Select
+                aria-label="Project"
+                value={project}
+                onValueChange={setProject}
+                options={[
+                  { value: '', label: 'All projects' },
+                  ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
+                  { value: '-', label: 'Not assigned' },
+                ]}
+              />
+            </div>
+          )}
           <div className="w-[190px]">
             <Select aria-label="Status" value={status} onValueChange={setStatus} options={STATUSES} />
           </div>
@@ -108,7 +118,8 @@ export function NumbersTab() {
           <h2 className="m-0 text-base font-bold">No WhatsApp numbers yet</h2>
           <p className="m-0 max-w-[600px] text-subtle">
             Link a phone with a dedicated SIM by scanning a QR code or typing a pairing code. Floor warms it
-            up over 14 days, then products send through it with the messages API.
+            up over 14 days, then {scoped ? 'this project sends' : 'products send'} through it with the
+            messages API.
           </p>
           <Button onClick={openAdd}>
             <PlusIcon className="size-4" />
@@ -123,7 +134,7 @@ export function NumbersTab() {
             <TableHeader>
               <TableRow>
                 <TableHead>Number</TableHead>
-                <TableHead>Project</TableHead>
+                {scoped ? null : <TableHead>Project</TableHead>}
                 <TableHead>Status</TableHead>
                 <TableHead>Sent today</TableHead>
                 <TableHead>Last activity</TableHead>
@@ -152,13 +163,18 @@ export function NumbersTab() {
                       <div className={`font-mono text-[13px] font-medium ${n.phone ? 'text-heading' : 'text-subtle'}`}>
                         {formatPhone(n.phone) ?? 'Not linked yet'}
                       </div>
-                      <div className="text-[13px] text-muted-foreground">{n.label}</div>
+                      <div className="text-[13px] text-muted-foreground">
+                        {n.label}
+                        {scoped && n.role === 'backup' ? ' · backup' : null}
+                      </div>
                     </button>
                   </TableCell>
-                  <TableCell className={n.project ? '' : 'text-muted-foreground'}>
-                    {n.project ? projectName(n.project) : 'Not assigned'}
-                    {n.project && n.role === 'backup' ? <span className="text-muted-foreground"> · backup</span> : null}
-                  </TableCell>
+                  {scoped ? null : (
+                    <TableCell className={n.project ? '' : 'text-muted-foreground'}>
+                      {n.project ? projectName(n.project) : 'Not assigned'}
+                      {n.project && n.role === 'backup' ? <span className="text-muted-foreground"> · backup</span> : null}
+                    </TableCell>
+                  )}
                   <TableCell>
                     <NumberBadge n={n} withNote />
                   </TableCell>

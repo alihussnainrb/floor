@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useOutletContext } from 'react-router'
+import { Link } from 'react-router'
 
 import { NewOrgDialog } from '@/components/identity/NewOrgDialog'
 import { OperatorChip, RoleChip } from '@/components/identity/RoleChip'
@@ -17,6 +17,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { errorMessage, type User } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import { useOrgs, useProjects, useUsers } from '@/lib/queries'
 import { daysUntil, formatWhen } from '@/lib/utils'
 
@@ -38,11 +39,10 @@ export function UserStatusCell({ user }: { user: User }) {
   )
 }
 
-export function UsersTab() {
+export function UsersTab({ onInvite }: { onInvite: () => void }) {
   const users = useUsers()
   const orgs = useOrgs()
   const projects = useProjects()
-  const { openInvite } = useOutletContext<{ openInvite: () => void }>()
   const [query, setQuery] = useState('')
   const [org, setOrg] = useState('')
   const [project, setProject] = useState('')
@@ -105,7 +105,7 @@ export function UsersTab() {
                 No accounts yet. Invite yourself as a platform operator, then sign in with your
                 email instead of the admin token.
               </p>
-              <Button variant="secondary" size="sm" onClick={openInvite}>
+              <Button variant="secondary" size="sm" onClick={onInvite}>
                 Invite the first user
               </Button>
             </div>
@@ -126,7 +126,7 @@ export function UsersTab() {
                   <TableRow key={u.id} className="hover:bg-[#FBFCFC]">
                     <TableCell className="py-3">
                       <Link
-                        to={`/identity/users/${u.id}`}
+                        to={paths.person(u.id)}
                         className={
                           u.status === 'disabled'
                             ? 'text-sm font-bold text-subtle no-underline hover:text-primary'
@@ -141,7 +141,14 @@ export function UsersTab() {
                     <TableCell className="py-3">
                       {u.operator ? <OperatorChip /> : null}
                       {u.roles.map((r) => (
-                        <RoleChip key={r.project} project={r.project} role={r.role} />
+                        <Link
+                          key={r.project}
+                          to={paths.access(r.project)}
+                          aria-label={`${r.project} ${r.role}: sign-in and access`}
+                          className="no-underline hover:opacity-80"
+                        >
+                          <RoleChip project={r.project} role={r.role} />
+                        </Link>
                       ))}
                       {!u.operator && u.roles.length === 0 ? (
                         <span className="text-muted-foreground">None</span>
@@ -194,7 +201,7 @@ export function UsersTab() {
             </li>
           ))}
         </ul>
-        <Link to="/identity/orgs" className="text-[13px] font-semibold text-primary">
+        <Link to={paths.orgs} className="text-[13px] font-semibold text-primary">
           Manage organizations
         </Link>
       </Card>

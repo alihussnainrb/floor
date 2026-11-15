@@ -4,7 +4,6 @@ import { Link } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { projectColor } from '@/components/ProjectAvatar'
 import { AddSigningKeyDialog, UploadReleaseDialog } from '@/components/releases/ReleaseDialogs'
 import { kindLabel, releaseName, RolloutSummary, SignatureCell } from '@/components/releases/shared'
 import { Badge } from '@/components/ui/badge'
@@ -13,7 +12,9 @@ import { Card } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { errorMessage, type Release, type SigningKey } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import { useProjects, useReleases, useRevokeSigningKey, useSigningKeys } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatBytes, formatDate, formatWhen } from '@/lib/utils'
 
 type TabId = 'all' | 'firmware' | 'model' | 'keys'
@@ -52,7 +53,6 @@ function ReleasesTable({ rows }: { rows: Release[] }) {
         <tr>
           <TableHead>Release</TableHead>
           <TableHead>Kind</TableHead>
-          <TableHead>Project</TableHead>
           <TableHead>Channel</TableHead>
           <TableHead>Signature</TableHead>
           <TableHead>Rollout</TableHead>
@@ -63,7 +63,7 @@ function ReleasesTable({ rows }: { rows: Release[] }) {
         {rows.map((r) => (
           <TableRow key={r.id} className="hover:bg-[#FBFCFC]">
             <TableCell className="py-3">
-              <Link to={`/releases/${r.project}/${r.id}`} className="font-bold no-underline">
+              <Link to={paths.release(r.project, r.id)} className="font-bold no-underline">
                 {releaseName(r)}
               </Link>
               <div className="text-muted-foreground">
@@ -72,9 +72,6 @@ function ReleasesTable({ rows }: { rows: Release[] }) {
               </div>
             </TableCell>
             <TableCell>{kindLabel[r.kind]}</TableCell>
-            <TableCell className="font-mono" style={{ color: projectColor(r.project) }}>
-              {r.project}
-            </TableCell>
             <TableCell>{r.channel}</TableCell>
             <TableCell>
               <SignatureCell release={r} />
@@ -94,31 +91,37 @@ function ReleasesTable({ rows }: { rows: Release[] }) {
 }
 
 function SigningKeys() {
+  const scoped = useProjectSlug()
   const projects = useProjects()
-  const slugs = (projects.data ?? []).map((p) => p.slug)
+  const slugs = scoped ? [scoped] : (projects.data ?? []).map((p) => p.slug)
   const results = useSigningKeys(slugs)
   const revoke = useRevokeSigningKey()
-  const [project, setProject] = useState('')
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const [adding, setAdding] = useState(false)
   const [revoking, setRevoking] = useState<SigningKey | null>(null)
 
   const keys = results.flatMap((r) => r.data ?? []).filter((k) => !project || k.project === project)
   const error = results.find((r) => r.error)?.error
-  const loading = projects.isPending || results.some((r) => r.isPending)
+  const loading = (!scoped && projects.isPending) || results.some((r) => r.isPending)
 
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <Select
-          aria-label="Project"
-          value={project}
-          onValueChange={setProject}
-          className="min-w-40"
-          options={[
-            { value: '', label: 'All projects' },
-            ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
-          ]}
-        />
+        {scoped ? (
+          <p className="m-0 text-[13px] text-subtle">Releases must be signed with one of these keys.</p>
+        ) : (
+          <Select
+            aria-label="Project"
+            value={project}
+            onValueChange={setProject}
+            className="min-w-40"
+            options={[
+              { value: '', label: 'All projects' },
+              ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
+            ]}
+          />
+        )}
         <Button variant="secondary" disabled={!project} onClick={() => setAdding(true)}>
           {project ? 'Add signing key' : 'Choose a project to add a key'}
         </Button>
@@ -130,14 +133,13 @@ function SigningKeys() {
           <p className="m-0 p-5 text-muted-foreground">Loading keys…</p>
         ) : keys.length === 0 ? (
           <p className="m-0 p-5 text-[13px] text-subtle">
-            No signing keys{project ? ' in this project' : ''}. Releases can't be verified until a project has one.
+            No signing keys yet. Releases can't be verified until this project has one.
           </p>
         ) : (
           <Table stackBelow={760} className="text-[13px]">
             <TableHeader>
               <tr>
                 <TableHead>Key</TableHead>
-                <TableHead>Project</TableHead>
                 <TableHead>Fingerprint (SHA-256)</TableHead>
                 <TableHead>Added</TableHead>
                 <TableHead>
@@ -151,9 +153,6 @@ function SigningKeys() {
                   <TableCell className="font-mono font-medium text-heading">
                     {k.name}{' '}
                     {k.revoked_at ? <Badge tone="neutral">Revoked {formatDate(k.revoked_at)}</Badge> : null}
-                  </TableCell>
-                  <TableCell className="font-mono" style={{ color: projectColor(k.project) }}>
-                    {k.project}
                   </TableCell>
                   <TableCell className="font-mono break-all" title={k.fingerprint}>
                     {k.fingerprint.slice(0, 16)}…{k.fingerprint.slice(-8)}
@@ -190,10 +189,11 @@ function SigningKeys() {
 }
 
 export function ReleasesList() {
+  const scoped = useProjectSlug()
   const releases = useReleases()
   const [tab, setTab] = useState<TabId>('all')
   const [uploading, setUploading] = useState(false)
-  const all = releases.data ?? []
+  const all = (releases.data ?? []).filter((r) => !scoped || r.project === scoped)
   const firmware = all.filter((r) => r.kind === 'firmware')
   const models = all.filter((r) => r.kind === 'model')
   const rows = tab === 'firmware' ? firmware : tab === 'model' ? models : all
@@ -202,7 +202,7 @@ export function ReleasesList() {
     <>
       <PageHeader
         title="Releases"
-        description="Signed firmware and edge AI models. Product CI builds and signs them; Floor checks the signature, stores them and rolls them out in rings."
+        description="This project's signed firmware and edge AI models. CI builds and signs them; Floor checks the signature, stores them and rolls them out in rings."
         actions={
           <Button onClick={() => setUploading(true)}>
             <UploadIcon className="size-[18px]" aria-hidden="true" />
@@ -255,7 +255,7 @@ export function ReleasesList() {
           </p>
         </div>
         <code className="min-w-0 flex-[1_1_460px] rounded-lg bg-navy px-3.5 py-3 font-mono text-[13px] leading-[1.7] break-all text-[#E5EAEE]">
-          floor releases upload sl sl-gateway 3.0.12 build/gw.bin --sig build/gw.bin.sig --channel beta
+          floor releases upload {scoped ?? '<project>'} sl-gateway 3.0.12 build/gw.bin --sig build/gw.bin.sig --channel beta
         </code>
       </Card>
 

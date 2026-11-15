@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { errorMessage, type ServiceStatus } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import { useSetAdminToken, useSettings } from '@/lib/queries'
 import { formatDate, formatDuration, formatWhen, secondsSince } from '@/lib/utils'
 
@@ -49,7 +50,7 @@ export function PlatformTab() {
         >
           <TriangleAlertIcon className="size-5 shrink-0 text-warning" aria-hidden="true" />
           <p className="m-0 flex-[1_1_400px] text-warning-ink">
-            <strong>The bootstrap admin token is still on.</strong> Now that people sign in through Identity, turn it off
+            <strong>The bootstrap admin token is still on.</strong> Now that people sign in with their own accounts, turn it off
             so the only way in is a named account.
           </p>
           <Button variant="secondary" onClick={() => setTurningOff(true)}>
@@ -120,8 +121,8 @@ export function PlatformTab() {
                   'Token signing',
                   `ES256 · ${s.signing_keys} key${s.signing_keys === 1 ? '' : 's'} in the JWKS${s.signing_key_since ? ` · newest from ${formatDate(s.signing_key_since)}` : ''}`,
                 ],
-                ['Webhook secrets', <span key="w">One per endpoint · rotate from <Link to="/webhooks">Webhooks</Link></span>],
-                ['Release signing', <span key="r">Per project · from <Link to="/releases">Releases</Link></span>],
+                ['Webhook secrets', "One per endpoint · rotate them from the project's webhooks"],
+                ['Release signing', "One per project · from the project's releases"],
               ]}
             />
           </CardContent>
@@ -131,7 +132,7 @@ export function PlatformTab() {
           <CardHeader>
             <CardTitle id="sp-access">Access</CardTitle>
             <Button size="sm" variant="secondary" asChild>
-              <Link to="/identity" className="no-underline">
+              <Link to={paths.people} className="no-underline">
                 Invite an operator
               </Link>
             </Button>

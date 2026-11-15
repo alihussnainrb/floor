@@ -8,7 +8,7 @@ export function NotFound() {
       <h1 className="m-0 text-[28px] font-extrabold">Page not found</h1>
       <p className="m-0 text-subtle">There's nothing at this address in the Floor console.</p>
       <Button variant="secondary" asChild>
-        <Link to="/">Go to Overview</Link>
+        <Link to="/">Go to Floor</Link>
       </Button>
     </div>
   )

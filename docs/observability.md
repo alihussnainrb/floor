@@ -1,7 +1,9 @@
 # Observability, alerts and the audit log
 
-The console's **Observability** pages read logs and metrics through floord. Its **Settings**
-pages show how Floor is set up and every change made through the API. The parts:
+The console's **Watch** pages read logs and alerts through floord: under Floor itself for
+everything, and on each project's pages for that project only. **Floor itself › Server** shows
+the metrics, and **Settings** and **Audit log** show how Floor is set up and every change made
+through the API. The parts:
 
 - **Logs** live in VictoriaLogs (14 days). floord ships its own and its workers' lines
   directly. On a server it also follows the system journal (`[observability] journal`), so the

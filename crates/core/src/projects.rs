@@ -12,6 +12,7 @@ struct ProjectRow {
     slug: String,
     name: String,
     hostnames: Vec<String>,
+    color: Option<String>,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
 }
@@ -23,6 +24,7 @@ impl From<ProjectRow> for Project {
             slug: r.slug,
             name: r.name,
             hostnames: r.hostnames,
+            color: r.color,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -33,7 +35,7 @@ impl From<ProjectRow> for Project {
 macro_rules! select_projects {
     ($tail:literal) => {
         concat!(
-            "SELECT p.id, p.slug, p.name, p.created_at, p.updated_at,
+            "SELECT p.id, p.slug, p.name, p.color, p.created_at, p.updated_at,
                     COALESCE(array_agg(h.hostname ORDER BY h.hostname)
                              FILTER (WHERE h.hostname IS NOT NULL), '{}') AS hostnames
              FROM core.projects p
@@ -94,14 +96,23 @@ pub async fn update(db: &PgPool, slug: &str, input: UpdateProject) -> Result<Pro
         validate::project_name(name)?;
     }
     let hostnames = input.hostnames.map(normalize_hostnames).transpose()?;
+    // "" goes back to the colour picked from the slug.
+    let color = input.color.map(|c| c.trim().to_ascii_lowercase());
+    if let Some(c) = color.as_deref().filter(|c| !c.is_empty()) {
+        validate::color(c)?;
+    }
 
     let mut tx = db.begin().await?;
     let id: Uuid = sqlx::query_scalar(
-        "UPDATE core.projects SET name = COALESCE($2, name), updated_at = now()
+        "UPDATE core.projects SET name = COALESCE($2, name),
+                color = CASE WHEN $3 THEN NULLIF($4, '') ELSE color END,
+                updated_at = now()
          WHERE slug = $1 RETURNING id",
     )
     .bind(slug)
     .bind(input.name.as_deref().map(str::trim))
+    .bind(color.is_some())
+    .bind(color.as_deref())
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| Error::not_found(format!("project {slug:?} not found")))?;

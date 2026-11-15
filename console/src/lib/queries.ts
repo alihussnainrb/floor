@@ -4,6 +4,8 @@ import {
   api,
   mapsApi,
   type CreateMapKey,
+  type CreateRoute,
+  type UpdateRoute,
   type Device,
   type MapLayerPatch,
   type CreateClaimCodes,
@@ -65,7 +67,7 @@ export const keys = {
   ingest: ['ingest'] as const,
   webhooks: ['webhooks'] as const,
   messaging: ['messaging'] as const,
-  messages: (status: string) => ['messaging', 'messages', status] as const,
+  messages: (status: string, project = '') => ['messaging', 'messages', status, project] as const,
   message: (id: string) => ['messaging', 'message', id] as const,
   messageStats: ['messaging', 'stats'] as const,
   templates: ['messaging', 'templates'] as const,
@@ -73,7 +75,7 @@ export const keys = {
   suppressions: ['messaging', 'suppressions'] as const,
   numbers: ['messaging', 'numbers'] as const,
   numberLink: (id: string) => ['messaging', 'numbers', id, 'link'] as const,
-  deliveries: (status: string) => ['webhooks', 'deliveries', status] as const,
+  deliveries: (status: string, project = '') => ['webhooks', 'deliveries', status, project] as const,
   delivery: (id: string) => ['webhooks', 'delivery', id] as const,
 }
 
@@ -316,6 +318,17 @@ export function usePendingDeviceCount() {
     refetchInterval: 60_000,
     staleTime: 30_000,
     select: (list) => list.filter((d) => d.status === 'pending').length,
+  })
+}
+
+/** The devices waiting to join, for the top bar's badge (polled once a minute). */
+export function usePendingDevices() {
+  return useQuery({
+    queryKey: keys.devices,
+    queryFn: () => api.listDevices(),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    select: (list) => list.filter((d) => d.status === 'pending'),
   })
 }
 
@@ -576,10 +589,11 @@ export function useWebhooks() {
   return useQuery({ queryKey: keys.webhooks, queryFn: api.webhooks, refetchInterval: 10_000 })
 }
 
-export function useDeliveries(status: DeliveryStatus | '') {
+/** The latest deliveries, every project's or (with `project`) one project's. */
+export function useDeliveries(status: DeliveryStatus | '', project?: string) {
   return useQuery({
-    queryKey: keys.deliveries(status),
-    queryFn: () => api.deliveries({ status: status || undefined, limit: 200 }),
+    queryKey: keys.deliveries(status, project),
+    queryFn: () => api.deliveries({ status: status || undefined, project, limit: 200 }),
     refetchInterval: 5_000,
   })
 }
@@ -624,14 +638,15 @@ export function useRedeliver() {
   return useDataMutation(keys.webhooks, (v: { slug: string; id: string }) => api.redeliver(v.slug, v.id))
 }
 
-export function useRedeliverFailed() {
-  return useDataMutation(keys.webhooks, () => api.redeliverFailed())
+export function useRedeliverFailed(project?: string) {
+  return useDataMutation(keys.webhooks, () => api.redeliverFailed(project))
 }
 
-export function useMessages(status: string) {
+/** The latest messages, every project's or (with `project`) one project's. */
+export function useMessages(status: string, project?: string) {
   return useQuery({
-    queryKey: keys.messages(status),
-    queryFn: () => api.messages({ status: status || undefined, limit: 200 }),
+    queryKey: keys.messages(status, project),
+    queryFn: () => api.messages({ status: status || undefined, project, limit: 200 }),
     refetchInterval: 5_000,
   })
 }
@@ -800,6 +815,35 @@ export function useWorkerLogs(slug: string, name: string) {
 
 export function useGatewayRoutes() {
   return useQuery({ queryKey: ['gateway', 'routes'], queryFn: api.gatewayRoutes, staleTime: 30_000 })
+}
+
+export function useGatewayOverview() {
+  return useQuery({ queryKey: ['gateway', 'overview'], queryFn: api.gatewayOverview, refetchInterval: 30_000 })
+}
+
+export function useCertificates() {
+  return useQuery({ queryKey: ['gateway', 'certificates'], queryFn: api.gatewayCertificates, refetchInterval: 30_000 })
+}
+
+function useGatewayMutation<V>(fn: (v: V) => Promise<unknown>) {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: fn, onSuccess: () => qc.invalidateQueries({ queryKey: ['gateway'] }) })
+}
+
+export function useCreateRoute() {
+  return useGatewayMutation((body: CreateRoute) => api.createRoute(body))
+}
+
+export function useUpdateRoute() {
+  return useGatewayMutation(({ id, body }: { id: string; body: UpdateRoute }) => api.updateRoute(id, body))
+}
+
+export function useDeleteRoute() {
+  return useGatewayMutation((id: string) => api.deleteRoute(id))
+}
+
+export function useRenewCertificate() {
+  return useGatewayMutation((hostname: string) => api.renewCertificate(hostname))
 }
 
 export function useCronEntries() {

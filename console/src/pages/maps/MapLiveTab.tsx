@@ -1,10 +1,12 @@
 import { XIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
 
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { useMediaQuery } from '@/lib/media'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { MapView, type LiveState } from '@/components/maps/MapView'
+import { layersFor } from '@/components/maps/scope'
 import { firstPosition, Pie, statusLook } from '@/components/maps/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,7 +14,9 @@ import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { currentToken, errorMessage, mapsApi, type MapFeature, type MapLayer } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import { useDeleteMapThing, useMapLayers, useMapOwners, useMapsStatus, useMapThing } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { formatWhen } from '@/lib/utils'
 import { useQuery } from '@tanstack/react-query'
 
@@ -30,12 +34,13 @@ function LivePill({ state, perMinute, listeners }: { state: LiveState; perMinute
   )
 }
 
-function Search({ onFound }: { onFound: (f: MapFeature) => void }) {
+function Search({ layers, onFound }: { layers?: string; onFound: (f: MapFeature) => void }) {
   const [q, setQ] = useState('')
   const term = q.trim()
   const found = useQuery({
-    queryKey: ['maps', 'search', term],
-    queryFn: () => mapsApi.features({ q: term, limit: 8 }),
+    queryKey: ['maps', 'search', term, layers ?? ''],
+    // `layers` is set on a project's map: '' then means it has none to search.
+    queryFn: () => (layers === '' ? Promise.resolve([]) : mapsApi.features({ q: term, layers, limit: 8 })),
     enabled: term.length >= 2,
   })
   return (
@@ -202,27 +207,47 @@ function ThingPanel({ fid, layers, onClose }: { fid: string; layers: MapLayer[];
 }
 
 export function MapLiveTab() {
+  const slug = useProjectSlug()
   const status = useMapsStatus()
   const layers = useMapLayers()
+  const owners = useMapOwners()
   const token = currentToken()
   const [hidden, setHidden] = useState<Set<string>>(() => new Set())
   const [selected, setSelected] = useState<string | null>(null)
   const wide = useMediaQuery('(min-width: 900px)')
   const [focus, setFocus] = useState<{ lng: number; lat: number; zoom?: number; key: number } | null>(null)
   const [view, setView] = useState<{ zoom: number; center: [number, number] } | null>(null)
+  // On a project's map: its own layers and the ones shared with it. The rest stay hidden.
+  const ready = !!layers.data && (!slug || !!owners.data)
+  const shown = useMemo(
+    () => (ready && layers.data ? layersFor(layers.data, owners.data, slug) : []),
+    [ready, layers.data, owners.data, slug],
+  )
+  const shownLayers = useMemo(() => shown.map((s) => s.layer), [shown])
+  const scope = slug ? shownLayers.map((l) => l.id).join(',') : undefined
+  const outside = useMemo(() => {
+    const ids = new Set(shownLayers.map((l) => l.id))
+    return (layers.data ?? []).filter((l) => !ids.has(l.id)).map((l) => l.id)
+  }, [layers.data, shownLayers])
+  const hiddenOnMap = useMemo(() => (outside.length ? new Set([...hidden, ...outside]) : hidden), [hidden, outside])
   // Where the things are: the map opens on them rather than the whole map data area.
   const placed = useQuery({
-    queryKey: ['maps', 'extent'],
-    queryFn: () => mapsApi.features({ limit: 5000 }),
+    queryKey: ['maps', 'extent', scope ?? ''],
+    queryFn: () => (scope === '' ? Promise.resolve([]) : mapsApi.features({ layers: scope, limit: 5000 })),
     staleTime: 5 * 60_000,
+    enabled: ready,
   })
   const [live, setLive] = useState<{ state: LiveState; perMinute: number }>({ state: 'connecting', perMinute: 0 })
   const [basemap, setBasemap] = useState<{ ok: boolean; why?: string } | null>(null)
   const data = status.data?.data
   const bbox = useMemo(() => {
     const things = placed.data ?? []
-    // A product's things first; the platform's signals can cover a whole country.
-    const own = things.filter((f) => !f.properties.layer.startsWith('maps.'))
+    // A product's things first (on a project's map, its own); the platform's signals can cover a
+    // whole country.
+    const mine = new Set(shown.filter((s) => s.own).map((s) => s.layer.id))
+    const own = things.filter((f) =>
+      slug ? mine.has(f.properties.layer) : !f.properties.layer.startsWith('maps.'),
+    )
     const at = (own.length ? own : things)
       .map((f) => firstPosition(f.geometry.coordinates))
       .filter((p): p is [number, number] => !!p)
@@ -236,10 +261,12 @@ export function MapLiveTab() {
       ] as [number, number, number, number]
     }
     return data?.ok ? data.area.bbox : undefined
-  }, [placed.data, data])
+  }, [placed.data, data, shown, slug])
 
-  if (status.error) return <p className="m-0 text-destructive">{errorMessage(status.error)}</p>
-  if (!status.data || !layers.data || !token || placed.isPending) return <p className="m-0 text-muted-foreground">Loading the map…</p>
+  const error = status.error ?? layers.error ?? (slug ? owners.error : null)
+  if (error) return <p className="m-0 text-destructive">{errorMessage(error)}</p>
+  if (!status.data || !layers.data || !ready || !token || placed.isPending)
+    return <p className="m-0 text-muted-foreground">Loading the map…</p>
 
   const toggle = (id: string) =>
     setHidden((h) => {
@@ -261,12 +288,14 @@ export function MapLiveTab() {
       </div>
       {basemap && !basemap.ok ? (
         <div role="status" className="rounded-[10px] border border-warning-border bg-warning-bg px-4 py-3 text-[13px] text-warning-ink">
-          No basemap: {basemap.why}. Things are drawn on a plain ground until map data is on the server (Map data tab).
+          No basemap: {basemap.why}. Things are drawn on a plain ground until map data is on the server (
+          <Link to={paths.maps}>Maps</Link>).
         </div>
       ) : null}
       <div className="flex flex-wrap items-stretch gap-4">
         <Card aria-label="Layers on the map" className="flex max-w-[300px] flex-[1_1_240px] flex-col gap-1 p-4">
           <Search
+            layers={scope}
             onFound={(f) => {
               const at = firstPosition(f.geometry.coordinates)
               if (at) setFocus({ lng: at[0], lat: at[1], key: Date.now() })
@@ -274,7 +303,12 @@ export function MapLiveTab() {
             }}
           />
           <div className={`${SECTION} pt-3 pb-1`}>LAYERS</div>
-          {layers.data.map((l) => (
+          {slug && shown.length === 0 ? (
+            <p className="m-0 px-2 text-[13px] text-subtle">
+              No layers yet. The project's server key makes them, and other products can share theirs.
+            </p>
+          ) : null}
+          {shown.map(({ layer: l, own }) => (
             <label
               key={l.id}
               htmlFor={`layer-${l.id}`}
@@ -284,13 +318,16 @@ export function MapLiveTab() {
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold text-heading">{l.name}</span>
                 <span className="block font-mono text-xs text-muted-foreground">{l.id}</span>
+                {!own ? <span className="block text-xs text-muted-foreground">Shared by {l.owner_name}</span> : null}
               </span>
               <span className="text-xs text-subtle">{l.things.toLocaleString('en-US')}</span>
             </label>
           ))}
-          <p className="m-0 pt-3 text-xs text-muted-foreground">
-            Signalised junctions show only here: a product's map draws the ones it runs through its own layer.
-          </p>
+          {!slug ? (
+            <p className="m-0 pt-3 text-xs text-muted-foreground">
+              Signalised junctions show only here: a product's map draws the ones it runs through its own layer.
+            </p>
+          ) : null}
         </Card>
 
         <section
@@ -301,8 +338,8 @@ export function MapLiveTab() {
           <MapView
             base={status.data.public_url}
             token={token}
-            layers={layers.data}
-            hidden={hidden}
+            layers={shownLayers}
+            hidden={hiddenOnMap}
             bbox={bbox}
             focus={focus}
             onSelect={setSelected}
@@ -312,7 +349,7 @@ export function MapLiveTab() {
           />
           {(() => {
             const away = view
-              ? layers.data.filter((l) => !hidden.has(l.id) && l.things > 0 && view.zoom < l.style.minzoom)
+              ? shownLayers.filter((l) => !hidden.has(l.id) && l.things > 0 && view.zoom < l.style.minzoom)
               : []
             if (!view || !away.length) return null
             const from = Math.max(...away.map((l) => l.style.minzoom))

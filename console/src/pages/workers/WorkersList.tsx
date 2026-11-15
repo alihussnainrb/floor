@@ -1,10 +1,7 @@
-import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { PageHeader } from '@/components/layout/PageHeader'
-import { projectColor } from '@/components/ProjectAvatar'
 import { Card } from '@/components/ui/card'
-import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   errorRate,
@@ -13,7 +10,9 @@ import {
   workerTriggers,
 } from '@/components/workers/shared'
 import { errorMessage } from '@/lib/api'
-import { useCronEntries, useGatewayRoutes, useProjects, useWorkers } from '@/lib/queries'
+import { paths } from '@/lib/paths'
+import { useCronEntries, useGatewayRoutes, useWorkers } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { formatWhen } from '@/lib/utils'
 
 function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint: string }) {
@@ -30,11 +29,9 @@ export function WorkersList() {
   const workers = useWorkers()
   const routes = useGatewayRoutes()
   const cron = useCronEntries()
-  const projects = useProjects()
-  const [project, setProject] = useState('')
+  const scoped = useProjectSlug()
 
-  const all = workers.data ?? []
-  const rows = all.filter((w) => !project || w.project === project)
+  const all = (workers.data ?? []).filter((w) => !scoped || w.project === scoped)
   const runs = all.reduce((n, w) => n + w.invocations_24h, 0)
   const errors = all.reduce((n, w) => n + w.errors_24h, 0)
 
@@ -42,26 +39,13 @@ export function WorkersList() {
     <>
       <PageHeader
         title="Workers"
-        description="Small Rust functions compiled to WebAssembly. They answer HTTP routes and take queue jobs (cron puts jobs on a queue), with Floor's KV, SQL, messaging and secrets built in."
+        description="This project's small Rust functions, compiled to WebAssembly. They answer HTTP routes and take queue jobs (cron puts jobs on a queue), with Floor's KV, SQL, messaging and secrets built in."
         actions={
           <code className="rounded-lg bg-navy px-3.5 py-2.5 font-mono text-[13px] text-[#E5EAEE]">
-            floor workers deploy &lt;project&gt; &lt;name&gt; app.wasm
+            floor workers deploy {scoped ?? '<project>'} &lt;name&gt; app.wasm
           </code>
         }
       />
-
-      <div className="flex flex-wrap gap-2.5">
-        <Select
-          aria-label="Project"
-          value={project}
-          onValueChange={setProject}
-          className="min-w-40"
-          options={[
-            { value: '', label: 'All projects' },
-            ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
-          ]}
-        />
-      </div>
 
       <Card aria-label="Workers" className="overflow-hidden">
         {workers.error ? (
@@ -73,8 +57,6 @@ export function WorkersList() {
             No workers yet. Build one with <span className="font-mono">cargo build --target wasm32-wasip2</span>{' '}
             and deploy it with <span className="font-mono">floor workers deploy</span>; see docs/workers.md.
           </p>
-        ) : rows.length === 0 ? (
-          <p className="m-0 p-5 text-subtle">No workers in this project.</p>
         ) : (
           <Table stackBelow={900} className="text-[13px]">
             <TableHeader>
@@ -88,24 +70,21 @@ export function WorkersList() {
               </tr>
             </TableHeader>
             <TableBody>
-              {rows.map((w) => {
+              {all.map((w) => {
                 const triggers = workerTriggers(w, routes.data ?? [], cron.data?.entries ?? [])
                 const rate = w.invocations_24h ? w.errors_24h / w.invocations_24h : 0
                 return (
                   <TableRow key={w.id} className="hover:bg-[#FBFCFC]">
                     <TableCell className="py-3">
                       <Link
-                        to={`/workers/${w.project}/${w.name}`}
+                        to={paths.worker(w.project, w.name)}
                         className="font-mono font-medium no-underline"
                       >
                         {w.name}
                       </Link>
-                      <div className="text-muted-foreground">
-                        <span className="font-mono" style={{ color: projectColor(w.project) }}>
-                          {w.project}
-                        </span>
-                        {w.active_version !== null ? ` · v${w.active_version}` : ''}
-                      </div>
+                      {w.active_version !== null ? (
+                        <div className="text-muted-foreground">v{w.active_version}</div>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       {triggers.length ? (

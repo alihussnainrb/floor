@@ -4,7 +4,6 @@ import { Link } from 'react-router'
 import { ClaimCodesDialog } from '@/components/devices/ClaimCodesDialog'
 import { DeviceStatusBadge, shortFingerprint, site } from '@/components/devices/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { projectColor } from '@/components/ProjectAvatar'
 import { useConfirm } from '@/components/Confirm'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -19,7 +18,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { type Device, errorMessage } from '@/lib/api'
-import { useApproveDevice, useDevices, useProjects, useRevokeDevice } from '@/lib/queries'
+import { paths } from '@/lib/paths'
+import { useApproveDevice, useDevices, useRevokeDevice } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { formatWhen } from '@/lib/utils'
 
 function Chip({
@@ -53,7 +54,7 @@ function QueueRow({ d }: { d: Device }) {
   return (
     <TableRow className={d.claim_code_registered ? '' : 'bg-[#FFFCF5]'}>
       <TableCell className="py-3">
-        <Link to={`/devices/${d.id}`} className="font-mono text-heading no-underline hover:text-primary">
+        <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline hover:text-primary">
           {d.hardware_id}
         </Link>
         <div className="text-muted-foreground">
@@ -64,9 +65,6 @@ function QueueRow({ d }: { d: Device }) {
             {errorMessage(error)}
           </div>
         ) : null}
-      </TableCell>
-      <TableCell className="font-mono" style={{ color: projectColor(d.project) }}>
-        {d.project}
       </TableCell>
       <TableCell>
         {d.claim_code_hint ? <span className="font-mono">{d.claim_code_hint}</span> : '—'}{' '}
@@ -100,15 +98,15 @@ function QueueRow({ d }: { d: Device }) {
             <Button
               size="sm"
               disabled={approve.isPending || revoke.isPending}
-              aria-label={`Approve ${d.hardware_id}`}
+              aria-label={`Let in ${d.hardware_id}`}
               onClick={() => approve.mutate(d)}
             >
-              {approve.isPending ? 'Approving…' : 'Approve'}
+              {approve.isPending ? 'Letting in…' : 'Let in'}
             </Button>
           ) : (
             // An unknown code: compare the fingerprint on the device's page before approving.
             <Link
-              to={`/devices/${d.id}`}
+              to={paths.device(d.project, d.id)}
               aria-label={`Review ${d.hardware_id}`}
               className={buttonVariants({ size: 'sm', variant: 'secondary' }) + ' no-underline'}
             >
@@ -130,11 +128,11 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-accent-border bg-[#F3FAFC] px-5 py-4">
         <div className="flex-[1_1_360px]">
           <h2 id="df-claims" className="m-0 text-base font-bold">
-            Waiting for approval
+            Waiting to join
           </h2>
           <p className="m-0 text-[13px] text-subtle">
-            These devices generated their own key and sent a claim. Pre-registered codes match a
-            label you printed; review the rest by their fingerprint.
+            These devices made their own key and asked to join. Pre-registered codes match a label
+            you printed; check the rest by their fingerprint before letting them in.
           </p>
         </div>
         {matched.length > 1 ? (
@@ -144,11 +142,11 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
               // A retry after a partial failure carries on where it stopped.
               const done = new Set<string>()
               void confirm({
-                title: `Approve ${matched.length} matched devices?`,
+                title: `Let in ${matched.length} matched devices?`,
                 description: `Each presented a claim code you registered: ${matched
                   .map((d) => d.hardware_id)
-                  .join(', ')}. They can connect as soon as they're approved.`,
-                confirmLabel: `Approve ${matched.length}`,
+                  .join(', ')}. They can connect as soon as they're in.`,
+                confirmLabel: `Let in ${matched.length}`,
                 destructive: false,
                 onConfirm: async () => {
                   for (const d of matched) {
@@ -160,7 +158,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
               })
             }}
           >
-            Approve {matched.length} matched
+            Let in {matched.length} matched
           </Button>
         ) : null}
       </div>
@@ -168,7 +166,6 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
         <TableHeader className="bg-white">
           <tr>
             <TableHead>Device</TableHead>
-            <TableHead>Project</TableHead>
             <TableHead>Claim code</TableHead>
             <TableHead>Key fingerprint</TableHead>
             <TableHead>Requested</TableHead>
@@ -188,15 +185,14 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
 }
 
 export function DevicesFleet() {
+  const scoped = useProjectSlug()
   const devices = useDevices()
-  const projects = useProjects()
   const [codesOpen, setCodesOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [project, setProject] = useState('')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
 
-  const all = devices.data ?? []
+  const all = (devices.data ?? []).filter((d) => !scoped || d.project === scoped)
   const pending = all.filter((d) => d.status === 'pending')
   const kinds = [...new Set(all.map((d) => d.kind).filter(Boolean))].sort()
   const q = query.trim().toLowerCase()
@@ -207,7 +203,6 @@ export function DevicesFleet() {
         d.hardware_id.toLowerCase().includes(q) ||
         (site(d) ?? '').toLowerCase().includes(q) ||
         (d.firmware_version ?? '').toLowerCase().includes(q)) &&
-      (!project || d.project === project) &&
       (!kind || d.kind === kind) &&
       (!status || d.status === status),
   )
@@ -216,7 +211,7 @@ export function DevicesFleet() {
     <>
       <PageHeader
         title="Devices"
-        description="Every gateway, controller and edge box across InLights products. Devices get 1-hour tokens that let them use only their own MQTT topics and video paths."
+        description="Controllers and cameras that sign in to this project. Each gets 1-hour tokens for its own MQTT topics and video paths only."
         actions={
           <Button variant="secondary" onClick={() => setCodesOpen(true)}>
             Pre-register claim codes
@@ -230,7 +225,7 @@ export function DevicesFleet() {
         {all.some((d) => d.status === 'active' && !d.online) ? (
           <Chip tone="warning">{all.filter((d) => d.status === 'active' && !d.online).length} offline</Chip>
         ) : null}
-        {pending.length ? <Chip tone="brand">{pending.length} waiting for approval</Chip> : null}
+        {pending.length ? <Chip tone="brand">{pending.length} waiting to join</Chip> : null}
         {all.some((d) => d.status === 'revoked') ? (
           <Chip tone="neutral">{all.filter((d) => d.status === 'revoked').length} revoked</Chip>
         ) : null}
@@ -249,16 +244,6 @@ export function DevicesFleet() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           className="max-w-[320px] flex-[1_1_240px]"
-        />
-        <Select
-          aria-label="Project"
-          value={project}
-          onValueChange={setProject}
-          className="min-w-40"
-          options={[
-            { value: '', label: 'All projects' },
-            ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
-          ]}
         />
         <Select
           aria-label="Type"
@@ -288,9 +273,9 @@ export function DevicesFleet() {
         ) : all.length === 0 ? (
           <div className="flex flex-col items-start gap-2 p-5">
             <p className="m-0 text-subtle">
-              No devices yet. Devices appear here when they claim; pre-register claim codes to
-              approve them automatically, or try one with{' '}
-              <span className="font-mono">floor devices simulate &lt;project&gt;</span>.
+              No devices yet. Devices appear here when they ask to join; pre-register claim codes
+              to let them in automatically, or try one with{' '}
+              <span className="font-mono">floor devices simulate {scoped ?? '<project>'}</span>.
             </p>
           </div>
         ) : rows.length === 0 ? (
@@ -300,7 +285,6 @@ export function DevicesFleet() {
             <TableHeader>
               <tr>
                 <TableHead>Device</TableHead>
-                <TableHead>Project</TableHead>
                 <TableHead>Type</TableHead>
                 <TableHead>Site</TableHead>
                 <TableHead>Firmware</TableHead>
@@ -312,12 +296,9 @@ export function DevicesFleet() {
               {rows.map((d) => (
                 <TableRow key={d.id} className="hover:bg-[#FBFCFC]">
                   <TableCell>
-                    <Link to={`/devices/${d.id}`} className="font-mono no-underline">
+                    <Link to={paths.device(d.project, d.id)} className="font-mono no-underline">
                       {d.hardware_id}
                     </Link>
-                  </TableCell>
-                  <TableCell className="font-mono" style={{ color: projectColor(d.project) }}>
-                    {d.project}
                   </TableCell>
                   <TableCell>{d.kind || '—'}</TableCell>
                   <TableCell>{site(d) ?? '—'}</TableCell>

@@ -3,14 +3,14 @@ import { Link } from 'react-router'
 
 import { envLabel, hostOf, prUrl, shortSha, StatusBadge } from '@/components/deploys/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { projectColor } from '@/components/ProjectAvatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type Deployment, errorMessage } from '@/lib/api'
-import { useDeployments, useProjects } from '@/lib/queries'
+import { paths } from '@/lib/paths'
+import { useDeployments } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatWhen } from '@/lib/utils'
 
 type Tab = 'all' | 'production' | 'preview'
@@ -33,7 +33,7 @@ function liveTargets(all: Deployment[]) {
 
 function LiveCard({ live, newest, failed }: ReturnType<typeof liveTargets>[number]) {
   const d = live ?? newest
-  const href = `/deploys/${d.project}/${(failed ?? d).id}`
+  const href = paths.deploy(d.project, (failed ?? d).id)
   return (
     <div className={cn('rounded-xl border bg-white px-4 py-3.5', failed ? 'border-warning-border' : 'border-border')}>
       <div className="flex items-center justify-between gap-2">
@@ -49,10 +49,7 @@ function LiveCard({ live, newest, failed }: ReturnType<typeof liveTargets>[numbe
         )}
       </div>
       <div className="text-[13px] text-muted-foreground">
-        <span className="font-mono" style={{ color: projectColor(d.project) }}>
-          {d.project}
-        </span>{' '}
-        · {d.kind}
+        {d.kind}
         {live ? (
           <>
             {' '}
@@ -78,12 +75,11 @@ function LiveCard({ live, newest, failed }: ReturnType<typeof liveTargets>[numbe
 }
 
 export function DeploysList() {
+  const scoped = useProjectSlug()
   const deployments = useDeployments()
-  const projects = useProjects()
   const [tab, setTab] = useState<Tab>('all')
-  const [project, setProject] = useState('')
 
-  const all = (deployments.data ?? []).filter((d) => !project || d.project === project)
+  const all = (deployments.data ?? []).filter((d) => !scoped || d.project === scoped)
   const live = liveTargets(all).filter((t) => t.live || t.failed)
   const openPreviews = all.filter((d) => d.environment === 'preview' && d.active).length
   const rows = all.filter((d) => tab === 'all' || d.environment === tab)
@@ -108,13 +104,22 @@ export function DeploysList() {
     <>
       <PageHeader
         title="Deploys"
-        description="Sites, apps and workers shipped from GitHub. A push to the production branch goes live; each pull request gets its own preview."
+        description="This project's sites, apps and workers, shipped from GitHub. A push to the production branch goes live; each pull request gets its own preview."
         actions={
-          <Button variant="secondary" asChild>
-            <Link to="/deploys/setup" className="no-underline">
-              Repos &amp; variables
-            </Link>
-          </Button>
+          scoped ? (
+            <>
+              <Button variant="secondary" asChild>
+                <Link to={paths.projectSettings(scoped)} className="no-underline">
+                  Repository
+                </Link>
+              </Button>
+              <Button variant="secondary" asChild>
+                <Link to={paths.variables(scoped)} className="no-underline">
+                  Variables
+                </Link>
+              </Button>
+            </>
+          ) : null
         }
       />
 
@@ -137,16 +142,6 @@ export function DeploysList() {
             </>,
           )}
         </div>
-        <Select
-          aria-label="Project"
-          value={project}
-          onValueChange={setProject}
-          className="min-w-40"
-          options={[
-            { value: '', label: 'All projects' },
-            ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
-          ]}
-        />
       </div>
 
       <Card aria-label="Deployments" className="overflow-hidden">
@@ -158,7 +153,9 @@ export function DeploysList() {
           <p className="m-0 p-5 text-[13px] text-subtle">
             {all.length === 0 ? (
               <>
-                No deployments yet. <Link to="/deploys/setup">Link a repo</Link> and let its GitHub Actions run{' '}
+                No deployments yet.{' '}
+                {scoped ? <Link to={paths.projectSettings(scoped)}>Link a repo</Link> : 'Link a repo'} and let its
+                GitHub Actions run{' '}
                 <span className="font-mono">floor deploy</span>, or run it yourself.
               </>
             ) : (
@@ -183,15 +180,10 @@ export function DeploysList() {
                 return (
                   <TableRow key={d.id} className={d.status === 'failed' ? 'bg-[#FFFBFA]' : d.active ? 'bg-[#FBFCFC]' : undefined}>
                     <TableCell className="py-3">
-                      <Link to={`/deploys/${d.project}/${d.id}`} className="font-mono font-semibold no-underline">
+                      <Link to={paths.deploy(d.project, d.id)} className="font-mono font-semibold no-underline">
                         {d.target}
                       </Link>
-                      <div className="text-muted-foreground">
-                        <span className="font-mono" style={{ color: projectColor(d.project) }}>
-                          {d.project}
-                        </span>{' '}
-                        · {d.kind}
-                      </div>
+                      <div className="text-muted-foreground">{d.kind}</div>
                     </TableCell>
                     <TableCell>
                       {d.environment === 'production' ? (

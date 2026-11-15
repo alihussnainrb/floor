@@ -13,7 +13,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { errorMessage, type ReleaseDetail, type Rollout, type RolloutDevice, type RolloutRing } from '@/lib/api'
-import { useDeleteRelease, useProjects, useRelease, useRolloutAction } from '@/lib/queries'
+import { paths } from '@/lib/paths'
+import { useDeleteRelease, useRelease, useRolloutAction } from '@/lib/queries'
 import { formatBytes, formatDateTime, formatTime, formatWhen } from '@/lib/utils'
 
 function ringState(r: Rollout, ring: RolloutRing) {
@@ -187,7 +188,6 @@ export function ReleaseRollout() {
   const { slug = '', id = '' } = useParams()
   const navigate = useNavigate()
   const release = useRelease(slug, id)
-  const projects = useProjects()
   const act = useRolloutAction()
   const remove = useDeleteRelease()
   const confirm = useConfirm()
@@ -201,7 +201,7 @@ export function ReleaseRollout() {
   const name = release.data ? releaseName(release.data) : '…'
   const crumb = (
     <div className="text-[13px] text-muted-foreground">
-      <Link to="/releases" className="text-subtle no-underline">
+      <Link to={paths.releases(slug)} className="text-subtle no-underline">
         Releases
       </Link>{' '}
       / {name}
@@ -210,13 +210,12 @@ export function ReleaseRollout() {
   )
 
   if (release.error || release.isPending) {
-    return <DetailState crumb={crumb} error={release.error} what="release" back={{ to: '/releases', label: 'Back to releases' }} />
+    return <DetailState crumb={crumb} error={release.error} what="release" back={{ to: paths.releases(slug), label: 'Back to releases' }} />
   }
 
   const r = release.data
   const ro = r.rollout
   const head = rolloutHeadline(ro)
-  const projectName = projects.data?.find((p) => p.slug === r.project)?.name ?? r.project
   const devices = [...r.devices].sort((a, b) => b.ring - a.ring || b.updated_at.localeCompare(a.updated_at))
   const shownDevices = showAll ? devices : devices.slice(0, 12)
   const lastRing = ro ? ro.ring >= ro.rings.length : true
@@ -234,9 +233,13 @@ export function ReleaseRollout() {
             <Badge tone={head.tone}>{head.label}</Badge>
           </div>
           <div className="mt-0.5 text-subtle">
-            {projectName}
-            {ro ? ` · ${ro.total} ${r.target} devices` : ''} · {r.channel} channel
-            {ro ? ` · started ${formatWhen(ro.started_at)} by ${ro.started_by}` : ''}
+            {[
+              ro ? `${ro.total} ${r.target} devices` : null,
+              `${r.channel} channel`,
+              ro ? `started ${formatWhen(ro.started_at)} by ${ro.started_by}` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </div>
         </div>
         <div className="flex flex-wrap gap-2.5">
@@ -384,7 +387,7 @@ export function ReleaseRollout() {
         confirmLabel="Delete release"
         onConfirm={async () => {
           await remove.mutateAsync({ slug: r.project, id: r.id })
-          navigate('/releases')
+          navigate(paths.releases(r.project))
         }}
       />
     </>

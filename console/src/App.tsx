@@ -1,54 +1,52 @@
 import { lazy, Suspense } from 'react'
 import type * as React from 'react'
-import { Navigate, Route, Routes, useLocation } from 'react-router'
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
 
 import { AppShell } from '@/components/layout/AppShell'
+import { Titled } from '@/components/layout/Titled'
 import { useAuth } from '@/lib/auth'
-import { sections } from '@/lib/sections'
-import { ComingSoon } from '@/pages/ComingSoon'
+import { paths } from '@/lib/paths'
 import { DatabasesTab } from '@/pages/data/DatabasesTab'
-import { DataLayout } from '@/pages/data/DataLayout'
-import { StorageTab } from '@/pages/data/StorageTab'
-import { EmailTab } from '@/pages/messaging/EmailTab'
-import { MessageLogTab } from '@/pages/messaging/MessageLogTab'
-import { NumbersTab } from '@/pages/messaging/NumbersTab'
-import { TemplatesTab } from '@/pages/messaging/TemplatesTab'
-import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
-import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
-import { DeviceDetail } from '@/pages/devices/DeviceDetail'
-import { DevicesFleet } from '@/pages/devices/DevicesFleet'
-import { IdentityLayout } from '@/pages/identity/IdentityLayout'
-import { OrgsTab } from '@/pages/identity/OrgsTab'
-import { RolesTab } from '@/pages/identity/RolesTab'
-import { UserDetail } from '@/pages/identity/UserDetail'
-import { UsersTab } from '@/pages/identity/UsersTab'
+import { FilesTab, JobsTab, QueuesTab } from '@/pages/data/StorageTab'
 import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
 import { DeploysList } from '@/pages/deploys/DeploysList'
-import { DeploysSetup } from '@/pages/deploys/DeploysSetup'
+import { DeviceDetail } from '@/pages/devices/DeviceDetail'
+import { DevicesFleet } from '@/pages/devices/DevicesFleet'
+import { Backups } from '@/pages/floor/Backups'
+import { FloorHome } from '@/pages/floor/FloorHome'
+import { Gateway } from '@/pages/floor/Gateway'
+import { NewProject } from '@/pages/floor/NewProject'
+import { People } from '@/pages/floor/People'
+import { Server } from '@/pages/floor/Server'
+import { OrgsTab } from '@/pages/identity/OrgsTab'
+import { UserDetail } from '@/pages/identity/UserDetail'
 import { Login } from '@/pages/Login'
 import { MapDataTab } from '@/pages/maps/MapDataTab'
 import { MapKeysTab } from '@/pages/maps/MapKeysTab'
 import { MapLayersTab } from '@/pages/maps/MapLayersTab'
-import { MapLayout } from '@/pages/maps/MapLayout'
 import { MediaCameras } from '@/pages/media/MediaCameras'
+import { EmailTab } from '@/pages/messaging/EmailTab'
+import { MessageLogTab } from '@/pages/messaging/MessageLogTab'
+import { NumbersTab } from '@/pages/messaging/NumbersTab'
+import { TemplatesTab } from '@/pages/messaging/TemplatesTab'
+import { NotFound } from '@/pages/NotFound'
 import { AlertsTab } from '@/pages/observability/AlertsTab'
 import { LogsTab } from '@/pages/observability/LogsTab'
-import { MetricsTab } from '@/pages/observability/MetricsTab'
-import { ObservabilityLayout } from '@/pages/observability/ObservabilityLayout'
-import { AuditTab } from '@/pages/settings/AuditTab'
-import { PlatformTab } from '@/pages/settings/PlatformTab'
-import { SettingsLayout } from '@/pages/settings/SettingsLayout'
-import { TokensTab } from '@/pages/settings/TokensTab'
+import { ProductSignIn } from '@/pages/ProductSignIn'
+import { Access } from '@/pages/project/Access'
+import { ProjectHome } from '@/pages/project/ProjectHome'
+import { Settings } from '@/pages/project/Settings'
+import { Variables } from '@/pages/project/Variables'
 import { ReleaseRollout } from '@/pages/releases/ReleaseRollout'
 import { ReleasesList } from '@/pages/releases/ReleasesList'
+import { AuditTab } from '@/pages/settings/AuditTab'
+import { PlatformTab } from '@/pages/settings/PlatformTab'
+import { TokensTab } from '@/pages/settings/TokensTab'
+import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
+import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
+import { Welcome } from '@/pages/Welcome'
 import { WorkerDetail } from '@/pages/workers/WorkerDetail'
 import { WorkersList } from '@/pages/workers/WorkersList'
-import { NotFound } from '@/pages/NotFound'
-import { Overview } from '@/pages/Overview'
-import { ProjectDetail } from '@/pages/ProjectDetail'
-import { ProductSignIn } from '@/pages/ProductSignIn'
-import { ProjectsList } from '@/pages/ProjectsList'
-import { Welcome } from '@/pages/Welcome'
 
 // MapLibre is large: the live map loads when it is opened.
 const MapLiveTab = lazy(() => import('@/pages/maps/MapLiveTab').then((m) => ({ default: m.MapLiveTab })))
@@ -59,6 +57,18 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   if (!token) return <Navigate to="/login" replace state={{ from: location.pathname }} />
   return children
 }
+
+/** Old links (before projects had their own pages) go to the closest new page. */
+function OldProjectLink() {
+  const { slug = '' } = useParams()
+  return <Navigate to={paths.projectSettings(slug)} replace />
+}
+
+const map = (
+  <Suspense fallback={<p className="m-0 text-muted-foreground">Loading the map…</p>}>
+    <MapLiveTab />
+  </Suspense>
+)
 
 export function App() {
   return (
@@ -74,63 +84,172 @@ export function App() {
           </RequireAuth>
         }
       >
-        <Route index element={<Overview />} />
-        <Route path="projects" element={<ProjectsList />} />
-        <Route path="projects/:slug" element={<ProjectDetail />} />
-        <Route path="identity" element={<IdentityLayout />}>
-          <Route index element={<UsersTab />} />
-          <Route path="orgs" element={<OrgsTab />} />
-          <Route path="roles" element={<RolesTab />} />
-        </Route>
-        <Route path="identity/users/:id" element={<UserDetail />} />
-        <Route path="devices" element={<DevicesFleet />} />
-        <Route path="devices/:id" element={<DeviceDetail />} />
-        <Route path="data" element={<DataLayout />}>
-          <Route index element={<DatabasesTab />} />
-          <Route path="storage" element={<StorageTab />} />
-        </Route>
-        <Route path="messaging" element={<NumbersTab />} />
-        <Route path="messaging/templates" element={<TemplatesTab />} />
-        <Route path="messaging/log" element={<MessageLogTab />} />
-        <Route path="messaging/email" element={<EmailTab />} />
-        <Route path="webhooks" element={<EndpointsTab />} />
-        <Route path="webhooks/deliveries" element={<DeliveriesTab />} />
-        <Route path="workers" element={<WorkersList />} />
-        <Route path="workers/:slug/:name" element={<WorkerDetail />} />
-        <Route path="media" element={<MediaCameras />} />
-        <Route path="map" element={<MapLayout />}>
+        {/* Floor itself */}
+        <Route index element={<FloorHome />} />
+        <Route path="new" element={<NewProject />} />
+        <Route path="server" element={<Server />} />
+        <Route path="gateway" element={<Gateway />} />
+        <Route path="people" element={<People />} />
+        <Route
+          path="people/orgs"
+          element={
+            <Titled title="Organizations" description="Organizations group the people from one customer or company.">
+              <OrgsTab />
+            </Titled>
+          }
+        />
+        <Route path="people/:id" element={<UserDetail />} />
+        <Route path="backups" element={<Backups />} />
+        <Route
+          path="jobs"
+          element={
+            <Titled title="Jobs" description="What Floor does on its own, and how every project's queues are doing.">
+              <JobsTab />
+            </Titled>
+          }
+        />
+        <Route
+          path="maps"
+          element={
+            <Titled title="Maps" description="The map data every project shares: tiles, place search and routes.">
+              <MapDataTab />
+            </Titled>
+          }
+        />
+        <Route
+          path="watch"
+          element={
+            <Titled title="Logs" description="From Floor itself and every project.">
+              <LogsTab />
+            </Titled>
+          }
+        />
+        <Route
+          path="watch/alerts"
+          element={
+            <Titled title="Alerts" description="Who hears about it when something goes wrong.">
+              <AlertsTab />
+            </Titled>
+          }
+        />
+        <Route
+          path="audit"
+          element={
+            <Titled title="Audit log" description="Every change anyone made, and every change Floor refused.">
+              <AuditTab />
+            </Titled>
+          }
+        />
+        <Route
+          path="settings"
+          element={
+            <Titled title="Settings">
+              <PlatformTab />
+            </Titled>
+          }
+        />
+        <Route
+          path="settings/tokens"
+          element={
+            <Titled title="Tokens and AI tools">
+              <TokensTab />
+            </Titled>
+          }
+        />
+
+        {/* A project */}
+        <Route path="p/:slug">
+          <Route index element={<ProjectHome />} />
+          <Route path="fleet/devices" element={<DevicesFleet />} />
+          <Route path="fleet/devices/:id" element={<DeviceDetail />} />
+          <Route path="fleet/releases" element={<ReleasesList />} />
+          <Route path="fleet/releases/:id" element={<ReleaseRollout />} />
+          <Route path="fleet/cameras" element={<MediaCameras />} />
+          <Route path="code/deploys" element={<DeploysList />} />
+          <Route path="code/deploys/:id" element={<DeploymentDetail />} />
+          <Route path="code/workers" element={<WorkersList />} />
+          <Route path="code/workers/:name" element={<WorkerDetail />} />
           <Route
-            index
+            path="data"
             element={
-              <Suspense fallback={<p className="m-0 text-muted-foreground">Loading the map…</p>}>
-                <MapLiveTab />
-              </Suspense>
+              <Titled title="Database and key-value" description="This project's database, device readings into tables, and key-value.">
+                <DatabasesTab />
+              </Titled>
             }
           />
-          <Route path="layers" element={<MapLayersTab />} />
-          <Route path="keys" element={<MapKeysTab />} />
-          <Route path="data" element={<MapDataTab />} />
+          <Route
+            path="data/files"
+            element={
+              <Titled title="Files" description="What this project keeps in storage, by folder.">
+                <FilesTab />
+              </Titled>
+            }
+          />
+          <Route
+            path="data/queues"
+            element={
+              <Titled title="Queues and schedules" description="Jobs that wait their turn, and jobs that run on a clock.">
+                <QueuesTab />
+              </Titled>
+            }
+          />
+          <Route path="messages" element={<NumbersTab />} />
+          <Route path="messages/templates" element={<TemplatesTab />} />
+          <Route path="messages/log" element={<MessageLogTab />} />
+          <Route path="messages/email" element={<EmailTab />} />
+          <Route path="messages/webhooks" element={<EndpointsTab />} />
+          <Route path="messages/webhooks/deliveries" element={<DeliveriesTab />} />
+          <Route
+            path="map"
+            element={
+              <Titled title="Live map" description="This project's things on the map, live as they change.">
+                {map}
+              </Titled>
+            }
+          />
+          <Route
+            path="map/layers"
+            element={
+              <Titled title="Layers" description="How this project's things are drawn, and who can see them.">
+                <MapLayersTab />
+              </Titled>
+            }
+          />
+          <Route
+            path="map/keys"
+            element={
+              <Titled title="Map keys" description="What this project's apps use to draw maps, find places and plan routes.">
+                <MapKeysTab />
+              </Titled>
+            }
+          />
+          <Route
+            path="watch"
+            element={
+              <Titled title="Logs" description="From this project's workers, apps and devices.">
+                <LogsTab />
+              </Titled>
+            }
+          />
+          <Route
+            path="watch/alerts"
+            element={
+              <Titled title="Alerts" description="Who hears about it when this project goes wrong.">
+                <AlertsTab />
+              </Titled>
+            }
+          />
+          <Route path="settings" element={<Settings />} />
+          <Route path="settings/variables" element={<Variables />} />
+          <Route path="settings/access" element={<Access />} />
+          <Route path="*" element={<NotFound />} />
         </Route>
-        <Route path="releases" element={<ReleasesList />} />
-        <Route path="releases/:slug/:id" element={<ReleaseRollout />} />
-        <Route path="deploys" element={<DeploysList />} />
-        <Route path="deploys/setup" element={<DeploysSetup />} />
-        <Route path="deploys/:slug/:id" element={<DeploymentDetail />} />
-        <Route path="observability" element={<ObservabilityLayout />}>
-          <Route index element={<LogsTab />} />
-          <Route path="metrics" element={<MetricsTab />} />
-          <Route path="alerts" element={<AlertsTab />} />
-        </Route>
-        <Route path="settings" element={<SettingsLayout />}>
-          <Route index element={<PlatformTab />} />
-          <Route path="tokens" element={<TokensTab />} />
-          <Route path="audit" element={<AuditTab />} />
-        </Route>
-        {sections
-          .filter((s) => s.phase)
-          .map((s) => (
-            <Route key={s.id} path={s.path.slice(1)} element={<ComingSoon section={s} />} />
-          ))}
+
+        {/* Links from before projects had their own pages */}
+        <Route path="projects" element={<Navigate to={paths.home} replace />} />
+        <Route path="projects/:slug" element={<OldProjectLink />} />
+        <Route path="identity/*" element={<Navigate to={paths.people} replace />} />
+        <Route path="observability/*" element={<Navigate to={paths.watch} replace />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

@@ -16,6 +16,7 @@ import { Select } from '@/components/ui/select'
 import { errorMessage, type JobState, type QueueStats } from '@/lib/api'
 import { describeCron } from '@/lib/cron'
 import { useDeleteJob, useJobs, useProjects, usePutCron, useRetryJob } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { formatWhen } from '@/lib/utils'
 
 const STATES: { value: JobState; label: string }[] = [
@@ -164,7 +165,10 @@ const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
 export function NewCronDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const projects = useProjects()
   const put = usePutCron()
-  const [project, setProject] = useState('')
+  // On a project's page the schedule is that project's.
+  const scoped = useProjectSlug()
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const [name, setName] = useState('')
   const [schedule, setSchedule] = useState('*/5 * * * *')
   const [timezone, setTimezone] = useState('Asia/Karachi')
@@ -219,15 +223,17 @@ export function NewCronDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
-            <Field label="Project" htmlFor="cron-project">
-              <Select
-                id="cron-project"
-                value={project}
-                onValueChange={setProject}
-                placeholder="Choose…"
-                options={(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name }))}
-              />
-            </Field>
+            {scoped ? null : (
+              <Field label="Project" htmlFor="cron-project">
+                <Select
+                  id="cron-project"
+                  value={project}
+                  onValueChange={setProject}
+                  placeholder="Choose…"
+                  options={(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name }))}
+                />
+              </Field>
+            )}
             <Field label="Name" htmlFor="cron-name" error={nameError}>
               <Input
                 id="cron-name"

@@ -51,7 +51,7 @@ first check, about 30 seconds after it starts.
    FLOORD_DATA__BACKUPS__REPOSITORY=Cloudflare R2 · floor-backups
    ```
 
-5. Start everything, then confirm in the console (**Data → Databases & KV → Backups**) or with
+5. Start everything, then confirm in the console (**Floor itself › Backups**) or with
    `floor backups status` that WAL is being shipped and the first backup appeared.
 
 Only turn on `archive_mode` with a working repository: if archiving keeps failing, Postgres keeps

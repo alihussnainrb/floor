@@ -71,9 +71,10 @@ POST   {floor}/v1/projects/sl/jobs/{id}/retry                          # failed 
 DELETE {floor}/v1/projects/sl/jobs/{id}
 ```
 
-Done jobs are kept 7 days and failed jobs 30, then removed. The console's **Data → Blob
-storage, queues & cron** shows every queue, and its **Jobs** button lists jobs by state with
-retry and delete.
+Done jobs are kept 7 days and failed jobs 30, then removed. A project's **Data › Queues and
+schedules** page shows its queues and schedules, and a queue's **Jobs** button lists jobs by
+state with retry and delete. **Floor itself › Jobs** shows Floor's own jobs and every project's
+queues.
 
 ## Cron
 

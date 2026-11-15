@@ -1,0 +1,53 @@
+// Where every console page lives. A project's pages sit under /p/<slug>; Floor's own pages
+// sit at the top. Pages link with these instead of writing paths out.
+
+const p = (slug: string) => `/p/${encodeURIComponent(slug)}`
+const e = encodeURIComponent
+
+export const paths = {
+  // Floor itself
+  home: '/',
+  newProject: '/new',
+  server: '/server',
+  gateway: '/gateway',
+  people: '/people',
+  orgs: '/people/orgs',
+  person: (id: string) => `/people/${e(id)}`,
+  backups: '/backups',
+  jobs: '/jobs',
+  maps: '/maps',
+  watch: '/watch',
+  watchAlerts: '/watch/alerts',
+  audit: '/audit',
+  settings: '/settings',
+  tokens: '/settings/tokens',
+
+  // A project
+  project: (slug: string) => p(slug),
+  devices: (slug: string) => `${p(slug)}/fleet/devices`,
+  device: (slug: string, id: string) => `${p(slug)}/fleet/devices/${e(id)}`,
+  releases: (slug: string) => `${p(slug)}/fleet/releases`,
+  release: (slug: string, id: string) => `${p(slug)}/fleet/releases/${e(id)}`,
+  cameras: (slug: string) => `${p(slug)}/fleet/cameras`,
+  deploys: (slug: string) => `${p(slug)}/code/deploys`,
+  deploy: (slug: string, id: string) => `${p(slug)}/code/deploys/${e(id)}`,
+  workers: (slug: string) => `${p(slug)}/code/workers`,
+  worker: (slug: string, name: string) => `${p(slug)}/code/workers/${e(name)}`,
+  database: (slug: string) => `${p(slug)}/data`,
+  files: (slug: string) => `${p(slug)}/data/files`,
+  queues: (slug: string) => `${p(slug)}/data/queues`,
+  whatsapp: (slug: string) => `${p(slug)}/messages`,
+  templates: (slug: string) => `${p(slug)}/messages/templates`,
+  messageLog: (slug: string) => `${p(slug)}/messages/log`,
+  email: (slug: string) => `${p(slug)}/messages/email`,
+  webhooks: (slug: string) => `${p(slug)}/messages/webhooks`,
+  deliveries: (slug: string) => `${p(slug)}/messages/webhooks/deliveries`,
+  map: (slug: string) => `${p(slug)}/map`,
+  mapLayers: (slug: string) => `${p(slug)}/map/layers`,
+  mapKeys: (slug: string) => `${p(slug)}/map/keys`,
+  logs: (slug: string) => `${p(slug)}/watch`,
+  alerts: (slug: string) => `${p(slug)}/watch/alerts`,
+  projectSettings: (slug: string) => `${p(slug)}/settings`,
+  variables: (slug: string) => `${p(slug)}/settings/variables`,
+  access: (slug: string) => `${p(slug)}/settings/access`,
+}

@@ -22,16 +22,20 @@ import {
   type WebhookEndpoint,
 } from '@/lib/api'
 import { useDeliveries, useDelivery, useRedeliver, useRedeliverFailed, useWebhooks } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatClock, formatTime } from '@/lib/utils'
 import { useForgetGone } from '@/lib/picked'
 
 const MAX_ATTEMPTS = 8
 
-/** "sl · street-lights backend": the project and the endpoint's description, else its host. */
-function endpointName(d: WebhookDelivery, endpoints: WebhookEndpoint[]) {
+/**
+ * "sl · street-lights backend": the project and the endpoint's description, else its host. On a
+ * project's page, without the project.
+ */
+function endpointName(d: WebhookDelivery, endpoints: WebhookEndpoint[], scoped: boolean) {
   const e = endpoints.find((x) => x.id === d.endpoint_id)
   const label = e?.description || new URL(d.url).host
-  return `${d.project} · ${label}`
+  return scoped ? label : `${d.project} · ${label}`
 }
 
 function codeTone(d: WebhookDelivery) {
@@ -169,15 +173,17 @@ const FILTERS: { value: DeliveryStatus | ''; label: string }[] = [
 ]
 
 export function DeliveriesTab() {
+  // On a project's page, only its own endpoints and deliveries.
+  const scoped = useProjectSlug()
   const [status, setStatus] = useState<DeliveryStatus | ''>('')
   const [picked, setPicked] = useState<string | null>(null)
   const endpoints = useWebhooks()
-  const deliveries = useDeliveries(status)
-  const redeliverFailed = useRedeliverFailed()
+  const deliveries = useDeliveries(status, scoped)
+  const redeliverFailed = useRedeliverFailed(scoped)
   const confirm = useConfirm()
   const redeliver = useRedeliver()
-  const eps = endpoints.data ?? []
-  const list = deliveries.data ?? []
+  const eps = (endpoints.data ?? []).filter((e) => !scoped || e.project === scoped)
+  const list = (deliveries.data ?? []).filter((d) => !scoped || d.project === scoped)
   const total = eps.reduce((n, e) => n + e.deliveries_24h, 0)
   const failed = eps.reduce((n, e) => n + e.failed, 0)
   const retrying = eps.reduce((n, e) => n + e.retrying, 0)
@@ -185,7 +191,7 @@ export function DeliveriesTab() {
   // rather than handing it to another row, where a second tap would act on the wrong one.
   const pickedRow = picked !== null ? list.find((d) => d.id === picked) : undefined
   // Forgotten as '' (nothing), not null (the default row): the detail stays closed.
-  useForgetGone(picked || null, deliveries.data?.map((d) => d.id), () => setPicked(''))
+  useForgetGone(picked || null, deliveries.data ? list.map((d) => d.id) : undefined, () => setPicked(''))
   const selected = picked !== null ? pickedRow : (list.find((d) => d.status === 'failed') ?? list[0])
   const counts: Partial<Record<DeliveryStatus, number>> = { failed, retrying }
 
@@ -199,6 +205,7 @@ export function DeliveriesTab() {
           </>
         }
         actions={
+          // It requeues every project's failed deliveries, so not on a project's page.
           failed > 0 ? (
             <Button
               variant="secondary"
@@ -256,7 +263,9 @@ export function DeliveriesTab() {
         <Card className="px-6 py-8 text-subtle">
           {status
             ? `No ${status} deliveries.`
-            : 'Nothing delivered yet. Events show here as soon as a project with an endpoint has one.'}
+            : scoped
+              ? "Nothing delivered yet. Events show here as soon as one of this project's endpoints gets one."
+              : 'Nothing delivered yet. Events show here as soon as a project with an endpoint has one.'}
         </Card>
       ) : null}
 
@@ -300,7 +309,7 @@ export function DeliveriesTab() {
                       </button>
                     </TableCell>
                     <TableCell className="py-2.5" title={shortUrl(d.url)}>
-                      {endpointName(d, eps)}
+                      {endpointName(d, eps, !!scoped)}
                     </TableCell>
                     <TableCell className="py-2.5">
                       <Result d={d} />

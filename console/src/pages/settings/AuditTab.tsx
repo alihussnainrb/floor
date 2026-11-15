@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
 
 import { projectColor } from '@/components/ProjectAvatar'
 import { Button } from '@/components/ui/button'
@@ -7,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, type AuditEvent, type AuditParams, errorMessage } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import { useAudit, useAuditActors, useProjects } from '@/lib/queries'
 import { formatClock } from '@/lib/utils'
 
@@ -203,9 +205,19 @@ export function AuditTab() {
                     {e.project ? (
                       <>
                         {' · '}
-                        <span className="font-mono" style={{ color: projectColor(e.project) }}>
-                          {e.project}
-                        </span>
+                        {projects.data?.some((p) => p.slug === e.project) ? (
+                          <Link
+                            to={paths.project(e.project)}
+                            className="font-mono no-underline hover:underline"
+                            style={{ color: projectColor(e.project) }}
+                          >
+                            {e.project}
+                          </Link>
+                        ) : (
+                          <span className="font-mono" style={{ color: projectColor(e.project) }}>
+                            {e.project}
+                          </span>
+                        )}
                       </>
                     ) : null}
                   </TableCell>

@@ -30,7 +30,7 @@ and (with a read-write token) change things the way the console does.
 
 ### With a personal access token
 
-Make a token in the console (Settings → Access tokens) or with the CLI:
+Make a token in the console (Floor itself › Settings › Tokens and AI tools) or with the CLI:
 
 ```bash
 floor tokens create "Claude Code on my laptop" --scope read --days 90

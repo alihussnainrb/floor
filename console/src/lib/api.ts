@@ -1,10 +1,14 @@
 // Typed client for the floord admin API. Types mirror crates/api/src/lib.rs.
 
+import { rememberColors } from '@/lib/colors'
+
 export interface Project {
   id: string
   slug: string
   name: string
   hostnames: string[]
+  /** `#rrggbb`, or null: the console picks one from the slug. */
+  color: string | null
   created_at: string
   updated_at: string
 }
@@ -18,6 +22,8 @@ export interface CreateProject {
 export interface UpdateProject {
   name?: string
   hostnames?: string[]
+  /** `#rrggbb`, or "" to go back to the colour picked from the slug. */
+  color?: string
 }
 
 export interface SecretInfo {
@@ -928,7 +934,11 @@ export const api = {
   redeemLink: (linkToken: string, password: string, name?: string) =>
     request<User>('POST', '/v1/auth/links/redeem', { token: linkToken, password, name }, { anonymous: true }),
 
-  listProjects: () => request<Project[]>('GET', '/v1/projects'),
+  listProjects: () =>
+    request<Project[]>('GET', '/v1/projects').then((ps) => {
+      rememberColors(ps)
+      return ps
+    }),
   getProject: (slug: string) => request<Project>('GET', `/v1/projects/${enc(slug)}`),
   createProject: (body: CreateProject) => request<Project>('POST', '/v1/projects', body),
   updateProject: (slug: string, body: UpdateProject) =>
@@ -1087,8 +1097,12 @@ export const api = {
       'POST',
       `/v1/projects/${enc(slug)}/webhook-deliveries/${enc(id)}/redeliver`,
     ),
-  redeliverFailed: () =>
-    request<{ requeued: number }>('POST', '/v1/webhooks/deliveries/redeliver-failed'),
+  /** Every failed delivery, or only one project's. */
+  redeliverFailed: (slug?: string) =>
+    request<{ requeued: number }>(
+      'POST',
+      slug ? `/v1/projects/${enc(slug)}/webhook-deliveries/redeliver-failed` : '/v1/webhooks/deliveries/redeliver-failed',
+    ),
   messages: (params: { status?: string; project?: string; limit?: number } = {}) =>
     request<Message[]>('GET', `/v1/messages${qs(params)}`),
   messageStats: () => request<MessageStats>('GET', '/v1/messages/stats'),
@@ -1155,6 +1169,13 @@ export const api = {
     request<void>('DELETE', `/v1/projects/${enc(slug)}/cron/${enc(name)}`),
 
   gatewayRoutes: () => request<GatewayRoute[]>('GET', '/v1/gateway/routes'),
+  gatewayOverview: () => request<GatewayOverview>('GET', '/v1/gateway'),
+  gatewayCertificates: () => request<Certificate[]>('GET', '/v1/gateway/certificates'),
+  createRoute: (body: CreateRoute) => request<GatewayRoute>('POST', '/v1/gateway/routes', body),
+  updateRoute: (id: string, body: UpdateRoute) => request<GatewayRoute>('PATCH', `/v1/gateway/routes/${enc(id)}`, body),
+  deleteRoute: (id: string) => request<void>('DELETE', `/v1/gateway/routes/${enc(id)}`),
+  renewCertificate: (hostname: string) =>
+    request<Certificate>('POST', `/v1/gateway/certificates/${enc(hostname)}/renew`),
 
   workers: () => request<Worker[]>('GET', '/v1/workers'),
   worker: (slug: string, name: string) =>
@@ -1282,6 +1303,63 @@ export const api = {
 // Gateway, workers, media and releases -------------------------------------------------------
 
 export type RouteKind = 'upstream' | 'floor' | 'media' | 'mqtt' | 'redirect' | 'worker'
+
+export interface CreateRoute {
+  hostname: string
+  path_prefix?: string
+  project?: string
+  kind: RouteKind
+  upstreams?: string[]
+  redirect_to?: string
+  worker?: string
+  strip_prefix?: boolean
+  rate_limit?: number
+  note?: string
+}
+
+/** Partial; `rate_limit: 0` removes the limit. */
+export interface UpdateRoute {
+  upstreams?: string[]
+  worker?: string
+  redirect_to?: string
+  strip_prefix?: boolean
+  rate_limit?: number
+  enabled?: boolean
+  note?: string
+}
+
+export type CertificateStatus = 'pending' | 'issuing' | 'active' | 'failed' | 'expired'
+
+export interface Certificate {
+  hostname: string
+  status: CertificateStatus
+  issuer: string | null
+  not_before: string | null
+  not_after: string | null
+  next_attempt_at: string | null
+  attempts: number
+  last_error: string | null
+  routes: number
+}
+
+export interface GatewayOverview {
+  enabled: boolean
+  http: string | null
+  https: string | null
+  mqtts: string | null
+  /** `acme` or `self_signed`. */
+  certificates: string
+  acme_directory: string | null
+  redirect_http: boolean
+  routes: number
+  hostnames: number
+  certificates_active: number
+  certificates_failing: number
+  certificates_expiring: number
+  requests_24h: number
+  errors_24h: number
+  mqtt_connections: number
+}
 
 export interface GatewayRoute {
   id: string

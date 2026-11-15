@@ -22,11 +22,11 @@ import { errorMessage, type WorkerLog, type WorkerVersion } from '@/lib/api'
 import {
   useCronEntries,
   useGatewayRoutes,
-  useProjects,
   useWorker,
   useWorkerInvocations,
   useWorkerLogs,
 } from '@/lib/queries'
+import { paths } from '@/lib/paths'
 import { formatBytes, formatClock, formatWhen } from '@/lib/utils'
 
 function Stat({ label, children }: { label: string; children: React.ReactNode }) {
@@ -56,14 +56,13 @@ export function WorkerDetail() {
   const logs = useWorkerLogs(slug, name)
   const routes = useGatewayRoutes()
   const cron = useCronEntries()
-  const projects = useProjects()
   const [testOpen, setTestOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [activate, setActivate] = useState<WorkerVersion | null>(null)
 
   const crumb = (
     <div className="text-[13px] text-muted-foreground">
-      <Link to="/workers" className="text-subtle no-underline">
+      <Link to={paths.workers(slug)} className="text-subtle no-underline">
         Workers
       </Link>{' '}
       / {name}
@@ -86,7 +85,6 @@ export function WorkerDetail() {
   const slowest = p99(runs)
   const triggers = workerTriggers(w, routes.data ?? [], cron.data?.entries ?? [])
   const previous = w.versions.find((v) => w.active_version !== null && v.number < w.active_version)
-  const projectName = projects.data?.find((p) => p.slug === w.project)?.name ?? w.project
 
   return (
     <>
@@ -97,10 +95,9 @@ export function WorkerDetail() {
             <h1 className="m-0 font-mono text-[28px] font-extrabold text-heading">{w.name}</h1>
             <WorkerStatusBadge worker={w} />
           </div>
-          <div className="mt-0.5 text-subtle">
-            {projectName}
-            {w.exports.length ? ` · exports ${w.exports.join(' and ')}` : ''}
-          </div>
+          {w.exports.length ? (
+            <div className="mt-0.5 text-subtle">Exports {w.exports.join(' and ')}</div>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2.5">
           <Button variant="secondary" onClick={() => setSettingsOpen(true)}>

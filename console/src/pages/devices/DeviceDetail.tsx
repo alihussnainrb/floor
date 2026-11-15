@@ -17,12 +17,12 @@ import {
   useDeleteDevice,
   useDevice,
   useDeviceConnection,
-  useProjects,
   useReleases,
   useRevokeDevice,
   useSendCommand,
   useUpdateDevice,
 } from '@/lib/queries'
+import { paths } from '@/lib/paths'
 import { formatDate, formatWhen } from '@/lib/utils'
 
 const ROLLOUT_LABEL = { rolling: 'Rolling out', paused: 'Paused', complete: 'Complete', aborted: 'Aborted' } as const
@@ -37,7 +37,7 @@ function UpdatesCard({ device }: { device: Device }) {
     <Card aria-labelledby="dd-updates">
       <CardHeader>
         <CardTitle id="dd-updates">Update history</CardTitle>
-        <Link to="/releases" className="text-[13px] font-semibold">
+        <Link to={paths.releases(device.project)} className="text-[13px] font-semibold">
           Releases
         </Link>
       </CardHeader>
@@ -50,14 +50,14 @@ function UpdatesCard({ device }: { device: Device }) {
           </p>
         ) : mine.length === 0 ? (
           <p className="m-0 text-[13px] text-subtle">
-            No releases for {device.kind || 'this kind of device'} in {device.project} yet.
+            No releases for {device.kind || 'this kind of device'} yet.
           </p>
         ) : (
           <ul className="m-0 flex list-none flex-col p-0 text-[13px]">
             {mine.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-3 border-t border-divider py-2 first:border-t-0">
                 <div className="min-w-0">
-                  <Link to={`/releases/${r.project}/${r.id}`} className="font-mono font-semibold">
+                  <Link to={paths.release(r.project, r.id)} className="font-mono font-semibold">
                     {r.version}
                   </Link>{' '}
                   <span className="text-muted-foreground">
@@ -151,10 +151,9 @@ function ConnectionCard({ id }: { id: string }) {
 }
 
 export function DeviceDetail() {
-  const { id = '' } = useParams()
+  const { slug = '', id = '' } = useParams()
   const navigate = useNavigate()
   const device = useDevice(id)
-  const projects = useProjects()
   const approve = useApproveDevice()
   const revoke = useRevokeDevice()
   const del = useDeleteDevice()
@@ -166,28 +165,29 @@ export function DeviceDetail() {
   useDocumentTitle(device.data?.hardware_id ?? 'Device')
 
   if (device.isPending) return <p className="text-muted-foreground">Loading device…</p>
-  if (device.error) {
-    const notFound = device.error instanceof ApiError && device.error.status === 404
+  // A device from another project isn't one of this project's pages.
+  const elsewhere = !!device.data && !!slug && device.data.project !== slug
+  if (device.error || elsewhere) {
+    const notFound = elsewhere || (device.error instanceof ApiError && device.error.status === 404)
     return (
       <div className="flex flex-col items-start gap-3">
         <h1 className="m-0 text-[28px] font-extrabold">{notFound ? 'Device not found' : "Couldn't load device"}</h1>
-        <p className="m-0 text-subtle">{notFound ? 'It may have been deleted.' : errorMessage(device.error)}</p>
+        <p className="m-0 text-subtle">{notFound ? 'It may have been deleted, or it belongs to another project.' : errorMessage(device.error)}</p>
         <Button variant="secondary" asChild>
-          <Link to="/devices">Back to devices</Link>
+          <Link to={paths.devices(slug)}>Back to devices</Link>
         </Button>
       </div>
     )
   }
 
   const d = device.data
-  const projectName = projects.data?.find((p) => p.slug === d.project)?.name ?? d.project
   // A failed revoke shows in its confirm dialog.
   const error = approve.error
 
   return (
     <>
       <div className="text-[13px] text-muted-foreground">
-        <Link to="/devices" className="text-subtle no-underline hover:text-primary">
+        <Link to={paths.devices(d.project)} className="text-subtle no-underline hover:text-primary">
           Devices
         </Link>{' '}
         / {d.hardware_id}
@@ -199,7 +199,7 @@ export function DeviceDetail() {
             <DeviceStatusBadge device={d} detail />
           </div>
           <div className="mt-0.5 text-subtle">
-            {[projectName, d.kind, site(d), d.name].filter(Boolean).join(' · ')}
+            {[d.kind, site(d), d.name].filter(Boolean).join(' · ')}
           </div>
         </div>
         <div className="flex flex-wrap gap-2.5">
@@ -210,7 +210,7 @@ export function DeviceDetail() {
           ) : null}
           {d.status === 'pending' ? (
             <Button onClick={() => approve.mutate(d)} disabled={approve.isPending}>
-              {approve.isPending ? 'Approving…' : 'Approve'}
+              {approve.isPending ? 'Letting in…' : 'Let in'}
             </Button>
           ) : null}
           {d.status === 'active' ? (
@@ -242,7 +242,7 @@ export function DeviceDetail() {
       {d.status === 'pending' && !d.claim_code_registered ? (
         <Alert tone="warning">
           <p className="m-0">
-            <strong>Its claim code isn't one you registered.</strong> Approve only if this
+            <strong>Its claim code isn't one you registered.</strong> Let it in only if this
             fingerprint matches the one on the device's label or console:{' '}
             <span className="font-mono break-all">{d.key_fingerprint}</span>
           </p>
@@ -350,7 +350,7 @@ export function DeviceDetail() {
         typeToConfirm={d.hardware_id}
         onConfirm={async () => {
           await del.mutateAsync(d.id)
-          navigate('/devices', { replace: true })
+          navigate(paths.devices(d.project), { replace: true })
         }}
       />
     </>

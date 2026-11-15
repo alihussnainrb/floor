@@ -79,6 +79,20 @@ async fn project_lifecycle(db: PgPool) {
     assert_eq!(updated.name, "Smart Street Lights");
     assert_eq!(updated.hostnames, vec!["sl.inlights.ai"]);
     assert!(updated.updated_at >= created.updated_at);
+    assert_eq!(updated.color, None);
+
+    // A colour is set, kept when other fields change, refused when it isn't #rrggbb, and
+    // cleared with "".
+    let patch = |body| call(&app, Method::PATCH, "/projects/sl", Some(body));
+    let (status, body) = patch(json!({ "color": "#DC6803" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["color"], "#dc6803");
+    let (_, body) = patch(json!({ "name": "Street lights" })).await;
+    assert_eq!(body["color"], "#dc6803");
+    let (status, _) = patch(json!({ "color": "orange" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, body) = patch(json!({ "color": "" })).await;
+    assert_eq!(body["color"], Value::Null);
 
     let (status, _) = call(&app, Method::DELETE, "/projects/sl", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);

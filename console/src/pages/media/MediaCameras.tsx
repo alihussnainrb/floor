@@ -3,12 +3,11 @@ import { useEffect, useState } from 'react'
 import { CameraViewer } from '@/components/media/CameraViewer'
 import { cameraStatus, formatKbps } from '@/components/media/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { projectColor } from '@/components/ProjectAvatar'
 import { Alert } from '@/components/ui/alert'
 import { Card } from '@/components/ui/card'
-import { Select } from '@/components/ui/select'
 import { type Camera, errorMessage, type ViewerLease } from '@/lib/api'
-import { useCameras, useMediaOverview, useProjects, useViewerLeases } from '@/lib/queries'
+import { useCameras, useMediaOverview, useViewerLeases } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 
 function Chip({ tone, children }: { tone: 'plain' | 'success' | 'warning' | 'neutral' | 'danger'; children: React.ReactNode }) {
   const styles = {
@@ -47,9 +46,6 @@ function CameraTile({ camera, onOpen }: { camera: Camera; onOpen: () => void }) 
     >
       {pushing ? <TileArt /> : null}
       <span className="absolute top-2 left-2 max-w-[calc(100%-5.5rem)] truncate rounded-md bg-[rgba(5,9,25,0.6)] px-2 py-0.5 text-xs font-semibold text-white">
-        <span className="font-mono" style={{ color: '#C4B5FD' }}>
-          {camera.project}
-        </span>{' '}
         {camera.label || camera.name}
       </span>
       {camera.status === 'live' ? (
@@ -106,10 +102,7 @@ function LeaseRow({ lease, labels }: { lease: ViewerLease; labels: Map<string, s
         </span>
       </div>
       <div className="text-muted-foreground">
-        <span className="font-mono" style={{ color: projectColor(lease.project) }}>
-          {lease.project}
-        </span>{' '}
-        · {lease.cameras.map((c) => labels.get(`${lease.project}/${c.name}`) ?? c.label ?? c.name).join(', ')}
+        {lease.cameras.map((c) => labels.get(`${lease.project}/${c.name}`) ?? c.label ?? c.name).join(', ')}
       </div>
       {lease.viewer && lease.held_by !== lease.viewer ? (
         <div className="text-muted-foreground">by {lease.held_by}</div>
@@ -122,8 +115,9 @@ export function MediaCameras() {
   const overview = useMediaOverview()
   const cameras = useCameras()
   const leases = useViewerLeases()
-  const projects = useProjects()
-  const [project, setProject] = useState('')
+  // The page's project; the overview counts every project's cameras, so with one set the chips
+  // count its cameras instead, like the grid.
+  const project = useProjectSlug()
   const [watching, setWatching] = useState<string | null>(null)
 
   const all = cameras.data ?? []
@@ -137,20 +131,8 @@ export function MediaCameras() {
   return (
     <>
       <PageHeader
-        title="Media"
-        description="Cameras push SRT to Floor's MediaMTX only while someone holds a viewer lease; browsers watch over WebRTC."
-        actions={
-          <Select
-            aria-label="Project"
-            value={project}
-            onValueChange={setProject}
-            className="min-w-40"
-            options={[
-              { value: '', label: 'All projects' },
-              ...(projects.data ?? []).map((p) => ({ value: p.slug, label: p.name })),
-            ]}
-          />
-        }
+        title="Cameras"
+        description="This project's cameras. They push video to Floor only while someone is watching; browsers watch over WebRTC."
       />
 
       {o && !o.mediamtx ? (
@@ -159,7 +141,6 @@ export function MediaCameras() {
 
       {o ? (
         <div className="flex flex-wrap items-center gap-2">
-          {/* With a project picked, the chips count that project's cameras, like the grid. */}
           <Chip tone="plain">{project ? shown.length : o.cameras} cameras</Chip>
           <Chip tone="success">{project ? count('live') : o.live} live</Chip>
           <Chip tone="neutral">{project ? count('idle') : o.idle} idle</Chip>
@@ -190,8 +171,9 @@ export function MediaCameras() {
               {all.length === 0 ? (
                 <>
                   No cameras yet. Add one with{' '}
-                  <span className="font-mono">floor media add &lt;project&gt; &lt;name&gt; --device &lt;id&gt; --stream cam1</span>
-                  ; try it without hardware using <span className="font-mono">floor devices simulate &lt;project&gt; --camera ffmpeg</span>.
+                  <span className="font-mono">floor media add {project ?? '<project>'} &lt;name&gt; --device &lt;id&gt; --stream cam1</span>
+                  ; try it without hardware using{' '}
+                  <span className="font-mono">floor devices simulate {project ?? '<project>'} --camera ffmpeg</span>.
                 </>
               ) : (
                 'No cameras in this project.'

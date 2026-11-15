@@ -42,6 +42,7 @@ import {
   useTemplates,
   useTestTemplate,
 } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatDate } from '@/lib/utils'
 import { useForgetGone } from '@/lib/picked'
 
@@ -390,6 +391,7 @@ function TemplateEditor({
 }) {
   const put = usePutTemplate()
   const remove = useDeleteTemplate()
+  const scoped = useProjectSlug()
   // The version the draft started from: a save by someone else doesn't throw the draft away.
   const [base, setBase] = useState<MessageTemplate>(t)
   const [draft, setDraft] = useState<Draft>(() => draftOf(t))
@@ -435,7 +437,7 @@ function TemplateEditor({
             {t.name}
           </h2>
           <div className="text-[13px] text-muted-foreground">
-            {t.project} · {channelName(t.channel).toLowerCase()} · sent {t.sent_today} today · v{t.version}, edited {formatDate(t.updated_at)} by {t.updated_by}
+            {scoped ? channelName(t.channel) : `${t.project} · ${channelName(t.channel).toLowerCase()}`} · sent {t.sent_today} today · v{t.version}, edited {formatDate(t.updated_at)} by {t.updated_by}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -596,7 +598,10 @@ function NewTemplateDialog({
 }) {
   const projects = useProjects()
   const put = usePutTemplate()
-  const [project, setProject] = useState('')
+  // On a project's page the template is that project's.
+  const scoped = useProjectSlug()
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const [channel, setChannel] = useState<Channel>('whatsapp')
   const [name, setName] = useState('')
   const [subject, setSubject] = useState('')
@@ -636,15 +641,17 @@ function NewTemplateDialog({
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
-            <Field label="Project" htmlFor="nt-project">
-              <Select
-                id="nt-project"
-                value={project}
-                onValueChange={setProject}
-                placeholder="Choose…"
-                options={(projects.data ?? []).map((p) => ({ value: p.slug, label: `${p.slug} · ${p.name}` }))}
-              />
-            </Field>
+            {scoped ? null : (
+              <Field label="Project" htmlFor="nt-project">
+                <Select
+                  id="nt-project"
+                  value={project}
+                  onValueChange={setProject}
+                  placeholder="Choose…"
+                  options={(projects.data ?? []).map((p) => ({ value: p.slug, label: `${p.slug} · ${p.name}` }))}
+                />
+              </Field>
+            )}
             <Field label="Name" htmlFor="nt-name" error={name && !nameOk ? 'Lowercase letters, digits and _' : null}>
               <Input id="nt-name" value={name} onChange={(e) => setName(e.target.value.trim())} placeholder="sl_fault_alert" className="font-mono" />
             </Field>
@@ -689,6 +696,8 @@ function NewTemplateDialog({
 
 export function TemplatesTab() {
   const templates = useTemplates()
+  // On a project's page, only its own templates.
+  const scoped = useProjectSlug()
   const [picked, setPickedNow] = useState<string | null>(null)
   const [dirty, setDirty] = useState(false)
   const confirm = useConfirm()
@@ -710,8 +719,8 @@ export function TemplatesTab() {
   }
   const [creating, setCreating] = useState(false)
   const [createKey, setCreateKey] = useState(0)
-  const list = templates.data ?? []
-  useForgetGone(picked, templates.data?.map((t) => t.id), () => {
+  const list = (templates.data ?? []).filter((t) => !scoped || t.project === scoped)
+  useForgetGone(picked, templates.data ? list.map((t) => t.id) : undefined, () => {
     setDirty(false)
     setPickedNow(null)
   })
@@ -725,7 +734,11 @@ export function TemplatesTab() {
     <>
       <MessagingHeader
         title="Templates"
-        description="Products send by template name; Floor fills the variables and picks English or Urdu per message."
+        description={
+          scoped
+            ? 'This project sends by template name; Floor fills the variables and picks English or Urdu per message.'
+            : 'Products send by template name; Floor fills the variables and picks English or Urdu per message.'
+        }
         actions={
           <Button onClick={openCreate}>
             <PlusIcon className="size-4" />
@@ -769,7 +782,11 @@ export function TemplatesTab() {
                         {t.name}
                       </div>
                       <div className="text-[12px] text-subtle">
-                        <span style={{ color: projectColor(t.project) }}>{t.project}</span> ·{' '}
+                        {scoped ? null : (
+                          <>
+                            <span style={{ color: projectColor(t.project) }}>{t.project}</span> ·{' '}
+                          </>
+                        )}
                         {channelName(t.channel)} ·{' '}
                         {Object.keys(t.content).map((l) => l.toUpperCase()).join(', ')} · v{t.version}
                       </div>

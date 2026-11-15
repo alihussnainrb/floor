@@ -3,8 +3,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { Dialog, DialogTitle } from '@/components/ui/dialog'
+import { floorGroups, projectGroups } from '@/lib/nav'
+import { paths } from '@/lib/paths'
 import { useDevices, useProjects, useUsers, useWorkers } from '@/lib/queries'
-import { sections } from '@/lib/sections'
+import { useProjectSlug } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 
@@ -17,31 +19,36 @@ interface Item {
   keys?: string
 }
 
-/** `g` then a key goes to a section. */
-export const GO_KEYS: Record<string, string> = {
-  o: '/',
-  p: '/projects',
-  i: '/identity',
-  d: '/devices',
-  r: '/releases',
-  m: '/messaging',
-  w: '/webhooks',
-  c: '/media',
-  a: '/map',
-  t: '/data',
-  k: '/workers',
-  y: '/deploys',
-  l: '/observability',
-  s: '/settings',
+type Go = (slug: string | undefined) => string | undefined
+
+/** `g` then a key goes to a page: in the project you're in, or Floor's own. */
+export const GO_KEYS: Record<string, Go> = {
+  h: (s) => (s ? paths.project(s) : paths.home),
+  f: () => paths.home,
+  d: (s) => (s ? paths.devices(s) : undefined),
+  r: (s) => (s ? paths.releases(s) : undefined),
+  c: (s) => (s ? paths.cameras(s) : undefined),
+  y: (s) => (s ? paths.deploys(s) : undefined),
+  k: (s) => (s ? paths.workers(s) : undefined),
+  t: (s) => (s ? paths.database(s) : undefined),
+  m: (s) => (s ? paths.whatsapp(s) : undefined),
+  a: (s) => (s ? paths.map(s) : paths.maps),
+  l: (s) => (s ? paths.logs(s) : paths.watch),
+  p: () => paths.people,
+  u: () => paths.audit,
+  s: (s) => (s ? paths.projectSettings(s) : paths.settings),
 }
 
-const keyFor = Object.fromEntries(Object.entries(GO_KEYS).map(([k, path]) => [path, k]))
+function keyFor(to: string, slug: string | undefined) {
+  const k = Object.entries(GO_KEYS).find(([, go]) => go(slug) === to)?.[0]
+  return k ? `g ${k}` : undefined
+}
 
 function matches(q: string, ...fields: (string | undefined)[]) {
   return fields.some((f) => f?.toLowerCase().includes(q))
 }
 
-/** What the palette finds: sections, then projects, devices, people and workers. */
+/** What the palette finds: pages, then projects, devices, people and workers. */
 function Results({
   q,
   onPick,
@@ -52,6 +59,7 @@ function Results({
   /** The active result's element id (or none), for the search box's aria-activedescendant. */
   onActive: (id: string | undefined) => void
 }) {
+  const slug = useProjectSlug()
   const projects = useProjects()
   const devices = useDevices()
   const users = useUsers()
@@ -61,15 +69,23 @@ function Results({
   const items = useMemo<Item[]>(() => {
     const query = q.trim().toLowerCase()
     const out: Item[] = []
-    for (const s of sections) {
-      if (!query || matches(query, s.label, s.id)) {
-        out.push({ id: `s-${s.id}`, group: 'Go to', label: s.label, to: s.path, keys: keyFor[s.path] ? `g ${keyFor[s.path]}` : undefined })
+    const here = slug ? projects.data?.find((p) => p.slug === slug) : undefined
+    const pages = [
+      ...(slug ? projectGroups(slug).map((g) => ({ g, where: here?.name ?? slug })) : []),
+      ...floorGroups.map((g) => ({ g, where: 'Floor itself' })),
+    ]
+    for (const { g, where } of pages) {
+      for (const it of g.items) {
+        const label = it.label === g.label || g.items.length === 1 ? it.label : `${g.label} › ${it.label}`
+        if (!query || matches(query, label, g.label)) {
+          out.push({ id: `s-${it.to}`, group: `Go to · ${where}`, label, to: it.to, keys: keyFor(it.to, slug) })
+        }
       }
     }
     if (query) {
       for (const p of projects.data ?? []) {
         if (matches(query, p.slug, p.name, ...p.hostnames)) {
-          out.push({ id: `p-${p.slug}`, group: 'Projects', label: p.name, hint: p.slug, to: `/projects/${p.slug}` })
+          out.push({ id: `p-${p.slug}`, group: 'Projects', label: p.name, hint: p.slug, to: paths.project(p.slug) })
         }
       }
       for (const d of devices.data ?? []) {
@@ -77,25 +93,25 @@ function Results({
           out.push({
             id: `d-${d.id}`,
             group: 'Devices',
-            label: d.hardware_id,
-            hint: `${d.project} · ${d.status === 'pending' ? 'waiting for approval' : d.status}`,
-            to: `/devices/${d.id}`,
+            label: d.name || d.hardware_id,
+            hint: `${d.project} · ${d.status === 'pending' ? 'waiting to join' : d.status}`,
+            to: paths.device(d.project, d.id),
           })
         }
       }
       for (const u of users.data ?? []) {
         if (matches(query, u.email, u.name)) {
-          out.push({ id: `u-${u.id}`, group: 'People', label: u.name, hint: u.email, to: `/identity/users/${u.id}` })
+          out.push({ id: `u-${u.id}`, group: 'People', label: u.name, hint: u.email, to: paths.person(u.id) })
         }
       }
       for (const w of workers.data ?? []) {
         if (matches(query, w.name, w.project)) {
-          out.push({ id: `w-${w.id}`, group: 'Workers', label: w.name, hint: w.project, to: `/workers/${w.project}/${w.name}` })
+          out.push({ id: `w-${w.id}`, group: 'Workers', label: w.name, hint: w.project, to: paths.worker(w.project, w.name) })
         }
       }
     }
     return out.slice(0, 40)
-  }, [q, projects.data, devices.data, users.data, workers.data])
+  }, [q, slug, projects.data, devices.data, users.data, workers.data])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -171,7 +187,7 @@ function Results({
   )
 }
 
-/** Ctrl/Cmd+K: go to any section, project, device, person or worker. */
+/** Ctrl/Cmd+K: go to any page, project, device, person or worker. */
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [q, setQ] = useState('')
   // Focus stays in the search box; screen readers follow the active result through it.
@@ -233,7 +249,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             <span>↵ open</span>
             <span>Ctrl K anywhere</span>
             <span>/ searches the page</span>
-            <span>g then a letter goes to a section</span>
+            <span>g then a letter goes to a page</span>
           </div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

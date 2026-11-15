@@ -47,6 +47,7 @@ import {
   useUpdateWebhook,
   useWebhooks,
 } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 import { cn, formatTime, formatWhen } from '@/lib/utils'
 import { useForgetGone } from '@/lib/picked'
 
@@ -61,6 +62,7 @@ function EndpointDetail({
 }) {
   const update = useUpdateWebhook()
   const events = useUpdateWebhook()
+  const scoped = useProjectSlug()
   const confirm = useConfirm()
   const test = useTestWebhook()
   const rotate = useRotateWebhookSecret()
@@ -170,7 +172,7 @@ function EndpointDetail({
             e.enabled
               ? void confirm({
                   title: `Disable ${shortUrl(e.url)}?`,
-                  description: `${e.project} stops receiving events here at once. Events in the meantime aren't queued for later; enable it again to resume.`,
+                  description: `${scoped ? 'The backend' : e.project} stops receiving events here at once. Events in the meantime aren't queued for later; enable it again to resume.`,
                   confirmLabel: 'Disable endpoint',
                   onConfirm: () =>
                     update.mutateAsync({ slug: e.project, id: e.id, body: { enabled: false } }),
@@ -200,7 +202,7 @@ function EndpointDetail({
         description={
           <>
             The current secret stops working at once: requests signed with the new one fail
-            verification until the {e.project} backend has it.
+            verification until the {scoped ? '' : `${e.project} `}backend has it.
           </>
         }
         confirmLabel="Rotate secret"
@@ -228,14 +230,16 @@ function EndpointDetail({
 
 export function EndpointsTab() {
   const endpoints = useWebhooks()
+  // On a project's page, only its own endpoints.
+  const scoped = useProjectSlug()
   const [picked, setPicked] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [addKey, setAddKey] = useState(0)
   const [editing, setEditing] = useState<WebhookEndpoint | null>(null)
   const [secret, setSecret] = useState<{ result: WebhookSecret; rotated: boolean } | null>(null)
   const [secretOpen, setSecretOpen] = useState(false)
-  const list = endpoints.data ?? []
-  useForgetGone(picked, endpoints.data?.map((e) => e.id), () => setPicked(null))
+  const list = (endpoints.data ?? []).filter((e) => !scoped || e.project === scoped)
+  useForgetGone(picked, endpoints.data ? list.map((e) => e.id) : undefined, () => setPicked(null))
   const openAdd = () => {
     setAddKey((k) => k + 1)
     setAdding(true)
@@ -249,7 +253,11 @@ export function EndpointsTab() {
   return (
     <>
       <WebhooksHeader
-        description="Floor tells products what happened: device events now, incoming messages and alerts as they ship. Every request is signed, retried for 24 hours and logged."
+        description={
+          scoped
+            ? "Floor tells this project's backend what happened: device events now, incoming messages and alerts as they ship. Every request is signed, retried for 24 hours and logged."
+            : 'Floor tells products what happened: device events now, incoming messages and alerts as they ship. Every request is signed, retried for 24 hours and logged.'
+        }
         actions={
           <Button onClick={openAdd}>
             <PlusIcon className="size-4" />
@@ -264,7 +272,7 @@ export function EndpointsTab() {
         <Card className="flex flex-col items-start gap-3 px-6 py-8">
           <h2 className="m-0 text-base font-bold">No endpoints yet</h2>
           <p className="m-0 max-w-[560px] text-subtle">
-            Add a product backend&apos;s URL and Floor will post device events to it, signed and
+            Add {scoped ? 'the backend' : 'a product backend'}&apos;s URL and Floor will post device events to it, signed and
             retried. Use <span className="font-mono">floor webhooks receive</span> to try it locally.
           </p>
           <Button onClick={openAdd}>
@@ -313,10 +321,14 @@ export function EndpointsTab() {
                           {shortUrl(e.url)}
                         </button>
                         <div className="text-muted-foreground">
-                          <span className="font-mono" style={{ color: projectColor(e.project) }}>
-                            {e.project}
-                          </span>{' '}
-                          ·{' '}
+                          {scoped ? null : (
+                            <>
+                              <span className="font-mono" style={{ color: projectColor(e.project) }}>
+                                {e.project}
+                              </span>{' '}
+                              ·{' '}
+                            </>
+                          )}
                           {e.last_delivery_at
                             ? `last ${formatTime(e.last_delivery_at)}`
                             : 'never delivered'}
@@ -375,7 +387,7 @@ export function EndpointsTab() {
           secret?.rotated
             ? 'The previous secret stopped working. Update the product backend now.'
             : secret
-              ? `Floor will post ${eventsLabel(secret.result.endpoint.events).toLowerCase()} for ${secret.result.endpoint.project} to ${shortUrl(secret.result.endpoint.url)}. Copy the signing secret now.`
+              ? `Floor will post ${eventsLabel(secret.result.endpoint.events).toLowerCase()}${scoped ? '' : ` for ${secret.result.endpoint.project}`} to ${shortUrl(secret.result.endpoint.url)}. Copy the signing secret now.`
               : ''
         }
         onClose={() => setSecretOpen(false)}

@@ -14,6 +14,7 @@ import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { errorMessage, type Release } from '@/lib/api'
 import { useAddSigningKey, useProjects, useRolloutAction, useStartRollout } from '@/lib/queries'
+import { useProjectSlug } from '@/lib/scope'
 
 function ErrorLine({ error }: { error: unknown }) {
   if (!error) return null
@@ -37,8 +38,10 @@ function Code({ children }: { children: React.ReactNode }) {
  * this fills the command in.
  */
 export function UploadReleaseDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const scoped = useProjectSlug()
   const projects = useProjects()
-  const [project, setProject] = useState('')
+  const [chosen, setProject] = useState('')
+  const project = scoped ?? chosen
   const [target, setTarget] = useState('')
   const [version, setVersion] = useState('')
   const [kind, setKind] = useState('firmware')
@@ -58,15 +61,17 @@ export function UploadReleaseDialog({ open, onOpenChange }: { open: boolean; onO
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
-          <Field label="Project" htmlFor="ur-project">
-            <Select
-              id="ur-project"
-              value={project}
-              onValueChange={setProject}
-              placeholder="Choose"
-              options={(projects.data ?? []).map((x) => ({ value: x.slug, label: x.name }))}
-            />
-          </Field>
+          {scoped ? null : (
+            <Field label="Project" htmlFor="ur-project">
+              <Select
+                id="ur-project"
+                value={project}
+                onValueChange={setProject}
+                placeholder="Choose"
+                options={(projects.data ?? []).map((x) => ({ value: x.slug, label: x.name }))}
+              />
+            </Field>
+          )}
           <Field label="Device type" htmlFor="ur-target">
             <Input id="ur-target" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="sl-gateway" className="font-mono" />
           </Field>

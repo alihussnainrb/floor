@@ -11,7 +11,8 @@ import { useAllRoleDefs, useSetRoleDefs } from '@/lib/queries'
 
 const roleOk = (r: string) => /^[a-z][a-z0-9_-]{0,31}$/.test(r)
 
-function ProjectRoles({ project, saved }: { project: Project; saved: RoleDef[] }) {
+/** One project's roles. `titled` shows "Roles" (on the project's own page) instead of the project. */
+export function ProjectRoles({ project, saved, titled }: { project: Project; saved: RoleDef[]; titled?: boolean }) {
   const set = useSetRoleDefs(project.slug)
   const [draft, setDraft] = useState<RoleDef[] | null>(null)
   const [newRole, setNewRole] = useState('')
@@ -52,13 +53,22 @@ function ProjectRoles({ project, saved }: { project: Project; saved: RoleDef[] }
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center gap-3">
-          <ProjectAvatar slug={project.slug} />
-          <div>
-            <CardTitle>{project.name}</CardTitle>
-            <CardDescription className="font-mono">{project.slug}</CardDescription>
+        {titled ? (
+          <div className="flex flex-col gap-0.5">
+            <CardTitle>Roles</CardTitle>
+            <CardDescription>
+              Floor puts a person&apos;s role into their sign-in; the app decides what each role may do.
+            </CardDescription>
           </div>
-        </div>
+        ) : (
+          <div className="flex items-center gap-3">
+            <ProjectAvatar slug={project.slug} />
+            <div>
+              <CardTitle>{project.name}</CardTitle>
+              <CardDescription className="font-mono">{project.slug}</CardDescription>
+            </div>
+          </div>
+        )}
         {draft ? (
           <div className="flex gap-2">
             <Button variant="secondary" size="sm" onClick={() => setDraft(null)}>
