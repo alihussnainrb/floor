@@ -11,10 +11,24 @@ export function useProjectSlug(): string | undefined {
   return useMatch({ path: '/p/:slug', end: false })?.params.slug
 }
 
-/** The project itself, once the project list has loaded. */
+/**
+ * The project itself, once the project list has loaded. For an environment (`sac-staging`),
+ * `root` is the project it belongs to (`sac`) and `environments` lists them all, production
+ * first.
+ */
 export function useScopedProject() {
   const slug = useProjectSlug()
   const projects = useProjects()
-  const project = slug ? projects.data?.find((p) => p.slug === slug) : undefined
-  return { slug, project, loading: projects.isPending, missing: !!slug && projects.isSuccess && !project }
+  const list = projects.data ?? []
+  const project = slug ? list.find((p) => p.slug === slug) : undefined
+  const root = project?.parent ? list.find((p) => p.slug === project.parent) : project
+  const environments = root ? [root, ...list.filter((p) => p.parent === root.slug)] : []
+  return {
+    slug,
+    project,
+    root,
+    environments,
+    loading: projects.isPending,
+    missing: !!slug && projects.isSuccess && !project,
+  }
 }

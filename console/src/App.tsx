@@ -34,6 +34,7 @@ import { AlertsTab } from '@/pages/observability/AlertsTab'
 import { LogsTab } from '@/pages/observability/LogsTab'
 import { ProductSignIn } from '@/pages/ProductSignIn'
 import { Access } from '@/pages/project/Access'
+import { Environments } from '@/pages/project/Environments'
 import { ProjectHome } from '@/pages/project/ProjectHome'
 import { Settings } from '@/pages/project/Settings'
 import { Variables } from '@/pages/project/Variables'
@@ -240,6 +241,7 @@ export function App() {
             }
           />
           <Route path="settings" element={<Settings />} />
+          <Route path="settings/environments" element={<Environments />} />
           <Route path="settings/variables" element={<Variables />} />
           <Route path="settings/access" element={<Access />} />
           <Route path="*" element={<NotFound />} />

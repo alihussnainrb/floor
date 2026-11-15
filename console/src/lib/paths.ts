@@ -49,5 +49,6 @@ export const paths = {
   alerts: (slug: string) => `${p(slug)}/watch/alerts`,
   projectSettings: (slug: string) => `${p(slug)}/settings`,
   variables: (slug: string) => `${p(slug)}/settings/variables`,
+  environments: (slug: string) => `${p(slug)}/settings/environments`,
   access: (slug: string) => `${p(slug)}/settings/access`,
 }

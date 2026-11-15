@@ -3,7 +3,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import { useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 
-import { FloorMark, ScopeSwitcher } from '@/components/layout/ScopeSwitcher'
+import { EnvSwitcher, FloorMark, ScopeSwitcher } from '@/components/layout/ScopeSwitcher'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Project } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -184,15 +184,30 @@ function MenuDrawer({ groups, current, badges }: { groups: NavGroup[]; current?:
  * The bar across every page: a strip in the project's colour (navy for Floor itself), the F
  * (Floor's home), the switcher, the groups, search and the account.
  */
-export function TopBar({ project, groups, onSearch }: { project?: Project; groups: NavGroup[]; onSearch: () => void }) {
+export function TopBar({
+  project,
+  root,
+  environments = [],
+  groups,
+  onSearch,
+}: {
+  project?: Project
+  /** The project an environment belongs to (or the project itself). */
+  root?: Project
+  environments?: Project[]
+  groups: NavGroup[]
+  onSearch: () => void
+}) {
   const { pathname } = useLocation()
   const wide = useMediaQuery('(min-width: 1024px)')
   const current = activeGroup(groups, pathname)
   const badges = useBadges(project)
-  const strip = project ? projectColor(project.slug, project.color) : FLOOR_COLOR
+  const color = project ? projectColor(root?.slug ?? project.slug, root?.color ?? project.color) : FLOOR_COLOR
+  // An environment's pages carry its project's colour in stripes: not production.
+  const strip = project?.parent ? `repeating-linear-gradient(135deg, ${color} 0 12px, ${color}59 12px 24px)` : color
   return (
     <header className="sticky top-0 z-30 bg-white">
-      <div aria-hidden="true" className="h-1" style={{ background: strip }} />
+      <div aria-hidden="true" className={project?.parent ? 'h-1.5' : 'h-1'} style={{ background: strip }} />
       {/* One line on a phone: the switcher gives up width, the buttons don't. */}
       <div
         className={cn(
@@ -204,7 +219,8 @@ export function TopBar({ project, groups, onSearch }: { project?: Project; group
           <FloorMark />
           <span className="sr-only">Floor itself</span>
         </Link>
-        <ScopeSwitcher project={project} />
+        <ScopeSwitcher project={root ?? project} />
+        {project && root ? <EnvSwitcher project={project} root={root} environments={environments} /> : null}
         {wide ? (
           <nav aria-label={project ? project.name : 'Floor itself'} className="ml-2 flex flex-wrap gap-0.5">
             {groups.map((g) => (

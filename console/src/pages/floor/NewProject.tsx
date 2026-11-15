@@ -156,7 +156,7 @@ export function NewProject() {
             <div className="flex flex-col gap-0.5">
               <span className="text-[15px] font-extrabold text-heading">Repository (you can add it later)</span>
               <span className="text-[13px] text-subtle">
-                Its pushes to the production branch go live, and its pull requests get previews. It builds on GitHub
+                Its pushes to the production branch go live; add environments such as staging, each with its own branch, later. It builds on GitHub
                 Actions, which signs in to Floor with GitHub&apos;s own token, so there&apos;s no secret to copy.
               </span>
             </div>

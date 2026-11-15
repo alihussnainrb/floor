@@ -1,0 +1,370 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { PlusIcon } from 'lucide-react'
+import { useState } from 'react'
+import type * as React from 'react'
+import { Link } from 'react-router'
+
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { PageHeader } from '@/components/layout/PageHeader'
+import { envName } from '@/components/layout/ScopeSwitcher'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Field, Input } from '@/components/ui/input'
+import { api, type Deployment, errorMessage, type LinkedRepo, type Project } from '@/lib/api'
+import { paths } from '@/lib/paths'
+import { useCreateEnvironment, useDeleteProject, useDeployments, useLinkRepo, useRepos } from '@/lib/queries'
+import { useScopedProject } from '@/lib/scope'
+import { cn, formatWhen } from '@/lib/utils'
+
+const NAME = /^[a-z][a-z0-9-]{0,19}$/
+
+function ErrorLine({ error }: { error: unknown }) {
+  if (!error) return null
+  return (
+    <p className="m-0 text-[13px] text-destructive" role="alert">
+      {errorMessage(error)}
+    </p>
+  )
+}
+
+/** Name, branch, and whether to start from production's variables. */
+function AddDialog({
+  root,
+  repo,
+  open,
+  onOpenChange,
+}: {
+  root: Project
+  repo: LinkedRepo | undefined
+  open: boolean
+  onOpenChange: (o: boolean) => void
+}) {
+  const qc = useQueryClient()
+  const create = useCreateEnvironment(root.slug)
+  const link = useLinkRepo()
+  const [name, setName] = useState('')
+  const [branch, setBranch] = useState('')
+  const [copy, setCopy] = useState(true)
+  const [touched, setTouched] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const n = name.trim().toLowerCase()
+  const b = (branch || n).trim()
+  const problems = {
+    name: !n
+      ? 'Give it a name.'
+      : n === 'production'
+        ? 'Production is the project itself.'
+        : !NAME.test(n)
+          ? 'Lowercase letters, digits and -, e.g. staging'
+          : `${root.slug}-${n}`.length > 32
+            ? 'Too long for this project; try a shorter name.'
+            : null,
+    branch: repo && (!b || /\s/.test(b)) ? 'A branch name, e.g. staging' : null,
+  }
+  const bad = Object.values(problems).some(Boolean)
+
+  function close(o: boolean) {
+    onOpenChange(o)
+    if (!o) {
+      setName('')
+      setBranch('')
+      setCopy(true)
+      setTouched(false)
+      setError(null)
+    }
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setTouched(true)
+    if (bad) return
+    setBusy(true)
+    setError(null)
+    try {
+      const env = await create.mutateAsync({ name: n })
+      if (repo) await link.mutateAsync({ slug: env.slug, repository: repo.repository, production_branch: b })
+      if (copy) {
+        // Production's plain variables; never its secrets.
+        const vars = await api.deployVariables(root.slug)
+        for (const v of vars.filter((x) => !x.secret && x.value !== null && x.environment !== 'preview')) {
+          await api.putDeployVariable(env.slug, v.environment, v.name, { value: v.value ?? '', secret: false })
+        }
+        await qc.invalidateQueries({ queryKey: ['deploys'] })
+      }
+      close(false)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const show = (k: keyof typeof problems) => (touched ? problems[k] : null)
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="max-w-[620px]">
+        <DialogHeader>
+          <DialogTitle>Add an environment to {root.name}</DialogTitle>
+          <DialogDescription>It deploys from its own branch and keeps its own data, apart from production.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
+            <Field label="Name" htmlFor="ae-name" error={show('name')} hint="Lowercase, e.g. staging or qa">
+              <Input id="ae-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="staging" autoFocus />
+            </Field>
+            {repo ? (
+              <Field label="Deploys from branch" htmlFor="ae-branch" error={show('branch')}>
+                <Input id="ae-branch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder={n || 'staging'} className="font-mono" />
+              </Field>
+            ) : null}
+          </div>
+          {!repo ? (
+            <p className="m-0 text-[13px] text-subtle">
+              {root.name} has no repository yet, so this environment won&apos;t deploy from a branch until you link one in its
+              settings.
+            </p>
+          ) : null}
+          <div className="flex flex-col gap-2">
+            <span className="text-[13px] font-semibold text-heading">What it gets of its own</span>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2">
+              {[
+                ['Addresses', root.hostnames.length ? root.hostnames.map((h) => `${n || 'staging'}.${h}`).join(', ') : 'Add them in its settings'],
+                ['A database', `${root.slug}-${n || 'staging'}, made when it needs one`],
+                ['Devices and their topics', `${root.slug}-${n || 'staging'}/…`],
+                ['Files, key-value, queues, secrets, sign-in', 'Set up separately'],
+              ].map(([what, how]) => (
+                <div key={what} className="flex flex-col gap-0.5 rounded-[10px] bg-background px-3 py-2.5">
+                  <span className="text-[13px] font-bold text-heading">{what}</span>
+                  <span className="font-mono text-xs break-all text-subtle">{how}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-start gap-2.5">
+            <Checkbox id="ae-copy" checked={copy} onCheckedChange={(c) => setCopy(c === true)} className="mt-0.5" />
+            <label htmlFor="ae-copy" className="flex cursor-pointer flex-col gap-0.5">
+              <span className="text-sm font-semibold text-heading">Copy production&apos;s variables</span>
+              <span className="text-[13px] text-muted-foreground">Not its secrets: set this one&apos;s own, so a test never uses a real key.</span>
+            </label>
+          </div>
+          <ErrorLine error={error} />
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => close(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? 'Adding…' : `Add ${n || 'it'}`}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Change the branch an environment deploys from. */
+function BranchDialog({
+  env,
+  repo,
+  rootRepo,
+  onOpenChange,
+}: {
+  env: Project
+  repo: LinkedRepo | undefined
+  rootRepo: LinkedRepo | undefined
+  onOpenChange: (o: boolean) => void
+}) {
+  const link = useLinkRepo()
+  const repository = repo?.repository ?? rootRepo?.repository ?? ''
+  const [branch, setBranch] = useState(repo?.production_branch ?? env.environment)
+  const bad = !branch.trim() || /\s/.test(branch.trim())
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (bad || !repository) return
+    const ok = await link
+      .mutateAsync({ slug: env.slug, repository, production_branch: branch.trim() })
+      .then(() => true)
+      .catch(() => false)
+    if (ok) onOpenChange(false)
+  }
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{envName(env.environment)} deploys from…</DialogTitle>
+          <DialogDescription>
+            A push to this branch of <span className="font-mono">{repository || 'the repository'}</span> deploys it.
+          </DialogDescription>
+        </DialogHeader>
+        {repository ? (
+          <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+            <Field label="Branch" htmlFor="eb-branch" error={bad ? 'A branch name, e.g. staging' : null}>
+              <Input id="eb-branch" value={branch} onChange={(e) => setBranch(e.target.value)} className="font-mono" autoFocus />
+            </Field>
+            <ErrorLine error={link.error} />
+            <DialogFooter>
+              <Button variant="secondary" onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={bad || link.isPending}>
+                {link.isPending ? 'Saving…' : 'Save'}
+              </Button>
+            </DialogFooter>
+          </form>
+        ) : (
+          <p className="m-0 text-[13px] text-subtle">
+            Link a repository to the project first, in its <Link to={paths.projectSettings(env.parent ?? env.slug)}>settings</Link>.
+          </p>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function EnvCard({
+  env,
+  repo,
+  live,
+  onBranch,
+  onDelete,
+}: {
+  env: Project
+  repo: LinkedRepo | undefined
+  live: Deployment | undefined
+  onBranch: () => void
+  onDelete?: () => void
+}) {
+  const prod = env.environment === 'production'
+  return (
+    <Card
+      aria-labelledby={`env-${env.slug}`}
+      className={cn('flex flex-col gap-3.5 p-5', !prod && 'border-warning-border')}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="flex flex-wrap items-center gap-2.5">
+          <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: prod ? '#12b76a' : '#f79009' }} />
+          <h2 id={`env-${env.slug}`} className="m-0 text-[17px] font-extrabold text-ink">
+            {envName(env.environment)}
+          </h2>
+          {live ? (
+            <Badge tone="success">
+              Live · {live.commit.slice(0, 7)}, {formatWhen(live.ready_at ?? live.created_at)}
+            </Badge>
+          ) : (
+            <Badge tone="neutral">Nothing deployed yet</Badge>
+          )}
+        </span>
+        <span className="flex flex-wrap gap-2">
+          {!prod ? (
+            <Button size="sm" variant="secondary" asChild>
+              <Link to={paths.project(env.slug)} className="no-underline">
+                Open it
+              </Link>
+            </Button>
+          ) : null}
+          <Button size="sm" variant="secondary" onClick={onBranch}>
+            {repo ? 'Change branch' : 'Link a branch'}
+          </Button>
+          {onDelete ? (
+            <Button size="sm" variant="danger-outline" onClick={onDelete}>
+              Delete
+            </Button>
+          ) : null}
+        </span>
+      </div>
+      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-3 text-[13px]">
+        <div className="flex flex-col gap-0.5">
+          <dt className="font-bold text-muted-foreground">Deploys from</dt>
+          <dd className="m-0 font-mono text-heading">{repo ? repo.production_branch : 'No branch linked'}</dd>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <dt className="font-bold text-muted-foreground">Address</dt>
+          <dd className="m-0 break-all text-heading">{env.hostnames[0] ?? 'None yet'}</dd>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <dt className="font-bold text-muted-foreground">Its data</dt>
+          <dd className="m-0 text-heading">
+            Devices <span className="font-mono text-xs">{env.slug}/…</span> · files <span className="font-mono text-xs">{env.slug}/</span>
+          </dd>
+        </div>
+      </dl>
+    </Card>
+  )
+}
+
+/** A project's environments: production and each one besides, with their branches. */
+export function Environments() {
+  const { root, environments, loading } = useScopedProject()
+  const repos = useRepos()
+  const deploys = useDeployments()
+  const remove = useDeleteProject()
+  const [adding, setAdding] = useState(false)
+  const [branching, setBranching] = useState<Project | null>(null)
+  const [deleting, setDeleting] = useState<Project | null>(null)
+  if (loading || !root) return <p className="text-muted-foreground">Loading…</p>
+
+  const repoOf = (slug: string) => (repos.data ?? []).find((r) => r.project === slug)
+  const liveOf = (slug: string) =>
+    (deploys.data ?? [])
+      .filter((d) => d.project === slug && d.active && d.status === 'ready')
+      .sort((a, b) => (b.ready_at ?? b.created_at).localeCompare(a.ready_at ?? a.created_at))[0]
+
+  return (
+    <>
+      <PageHeader
+        title="Environments"
+        description="Each one deploys from its own branch and keeps its own data. Pull requests don't deploy."
+        actions={
+          <Button onClick={() => setAdding(true)}>
+            <PlusIcon className="size-[18px]" aria-hidden="true" />
+            Add an environment
+          </Button>
+        }
+      />
+      {environments.map((e) => (
+        <EnvCard
+          key={e.slug}
+          env={e}
+          repo={repoOf(e.slug)}
+          live={liveOf(e.slug)}
+          onBranch={() => setBranching(e)}
+          onDelete={e.parent ? () => setDeleting(e) : undefined}
+        />
+      ))}
+      <p className="m-0 text-[13px] text-muted-foreground">
+        An environment uses the server&apos;s memory only for what it runs: its apps&apos; containers and its workers. Delete
+        one you don&apos;t need.
+      </p>
+      <AddDialog root={root} repo={repoOf(root.slug)} open={adding} onOpenChange={setAdding} />
+      {branching ? (
+        <BranchDialog
+          key={branching.slug}
+          env={branching}
+          repo={repoOf(branching.slug)}
+          rootRepo={repoOf(root.slug)}
+          onOpenChange={(o) => !o && setBranching(null)}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={`Delete ${deleting ? envName(deleting.environment) : ''}?`}
+        description="Its devices stop signing in, and its addresses, secrets and deploys go. Delete its database and cache first. Production isn't touched. This can't be undone."
+        confirmLabel="Delete the environment"
+        typeToConfirm={deleting?.slug}
+        onConfirm={() => (deleting ? remove.mutateAsync(deleting.slug) : Promise.resolve())}
+      />
+    </>
+  )
+}

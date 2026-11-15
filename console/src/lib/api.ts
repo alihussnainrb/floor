@@ -9,6 +9,10 @@ export interface Project {
   hostnames: string[]
   /** `#rrggbb`, or null: the console picks one from the slug. */
   color: string | null
+  /** For an environment (`sac-staging`), the project it belongs to (`sac`). */
+  parent: string | null
+  /** `production` for a project itself, else the environment's name (`staging`). */
+  environment: string
   created_at: string
   updated_at: string
 }
@@ -17,6 +21,13 @@ export interface CreateProject {
   slug: string
   name: string
   hostnames: string[]
+}
+
+export interface CreateEnvironment {
+  /** Lowercase, e.g. `staging`. */
+  name: string
+  /** Left out, each of the project's addresses becomes `<name>.<address>`. */
+  hostnames?: string[]
 }
 
 export interface UpdateProject {
@@ -944,6 +955,8 @@ export const api = {
   updateProject: (slug: string, body: UpdateProject) =>
     request<Project>('PATCH', `/v1/projects/${enc(slug)}`, body),
   deleteProject: (slug: string) => request<void>('DELETE', `/v1/projects/${enc(slug)}`),
+  createEnvironment: (slug: string, body: CreateEnvironment) =>
+    request<Project>('POST', `/v1/projects/${enc(slug)}/environments`, body),
 
   listSecrets: (slug: string) => request<SecretInfo[]>('GET', `/v1/projects/${enc(slug)}/secrets`),
   putSecret: (slug: string, name: string, value: string) =>

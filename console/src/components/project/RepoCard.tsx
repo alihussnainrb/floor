@@ -67,14 +67,14 @@ export function LinkRepoDialog({
           <DialogTitle>Link a repository</DialogTitle>
           <DialogDescription>
             Its GitHub Actions can then deploy here, signing in with GitHub&apos;s own token. Pushes to the
-            production branch go live; pull requests get previews.
+            branch go live. Pull requests don't deploy.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <Field label="Repository" htmlFor="lr-repo" hint="owner/name, e.g. inlights3/street-lights">
             <Input id="lr-repo" value={repo} onChange={(e) => setRepo(e.target.value)} className="font-mono" autoFocus />
           </Field>
-          <Field label="Production branch" htmlFor="lr-branch">
+          <Field label="Branch" htmlFor="lr-branch">
             <Input id="lr-branch" value={branch} onChange={(e) => setBranch(e.target.value)} className="font-mono" />
           </Field>
           {link.error ? (
@@ -136,7 +136,7 @@ export function RepoCard({ slug }: { slug: string }) {
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <span className="font-mono text-[13px] break-all text-heading">{r.repository}</span>
                     <span className="text-[13px] text-muted-foreground">
-                      Production branch <span className="font-mono text-heading">{r.production_branch}</span>
+                      Deploys from <span className="font-mono text-heading">{r.production_branch}</span>
                     </span>
                     <span className={`text-[13px] font-semibold ${app.tone}`}>{app.text}</span>
                     {app.note ? <span className="text-[13px] text-muted-foreground">{app.note}</span> : null}

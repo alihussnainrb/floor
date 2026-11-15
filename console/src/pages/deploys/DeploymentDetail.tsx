@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { type Deployment, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
+import { useScopedProject } from '@/lib/scope'
 import { useDeployAction, useDeployment, useRemovePreviews, useTargetDeployments } from '@/lib/queries'
 import { formatClock, formatDateTime, formatDuration, formatWhen } from '@/lib/utils'
 
@@ -35,6 +36,7 @@ function headline(d: Deployment) {
 }
 
 export function DeploymentDetail() {
+  const environment = useScopedProject().project?.environment ?? 'production'
   const { slug = '', id = '' } = useParams()
   const detail = useDeployment(slug, id)
   useDocumentTitle(detail.data ? `${detail.data.target} deployment` : 'Deployment')
@@ -67,7 +69,6 @@ export function DeploymentDetail() {
   const history = same
     .filter((x) => x.environment === 'production')
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-  const previews = same.filter((x) => x.environment === 'preview' && x.active)
   const live = history.find((x) => x.active)
   const rollbackTo = live ? history.find((x) => x.status === 'ready' && !x.active && x.created_at < live.created_at) : null
   const pr = prUrl(d)
@@ -81,14 +82,6 @@ export function DeploymentDetail() {
       label: 'Serve again',
       destructive: false,
       run: () => act.mutateAsync({ slug: x.project, id: x.id, action: 'activate' }),
-    })
-  const promote = (x: Deployment) =>
-    setConfirm({
-      title: `Promote preview #${x.pr} to production?`,
-      text: `Production serves this preview's ${x.kind === 'app' ? 'image' : x.kind === 'site' ? 'files' : 'component'} (${shortSha(x.commit)}).`,
-      label: 'Promote',
-      destructive: false,
-      run: () => act.mutateAsync({ slug: x.project, id: x.id, action: 'promote' }),
     })
 
   const status = headline(d)
@@ -128,19 +121,14 @@ export function DeploymentDetail() {
               variant="danger-outline"
               onClick={() =>
                 setConfirm({
-                  title: `Remove the previews of #${d.pr}?`,
-                  text: 'Every target of this pull request stops serving; its files and containers go. CI does this when the PR closes.',
+                  title: `Remove the old previews of #${d.pr}?`,
+                  text: "Previews are gone; this clears one left from before. Its targets stop serving, and its files and containers go.",
                   label: 'Remove previews',
                   run: () => removePreviews.mutateAsync({ slug: d.project, pr: d.pr ?? 0 }),
                 })
               }
             >
               Remove previews
-            </Button>
-          ) : null}
-          {d.environment === 'preview' && d.status === 'ready' ? (
-            <Button variant="secondary" onClick={() => promote(d)}>
-              Promote to production
             </Button>
           ) : null}
           {d.url && d.status === 'ready' && d.active ? (
@@ -178,7 +166,7 @@ export function DeploymentDetail() {
                     'No hostname'
                   ),
                 ],
-                ['Environment', pr ? <a key="pr" href={pr} target="_blank" rel="noreferrer">{envLabel(d)}</a> : envLabel(d)],
+                ['Environment', pr ? <a key="pr" href={pr} target="_blank" rel="noreferrer">{envLabel(d, environment)}</a> : envLabel(d, environment)],
                 [
                   'Commit',
                   d.commit ? (
@@ -203,7 +191,7 @@ export function DeploymentDetail() {
 
         <Card aria-labelledby="dd-history">
           <CardHeader>
-            <CardTitle id="dd-history">Production history</CardTitle>
+            <CardTitle id="dd-history">History</CardTitle>
           </CardHeader>
           <CardContent>
             {history.length === 0 ? (
@@ -239,42 +227,6 @@ export function DeploymentDetail() {
           </CardContent>
         </Card>
       </div>
-
-      {previews.length ? (
-        <Card aria-labelledby="dd-previews">
-          <CardHeader>
-            <CardTitle id="dd-previews">Open previews</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2.5">
-            {previews.map((x) => (
-              <div key={x.id} className="flex flex-wrap items-center gap-3 rounded-[10px] border border-divider px-3 py-2.5 text-[13px]">
-                <div className="min-w-0 flex-[1_1_360px]">
-                  <div className="font-bold text-heading">
-                    #{x.pr} {x.message}
-                  </div>
-                  <div className="text-muted-foreground">
-                    <span className="font-mono">{shortSha(x.commit)}</span> · {x.author || x.created_by}
-                    {x.url ? (
-                      <>
-                        {' · '}
-                        <a href={x.url} target="_blank" rel="noreferrer">
-                          {hostOf(x.url)}
-                        </a>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-                <StatusBadge d={x} />
-                {x.status === 'ready' ? (
-                  <Button size="sm" onClick={() => promote(x)}>
-                    Promote to production
-                  </Button>
-                ) : null}
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      ) : null}
 
       <Card aria-labelledby="dd-log">
         <CardHeader>

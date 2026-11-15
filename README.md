@@ -22,7 +22,7 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/releases.md](docs/releases.md) for signed firmware and model rollouts,
 [docs/ai.md](docs/ai.md) for hosted models and OCR,
 [docs/observability.md](docs/observability.md) for logs, metrics, alerts and the audit log,
-[docs/deploys.md](docs/deploys.md) for deploys from GitHub (sites, apps, workers, previews), and
+[docs/deploys.md](docs/deploys.md) for deploys from GitHub (sites, apps, workers, environments such as staging), and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout
@@ -152,7 +152,7 @@ variables, with `__` between sections:
 | `ai.*` | `FLOORD_AI__ANTHROPIC_API_KEY`, `…__OPENAI_API_KEY`, `…__OPENAI_BASE_URL`, `…__DEFAULT_MODEL`, `…__OCR_URL`, `…__OCR_TOKEN` | no platform keys (projects bring their own), `claude-opus-5-5`, OCR off; see [docs/ai.md](docs/ai.md) |
 | `observability.*` | `FLOORD_OBSERVABILITY__VICTORIAMETRICS_URL`, `…__VICTORIALOGS_URL`, `…__SHIP_LOGS`, `…__GRAFANA_URL` | off; see [docs/observability.md](docs/observability.md) |
 | `alerts.*` | `FLOORD_ALERTS__PROJECT`, `…__WHATSAPP_TO`, `…__EMAIL_TO`, `…__EMAIL_CRITICAL_ONLY`, `…__EVERY` | console and webhooks only, critical-only email, `30s` |
-| `deploys.*` | `FLOORD_DEPLOYS__PREVIEW_DOMAIN`, `…__SCHEME`, `…__DOCKER_NETWORK`, `…__APPS`, `…__GITHUB_AUDIENCE`, `…__GITHUB_APP__APP_ID`, `…__GITHUB_APP__PRIVATE_KEY_FILE`, `…__GITHUB_APP__WEBHOOK_SECRET` | previews off, `https`, apps on 127.0.0.1, `server.public_url`; see [docs/deploys.md](docs/deploys.md) |
+| `deploys.*` | `FLOORD_DEPLOYS__PREVIEW_DOMAIN`, `…__SCHEME`, `…__DOCKER_NETWORK`, `…__APPS`, `…__GITHUB_AUDIENCE`, `…__GITHUB_APP__APP_ID`, `…__GITHUB_APP__PRIVATE_KEY_FILE`, `…__GITHUB_APP__WEBHOOK_SECRET` | `https`, apps on 127.0.0.1, `server.public_url`; see [docs/deploys.md](docs/deploys.md) |
 | `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |
 | `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 

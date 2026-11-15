@@ -4,7 +4,7 @@ A production Floor server runs **no Docker**. The daemons are systemd services f
 packages or pinned release binaries. The few container images left run on **Podman**, which
 has no daemon:
 - OpenWA and Valhalla, as quadlets;
-- product apps and pull-request previews, which floord starts.
+- product apps, in production and each environment, which floord starts.
 
 Everything is in [`deploy/server/`](../deploy/server). `deploy/compose.yml` stays for
 development on a laptop.
@@ -135,10 +135,9 @@ are skipped in the journal.
 
 ## Containers
 
-floord drives Podman through its Docker-compatible API (`[containers] socket`). Apps and
-previews run there:
+floord drives Podman through its Docker-compatible API (`[containers] socket`). Apps, of
+production and of each environment such as staging, run there:
 - each is published on 127.0.0.1;
-- previews share a network of their own, kept apart from the rest;
 - they have the same limits as before: memory, CPU, 512 processes, no-new-privileges, no
   NET_RAW.
 

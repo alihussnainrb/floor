@@ -7,9 +7,10 @@ export function shortSha(sha: string) {
   return sha.slice(0, 7)
 }
 
-/** `Production`, `Preview #48`. */
-export function envLabel(d: Deployment) {
-  return d.environment === 'production' ? 'Production' : `Preview #${d.pr ?? '?'}`
+/** `Production`, `Staging` (an environment's deploys), or an old `Preview #48`. */
+export function envLabel(d: Deployment, environment = 'production') {
+  if (d.environment !== 'production') return `Preview #${d.pr ?? '?'}`
+  return environment.charAt(0).toUpperCase() + environment.slice(1)
 }
 
 export function prUrl(d: Deployment) {

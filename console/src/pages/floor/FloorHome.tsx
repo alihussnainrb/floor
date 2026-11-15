@@ -135,7 +135,8 @@ function ProjectsCard() {
   const deploys = useDeployments()
   const repos = useRepos()
   const alerts = useAlerts()
-  const list = projects.data ?? []
+  const all = projects.data ?? []
+  const list = all.filter((p) => !p.parent)
 
   return (
     <Card aria-labelledby="fh-projects" className="min-w-0 flex-[999_1_560px] overflow-hidden">
@@ -182,6 +183,17 @@ function ProjectsCard() {
                   <span className="flex min-w-0 flex-[2_1_200px] flex-col gap-0.5">
                     <span className="text-[15px] font-extrabold text-ink">{p.name}</span>
                     <span className="truncate text-[13px] text-subtle">{repo?.repository ?? p.hostnames[0] ?? 'No repository linked'}</span>
+                    {all.some((e) => e.parent === p.slug) ? (
+                      <span className="flex flex-wrap gap-1 pt-0.5">
+                        {all
+                          .filter((e) => e.parent === p.slug)
+                          .map((e) => (
+                            <span key={e.slug} className="rounded-full bg-warning-bg px-2 text-[11px] font-bold text-warning-ink">
+                              {e.environment}
+                            </span>
+                          ))}
+                      </span>
+                    ) : null}
                   </span>
                   <span className="flex-[1_1_150px] text-[13px] text-heading">
                     {active.length ? (

@@ -110,8 +110,8 @@ function MissingProject({ slug }: { slug: string }) {
 
 export function AppShell() {
   const { pathname } = useLocation()
-  const { slug, project, missing } = useScopedProject()
-  const groups = slug ? projectGroups(slug) : floorGroups
+  const { slug, project, root, environments, missing } = useScopedProject()
+  const groups = slug ? projectGroups(slug, root?.slug) : floorGroups
   const group = activeGroup(groups, pathname)
   const [paletteOpen, setPaletteOpen] = useState(false)
   useShortcuts(() => setPaletteOpen(true), slug)
@@ -119,7 +119,13 @@ export function AppShell() {
   const side = group && group.items.length > 1
   return (
     <div className="flex min-h-screen flex-col bg-background">
-      <TopBar project={project} groups={groups} onSearch={() => setPaletteOpen(true)} />
+      <TopBar
+        project={project}
+        root={root}
+        environments={environments}
+        groups={groups}
+        onSearch={() => setPaletteOpen(true)}
+      />
       <div className="mx-auto w-full max-w-[1320px] px-4 pt-6 pb-12 sm:px-6">
         {missing && slug ? (
           <MissingProject slug={slug} />
@@ -127,6 +133,12 @@ export function AppShell() {
           <div className="flex flex-wrap items-start gap-6">
             {side ? <GroupMenu group={group} /> : null}
             <main className="flex min-w-0 flex-[999_1_640px] flex-col gap-6">
+              {project?.parent ? (
+                <p className="m-0 rounded-[14px] border border-warning-border bg-warning-bg px-[18px] py-3.5 text-sm text-warning-ink">
+                  <b>This is {project.environment}.</b> It has its own database, devices, files and secrets. Nothing here
+                  touches production.
+                </p>
+              ) : null}
               {/* A new project starts its pages afresh: filters and open panels don't carry over. */}
               <Outlet key={slug ?? 'floor'} />
             </main>

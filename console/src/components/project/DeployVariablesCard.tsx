@@ -2,7 +2,6 @@ import { useState } from 'react'
 import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -14,19 +13,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type DeployVariable, errorMessage } from '@/lib/api'
 import { useDeleteDeployVariable, useDeployVariables, usePutDeployVariable } from '@/lib/queries'
 import { formatWhen } from '@/lib/utils'
 
-const ENVS = [
-  { value: 'all', label: 'Everywhere' },
-  { value: 'production', label: 'Production' },
-  { value: 'preview', label: 'Previews' },
-]
-const envName = (e: string) => ENVS.find((x) => x.value === e)?.label ?? e
 
 function VariableDialog({
   slug,
@@ -41,7 +33,7 @@ function VariableDialog({
 }) {
   const put = usePutDeployVariable()
   const [name, setName] = useState(editing?.name ?? '')
-  const [env, setEnv] = useState<string>(editing?.environment ?? 'all')
+  const [env] = useState<string>(editing?.environment ?? 'all')
   const [value, setValue] = useState(editing?.secret ? '' : (editing?.value ?? ''))
   const [secret, setSecret] = useState(editing?.secret ?? false)
   const nameOk = /^[A-Z_][A-Z0-9_]{0,63}$/.test(name) && !name.startsWith('FLOOR_') && name !== 'PORT'
@@ -65,7 +57,7 @@ function VariableDialog({
           <DialogDescription>Apps and sites get it as an environment variable on their next deploy.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+          <div className="grid grid-cols-1 gap-3">
             <Field
               label="Name"
               htmlFor="dv-name"
@@ -79,9 +71,6 @@ function VariableDialog({
                 className="font-mono"
                 autoFocus={!editing}
               />
-            </Field>
-            <Field label="Goes to" htmlFor="dv-env">
-              <Select id="dv-env" value={env} onValueChange={setEnv} options={ENVS} disabled={!!editing} />
             </Field>
           </div>
           <Field
@@ -155,7 +144,6 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
           <TableHeader>
             <tr>
               <TableHead>Name</TableHead>
-              <TableHead>Goes to</TableHead>
               <TableHead>Value</TableHead>
               <TableHead>Changed</TableHead>
               <TableHead>
@@ -167,11 +155,6 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
             {list.map((v) => (
               <TableRow key={`${v.environment}/${v.name}`}>
                 <TableCell className="font-mono text-heading">{v.name}</TableCell>
-                <TableCell>
-                  <Badge tone={v.environment === 'production' ? 'brand' : v.environment === 'preview' ? 'info' : 'neutral'}>
-                    {envName(v.environment)}
-                  </Badge>
-                </TableCell>
                 <TableCell className={v.secret ? 'text-muted-foreground' : 'font-mono break-all'}>
                   {v.secret ? "Secret, can't be shown" : v.value}
                 </TableCell>
@@ -192,7 +175,7 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
         </Table>
       )}
       <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-muted-foreground">
-        Previews never get production values. A change reaches apps and sites on their next deploy.
+        Each environment has its own. A change reaches apps on their next deploy.
       </p>
       {adding ? <VariableDialog slug={slug} editing={null} open onOpenChange={setAdding} /> : null}
       {editing ? (
@@ -207,7 +190,7 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
       <ConfirmDialog
         open={!!removing}
         onOpenChange={(o) => !o && setRemoving(null)}
-        title={`Remove ${removing?.name ?? ''} (${envName(removing?.environment ?? '')})?`}
+        title={`Remove ${removing?.name ?? ''}?`}
         description="Apps and sites lose it on their next deploy."
         confirmLabel="Remove"
         onConfirm={() =>

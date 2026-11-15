@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { envLabel, hostOf, prUrl, shortSha, StatusBadge } from '@/components/deploys/shared'
@@ -10,10 +9,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { type Deployment, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useDeployments } from '@/lib/queries'
-import { useProjectSlug } from '@/lib/scope'
+import { useProjectSlug, useScopedProject } from '@/lib/scope'
 import { cn, formatWhen } from '@/lib/utils'
 
-type Tab = 'all' | 'production' | 'preview'
 
 /** Each target's production state: what serves now, and whether the newest attempt failed. */
 function liveTargets(all: Deployment[]) {
@@ -75,36 +73,18 @@ function LiveCard({ live, newest, failed }: ReturnType<typeof liveTargets>[numbe
 }
 
 export function DeploysList() {
+  const environment = useScopedProject().project?.environment ?? 'production'
   const scoped = useProjectSlug()
   const deployments = useDeployments()
-  const [tab, setTab] = useState<Tab>('all')
-
   const all = (deployments.data ?? []).filter((d) => !scoped || d.project === scoped)
   const live = liveTargets(all).filter((t) => t.live || t.failed)
-  const openPreviews = all.filter((d) => d.environment === 'preview' && d.active).length
-  const rows = all.filter((d) => tab === 'all' || d.environment === tab)
-
-  const tabButton = (id: Tab, label: React.ReactNode) => (
-    <button
-      type="button"
-      aria-pressed={tab === id}
-      onClick={() => setTab(id)}
-      className={cn(
-        '-mb-px cursor-pointer border-0 border-b-2 bg-transparent px-0 py-2.5 font-[inherit]',
-        tab === id
-          ? 'border-brand font-bold text-accent-foreground'
-          : 'border-transparent font-medium text-subtle hover:text-heading',
-      )}
-    >
-      {label}
-    </button>
-  )
+  const rows = all
 
   return (
     <>
       <PageHeader
         title="Deploys"
-        description="This project's sites, apps and workers, shipped from GitHub. A push to the production branch goes live; each pull request gets its own preview."
+        description="Sites, apps and workers, shipped from GitHub: each push to this environment's branch goes live."
         actions={
           scoped ? (
             <>
@@ -130,19 +110,6 @@ export function DeploysList() {
           ))}
         </section>
       ) : null}
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="Environments" className="flex flex-[1_1_360px] flex-wrap gap-6 border-b border-border">
-          {tabButton('all', 'All')}
-          {tabButton('production', 'Production')}
-          {tabButton(
-            'preview',
-            <>
-              Previews {openPreviews ? <span className="font-medium text-subtle">{openPreviews} open</span> : null}
-            </>,
-          )}
-        </div>
-      </div>
 
       <Card aria-label="Deployments" className="overflow-hidden">
         {deployments.error ? (
@@ -196,7 +163,7 @@ export function DeploysList() {
                           </a>
                         </>
                       ) : (
-                        envLabel(d)
+                        envLabel(d, environment)
                       )}
                     </TableCell>
                     <TableCell>

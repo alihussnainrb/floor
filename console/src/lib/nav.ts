@@ -16,7 +16,8 @@ export interface NavGroup {
   items: NavItem[]
 }
 
-export function projectGroups(slug: string): NavGroup[] {
+/** `root` is the project an environment belongs to: its Environments page lives there. */
+export function projectGroups(slug: string, root = slug): NavGroup[] {
   return [
     { id: 'home', label: 'Home', items: [{ label: 'Home', to: paths.project(slug), end: true }] },
     {
@@ -78,6 +79,7 @@ export function projectGroups(slug: string): NavGroup[] {
       label: 'Settings',
       items: [
         { label: 'General', to: paths.projectSettings(slug), end: true },
+        { label: 'Environments', to: paths.environments(root) },
         { label: 'Variables and secrets', to: paths.variables(slug) },
         { label: 'Sign-in and access', to: paths.access(slug) },
       ],

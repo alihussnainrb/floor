@@ -55,7 +55,15 @@ function switchTarget(pathname: string, slug: string) {
   return keep.length ? `${paths.project(slug)}/${keep.join('/')}` : paths.project(slug)
 }
 
-/** The pill beside the F: which project (or Floor itself) you're in, and a list to switch. */
+/** `Staging` for `staging`. */
+export function envName(e: string) {
+  return e.charAt(0).toUpperCase() + e.slice(1)
+}
+
+/**
+ * The pill beside the F: which project (or Floor itself) you're in, and a list to switch.
+ * `project` is the project itself, not an environment of it.
+ */
 export function ScopeSwitcher({ project }: { project?: Project }) {
   const projects = useProjects()
   const { pathname } = useLocation()
@@ -64,7 +72,7 @@ export function ScopeSwitcher({ project }: { project?: Project }) {
   const list = useMemo(() => {
     const query = q.trim().toLowerCase()
     return (projects.data ?? []).filter(
-      (p) => !query || p.name.toLowerCase().includes(query) || p.slug.includes(query),
+      (p) => !p.parent && (!query || p.name.toLowerCase().includes(query) || p.slug.includes(query)),
     )
   }, [projects.data, q])
 
@@ -166,6 +174,75 @@ export function ScopeSwitcher({ project }: { project?: Project }) {
               <PlusIcon className="size-4" aria-hidden="true" />
             </span>
             New project
+          </Link>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+/** The pill beside the project: production or one of its environments, and a list to switch. */
+export function EnvSwitcher({ project, root, environments }: { project: Project; root: Project; environments: Project[] }) {
+  const { pathname } = useLocation()
+  const [open, setOpen] = useState(false)
+  const here = project.environment
+  const prod = here === 'production'
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          className={cn(
+            'flex h-[46px] min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-full border px-3.5 text-left',
+            prod ? 'border-border bg-white hover:border-input' : 'border-warning-border bg-warning-bg',
+          )}
+        >
+          <span aria-hidden="true" className="size-[9px] shrink-0 rounded-full" style={{ background: prod ? '#12b76a' : '#f79009' }} />
+          <span className="flex min-w-0 flex-col leading-tight">
+            <span className={cn('text-[11px] font-bold', prod ? 'text-muted-foreground' : 'text-warning')}>Environment</span>
+            <span className={cn('truncate text-sm font-extrabold', prod ? 'text-ink' : 'text-warning-ink')}>{envName(here)}</span>
+          </span>
+          <ChevronDownIcon className={cn('size-4 shrink-0', prod ? 'text-muted-foreground' : 'text-warning')} aria-hidden="true" />
+          <span className="sr-only">, switch</span>
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="start"
+          sideOffset={8}
+          className="z-[60] flex w-[380px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[18px] border border-border bg-white p-2.5 shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+        >
+          <span className="px-3 pt-1.5 pb-1 text-[11px] font-extrabold tracking-[0.06em] text-muted-foreground uppercase">{root.name}</span>
+          {environments.map((e) => {
+            const on = e.slug === project.slug
+            const isProd = e.environment === 'production'
+            return (
+              <Link
+                key={e.slug}
+                to={switchTarget(pathname, e.slug)}
+                onClick={() => setOpen(false)}
+                aria-current={on ? 'true' : undefined}
+                className={cn(
+                  'flex min-h-14 items-center gap-3 rounded-xl px-3 py-2 text-heading no-underline hover:bg-muted',
+                  on && (isProd ? 'bg-accent' : 'bg-warning-bg'),
+                )}
+              >
+                <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: isProd ? '#12b76a' : '#f79009' }} />
+                <span className="flex min-w-0 flex-1 flex-col gap-px">
+                  <span className="text-sm font-extrabold">{envName(e.environment)}</span>
+                  <span className="truncate text-xs text-subtle">{e.hostnames[0] ?? e.slug}</span>
+                </span>
+                {on ? <CheckIcon className={cn('size-4', isProd ? 'text-primary' : 'text-warning')} aria-hidden="true" /> : null}
+              </Link>
+            )
+          })}
+          <Link
+            to={paths.environments(root.slug)}
+            onClick={() => setOpen(false)}
+            className="mt-1 flex min-h-12 items-center gap-3 rounded-xl border-t border-divider px-3 text-sm font-extrabold text-primary no-underline hover:bg-muted"
+          >
+            <PlusIcon className="size-[18px]" aria-hidden="true" />
+            Add an environment
           </Link>
         </Popover.Content>
       </Popover.Portal>

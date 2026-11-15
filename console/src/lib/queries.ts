@@ -4,6 +4,7 @@ import {
   api,
   mapsApi,
   type CreateMapKey,
+  type CreateEnvironment,
   type CreateRoute,
   type UpdateRoute,
   type Device,
@@ -115,6 +116,14 @@ export function useUpdateProject(slug: string) {
       qc.setQueryData(keys.project(slug), project)
       return qc.invalidateQueries({ queryKey: keys.projects, exact: true })
     },
+  })
+}
+
+export function useCreateEnvironment(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: CreateEnvironment) => api.createEnvironment(slug, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.projects, exact: true }),
   })
 }
 

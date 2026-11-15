@@ -85,7 +85,13 @@ function Results({
     if (query) {
       for (const p of projects.data ?? []) {
         if (matches(query, p.slug, p.name, ...p.hostnames)) {
-          out.push({ id: `p-${p.slug}`, group: 'Projects', label: p.name, hint: p.slug, to: paths.project(p.slug) })
+          out.push({
+            id: `p-${p.slug}`,
+            group: 'Projects',
+            label: p.parent ? `${p.name} · ${p.environment}` : p.name,
+            hint: p.slug,
+            to: paths.project(p.slug),
+          })
         }
       }
       for (const d of devices.data ?? []) {

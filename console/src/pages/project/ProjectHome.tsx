@@ -213,7 +213,7 @@ export function ProjectHome() {
   return (
     <>
       <PageHeader
-        title={project?.name ?? slug}
+        title={project ? (project.parent ? `${project.name} · ${project.environment}` : project.name) : slug}
         description={
           <span className="flex flex-wrap gap-x-2">
             {project?.hostnames[0] ? (
