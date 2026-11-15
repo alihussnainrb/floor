@@ -3082,14 +3082,16 @@ pub struct GithubRepository {
     pub floor_toml: Option<bool>,
 }
 
-/// A branch of a repository that deploys to a project.
+/// A branch of a repository and the environment it deploys to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GithubRepoLink {
     pub branch: String,
+    /// The project it deploys to: a project itself, or one of its environments (`sac-staging`).
     pub project: String,
-    /// The project's environment (e.g. `staging`) when it's one of another project's
-    /// environments; `None` for a project of its own.
-    pub environment: Option<String>,
+    /// `production`, or the environment's name (`staging`).
+    pub environment: String,
+    /// The project the environment belongs to (`sac`); `project` itself for production.
+    pub root: String,
 }
 
 /// Trade a GitHub Actions OIDC token for a short Floor deploy token.

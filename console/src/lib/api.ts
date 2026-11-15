@@ -1853,12 +1853,15 @@ export interface LinkedRepo {
   created_at: string
 }
 
-/** A branch of a repository that deploys to a project. */
+/** A branch of a repository and the environment it deploys to. */
 export interface GithubRepoLink {
   branch: string
+  /** The project it deploys to: a project itself, or one of its environments (`sac-staging`). */
   project: string
-  /** e.g. `staging`, when the project is one of another project's environments. */
-  environment: string | null
+  /** `production`, or the environment's name (`staging`). */
+  environment: string
+  /** The project the environment belongs to (`sac`); `project` itself for production. */
+  root: string
 }
 
 /** What the Floor GitHub App can read (`GET /v1/github/repositories`). */

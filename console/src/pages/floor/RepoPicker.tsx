@@ -30,14 +30,17 @@ function FloorToml({ has }: { has: boolean | null }) {
   )
 }
 
-/** A repository whose branches already deploy somewhere: shown with where, not picked. */
+/**
+ * A repository whose branches already deploy somewhere: shown with each branch and its
+ * environment ("main → Street lights", "staging → Street lights · staging"), not picked.
+ */
 function Taken({ repo }: { repo: GithubRepository }) {
   const projects = useProjects()
   const named = (slug: string) => projects.data?.find((p) => p.slug === slug)
-  const first = named(repo.links[0]?.project ?? '')
+  const root = repo.links[0]?.root ?? ''
   return (
     <li className="flex min-h-14 items-center gap-3 rounded-[12px] px-3 py-2.5">
-      <ProjectDot slug={repo.links[0]?.project ?? ''} color={first?.color} size={22} />
+      <ProjectDot slug={root} color={named(root)?.color} size={22} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-sm font-bold text-subtle">{repo.full_name.split('/')[1]}</span>
         <span className="flex flex-col gap-0.5 text-xs text-subtle">
@@ -45,9 +48,9 @@ function Taken({ repo }: { repo: GithubRepository }) {
             <span key={l.branch} className="break-words">
               <span className="font-mono">{l.branch}</span> deploys to{' '}
               <Link to={paths.project(l.project)} className="font-bold">
-                {named(l.project)?.name ?? l.project}
+                {named(l.root)?.name ?? l.root}
+                {l.environment === 'production' ? '' : ` · ${l.environment}`}
               </Link>
-              {l.environment ? ` (${l.environment})` : null}
             </span>
           ))}
         </span>

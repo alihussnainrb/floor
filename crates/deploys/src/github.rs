@@ -436,7 +436,7 @@ async fn account(
 }
 
 /// What the App can read: each installation's repositories, which of their branches already
-/// deploy to which projects, and whether each has a `floor.toml`. Without the App, an empty "not set up" answer.
+/// deploy to which environments, and whether each has a `floor.toml`. Without the App, an empty "not set up" answer.
 pub async fn repositories(s: &DeploysState) -> Result<GithubRepositories> {
     let Some(app) = s.github.as_deref() else {
         return Ok(GithubRepositories {
@@ -452,20 +452,23 @@ pub async fn repositories(s: &DeploysState) -> Result<GithubRepositories> {
         None,
     )
     .await?;
-    // Which branches of each repository deploy where.
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT r.repository, r.production_branch, p.slug
-           FROM deploys.repos r JOIN core.projects p ON p.id = r.project_id
-          ORDER BY r.repository, r.production_branch",
+    // Which branches of each repository deploy to which environments, production first.
+    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT r.repository, r.production_branch, p.slug, p.environment, coalesce(pp.slug, p.slug)
+           FROM deploys.repos r
+           JOIN core.projects p ON p.id = r.project_id
+           LEFT JOIN core.projects pp ON pp.id = p.parent_id
+          ORDER BY r.repository, p.environment <> 'production', p.environment, r.production_branch",
     )
     .fetch_all(&s.db)
     .await?;
     let mut linked: HashMap<String, Vec<GithubRepoLink>> = HashMap::new();
-    for (repository, branch, project) in rows {
+    for (repository, branch, project, environment, root) in rows {
         linked.entry(repository).or_default().push(GithubRepoLink {
             branch,
             project,
-            environment: None,
+            environment,
+            root,
         });
     }
     let mut accounts =

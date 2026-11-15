@@ -588,14 +588,28 @@ async fn lists_the_apps_repositories(db: PgPool) {
     )
     .await
     .unwrap();
-    sqlx::query(
-        "INSERT INTO deploys.repos (project_id, repository, production_branch)
-         SELECT id, 'inlights3/dash', 'main' FROM core.projects WHERE slug = $1",
+    // dash's main deploys to the project, and its staging branch to the staging environment.
+    let staging = floor_core::projects::create_environment(
+        &db,
+        &slug,
+        floor_api::CreateEnvironment {
+            name: "staging".into(),
+            hostnames: Some(vec![]),
+        },
     )
-    .bind(&slug)
-    .execute(&db)
     .await
     .unwrap();
+    for (project, branch) in [(staging.slug.as_str(), "staging"), (slug.as_str(), "main")] {
+        sqlx::query(
+            "INSERT INTO deploys.repos (project_id, repository, production_branch)
+             SELECT id, 'inlights3/dash', $2 FROM core.projects WHERE slug = $1",
+        )
+        .bind(project)
+        .bind(branch)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
 
     let fake = Arc::new(Fake::default());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -640,8 +654,8 @@ async fn lists_the_apps_repositories(db: PgPool) {
     );
     assert_eq!(accounts[1]["repositories"], json!([]));
 
-    // Newest push first; the branches already deploying somewhere, and whether it has a
-    // floor.toml.
+    // Newest push first; which branches deploy to which environments, production first; and
+    // whether it has a floor.toml.
     let repos = accounts[0]["repositories"].as_array().unwrap();
     let names: Vec<&str> = repos
         .iter()
@@ -663,7 +677,10 @@ async fn lists_the_apps_repositories(db: PgPool) {
     assert_eq!(repos[1]["floor_toml"], false);
     assert_eq!(
         repos[1]["links"],
-        json!([{"branch": "main", "project": slug, "environment": null}])
+        json!([
+            {"branch": "main", "project": slug, "environment": "production", "root": slug},
+            {"branch": "staging", "project": staging.slug, "environment": "staging", "root": slug},
+        ])
     );
     assert_eq!(repos[1]["private"], false);
     assert_eq!(repos[2]["floor_toml"], false);
