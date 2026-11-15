@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, Outlet, useNavigate } from 'react-router'
 
 import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
-import { TopBar } from '@/components/layout/TopBar'
-import { type NavGroup, activeGroup, floorGroups, projectGroups } from '@/lib/nav'
+import { MobileBar, Sidebar } from '@/components/layout/Sidebar'
+import { useMediaQuery } from '@/lib/media'
+import { floorGroups, projectGroups } from '@/lib/nav'
 import { paths } from '@/lib/paths'
 import { useScopedProject } from '@/lib/scope'
-import { cn } from '@/lib/utils'
 
 /** Keys that belong to what has focus: a field, or a Select/menu/listbox doing typeahead. */
 function typing(e: KeyboardEvent) {
@@ -66,36 +66,6 @@ function useShortcuts(openPalette: () => void, slug: string | undefined) {
   }, [navigate, openPalette, slug])
 }
 
-/** A group's pages, down the side on wide screens and as a row of pills on a phone. */
-function GroupMenu({ group }: { group: NavGroup }) {
-  return (
-    <nav aria-label={group.label} className="flex flex-[1_1_220px] flex-col gap-1 lg:sticky lg:top-[92px] lg:max-w-[260px]">
-      <span className="hidden px-3 pt-1 pb-2 text-xs font-extrabold tracking-[0.06em] text-muted-foreground uppercase lg:block">
-        {group.label}
-      </span>
-      <div className="flex flex-wrap gap-2 lg:flex-col lg:gap-0.5">
-        {group.items.map((it) => (
-          <NavLink
-            key={it.to}
-            to={it.to}
-            end={it.end}
-            className={({ isActive }) =>
-              cn(
-                'flex min-h-10 items-center rounded-full border px-3.5 text-sm font-bold no-underline lg:rounded-[10px] lg:border-transparent lg:px-3',
-                isActive
-                  ? 'border-border bg-white text-ink shadow-[0_1px_2px_rgba(6,18,27,.08)] lg:border-border'
-                  : 'border-border bg-white text-foreground hover:text-ink lg:bg-transparent lg:hover:bg-divider',
-              )
-            }
-          >
-            {it.label}
-          </NavLink>
-        ))}
-      </div>
-    </nav>
-  )
-}
-
 function MissingProject({ slug }: { slug: string }) {
   return (
     <div className="flex flex-col items-start gap-3 py-10">
@@ -108,31 +78,50 @@ function MissingProject({ slug }: { slug: string }) {
   )
 }
 
+const FOLDED_KEY = 'floor.sidebar.folded'
+
+/** Whether the wide-screen sidebar is folded to icons, remembered in this browser. */
+function useFolded(): [boolean, (folded: boolean) => void] {
+  const [folded, setFolded] = useState(() => {
+    try {
+      return localStorage.getItem(FOLDED_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const set = (f: boolean) => {
+    setFolded(f)
+    try {
+      if (f) localStorage.setItem(FOLDED_KEY, '1')
+      else localStorage.removeItem(FOLDED_KEY)
+    } catch {
+      // Private window or blocked storage: it just isn't remembered.
+    }
+  }
+  return [folded, set]
+}
+
 export function AppShell() {
-  const { pathname } = useLocation()
   const { slug, project, root, environments, missing } = useScopedProject()
   const groups = slug ? projectGroups(slug, root?.slug) : floorGroups
-  const group = activeGroup(groups, pathname)
+  const scope = { project, root, environments: environments ?? [], groups }
   const [paletteOpen, setPaletteOpen] = useState(false)
-  useShortcuts(() => setPaletteOpen(true), slug)
+  const openPalette = useCallback(() => setPaletteOpen(true), [])
+  useShortcuts(openPalette, slug)
+  const wide = useMediaQuery('(min-width: 1024px)')
+  const [folded, setFolded] = useFolded()
 
-  const side = group && group.items.length > 1
   return (
-    <div className="flex min-h-screen flex-col bg-background">
-      <TopBar
-        project={project}
-        root={root}
-        environments={environments}
-        groups={groups}
-        onSearch={() => setPaletteOpen(true)}
-      />
-      <div className="mx-auto w-full max-w-[1320px] px-4 pt-6 pb-12 sm:px-6">
-        {missing && slug ? (
-          <MissingProject slug={slug} />
-        ) : (
-          <div className="flex flex-wrap items-start gap-6">
-            {side ? <GroupMenu group={group} /> : null}
-            <main className="flex min-w-0 flex-[999_1_640px] flex-col gap-6">
+    <div className="flex min-h-screen bg-background">
+      {/* A new scope starts its menu afresh: which groups are open doesn't carry over. */}
+      {wide ? <Sidebar key={slug ?? 'floor'} scope={scope} folded={folded} onFold={setFolded} onSearch={openPalette} /> : null}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {wide ? null : <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} />}
+        <div className="mx-auto w-full max-w-[1240px] px-4 pt-6 pb-12 sm:px-6 lg:px-8">
+          {missing && slug ? (
+            <MissingProject slug={slug} />
+          ) : (
+            <main className="flex min-w-0 flex-col gap-6">
               {project?.parent ? (
                 <p className="m-0 rounded-[14px] border border-warning-border bg-warning-bg px-[18px] py-3.5 text-sm text-warning-ink">
                   <b>This is {project.environment}.</b> It has its own database, devices, files and secrets. Nothing here
@@ -142,8 +131,8 @@ export function AppShell() {
               {/* A new project starts its pages afresh: filters and open panels don't carry over. */}
               <Outlet key={slug ?? 'floor'} />
             </main>
-          </div>
-        )}
+          )}
+        </div>
       </div>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>

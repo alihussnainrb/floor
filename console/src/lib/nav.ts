@@ -1,5 +1,24 @@
-// The console's navigation (design: "Direction A"). Floor itself and each project have their
-// own groups across the top bar; a group with more than one page lists them down the side.
+// The console's navigation (design: "Direction A", in the sidebar of "Sidebar 2"). Floor itself
+// and each project have their own groups down the sidebar; a group with more than one page
+// opens to list them.
+
+import {
+  ActivityIcon,
+  ArchiveIcon,
+  ClockIcon,
+  CodeIcon,
+  CpuIcon,
+  DatabaseIcon,
+  GlobeIcon,
+  HouseIcon,
+  type LucideIcon,
+  MapIcon,
+  MessageSquareIcon,
+  ScrollTextIcon,
+  ServerIcon,
+  SlidersHorizontalIcon,
+  UsersIcon,
+} from 'lucide-react'
 
 import { paths } from '@/lib/paths'
 
@@ -13,16 +32,18 @@ export interface NavItem {
 export interface NavGroup {
   id: string
   label: string
+  icon: LucideIcon
   items: NavItem[]
 }
 
 /** `root` is the project an environment belongs to: its Environments page lives there. */
 export function projectGroups(slug: string, root = slug): NavGroup[] {
   return [
-    { id: 'home', label: 'Home', items: [{ label: 'Home', to: paths.project(slug), end: true }] },
+    { id: 'home', label: 'Home', icon: HouseIcon, items: [{ label: 'Home', to: paths.project(slug), end: true }] },
     {
       id: 'fleet',
       label: 'Fleet',
+      icon: CpuIcon,
       items: [
         { label: 'Devices', to: paths.devices(slug) },
         { label: 'Releases', to: paths.releases(slug) },
@@ -32,6 +53,7 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
     {
       id: 'code',
       label: 'Code',
+      icon: CodeIcon,
       items: [
         { label: 'Deploys', to: paths.deploys(slug) },
         { label: 'Workers', to: paths.workers(slug) },
@@ -40,6 +62,7 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
     {
       id: 'data',
       label: 'Data',
+      icon: DatabaseIcon,
       items: [
         { label: 'Database and key-value', to: paths.database(slug), end: true },
         { label: 'Files', to: paths.files(slug) },
@@ -49,6 +72,7 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
     {
       id: 'messages',
       label: 'Messages',
+      icon: MessageSquareIcon,
       items: [
         { label: 'WhatsApp', to: paths.whatsapp(slug), end: true },
         { label: 'Templates', to: paths.templates(slug) },
@@ -60,6 +84,7 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
     {
       id: 'map',
       label: 'Map',
+      icon: MapIcon,
       items: [
         { label: 'Live map', to: paths.map(slug), end: true },
         { label: 'Layers', to: paths.mapLayers(slug) },
@@ -69,6 +94,7 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
     {
       id: 'watch',
       label: 'Watch',
+      icon: ActivityIcon,
       items: [
         { label: 'Logs', to: paths.logs(slug), end: true },
         { label: 'Alerts', to: paths.alerts(slug) },
@@ -77,6 +103,7 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
     {
       id: 'settings',
       label: 'Settings',
+      icon: SlidersHorizontalIcon,
       items: [
         { label: 'General', to: paths.projectSettings(slug), end: true },
         { label: 'Environments', to: paths.environments(root) },
@@ -88,32 +115,35 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
 }
 
 export const floorGroups: NavGroup[] = [
-  { id: 'home', label: 'Home', items: [{ label: 'Home', to: paths.home, end: true }] },
-  { id: 'server', label: 'Server', items: [{ label: 'Server', to: paths.server }] },
-  { id: 'gateway', label: 'Gateway', items: [{ label: 'Gateway', to: paths.gateway }] },
+  { id: 'home', label: 'Home', icon: HouseIcon, items: [{ label: 'Home', to: paths.home, end: true }] },
+  { id: 'server', label: 'Server', icon: ServerIcon, items: [{ label: 'Server', to: paths.server }] },
+  { id: 'gateway', label: 'Gateway', icon: GlobeIcon, items: [{ label: 'Gateway', to: paths.gateway }] },
   {
     id: 'people',
     label: 'People',
+    icon: UsersIcon,
     items: [
       { label: 'People', to: paths.people, end: true },
       { label: 'Organizations', to: paths.orgs },
     ],
   },
-  { id: 'backups', label: 'Backups', items: [{ label: 'Backups', to: paths.backups }] },
-  { id: 'jobs', label: 'Jobs', items: [{ label: 'Jobs', to: paths.jobs }] },
-  { id: 'maps', label: 'Maps', items: [{ label: 'Maps', to: paths.maps }] },
+  { id: 'backups', label: 'Backups', icon: ArchiveIcon, items: [{ label: 'Backups', to: paths.backups }] },
+  { id: 'jobs', label: 'Jobs', icon: ClockIcon, items: [{ label: 'Jobs', to: paths.jobs }] },
+  { id: 'maps', label: 'Maps', icon: MapIcon, items: [{ label: 'Maps', to: paths.maps }] },
   {
     id: 'watch',
     label: 'Watch',
+    icon: ActivityIcon,
     items: [
       { label: 'Logs', to: paths.watch, end: true },
       { label: 'Alerts', to: paths.watchAlerts },
     ],
   },
-  { id: 'audit', label: 'Audit log', items: [{ label: 'Audit log', to: paths.audit }] },
+  { id: 'audit', label: 'Audit log', icon: ScrollTextIcon, items: [{ label: 'Audit log', to: paths.audit }] },
   {
     id: 'settings',
     label: 'Settings',
+    icon: SlidersHorizontalIcon,
     items: [
       { label: 'Platform', to: paths.settings, end: true },
       { label: 'Tokens and AI tools', to: paths.tokens },
@@ -121,7 +151,8 @@ export const floorGroups: NavGroup[] = [
   },
 ]
 
-function under(pathname: string, item: NavItem) {
+/** Whether `pathname` is this page or below it. */
+export function under(pathname: string, item: NavItem) {
   if (item.end) return pathname === item.to
   return pathname === item.to || pathname.startsWith(`${item.to}/`)
 }

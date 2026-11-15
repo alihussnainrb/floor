@@ -1,6 +1,6 @@
-import { CheckIcon, ChevronDownIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { CheckIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import { useMemo, useState } from 'react'
+import { type ReactElement, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 
 import type { Project } from '@/lib/api'
@@ -29,10 +29,13 @@ const TILES: [number, number, boolean][] = [
   [4, 44, true], [24, 44, false], [44, 44, false],
 ]
 
-/** Floor's mark. `tile` sets it on a navy square, for small sizes and dark-on-light contrast. */
-export function FloorMark({ size = 34, tile = false }: { size?: number; tile?: boolean }) {
-  const fill = tile ? '#1aa8c6' : '#0e92ae'
-  const empty = tile ? 'rgba(255,255,255,0.1)' : 'rgba(14,146,174,0.14)'
+/**
+ * Floor's mark. `tile` sets it on a navy square, for small sizes and dark-on-light contrast;
+ * `white` draws it in white, on a coloured fill.
+ */
+export function FloorMark({ size = 34, tile = false, white = false }: { size?: number; tile?: boolean; white?: boolean }) {
+  const fill = white ? '#ffffff' : tile ? '#1aa8c6' : '#0e92ae'
+  const empty = white ? 'rgba(255,255,255,0.28)' : tile ? 'rgba(255,255,255,0.1)' : 'rgba(14,146,174,0.14)'
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
       {tile ? <rect width="64" height="64" rx="15" fill="#06121b" /> : null}
@@ -61,10 +64,18 @@ export function envName(e: string) {
 }
 
 /**
- * The pill beside the F: which project (or Floor itself) you're in, and a list to switch.
- * `project` is the project itself, not an environment of it.
+ * Which project (or Floor itself) you're in, and a list to switch. `project` is the project
+ * itself, not an environment of it; `trigger` is the button that opens the list.
  */
-export function ScopeSwitcher({ project }: { project?: Project }) {
+export function ScopeSwitcher({
+  project,
+  trigger,
+  side = 'bottom',
+}: {
+  project?: Project
+  trigger: ReactElement
+  side?: 'bottom' | 'right'
+}) {
   const projects = useProjects()
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
@@ -84,28 +95,13 @@ export function ScopeSwitcher({ project }: { project?: Project }) {
         if (!o) setQ('')
       }}
     >
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          className={cn(
-            'flex h-[46px] min-w-0 max-w-full cursor-pointer items-center gap-2.5 rounded-full border border-border bg-white pr-3.5 text-left',
-            project ? 'pl-1.5' : 'pl-3.5',
-            'hover:border-input data-[state=open]:border-input',
-          )}
-        >
-          {project ? <ProjectDot slug={project.slug} color={project.color} /> : null}
-          <span className="flex min-w-0 flex-col leading-tight">
-            <span className="text-[11px] font-bold text-muted-foreground">{project ? 'Project' : "You're in"}</span>
-            <span className="truncate text-sm font-extrabold text-ink">{project ? project.name : 'Floor itself'}</span>
-          </span>
-          <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="sr-only">, switch</span>
-        </button>
-      </Popover.Trigger>
+      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           align="start"
-          sideOffset={8}
+          side={side}
+          sideOffset={side === 'right' ? 16 : 8}
+          collisionPadding={12}
           className="z-[60] flex w-[360px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[18px] border border-border bg-white p-2.5 shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
         >
           <label className="mb-1 flex h-10 items-center gap-2 border-b border-divider px-2.5 text-muted-foreground">
@@ -181,35 +177,39 @@ export function ScopeSwitcher({ project }: { project?: Project }) {
   )
 }
 
-/** The pill beside the project: production or one of its environments, and a list to switch. */
-export function EnvSwitcher({ project, root, environments }: { project: Project; root: Project; environments: Project[] }) {
+/** The dot for an environment: green for production, amber for any other. */
+export function envDot(environment: string) {
+  return environment === 'production' ? '#12b76a' : '#f79009'
+}
+
+/**
+ * Production or one of the project's environments, and a list to switch. `trigger` is the
+ * button that opens the list.
+ */
+export function EnvSwitcher({
+  project,
+  root,
+  environments,
+  trigger,
+  side = 'bottom',
+}: {
+  project: Project
+  root: Project
+  environments: Project[]
+  trigger: ReactElement
+  side?: 'bottom' | 'right'
+}) {
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
-  const here = project.environment
-  const prod = here === 'production'
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          className={cn(
-            'flex h-[46px] min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-full border px-3.5 text-left',
-            prod ? 'border-border bg-white hover:border-input' : 'border-warning-border bg-warning-bg',
-          )}
-        >
-          <span aria-hidden="true" className="size-[9px] shrink-0 rounded-full" style={{ background: prod ? '#12b76a' : '#f79009' }} />
-          <span className="flex min-w-0 flex-col leading-tight">
-            <span className={cn('text-[11px] font-bold', prod ? 'text-muted-foreground' : 'text-warning')}>Environment</span>
-            <span className={cn('truncate text-sm font-extrabold', prod ? 'text-ink' : 'text-warning-ink')}>{envName(here)}</span>
-          </span>
-          <ChevronDownIcon className={cn('size-4 shrink-0', prod ? 'text-muted-foreground' : 'text-warning')} aria-hidden="true" />
-          <span className="sr-only">, switch</span>
-        </button>
-      </Popover.Trigger>
+      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           align="start"
-          sideOffset={8}
+          side={side}
+          sideOffset={side === 'right' ? 16 : 8}
+          collisionPadding={12}
           className="z-[60] flex w-[380px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[18px] border border-border bg-white p-2.5 shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
         >
           <span className="px-3 pt-1.5 pb-1 text-[11px] font-extrabold tracking-[0.06em] text-muted-foreground uppercase">{root.name}</span>
@@ -227,7 +227,7 @@ export function EnvSwitcher({ project, root, environments }: { project: Project;
                   on && (isProd ? 'bg-accent' : 'bg-warning-bg'),
                 )}
               >
-                <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: isProd ? '#12b76a' : '#f79009' }} />
+                <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: envDot(e.environment) }} />
                 <span className="flex min-w-0 flex-1 flex-col gap-px">
                   <span className="text-sm font-extrabold">{envName(e.environment)}</span>
                   <span className="truncate text-xs text-subtle">{e.hostnames[0] ?? e.slug}</span>
