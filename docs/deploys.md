@@ -174,6 +174,11 @@ Reporting is best effort: GitHub being down never fails a deploy.
 
 floord finds each repo's installation on its own and keeps it up to date from the webhook.
 
+**New project** lists the repositories each installation can read, newest push first: which
+have a `floor.toml` on their default branch, and which a project has already. Picking one fills
+in the repository and its branch. Without the App, the page says how to add it and takes a typed
+`owner/name` instead.
+
 ## Who may deploy
 
 - **The token exchange:** GitHub Actions asks GitHub for an OIDC token with floord's public URL
@@ -250,6 +255,7 @@ socket = "unix:///run/podman/podman.sock"   # unset: Podman's socket if there is
 | `POST /v1/projects/{slug}/environments` | operators | Add an environment (`{"name": "staging"}`) |
 | `DELETE /v1/projects/{slug}/targets/{name}` | operators | Retire a target |
 | `GET/POST /v1/projects/{slug}/repos`, `DELETE …/repos/{owner}/{name}` | operators | Linked repos |
+| `GET /v1/github/repositories` | operators | What the GitHub App can read, for New project |
 | `GET /v1/projects/{slug}/deploy-variables`, `PUT/DELETE …/{env}/{name}` | operators | Variables |
 | `GET /v1/deployments`, `GET /v1/repos` | operators | Everything |
 

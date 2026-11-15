@@ -1093,6 +1093,11 @@ export function useRepos() {
   return useQuery({ queryKey: ['deploys', 'repos'], queryFn: api.repos })
 }
 
+/** The repositories the Floor GitHub App can read, for New project. */
+export function useGithubRepositories() {
+  return useQuery({ queryKey: ['deploys', 'github', 'repositories'], queryFn: api.githubRepositories })
+}
+
 export function useDeployVariables(slug: string) {
   return useQuery({
     queryKey: ['deploys', 'vars', slug],

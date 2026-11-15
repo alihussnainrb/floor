@@ -1289,6 +1289,7 @@ export const api = {
   removePreviews: (slug: string, pr: number) =>
     request<{ removed: number }>('DELETE', `/v1/projects/${enc(slug)}/previews/${pr}`),
   repos: () => request<LinkedRepo[]>('GET', '/v1/repos'),
+  githubRepositories: () => request<GithubRepositories>('GET', '/v1/github/repositories'),
   linkRepo: (slug: string, body: { repository: string; production_branch: string }) =>
     request<LinkedRepo>('POST', `/v1/projects/${enc(slug)}/repos`, body),
   unlinkRepo: (slug: string, repository: string) =>
@@ -1850,6 +1851,40 @@ export interface LinkedRepo {
   /** `null` when the GitHub App isn't set up on this Floor. */
   app_installed: boolean | null
   created_at: string
+}
+
+/** What the Floor GitHub App can read (`GET /v1/github/repositories`). */
+export interface GithubRepositories {
+  /** The App is set up on this Floor; `false` lists nothing. */
+  configured: boolean
+  /** Where to add the App to another GitHub account. */
+  install_url: string | null
+  accounts: GithubAccount[]
+}
+
+/** A GitHub organization or user the App is installed on. */
+export interface GithubAccount {
+  installation_id: number
+  login: string
+  kind: 'Organization' | 'User' | string
+  /** The installation's settings on GitHub, where it's given more repositories. */
+  settings_url: string | null
+  /** Newest push first. */
+  repositories: GithubRepository[]
+  /** Why its repositories couldn't be listed. */
+  error: string | null
+}
+
+export interface GithubRepository {
+  /** `owner/name`, as GitHub writes it. */
+  full_name: string
+  private: boolean
+  pushed_at: string | null
+  default_branch: string
+  /** The project it already deploys to. */
+  project: string | null
+  /** `null` when GitHub didn't say. */
+  floor_toml: boolean | null
 }
 
 export interface DeployVariable {

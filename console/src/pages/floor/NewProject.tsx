@@ -16,6 +16,8 @@ import { useCreateProject, useLinkRepo } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
+import { RepoPicker } from './RepoPicker'
+
 /** "Street lights" → "street-lights", cut to fit a short name. */
 function suggestSlug(name: string) {
   return name
@@ -29,7 +31,7 @@ function suggestSlug(name: string) {
 function Sets({ slug, repo }: { slug: string; repo: string }) {
   const s = slug || '<short name>'
   return (
-    <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[13px]">
+    <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2 p-0 text-[13px]">
       {[
         ['Device sign-in and topics', `${s}:<hardware id> on ${s}/…`],
         ['A home for its files', `${s}/`],
@@ -45,12 +47,22 @@ function Sets({ slug, repo }: { slug: string; repo: string }) {
   )
 }
 
-/** Make a project: its name, short name and colour, and optionally the repository that deploys it. */
+/** "street-lights" → "Street lights". */
+function nameFromRepo(repo: string) {
+  const words = repo.replace(/[-_.]+/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
+ * Make a project: its name, short name and colour, and optionally the repository that deploys it,
+ * picked from what the Floor GitHub App can read or typed in.
+ */
 export function NewProject() {
   const navigate = useNavigate()
   const create = useCreateProject()
   const link = useLinkRepo()
   const [name, setName] = useState('')
+  const [nameTouched, setNameTouched] = useState(false)
   const [slug, setSlug] = useState('')
   const [slugTouched, setSlugTouched] = useState(false)
   const [color, setColor] = useState('')
@@ -104,6 +116,20 @@ export function NewProject() {
         description="Each InLights product gets one: its own devices, data, messages and deploys, kept apart from the others."
       />
       <form onSubmit={submit} noValidate className="flex flex-wrap items-start gap-5">
+        <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-5">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="m-0 text-[15px] font-extrabold text-heading">Pick a repository</h2>
+            <span className="text-[13px] text-subtle">Or leave it for later: a project can link one from its settings.</span>
+          </div>
+          <RepoPicker
+            value={repo}
+            onPick={(r) => {
+              setRepo(r.full_name)
+              setBranch(r.default_branch)
+              if (!nameTouched || !name.trim()) setName(nameFromRepo(r.full_name.split('/')[1] ?? ''))
+            }}
+          />
+        </Card>
         <Card className="flex min-w-0 flex-[999_1_520px] flex-col gap-5 p-6">
           <div className="flex items-center gap-3.5">
             <ProjectDot slug={shown || 'new'} color={pick} size={44} />
@@ -114,7 +140,16 @@ export function NewProject() {
           </div>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
             <Field label="Name" htmlFor="np-name" error={show('name')}>
-              <Input id="np-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Street lights" autoFocus />
+              <Input
+                id="np-name"
+                value={name}
+                onChange={(e) => {
+                  setNameTouched(true)
+                  setName(e.target.value)
+                }}
+                placeholder="Street lights"
+                autoFocus
+              />
             </Field>
             <Field label="Short name" htmlFor="np-slug" error={show('slug')} hint="Its device topics, database and files use it. It can't change later.">
               <Input
@@ -154,20 +189,27 @@ export function NewProject() {
           </div>
           <div className="flex flex-col gap-3 border-t border-divider pt-5">
             <div className="flex flex-col gap-0.5">
-              <span className="text-[15px] font-extrabold text-heading">Repository (you can add it later)</span>
+              <span className="text-[15px] font-extrabold text-heading">Repository</span>
               <span className="text-[13px] text-subtle">
                 Its pushes to the production branch go live; add environments such as staging, each with its own branch, later. It builds on GitHub
                 Actions, which signs in to Floor with GitHub&apos;s own token, so there&apos;s no secret to copy.
               </span>
             </div>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
-              <Field label="Repository" htmlFor="np-repo" error={show('repo')}>
+              <Field label="Repository" htmlFor="np-repo" error={show('repo')} hint="Picked from the list, or typed as owner/name.">
                 <Input id="np-repo" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="inlights3/street-lights" className="font-mono" />
               </Field>
               <Field label="Production branch" htmlFor="np-branch" error={show('branch')}>
                 <Input id="np-branch" value={branch} onChange={(e) => setBranch(e.target.value)} className="font-mono" />
               </Field>
             </div>
+          </div>
+          <div className="flex flex-col gap-2 border-t border-divider pt-5">
+            <span className="text-[15px] font-extrabold text-heading">What Floor sets up for it</span>
+            <Sets slug={shown} repo={repo.trim()} />
+            <span className="text-[13px] text-muted-foreground">
+              Its database and cache are made when it needs them, from its Data page.
+            </span>
           </div>
           {error ? (
             <p className="m-0 text-[13px] text-destructive" role="alert">
@@ -182,13 +224,6 @@ export function NewProject() {
               {busy ? 'Making it…' : `Make ${name.trim() || 'the project'}`}
             </Button>
           </div>
-        </Card>
-        <Card className="flex flex-[1_1_300px] flex-col gap-3 p-5">
-          <h2 className="m-0 text-[15px] font-extrabold text-heading">What Floor sets up for it</h2>
-          <Sets slug={shown} repo={repo.trim()} />
-          <span className="text-[13px] text-muted-foreground">
-            Its database and cache are made when it needs them, from its Data page.
-          </span>
         </Card>
       </form>
     </>

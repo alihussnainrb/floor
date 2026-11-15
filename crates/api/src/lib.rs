@@ -3043,6 +3043,45 @@ fn default_branch() -> String {
     "main".into()
 }
 
+/// The repositories the Floor GitHub App can read (`GET /v1/github/repositories`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GithubRepositories {
+    /// The App is set up on this Floor (`deploys.github_app`); `false` lists nothing.
+    pub configured: bool,
+    /// Where to add the App to another GitHub account.
+    pub install_url: Option<String>,
+    /// One per account the App is installed on.
+    pub accounts: Vec<GithubAccount>,
+}
+
+/// A GitHub organization or user the App is installed on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GithubAccount {
+    pub installation_id: i64,
+    pub login: String,
+    /// `Organization` or `User`.
+    pub kind: String,
+    /// The installation's settings on GitHub, where it's given more repositories.
+    pub settings_url: Option<String>,
+    pub repositories: Vec<GithubRepository>,
+    /// Why its repositories couldn't be listed, when they couldn't.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GithubRepository {
+    /// `owner/name`, as GitHub writes it.
+    pub full_name: String,
+    pub private: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub pushed_at: Option<OffsetDateTime>,
+    pub default_branch: String,
+    /// The project it already deploys to.
+    pub project: Option<String>,
+    /// It has a `floor.toml` on its default branch; `None` when GitHub didn't say.
+    pub floor_toml: Option<bool>,
+}
+
 /// Trade a GitHub Actions OIDC token for a short Floor deploy token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GithubTokenExchange {

@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use floor_api::{GithubAccount, GithubRepositories, GithubRepository};
 use floor_core::{Error, Result};
+use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
 use reqwest::Method;
 use rsa::pkcs1::DecodeRsaPrivateKey;
@@ -31,6 +33,9 @@ use crate::{DeploysState, deployments};
 
 const COMMENT_MARK: &str = "<!-- floor-previews -->";
 
+/// The push and branch a repository's `floor.toml` was looked for at (`pushed_at`, branch, found).
+type Checked = (Option<String>, String, bool);
+
 pub struct GithubApp {
     pub app_id: u64,
     key: SigningKey<rsa::sha2::Sha256>,
@@ -38,6 +43,12 @@ pub struct GithubApp {
     pub api_url: String,
     /// Repository → (installation token, when it expires).
     tokens: Mutex<HashMap<String, (String, Instant)>>,
+    /// Installation → (a token for all its repositories, when it expires).
+    installation_tokens: Mutex<HashMap<i64, (String, Instant)>>,
+    /// Repository → whether it has a `floor.toml`, as of a push.
+    floor_toml: Mutex<HashMap<String, Checked>>,
+    /// The App's page on GitHub (`https://github.com/apps/<slug>`), once asked.
+    page: Mutex<Option<String>>,
     /// One report at a time, so two never both create the same check run or comment.
     reporting: tokio::sync::Mutex<()>,
 }
@@ -64,6 +75,9 @@ impl GithubApp {
             webhook_secret: webhook_secret.to_owned(),
             api_url: api_url.trim_end_matches('/').to_owned(),
             tokens: Mutex::new(HashMap::new()),
+            installation_tokens: Mutex::new(HashMap::new()),
+            floor_toml: Mutex::new(HashMap::new()),
+            page: Mutex::new(None),
             reporting: tokio::sync::Mutex::new(()),
         })
     }
@@ -192,6 +206,267 @@ async fn token(s: &DeploysState, app: &GithubApp, repo: &str) -> Result<String> 
         );
     }
     Ok(t)
+}
+
+/// A token for everything installation `id` can read, cached until shortly before it expires.
+async fn installation_token(s: &DeploysState, app: &GithubApp, id: i64) -> Result<String> {
+    if let Some((t, until)) = app
+        .installation_tokens
+        .lock()
+        .ok()
+        .and_then(|g| g.get(&id).cloned())
+        && until > Instant::now()
+    {
+        return Ok(t);
+    }
+    let v = send(
+        s,
+        Method::POST,
+        &format!("{}/app/installations/{id}/access_tokens", app.api_url),
+        &app.jwt(),
+        None,
+    )
+    .await?;
+    let t = v["token"]
+        .as_str()
+        .ok_or_else(|| Error::Upstream("GitHub gave no token".into()))?
+        .to_owned();
+    if let Ok(mut g) = app.installation_tokens.lock() {
+        g.insert(
+            id,
+            (t.clone(), Instant::now() + Duration::from_secs(50 * 60)),
+        );
+    }
+    Ok(t)
+}
+
+/// Every page of a GitHub list, 100 at a time and 1,000 at most. `key` is the list's field when
+/// GitHub answers with an object.
+async fn all_pages(
+    s: &DeploysState,
+    url: &str,
+    bearer: &str,
+    key: Option<&str>,
+) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for page in 1..=10 {
+        let v = send(
+            s,
+            Method::GET,
+            &format!("{url}?per_page=100&page={page}"),
+            bearer,
+            None,
+        )
+        .await?;
+        let items = match key {
+            Some(k) => v[k].as_array().cloned(),
+            None => v.as_array().cloned(),
+        }
+        .unwrap_or_default();
+        let n = items.len();
+        out.extend(items);
+        if n < 100 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// The App's page on GitHub, asked once (`None` when GitHub doesn't answer).
+async fn app_page(s: &DeploysState, app: &GithubApp) -> Option<String> {
+    if let Some(p) = app.page.lock().ok().and_then(|g| g.clone()) {
+        return Some(p);
+    }
+    match send(
+        s,
+        Method::GET,
+        &format!("{}/app", app.api_url),
+        &app.jwt(),
+        None,
+    )
+    .await
+    {
+        Ok(v) => {
+            let p = v["html_url"].as_str()?.trim_end_matches('/').to_owned();
+            if let Ok(mut g) = app.page.lock() {
+                *g = Some(p.clone());
+            }
+            Some(p)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "asking GitHub for the App's page failed");
+            None
+        }
+    }
+}
+
+/// A branch name in a query string.
+fn query_value(v: &str) -> String {
+    v.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Whether `repo` has a `floor.toml` on `branch`, asked again only after a new push. `None` when
+/// GitHub doesn't say.
+async fn has_floor_toml(
+    s: &DeploysState,
+    app: &GithubApp,
+    tok: &str,
+    repo: &str,
+    branch: &str,
+    pushed_at: Option<&str>,
+) -> Option<bool> {
+    let key = repo.to_ascii_lowercase();
+    if let Some((p, b, has)) = app
+        .floor_toml
+        .lock()
+        .ok()
+        .and_then(|g| g.get(&key).cloned())
+        && p.as_deref() == pushed_at
+        && b == branch
+    {
+        return Some(has);
+    }
+    let res = s
+        .http
+        .get(format!(
+            "{}/repos/{repo}/contents/floor.toml?ref={}",
+            app.api_url,
+            query_value(branch)
+        ))
+        .bearer_auth(tok)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .header("user-agent", "Floor")
+        .send()
+        .await
+        .ok()?;
+    let has = match res.status().as_u16() {
+        200 => true,
+        404 => false,
+        _ => return None,
+    };
+    if let Ok(mut g) = app.floor_toml.lock() {
+        g.insert(key, (pushed_at.map(str::to_owned), branch.to_owned(), has));
+    }
+    Some(has)
+}
+
+/// One installation's account and the repositories it may read, newest push first.
+async fn account(
+    s: &DeploysState,
+    app: &GithubApp,
+    inst: &Value,
+    linked: &HashMap<String, String>,
+) -> GithubAccount {
+    let id = inst["id"].as_i64().unwrap_or_default();
+    let mut a = GithubAccount {
+        installation_id: id,
+        login: inst["account"]["login"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        kind: inst["account"]["type"]
+            .as_str()
+            .unwrap_or("Organization")
+            .to_owned(),
+        settings_url: inst["html_url"].as_str().map(str::to_owned),
+        repositories: Vec::new(),
+        error: None,
+    };
+    if inst["suspended_at"].is_string() {
+        a.error = Some("the App is suspended on this account".into());
+        return a;
+    }
+    let listed = async {
+        let tok = installation_token(s, app, id).await?;
+        let repos = all_pages(
+            s,
+            &format!("{}/installation/repositories", app.api_url),
+            &tok,
+            Some("repositories"),
+        )
+        .await?;
+        Ok::<_, Error>((tok, repos))
+    }
+    .await;
+    let (tok, repos) = match listed {
+        Ok(l) => l,
+        Err(e) => {
+            a.error = Some(e.to_string());
+            return a;
+        }
+    };
+    let tok = tok.as_str();
+    a.repositories = futures_util::stream::iter(repos)
+        .map(|r| async move {
+            let full_name = r["full_name"].as_str().unwrap_or_default().to_owned();
+            let pushed = r["pushed_at"].as_str();
+            let default_branch = r["default_branch"].as_str().unwrap_or("main").to_owned();
+            let floor_toml = has_floor_toml(s, app, tok, &full_name, &default_branch, pushed).await;
+            GithubRepository {
+                project: linked.get(&full_name.to_ascii_lowercase()).cloned(),
+                private: r["private"].as_bool().unwrap_or(true),
+                pushed_at: pushed.and_then(|p| {
+                    OffsetDateTime::parse(p, &time::format_description::well_known::Rfc3339).ok()
+                }),
+                full_name,
+                default_branch,
+                floor_toml,
+            }
+        })
+        .buffer_unordered(8)
+        .collect()
+        .await;
+    a.repositories.sort_by(|x, y| {
+        y.pushed_at
+            .cmp(&x.pushed_at)
+            .then_with(|| x.full_name.cmp(&y.full_name))
+    });
+    a
+}
+
+/// What the App can read: each installation's repositories, the project each already deploys
+/// to, and whether each has a `floor.toml`. Without the App, an empty "not set up" answer.
+pub async fn repositories(s: &DeploysState) -> Result<GithubRepositories> {
+    let Some(app) = s.github.as_deref() else {
+        return Ok(GithubRepositories {
+            configured: false,
+            install_url: None,
+            accounts: Vec::new(),
+        });
+    };
+    let installations = all_pages(
+        s,
+        &format!("{}/app/installations", app.api_url),
+        &app.jwt(),
+        None,
+    )
+    .await?;
+    let linked: HashMap<String, String> = sqlx::query_as(
+        "SELECT r.repository, p.slug FROM deploys.repos r JOIN core.projects p ON p.id = r.project_id",
+    )
+    .fetch_all(&s.db)
+    .await?
+    .into_iter()
+    .collect();
+    let mut accounts =
+        futures_util::future::join_all(installations.iter().map(|i| account(s, app, i, &linked)))
+            .await;
+    accounts.sort_by_key(|a| a.login.to_ascii_lowercase());
+    Ok(GithubRepositories {
+        configured: true,
+        install_url: app_page(s, app)
+            .await
+            .map(|p| format!("{p}/installations/new")),
+        accounts,
+    })
 }
 
 #[derive(sqlx::FromRow)]
@@ -532,6 +807,9 @@ pub async fn webhook(s: &DeploysState, event: &str, signature: &str, body: &[u8]
         }
         "installation" | "installation_repositories" => {
             let installation = v["installation"]["id"].as_i64();
+            if let (Some(id), Ok(mut g)) = (installation, app.installation_tokens.lock()) {
+                g.remove(&id);
+            }
             let gone = v["action"] == "deleted" || v["action"] == "suspend";
             let mut repos: Vec<(&Value, bool)> = Vec::new();
             for key in ["repositories", "repositories_added"] {

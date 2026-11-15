@@ -1,7 +1,7 @@
 //! Deploy routes, mounted by floord under `/v1`:
 //! - CI's routes (`/projects/{slug}/deployments…`, previews): operators, the project's service
 //!   tokens, and deploy tokens from a linked repo's GitHub Actions run;
-//! - operators' routes: linked repos, variables, every deployment;
+//! - operators' routes: linked repos, the GitHub App's repositories, variables, every deployment;
 //! - the public token exchange (GitHub's OIDC token is the credential).
 
 use axum::body::Bytes;
@@ -11,7 +11,7 @@ use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use floor_api::{
     CreateDeployment, DeployImage, DeployToken, DeployVariable, Deployment, DeploymentDetail,
-    GithubTokenExchange, LinkRepo, LinkedRepo, PutDeployVariable,
+    GithubRepositories, GithubTokenExchange, LinkRepo, LinkedRepo, PutDeployVariable,
 };
 use floor_core::{Error, Result};
 use floor_identity::Principal;
@@ -49,6 +49,7 @@ pub fn operator_router(state: DeploysState) -> Router {
     Router::new()
         .route("/deployments", get(all))
         .route("/repos", get(all_repos))
+        .route("/github/repositories", get(github_repositories))
         .route(
             "/projects/{slug}/targets/{name}",
             axum::routing::delete(remove_target),
@@ -211,6 +212,11 @@ async fn remove_target(
 
 async fn all_repos(State(s): State<DeploysState>) -> Result<Json<Vec<LinkedRepo>>> {
     Ok(Json(repos::list(&s, None).await?))
+}
+
+/// What the Floor GitHub App can read, for picking a repository to link.
+async fn github_repositories(State(s): State<DeploysState>) -> Result<Json<GithubRepositories>> {
+    Ok(Json(crate::github::repositories(&s).await?))
 }
 
 async fn project_repos(

@@ -1,7 +1,8 @@
 //! The GitHub App against a fake GitHub that records every call (`DATABASE_URL` and `S3_*`;
 //! skipped without S3): a push to the staging branch deploys the staging environment and
 //! reports a check run and a GitHub deployment named after it, with statuses; webhooks are
-//! signed, and a closed pull request has no previews to remove.
+//! signed, and a closed pull request has no previews to remove. Listing the App's
+//! repositories needs only `DATABASE_URL`.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -434,4 +435,279 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(inst, None);
+}
+
+/// A fake GitHub for listing: two installations, one of which GitHub refuses a token for.
+async fn listing(
+    State(f): State<Arc<Fake>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> (StatusCode, axum::Json<Value>) {
+    let path = uri.path().to_owned();
+    let auth = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    f.calls.lock().unwrap().push((
+        method.to_string(),
+        uri.to_string(),
+        auth.clone(),
+        Value::Null,
+    ));
+    let repo = |name: &str, private: bool, pushed: &str| json!({"full_name": name, "private": private, "pushed_at": pushed, "default_branch": "main"});
+    let (status, answer) = match (method.as_str(), path.as_str()) {
+        ("GET", "/app") => (
+            StatusCode::OK,
+            json!({"html_url": "https://github.test/apps/floor"}),
+        ),
+        ("GET", "/app/installations") => (
+            StatusCode::OK,
+            json!([
+                {"id": 78, "account": {"login": "zeta", "type": "User"}},
+                {"id": 77, "account": {"login": "InLights3", "type": "Organization"},
+                 "html_url": "https://github.test/organizations/InLights3/settings/installations/77"},
+            ]),
+        ),
+        ("POST", "/app/installations/77/access_tokens") => {
+            (StatusCode::CREATED, json!({"token": "ghs_77"}))
+        }
+        ("POST", "/app/installations/78/access_tokens") => (
+            StatusCode::FORBIDDEN,
+            json!({"message": "This installation has been suspended"}),
+        ),
+        ("GET", "/installation/repositories") if auth == "Bearer ghs_77" => (
+            StatusCode::OK,
+            json!({"total_count": 3, "repositories": [
+                repo("InLights3/safer", true, "2026-11-01T10:00:00Z"),
+                repo("InLights3/street-lights", true, "2026-11-12T10:00:00Z"),
+                repo("InLights3/dash", false, "2026-11-10T10:00:00Z"),
+            ]}),
+        ),
+        ("GET", "/repos/InLights3/street-lights/contents/floor.toml") => {
+            (StatusCode::OK, json!({"name": "floor.toml"}))
+        }
+        _ => (StatusCode::NOT_FOUND, json!({"message": "Not Found"})),
+    };
+    (status, axum::Json(answer))
+}
+
+/// Deploys' operator routes without S3 (nothing here stores files).
+fn operator_routes(db: &PgPool, github: Option<GithubApp>) -> Router {
+    let secrets = SecretBox::from_base64(KEY).unwrap();
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let data = floor_data::DataState::new(
+        db.clone(),
+        secrets.clone(),
+        floor_data::DataConfig {
+            postgres_url: &url,
+            postgres_host: None,
+            valkey_url: None,
+            valkey_host: None,
+            blob: None,
+            backup_repository: None,
+        },
+    )
+    .unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        secrets.clone(),
+        AUDIENCE,
+    );
+    let gateway = GatewayState::new(
+        db.clone(),
+        secrets.clone(),
+        GatewayConfig::off("http://127.0.0.1:1".into()),
+    )
+    .unwrap();
+    let mut deploys = DeploysState::new(
+        db.clone(),
+        secrets,
+        DeploysConfig {
+            apps: false,
+            ..DeploysConfig::default()
+        },
+        identity.clone(),
+        data,
+        gateway,
+    )
+    .unwrap();
+    if let Some(g) = github {
+        deploys = deploys.with_github(g);
+    }
+    Router::new().nest(
+        "/v1",
+        floor_deploys::http::operator_router(deploys).layer(axum::middleware::from_fn_with_state(
+            identity,
+            require_operator,
+        )),
+    )
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn repositories_without_the_app(db: PgPool) {
+    let app = operator_routes(&db, None);
+    let admin = [("authorization", format!("Bearer {ADMIN}"))];
+    let (status, r) = call(
+        &app,
+        Method::GET,
+        "/v1/github/repositories",
+        &admin,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(
+        r,
+        json!({"configured": false, "install_url": null, "accounts": []})
+    );
+    // Operators only.
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/v1/github/repositories",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn lists_the_apps_repositories(db: PgPool) {
+    let slug = format!("g{}", &Uuid::now_v7().simple().to_string()[20..]);
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: slug.clone(),
+            name: "Listing test".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO deploys.repos (project_id, repository, production_branch)
+         SELECT id, 'inlights3/dash', 'main' FROM core.projects WHERE slug = $1",
+    )
+    .bind(&slug)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let fake = Arc::new(Fake::default());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gh = format!("http://{}", l.local_addr().unwrap());
+    let router = Router::new().fallback(listing).with_state(fake.clone());
+    tokio::spawn(async move { axum::serve(l, router).await.unwrap() });
+    let key = rsa::RsaPrivateKey::new(&mut rand_core::OsRng, 2048).unwrap();
+    let pem =
+        rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_pem(&key, rsa::pkcs8::LineEnding::LF).unwrap();
+    let app = operator_routes(&db, Some(GithubApp::new(42, &pem, SECRET, &gh).unwrap()));
+    let admin = [("authorization", format!("Bearer {ADMIN}"))];
+
+    let (status, r) = call(
+        &app,
+        Method::GET,
+        "/v1/github/repositories",
+        &admin,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["configured"], true);
+    assert_eq!(
+        r["install_url"],
+        "https://github.test/apps/floor/installations/new"
+    );
+    let accounts = r["accounts"].as_array().unwrap();
+    // By login, whatever its case.
+    assert_eq!(accounts[0]["login"], "InLights3");
+    assert_eq!(accounts[0]["kind"], "Organization");
+    assert_eq!(
+        accounts[0]["settings_url"],
+        "https://github.test/organizations/InLights3/settings/installations/77"
+    );
+    assert_eq!(accounts[0]["error"], Value::Null);
+    // An account GitHub refuses says why, and the others still list.
+    assert_eq!(accounts[1]["login"], "zeta");
+    assert!(
+        accounts[1]["error"].as_str().unwrap().contains("suspended"),
+        "{}",
+        accounts[1]
+    );
+    assert_eq!(accounts[1]["repositories"], json!([]));
+
+    // Newest push first; the project each has already, and whether it has a floor.toml.
+    let repos = accounts[0]["repositories"].as_array().unwrap();
+    let names: Vec<&str> = repos
+        .iter()
+        .map(|r| r["full_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "InLights3/street-lights",
+            "InLights3/dash",
+            "InLights3/safer"
+        ]
+    );
+    assert_eq!(repos[0]["floor_toml"], true);
+    assert_eq!(repos[0]["project"], Value::Null);
+    assert_eq!(repos[0]["private"], true);
+    assert_eq!(repos[0]["default_branch"], "main");
+    assert_eq!(repos[0]["pushed_at"], "2026-11-12T10:00:00Z");
+    assert_eq!(repos[1]["floor_toml"], false);
+    assert_eq!(repos[1]["project"], slug.as_str());
+    assert_eq!(repos[1]["private"], false);
+    assert_eq!(repos[2]["floor_toml"], false);
+
+    let calls = fake.calls.lock().unwrap().clone();
+    // The App's JWT lists installations; each installation's own token lists its repositories
+    // and reads floor.toml on the default branch.
+    let inst = calls
+        .iter()
+        .find(|c| c.1.starts_with("/app/installations?"))
+        .unwrap();
+    assert!(inst.2.starts_with("Bearer ey"));
+    assert!(inst.1.contains("per_page=100"));
+    let toml = calls
+        .iter()
+        .find(|c| {
+            c.1.starts_with("/repos/InLights3/street-lights/contents/floor.toml")
+        })
+        .unwrap();
+    assert_eq!(
+        toml.1,
+        "/repos/InLights3/street-lights/contents/floor.toml?ref=main"
+    );
+    assert_eq!(toml.2, "Bearer ghs_77");
+    let n = calls.len();
+    drop(calls);
+
+    // Asked again: the token, the App's page and the floor.toml answers are reused until the
+    // next push.
+    let (status, again) = call(
+        &app,
+        Method::GET,
+        "/v1/github/repositories",
+        &admin,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        again["accounts"][0]["repositories"],
+        r["accounts"][0]["repositories"]
+    );
+    let calls = fake.calls.lock().unwrap().clone();
+    let later = &calls[n..];
+    assert!(
+        later.iter().all(|c| !c.1.contains("/contents/")
+            && c.1 != "/app"
+            && c.1 != "/app/installations/77/access_tokens"),
+        "{later:?}"
+    );
 }
