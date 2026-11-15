@@ -9,7 +9,7 @@ Requires=postgresql.service
 [Service]
 User=floor
 Group=floor
-# Reads the journal to ship the daemons' logs to VictoriaLogs ([observability] journal).
+# Reads the journal for the console's log explorer.
 SupplementaryGroups=systemd-journal
 EnvironmentFile=/etc/floor/floord.env
 ExecStart=/usr/local/bin/floord --config /etc/floor/floord.toml serve

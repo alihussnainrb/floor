@@ -1,20 +1,17 @@
-//! Platform state as metrics, for alerts and charts: device last-seen times, WhatsApp number
-//! sessions, camera bitrates and the last good backup. Sampled every 30 s from the modules and
-//! rendered as Prometheus text next to floord's own metrics, so a device or number that goes
-//! away simply stops appearing.
+//! Every 30 s: floord's own metrics, the platform's state (device last-seen times, WhatsApp
+//! number sessions, camera bitrates, the last good backup) and the machine, written to floord's
+//! metrics store for alerts and charts. A device or number that goes away simply stops
+//! appearing.
 
 use std::fmt::Write as _;
-use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use floor_api::{CameraStatus, DeviceStatus, NumberStatus};
-
-#[derive(Clone)]
-pub struct Sampler {
-    pub text: Arc<RwLock<String>>,
-}
+use metrics_exporter_prometheus::PrometheusHandle;
 
 pub struct Sources {
+    pub ops: floor_ops::OpsState,
+    pub metrics: PrometheusHandle,
     pub db: sqlx::PgPool,
     pub notify: floor_notify::NotifyState,
     pub media: Option<floor_media::MediaState>,
@@ -189,21 +186,26 @@ async fn sample(src: &Sources) -> String {
     out
 }
 
-pub fn spawn(src: Sources) -> Sampler {
-    let sampler = Sampler {
-        text: Arc::new(RwLock::new(String::new())),
-    };
-    let text = sampler.text.clone();
+pub fn spawn(src: Sources) {
     tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut failing = false;
         loop {
-            let s = sample(&src).await;
-            if let Ok(mut t) = text.write() {
-                *t = s;
+            tick.tick().await;
+            src.metrics.run_upkeep();
+            let mut text = src.metrics.render();
+            text.push_str(&sample(&src).await);
+            match src.ops.record_metrics(&text).await {
+                Ok(()) => failing = false,
+                Err(e) if !failing => {
+                    tracing::warn!(error = %e, "writing metrics failed");
+                    failing = true;
+                }
+                Err(_) => {}
             }
-            tokio::time::sleep(Duration::from_secs(30)).await;
         }
     });
-    sampler
 }
 
 #[cfg(test)]

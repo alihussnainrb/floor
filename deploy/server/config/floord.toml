@@ -5,7 +5,6 @@
 [server]
 listen = "127.0.0.1:8080"
 public_url = "https://FLOOR_HOST"
-metrics_listen = "127.0.0.1:9464"
 console_dir = "/usr/share/floor/console"
 
 [database]
@@ -81,12 +80,9 @@ callback_url = "https://FLOOR_HOST/v1/whatsapp/openwa-events"
 [notify.push]
 expo_url = "https://exp.host"
 
+# Metrics are floord's own, sampled every 30 s into its database; logs are read from the journal.
 [observability]
-victoriametrics_url = "http://127.0.0.1:8428"
-victorialogs_url = "http://127.0.0.1:9428"
-# The daemons' and containers' logs from the journal, so no log agent runs.
-journal = true
-journal_cursor = "/var/lib/floor/journal.cursor"
+metrics_days = 7
 
 [log]
 format = "json"

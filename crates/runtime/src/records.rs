@@ -1,5 +1,5 @@
 //! Invocations and log lines, written to Postgres in batches (every second) and to floord's log
-//! (target `floor_worker`, which floord ships to VictoriaLogs once), kept 7 days.
+//! (target `floor_worker`, so the console's log explorer has them too), kept 7 days.
 
 use std::time::Duration;
 

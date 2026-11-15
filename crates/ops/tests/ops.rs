@@ -1,15 +1,11 @@
-//! The audit log and alerts against a real Postgres (`DATABASE_URL`) and a fake
-//! VictoriaMetrics that answers each PromQL query with whatever the test set for it.
+//! The audit log, metrics and alerts against a real Postgres (`DATABASE_URL`): samplings are
+//! written to floord's metrics store and the rules' PromQL is evaluated over them.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
-use axum::extract::State;
 use axum::http::{Method, Request, StatusCode};
-use axum::routing::post;
-use axum::{Form, Json, Router};
 use floor_core::{MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator};
 use floor_ops::{OpsConfig, OpsState};
@@ -21,33 +17,15 @@ use tower::ServiceExt;
 const ADMIN: &str = "test-admin-token-test-admin-token-0000";
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 
-type Answers = Arc<Mutex<HashMap<String, Value>>>;
-
-async fn vm_query(
-    State(a): State<Answers>,
-    Form(f): Form<HashMap<String, String>>,
-) -> (StatusCode, Json<Value>) {
-    let q = f.get("query").cloned().unwrap_or_default();
-    if q.contains("bad(") {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(
-                json!({"status": "error", "errorType": "bad_data", "error": "cannot parse \"bad(\""}),
-            ),
-        );
-    }
-    let result = a.lock().unwrap().get(&q).cloned().unwrap_or(json!([]));
-    (
-        StatusCode::OK,
-        Json(json!({"status": "success", "data": {"resultType": "vector", "result": result}})),
-    )
-}
-
-async fn serve(router: Router) -> String {
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(l, router).await.unwrap() });
-    url
+/// Write one sampling, in Prometheus' text format, as floord's sampler does.
+async fn sample(ops: &OpsState, text: &str) {
+    let points = floor_ops::tsdb::parse_exposition(text);
+    ops.tsdb
+        .record(time::OffsetDateTime::now_utc(), points)
+        .await
+        .unwrap();
+    // Each sampling has its own time.
+    tokio::time::sleep(Duration::from_millis(5)).await;
 }
 
 async fn call(
@@ -77,27 +55,9 @@ async fn call(
     )
 }
 
-fn series(labels: Value, v: &str) -> Value {
-    json!([{"metric": labels, "value": [1, v]}])
-}
-
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn audit_and_alerts(db: PgPool) {
-    let answers: Answers = Arc::default();
-    let vm = serve(
-        Router::new()
-            .route("/api/v1/query", post(vm_query))
-            .with_state(answers.clone()),
-    )
-    .await;
-    let ops = OpsState::new(
-        db.clone(),
-        OpsConfig {
-            victoriametrics_url: Some(vm),
-            ..OpsConfig::default()
-        },
-    )
-    .unwrap();
+    let ops = OpsState::new(db.clone(), OpsConfig::default()).unwrap();
     let identity = IdentityState::new(
         db.clone(),
         AdminToken::new(ADMIN),
@@ -120,7 +80,7 @@ async fn audit_and_alerts(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "{o}");
     assert_eq!(o["rules"].as_array().unwrap().len(), 6);
 
-    // A rule whose query VictoriaMetrics rejects is refused, and the refusal is audited.
+    // A rule whose query isn't valid PromQL is refused, and the refusal is audited.
     let (status, e) = call(
         &app,
         Method::PUT,
@@ -130,14 +90,16 @@ async fn audit_and_alerts(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
 
-    // Gateways down: fires at once (for 0 minutes).
-    answers.lock().unwrap().insert(
-        "floor_gateway_down == 1".into(),
-        series(
-            json!({"__name__": "floor_gateway_down", "project": "sl", "device": "SL-GW-0217"}),
-            "1",
-        ),
-    );
+    // Gateways down: fires at once (for 0 minutes). And a slow route.
+    sample(
+        &ops,
+        "floor_gateway_down{project=\"sl\",device=\"SL-GW-0217\"} 1
+         floor_gateway_down{project=\"sl\",device=\"SL-GW-0001\"} 0
+         floor_slow{route=\"/x\"} 2.5
+         floor_requests_total{route=\"/x\"} 100
+",
+    )
+    .await;
     let (status, r) = call(
         &app,
         Method::PUT,
@@ -150,10 +112,6 @@ async fn audit_and_alerts(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{r}");
     // And a slow one that waits 5 minutes before firing.
-    answers.lock().unwrap().insert(
-        "floor_slow > 1".into(),
-        series(json!({"route": "/x"}), "2.5"),
-    );
     let (status, _) = call(
         &app,
         Method::PUT,
@@ -206,8 +164,47 @@ async fn audit_and_alerts(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "{a}");
     assert!(a["silenced_until"].is_string());
 
+    // The charts read the same samples: a rate, and a sum.
+    sample(
+        &ops,
+        "floor_gateway_down{project=\"sl\",device=\"SL-GW-0217\"} 1
+         floor_slow{route=\"/x\"} 2.5
+         floor_requests_total{route=\"/x\"} 160
+",
+    )
+    .await;
+    let (status, r) = call(
+        &app,
+        Method::GET,
+        "/v1/metrics/query?query=sum(rate(floor_requests_total%5B5m%5D))%20%3E%200",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["resultType"], "vector");
+    assert_eq!(r["result"].as_array().unwrap().len(), 1, "{r}");
+    let (status, r) = call(
+        &app,
+        Method::GET,
+        "/v1/metrics/query_range?query=count(floor_gateway_down)&minutes=60",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["resultType"], "matrix");
+    let values = r["result"][0]["values"].as_array().unwrap();
+    assert_eq!(values.last().unwrap()[1], "2", "{r}");
+    let (status, _) = call(&app, Method::GET, "/v1/metrics/query?query=rate(x)", None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
     // The gateway comes back: resolved; evaluating again changes nothing.
-    answers.lock().unwrap().remove("floor_gateway_down == 1");
+    sample(
+        &ops,
+        "floor_gateway_down{project=\"sl\",device=\"SL-GW-0217\"} 0
+         floor_slow{route=\"/x\"} 2.5
+",
+    )
+    .await;
     // Missing for one pass isn't resolved (no flapping); missing for 2 minutes is.
     floor_ops::alerts::evaluate(&ops).await.unwrap();
     let (_, o) = call(&app, Method::GET, "/v1/alerts", None).await;

@@ -5,34 +5,43 @@ everything, and on each project's pages for that project only. **Floor itself �
 the metrics, and **Settings** and **Audit log** show how Floor is set up and every change made
 through the API. The parts:
 
-- **Logs** live in VictoriaLogs (14 days). floord ships its own and its workers' lines
-  directly. On a server it also follows the system journal (`[observability] journal`), so the
-  daemons' and containers' lines arrive with no log agent ([server.md](server.md#logs)). In
-  development, Vector ships the compose containers' lines.
-- **Metrics** live in VictoriaMetrics (30 days). It scrapes floord (its MQTT broker included), MediaMTX, Garage and
-  node-exporter (the server's CPU, memory, disk and network). floord also exports the platform's
-  state for alerts: device last-seen times, WhatsApp number sessions, camera bitrates, the last
-  good backup.
+- **Logs** are the system journal's. Everything on a server logs there: floord and its
+  workers (to standard output), Postgres and Valkey (over syslog), MediaMTX, and Podman's
+  containers. floord reads the journal with `journalctl` when the console asks, so no log
+  store or agent runs. journald keeps 1 GB and 14 days at most
+  ([server.md](server.md#logs)). A laptop without a journal shows no logs.
+- **Metrics** are floord's own. Every 30 s it samples:
+  - its counters (API, gateway, MQTT, workers, AI);
+  - the platform's state: device last-seen times, WhatsApp number sessions, camera bitrates,
+    the last good backup;
+  - the machine, from `/proc` and the cgroup tree: CPU, memory, disk, network, and each
+    systemd service's memory and CPU.
+
+  It writes them to its own database as one row per sampling, kept 7 days
+  (`[observability] metrics_days`). Queries are PromQL, evaluated inside floord
+  ([what's supported](#promql)). So no VictoriaMetrics, Prometheus or node exporter runs.
 - **Alerts** are rules over those metrics, evaluated every 30 s. They are sent through Floor's
   own messaging and webhooks.
 - **The audit log** records every change made in the console, the CLI or the API, for two years.
 
-Grafana is off by default: the console covers metrics, logs and alerts. For anything deeper,
-start it in development with `docker compose --profile grafana up -d grafana` (its
-dashboards come provisioned), and set `observability.grafana_url` to add a link in the
-console.
-
 ## Logs
 
 ```http
-GET /v1/logs?query=project:sl AND "timeout"&levels=warn,error&sources=floord.webhooks&minutes=60&limit=200
+GET /v1/logs?query="timed out" source:floord.webhooks&project=sl&levels=warn,error&minutes=60&limit=200
 GET /v1/logs/hits?query=…&minutes=60     # counts over time by level, and per source and level
 ```
 
-- **Queries** are [LogsQL](https://docs.victoriametrics.com/victorialogs/logsql/):
-  - words match the message;
-  - `field:value` matches a field;
-  - terms join with `AND`, `OR` and `NOT`.
+- **Queries** are terms, and every one must match:
+  - `timeout` or `"timed out"`: the message contains it (in any case);
+  - `field:value`: a field equals it (in any case). The fields are `level`, `source`, `unit`,
+    `container`, and any field of a JSON line, such as `project` or `request_id`. `value*`
+    matches the start, and `field:*` matches any line that has the field;
+  - `-term`: leaves out the lines a term matches.
+- **`project`** keeps one project's lines: floord's lines about it, and its apps' containers.
+  The console sets it on a project's pages.
+- **Reading is bounded.** A request reads at most 200,000 journal entries. The list reads newest
+  first and stops once it has its lines. The counts read the whole range, so the console
+  refreshes them less often for longer ranges.
 - **Every line has a `source` and usually a `level`:**
   - `floord.<module>` for floord itself (`floord.webhooks`, `floord.http`);
   - `worker <name>` for a worker's lines, with `project` and `worker` fields;
@@ -47,11 +56,13 @@ GET /v1/metrics/query_range?query=sum(rate(floor_http_requests_total[5m]))&minut
 GET /v1/metrics/query?query=floor_devices
 ```
 
-Both pass PromQL to VictoriaMetrics. Floor's own series:
+Both answer in the Prometheus API's shape. A range has at most 2,000 points and reaches back as
+far as the metrics are kept. Floor's own series:
 
 | Metric | Labels | What |
 |---|---|---|
-| `floor_http_requests_total`, `floor_http_request_duration_seconds` | method, route, status | The API |
+| `floor_http_requests_total` | method, route, status | The API |
+| `floor_http_request_duration_seconds` | route | The API's latency (a histogram) |
 | `floor_gateway_requests_total`, `floor_gateway_request_duration_seconds` | | The gateway |
 | `floor_worker_invocations_total`, `floor_worker_duration_seconds` | | Workers |
 | `floor_ai_requests_total`, `floor_ai_tokens_total` | | AI |
@@ -61,13 +72,33 @@ Both pass PromQL to VictoriaMetrics. Floor's own series:
 | `floor_camera_bitrate_kbps` | project, camera | Publishing cameras |
 | `floor_cameras` | project, status | Cameras by status |
 | `floor_backup_last_success_timestamp_seconds` | | The newest finished backup |
+| `floor_service_memory_bytes`, `floor_service_cpu_seconds_total` | service | Each systemd service (`floord`, `postgresql@17-main`, `openwa`, …) |
+| `node_cpu_seconds_total` | cpu, mode | The machine's CPU, as the node exporter names it |
+| `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_memory_Swap*_bytes` | | Memory |
+| `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` | device, mountpoint, fstype | ext4, xfs, btrfs and vfat disks |
+| `node_network_receive_bytes_total`, `node_network_transmit_bytes_total` | device | Every interface but loopback and containers' |
+| `node_load1`, `node_load5`, `node_load15` | | Load |
 
 **Last seen** counts only what a device sends: not floord's own messages to it (desired config,
 commands, release offers), and not retained messages replayed when the bridge reconnects.
 
-**Bandwidth:** on a server the node exporter runs on the host (127.0.0.1:9100), so the
-Bandwidth chart counts the server's interfaces. In development it runs in a container and
-counts only that container's.
+The machine's series exist only on Linux; on a laptop the charts that need them stay empty.
+
+### PromQL
+
+floord evaluates the part of PromQL that charts and alert rules need:
+- **Selectors:** `=`, `!=`, `=~`, `!~` matchers, and ranges such as `[5m]`. An instant
+  selector takes a series' latest sample from the last 5 minutes.
+- **Operators:** `+ - * / % ^`, comparisons (with `bool`), and `and`, `or`, `unless`. They work
+  between numbers and vectors, one-to-one, with `on(...)` or `ignoring(...)`.
+- **Aggregations:** `sum`, `avg`, `min`, `max`, `count`, `topk`, `bottomk`, with `by` or
+  `without`.
+- **Functions:** `rate`, `irate`, `increase`, `delta`, `idelta`, `*_over_time` (avg, min, max,
+  sum, count, last), `histogram_quantile`, `time`, `abs`, `ceil`, `floor`, `round`,
+  `clamp_min`, `clamp_max`, `scalar`, `vector`, `absent`.
+
+Not supported: `offset`, `@`, subqueries, `group_left`/`group_right` and label functions. A
+query using them is refused as not valid (`422`).
 
 ## Alerts
 
@@ -78,8 +109,8 @@ A rule is a PromQL query. **Every series it returns is an alert.**
 2. **Firing:** the alert has matched long enough, and is announced.
 3. **Resolved:** the series stopped matching.
 
-If VictoriaMetrics doesn't answer, nothing changes until it's back: no false fires, no false
-resolves. Rules that ship with Floor (turn them off; they can't be deleted):
+If the metrics can't be read (the database is down), nothing changes until they can: no false
+fires, no false resolves. Rules that ship with Floor (turn them off; they can't be deleted):
 
 | Rule | Query | For | Severity |
 |---|---|---|---|
@@ -137,8 +168,8 @@ Actions read like the route: `releases.rollout.pause`, `workers.set`, `signing-k
 
 `GET /v1/settings` covers:
 - the version, uptime, server and database;
-- the services Floor reaches (blob storage, backups, email relay, WhatsApp, MediaMTX,
-  VictoriaMetrics, VictoriaLogs, AI) and whether they answer;
+- the services Floor reaches (blob storage, backups, email relay, WhatsApp, MediaMTX, AI) and
+  whether they answer, and whether metrics are being sampled and logs can be read;
 - the token signing keys;
 - the operators.
 
@@ -165,10 +196,7 @@ PUT /v1/settings/admin-token   {"enabled": false}
 
 ```toml
 [observability]
-victoriametrics_url = "http://127.0.0.1:8428"
-victorialogs_url = "http://127.0.0.1:9428"
-ship_logs = true                       # floord's and workers' lines to VictoriaLogs
-# grafana_url = "https://grafana.floor.inlights.ai"   # only when Grafana runs
+metrics_days = 7                       # 1 to 90
 
 [alerts]
 project = "ops"                        # its WhatsApp numbers and email senders send alerts

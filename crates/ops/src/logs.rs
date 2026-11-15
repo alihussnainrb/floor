@@ -1,19 +1,38 @@
-//! Reading logs from VictoriaLogs (LogsQL), for the console's log explorer.
+//! The console's log explorer, read straight from the system journal with `journalctl` (see
+//! `journal`). journald keeps the lines (`SystemMaxUse`, `MaxRetentionSec` in install.sh); floord
+//! keeps none of its own.
+//!
+//! A query is words and `field:value` terms, all of which must match:
+//! - `timeout` or `"no route"`: the message contains it (any case);
+//! - `level:warn`, `source:postgres`, `project:sl`, `unit:mediamtx.service`, or any field of the
+//!   line: equal to it (any case); `value*` matches the start, `field:*` that the field is there;
+//! - `-term`: the term must not match.
 
 use std::collections::BTreeMap;
+use std::process::Stdio;
 
 use floor_api::{LogHits, LogLine};
 use floor_core::{Error, Result};
 use serde::Deserialize;
+use serde_json::Value;
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
 
 use crate::OpsState;
 
+/// Events from workers use this target, with `project` and `worker` fields.
+pub const WORKER_TARGET: &str = "floor_worker";
+
+/// The most entries one request reads, so a search over days stays quick.
+const SCAN_LIMIT: usize = 200_000;
+
 #[derive(Debug, Default, Deserialize)]
 pub struct LogQuery {
-    /// LogsQL, e.g. `project:sl AND "timeout"`; empty matches everything.
+    /// Words and `field:value` terms, e.g. `timeout source:floord.webhooks`; empty matches all.
     pub query: Option<String>,
+    /// Only this project's lines: floord's lines about it, and its apps' containers.
+    pub project: Option<String>,
     /// Comma-separated levels to keep, e.g. `warn,error`.
     pub levels: Option<String>,
     /// Comma-separated sources to keep.
@@ -22,105 +41,6 @@ pub struct LogQuery {
     pub minutes: Option<i64>,
     /// Lines to return (default 200, at most 2000).
     pub limit: Option<u32>,
-}
-
-fn base(s: &OpsState) -> Result<&str> {
-    s.config
-        .victorialogs_url
-        .as_deref()
-        .map(|u| u.trim_end_matches('/'))
-        .ok_or_else(|| {
-            Error::invalid("logs aren't set up: floord has no observability.victorialogs_url")
-        })
-}
-
-fn quote(v: &str) -> String {
-    format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-fn list(csv: Option<&str>) -> Vec<String> {
-    csv.unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The LogsQL filter: the user's query, then the level and source filters.
-fn filter(q: &LogQuery, with_levels: bool, with_sources: bool) -> String {
-    let mut parts = vec![match q.query.as_deref().map(str::trim) {
-        Some(s) if !s.is_empty() => format!("({s})"),
-        _ => "*".to_owned(),
-    }];
-    let levels = list(q.levels.as_deref());
-    if with_levels && !levels.is_empty() {
-        let l: Vec<String> = levels.iter().map(|l| quote(l)).collect();
-        parts.push(format!("level:in({})", l.join(",")));
-    }
-    let sources = list(q.sources.as_deref());
-    if with_sources && !sources.is_empty() {
-        let s: Vec<String> = sources.iter().map(|s| quote(s)).collect();
-        parts.push(format!("source:in({})", s.join(",")));
-    }
-    parts.join(" AND ")
-}
-
-fn window(q: &LogQuery) -> (OffsetDateTime, OffsetDateTime) {
-    let minutes = q.minutes.unwrap_or(60).clamp(1, 14 * 24 * 60);
-    let end = OffsetDateTime::now_utc();
-    (end - time::Duration::minutes(minutes), end)
-}
-
-fn rfc(t: OffsetDateTime) -> String {
-    t.format(&Rfc3339).unwrap_or_default()
-}
-
-async fn select(s: &OpsState, path: &str, params: &[(&str, String)]) -> Result<String> {
-    let url = format!("{}{path}", base(s)?);
-    let res = s
-        .http
-        .post(&url)
-        .form(params)
-        .send()
-        .await
-        .map_err(|e| Error::Upstream(format!("VictoriaLogs: {e}")))?;
-    let status = res.status();
-    let body = res
-        .text()
-        .await
-        .map_err(|e| Error::Upstream(format!("VictoriaLogs: {e}")))?;
-    if status.as_u16() == 400 {
-        return Err(Error::invalid(format!(
-            "the query isn't valid LogsQL: {}",
-            body.trim()
-        )));
-    }
-    if !status.is_success() {
-        return Err(Error::Upstream(format!(
-            "VictoriaLogs answered {status}: {}",
-            body.trim()
-        )));
-    }
-    Ok(body)
-}
-
-/// `floor_webhooks` → `floord.webhooks`; container names lose the compose prefix and suffix.
-pub fn source_of(fields: &BTreeMap<String, String>) -> String {
-    if let Some(s) = fields.get("source").filter(|s| !s.is_empty()) {
-        return s.clone();
-    }
-    if let Some(c) = fields.get("container_name") {
-        let c = c.trim_start_matches('/');
-        let c = c.strip_prefix("floor-").unwrap_or(c);
-        return c
-            .rsplit_once('-')
-            .filter(|(_, n)| n.chars().all(|ch| ch.is_ascii_digit()))
-            .map(|(name, _)| name)
-            .unwrap_or(c)
-            .to_owned();
-    }
-    fields.get("service").cloned().unwrap_or_default()
 }
 
 /// `WARNING`, `warn`, `W` → `warn`.
@@ -155,122 +75,289 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
-fn value_str(v: serde_json::Value) -> String {
-    match v {
-        serde_json::Value::String(s) => s,
-        other => other.to_string(),
+fn list(csv: Option<&str>) -> Vec<String> {
+    csv.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Term {
+    Text(String),
+    Field(String, String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Filter {
+    terms: Vec<(bool, Term)>,
+}
+
+/// Split on spaces, keeping "quoted phrases" (and `field:"quoted"`) whole.
+fn words(q: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in q.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
     }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn parse_filter(q: &str) -> Result<Filter> {
+    let mut terms = Vec::new();
+    for w in words(q) {
+        if w == "AND" || w == "*" {
+            continue;
+        }
+        if w == "OR" || w == "NOT" {
+            return Err(Error::invalid(
+                "OR and NOT aren't supported: every term must match; put - before one to exclude it",
+            ));
+        }
+        let (neg, w) = match w.strip_prefix('-') {
+            Some(rest) if !rest.is_empty() => (true, rest.to_owned()),
+            _ => (false, w),
+        };
+        let term = match w.split_once(':') {
+            Some((f, v))
+                if !f.is_empty()
+                    && f.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') =>
+            {
+                Term::Field(f.to_ascii_lowercase(), v.to_lowercase())
+            }
+            _ => Term::Text(w.to_lowercase()),
+        };
+        terms.push((neg, term));
+    }
+    Ok(Filter { terms })
+}
+
+fn value_matches(have: &str, want: &str) -> bool {
+    if want == "*" {
+        return true;
+    }
+    let have = have.to_lowercase();
+    match want.strip_suffix('*') {
+        Some(prefix) => have.starts_with(prefix),
+        None => have == want,
+    }
+}
+
+impl Filter {
+    fn matches(&self, l: &LogLine) -> bool {
+        self.terms.iter().all(|(neg, t)| {
+            let hit = match t {
+                Term::Text(s) => l.message.to_lowercase().contains(s.as_str()),
+                Term::Field(f, v) => match f.as_str() {
+                    "level" => value_matches(&l.level, v),
+                    "source" => value_matches(&l.source, v),
+                    "message" | "msg" => l.message.to_lowercase().contains(v.as_str()),
+                    f => l.fields.get(f).is_some_and(|have| value_matches(have, v)),
+                },
+            };
+            hit != *neg
+        })
+    }
+
+    /// A word every matching entry's raw message has, for `journalctl --grep`.
+    fn grep(&self) -> Option<String> {
+        self.terms
+            .iter()
+            .filter_map(|(neg, t)| match (neg, t) {
+                (false, Term::Text(s)) => Some(s.clone()),
+                _ => None,
+            })
+            .max_by_key(String::len)
+    }
+}
+
+/// A project's lines: floord's about it, and its apps' containers
+/// (`floor-app-<project>-<target>-<environment>-<id>`).
+struct ProjectScope {
+    slug: String,
+    container_prefix: String,
+    container_env: String,
+}
+
+impl ProjectScope {
+    fn matches(&self, l: &LogLine) -> bool {
+        if l.fields.get("project") == Some(&self.slug) {
+            return true;
+        }
+        l.fields.get("container").is_some_and(|c| {
+            c.strip_prefix(&self.container_prefix).is_some_and(|rest| {
+                rest.rsplit_once('-')
+                    .is_some_and(|(head, id)| id.len() == 8 && head.ends_with(&self.container_env))
+            })
+        })
+    }
+}
+
+async fn project_scope(s: &OpsState, q: &LogQuery) -> Result<Option<ProjectScope>> {
+    let Some(slug) = q
+        .project
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    else {
+        return Ok(None);
+    };
+    let env: Option<String> =
+        sqlx::query_scalar("SELECT environment FROM core.projects WHERE slug = $1")
+            .bind(slug)
+            .fetch_optional(&s.db)
+            .await?;
+    let env = env.ok_or_else(|| Error::not_found(format!("no project {slug}")))?;
+    Ok(Some(ProjectScope {
+        slug: slug.to_owned(),
+        container_prefix: format!("floor-app-{slug}-"),
+        container_env: format!("-{env}"),
+    }))
+}
+
+fn window(q: &LogQuery) -> (OffsetDateTime, OffsetDateTime) {
+    let minutes = q.minutes.unwrap_or(60).clamp(1, 14 * 24 * 60);
+    let end = OffsetDateTime::now_utc();
+    (end - time::Duration::minutes(minutes), end)
+}
+
+/// What a request keeps: its terms, project, levels and sources.
+struct Keep {
+    filter: Filter,
+    project: Option<ProjectScope>,
+    levels: Vec<String>,
+    sources: Vec<String>,
+}
+
+impl Keep {
+    fn terms(&self, l: &LogLine) -> bool {
+        self.filter.matches(l) && self.project.as_ref().is_none_or(|p| p.matches(l))
+    }
+    fn level(&self, l: &LogLine) -> bool {
+        self.levels.is_empty() || self.levels.contains(&l.level)
+    }
+    fn source(&self, l: &LogLine) -> bool {
+        self.sources.is_empty() || self.sources.contains(&l.source)
+    }
+}
+
+async fn keep(s: &OpsState, q: &LogQuery) -> Result<Keep> {
+    Ok(Keep {
+        filter: parse_filter(q.query.as_deref().unwrap_or_default())?,
+        project: project_scope(s, q).await?,
+        levels: list(q.levels.as_deref()),
+        sources: list(q.sources.as_deref()),
+    })
+}
+
+/// Read the journal over `(start, end]`, newest first when `reverse`, until `each` says stop.
+async fn scan(
+    start: OffsetDateTime,
+    end: OffsetDateTime,
+    reverse: bool,
+    grep: Option<&str>,
+    mut each: impl FnMut(LogLine) -> bool,
+) -> Result<()> {
+    let mut cmd = Command::new("journalctl");
+    cmd.args(["--output=json", "--all", "--quiet", "--no-pager"])
+        // Only what `journal::line_of` reads: a third of each entry, so far less to parse.
+        .arg(
+            "--output-fields=MESSAGE,PRIORITY,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER,CONTAINER_NAME,_COMM",
+        )
+        .arg(format!("--since=@{}", start.unix_timestamp()))
+        .arg(format!("--until=@{}", end.unix_timestamp()));
+    if reverse {
+        cmd.arg("--reverse");
+    }
+    if let Some(g) = grep {
+        cmd.arg(format!("--grep={}", regex::escape(g)))
+            .arg("--case-sensitive=false");
+    }
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| {
+            Error::Upstream(if e.kind() == std::io::ErrorKind::NotFound {
+                "there's no system journal here: logs come from journalctl on a Floor server".into()
+            } else {
+                format!("journalctl: {e}")
+            })
+        })?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error::Upstream("journalctl gave no output".into()))?;
+    let mut lines = BufReader::new(stdout).lines();
+    let mut read = 0usize;
+    let mut stopped = false;
+    while let Some(line) = lines
+        .next_line()
+        .await
+        .map_err(|e| Error::Upstream(format!("journalctl: {e}")))?
+    {
+        read += 1;
+        if let Ok(Value::Object(entry)) = serde_json::from_str::<Value>(&line)
+            && let Some(l) = crate::journal::line_of(&entry)
+            && !each(l)
+        {
+            stopped = true;
+            break;
+        }
+        if read >= SCAN_LIMIT {
+            stopped = true;
+            break;
+        }
+    }
+    if stopped {
+        let _ = child.kill().await;
+        return Ok(());
+    }
+    let out = child
+        .wait_with_output()
+        .await
+        .map_err(|e| Error::Upstream(format!("journalctl: {e}")))?;
+    if !out.status.success() && read == 0 {
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        // journalctl built without pattern matching: search without the prefilter.
+        if grep.is_some() && msg.to_ascii_lowercase().contains("pattern") {
+            return Box::pin(scan(start, end, reverse, None, each)).await;
+        }
+        if !msg.is_empty() {
+            return Err(Error::Upstream(format!("journalctl: {msg}")));
+        }
+    }
+    Ok(())
 }
 
 pub async fn query(s: &OpsState, q: &LogQuery) -> Result<Vec<LogLine>> {
     let (start, end) = window(q);
-    let limit = q.limit.unwrap_or(200).clamp(1, 2000);
-    let logsql = format!(
-        "{} | sort by (_time desc) | limit {limit}",
-        filter(q, true, true)
-    );
-    let body = select(
-        s,
-        "/select/logsql/query",
-        &[("query", logsql), ("start", rfc(start)), ("end", rfc(end))],
-    )
-    .await?;
+    let limit = q.limit.unwrap_or(200).clamp(1, 2000) as usize;
+    let keep = keep(s, q).await?;
     let mut out = Vec::new();
-    for line in body.lines().filter(|l| !l.trim().is_empty()) {
-        let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(line)
-        else {
-            continue;
-        };
-        let mut fields: BTreeMap<String, String> =
-            obj.into_iter().map(|(k, v)| (k, value_str(v))).collect();
-        let time = fields
-            .remove("_time")
-            .and_then(|t| OffsetDateTime::parse(&t, &Rfc3339).ok())
-            .unwrap_or(end);
-        let message = strip_ansi(&fields.remove("_msg").unwrap_or_default());
-        let level = normalize_level(&fields.remove("level").unwrap_or_default());
-        let source = source_of(&fields);
-        for k in [
-            "_stream",
-            "_stream_id",
-            "source",
-            "service",
-            "container_name",
-            "container_id",
-            "image",
-            "label",
-            "stream",
-            "host",
-            "timestamp",
-            "source_type",
-            "container_created_at",
-        ] {
-            fields.remove(k);
+    scan(start, end, true, keep.filter.grep().as_deref(), |l| {
+        if keep.terms(&l) && keep.level(&l) && keep.source(&l) {
+            out.push(l);
         }
-        fields.retain(|k, _| !k.starts_with("label.") && !k.starts_with("_"));
-        out.push(LogLine {
-            time,
-            level,
-            source,
-            message,
-            fields,
-        });
-    }
-    Ok(out)
-}
-
-#[derive(Deserialize)]
-struct HitsBody {
-    #[serde(default)]
-    hits: Vec<HitSeries>,
-}
-
-#[derive(Deserialize)]
-struct HitSeries {
-    #[serde(default)]
-    fields: BTreeMap<String, String>,
-    #[serde(default)]
-    timestamps: Vec<String>,
-    #[serde(default)]
-    values: Vec<u64>,
-}
-
-async fn counts_by(
-    s: &OpsState,
-    q: &LogQuery,
-    field: &str,
-    with_levels: bool,
-    with_sources: bool,
-) -> Result<BTreeMap<String, u64>> {
-    let (start, end) = window(q);
-    let logsql = format!(
-        "{} | stats by ({field}) count() hits",
-        filter(q, with_levels, with_sources)
-    );
-    let body = select(
-        s,
-        "/select/logsql/query",
-        &[("query", logsql), ("start", rfc(start)), ("end", rfc(end))],
-    )
+        out.len() < limit
+    })
     .await?;
-    let mut out = BTreeMap::new();
-    for line in body.lines().filter(|l| !l.trim().is_empty()) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        let key = v[field].as_str().unwrap_or_default().to_owned();
-        let n = v["hits"]
-            .as_str()
-            .and_then(|n| n.parse::<u64>().ok())
-            .or_else(|| v["hits"].as_u64())
-            .unwrap_or(0);
-        let key = if field == "level" {
-            normalize_level(&key)
-        } else {
-            key
-        };
-        *out.entry(key).or_insert(0) += n;
-    }
     Ok(out)
 }
 
@@ -281,47 +368,34 @@ pub async fn hits(s: &OpsState, q: &LogQuery) -> Result<LogHits> {
     let span = (end - start).whole_seconds().max(60) as u64;
     // About 30 bars, on a whole-minute step.
     let step = (span / 30).max(60).div_ceil(60) * 60;
-    let body = select(
-        s,
-        "/select/logsql/hits",
-        &[
-            ("query", filter(q, true, true)),
-            ("start", rfc(start)),
-            ("end", rfc(end)),
-            ("step", format!("{step}s")),
-            ("field", "level".to_owned()),
-        ],
-    )
-    .await?;
-    let parsed: HitsBody = serde_json::from_str(&body)
-        .map_err(|e| Error::Upstream(format!("VictoriaLogs hits: {e}")))?;
     let first = start.unix_timestamp() - start.unix_timestamp() % step as i64;
     let n = ((end.unix_timestamp() - first) as u64 / step + 1) as usize;
     let buckets: Vec<i64> = (0..n).map(|i| first + (i as u64 * step) as i64).collect();
+    let keep = keep(s, q).await?;
     let mut levels: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    let mut sources: BTreeMap<String, u64> = BTreeMap::new();
+    let mut level_counts: BTreeMap<String, u64> = BTreeMap::new();
     let mut total = 0;
-    for series in parsed.hits {
-        let level = normalize_level(
-            series
-                .fields
-                .get("level")
-                .map(String::as_str)
-                .unwrap_or_default(),
-        );
-        let row = levels.entry(level).or_insert_with(|| vec![0; n]);
-        for (ts, v) in series.timestamps.iter().zip(series.values) {
-            let Ok(t) = OffsetDateTime::parse(ts, &Rfc3339) else {
-                continue;
-            };
-            let i = ((t.unix_timestamp() - first).max(0) as u64 / step) as usize;
-            if let Some(slot) = row.get_mut(i.min(n - 1)) {
-                *slot += v;
-                total += v;
-            }
+    scan(start, end, false, keep.filter.grep().as_deref(), |l| {
+        if !keep.terms(&l) {
+            return true;
         }
-    }
-    let sources = counts_by(s, q, "source", true, false).await?;
-    let level_counts = counts_by(s, q, "level", false, true).await?;
+        let (lv, src) = (keep.level(&l), keep.source(&l));
+        if lv {
+            *sources.entry(l.source.clone()).or_insert(0) += 1;
+        }
+        if src {
+            *level_counts.entry(l.level.clone()).or_insert(0) += 1;
+        }
+        if lv && src {
+            let i = ((l.time.unix_timestamp() - first).max(0) as u64 / step) as usize;
+            let row = levels.entry(l.level).or_insert_with(|| vec![0; n]);
+            row[i.min(n - 1)] += 1;
+            total += 1;
+        }
+        true
+    })
+    .await?;
     Ok(LogHits {
         total,
         step_secs: step,
@@ -336,19 +410,59 @@ pub async fn hits(s: &OpsState, q: &LogQuery) -> Result<LogHits> {
 mod tests {
     use super::*;
 
+    fn line(level: &str, source: &str, msg: &str, fields: &[(&str, &str)]) -> LogLine {
+        LogLine {
+            time: OffsetDateTime::UNIX_EPOCH,
+            level: level.into(),
+            source: source.into(),
+            message: msg.into(),
+            fields: fields
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        }
+    }
+
     #[test]
-    fn filters_quote_values() {
-        let q = LogQuery {
-            query: Some("project:sl".into()),
-            levels: Some("warn,error".into()),
-            sources: Some("worker \"x\"".into()),
-            ..Default::default()
-        };
-        assert_eq!(
-            filter(&q, true, true),
-            r#"(project:sl) AND level:in("warn","error") AND source:in("worker \"x\"")"#
+    fn terms_match() {
+        let l = line(
+            "warn",
+            "floord.webhooks",
+            "Delivery timed out after 10 s",
+            &[("project", "sl"), ("attempt", "3")],
         );
-        assert_eq!(filter(&LogQuery::default(), true, true), "*");
+        let m = |q: &str| parse_filter(q).unwrap().matches(&l);
+        assert!(m(""));
+        assert!(m("timed"));
+        assert!(m("\"timed out\" project:sl"));
+        assert!(m("source:floord.* AND level:WARN"));
+        assert!(m("attempt:* -error"));
+        assert!(!m("project:sac"));
+        assert!(!m("-timed"));
+        assert!(!m("missing:*"));
+        assert!(parse_filter("a OR b").is_err());
+        assert_eq!(
+            parse_filter("project:sl \"time out\" x")
+                .unwrap()
+                .grep()
+                .as_deref(),
+            Some("time out")
+        );
+    }
+
+    #[test]
+    fn projects_own_their_containers() {
+        let scope = ProjectScope {
+            slug: "sl".into(),
+            container_prefix: "floor-app-sl-".into(),
+            container_env: "-production".into(),
+        };
+        let c = |name: &str| line("info", name, "x", &[("container", name)]);
+        assert!(scope.matches(&c("floor-app-sl-api-production-1a2b3c4d")));
+        // Its staging is a project of its own.
+        assert!(!scope.matches(&c("floor-app-sl-staging-api-staging-1a2b3c4d")));
+        assert!(!scope.matches(&c("floor-app-sac-api-production-1a2b3c4d")));
+        assert!(scope.matches(&line("info", "floord.jobs", "x", &[("project", "sl")])));
     }
 
     #[test]
@@ -356,17 +470,6 @@ mod tests {
         assert_eq!(
             strip_ansi("\u{1b}[2m2026\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m ok"),
             "2026  INFO ok"
-        );
-    }
-
-    #[test]
-    fn sources_from_containers() {
-        let f = |k: &str, v: &str| BTreeMap::from([(k.to_owned(), v.to_owned())]);
-        assert_eq!(source_of(&f("container_name", "/floor-emqx-1")), "emqx");
-        assert_eq!(source_of(&f("container_name", "floor-openwa-1")), "openwa");
-        assert_eq!(
-            source_of(&f("source", "floord.webhooks")),
-            "floord.webhooks"
         );
     }
 }

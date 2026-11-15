@@ -1,8 +1,6 @@
 //! The Settings page: how this Floor is set up and which services it reaches, and turning the
 //! bootstrap admin token off once people sign in with accounts.
 
-use std::time::Duration;
-
 use axum::extract::State;
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
@@ -25,14 +23,12 @@ pub struct SettingsState {
     /// e.g. `Mailpit (dev)`.
     pub email: Option<String>,
     pub openwa_url: Option<String>,
-    pub victoriametrics_url: Option<String>,
-    pub victorialogs_url: Option<String>,
-    pub grafana_url: Option<String>,
+    /// Days of metrics kept.
+    pub metrics_days: i32,
     pub notify: floor_notify::NotifyState,
     pub media: Option<floor_media::MediaState>,
     pub ai: floor_ai::AiState,
     pub data: floor_data::DataState,
-    pub http: reqwest::Client,
 }
 
 pub fn router(state: SettingsState) -> Router {
@@ -69,14 +65,6 @@ fn service(
         status: status.into(),
         note,
     }
-}
-
-async fn reachable(http: &reqwest::Client, url: &str) -> bool {
-    http.get(url)
-        .timeout(Duration::from_secs(3))
-        .send()
-        .await
-        .is_ok_and(|r| r.status().is_success())
 }
 
 async fn services(s: &SettingsState) -> Vec<ServiceStatus> {
@@ -150,18 +138,32 @@ async fn services(s: &SettingsState) -> Vec<ServiceStatus> {
         },
     }
 
-    for (name, url) in [
-        ("VictoriaMetrics", &s.victoriametrics_url),
-        ("VictoriaLogs", &s.victorialogs_url),
-    ] {
-        out.push(match url {
-            None => service(name, "not set up (observability)", "off", None),
-            Some(u) => {
-                let ok = reachable(&s.http, &format!("{}/health", u.trim_end_matches('/'))).await;
-                service(name, u.clone(), if ok { "ok" } else { "down" }, None)
-            }
-        });
-    }
+    // Metrics are floord's own: sampled every 30 s into its database.
+    let last: Result<Option<OffsetDateTime>, _> =
+        sqlx::query_scalar("SELECT max(time) FROM ops.samples")
+            .fetch_one(&s.db)
+            .await;
+    let detail = format!("in floord, kept {} days", s.metrics_days);
+    out.push(match last {
+        Ok(Some(t)) if OffsetDateTime::now_utc() - t < time::Duration::minutes(2) => {
+            service("Metrics", detail, "ok", None)
+        }
+        Ok(_) => service(
+            "Metrics",
+            detail,
+            "down",
+            Some("no sample in the last 2 minutes".into()),
+        ),
+        Err(e) => service("Metrics", detail, "down", Some(e.to_string())),
+    });
+    let journal = ["/var/log/journal", "/run/log/journal"]
+        .iter()
+        .any(|p| std::path::Path::new(p).is_dir());
+    out.push(if journal {
+        service("Logs", "the system journal", "ok", None)
+    } else {
+        service("Logs", "no system journal on this machine", "off", None)
+    });
 
     match s.ai.overview().await {
         Ok(o) => {
@@ -237,7 +239,6 @@ async fn overview(State(s): State<SettingsState>) -> Result<Json<PlatformSetting
         services: services(&s).await,
         signing_keys: keys.0,
         signing_key_since: keys.1,
-        grafana_url: s.grafana_url.clone(),
     }))
 }
 

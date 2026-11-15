@@ -974,12 +974,16 @@ export function useLogs(params: LogParams, enabled = true, live = true) {
   })
 }
 
-export function useLogHits(params: LogParams, enabled = true) {
+export function useLogHits(params: LogParams, enabled = true, live = true) {
   return useQuery({
     queryKey: ['logs', 'hits', params],
     queryFn: () => api.logHits(params),
     enabled,
-    refetchInterval: 15_000,
+    // Counting reads every line in the range from the journal: a long range is counted less
+    // often (an hour every 15 s, a day every 6 minutes).
+    refetchInterval: live ? Math.max(15_000, (params.minutes ?? 60) * 250) : false,
+    refetchOnWindowFocus: live,
+    refetchOnReconnect: live,
   })
 }
 

@@ -130,8 +130,8 @@ floor workers logs sl fault-alerts --follow
 
 - **Invocations** are kept 7 days: trigger, outcome (`ok`, `error`, `timeout`, `memory`, `busy`),
   status, duration and error.
-- **Log lines** are kept 7 days and also go to floord's log (target `floor_runtime::worker`, so
-  Vector ships them to VictoriaLogs).
+- **Log lines** are kept 7 days and also go to floord's log (target `floor_worker`), so the
+  console's log explorer shows them with everything else.
 - **Metrics**: `floor_worker_invocations_total{project,worker,trigger,outcome}` and
   `floor_worker_duration_seconds{project,worker}`.
 

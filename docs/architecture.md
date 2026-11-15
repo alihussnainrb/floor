@@ -21,8 +21,8 @@ Products stay on their current servers until Floor is ready for them, then move 
                    │      │      │       │      │       │
               Postgres  Valkey  MediaMTX  OpenWA  S3 (R2 / Garage)
             (Timescale,                            │
-             PostGIS,          ai worker (Rust + ONNX)   VictoriaMetrics,
-             pgvector)                                    VictoriaLogs
+             PostGIS,          ai worker (Rust + ONNX)
+             pgvector)
 ```
 
 - **floord** holds every Floor module in one process, which keeps memory small (about
@@ -254,9 +254,10 @@ Operators sign in with their InLights account (email and password); the floord a
 
 - floord logs JSON to stdout and exposes Prometheus metrics on a private listener
   (`floor_http_requests_total`, `floor_http_request_duration_seconds`, `floor_build_info`).
-- floord ships its own logs and, on a server, the system journal (every daemon's and
-  container's lines) to VictoriaLogs. VictoriaMetrics scrapes floord, MediaMTX and the node
-  exporter. Grafana is opt-in.
+- Logs are the system journal's (floord's, the workers', every daemon's and container's),
+  read by floord when the console asks. Metrics are floord's own: it samples itself, the
+  platform's state and the machine every 30 s into Postgres, and answers PromQL. No metrics or
+  log server runs.
 - **No Docker in production.** The daemons are systemd services; OpenWA, Valhalla, apps and
   previews run on Podman, which has no daemon ([server.md](server.md)).
 - Alert rules notify through `notify` (WhatsApp, email).
@@ -297,3 +298,4 @@ Operators sign in with their InLights account (email and password); the floord a
 | 10b | Maps daemons and data: Valhalla and Photon in compose (the `maps` profile), map data versions fetched from blob storage, unpacked, switched and the daemons restarted (`floor maps use`), `floord maps-import` from mapsd's database (keys keep their hashes), live values from devices over MQTT, and the move from maps.inlights.ai | Done |
 | 10c | Console Map section: the live map of every layer (MapLibre on the maps hostname with the operator's token, live changes as feature state, search, a thing's live value and history), layers and their style, keys and usage, owners linked to projects, map data versions and the signals ([docs/maps.md](maps.md)) | Done |
 | 13 | Fewer daemons: place search inside floord on tantivy, from the same Photon dump, with Photon's API (Photon's 1 GB heap gone; [maps.md](maps.md)); an MQTT broker inside floord, with device tokens, EMQX-format ACLs, retained messages in Postgres, last will, MQTT over WebSocket and kick-on-revoke ([mqtt.md](mqtt.md)), in place of EMQX; Grafana opt-in | Done |
+| 14 | A lean server: floord samples its metrics, the platform's state and the machine (`/proc`, cgroups) into Postgres every 30 s and answers PromQL itself, and the log explorer reads the journal, in place of VictoriaMetrics, VictoriaLogs and the node exporter; OpenWA only where WhatsApp is sent, at most half a core; Ubuntu's extras off ([observability.md](observability.md), [server.md](server.md)) | Done |

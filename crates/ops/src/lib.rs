@@ -1,14 +1,16 @@
-//! Ops: the audit log of every change made through the API, logs and metrics read from
-//! VictoriaLogs and VictoriaMetrics, alert rules over those metrics, and shipping floord's own
-//! logs (and workers') to VictoriaLogs.
+//! Ops: the audit log of every change made through the API, metrics floord samples and keeps
+//! itself (with PromQL over them), logs read from the system journal, and alert rules over the
+//! metrics. Nothing else runs for it: no metrics or log server, no exporter, no log agent.
 
 pub mod alerts;
 pub mod audit;
+pub mod host;
 pub mod http;
 pub mod journal;
 pub mod logs;
 pub mod metrics;
-pub mod ship;
+pub mod promql;
+pub mod tsdb;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -16,15 +18,20 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct OpsConfig {
-    /// `http://127.0.0.1:8428`
-    pub victoriametrics_url: Option<String>,
-    /// `http://127.0.0.1:9428`
-    pub victorialogs_url: Option<String>,
-    /// Linked from the console.
-    pub grafana_url: Option<String>,
+    /// Days of metrics kept (default 7).
+    pub metrics_days: i32,
     pub alerts: AlertsConfig,
+}
+
+impl Default for OpsConfig {
+    fn default() -> Self {
+        Self {
+            metrics_days: 7,
+            alerts: AlertsConfig::default(),
+        }
+    }
 }
 
 /// Who ops alerts go to.
@@ -45,24 +52,19 @@ pub struct AlertsConfig {
 pub struct OpsState {
     pub db: PgPool,
     pub config: Arc<OpsConfig>,
-    http: reqwest::Client,
+    pub tsdb: Arc<tsdb::Tsdb>,
     notify: Option<floor_notify::NotifyState>,
     webhooks: Option<floor_webhooks::WebhooksState>,
-    /// VictoriaMetrics answered the last alert evaluation.
+    /// The metrics could be read at the last alert evaluation.
     metrics_ok: Arc<AtomicBool>,
 }
 
 impl OpsState {
     pub fn new(db: PgPool, config: OpsConfig) -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent("Floor-Ops/1")
-            .timeout(Duration::from_secs(20))
-            .connect_timeout(Duration::from_secs(3))
-            .build()?;
         Ok(Self {
+            tsdb: Arc::new(tsdb::Tsdb::new(db.clone(), config.metrics_days)),
             db,
             config: Arc::new(config),
-            http,
             notify: None,
             webhooks: None,
             metrics_ok: Arc::new(AtomicBool::new(false)),
@@ -79,9 +81,19 @@ impl OpsState {
         self
     }
 
-    /// The alert evaluator and the audit log's pruning.
+    /// The alert evaluator, and pruning the audit log and old metrics.
     pub fn spawn_workers(&self) {
         alerts::spawn(self.clone());
         audit::spawn_prune(self.db.clone());
+        self.tsdb.spawn_prune();
+    }
+
+    /// Write one sampling: floord's own metrics (Prometheus text), and the machine's.
+    pub async fn record_metrics(&self, exposition: &str) -> floor_core::Result<()> {
+        let mut points = tsdb::parse_exposition(exposition);
+        points.extend(host::collect());
+        self.tsdb
+            .record(time::OffsetDateTime::now_utc(), points)
+            .await
     }
 }

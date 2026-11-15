@@ -2013,7 +2013,8 @@ dependencies = [
  "http-body-util",
  "inlights-floor-api",
  "metrics",
- "reqwest",
+ "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sqlx",
@@ -2021,7 +2022,6 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
- "tracing-subscriber",
  "uuid",
 ]
 
@@ -4634,7 +4634,6 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
- "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",

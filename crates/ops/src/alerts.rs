@@ -93,9 +93,7 @@ pub async fn put_rule(s: &OpsState, name: &str, input: PutAlertRule) -> Result<A
     if !(0..=1440).contains(&input.for_minutes) {
         return Err(Error::invalid("for_minutes is 0 to 1440"));
     }
-    if s.config.victoriametrics_url.is_some() {
-        metrics::instant(s, input.expr.trim()).await?;
-    }
+    metrics::instant(s, input.expr.trim()).await?;
     let row: RuleRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO ops.alert_rules
             (name, description, expr, for_minutes, severity, summary, notify_ops, notify_webhook, enabled)
@@ -321,17 +319,13 @@ async fn get(s: &OpsState, id: Uuid) -> Result<Alert> {
 }
 
 pub fn spawn(s: OpsState) {
-    if s.config.victoriametrics_url.is_none() {
-        tracing::info!("alerts are off: no observability.victoriametrics_url");
-        return;
-    }
     let every = if s.config.alerts.every.is_zero() {
         Duration::from_secs(30)
     } else {
         s.config.alerts.every
     };
     tokio::spawn(async move {
-        // Let floord's first metrics be scraped before judging anything.
+        // Let floord's first samples be written before judging anything.
         tokio::time::sleep(Duration::from_secs(20)).await;
         loop {
             if let Err(e) = evaluate(&s).await {
@@ -355,7 +349,8 @@ pub async fn evaluate(s: &OpsState) -> Result<()> {
                 apply(s, &r, samples).await?;
             }
             Err(Error::Invalid(msg)) => set_problem(s, r.id, Some(&msg)).await?,
-            // VictoriaMetrics down: change nothing (no false resolves or fires).
+            // Metrics unreadable (the database busy or down): change nothing, so no false
+            // resolves or fires.
             Err(e) => {
                 reachable = false;
                 tracing::warn!(rule = %r.name, error = %e, "alert rule not evaluated");

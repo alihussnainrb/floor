@@ -145,7 +145,8 @@ pub struct IdParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LogsParam {
-    /// Text to look for (LogsQL).
+    /// Words and `field:value` terms, all of which must match, e.g. `timeout source:postgres`;
+    /// `-term` leaves lines out.
     pub query: Option<String>,
     /// Comma-separated levels: error, warn, info, debug.
     pub levels: Option<String>,
@@ -414,7 +415,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "Search floord's and the workers' logs.",
+        description = "Search the server's logs (the system journal): floord's, the workers', the daemons' and the apps'.",
         annotations(read_only_hint = true)
     )]
     async fn search_logs(

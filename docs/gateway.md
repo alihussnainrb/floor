@@ -136,8 +136,8 @@ device token ([mqtt.md](mqtt.md)).
 Every request is recorded in four places:
 
 - **floord's log**, as one line with target `floor_gateway::access`: host, method, path (never
-  the query), status, milliseconds, bytes, client, project, upstream and request id. Vector ships
-  it to VictoriaLogs.
+  the query), status, milliseconds, bytes, client, project, upstream and request id. It lands in
+  the journal with the rest of floord's log.
 - **Metrics**: `floor_gateway_requests_total{host,status}`,
   `floor_gateway_request_duration_seconds{host}` and `floor_gateway_mqtt_connections`.
 - **Recent requests**: the last 1,000, in memory. `GET /v1/gateway/requests?host=&project=&errors=true`

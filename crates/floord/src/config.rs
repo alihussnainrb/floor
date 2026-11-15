@@ -68,38 +68,19 @@ pub struct MapsSection {
     pub restart: Vec<String>,
 }
 
-/// Where logs and metrics live, read by the console (and alerts), and where floord ships its
-/// own logs.
+/// Metrics and logs. floord samples its metrics (and the machine's) every 30 s into its own
+/// database; logs are the system journal's, read as they are asked for. The keys VictoriaMetrics
+/// and VictoriaLogs used (`victoriametrics_url`, `journal`, …) are ignored.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct ObservabilityConfig {
-    /// `http://127.0.0.1:8428`
-    pub victoriametrics_url: Option<String>,
-    /// `http://127.0.0.1:9428`
-    pub victorialogs_url: Option<String>,
-    /// Ship floord's (and workers') log lines to VictoriaLogs.
-    pub ship_logs: bool,
-    /// Ship the system journal too (Linux): the daemons' and containers' logs, with no log agent.
-    pub journal: bool,
-    /// Only these units' entries; empty: the whole journal.
-    pub journal_units: Vec<String>,
-    /// Where the journal position is kept across restarts.
-    pub journal_cursor: PathBuf,
-    /// Linked from the console's Metrics page.
-    pub grafana_url: Option<String>,
+    /// Days of metrics kept (default 7).
+    pub metrics_days: i32,
 }
 
 impl Default for ObservabilityConfig {
     fn default() -> Self {
-        Self {
-            victoriametrics_url: None,
-            victorialogs_url: None,
-            ship_logs: true,
-            journal: false,
-            journal_units: Vec::new(),
-            journal_cursor: PathBuf::from("journal.cursor"),
-            grafana_url: None,
-        }
+        Self { metrics_days: 7 }
     }
 }
 
@@ -363,8 +344,6 @@ fn default_upstream_timeout() -> Duration {
 pub struct ServerConfig {
     /// Public API listener.
     pub listen: SocketAddr,
-    /// Prometheus `/metrics` listener; keep it off the public interface. `None` disables it.
-    pub metrics_listen: Option<SocketAddr>,
     #[serde(with = "humantime_serde")]
     pub request_timeout: Duration,
     /// How long in-flight requests get to finish after SIGTERM / Ctrl-C.
@@ -384,7 +363,6 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             listen: ([0, 0, 0, 0], 8080).into(),
-            metrics_listen: Some(([127, 0, 0, 1], 9464).into()),
             request_timeout: Duration::from_secs(30),
             shutdown_grace: Duration::from_secs(20),
             console_dir: None,

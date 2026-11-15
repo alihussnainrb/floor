@@ -285,7 +285,7 @@ export function AlertsTab() {
       </div>
 
       {!o.metrics_ok ? (
-        <Banner tone="warning">VictoriaMetrics didn't answer the last check, so alerts aren't changing until it's back.</Banner>
+        <Banner tone="warning">floord couldn't read its metrics at the last check, so alerts aren't changing until it can.</Banner>
       ) : null}
 
       <section aria-labelledby="oa-firing" className="flex flex-col gap-2.5">

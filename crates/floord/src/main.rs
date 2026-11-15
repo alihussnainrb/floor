@@ -49,13 +49,13 @@ async fn main() -> anyhow::Result<()> {
         Command::Keygen => keygen(),
         Command::Migrate => {
             let cfg = Config::load(cli.config.as_deref())?;
-            telemetry::init_logging(&cfg.log, None);
+            telemetry::init_logging(&cfg.log);
             let db = connect(&cfg).await?;
             migrate(&db).await
         }
         Command::MapsImport { from } => {
             let cfg = Config::load(cli.config.as_deref())?;
-            telemetry::init_logging(&cfg.log, None);
+            telemetry::init_logging(&cfg.log);
             let db = connect(&cfg).await?;
             migrate(&db).await?;
             let mapsd = sqlx::PgPool::connect(&from)
@@ -67,23 +67,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Serve => {
             let cfg = Config::load(cli.config.as_deref())?;
-            let ship = cfg
-                .observability
-                .victorialogs_url
-                .as_deref()
-                .filter(|_| cfg.observability.ship_logs);
-            telemetry::init_logging(&cfg.log, ship);
-            if let Some(url) = cfg.observability.victorialogs_url.as_deref()
-                && cfg.observability.journal
-            {
-                floor_ops::journal::follow(
-                    url,
-                    floor_ops::journal::JournalConfig {
-                        units: cfg.observability.journal_units.clone(),
-                        cursor_file: cfg.observability.journal_cursor.clone(),
-                    },
-                );
-            }
+            telemetry::init_logging(&cfg.log);
             serve(cfg).await
         }
     }
@@ -92,11 +76,7 @@ async fn main() -> anyhow::Result<()> {
 async fn serve(cfg: Config) -> anyhow::Result<()> {
     let started_at = time::OffsetDateTime::now_utc();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "floord starting");
-    let metrics = cfg
-        .server
-        .metrics_listen
-        .map(|_| telemetry::init_metrics())
-        .transpose()?;
+    let metrics = telemetry::init_metrics()?;
     let secrets =
         SecretBox::from_base64(cfg.security.master_key.expose()).context("security.master_key")?;
     let db = connect(&cfg).await?;
@@ -397,9 +377,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let ops = floor_ops::OpsState::new(
         db.clone(),
         floor_ops::OpsConfig {
-            victoriametrics_url: cfg.observability.victoriametrics_url.clone(),
-            victorialogs_url: cfg.observability.victorialogs_url.clone(),
-            grafana_url: cfg.observability.grafana_url.clone(),
+            metrics_days: cfg.observability.metrics_days,
             alerts: floor_ops::AlertsConfig {
                 project: cfg.alerts.project.clone(),
                 whatsapp_to: cfg.alerts.whatsapp_to.clone(),
@@ -412,7 +390,9 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     .with_notify(notify.clone())
     .with_webhooks(webhooks.clone());
     ops.spawn_workers();
-    let sampler = sampler::spawn(sampler::Sources {
+    sampler::spawn(sampler::Sources {
+        ops: ops.clone(),
+        metrics,
         db: db.clone(),
         notify: notify.clone(),
         media: cfg.media.is_some().then(|| media.clone()),
@@ -434,14 +414,11 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             .as_ref()
             .map(|_| cfg.notify.relay.clone()),
         openwa_url: cfg.notify.whatsapp.as_ref().map(|w| w.openwa_url.clone()),
-        victoriametrics_url: cfg.observability.victoriametrics_url.clone(),
-        victorialogs_url: cfg.observability.victorialogs_url.clone(),
-        grafana_url: cfg.observability.grafana_url.clone(),
+        metrics_days: cfg.observability.metrics_days,
         notify: notify.clone(),
         media: cfg.media.is_some().then(|| media.clone()),
         ai: ai.clone(),
         data: data.clone(),
-        http: reqwest::Client::new(),
     };
 
     let app = server::app(
@@ -467,7 +444,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         },
         cfg.server.request_timeout,
     );
-    let served = server::serve(&cfg.server, app, metrics, Some(sampler), gateway).await;
+    let served = server::serve(&cfg.server, app, gateway).await;
     // Devices are told to go, and retained changes still queued reach Postgres.
     broker.shutdown(std::time::Duration::from_secs(5)).await;
     // Map usage is written once a minute; what the last minute counted goes now.

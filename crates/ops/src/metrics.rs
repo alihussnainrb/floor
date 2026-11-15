@@ -1,58 +1,14 @@
-//! Reading metrics from VictoriaMetrics (PromQL), for the console's charts and for alerts.
+//! PromQL over floord's own samples (see `tsdb`), answered in the Prometheus API's shape, for the
+//! console's charts, alerts and MCP.
 
 use std::collections::BTreeMap;
 
 use floor_core::{Error, Result};
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::OpsState;
-
-fn base(s: &OpsState) -> Result<&str> {
-    s.config
-        .victoriametrics_url
-        .as_deref()
-        .map(|u| u.trim_end_matches('/'))
-        .ok_or_else(|| {
-            Error::invalid("metrics aren't set up: floord has no observability.victoriametrics_url")
-        })
-}
-
-/// A Prometheus API call; returns its `data`.
-pub async fn call(
-    s: &OpsState,
-    path: &str,
-    params: &[(&str, String)],
-) -> Result<serde_json::Value> {
-    let url = format!("{}{path}", base(s)?);
-    let res = s
-        .http
-        .post(&url)
-        .form(params)
-        .send()
-        .await
-        .map_err(|e| Error::Upstream(format!("VictoriaMetrics: {e}")))?;
-    let status = res.status();
-    let body: serde_json::Value = res
-        .json()
-        .await
-        .map_err(|e| Error::Upstream(format!("VictoriaMetrics: {e}")))?;
-    if body["status"] == "success" {
-        return Ok(body["data"].clone());
-    }
-    let msg = body["error"]
-        .as_str()
-        .unwrap_or("no error message")
-        .to_owned();
-    if status.as_u16() == 400 || status.as_u16() == 422 {
-        Err(Error::invalid(format!(
-            "the query isn't valid PromQL: {msg}"
-        )))
-    } else {
-        Err(Error::Upstream(format!(
-            "VictoriaMetrics answered {status}: {msg}"
-        )))
-    }
-}
+use crate::promql::{self, Eval, Labels};
 
 #[derive(Debug, Deserialize)]
 pub struct RangeQuery {
@@ -68,26 +24,101 @@ pub struct InstantQuery {
     pub query: String,
 }
 
-pub async fn range(s: &OpsState, q: &RangeQuery) -> Result<serde_json::Value> {
-    let minutes = q.minutes.unwrap_or(360).clamp(5, 30 * 24 * 60);
-    let end = time::OffsetDateTime::now_utc().unix_timestamp();
-    let start = end - minutes * 60;
-    let step = q.step.unwrap_or((minutes * 60 / 120).max(15)).max(15);
-    call(
-        s,
-        "/api/v1/query_range",
-        &[
-            ("query", q.query.clone()),
-            ("start", start.to_string()),
-            ("end", end.to_string()),
-            ("step", format!("{step}s")),
-        ],
-    )
-    .await
+fn parse(query: &str) -> Result<promql::Expr> {
+    promql::parse(query).map_err(|e| Error::invalid(format!("the query isn't valid PromQL: {e}")))
 }
 
-pub async fn instant(s: &OpsState, query: &str) -> Result<serde_json::Value> {
-    call(s, "/api/v1/query", &[("query", query.to_owned())]).await
+fn eval_err(e: promql::EvalError) -> Error {
+    Error::invalid(format!("the query can't be answered: {}", e.0))
+}
+
+fn metric(l: &Labels) -> Value {
+    Value::Object(
+        l.iter()
+            .map(|(k, v)| (k.clone(), v.clone().into()))
+            .collect(),
+    )
+}
+
+/// Evaluate at each of `times`.
+async fn evaluate(
+    s: &OpsState,
+    expr: &promql::Expr,
+    times: &[f64],
+) -> Result<Vec<(f64, promql::Value)>> {
+    let selectors = expr.selectors();
+    let series = s.tsdb.fetch(&selectors, times, expr.window()).await?;
+    times
+        .iter()
+        .map(|&t| {
+            Eval { series: &series, t }
+                .eval(expr)
+                .map(|v| (t, v))
+                .map_err(eval_err)
+        })
+        .collect()
+}
+
+pub async fn range(s: &OpsState, q: &RangeQuery) -> Result<Value> {
+    let expr = parse(&q.query)?;
+    let max_minutes = i64::from(s.tsdb.retention_days()) * 24 * 60;
+    let minutes = q.minutes.unwrap_or(360).clamp(5, max_minutes);
+    let step = q.step.unwrap_or((minutes * 60 / 120).max(30)).max(15) as f64;
+    let end = crate::tsdb::now();
+    let start = end - (minutes * 60) as f64;
+    let n = ((end - start) / step) as usize;
+    if n > 2_000 {
+        return Err(Error::invalid(
+            "that's more than 2,000 points: ask for a longer step",
+        ));
+    }
+    let times: Vec<f64> = (0..=n).map(|i| start + i as f64 * step).collect();
+    let mut series: BTreeMap<Labels, Vec<Value>> = BTreeMap::new();
+    for (t, v) in evaluate(s, &expr, &times).await? {
+        match v {
+            promql::Value::Scalar(x) => series
+                .entry(Labels::new())
+                .or_default()
+                .push(json!([t, promql::format_value(x)])),
+            promql::Value::Vector(v) => {
+                for sample in v {
+                    series
+                        .entry(sample.labels)
+                        .or_default()
+                        .push(json!([t, promql::format_value(sample.value)]));
+                }
+            }
+        }
+    }
+    Ok(json!({
+        "resultType": "matrix",
+        "result": series
+            .into_iter()
+            .map(|(l, values)| json!({ "metric": metric(&l), "values": values }))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+pub async fn instant(s: &OpsState, query: &str) -> Result<Value> {
+    let expr = parse(query)?;
+    let t = crate::tsdb::now();
+    let (_, v) = evaluate(s, &expr, &[t])
+        .await?
+        .pop()
+        .ok_or_else(|| Error::invalid("nothing to evaluate"))?;
+    Ok(match v {
+        promql::Value::Scalar(x) => json!({
+            "resultType": "scalar",
+            "result": [t, promql::format_value(x)],
+        }),
+        promql::Value::Vector(v) => json!({
+            "resultType": "vector",
+            "result": v
+                .iter()
+                .map(|s| json!({ "metric": metric(&s.labels), "value": [t, promql::format_value(s.value)] }))
+                .collect::<Vec<_>>(),
+        }),
+    })
 }
 
 /// One series of an instant query.
@@ -103,11 +134,16 @@ pub async fn samples(s: &OpsState, query: &str) -> Result<Vec<Sample>> {
     Ok(parse_samples(&data))
 }
 
-pub fn parse_samples(data: &serde_json::Value) -> Vec<Sample> {
-    let value_of = |v: &serde_json::Value| -> f64 {
+pub fn parse_samples(data: &Value) -> Vec<Sample> {
+    let value_of = |v: &Value| -> f64 {
         v.get(1)
             .and_then(|x| x.as_str())
-            .and_then(|x| x.parse::<f64>().ok())
+            .and_then(|x| match x {
+                "NaN" => Some(f64::NAN),
+                "+Inf" => Some(f64::INFINITY),
+                "-Inf" => Some(f64::NEG_INFINITY),
+                x => x.parse::<f64>().ok(),
+            })
             .unwrap_or(f64::NAN)
     };
     match data["resultType"].as_str() {

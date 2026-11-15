@@ -162,13 +162,6 @@ function Line({ line }: { line: LogLine }) {
   )
 }
 
-/** LogsQL that keeps a project's lines only; the user's query goes inside it. */
-function scopedQuery(slug: string | undefined, query: string): string {
-  if (!slug) return query
-  const only = `project:"${slug.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
-  return query ? `${only} AND (${query})` : only
-}
-
 export function LogsTab() {
   const slug = useProjectSlug()
   const [draft, setDraft] = useState('')
@@ -179,8 +172,9 @@ export function LogsTab() {
 
   // The filter lists come from an unfiltered count; unticking leaves the rest in the query.
   // On a project's page every query keeps to that project; the user can't type it away.
-  const base: LogParams = { query: scopedQuery(slug, query), minutes: Number(minutes) }
-  const overview = useLogHits(base)
+  const base: LogParams = { query, project: slug, minutes: Number(minutes) }
+  const [live, setLive] = useState(true)
+  const overview = useLogHits(base, true, live)
   const sources = Object.entries(overview.data?.sources ?? {}).sort((a, b) => b[1] - a[1])
   const levels = LEVELS.map((l) => [l, overview.data?.level_counts[l] ?? 0] as [string, number]).filter(
     ([l, n]) => n > 0 || hiddenLevels.has(l),
@@ -193,8 +187,7 @@ export function LogsTab() {
     levels: keep(levels, hiddenLevels),
   }
   const filtered = hiddenSources.size > 0 || hiddenLevels.size > 0
-  const hits = useLogHits(params, filtered)
-  const [live, setLive] = useState(true)
+  const hits = useLogHits(params, filtered, live)
   const lines = useLogs({ ...params, limit: 300 }, true, live)
   const keys = lineKeys(lines.data ?? [])
   const shownHits = filtered ? hits.data : overview.data
@@ -217,7 +210,7 @@ export function LogsTab() {
         }}
       >
         <label htmlFor="ol-q" className="sr-only">
-          Log query (LogsQL)
+          Log query
         </label>
         {slug ? (
           <div className="flex min-w-0 flex-[1_1_420px]">
@@ -225,7 +218,7 @@ export function LogsTab() {
               title="Only this project's lines"
               className="flex shrink-0 items-center rounded-l-sm border border-r-0 border-input bg-muted px-3 font-mono text-[13px] text-subtle"
             >
-              project:{slug} AND
+              project:{slug}
             </span>
             <Input
               id="ol-q"
@@ -240,7 +233,7 @@ export function LogsTab() {
             id="ol-q"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder='project:sl AND "timeout"'
+            placeholder='project:sl "timed out"'
             className="min-h-[42px] flex-[1_1_420px] font-mono text-[13px]"
           />
         )}
@@ -289,15 +282,10 @@ export function LogsTab() {
             <p className="m-0 text-xs text-muted-foreground">Lines without a level show only when every level is ticked.</p>
           ) : null}
           <p className="m-0 border-t border-divider pt-3 text-xs text-muted-foreground">
-            Queries are LogsQL: words match the message, <span className="font-mono">field:value</span> matches a
-            field, joined with AND, OR and NOT.
-            {slug ? (
-              <>
-                {' '}
-                Only this project's lines show: Floor adds <span className="font-mono">project:{slug}</span> to every
-                query.
-              </>
-            ) : null}
+            Words and <span className="font-mono">"phrases"</span> match the message;{' '}
+            <span className="font-mono">field:value</span> matches a field (<span className="font-mono">value*</span>{' '}
+            its start); <span className="font-mono">-term</span> leaves lines out. Every term must match.
+            {slug ? <> Only this project's lines show: floord's about it, and its apps'.</> : null}
           </p>
         </Card>
 

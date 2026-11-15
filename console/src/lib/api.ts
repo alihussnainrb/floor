@@ -1670,6 +1670,8 @@ export interface AuditParams {
 
 export interface LogParams {
   query?: string
+  /** Only this project's lines. */
+  project?: string
   levels?: string
   sources?: string
   minutes?: number
@@ -1801,7 +1803,6 @@ export interface PlatformSettings {
   services: ServiceStatus[]
   signing_keys: number
   signing_key_since: string | null
-  grafana_url: string | null
 }
 
 // Deploys --------------------------------------------------------------------------------------

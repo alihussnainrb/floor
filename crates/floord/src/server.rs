@@ -9,7 +9,6 @@ use axum::routing::get;
 use axum::{Json, Router, middleware};
 use floor_api::{Health, HealthCheck, HealthStatus};
 use floor_core::{CoreState, Error};
-use metrics_exporter_prometheus::PrometheusHandle;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -371,15 +370,8 @@ async fn readyz(State(db): State<PgPool>) -> impl IntoResponse {
     (status, Json(body))
 }
 
-/// Serve the API (and metrics, if enabled) until SIGTERM / Ctrl-C, then drain for up to
-/// `shutdown_grace`.
-pub async fn serve(
-    cfg: &ServerConfig,
-    app: Router,
-    metrics: Option<PrometheusHandle>,
-    sampler: Option<crate::sampler::Sampler>,
-    gateway: GatewayState,
-) -> anyhow::Result<()> {
+/// Serve the API until SIGTERM / Ctrl-C, then drain for up to `shutdown_grace`.
+pub async fn serve(cfg: &ServerConfig, app: Router, gateway: GatewayState) -> anyhow::Result<()> {
     let (stop_tx, stop_rx) = watch::channel(false);
 
     let api_listener = TcpListener::bind(cfg.listen).await?;
@@ -388,26 +380,6 @@ pub async fn serve(
     tasks.spawn(run(api_listener, app, stop_rx.clone()));
     // The gateway binds its own listeners (80/443/8883) and stops with the rest.
     tasks.spawn(gateway.serve(stop_rx.clone()));
-
-    if let (Some(addr), Some(handle)) = (cfg.metrics_listen, metrics) {
-        let listener = TcpListener::bind(addr).await?;
-        tracing::info!(%addr, "metrics listening");
-        // floord's own metrics, then the sampled platform state (devices, numbers, cameras).
-        let metrics_app = Router::new().route(
-            "/metrics",
-            get(move || async move {
-                let mut out = handle.render();
-                if let Some(text) = sampler
-                    .as_ref()
-                    .and_then(|s| s.text.read().ok().map(|t| t.clone()))
-                {
-                    out.push_str(&text);
-                }
-                out
-            }),
-        );
-        tasks.spawn(run(listener, metrics_app, stop_rx.clone()));
-    }
 
     tokio::select! {
         _ = shutdown_signal() => tracing::info!("shutdown signal received, draining"),

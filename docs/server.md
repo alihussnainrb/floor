@@ -18,11 +18,8 @@ MemoryCurrent`):
 |---|---|---|
 | floord (API, gateway, MQTT broker, place search, workers) | `floord.service` | 13–60 MB |
 | Postgres 17 + TimescaleDB + PostGIS + pgvector | Debian package, `postgresql@17-main` | 134 MB |
-| VictoriaMetrics | `victoriametrics.service`, pinned binary | 94 MB |
-| OpenWA (WhatsApp) | Podman quadlet `openwa.service` | 75 MB |
+| OpenWA (WhatsApp), only with `FLOOR_WHATSAPP=1`, at most half a core | Podman quadlet `openwa.service` | 75 MB |
 | MediaMTX | `mediamtx.service`, pinned binary | 42 MB |
-| VictoriaLogs | `victorialogs.service`, pinned binary | 24 MB |
-| node exporter | Debian package | 12 MB |
 | Valkey | Debian package | 5 MB |
 | Podman's API | `podman.socket`: started when floord connects, exits when idle | 0–14 MB |
 | Valhalla (routes, once map data is there) | Podman quadlet `valhalla.service` | ≤ 768 MB, about 60 MB in use |
@@ -30,7 +27,18 @@ MemoryCurrent`):
 **Gone with Docker:**
 - dockerd (148 MB), containerd (80 MB), and a containerd-shim per container (11 MB each);
   Podman's `conmon` takes under 1 MB per container;
-- Vector (23 MB): floord ships the journal itself (below).
+- Vector (23 MB).
+
+**Gone, with floord doing their work** (2026-11-15):
+- VictoriaMetrics (94 MB, and a steady share of a core scraping every 15 s): floord samples its
+  metrics every 30 s into Postgres, and answers PromQL itself
+  ([observability.md](observability.md));
+- VictoriaLogs (24 MB): the console reads the journal;
+- the node exporter (12 MB): floord reads `/proc` and the cgroup tree.
+
+**Ubuntu's extras** are turned off too: snapd, multipathd, ModemManager, udisks2, fwupd,
+packagekit, networkd-dispatcher and the unattended-upgrades shutdown hook, about 140 MB.
+Security updates still come from `apt-daily-upgrade.timer`.
 
 ## Installing
 
@@ -46,9 +54,8 @@ sudo FLOOR_HOST=floor.inlights.ai deploy/server/install.sh
    - on Ubuntu, Postgres 17, PostGIS and pgvector come from PostgreSQL's own repository;
    - pgBackRest;
    - Valkey (Debian 13), or Redis 7 on Ubuntu 24.04, which has no Valkey (floord speaks to either);
-   - Podman with crun and nftables, the node exporter, and ffmpeg.
-2. **Release binaries:** MediaMTX, VictoriaMetrics and VictoriaLogs, each checked against the
-   SHA-256 pinned in the script.
+   - Podman with crun and nftables, and ffmpeg.
+2. **Release binaries:** MediaMTX, checked against the SHA-256 pinned in the script.
 3. **Memory:**
    - Postgres gets an eighth of RAM for shared buffers, and three eighths as its cache estimate;
    - under 6 GB, a 2 GB swap file is added.
@@ -123,15 +130,15 @@ for the new memory.
 
 Everything logs to the journal (`journalctl -u floord`, `journalctl -u openwa`).
 
-floord follows the journal and ships it to VictoriaLogs, so no log agent runs
-(`[observability] journal = true`). Each entry gets the fields the console filters on:
-- **`source`:** the container's name, else the service's (`postgres`, `mediamtx`, `openwa`);
+The journal is the only log store: the console's log explorer reads it with `journalctl` when
+asked (floord is in the `systemd-journal` group). Nothing ships logs anywhere. journald keeps
+1 GB and 14 days at most (`/etc/systemd/journald.conf.d/floor.conf`).
+
+Each entry gets the fields the console filters on:
+- **`source`:** the container's name, else the service's (`postgres`, `mediamtx`, `openwa`). For
+  floord's own lines it's the module (`floord.webhooks`), or `worker <name>`;
 - **`level`:** from a JSON line's own level, else the first level word in the line, else the
   journal's priority.
-
-Where it got to is kept in `/var/lib/floor/journal.cursor`, so a restart neither loses entries
-nor sends them twice. floord's own lines go to VictoriaLogs directly, with more fields, and
-are skipped in the journal.
 
 ## Containers
 
@@ -150,6 +157,13 @@ Kiri, a container engine written in Rust, once it is stable on Linux.
 FLOOR_CONTAINER_API=unix:///run/podman/podman.sock cargo run -p floor-deploys --example container_api_check
 ```
 
+## OpenWA, only where WhatsApp is sent
+
+`install.sh` installs OpenWA's quadlet but leaves it stopped, since it costs 75 MB and some CPU
+even with no number linked. Run it with `FLOOR_WHATSAPP=1` to start OpenWA and keep it on at
+boot; later runs keep it on. It runs with `CPUQuota=50%`, so it can never take more than half a
+core.
+
 ## OpenWA's events
 
 floord's API listens on 127.0.0.1, which containers can't reach. OpenWA sends its events to
@@ -164,8 +178,7 @@ floord runs as `floor` with:
 - no capabilities but `CAP_NET_BIND_SERVICE`, for ports 80, 443 and 8883;
 - a memory cap of 1.5 GB.
 
-`systemd-analyze security floord` rates it 4.6 ("OK"). The Victoria services run with
-`DynamicUser`.
+`systemd-analyze security floord` rates it 4.6 ("OK").
 
 The `floor` group may use Podman's socket, which means root on this machine, as Docker's
 socket did. floord needs it to run apps.
@@ -196,6 +209,5 @@ container. These worked:
 - TimescaleDB 2.32 (with its policies), PostGIS 3.5 and pgvector 0.8;
 - floord's migrations, and the gateway on 80, 443 and 8883;
 - the OpenWA quadlet, and a restart through Podman's API, which floord uses for Valhalla;
-- journal lines from Postgres, MediaMTX, Valkey and Podman reaching VictoriaLogs with their
-  source and level;
+- journal lines from Postgres, MediaMTX, Valkey and Podman, with their source and level;
 - only the four public ports listening beyond 127.0.0.1.

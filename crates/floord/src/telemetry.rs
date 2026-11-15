@@ -1,4 +1,5 @@
-//! Logs (tracing) and metrics (Prometheus exposition, scraped by VictoriaMetrics).
+//! Logs (tracing, to standard output: the journal on a server) and metrics (recorded in
+//! memory, sampled into floord's own store every 30 s by `sampler`).
 
 use std::time::Instant;
 
@@ -7,32 +8,26 @@ use axum::middleware::Next;
 use axum::response::Response;
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use tracing_subscriber::EnvFilter;
-use tracing_subscriber::Layer as _;
-use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::config::{LogConfig, LogFormat};
 
-/// Logs to standard output, and to VictoriaLogs when `ship_to` is set. Workers' log lines
-/// (target `floor_worker`) go only to VictoriaLogs: they're already in each worker's log.
-pub fn init_logging(cfg: &LogConfig, ship_to: Option<&str>) {
+/// Logs to standard output; under systemd that is the journal, which the console's log explorer
+/// reads. Workers' lines (target `floor_worker`) come out here too, with `project` and `worker`.
+pub fn init_logging(cfg: &LogConfig) {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&cfg.filter));
-    let not_workers = filter_fn(|m| m.target() != floor_ops::ship::WORKER_TARGET);
-    let ship = ship_to.map(floor_ops::ship::layer);
-    let registry = tracing_subscriber::registry().with(filter).with(ship);
+    let registry = tracing_subscriber::registry().with(filter);
     match cfg.format {
         LogFormat::Json => registry
             .with(
                 tracing_subscriber::fmt::layer()
                     .json()
                     .flatten_event(true)
-                    .with_filter(not_workers),
+                    .with_span_list(false),
             )
             .init(),
-        LogFormat::Pretty => registry
-            .with(tracing_subscriber::fmt::layer().with_filter(not_workers))
-            .init(),
+        LogFormat::Pretty => registry.with(tracing_subscriber::fmt::layer()).init(),
     }
 }
 
@@ -46,8 +41,9 @@ pub fn init_metrics() -> anyhow::Result<PrometheusHandle> {
     Ok(handle)
 }
 
-/// Records `floor_http_requests_total` and `floor_http_request_duration_seconds`, labelled by
-/// the matched route template (not the raw path) to keep label cardinality bounded.
+/// Records `floor_http_requests_total` (by method, route and status) and
+/// `floor_http_request_duration_seconds` (by route), labelled by the matched route template, not
+/// the raw path, to keep the number of series small.
 pub async fn track_http(req: Request, next: Next) -> Response {
     let start = Instant::now();
     let method = req.method().as_str().to_owned();
@@ -58,9 +54,9 @@ pub async fn track_http(req: Request, next: Next) -> Response {
         .unwrap_or_else(|| "unmatched".to_owned());
     let response = next.run(req).await;
     let status = response.status().as_u16().to_string();
+    metrics::histogram!("floor_http_request_duration_seconds", "route" => route.clone())
+        .record(start.elapsed().as_secs_f64());
     let labels = [("method", method), ("route", route), ("status", status)];
     metrics::counter!("floor_http_requests_total", &labels).increment(1);
-    metrics::histogram!("floor_http_request_duration_seconds", &labels)
-        .record(start.elapsed().as_secs_f64());
     response
 }

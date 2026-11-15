@@ -1,118 +1,15 @@
-//! Ships the system journal to VictoriaLogs, in place of a log agent (Vector). On a Floor server
-//! the daemons (Postgres, Valkey, MediaMTX, VictoriaMetrics and VictoriaLogs, Podman's containers)
-//! log to journald; floord follows it with `journalctl` and sends each entry on in the shape of its
-//! own lines (`source`, `level`, `_msg`), so the console's log filters work unchanged.
-//!
-//! Where it got to is kept in a cursor file, so a restart neither loses nor repeats entries.
+//! Reading the system journal, where everything on a Floor server logs: floord (its JSON lines,
+//! workers' included), the daemons (Postgres, Valkey, MediaMTX) and Podman's containers. There
+//! is no log store besides journald, so nothing ships logs anywhere: the console's log explorer
+//! reads entries straight from `journalctl` (see `logs`).
 
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::Duration;
+use std::collections::BTreeMap;
 
+use floor_api::LogLine;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
 
-/// What to follow.
-#[derive(Debug, Clone)]
-pub struct JournalConfig {
-    /// Only these units (`postgresql@17-main.service`); empty: the whole system journal.
-    pub units: Vec<String>,
-    /// Where the last shipped entry's cursor is kept.
-    pub cursor_file: PathBuf,
-}
-
-/// Follow the journal and ship it to VictoriaLogs at `url`; call inside the tokio runtime.
-pub fn follow(url: &str, cfg: JournalConfig) {
-    let tx = crate::ship::sender(url);
-    tokio::spawn(async move {
-        let mut warned = false;
-        loop {
-            match run(&cfg, &tx).await {
-                Ok(()) => {}
-                Err(e) if !warned => {
-                    tracing::warn!(error = %e, "can't follow the system journal; retrying every minute");
-                    warned = true;
-                }
-                Err(_) => {}
-            }
-            tokio::time::sleep(Duration::from_secs(if warned { 60 } else { 5 })).await;
-        }
-    });
-}
-
-async fn run(cfg: &JournalConfig, tx: &tokio::sync::mpsc::Sender<String>) -> std::io::Result<()> {
-    let mut cmd = Command::new("journalctl");
-    cmd.args([
-        "--follow",
-        "--output=json",
-        "--all",
-        "--quiet",
-        "--no-pager",
-    ]);
-    match read_cursor(&cfg.cursor_file) {
-        Some(c) => cmd.arg(format!("--after-cursor={c}")),
-        // The first time: from now on, not the machine's whole history.
-        None => cmd.arg("--lines=0"),
-    };
-    for u in &cfg.units {
-        cmd.arg(format!("--unit={u}"));
-    }
-    let mut child = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| std::io::Error::other("no stdout"))?;
-    let mut lines = BufReader::new(stdout).lines();
-    let mut cursor = None::<String>;
-    let mut saved = tokio::time::Instant::now();
-    while let Some(line) = lines.next_line().await? {
-        let Ok(Value::Object(entry)) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if let Some(c) = entry.get("__CURSOR").and_then(Value::as_str) {
-            cursor = Some(c.to_owned());
-        }
-        if let Some(out) = entry_line(&entry) {
-            // Wait rather than drop: journald keeps entries while VictoriaLogs catches up.
-            if tx.send(out).await.is_err() {
-                break;
-            }
-        }
-        if saved.elapsed() > Duration::from_secs(5)
-            && let Some(c) = &cursor
-        {
-            write_cursor(&cfg.cursor_file, c);
-            saved = tokio::time::Instant::now();
-        }
-    }
-    if let Some(c) = &cursor {
-        write_cursor(&cfg.cursor_file, c);
-    }
-    let status = child.wait().await?;
-    Err(std::io::Error::other(format!(
-        "journalctl exited: {status}"
-    )))
-}
-
-fn read_cursor(path: &Path) -> Option<String> {
-    let c = std::fs::read_to_string(path).ok()?;
-    let c = c.trim();
-    (!c.is_empty()).then(|| c.to_owned())
-}
-
-fn write_cursor(path: &Path, cursor: &str) {
-    let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, cursor).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
-}
+use crate::logs::{WORKER_TARGET, normalize_level, strip_ansi};
 
 fn text(v: &Value) -> Option<String> {
     match v {
@@ -126,6 +23,26 @@ fn text(v: &Value) -> Option<String> {
             Some(String::from_utf8_lossy(&b).into_owned())
         }
         _ => None,
+    }
+}
+
+fn value_str(v: Value) -> String {
+    match v {
+        Value::String(s) => s,
+        other => other.to_string(),
+    }
+}
+
+/// `floor_webhooks::deliver` → `floord.webhooks`, `tower_http::trace` → `floord.http`.
+pub fn source_for(target: &str) -> String {
+    let first = target.split("::").next().unwrap_or(target);
+    match first {
+        "floord" => "floord".to_owned(),
+        "tower_http" => "floord.http".to_owned(),
+        t => match t.strip_prefix("floor_") {
+            Some(m) => format!("floord.{m}"),
+            None => format!("floord.{t}"),
+        },
     }
 }
 
@@ -169,65 +86,80 @@ fn priority_level(p: &str) -> &'static str {
     }
 }
 
-/// One journal entry as a VictoriaLogs JSON line; `None` for entries not worth shipping (floord's
-/// own, which it ships itself with more fields, and empty ones).
-pub fn entry_line(e: &Map<String, Value>) -> Option<String> {
+/// One journal entry (`journalctl --output=json`) as a log line; `None` for empty ones.
+pub fn line_of(e: &Map<String, Value>) -> Option<LogLine> {
     let msg = e.get("MESSAGE").and_then(text)?;
     if msg.trim().is_empty() {
         return None;
     }
     let unit = e.get("_SYSTEMD_UNIT").and_then(text).unwrap_or_default();
-    let source = source_of_entry(e);
-    if unit == "floord.service" || source == "floord" {
-        return None;
-    }
-    let mut out = Map::new();
-    let mut text_of = msg.clone();
-    // JSON lines (VictoriaMetrics, OpenWA, most apps) keep their fields; their own message is
-    // the line's text.
+    let mut source = source_of_entry(e);
+    let mut fields = BTreeMap::new();
+    let mut message = msg.clone();
+    let mut level = String::new();
+    // JSON lines (floord's own, OpenWA, most apps) keep their fields; their own message is the
+    // line's text.
     if msg.starts_with('{')
         && let Ok(Value::Object(parsed)) = serde_json::from_str::<Value>(&msg)
     {
         for (k, v) in parsed {
-            match (k.as_str(), &v) {
-                ("message" | "msg", Value::String(s)) if !s.is_empty() => text_of = s.clone(),
-                ("_msg" | "_time" | "source" | "service", _) => {}
-                _ => {
-                    out.insert(k, v);
+            match (k.as_str(), v) {
+                ("message" | "msg", Value::String(s)) if !s.is_empty() => message = s,
+                ("level", v) => level = normalize_level(&value_str(v)),
+                // The span floord was in (a request): its fields, such as the request id.
+                ("span", Value::Object(span)) => {
+                    for (k, v) in span {
+                        if k != "name" && !v.is_null() {
+                            fields.entry(k).or_insert_with(|| value_str(v));
+                        }
+                    }
+                }
+                ("timestamp" | "time" | "span" | "spans" | "_msg" | "_time", _) => {}
+                (_, Value::Null) => {}
+                (_, v) => {
+                    fields.insert(k, value_str(v));
                 }
             }
         }
     }
-    let level = out
-        .get("level")
-        .and_then(Value::as_str)
-        .map(crate::logs::normalize_level)
-        .filter(|l| !l.is_empty())
-        .or_else(|| level_word(&msg).map(str::to_owned))
-        .unwrap_or_else(|| {
-            priority_level(&e.get("PRIORITY").and_then(text).unwrap_or_default()).to_owned()
-        });
+    if unit == "floord.service" || source == "floord" {
+        source = match fields.get("target").map(String::as_str) {
+            Some(WORKER_TARGET) => {
+                format!(
+                    "worker {}",
+                    fields.get("worker").map_or("?", String::as_str)
+                )
+            }
+            Some(t) => source_for(t),
+            None => "floord".to_owned(),
+        };
+    }
+    if level.is_empty() {
+        level = level_word(&message)
+            .unwrap_or_else(|| {
+                priority_level(&e.get("PRIORITY").and_then(text).unwrap_or_default())
+            })
+            .to_owned();
+    }
     let time = e
         .get("__REALTIME_TIMESTAMP")
         .and_then(text)
         .and_then(|us| us.parse::<i128>().ok())
         .and_then(|us| OffsetDateTime::from_unix_timestamp_nanos(us * 1000).ok())
         .unwrap_or_else(OffsetDateTime::now_utc);
-    out.insert("_msg".into(), crate::logs::strip_ansi(&text_of).into());
-    out.insert(
-        "_time".into(),
-        time.format(&Rfc3339).unwrap_or_default().into(),
-    );
-    out.insert("level".into(), level.into());
-    out.insert("service".into(), source.clone().into());
-    out.insert("source".into(), source.into());
     if !unit.is_empty() {
-        out.insert("unit".into(), unit.into());
+        fields.insert("unit".into(), unit);
     }
-    if let Some(h) = e.get("_HOSTNAME").and_then(text) {
-        out.insert("host".into(), h.into());
+    if let Some(c) = e.get("CONTAINER_NAME").and_then(text) {
+        fields.insert("container".into(), c);
     }
-    serde_json::to_string(&out).ok()
+    Some(LogLine {
+        time,
+        level,
+        source,
+        message: strip_ansi(&message),
+        fields,
+    })
 }
 
 #[cfg(test)]
@@ -235,63 +167,77 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn entry(v: Value) -> Map<String, Value> {
-        v.as_object().cloned().unwrap()
-    }
-
-    fn shipped(v: Value) -> Value {
-        serde_json::from_str(&entry_line(&entry(v)).unwrap()).unwrap()
+    fn line(v: Value) -> LogLine {
+        line_of(v.as_object().unwrap()).unwrap()
     }
 
     #[test]
     fn postgres_over_syslog() {
-        let v = shipped(json!({
+        let l = line(json!({
             "MESSAGE": "[7-1] 2026-11-14 17:53:15.643 UTC [9168] postgres@floor ERROR:  relation \"x\" does not exist",
             "SYSLOG_IDENTIFIER": "postgres",
             "_SYSTEMD_UNIT": "postgresql@17-main.service",
             "PRIORITY": "4",
             "__REALTIME_TIMESTAMP": "1794650400000000",
         }));
-        assert_eq!(v["source"], "postgres");
-        assert_eq!(v["level"], "error");
-        assert_eq!(v["_time"], "2026-11-14T10:00:00Z");
-        assert_eq!(v["unit"], "postgresql@17-main.service");
+        assert_eq!(l.source, "postgres");
+        assert_eq!(l.level, "error");
+        assert_eq!(l.time.unix_timestamp(), 1_794_650_400);
+        assert_eq!(l.fields["unit"], "postgresql@17-main.service");
     }
 
     #[test]
-    fn container_json_lines_keep_their_fields() {
-        let v = shipped(json!({
+    fn floord_lines_and_workers() {
+        let l = line(json!({
+            "MESSAGE": "{\"timestamp\":\"x\",\"level\":\"WARN\",\"message\":\"delivery failed\",\"target\":\"floor_webhooks::deliver\",\"project\":\"sl\",\"attempt\":3}",
+            "_SYSTEMD_UNIT": "floord.service",
+            "SYSLOG_IDENTIFIER": "floord",
+            "PRIORITY": "6",
+        }));
+        assert_eq!(l.source, "floord.webhooks");
+        assert_eq!(l.level, "warn");
+        assert_eq!(l.message, "delivery failed");
+        assert_eq!(l.fields["project"], "sl");
+        assert_eq!(l.fields["attempt"], "3");
+        assert!(!l.fields.contains_key("timestamp"));
+        let w = line(json!({
+            "MESSAGE": "{\"level\":\"INFO\",\"message\":\"hi\",\"target\":\"floor_worker\",\"worker\":\"alerts\"}",
+            "_SYSTEMD_UNIT": "floord.service",
+        }));
+        assert_eq!(w.source, "worker alerts");
+    }
+
+    #[test]
+    fn containers_and_priorities() {
+        let l = line(json!({
             "MESSAGE": "{\"level\":\"WARN\",\"message\":\"session closed\",\"session\":\"main\"}",
             "CONTAINER_NAME": "systemd-openwa",
             "SYSLOG_IDENTIFIER": "conmon",
             "PRIORITY": "6",
         }));
-        assert_eq!(v["source"], "openwa");
-        assert_eq!(v["level"], "warn");
-        assert_eq!(v["session"], "main");
-        assert_eq!(v["_msg"], "session closed");
-    }
-
-    #[test]
-    fn priority_when_nothing_else_says() {
-        let v = shipped(
+        assert_eq!(l.source, "openwa");
+        assert_eq!(l.level, "warn");
+        assert_eq!(l.fields["session"], "main");
+        let p = line(
             json!({ "MESSAGE": "disk is slow", "_SYSTEMD_UNIT": "mediamtx.service", "PRIORITY": "4" }),
         );
-        assert_eq!(v["source"], "mediamtx");
-        assert_eq!(v["level"], "warn");
+        assert_eq!(p.source, "mediamtx");
+        assert_eq!(p.level, "warn");
     }
 
     #[test]
-    fn binary_messages_and_skips() {
-        let v = shipped(json!({ "MESSAGE": [104, 105, 0xff], "SYSLOG_IDENTIFIER": "valkey" }));
-        assert_eq!(v["_msg"], "hi\u{fffd}");
-        assert!(
-            entry_line(&entry(
-                json!({ "MESSAGE": "x", "_SYSTEMD_UNIT": "floord.service" })
-            ))
-            .is_none()
-        );
-        assert!(entry_line(&entry(json!({ "MESSAGE": "  ", "SYSLOG_IDENTIFIER": "a" }))).is_none());
-        assert!(entry_line(&entry(json!({ "SYSLOG_IDENTIFIER": "a" }))).is_none());
+    fn binary_and_empty() {
+        let l = line(json!({ "MESSAGE": [104, 105, 0xff], "SYSLOG_IDENTIFIER": "valkey" }));
+        assert_eq!(l.message, "hi\u{fffd}");
+        let none = |v: Value| line_of(v.as_object().unwrap()).is_none();
+        assert!(none(json!({ "MESSAGE": "  ", "SYSLOG_IDENTIFIER": "a" })));
+        assert!(none(json!({ "SYSLOG_IDENTIFIER": "a" })));
+    }
+
+    #[test]
+    fn sources_from_targets() {
+        assert_eq!(source_for("floor_webhooks::deliver"), "floord.webhooks");
+        assert_eq!(source_for("floord::server"), "floord");
+        assert_eq!(source_for("tower_http::trace::on_response"), "floord.http");
     }
 }

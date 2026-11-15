@@ -26,6 +26,8 @@ Restart=always
 RestartSec=5
 # The first start pulls the image.
 TimeoutStartSec=900
+# Half a core at most: an idle OpenWA once spun a core flat out for a day.
+CPUQuota=50%
 
-[Install]
-WantedBy=multi-user.target
+# No [Install] here: OpenWA runs only on a server that sends WhatsApp. install.sh adds
+# WantedBy=multi-user.target when FLOOR_WHATSAPP=1 (or when it was there before).

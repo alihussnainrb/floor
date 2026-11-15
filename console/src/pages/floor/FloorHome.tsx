@@ -70,7 +70,7 @@ function ServerPanel() {
           label="Memory"
           value={memUsed !== null && memTotal ? `${formatBytes(memUsed)} of ${formatBytes(memTotal)}` : '—'}
           bar={memUsed !== null && memTotal ? (100 * memUsed) / memTotal : null}
-          note={memUsed === null ? 'No numbers from the node exporter yet' : undefined}
+          note={memUsed === null ? 'No machine numbers yet' : undefined}
         />
         <Vital
           label="Disk"

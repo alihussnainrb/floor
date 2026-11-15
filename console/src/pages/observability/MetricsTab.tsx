@@ -4,7 +4,7 @@ import { LineChart, type Series } from '@/components/charts/LineChart'
 import { Card } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
 import { errorMessage, type PromData } from '@/lib/api'
-import { useMetricInstant, useMetricRange, useSettings } from '@/lib/queries'
+import { useMetricInstant, useMetricRange } from '@/lib/queries'
 import { formatBytes } from '@/lib/utils'
 
 const RANGES = [
@@ -102,12 +102,12 @@ function RangePanel({
 function MemoryPanel() {
   const total = scalar(useMetricInstant('sum(node_memory_MemTotal_bytes)').data)
   const avail = scalar(useMetricInstant('sum(node_memory_MemAvailable_bytes)').data)
-  const vm = scalar(useMetricInstant('sum(process_resident_memory_bytes{job="victoriametrics"})').data)
+  const floord = scalar(useMetricInstant('sum(floor_service_memory_bytes{service="floord"})').data)
   if (total === null || avail === null) {
     return (
       <Panel id="om-mem" title="Server memory" value="—">
         <p className="m-0 mt-3 text-[13px] text-muted-foreground">
-          No node-exporter metrics yet. It runs in the compose stack (node-exporter).
+          No machine metrics yet. floord reads them from /proc on a Linux server, every 30 s.
         </p>
       </Panel>
     )
@@ -132,7 +132,7 @@ function MemoryPanel() {
         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-subtle">
           <span>Used {formatBytes(used)}</span>
           <span>Free {formatBytes(avail)}</span>
-          {vm !== null ? <span>VictoriaMetrics {formatBytes(vm)}</span> : null}
+          {floord !== null ? <span>floord {formatBytes(floord)}</span> : null}
           <span>{Math.round((used / total) * 100)}% in use</span>
         </div>
       </div>
@@ -172,26 +172,13 @@ function BandwidthPanel({ minutes }: { minutes: number }) {
 
 export function MetricsTab() {
   const [minutes, setMinutes] = useState('360')
-  const settings = useSettings()
   const m = Number(minutes)
   const cores = scalar(useMetricInstant('count(node_cpu_seconds_total{mode="idle"})').data)
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <p className="m-0 text-[13px] text-subtle">From VictoriaMetrics, every 15 s.</p>
-        <div className="flex flex-wrap gap-2.5">
-          <Select aria-label="Time range" value={minutes} onValueChange={setMinutes} options={RANGES} className="min-w-40" />
-          {settings.data?.grafana_url ? (
-            <a
-              href={settings.data.grafana_url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-10 items-center rounded-sm border border-input bg-white px-3.5 font-semibold text-heading no-underline hover:bg-muted"
-            >
-              Open Grafana
-            </a>
-          ) : null}
-        </div>
+        <p className="m-0 text-[13px] text-subtle">Sampled by floord every 30 s, kept 7 days.</p>
+        <Select aria-label="Time range" value={minutes} onValueChange={setMinutes} options={RANGES} className="min-w-40" />
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-4">
         <RangePanel

@@ -94,10 +94,12 @@ hmac = "0.13.0"
 humantime-serde = "1.1.1"
 metrics = "0.24.6"
 rusty-s3 = "0.11.0"
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
 rumqttc = { version = "0.25.1", default-features = false }
 redis = { version = "1.8.1", default-features = false, features = ["tokio-comp", "acl"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
 metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
+regex = { version = "1.13.1", default-features = false, features = ["std", "perf", "unicode-perl"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "http2"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

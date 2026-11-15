@@ -11,6 +11,9 @@
 #   FLOORD_BIN, CONSOLE_DIR
 #                install or upgrade floord and the console (optional).
 #   PUBLIC_IP    what WebRTC viewers reach MediaMTX at (default: this machine's public address).
+#   FLOOR_WHATSAPP=1
+#                run OpenWA (WhatsApp) and start it at boot. Without it OpenWA is installed but
+#                stays stopped; once set, later runs keep it on.
 #   FLOOR_UPGRADE=1
 #                only floord, the console and floord's unit: what a deploy changes. floord is
 #                restarted and checked; if it doesn't come up, the previous one goes back.
@@ -21,10 +24,6 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # Pinned releases and their SHA-256 (from each project's release checksums).
 MEDIAMTX_VERSION=v1.21.2
 MEDIAMTX_SHA256=121be6e00397e473a95d83c75f4fcd3819a6af3b0e1a50889cba43ab4fab6a27
-VM_VERSION=v1.128.0
-VM_SHA256=7d1b75fcb07b50a371aec2574a93cc29c58dea4139d176f04284836854281c01
-VL_VERSION=v1.37.0
-VL_SHA256=74ae0eacc0694ced83b5e11b7484b84eca126bd22e778dfaddc0c8cb39086936
 
 say() { printf '\n== %s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -126,7 +125,24 @@ else
 fi
 apt-get install -y -q --no-install-recommends \
     postgresql-17 postgresql-17-postgis-3 postgresql-17-pgvector timescaledb-2-postgresql-17 \
-    pgbackrest "$kv_pkg" podman crun nftables aardvark-dns prometheus-node-exporter ffmpeg
+    pgbackrest "$kv_pkg" podman crun nftables aardvark-dns ffmpeg
+
+say "Ubuntu extras Floor doesn't use"
+# A cloud image starts snapd, multipath, ModemManager and the like: around 140 MB and some CPU
+# for nothing on a server. Security updates still come from apt-daily-upgrade.timer.
+if [ "$distro" = ubuntu ]; then
+    for u in snapd.service snapd.socket snapd.seeded.service multipathd.service multipathd.socket \
+        ModemManager.service udisks2.service fwupd.service packagekit.service \
+        networkd-dispatcher.service unattended-upgrades.service; do
+        systemctl disable --now "$u" >/dev/null 2>&1 || true
+    done
+    systemctl mask multipathd.service multipathd.socket >/dev/null 2>&1 || true
+    # snapd goes too, unless a snap other than its own base snaps is installed.
+    if dpkg -s snapd >/dev/null 2>&1 \
+        && ! snap list 2>/dev/null | awk 'NR > 1 && $1 !~ /^(core[0-9]*|snapd|lxd)$/' | grep -q .; then
+        apt-get purge -y -q snapd >/dev/null && rm -rf /snap /var/snap /var/lib/snapd
+    fi
+fi
 
 say "Swap (on machines under 6 GB)"
 mem_mb=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
@@ -141,7 +157,7 @@ id floor >/dev/null 2>&1 || useradd --system --home-dir /var/lib/floor --shell /
 install -d -m 0750 -o floor -g floor /var/lib/floor /var/lib/floor/maps /var/lib/floor/recordings
 install -d -m 0755 /etc/floor /usr/share/floor
 
-say "MediaMTX, VictoriaMetrics, VictoriaLogs (pinned, checksummed)"
+say "MediaMTX (pinned, checksummed)"
 fetch() { # url sha256 binary-in-tarball installed-name
     local tmp; tmp="$(mktemp -d)"
     curl -fsSL -o "$tmp/a.tgz" "$1"
@@ -155,16 +171,6 @@ if ! have mediamtx "$MEDIAMTX_VERSION"; then
     fetch "https://github.com/bluenviron/mediamtx/releases/download/$MEDIAMTX_VERSION/mediamtx_${MEDIAMTX_VERSION}_linux_amd64.tar.gz" \
         "$MEDIAMTX_SHA256" mediamtx mediamtx
     echo "$MEDIAMTX_VERSION" > /usr/local/bin/mediamtx.version
-fi
-if ! have victoria-metrics-prod "$VM_VERSION"; then
-    fetch "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/$VM_VERSION/victoria-metrics-linux-amd64-$VM_VERSION.tar.gz" \
-        "$VM_SHA256" victoria-metrics-prod victoria-metrics-prod
-    echo "$VM_VERSION" > /usr/local/bin/victoria-metrics-prod.version
-fi
-if ! have victoria-logs-prod "$VL_VERSION"; then
-    fetch "https://github.com/VictoriaMetrics/VictoriaLogs/releases/download/$VL_VERSION/victoria-logs-linux-amd64-$VL_VERSION.tar.gz" \
-        "$VL_SHA256" victoria-logs-prod victoria-logs-prod
-    echo "$VL_VERSION" > /usr/local/bin/victoria-logs-prod.version
 fi
 
 install_floord
@@ -195,7 +201,9 @@ if [ ! -f /etc/floor/floord.toml ]; then
     sed "s|FLOOR_HOST|$floor_host|g" "$here/config/floord.toml" > /etc/floor/floord.toml
     chmod 0644 /etc/floor/floord.toml
 fi
-install -m 0644 "$here/config/scrape.yml" /etc/floor/scrape.yml
+# Keys of the metrics and log servers floord no longer uses.
+sed -i -E '/^(metrics_listen|victoriametrics_url|victorialogs_url|grafana_url|journal|journal_units|journal_cursor|ship_logs) *=/d' \
+    /etc/floor/floord.toml
 install -m 0644 "$here/config/mediamtx.yml" /etc/floor/mediamtx.yml
 public_ip="${PUBLIC_IP:-$(curl -fsS -m 5 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)}"
 if [ -n "$public_ip" ]; then
@@ -246,9 +254,24 @@ fi
 grep -q "^include $kv_dir/\*.conf" "$kv_conf" || echo "include $kv_dir/*.conf" >> "$kv_conf"
 systemctl restart "$kv_unit"
 
-say "Node exporter (this machine only)"
-install -m 0644 "$here/config/node-exporter.default" /etc/default/prometheus-node-exporter
-systemctl restart prometheus-node-exporter
+say "The journal: where every log on this machine is kept, and read from"
+# 1 GB and 14 days at most; the console's log explorer reads the last 7.
+install -d -m 0755 /etc/systemd/journald.conf.d
+install -m 0644 "$here/config/journald.conf" /etc/systemd/journald.conf.d/floor.conf
+systemctl restart systemd-journald
+
+say "Gone: VictoriaMetrics, VictoriaLogs and the node exporter (floord does their work)"
+for u in victoriametrics victorialogs prometheus-node-exporter; do
+    systemctl disable --now "$u" >/dev/null 2>&1 || true
+done
+rm -f /etc/systemd/system/victoriametrics.service /etc/systemd/system/victorialogs.service \
+    /usr/local/bin/victoria-metrics-prod* /usr/local/bin/victoria-logs-prod* /etc/floor/scrape.yml
+if dpkg -s prometheus-node-exporter >/dev/null 2>&1; then
+    apt-get purge -y -q prometheus-node-exporter >/dev/null
+fi
+# Their data (systemd's DynamicUser keeps it under /var/lib/private).
+rm -rf /var/lib/private/victoriametrics /var/lib/private/victorialogs /var/lib/victoriametrics \
+    /var/lib/victorialogs
 
 say "Podman: the API on demand for floord, and the OpenWA and Valhalla quadlets"
 install -d -m 0755 /etc/containers/containers.conf.d /etc/containers/systemd /etc/systemd/system/podman.socket.d
@@ -258,17 +281,28 @@ install -m 0644 "$here/podman/podman.socket.d-floor.conf" /etc/systemd/system/po
 # the container network's gateway address.
 gateway_ip="$(podman network inspect podman --format '{{range .Subnets}}{{.Gateway}}{{end}}' 2>/dev/null || true)"
 [ -n "$gateway_ip" ] || gateway_ip=10.88.0.1
+# OpenWA runs only where WhatsApp is wanted: FLOOR_WHATSAPP=1, or it already started at boot.
+whatsapp="${FLOOR_WHATSAPP:-}"
+if [ -z "$whatsapp" ] && grep -q '^WantedBy=' /etc/containers/systemd/openwa.container 2>/dev/null; then
+    whatsapp=1
+fi
 sed -e "s|FLOOR_HOST|$floor_host|g" -e "s|FLOOR_GATEWAY|$gateway_ip|g" "$here/quadlets/openwa.container" \
     > /etc/containers/systemd/openwa.container
+if [ "$whatsapp" = 1 ]; then
+    printf '\n[Install]\nWantedBy=multi-user.target\n' >> /etc/containers/systemd/openwa.container
+fi
 install -m 0644 "$here/quadlets/valhalla.container" /etc/containers/systemd/valhalla.container
 
 say "systemd services"
-for u in mediamtx victoriametrics victorialogs; do
-    install -m 0644 "$here/systemd/$u.service" "/etc/systemd/system/$u.service"
-done
+install -m 0644 "$here/systemd/mediamtx.service" /etc/systemd/system/mediamtx.service
 systemctl daemon-reload
-systemctl enable --now podman.socket victorialogs victoriametrics
-systemctl start openwa || echo "OpenWA didn't start yet (its image pull can take a while): systemctl status openwa"
+systemctl enable --now podman.socket
+if [ "$whatsapp" = 1 ]; then
+    systemctl start openwa || echo "OpenWA didn't start yet (its image pull can take a while): systemctl status openwa"
+else
+    systemctl stop openwa 2>/dev/null || true
+    echo "OpenWA stays off (no WhatsApp on this server): run again with FLOOR_WHATSAPP=1 to send WhatsApp"
+fi
 # Valhalla needs map data first (floor maps use <version>); it starts once that is there.
 [ -e /var/lib/floor/maps/current ] && systemctl start valhalla || true
 systemctl enable mediamtx

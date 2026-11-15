@@ -50,8 +50,8 @@ docs            architecture and runbooks
 You need Rust (stable), Bun (for the console) and Docker.
 
 1. Start the data plane: Postgres (TimescaleDB, PostGIS, pgvector), Valkey, MediaMTX,
-   Garage, Mailpit, OpenWA (WhatsApp), Vector, VictoriaMetrics and VictoriaLogs (Grafana is
-   opt-in). Everything binds to 127.0.0.1. Production runs none of this in Docker: see
+   Garage, Mailpit and OpenWA (WhatsApp). Everything binds to 127.0.0.1. floord keeps its own
+   metrics and reads logs from the system journal, so no metrics or log server runs. Production runs none of this in Docker: see
    [docs/server.md](docs/server.md).
 
    ```bash
@@ -113,9 +113,8 @@ You need Rust (stable), Bun (for the console) and Docker.
    sh deploy/garage/init.sh
    ```
 
-Dev endpoints: floord `http://127.0.0.1:8080` (health at `/healthz` and `/readyz`, metrics at
-`:9464/metrics`), MQTT `127.0.0.1:1883` (floord's own broker), S3 `http://127.0.0.1:3900`,
-Grafana `http://127.0.0.1:3000` if started (`--profile grafana`, admin / floor-dev), Mailpit (every email
+Dev endpoints: floord `http://127.0.0.1:8080` (health at `/healthz` and `/readyz`), MQTT
+`127.0.0.1:1883` (floord's own broker), S3 `http://127.0.0.1:3900`, Mailpit (every email
 floord sends in development) `http://127.0.0.1:8025`.
 
 ## Configuration
@@ -126,7 +125,6 @@ variables, with `__` between sections:
 | Setting | Env var | Default |
 |---|---|---|
 | `server.listen` | `FLOORD_SERVER__LISTEN` | `0.0.0.0:8080` |
-| `server.metrics_listen` | `FLOORD_SERVER__METRICS_LISTEN` | `127.0.0.1:9464` |
 | `database.url` | `FLOORD_DATABASE__URL` | required |
 | `database.run_migrations` | `FLOORD_DATABASE__RUN_MIGRATIONS` | `true` |
 | `security.master_key` | `FLOORD_SECURITY__MASTER_KEY` | required; `floord keygen` makes one |
@@ -150,7 +148,7 @@ variables, with `__` between sections:
 | `runtime.max_memory_mb`, `…allow_private_http` | `FLOORD_RUNTIME__MAX_MEMORY_MB`, `…__ALLOW_PRIVATE_HTTP` | `512`, false; see [docs/workers.md](docs/workers.md) |
 | `media.*` | `FLOORD_MEDIA__API_URL`, `…__WHEP_BASE`, `…__RTSP_URL`, `…__FFMPEG`, `…__RECORDINGS_DIR`, … | none (media off); see [docs/media.md](docs/media.md) |
 | `ai.*` | `FLOORD_AI__ANTHROPIC_API_KEY`, `…__OPENAI_API_KEY`, `…__OPENAI_BASE_URL`, `…__DEFAULT_MODEL`, `…__OCR_URL`, `…__OCR_TOKEN` | no platform keys (projects bring their own), `claude-opus-5-5`, OCR off; see [docs/ai.md](docs/ai.md) |
-| `observability.*` | `FLOORD_OBSERVABILITY__VICTORIAMETRICS_URL`, `…__VICTORIALOGS_URL`, `…__SHIP_LOGS`, `…__GRAFANA_URL` | off; see [docs/observability.md](docs/observability.md) |
+| `observability.metrics_days` | `FLOORD_OBSERVABILITY__METRICS_DAYS` | `7`; see [docs/observability.md](docs/observability.md) |
 | `alerts.*` | `FLOORD_ALERTS__PROJECT`, `…__WHATSAPP_TO`, `…__EMAIL_TO`, `…__EMAIL_CRITICAL_ONLY`, `…__EVERY` | console and webhooks only, critical-only email, `30s` |
 | `deploys.*` | `FLOORD_DEPLOYS__PREVIEW_DOMAIN`, `…__SCHEME`, `…__DOCKER_NETWORK`, `…__APPS`, `…__GITHUB_AUDIENCE`, `…__GITHUB_APP__APP_ID`, `…__GITHUB_APP__PRIVATE_KEY_FILE`, `…__GITHUB_APP__WEBHOOK_SECRET` | `https`, apps on 127.0.0.1, `server.public_url`; see [docs/deploys.md](docs/deploys.md) |
 | `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |

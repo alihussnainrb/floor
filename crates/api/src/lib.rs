@@ -2694,7 +2694,7 @@ pub struct AuditEvent {
     pub request_id: Option<String>,
 }
 
-/// A line from VictoriaLogs.
+/// A line from the system journal.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogLine {
     #[serde(with = "time::serde::rfc3339")]
@@ -2814,7 +2814,7 @@ pub struct AlertsOverview {
     pub recipients: Vec<String>,
     /// The project whose senders send them; `None` means alerts show here and in webhooks only.
     pub notify_project: Option<String>,
-    /// VictoriaMetrics answered the last evaluation.
+    /// The metrics could be read at the last evaluation.
     pub metrics_ok: bool,
 }
 
@@ -2862,7 +2862,6 @@ pub struct PlatformSettings {
     pub signing_keys: i64,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub signing_key_since: Option<OffsetDateTime>,
-    pub grafana_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
