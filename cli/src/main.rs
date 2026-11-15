@@ -203,6 +203,9 @@ enum ProjectsCmd {
         /// Replaces all hostnames; repeat for several.
         #[arg(long = "host")]
         hosts: Option<Vec<String>>,
+        /// The console's colour for it, `#rrggbb`; `""` goes back to the one picked for it.
+        #[arg(long)]
+        color: Option<String>,
     },
     Delete {
         slug: String,
@@ -401,13 +404,19 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
                 .await?;
             show_project(&p, json)?;
         }
-        ProjectsCmd::Update { slug, name, hosts } => {
+        ProjectsCmd::Update {
+            slug,
+            name,
+            hosts,
+            color,
+        } => {
             let p = client
                 .update_project(
                     &slug,
                     &UpdateProject {
                         name,
                         hostnames: hosts,
+                        color,
                     },
                 )
                 .await?;
