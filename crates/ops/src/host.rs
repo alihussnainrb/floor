@@ -162,37 +162,52 @@ pub fn collect() -> Vec<Point> {
             st.f_bavail as f64 * block,
         ));
     }
-    // Each systemd service's share: what `systemctl status` shows as Memory and CPU.
+    // Each systemd service's share: what `systemctl status` shows as Memory and CPU. Template
+    // instances sit one level down, in their own slice
+    // (`system-postgresql.slice/postgresql@17-main.service`).
+    let mut units = Vec::new();
     if let Ok(dir) = std::fs::read_dir("/sys/fs/cgroup/system.slice") {
         for entry in dir.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(service) = name.strip_suffix(".service") else {
-                continue;
-            };
-            let path = entry.path();
-            let mem = std::fs::read_to_string(path.join("memory.current"))
-                .ok()
-                .and_then(|m| m.trim().parse::<f64>().ok());
-            // A service that isn't running keeps an empty cgroup only briefly; skip it.
-            let Some(mem) = mem.filter(|m| *m > 0.0) else {
-                continue;
-            };
-            out.push(point(
-                "floor_service_memory_bytes",
-                &[("service", service)],
-                mem,
-            ));
-            if let Some(cpu) = std::fs::read_to_string(path.join("cpu.stat"))
-                .ok()
-                .as_deref()
-                .and_then(cgroup_cpu)
-            {
-                out.push(point(
-                    "floor_service_cpu_seconds_total",
-                    &[("service", service)],
-                    cpu,
-                ));
+            if name.ends_with(".slice") {
+                if let Ok(inner) = std::fs::read_dir(entry.path()) {
+                    units.extend(inner.flatten().map(|e| e.path()));
+                }
+            } else {
+                units.push(entry.path());
             }
+        }
+    }
+    for path in units {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let Some(service) = name.strip_suffix(".service") else {
+            continue;
+        };
+        let mem = std::fs::read_to_string(path.join("memory.current"))
+            .ok()
+            .and_then(|m| m.trim().parse::<f64>().ok());
+        // A service that isn't running keeps an empty cgroup only briefly; skip it.
+        let Some(mem) = mem.filter(|m| *m > 0.0) else {
+            continue;
+        };
+        out.push(point(
+            "floor_service_memory_bytes",
+            &[("service", service)],
+            mem,
+        ));
+        if let Some(cpu) = std::fs::read_to_string(path.join("cpu.stat"))
+            .ok()
+            .as_deref()
+            .and_then(cgroup_cpu)
+        {
+            out.push(point(
+                "floor_service_cpu_seconds_total",
+                &[("service", service)],
+                cpu,
+            ));
         }
     }
     out
