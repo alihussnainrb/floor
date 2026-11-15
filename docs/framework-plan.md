@@ -1,28 +1,30 @@
 # The Floor framework: a plan
 
-Status: **proposal for review**, 2026-11-15. Nothing here is built yet.
+Status: **proposal for review**, revised 2026-11-15. Nothing here is built yet.
 
 Floor is the infrastructure. The framework is how InLights products are built on it: Next.js
 and Vercel, but for us only. It doesn't try to be general or to win developers over. It should be
-fast, small and complete for our products on one 4 GB server.
+fast, small and complete for our products on one 4 GB server. Products will be rewritten on it;
+nothing has to stay on Bun or Node.
 
-In one paragraph: **a product's backend is one Rust crate whose routes are files in `api/`,
-whose MQTT, device and cron handlers are files in `on/` and `jobs/`, and whose migrations are
-SQL files in `db/`. `floor build` compiles all of it into one WebAssembly component, generates a
-typed TypeScript client for the dashboard, and packs both into the `.floor` release file. floord
-runs the component on the Wasmtime runtime it already has, so a product's backend costs
-megabytes, not a Bun process.** TypeScript handlers may sit next to the Rust ones in the same
-folder, but they're optional, come last, and only for glue.
+In one paragraph: **a product's backend is one Rust crate. Its routes are files in `api/`, its
+MQTT, device and cron handlers are files in `on/` and `jobs/`, and its migrations are SQL files in
+`db/`. `floor build` compiles it into one native Linux binary, generates a typed TypeScript client
+for the dashboard, and packs both into the `.floor` release file. floord is the engine that runs
+it, serverless-style: it starts the product's process in a sandbox, hands it requests, MQTT
+messages, device events, jobs and ticks over a local socket, swaps versions with no downtime, and
+stops idle environments.** Developers write handlers; they never manage processes. TypeScript
+handlers can sit in the same folder and run in a V8 isolate inside the same process.
 
-Working name: "the Floor framework", crate `floor` (it absorbs today's `floor-sdk`). The name is
-open.
+Working names: "the Floor framework" (crate `floor`) for what developers write against, and "the
+engine" for the part of floord that runs it. Both names are open.
 
 ---
 
 ## 1. What the products need
 
 Read from the three backends (`sac-floor` on its `floor` branch, `street-lights`,
-`Smart Traffic System`). All of them are one main API process plus helpers, written in TS.
+`Smart Traffic System`). Each runs one main API process in TypeScript, plus helper processes.
 
 | | SAC | street-lights | STS |
 |---|---|---|---|
@@ -37,93 +39,172 @@ Read from the three backends (`sac-floor` on its `floor` branch, `street-lights`
 | Background | `setInterval` every 2 s / 30 s / 12 h; OCR sweep; WhatsApp bot with an LLM | 60 s schedule loop container; alert evaluator; liveness sweep | **1 Hz** priority arbiter sending signed leases every 2 s; trip sweep |
 | Prod memory | `memory_mb = 512` for the one Bun process | API 200–300 MB (its deploy doc) | API, ingest and a 512 MB sim |
 
-What this tells the design:
+What this means for the design:
 
-1. **Typed end-to-end is not optional.** SAC's dashboard is typed through Hono RPC today. A
-   Rust backend that hands the SPA untyped JSON is a step back. The framework must generate the
-   client.
-2. **Most backend code is CRUD over Postgres with role and tenant checks**, plus a few hot
-   paths (SAC's gate decision, street-lights' MQTT uplinks, STS' priority engine).
-3. **Each product rebuilt the same plumbing**: its own MQTT client and bridge, its own
-   WebSocket hub, its own device JWTs and JWKS, its own ingest process, its own interval loops,
-   its own leader lease. Floor already does most of that in floord. The framework's job is to
-   make the rest disappear from product code.
-4. **Raw SQL matters.** ~160 `sql` fragments in SAC, `time_bucket` in street-lights, pgvector
-   kNN. An ORM that hides SQL would get in the way. Typed SQL is the right level.
-5. **Logic shared between the SPA and the API** (SAC's plate matching and access rules, with
-   test-vector files; street-lights' MQTT contracts; STS' view-models) must keep one source of
-   truth.
-6. **Long-lived state lives in memory today** (nonces, leases, the 1 Hz engine, preview
-   fan-out). Request-scoped handlers need somewhere else for it: KV with TTLs, the database,
-   floord's realtime hub, and ticks.
+1. **The client must be typed end to end.** SAC's dashboard is typed through Hono RPC today,
+   and a Rust backend that gives the SPA untyped JSON would be a step back. So the framework
+   generates the client.
+2. **Most code is CRUD over Postgres with role and tenant checks.** There are a few hot paths:
+   SAC's gate decision, street-lights' uplinks and STS' priority engine.
+3. **Every product rebuilt the same plumbing:** an MQTT bridge, a WebSocket hub, device JWTs and
+   JWKS, an ingest process, interval loops and leader leases. floord already does most of this.
+   The framework should make the rest disappear from product code.
+4. **The products depend on raw SQL:** ~160 `sql` fragments in SAC, `time_bucket` in
+   street-lights and pgvector kNN. An ORM would get in the way, so the framework uses typed SQL.
+5. **Some logic is shared between the SPA and the API** (SAC's plate matching and access rules,
+   with test-vector files; street-lights' MQTT contracts; STS' view-models). It needs one source
+   of truth.
+6. **Some state really lives in memory:** STS' 1 Hz engine and SAC's preview fan-out. The
+   runtime model must allow long-lived state, not only request-scoped handlers.
 
 ---
 
-## 2. What Floor already gives us
+## 2. What Floor already has
 
-- **The runtime** (`crates/runtime`): Wasmtime 50 inside floord, WASI 0.2 components, HTTP
-  through gateway `worker` routes, queue jobs and cron, memory/time/concurrency limits per
-  invocation, numbered versions with hot swap and rollback, invocations and logs kept 7 days.
-  Wasmtime 50 also supports WASI 0.3 (native async) by default.
-- **The contract** (`wit/floor.wit`, `inlights:floor@0.1.0`): `log`, `kv`, `config` (vars and
-  secrets), `realtime.publish`, `queue.enqueue`, and the `jobs` export. That's all there is
-  today. **SQL, blob, notify, devices, AI and MQTT publish aren't in the WIT yet**
-  (docs/workers.md, "Not built yet").
-- **The guest crate** (`crates/floor-sdk`): `http_handler!`, `export_jobs!`, thin wrappers over
-  the WIT, a whole-body HTTP model.
-- **Everything around it in floord**: the gateway (TLS, routes, rate limits), the MQTT broker,
-  device tokens and presence, config and commands with acks, ingest into Timescale, the
-  realtime hub (`devices`, `mqtt:`, `app:` channels over SSE/WebSocket), job queues and cron,
-  webhooks, notify (email, WhatsApp, push), blob storage, AI and OCR, OIDC with ES256 tokens
-  and JWKS, per-project Postgres databases and roles, `floor db migrate` (sqlx-style files),
-  deploys from GitHub with environments.
-- **The release file** (in progress in the main checkout, `crates/bundle`): a `.floor` tar with
-  `floor.json` and parts `sites/`, `apps/`, `workers/`. The framework adds to it; it doesn't
-  replace it.
+- **Apps as sandboxed services**: the deploys rework in the main checkout runs apps as
+  `floor-app@.service` systemd units (memory and CPU limits, 512 processes, no-new-privileges),
+  without containers. Logs already land in the journal, which floord reads.
+- **The release file** (`crates/bundle`, in progress): a `.floor` tar with `floor.json` and parts
+  `sites/`, `apps/`, `workers/`. A framework backend ships as an `apps/` part plus its manifest.
+- **Everything around it in floord**: the gateway (TLS, routes, rate limits, path routing), the
+  MQTT broker, device tokens and presence, config and commands with acks, ingest into Timescale,
+  the realtime hub (`devices`, `mqtt:`, `app:` channels over SSE/WebSocket), job queues and cron,
+  webhooks, notify (email, WhatsApp, push), blob storage, AI and OCR, OIDC with ES256 tokens and
+  JWKS, a Postgres database and role per project, `floor db migrate` (sqlx-style files), deploys
+  from GitHub with environments.
+- **Wasm workers** (`crates/runtime`, Wasmtime 50, `wit/floor.wit`): small functions with KV,
+  config, realtime and queues. They stay for what they're good at: small, short, isolated jobs.
 - **Clients**: `@inlights/floor` (TS: sign-in with PKCE, `verifyToken`, realtime, KV, blobs…)
   and `inlights-floor` (Rust, over HTTP).
 
-So the hard parts (a sandboxed runtime next to every Floor service, and deploys) exist. What's
-missing is the developer-facing layer and a dozen host functions.
+What's missing: the engine's control of backends (start, feed, swap, stop), the local protocol
+between floord and a backend, the framework crate itself, codegen, and the dev loop.
 
 ---
 
-## 3. Research: what's out there
+## 3. Research
 
-**The one you probably saw is Motia.** Its pitch is backend "steps" as files in one `steps/`
-folder, in TypeScript, JavaScript and Python side by side (`create-user.step.ts` next to
-`process_step.py`), each with a `config` (its trigger: HTTP, queue, cron, state, stream) and a
-`handler`. Ruby is beta and Go planned. Since 1.0 it runs on **iii**, a Rust engine (Tokio and
-Axum) that keeps queues, state, streams, cron and observability; each language's handlers run
-as their own worker process that connects to the engine over a WebSocket and registers its
-functions. iii is under the Elastic License (SDKs Apache 2.0), and its model has been changing
-quickly (triggers were removed in iii 0.26). The other "any language in one folder" product is
-Vercel's own `api/` directory, where `api/a.ts`, `api/b.py` and `api/c.go` each become a function
-on their own runtime.
+### 3.1 Frameworks
 
-| Framework | What it is | Take | Skip, and why |
+**The one you probably saw is Motia.** Its backend "steps" are files in one `steps/` folder,
+written in TypeScript, JavaScript and Python side by side (`create-user.step.ts` next to
+`process_step.py`). Each step has a `config` (its trigger: HTTP, queue, cron, state or stream)
+and a `handler`. Ruby is in beta and Go is planned. Since 1.0 it runs on **iii**, a Rust engine
+(Tokio and Axum) that keeps queues, state, streams and cron. Each language runs as its own worker
+process and talks to the engine over a WebSocket. iii is under the Elastic License (SDKs Apache
+2.0) and changes quickly (triggers were removed in iii 0.26). The other "any language in one
+folder" product is Vercel's `api/` directory, where `a.ts`, `b.py` and `c.go` each become a
+function on its own runtime.
+
+| Framework | Take | Skip, and why |
+|---|---|---|
+| **Motia / iii** | Files as the unit; the trigger declared next to the handler; an engine in Rust that owns triggers | A process per language and a WebSocket hop per call; its own state and queue store beside ours; ELv2; a moving API |
+| **Fermyon Spin 3** | Many languages in one app through components and WIT | Another daemon outside Floor's projects (ruled out in Phase 6); wasm's costs (below) |
+| **Encore** | Resources and triggers declared in code; generated typed clients; validation in Rust before user code runs; a local view of every call | Multi-cloud provisioning, Node as the host, its cloud |
+| **Shuttle** | Resources from Rust annotations read well | Its hosting shut down in January 2026: a lesson in not building on someone else's platform |
+| **Nitric** | The same resource API in every language | A gRPC sidecar per service; multi-cloud |
+| **Loco.rs** | Conventions and generators; a test harness with a real database; migrations next to code | SeaORM (we want SQL), and its own jobs, mailers and auth instead of Floor's |
+| **Leptos / Dioxus** | Server functions: a typed call with no hand-written client | Rewriting the React dashboards as a Rust UI |
+| **Next.js + Vercel** | File routes; one build makes one release; environments per branch | Server components and SSR (our dashboards are SPAs behind sign-in); Node at runtime |
+
+### 3.2 Ways to run many products on one server
+
+Every multi-tenant platform needs a boundary between tenants: a process, a virtual machine, or
+code that runs inside a sandbox the server controls. Native code from several products can't
+share one process safely: a crash, stack overflow or out-of-memory in one ends the process for
+all, an endless loop can't be stopped, nothing can cap one product's memory, and Rust can't
+swap one product's code while the process runs.
+
+| Engine | What it is | Finding | Verdict |
 |---|---|---|---|
-| **Motia / iii** | Steps as files in any language; a Rust engine with queues, state, streams, cron; a process per language | Files as the unit; triggers declared next to the handler (HTTP, queue, cron); one place that shows every flow | A process per language and a WebSocket hop per call (the opposite of minimal); its own state and queue store beside ours; ELv2 engine; a moving API |
-| **Fermyon Spin 3** | WASI components in many languages in one app, one process; component dependencies over WIT | The component model and WIT as the language-neutral contract; several languages in one app through components | Another daemon with its own triggers, KV and config, outside Floor's projects (already decided in Phase 6); one component per route is wasteful for 200 routes |
-| **Encore (TS, Go)** | Declare APIs, databases, pub/sub and cron in code; the framework generates infra, clients and docs; Encore.ts runs HTTP and validation in a Rust runtime under Node | Infra from code: `db/` and `on/` files *are* the resources; generated typed clients; a local dashboard of calls and traces; types checked at the edge (Rust) before user code runs | Multi-cloud provisioning, Node as the host, its cloud |
-| **Shuttle** | Rust, infra from annotations (`#[shuttle_runtime::main]`, `#[Postgres]`) | Resources from annotations reads well in Rust | Its hosting shut down in January 2026 (moving to a beta "Neptune"): a reminder not to build on someone else's platform |
-| **Nitric** | Multi-language infra-from-code; one SDK per language over a gRPC sidecar | Same resource API in every language | A sidecar per service; multi-cloud |
-| **Loco.rs** | Rails for Rust on Axum and SeaORM: generators, migrations, jobs, mailers | Conventions and generators (`floor new route`), a test harness with a real DB, migrations next to code | Native processes, SeaORM (we want SQL), its own jobs, mailers and auth instead of Floor's |
-| **Leptos / Dioxus fullstack** | Rust UI in the browser (wasm) with "server functions" called like local functions | The server-function idea: a typed call with no hand-written client | Rewriting React dashboards in Rust UI: our dashboards, Radix/Mantine and the team's React stay |
-| **Next.js + Vercel** | File routes, a build that knows the whole app, one deploy per push, previews, env vars | File routes; one build → one release; per-branch environments (Floor has them) | React Server Components and SSR (our dashboards are SPAs behind sign-in); Node at runtime |
+| **Wasmtime** (wasm in floord) | Wasm instances per request inside one process | Strong isolation, smallest idle memory. Recent benchmarks put Wasmtime at ~1.5–2.5× slower than native on CPU work (1.46× with AOT). Only wasm-compatible crates; a host interface to write for every Floor service; request-scoped, so long-lived state needs redesigning | Keep for small workers, not for whole backends |
+| **V8 isolates** (workerd, Supabase edge-runtime on `deno_core`) | JS in isolates inside one Rust or C++ process | Supabase runs each function in its own isolate under a Rust supervisor with memory and CPU limits; isolates are reported at ~1–2 MB (not verified) | The model for our TS handlers |
+| **Hyperlight** (Microsoft, Rust, CNCF) | Native code in micro-VMs embedded in our own process | VMs in 1–2 ms, calls in µs, snapshot and restore; native Rust guests, Linux apps through Unikraft (Nov 2026). Needs a hypervisor (`/dev/kvm`) | Not on our server: AWS offers nested virtualization only on some EC2 types (C7i, M7i, C8i, …), and nothing says Lightsail does. Revisit if we move to such an instance or bare metal |
+| **Firecracker** | MicroVMs per tenant (Lambda, Fly) | Needs KVM, same as above | Same |
+| **gVisor** (systrap) | A user-space kernel that intercepts system calls; no KVM needed | Works in a VM, but system-call-heavy work pays a real overhead | An optional stricter mode later, not the default |
+| **Linux process sandboxing** | A process per tenant with cgroups v2, seccomp, namespaces and Landlock | Native speed and every crate; systemd already provides all of it on the server, and `floor-app@` uses it | **The default** |
+| **Embedded scripting** (Rhai, Rune, Boa) | Interpreters written in Rust | Easy to sandbox but slow: Boa scores ~215 on the V8 benchmark against ~1,227 for QuickJS | No |
+| **One native binary for all products** | A modular monolith | Fastest and smallest, but one product's crash stops all of them and any deploy restarts all | No |
+| **Hot patching** (`subsecond`) | Swaps changed functions in a running Rust process | Experimental; no structural changes | Maybe for `floor dev`, never production |
 
-**What we take, together:** files as the unit (Next.js, Motia), resources and triggers declared
-in code (Encore, Motia), WIT components as the cross-language contract (Spin), generated typed
-clients (Encore, Hono RPC, server functions), conventions and a real-DB test harness (Loco).
-
-**What we skip, together:** a process per language, sidecars, another engine or daemon,
-multi-cloud provisioning, ORMs, SSR, and rewriting the dashboards.
+**Why processes, and not wasm, after weighing it:** our products are always on (devices talk all
+day), so wasm's scale-to-zero saves little in production, while native gives full speed, every
+crate (including sqlx's compiled query checks), long-lived state, ordinary debugging, and less
+Floor code (no host interface per service). The memory cost of a process per product is the one
+thing to measure (§6). If the server ever gets KVM, the same backends could move into Hyperlight
+micro-VMs without product changes, because the framework talks to floord through one protocol.
 
 ---
 
-## 4. The framework's shape
+## 4. The engine (in floord)
 
-### 4.1 A project
+### 4.1 What runs where
+
+```
+                 Internet (dashboards, apps, devices)
+                                │
+┌───────────────────────────────┴───────────────────────────────────┐
+│ floord                                                            │
+│  gateway ── checks the token and the route's permission           │
+│  broker · devices · queues · cron · ticks · realtime hub · notify │
+│  engine ── starts, feeds, swaps and stops backends                │
+└──────┬────────────────────────┬────────────────────────┬──────────┘
+       │ HTTP + Floor link      │                        │
+       │ (Unix sockets)         │                        │
+┌──────┴─────────┐     ┌────────┴────────┐      ┌────────┴────────┐
+│ sac            │     │ sl              │      │ sac-staging     │
+│ native binary  │     │ native binary   │      │ stopped when    │
+│ floor-app@ unit│     │ floor-app@ unit │      │ idle            │
+└──────┬─────────┘     └────────┬────────┘      └─────────────────┘
+       └────────── Postgres (each as its project's own role) ───────
+```
+
+- **One process per backend per environment.** Tokio handles concurrency inside it. One server
+  doesn't need more than one instance.
+- **The sandbox is systemd's**, which is on the box anyway and which `floor-app@` already uses:
+  its own user, `ProtectSystem=strict`, `PrivateTmp`, `NoNewPrivileges`, a system-call filter,
+  `MemoryMax` and `CPUQuota` from `floor.toml`, a task limit, and outbound network limited to
+  Postgres, floord's sockets and the hosts the product lists. floord drives units over systemd's
+  D-Bus API; nothing new runs on the server.
+- **Logs** are the journal's, which the console's log explorer already reads.
+
+### 4.2 The protocol between floord and a backend
+
+Two Unix sockets per backend, owned by floord, readable only by that backend's user:
+
+- **HTTP** for requests. The gateway already proxies HTTP to apps; here it does so over a
+  socket. It adds the verified caller (`sub`, org, roles) as headers that only floord can set.
+  You can debug a backend with `curl --unix-socket`.
+- **The Floor link** for everything else: a small framed protocol (length-prefixed messages,
+  multiplexed by id). floord sends **triggers** (an MQTT message, a device event, a job, a cron
+  run, a tick, a Floor event), and the backend acks each one when its handler returns, so MQTT
+  QoS 1 stays at least once end to end. The backend makes **calls** (realtime publish, device
+  config and commands, MQTT publish, notify, AI, KV, blob URLs, secrets), and floord answers in
+  process, scoped to the caller's project.
+
+The database is the exception: the backend connects to Postgres directly as its project's role
+(`sac_app`), with a small pool the framework sets. That keeps queries as fast as any native app
+and lets sqlx check them at compile time.
+
+### 4.3 Lifecycle
+
+| Step | What the engine does |
+|---|---|
+| Deploy | Applies new migrations (a failure stops the deploy; the old version keeps serving), starts the new version on new sockets, waits for its health check, switches the gateway and the trigger subscriptions to it, then sends the old one `SIGTERM`: it finishes in-flight requests and acks, and stops |
+| Triggers during a swap | Held in a bounded buffer and delivered to the new version |
+| Crash | systemd restarts it; floord redelivers unacked triggers; the console shows the crash and its last log lines |
+| Idle environments | Staging and dev environments stop after `idle_stop` (default 15 min) and start on their next request or trigger. A Rust backend starts in milliseconds plus its first database connection |
+| Rollback | Same as deploy, to an earlier release |
+
+Ticks (`#[every]`), cron and jobs are scheduled by floord, not by timers inside the process. So
+they keep working across restarts and swaps, run exactly one at a time per environment, and need
+no leader lease.
+
+---
+
+## 5. The framework (what developers write)
+
+### 5.1 A project
 
 ```
 sac/
@@ -133,150 +214,129 @@ sac/
 │   ├── venues/
 │   │   ├── index.rs        GET, POST   /api/venues
 │   │   └── [id].rs         GET, PATCH, DELETE   /api/venues/:id
-│   ├── visits/
-│   │   ├── index.rs
-│   │   └── [id]/remarks.rs
+│   ├── visits/[id]/remarks.rs
 │   ├── gates/[id]/open.rs  POST /api/gates/:id/open
-│   └── edge/events.rs      the HTTPS fallback for Nanos
+│   └── reports/monthly.ts  optional: a TypeScript handler (5.8)
 ├── on/                     triggers from Floor
 │   ├── mqtt/events.rs      sac/+/events
-│   ├── mqtt/status.rs      sac/+/status
-│   └── device/online.rs    a device came online
-├── jobs/                   queue jobs, cron and ticks
+│   └── device/online.rs
+├── jobs/
 │   ├── ocr-sweep.rs        every 30 s
 │   └── media-retention.rs  0 */12 * * *
 ├── channels.rs             realtime channels and their message types
-├── permissions.rs          roles × resources × actions (one source for API and UI)
-├── src/                    shared Rust: models, domain logic (ingest, decide, plate matching)
-├── db/
-│   └── migrations/         0048_floor_sub.sql …  (sqlx-style, what `floor db migrate` reads)
-└── web/                    the React + Vite dashboard, unchanged
+├── permissions.rs          roles × resources × actions, for API and UI
+├── src/                    models and domain logic: ingest, decide, plate matching
+├── db/migrations/          sqlx-style .sql files
+└── web/                    React + Vite dashboard
     └── src/floor.gen.ts    generated: typed client, channels, permissions
 ```
 
-- `[id]` is a path parameter, `[...rest]` a catch-all, as in Next.js. Files under `src/` are not
-  routes.
-- The whole backend is **one crate and one component**. The file layout is for people; the
-  build turns it into one router. One component per route (as in Spin) would compile 200 copies
-  of serde and SQL glue.
-- A `build.rs` (crate `floor-build`) walks `api/`, `on/` and `jobs/` and generates the module
-  tree and a static router (`match` on segments, no regex). So `cargo build`, `cargo test` and
-  rust-analyzer work with nothing else installed.
+- `[id]` is a path parameter and `[...rest]` a catch-all, as in Next.js. Files under `src/` are
+  not routes.
+- A `build.rs` (crate `floor-build`) walks `api/`, `on/` and `jobs/` and generates the module tree
+  and a static router. Plain `cargo build`, `cargo test` and rust-analyzer work with nothing else
+  installed.
 
-### 4.2 A route
+### 5.2 A route
 
 ```rust
 // api/visits/[id]/remarks.rs  →  POST /api/visits/:id/remarks
 use floor::prelude::*;
-use crate::model::Remark;
 
 #[derive(Deserialize, Type)]
 pub struct Input {
     pub text: String,
 }
 
-#[post(can = "visits:remark")]          // checked by floord before the component runs
-pub fn post(cx: &Cx, id: Uuid, input: Json<Input>) -> Result<Remark> {
-    let remark: Remark = cx.db()
-        .query("insert into remarks (visit_id, author, text)
-                select $1, $2, $3 from visits where id = $1 and organization_id = $4
-                returning *")
-        .bind(id).bind(cx.user()?.id).bind(&input.text).bind(cx.org()?)
-        .one()?;                        // NotFound → 404 if the visit isn't this org's
-    cx.realtime().publish(channels::Visits, &VisitChange::Remarked { id })?;
+#[post(can = "visits:remark")]          // the gateway checks this before the request arrives
+pub async fn post(cx: Cx, id: Uuid, Json(input): Json<Input>) -> Result<Remark> {
+    let remark = sqlx::query_as!(Remark,
+        "insert into remarks (visit_id, author, text)
+         select $1, $2, $3 from visits where id = $1 and organization_id = $4
+         returning *",
+        id, cx.user().id, input.text, cx.org())
+        .fetch_optional(cx.db()).await?
+        .or_not_found()?;               // 404 if the visit isn't this org's
+    cx.realtime().publish(channels::Visits, &VisitChange::Remarked { id }).await?;
     Ok(remark)
 }
 ```
 
-- **Handlers are plain functions, not `async`.** Each request runs in its own instance, and
-  every host call (SQL, KV, publish) is async on floord's side: the instance waits, floord's
-  threads don't. So product code needs no async Rust at all, which is most of what makes Rust
-  hard for a TS team. When two queries should run at once, `cx.join(a, b)` does it; WASI 0.3's
-  native async can back that later without changing handlers.
-- **Inputs are extractors:** path params by name and type, `Json<T>`, `Query<T>`, `Form<T>`,
-  raw `Body`, headers. A body that doesn't parse is a `400` with the field, before the handler.
-- **Outputs:** any `Serialize + Type` value (JSON, `200`), `Created<T>` (`201`), `Redirect`,
-  `Stream` (files), `Response` for anything else. `Result` errors map to status codes.
+- **Handlers are `async`, on Tokio**, as in any Rust web server. The framework keeps the async
+  surface small: extractors in, one value out, `?` for errors. Developers rarely write more than
+  `.await` on a call.
+- **Inputs are extractors:** path params by name and type, `Json`, `Query`, `Form`, `Body` and
+  headers. A body that doesn't parse gets a 400 naming the field, before the handler runs.
+- **Outputs:** any `Serialize + Type` value (JSON, 200), `Created<T>` (201), `Redirect`,
+  `Stream` (files), or a raw `Response`. Errors map to status codes.
 - **Every route must say who may call it:** `public`, `signed_in`, `role = "…"` or
   `can = "resource:action"`. A route without one fails the build (street-lights checks this at
-  boot today; we check it at compile time). The route table carries this, so **floord checks
-  the token and the permission before it instantiates anything**: an unauthorized request costs
-  nothing.
+  boot; here it's checked at compile time). The route table goes into the manifest, so the
+  gateway rejects unauthorized requests before they reach the backend at all.
+- Under the hood it's hyper and a static router. Axum's extractor style is the model, but the
+  framework doesn't expose Axum, so it can change underneath.
 
-### 4.3 Triggers
+### 5.3 Triggers and background work
 
 ```rust
 // on/mqtt/events.rs
-#[mqtt("+/events", qos = 1)]            // inside the project's prefix: sac/+/events
-pub fn events(cx: &Cx, msg: Mqtt<EdgeEvents>) -> Result<()> {
-    let decisions = ingest::batch(cx, msg.device(), &msg.body)?;   // tx + advisory lock
+#[mqtt("+/events", qos = 1)]            // within the project's prefix: sac/+/events
+pub async fn events(cx: Cx, msg: Mqtt<EdgeEvents>) -> Result<()> {
+    let decisions = ingest::batch(&cx, msg.device(), &msg.body).await?;   // tx + advisory lock
     for d in decisions.opens() {
-        cx.devices().command(d.device, "open_gate", &d.args)?;     // Floor tracks the ack
+        cx.devices().command(d.device, "open_gate", &d.args).await?;     // Floor tracks the ack
     }
     Ok(())
 }
 
-// jobs/ocr-sweep.rs
-#[every("30s")]
-pub fn ocr_sweep(cx: &Cx) -> Result<()> { … }
+#[every("30s")]   pub async fn ocr_sweep(cx: Cx) -> Result<()> { … }
+#[device(online)] pub async fn online(cx: Cx, dev: Device) -> Result<()> { … }
 
-// on/device/online.rs
-#[device(online)]
-pub fn online(cx: &Cx, dev: Device) -> Result<()> { … }
+// For in-memory engines: one per environment, started after the old version stops
+#[background]
+pub async fn priority_arbiter(cx: Cx, stop: Stop) -> Result<()> { … }   // STS' 1 Hz loop
 ```
 
 | Trigger | Delivered by | Replaces in products |
 |---|---|---|
-| `#[get]`, `#[post]`, … | the gateway | Hono/Nest routers |
-| `#[mqtt("…")]` | floord's broker, in-process (a function call, not a socket) | each API's long-lived MQTT client, the bridge, EMQX REST calls |
-| `#[device(online \| offline \| claimed)]`, `#[floor("message.received")]` | floord's events, in-process | webhooks to our own backends |
-| `#[job(queue = "…")]` | the queue (retries with backoff) | ad-hoc `setInterval` retries |
-| `#[cron("0 2 * * *")]` | floord's cron (Asia/Karachi) | the street-lights scheduler container |
-| `#[every("2s")]` | a new tick in floord: one run at a time, skipped if the last is still going | `setInterval` loops, leader leases |
+| `#[get]`, `#[post]`, … | the gateway | Hono and Nest routers |
+| `#[mqtt("…")]` | floord's broker, over the Floor link | each API's own MQTT client and bridge, EMQX REST calls |
+| `#[device(online \| offline \| claimed)]`, `#[floor("message.received")]` | floord's events | webhooks to our own backends |
+| `#[job(queue = "…")]`, `#[cron("0 2 * * *")]` | queues and cron (Asia/Karachi) | the street-lights scheduler container, ad-hoc retries |
+| `#[every("2s")]` | floord's ticks: one run at a time, skipped if the last is still running | `setInterval` loops, leader leases |
+| `#[background]` | the process itself, started by the framework | long-lived engines (STS' arbiter), in-memory caches |
 
-Ingest rules (Timescale writes) stay as Floor config, not product code: street-lights' and
-STS' ingest processes go away with no framework code at all.
+Ingest rules (Timescale writes) stay as Floor config, so the ingest processes in street-lights
+and STS go away with no framework code.
 
-### 4.4 Floor's services, typed
+### 5.4 Floor's services, typed
 
-`Cx` is the one handle. Every method maps to a WIT function that floord implements in-process
-for the caller's project, so tenancy is enforced by floord, not by product code.
+`Cx` is the single handle:
 
-| `cx.` | Does | WIT today? |
+| `cx.` | Does | Through |
 |---|---|---|
-| `db()` | parameterised queries, rows into `#[derive(Row)]` types, `tx(\|tx\| …)` with rollback when the invocation ends | **new: `sql`** |
-| `kv()`, `cache()` | KV with TTL (nonces, leases, rate limits) | `kv` yes; cache new |
-| `blob()` | put, get, presigned URLs | **new** |
-| `queue()` | enqueue, delay | yes |
-| `realtime()` | publish on typed channels | yes (`app:` only) |
-| `devices()` | desired config, commands with acks, presence, revoke | **new** |
-| `mqtt()` | publish raw (retained, QoS) inside the project's prefix | **new** |
-| `notify()` | email, WhatsApp, push, templates | **new** |
-| `ai()` | chat, OCR | **new** |
-| `user()`, `org()`, `can()` | the caller, checked by floord: `sub`, org, roles, permissions | **new: `caller`** |
-| `config()`, `secret()` | variables and secrets | yes |
-| `fetch()` | outbound HTTP (public addresses only) | yes (`wasi:http`) |
-| `log` / `tracing` | lines in the invocation's log | yes |
+| `db()` | a sqlx pool as the project's role; `query!` checked at compile time; transactions, advisory locks, pgvector, `time_bucket` | Postgres directly |
+| `user()`, `org()`, `can()` | the caller, already verified by the gateway | request headers set by floord |
+| `realtime()` | publish on typed channels | Floor link |
+| `devices()`, `mqtt()` | desired config, commands with acks, presence, revoke; raw publish within the prefix | Floor link |
+| `kv()`, `blob()` | KV with TTLs (nonces, leases); presigned upload and download URLs | Floor link |
+| `queue()` | enqueue, delay | Floor link |
+| `notify()`, `ai()` | email, WhatsApp, push, templates; chat and OCR | Floor link |
+| `config()`, `secret()` | the environment's variables and secrets | Floor link at start |
+| `http()` | outbound HTTP to the hosts listed in `floor.toml` | a shared client |
+| `tracing` | log lines, spans per request and trigger | the journal |
 
-**The database.** floord keeps one small pool per project database, as the project's own role,
-and shares it across invocations, instead of every Bun process holding 10–20 connections.
-Statements get the invocation's remaining time as their timeout. Rows cross the boundary as
-typed values (no JSON round trip). Advisory locks, pgvector, `time_bucket` and triggers work
-unchanged: it's the same Postgres, through SQL.
+**Migrations** are plain SQL in `db/migrations/` and ship inside the release file. floord applies
+them before starting the new version. A migration must also work with the version before it (add
+first, remove a release later), because the old version serves until the swap. The products'
+Drizzle and Prisma migrations are already SQL and can be kept as the starting history or squashed
+into one baseline for the rewrite.
 
-**Migrations** are plain SQL in `db/migrations/` (sqlx-style names, which `floor db migrate`
-already reads). They go in the release file. On deploy floord applies new ones before
-activating the new version; a failing one fails the deploy and the old version keeps serving.
-Rule: a migration must work with the version before it (add first, remove a release later),
-because requests in flight finish on the old version. SAC's 48 Drizzle migrations and
-street-lights' 56 Prisma ones are already SQL files and carry over as they are.
+**Types from the database:** sqlx's `query!` and `query_as!` check every query against the
+schema at compile time. `floor db prepare` writes sqlx's offline data from the dev database, so
+CI builds without a database connection, and a wrong column fails the build.
 
-**Types from the database.** Phase 1: `#[derive(Row)]` structs written by hand, checked at
-runtime with a clear error. Later, `floor db check` (in CI) prepares every query against a
-throwaway database with the migrations applied and fails the build on a wrong column or type,
-the way sqlx's offline mode does, but without a database connection at compile time.
-
-### 4.5 Realtime and permissions, declared once
+### 5.5 Realtime and permissions, declared once
 
 ```rust
 // channels.rs
@@ -286,20 +346,20 @@ channel!(Visits = "visits", VisitChange);
 // permissions.rs
 permissions! {
     roles: [admin, guard, user, group_admin],
-    visits:   { read: [admin, guard, group_admin], remark: [admin, guard] },
-    persons:  { read: [admin, guard], write: [admin] },
-    …
+    visits:  { read: [admin, guard, group_admin], remark: [admin, guard] },
+    persons: { read: [admin, guard], write: [admin] },
 }
 ```
 
-Both generate Rust (for `#[post(can = …)]` and `cx.can()`) and TypeScript (typed subscribe and
-the UI's `can()`), so SAC's `permissions.ts` stops being shared by hand. Dashboards keep
-listening through floord's hub as they can today; preview frames and other binary streams go
-from the device's MQTT topic to the hub without passing through product code.
+Both generate Rust (for `#[post(can = …)]` and `cx.can()`) and TypeScript (typed `subscribe` and
+the UI's `can()`), so SAC's `permissions.ts` no longer has to be copied by hand. Dashboards listen
+through floord's hub. Preview frames and other binary streams go from the device's topic to the
+hub without passing through product code. A backend that really needs its own WebSocket (STS'
+commands) can have one: the gateway proxies the upgrade like any request.
 
-### 4.6 The dashboard's typed client
+### 5.6 The dashboard's typed client
 
-`floor build` (and `floor dev`) writes `web/src/floor.gen.ts`:
+`floor build` and `floor dev` write `web/src/floor.gen.ts`:
 
 ```ts
 import { api, channels, can } from './floor.gen'
@@ -310,72 +370,27 @@ floor.realtime.subscribe(channels.lanes, (card) => …)             // card: Lan
 if (can(user, 'visits:remark')) …
 ```
 
-- How: the same crate also builds natively (for tests, below). A native run of it prints the
-  route table and every input/output type, through `#[derive(Type)]` (specta), and `floor
-  build` turns that into TypeScript types, a fetch client and an OpenAPI file. Nothing is
-  hand-written and nothing can drift: a renamed field breaks `tsc` in `web/`.
-- It uses `@inlights/floor`'s `FloorSignIn` for the token, and is plain functions, so TanStack
-  Query (SAC) or the existing fetch modules (street-lights) wrap it as they like.
-- Optional zod schemas for forms come from the same types.
-- **Logic both sides need** (plate matching, access rules): it lives in Rust under `src/`, and
-  the UI either keeps a TS copy checked against the same test-vector files (SAC already has
-  them), or calls the API. Compiling it to browser wasm is possible but not worth it at first.
+- How: the built binary describes itself (`<binary> --describe` prints the route table, triggers,
+  channels and every input and output type through `#[derive(Type)]`, using specta). `floor build`
+  turns that into TypeScript types, a fetch client, OpenAPI and optional zod schemas. The same
+  output becomes the release manifest. If a field is renamed, `tsc` fails in `web/`.
+- It uses `@inlights/floor`'s `FloorSignIn` for the token, and it's plain functions, so TanStack
+  Query or a fetch module can wrap it.
+- **Logic both sides need** (plate matching, access rules) lives in Rust under `src/`. The UI keeps
+  a TS copy checked against the same test-vector files (SAC already has them), or asks the API.
 
-### 4.7 JS and TS handlers (optional)
-
-A file `api/reports/monthly.ts` may sit next to the `.rs` files:
-
-```ts
-import { db, blob } from 'floor:app'          // the same WIT, through jco bindings
-export const GET = route({ can: 'reports:read' }, async (cx, { query }) => { … })
-```
-
-`floor build` compiles every TS handler of the project into **one** JS component (with jco and
-ComponentizeJS, or the experimental QuickJS build), and the route table sends those paths to it.
-The Rust and TS components share the project, its database pool, KV, channels and types.
-
-| | Rust handlers | TS handlers in wasm |
-|---|---|---|
-| Component size | ~1–4 MB for a whole backend | ~8 MB for the SpiderMonkey engine (StarlingMonkey), ~0.75 MB on QuickJS (experimental) |
-| Speed | close to native | an interpreter in wasm: several times slower on CPU work |
-| Memory per request | what the handler uses | the JS engine's heap on top |
-| npm | none | pure-JS packages only; nothing using `node:` built-ins, Bun APIs or native addons |
-| Maturity | Wasmtime and wit-bindgen are solid | ComponentizeJS is younger; a memory-growth report in long runs is open |
-| Types to the dashboard | generated | generated from the same WIT and TS types |
-
-**Recommendation:** Rust is the default and the only thing built at first. TS handlers come in
-the last phase, only if a real need shows up (a pure-JS library we don't want to port), and
-never on hot paths (MQTT, gate decisions). Python and other languages: anything that builds a
-WASI component against `inlights:floor` already runs, but we won't write SDKs for them. The
-"any language in one folder" idea is kept through components and WIT, not through a process per
-language.
-
-### 4.8 Native, when wasm is the wrong tool
-
-The same crate builds natively with `--features native`. Then `Cx` talks to floord over a local
-socket (the same WIT calls, as RPC) and `floor build` packs a binary that runs as an app under
-`floor-app@.service`. That's for:
-
-- **tests** (`cargo test` with a real Postgres and a fake host that records realtime, notify and
-  commands: Loco's idea);
-- **a crate that won't build for wasm** (threads, raw sockets, C libraries);
-- **work that must hold state in memory at a fast rate**, like STS' 1 Hz priority arbiter with
-  signed leases every 2 s. It might fit `#[every("1s")]` with its state in KV; if not, it runs
-  native.
-
-Native costs a process (a Rust binary is ~10–20 MB idle, still far below Bun) and loopback hops,
-so it's the exception, chosen per backend in `floor.toml`.
-
-### 4.9 floor.toml and the release file
+### 5.7 floor.toml and the release file
 
 ```toml
 project = "sac"
 
-[backend]                                 # the framework's target
-mount = "access-control.inlights.ai/api"  # path-mounted: SPA and API on one hostname, no CORS
-memory_mb = 64                            # per request
-timeout = "15s"
-# mode = "native"                         # the exception (4.8)
+[backend]
+name = "api"
+mount = "access-control.inlights.ai/api"   # one hostname for the SPA and the API, no CORS
+memory_mb = 256                            # the process's limit
+cpu = 1.0
+outbound = ["graph.facebook.com"]          # hosts it may call; none by default
+idle_stop = "15m"                          # environments only; production never stops
 
 [[sites]]
 name = "dashboard"
@@ -385,141 +400,168 @@ hostname = "access-control.inlights.ai"
 spa = true
 ```
 
-`floor build` produces one `.floor` file:
-
 ```
 sac-1.5.0+3f2c1ab.floor
-├── floor.json            manifest: targets, routes (method, path, auth), triggers, channels
-├── backend/api.wasm      the Rust component (precompiled by floord on upload, not at boot)
-├── backend/api-js.wasm   only if there are TS handlers
-├── backend/migrations.tar
+├── floor.json              manifest: targets, routes (method, path, auth), triggers, channels
+├── apps/api.tar.gz         the binary (x86_64 Linux) and the TS bundle, if there is one
+├── apps/api.migrations.tar
 └── sites/dashboard.tar.gz
 ```
 
-This adds a `backend` kind to the format the deploys work is defining (`crates/bundle`); that
-work owns the format, and this needs agreeing with it. A `backend` deploy is: apply migrations,
-precompile, register routes and triggers, activate, in that order, with rollback to the
-previous version as today.
+A framework backend is an `app` part with a richer manifest, so it builds on the format the
+deploys work is defining in `crates/bundle` rather than adding a new kind. The manifest fields
+(routes, triggers, channels, migrations) need agreeing with that work.
 
-Path-mounted targets (one hostname, SPA at `/`, API at `/api`) were also on SAC's list of Floor
-gaps.
+### 5.8 TypeScript handlers
 
-### 4.10 Local dev
+A file like `api/reports/monthly.ts` can sit next to the `.rs` files:
+
+```ts
+import { db, blob } from 'floor:app'          // the same Floor API, typed from the same manifest
+import type { Report } from '../../web/src/floor.gen'
+
+export const GET = route({ can: 'reports:read' }, async (cx, { query }) => { … })
+```
+
+When a project has `.ts` handlers, the framework compiles in a V8 isolate (through `deno_core`,
+as Supabase's edge-runtime does) and `floor build` bundles the TS into the binary. The TS
+handlers run **inside the same process** as the Rust ones:
+
+- **One process, both languages.** TS handlers share the database pool, the Floor link and the
+  route table. `floor:app` calls are Rust functions exposed to JS, so `db.query` runs on sqlx.
+- **JIT speed:** V8 compiles hot code, so TS handlers run at Node or Bun speed, not interpreter
+  speed.
+- **Types:** TS handlers get the same generated types as the dashboard, and their own inputs and
+  outputs go into the same client.
+- **npm:** pure-JS packages and Web APIs (`fetch`, `URL`, `crypto.subtle`, streams). Nothing that
+  needs `node:` built-ins, Bun APIs or native addons, unless we later add Deno's Node layer.
+- **Cost:** V8 adds tens of MB to the binary and some memory to the process (to measure), so it's
+  only compiled in when a project has TS files.
+- **Use it for** glue code, quick features, or a pure-JS library we don't want to port. Keep hot
+  paths (MQTT handlers, gate decisions) in Rust.
+
+A lighter engine (QuickJS through `rquickjs`, as AWS's experimental LLRT does) is the fallback if
+V8's size or memory turns out too high.
+
+### 5.9 Local dev
 
 ```bash
 floor new sac                 # the layout above, from a template
 floor dev                     # everything below, one command
 floor new route visits/[id]/remarks --post
-floor test                    # cargo test, native, against a local Postgres
+floor test                    # cargo test against a local Postgres and a fake Floor link
 ```
 
 `floor dev`:
 
-1. points at a dev floord: the local one (`deploy/compose.yml` + `cargo run -p floord`), or the
-   project's `dev` environment on floor.inlights.ai (cheap now: a wasm backend in an
-   environment costs megabytes, so every developer can have one);
-2. watches `api/`, `on/`, `jobs/`, `src/`, `db/`: rebuilds the component (incremental, dev
-   profile), uploads it as a dev version and swaps it in; applies new migrations; regenerates
-   `floor.gen.ts` so Vite's HMR picks up type changes;
-3. runs Vite for `web/` with `/api` proxied to floord;
-4. prints each invocation (route, status, time, SQL count) as it happens, and links to the
-   console's worker logs.
+1. connects to a dev floord: the local one (`deploy/compose.yml` and `cargo run -p floord`) or
+   the project's `dev` environment on floor.inlights.ai, over an authenticated tunnel. Either way
+   the backend on your laptop gets that environment's requests, MQTT messages and ticks, and its
+   database;
+2. watches the crate, rebuilds incrementally and restarts the process (a Rust backend restarts
+   in well under a second; `subsecond` hot-patching can come later); applies new migrations;
+   regenerates `floor.gen.ts` so Vite's HMR picks up type changes;
+3. runs Vite for `web/` with `/api` proxied to the backend;
+4. prints each request and trigger with its status, time and SQL count.
+
+It runs on Windows too: in dev the link uses TCP on localhost instead of Unix sockets. Release
+builds target x86_64 Linux in CI (or `cargo zigbuild` from a laptop).
+
+`floor test` (Loco's idea) runs handlers natively against a real Postgres with migrations applied
+and a fake Floor link that records publishes, commands and messages, so a test can assert "this
+event opened gate 3 and published a lane card".
 
 ---
 
-## 5. Footprint on the 4 GB server
+## 6. Footprint on the 4 GB server
 
-The figures below are estimates from Floor's own worker numbers and typical runtimes. **Phase F0
-measures them on a real SAC route before anything else is built.**
+Estimates, to be replaced by F0's measurements. No reliable published figure exists for an idle
+Rust web server with a database pool, so ours must be measured.
 
-| | Bun/Node per product (today) | Floor framework (wasm in floord) |
-|---|---|---|
-| Processes | 1–3 per product (API, ingest, scheduler) | 0 new: inside floord |
-| Idle memory | 200–300 MB (street-lights' API, its docs); SAC capped at 512 MB | compiled code of one component, ~5–20 MB |
-| Under load | the JS heap grows and stays | + the memory of requests in flight (a few MB each), freed after |
-| DB connections | a pool per process (SAC: 10) | one shared pool per project in floord, a few connections (each Postgres backend is several MB) |
-| MQTT, realtime, ingest | each product's own client, hub and process | floord's, already running |
-| A staging environment | another set of processes | another component, megabytes |
-| CPU | JIT, fast once warm; GC pauses | Rust in wasm ~1.1–1.5× native on compute, no GC; JSON in serde; in-process host calls instead of network hops |
-| Cold start | process boot, seconds | instantiation with a pooling allocator, microseconds; compile once at deploy |
+| | Bun/Node per product (today) | Native engine (estimate) | Wasm in floord (for reference) |
+|---|---|---|---|
+| Processes | 1–3 (API, ingest, scheduler) | 1 per backend per environment | 0 |
+| Idle memory | 200–300 MB (street-lights' docs); SAC capped at 512 MB | ~5–20 MB; + V8 if TS handlers | ~5–20 MB of compiled code |
+| Under load | the JS heap grows and stays | grows with requests in flight, returned to the OS | a few MB per request, freed |
+| CPU | JIT, fast once warm; GC pauses | native, no GC | ~1.5–2.5× slower than native on compute |
+| DB connections | a pool per process (SAC: 10) | a small pool per backend (e.g. 4) | one shared pool per project |
+| MQTT, realtime, ingest | each product's own | floord's | floord's |
+| A staging environment | another set of processes | stopped when idle, starts in ms | megabytes |
 
-On today's server that's the difference between "three products need ~1 GB of JS runtimes
-before they do anything" and "three products fit in floord's existing ~100–200 MB plus tens of
-MB". The rest of the box stays for Postgres, which is what the products actually lean on.
+At about five products, each with staging, the estimate is ~50–200 MB of backend processes,
+against ~1–1.5 GB for today's JS runtimes, leaving the box to Postgres. If the measured cost per
+process is higher than expected, two levers remain: link the framework runtime as one shared
+library so its code is in memory once for every backend (Floor builds every product with the same
+pinned toolchain), and use jemalloc to return freed memory.
 
-Runtime work this needs (part of F1): turn on Wasmtime's pooling allocator with copy-on-write
-memory images (the feature is compiled in, not configured), and store precompiled components
-so floord doesn't compile each active version at boot.
+**F0's gates**, measured on the Lightsail server against SAC's Bun API:
 
-F0's gates, against SAC's current Bun API on the same box:
+- idle memory (PSS) per backend ≤ 25 MB, and ≤ 60 MB with TS handlers compiled in;
+- p50 and p99 for a list route and for the MQTT → `open_gate` path well below Bun's;
+- a deploy swap drops no requests and no MQTT messages;
+- an idle environment answers its first request in < 300 ms (start + first DB connection);
+- a rebuild and restart in `floor dev` < 10 s for a SAC-sized crate.
 
-- idle cost per product backend ≤ 25 MB;
-- p50 and p99 for a list route and the MQTT → `open_gate` path no worse than Bun's;
-- instantiation overhead < 100 µs at p99;
-- first request after a deploy < 50 ms (precompiled);
-- a full rebuild in `floor dev` < 10 s for a SAC-sized crate.
-
-If a gate fails, we learn it in a week and change course (for example, native as the default
-mode with the same API).
+The spike also builds the same path as a wasm worker, so the choice between the two is made on
+numbers.
 
 ---
 
-## 6. Risks
+## 7. Risks
 
 | Risk | Mitigation |
 |---|---|
-| Rust is slower to write than TS for the team | sync handlers (no async), extractors, generated clients, `floor new` generators; typed end-to-end removes a class of bugs we fix today; port SAC route by route, not in one go |
-| Crates that don't build for wasm (sockets, threads, tokio) | everything I/O goes through `Cx` anyway; outbound HTTP through `wasi:http`; native mode for the rest |
-| Product code inside floord | each request is its own sandbox with memory and time limits (already true for workers); host functions are Floor's code, reviewed like any other; the alternative (a process per product) is what we're leaving |
-| Compile times as the crate grows | one crate, dev profile with `opt-level = 1`, incremental; split domain logic into a second crate if it hurts |
-| Losing what the TS ecosystem gave for free (Better Auth, zod, Drizzle) | Floor OIDC replaces Better Auth (SAC is already halfway); serde + `Type` replace zod; SQL replaces Drizzle; generated zod for forms |
-| WASI 0.3 and ComponentizeJS still young | start on WASI 0.2 with sync handlers (works today); JS handlers last and optional |
-| The `.floor` format is being changed by another session | the `backend` kind is a proposal to that work, merged after it lands |
+| Rust is slower to write than TS for the team | extractors, `?` errors, generated clients, `floor new` generators, typed SQL; typed end to end removes a class of bugs we fix today; TS handlers for glue |
+| A process per backend costs more than measured | the shared-library and allocator levers in §6; wasm stays available for small backends |
+| A product bug takes its process down | systemd restarts it in milliseconds; unacked triggers are redelivered; other products and Floor are untouched |
+| Sandbox gaps (a process can do more than a wasm instance) | systemd hardening, a system-call filter, outbound hosts allow-listed, its own database role; products are ours; gVisor or Hyperlight later if we ever run untrusted code |
+| Release builds from Windows laptops | CI builds releases; `floor dev` runs natively on Windows |
+| `deno_core` and V8 updates | only compiled in for TS projects; pinned versions; QuickJS as the fallback |
+| The `.floor` format is changing elsewhere | the backend is an `app` part; the manifest fields are a proposal to that work |
 
 ---
 
-## 7. Phases
+## 8. Phases
 
-Each phase ends with something running. Floor's phase numbers continue after this plan is
+Each phase ends with something running. Floor's own phase numbers continue after this plan is
 accepted; the F-numbers are for this plan.
 
 | Phase | Scope | Done when |
 |---|---|---|
-| **F0 Spike** (~1 week) | One SAC list route and the MQTT events → `open_gate` path, hand-written against an `sql` host function, in floord; the same routes on Bun; measured | the gates in §5 have numbers, and we decide go / change course |
-| **F1 Host** | WIT `inlights:floor@0.2.0`: `sql` (queries, transactions), `blob`, `devices`, `mqtt`, `notify`, `ai`, `caller`, cache; pooling allocator and precompiled components; MQTT and device-event triggers and `every` ticks in the runtime | `examples/workers/hello` uses every interface; triggers have tests |
-| **F2 The crate** | `floor` (absorbing `floor-sdk`): `Cx`, extractors, errors, `#[get]`…`#[every]`, `permissions!`, `channel!`; `floor-build` file router; auth checked by floord from the route table; native build with a test host | a sample backend with routes, a trigger and a job passes `cargo test` and runs in floord |
-| **F3 Release and deploy** | the `backend` target in `floor.toml` and the `.floor` file; migrations applied on deploy; path-mounted targets | a push deploys the sample backend and its site from one `.floor` file, with migrations, and rolls back |
-| **F4 Typed client** | route table and types → `floor.gen.ts`, OpenAPI, optional zod; typed channels and `can()` | the sample dashboard calls every route through the generated client and `tsc` catches a renamed field |
-| **F5 Dev loop** | `floor new`, `floor new route`, `floor dev` (watch, swap, migrate, regenerate, Vite proxy, invocation stream), `floor test` | edit a route → the dashboard sees the change in under 10 s |
-| **F6 SAC** | port SAC behind the same hostname, a domain at a time: the gateway sends ported paths to the component and the rest to the Bun app until it's empty; MQTT ingest and decide first (the hot path), then directory, visits, devices, groups; Better Auth retired for Floor OIDC; then the Bun process goes | SAC runs with no Bun process; its memory and latency are compared with F0's numbers |
-| **F7 `floor db check`** | queries checked against the migrations in CI | a wrong column fails CI |
-| **F8 TS handlers** (only if needed) | one JS component per project from `api/**/*.ts`, the same `floor:app` API | a TS route and a Rust route share a table and a channel in one release |
-| **Later** | street-lights (when 8c resumes) and STS on the framework; STS' priority engine tested on `every("1s")` or run native | |
+| **F0 Spike** (~1 week) | One SAC list route and the MQTT events → `open_gate` path as a hand-written native backend behind floord over a Unix socket; the same as a wasm worker; the same on Bun; measured on the server | the §6 gates have numbers, and we decide |
+| **F1 Engine** | In floord, alongside the deploys work: backends as `floor-app@` units driven over D-Bus, the sandbox profile, HTTP over Unix sockets in the gateway, the Floor link (triggers with acks, calls), MQTT and device-event subscriptions, ticks, migrations before start, swaps with buffered triggers, idle stop and start | a hand-written backend gets requests, MQTT messages and ticks, and swaps with nothing lost |
+| **F2 The crate** | `floor`: `Cx`, extractors, errors, `#[get]`…`#[background]`, `permissions!`, `channel!`, the `build.rs` file router, sqlx wiring, graceful shutdown, `--describe`; `floor test` | a sample backend with routes, a trigger, a tick and a job passes `floor test` and runs on Floor |
+| **F3 Release and deploy** | the manifest in `.floor`, path-mounted targets, rollback | one push deploys the backend and its site from one `.floor` file, with migrations, and rolls back |
+| **F4 Typed client** | `floor.gen.ts`, OpenAPI, zod, typed channels and `can()` | `tsc` catches a renamed field |
+| **F5 Dev loop** | `floor new`, `floor dev` (tunnel to a dev environment, rebuild and restart, migrations, codegen, Vite), Windows | an edited route reaches the dashboard in under 10 s |
+| **F6 SAC on the framework** | a rewrite of SAC's backend, cut over one area at a time behind its hostname: the MQTT ingest and gate decision first, then directory, visits, devices, groups, edge API; Better Auth replaced by Floor OIDC; then the Bun process goes | SAC runs with no Bun process; memory and latency compared with F0 |
+| **F7 TS handlers** | V8 through `deno_core` in the backend, `floor:app` for JS, TS bundling, TS types in the client | a TS route and a Rust route share a table and a channel in one release |
+| **Later** | street-lights (when 8c resumes) and STS (its arbiter as `#[background]`) rewritten on the framework; Hyperlight micro-VMs if the server gets KVM | |
 
-**The first product is SAC.** It's being moved to Floor now, it uses almost every Floor
-service (devices, MQTT, realtime, files, OCR, WhatsApp, AI, OIDC), its hot path (event → gate
-decision) is where in-process MQTT triggers pay off most, and its dashboard already depends on a
-typed client, so it shows whether the generated one is good enough. Its Floor gaps (device
-token audience, service-client broker sign-in, service-client revoke, path-mounted targets) are
-fixed in floord along the way, since the framework makes most of them disappear: a backend
-inside floord doesn't sign in to the broker at all.
+**The first product is SAC.** It's moving to Floor now and uses almost every Floor service
+(devices, MQTT, realtime, files, OCR, WhatsApp, AI, OIDC). Its hot path, an event leading to a
+gate decision, shows what triggers delivered by floord are worth. Its dashboard already relies
+on a typed client, so it shows whether the generated one is good enough. Most of its Floor gaps
+disappear: a backend fed by floord never signs in to the broker, and path-mounted targets are
+part of F3.
 
-The port is gradual on purpose: at every step SAC works, half on Bun and half on the
-framework, behind one hostname.
+Rewriting doesn't mean switching over in one go: cutting over one area at a time behind the same
+hostname keeps SAC working at every step and lets each area be checked against the old one.
 
 ---
 
-## 8. Decisions for review
+## 9. Decisions for review
 
-1. **Wasm in floord by default, native as the exception.** (Alternative: native Rust apps under
-   `floor-app@` by default, which is simpler to debug but costs a process per product.)
-2. **Sync handlers** on WASI 0.2 now, `cx.join` for concurrency, WASI 0.3 underneath later.
-3. **One crate and one component per backend**, file routes generated by `build.rs`.
-4. **Auth declared on every route and checked by floord** before the component runs.
-5. **Plain SQL with typed rows**, no ORM; checked queries later.
-6. **TS handlers last and optional;** no Python or other language SDKs.
-7. **SAC first**, ported gradually behind one hostname.
-8. **The name.**
+1. **Native processes run by floord** as the default, with systemd as the sandbox. Wasm stays
+   for small workers. Hyperlight later, if the server gets KVM.
+2. **floord schedules triggers, cron and ticks**; processes only handle them. `#[background]`
+   for the rare in-memory engine.
+3. **One crate and one binary per backend**, with file routes generated by `build.rs`.
+4. **Auth declared on every route** and checked by the gateway before the request arrives.
+5. **sqlx with compile-time-checked SQL**, connecting as the project's own role. No ORM.
+6. **TypeScript handlers in a V8 isolate inside the same process**, compiled in only when used.
+7. **SAC first**, rewritten and cut over one area at a time.
+8. **The names** of the framework and the engine.
 
 ---
 
@@ -529,10 +571,13 @@ framework, behind one hostname.
 - iii: [README](https://cdn.jsdelivr.net/gh/iii-hq/iii@main/README.md), [docs index](https://docs.iii.dev/docs/llms.txt)
 - Spin 3: [Announcing Spin v3.0](https://spinframework.dev/blog/announcing-spin-3), [The New Stack](https://thenewstack.io/webassembly-gets-polyglot-development-boost-in-spin-3-0/)
 - Encore: [Encore for TypeScript](https://encore.dev/blog/encore-for-typescript), [Rust runtime](https://encore.dev/blog/rust-runtime)
-- Shuttle: [shutdown notice](https://docs.shuttle.dev/docs/shuttle-shutdown.md)
-- Nitric: [v1 release](https://nitric-website-4ylokpljx-nitrictech.vercel.app/blog/v1-release)
-- Loco: [loco.rs docs](https://loco.rs/llms-full.txt), [0.16 release](https://github-users.yhajoa.workers.dev/loco-rs/loco/releases/tag/v0.16.0)
-- Leptos and Dioxus: [leptos on docs.rs](https://docs.rs/crate/leptos/latest), [Dioxus 0.7 RC notes](https://newreleases.io/project/github/DioxusLabs/dioxus/release/v0.7.0-rc.1)
-- WASI 0.3: [wasi.dev](https://wasi.dev/releases/wasi-p3)
-- ComponentizeJS: [GitHub](https://github.com/bytecodealliance/componentizejs), [QuickJS build thread](https://bytecodealliance.github.io/zulip-archive/stream/387620-ComponentizeJS/topic/componentize-js.20backed.20by.20.60quickjs.60.html), [memory growth thread](https://bytecodealliance.github.io/zulip-archive/stream/206238-general/topic/Continuous.20memory.20growth.20in.20jco.20component.html)
-- Floor: [workers.md](workers.md), [architecture.md](architecture.md), [deploys.md](deploys.md), [data.md](data.md), [realtime.md](realtime.md), [`wit/floor.wit`](../wit/floor.wit)
+- Shuttle: [shutdown notice](https://docs.shuttle.dev/docs/shuttle-shutdown.md); Nitric: [v1 release](https://nitric-website-4ylokpljx-nitrictech.vercel.app/blog/v1-release); Loco: [docs](https://loco.rs/llms-full.txt)
+- Leptos: [docs.rs](https://docs.rs/crate/leptos/latest); Dioxus: [0.7 RC notes](https://newreleases.io/project/github/DioxusLabs/dioxus/release/v0.7.0-rc.1)
+- Wasm speed: [Performance of WebAssembly runtimes in 2026](https://00f.net/2026/06/23/webassembly-runtimes-2026/); WASI 0.3: [wasi.dev](https://wasi.dev/releases/wasi-p3)
+- Hyperlight: [GitHub](https://github.com/hyperlight-dev/hyperlight), [0.0009-second micro-VMs](https://opensource.microsoft.com/blog/2025/02/11/hyperlight-creating-a-0-0009-second-micro-vm-execution-time/), [Nanvix](https://opensource.microsoft.com/blog/2026/01/28/hyperlight-nanvix-posix-support-for-hyperlight-micro-vms/), [Linux apps with Unikraft](https://www.cncf.io/blog/2026/11/09/run-linux-applications-in-hypervisor-isolated-micro-vms-with-hyperlight/)
+- Nested virtualization: [EC2 docs](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nested-virtualization.html), [The Register](https://www.theregister.com/software/2026/02/17/aws-adds-nested-virtualization-option-for-handful-for-ec2/4656942)
+- gVisor: [platforms](https://gvisor.dev/docs/architecture_guide/platforms), [Firecracker vs gVisor](https://fly.io/learn/firecracker-vs-gvisor/)
+- V8 isolates: [Supabase edge-runtime](https://supabase.com/blog/edge-runtime-self-hosted-deno-functions), [deno_core](https://docs.rs/deno_core)
+- JS engines: [Boa 0.21](https://boajs.dev/blog/2025/10/22/boa-release-21), [LLRT](https://github.com/awslabs/llrt), [ComponentizeJS](https://github.com/bytecodealliance/componentizejs)
+- Scripting: [Rhai benchmarks](https://rhai.rs/book/about/benchmarks.html); hot patching: [subsecond](https://docs.rs/subsecond/)
+- Floor: [workers.md](workers.md), [architecture.md](architecture.md), [deploys.md](deploys.md), [data.md](data.md), [realtime.md](realtime.md), [server.md](server.md)
