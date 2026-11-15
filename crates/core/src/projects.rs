@@ -1,4 +1,4 @@
-use floor_api::{CreateProject, Project, UpdateProject};
+use floor_api::{CreateEnvironment, CreateProject, Project, UpdateProject};
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -13,6 +13,8 @@ struct ProjectRow {
     name: String,
     hostnames: Vec<String>,
     color: Option<String>,
+    parent: Option<String>,
+    environment: String,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
 }
@@ -25,6 +27,8 @@ impl From<ProjectRow> for Project {
             name: r.name,
             hostnames: r.hostnames,
             color: r.color,
+            parent: r.parent,
+            environment: r.environment,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -35,7 +39,8 @@ impl From<ProjectRow> for Project {
 macro_rules! select_projects {
     ($tail:literal) => {
         concat!(
-            "SELECT p.id, p.slug, p.name, p.color, p.created_at, p.updated_at,
+            "SELECT p.id, p.slug, p.name, p.color, p.environment, p.created_at, p.updated_at,
+                    (SELECT pp.slug FROM core.projects pp WHERE pp.id = p.parent_id) AS parent,
                     COALESCE(array_agg(h.hostname ORDER BY h.hostname)
                              FILTER (WHERE h.hostname IS NOT NULL), '{}') AS hostnames
              FROM core.projects p
@@ -91,6 +96,64 @@ pub async fn create(db: &PgPool, input: CreateProject) -> Result<Project> {
     get(db, &input.slug).await
 }
 
+/// A new environment of a project: a project of its own, `<project>-<name>`, so it has its own
+/// database, devices, files, queues and secrets. It starts with the project's name and colour,
+/// and, unless told otherwise, each of the project's addresses as `<name>.<address>`.
+pub async fn create_environment(
+    db: &PgPool,
+    parent_slug: &str,
+    input: CreateEnvironment,
+) -> Result<Project> {
+    let parent = get(db, parent_slug).await?;
+    if parent.parent.is_some() {
+        return Err(Error::invalid(
+            "an environment can't have environments of its own",
+        ));
+    }
+    let name = input.name.trim().to_ascii_lowercase();
+    validate::environment(&name)?;
+    let slug = format!("{}-{name}", parent.slug);
+    validate::slug(&slug).map_err(|_| {
+        Error::invalid(format!(
+            "{slug} would be too long for a project name (32 at most); pick a shorter environment name"
+        ))
+    })?;
+    let hostnames = normalize_hostnames(input.hostnames.unwrap_or_else(|| {
+        parent
+            .hostnames
+            .iter()
+            .map(|h| format!("{name}.{h}"))
+            .collect()
+    }))?;
+
+    let id = Uuid::now_v7();
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        "INSERT INTO core.projects (id, slug, name, color, parent_id, environment)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(id)
+    .bind(&slug)
+    .bind(&parent.name)
+    .bind(&parent.color)
+    .bind(parent.id)
+    .bind(&name)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| match &e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => Error::conflict(format!(
+            "{} already has a {name} environment (or a project named {slug})",
+            parent.slug
+        )),
+        _ => e.into(),
+    })?;
+    insert_hostnames(&mut tx, id, &hostnames).await?;
+    tx.commit().await?;
+
+    tracing::info!(project = %parent.slug, environment = %name, %slug, "environment created");
+    get(db, &slug).await
+}
+
 pub async fn update(db: &PgPool, slug: &str, input: UpdateProject) -> Result<Project> {
     if let Some(name) = &input.name {
         validate::project_name(name)?;
@@ -129,6 +192,19 @@ pub async fn update(db: &PgPool, slug: &str, input: UpdateProject) -> Result<Pro
 }
 
 pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
+    let environments: Vec<String> = sqlx::query_scalar(
+        "SELECT c.slug FROM core.projects c JOIN core.projects p ON p.id = c.parent_id
+          WHERE p.slug = $1 ORDER BY c.slug",
+    )
+    .bind(slug)
+    .fetch_all(db)
+    .await?;
+    if !environments.is_empty() {
+        return Err(Error::conflict(format!(
+            "{slug} still has environments ({}); delete those first",
+            environments.join(", ")
+        )));
+    }
     let done = sqlx::query("DELETE FROM core.projects WHERE slug = $1")
         .bind(slug)
         .execute(db)

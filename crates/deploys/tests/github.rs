@@ -1,7 +1,7 @@
 //! The GitHub App against a fake GitHub that records every call (`DATABASE_URL` and `S3_*`;
-//! skipped without S3): a preview deployed from a pull request's run reports a check run, a
-//! GitHub deployment with statuses and one PR comment, and the signed `pull_request closed`
-//! webhook removes the preview.
+//! skipped without S3): a push to the staging branch deploys the staging environment and
+//! reports a check run and a GitHub deployment named after it, with statuses; webhooks are
+//! signed, and a closed pull request has no previews to remove.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -139,22 +139,35 @@ fn sign(secret: &str, body: &[u8]) -> String {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn reports_to_github_and_closes_previews(db: PgPool) {
+async fn reports_to_github_for_an_environment(db: PgPool) {
     let Some(s3) = s3_env() else {
         eprintln!("skipped: S3_* not set");
         return;
     };
-    let slug = format!("g{}", &Uuid::now_v7().simple().to_string()[20..]);
+    let root = format!("g{}", &Uuid::now_v7().simple().to_string()[20..]);
+    let prod_host = format!("dash.{root}.test");
     floor_core::projects::create(
         &db,
         CreateProject {
-            slug: slug.clone(),
+            slug: root.clone(),
             name: "GitHub test".into(),
-            hostnames: vec![],
+            hostnames: vec![prod_host.clone()],
         },
     )
     .await
     .unwrap();
+    // The staging environment, which the staging branch deploys.
+    let slug = floor_core::projects::create_environment(
+        &db,
+        &root,
+        floor_api::CreateEnvironment {
+            name: "staging".into(),
+            hostnames: None,
+        },
+    )
+    .await
+    .unwrap()
+    .slug;
 
     // One fake GitHub: Actions' OIDC keys and the REST API.
     let fake = Arc::new(Fake::default());
@@ -214,7 +227,6 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
         db.clone(),
         secrets.clone(),
         DeploysConfig {
-            preview_domain: Some("preview.test".into()),
             github_issuer: gh.clone(),
             github_audience: AUDIENCE.into(),
             apps: false,
@@ -249,18 +261,20 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
         Method::POST,
         &format!("/v1/projects/{slug}/repos"),
         &admin,
-        Body::from(json!({"repository": "inlights/dash"}).to_string()),
+        Body::from(
+            json!({"repository": "inlights/dash", "production_branch": "staging"}).to_string(),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
 
-    // A pull request's run signs in and deploys its preview.
+    // A push to staging signs in (naming the project in floor.toml) and deploys staging.
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
     let claims = json!({"iss": gh, "aud": AUDIENCE, "iat": now, "exp": now + 300,
-        "repository": "inlights/dash", "ref": "refs/pull/4/merge", "event_name": "pull_request"});
+        "repository": "inlights/dash", "ref": "refs/heads/staging", "event_name": "push"});
     let h = URL_SAFE_NO_PAD.encode(json!({"alg": "RS256", "kid": "k1"}).to_string());
     let c = URL_SAFE_NO_PAD.encode(claims.to_string());
     let sig = SigningKey::<rsa::sha2::Sha256>::new(oidc_key).sign(format!("{h}.{c}").as_bytes());
@@ -270,9 +284,10 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
         Method::POST,
         "/v1/deploy-tokens/github",
         &[("content-type", "application/json".into())],
-        Body::from(json!({"project": slug, "token": oidc}).to_string()),
+        Body::from(json!({"project": root, "token": oidc}).to_string()),
     )
     .await;
+    assert_eq!(t["project"], slug.as_str(), "{t}");
     let ci = [
         (
             "authorization",
@@ -286,7 +301,8 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
         &format!("/v1/projects/{slug}/deployments"),
         &ci,
         Body::from(
-            json!({"target": {"name": "dash", "kind": "site"}, "environment": "preview", "pr": 4,
+            json!({"target": {"name": "dash", "kind": "site", "hostname": prod_host},
+            "environment": "production", "branch": "staging",
             "commit": "abcdef1234567", "ci_url": "https://github.test/run/9"})
             .to_string(),
         ),
@@ -299,7 +315,7 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
         Method::PUT,
         &format!("/v1/projects/{slug}/deployments/{id}/site"),
         &[ci[0].clone()],
-        Body::from(site("<h1>pr 4</h1>")),
+        Body::from(site("<h1>staging</h1>")),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{d}");
@@ -308,11 +324,7 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
     let saw = |f: &dyn Fn(&Call) -> bool| fake.calls.lock().unwrap().iter().any(f);
     for _ in 0..100 {
         if saw(&|(_, p, _, v)| p.contains("/check-runs") && v["conclusion"] == "success")
-            && saw(&|(m, p, _, v)| {
-                m == "PATCH"
-                    && p.ends_with("/issues/comments/3001")
-                    && v["body"].as_str().unwrap_or("").contains("Ready")
-            })
+            && saw(&|(_, p, _, v)| p.ends_with("/statuses") && v["state"] == "success")
         {
             break;
         }
@@ -332,25 +344,24 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
     assert_eq!(created.2, "Bearer ghs_test");
     assert_eq!(created.3["name"], "Floor · dash");
     assert_eq!(created.3["head_sha"], "abcdef1234567");
-    // Reports run in the background: one check run, deployment and comment, never two.
+    // Reports run in the background: one check run and deployment, never two, and no
+    // pull-request comment.
     let posts = |p: &str| calls.iter().filter(|c| c.0 == "POST" && c.1 == p).count();
     assert_eq!(posts("/repos/inlights/dash/check-runs"), 1);
     assert_eq!(posts("/repos/inlights/dash/deployments"), 1);
-    assert_eq!(posts("/repos/inlights/dash/issues/4/comments"), 1);
+    assert!(!calls.iter().any(|c| c.1.contains("/comments")));
     let done = calls
         .iter()
         .find(|c| c.1.contains("/check-runs") && c.3["conclusion"] == "success")
         .expect("completed check");
-    assert_eq!(
-        done.3["details_url"],
-        format!("http://dash-{slug}-pr-4.preview.test")
-    );
+    assert_eq!(done.3["details_url"], format!("http://staging.{prod_host}"));
     let dep = calls
         .iter()
         .find(|c| c.1 == "/repos/inlights/dash/deployments")
         .expect("GitHub deployment");
-    assert_eq!(dep.3["environment"], "Preview #4 (dash)");
-    assert_eq!(dep.3["transient_environment"], true);
+    assert_eq!(dep.3["environment"], "Staging (dash)");
+    assert_eq!(dep.3["transient_environment"], false);
+    assert_eq!(dep.3["production_environment"], false);
     assert!(
         calls
             .iter()
@@ -358,23 +369,9 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
                 && c.3["state"] == "success"
                 && c.3["log_url"] == "https://github.test/run/9")
     );
-    let comments: Vec<_> = calls.iter().filter(|c| c.1.contains("/comments")).collect();
-    assert_eq!(comments[0].0, "POST");
-    assert_eq!(comments[0].1, "/repos/inlights/dash/issues/4/comments");
-    assert!(
-        comments[0].3["body"]
-            .as_str()
-            .unwrap()
-            .starts_with("<!-- floor-previews -->")
-    );
-    assert!(
-        comments.iter().skip(1).all(|c| c.0 == "PATCH"),
-        "one comment, edited"
-    );
-    let n_comments = comments.len();
     drop(calls);
 
-    // The webhook: a bad signature is refused; the PR closing removes the preview.
+    // The webhook: a bad signature is refused; a closed pull request has nothing to remove.
     let payload =
         json!({"action": "closed", "number": 4, "repository": {"full_name": "InLights/dash"}})
             .to_string();
@@ -403,56 +400,16 @@ async fn reports_to_github_and_closes_previews(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{r}");
-    // GitHub gets its answer at once; the previews go in the background.
-    assert_eq!(r["removing"], true);
-    let mut status = Value::Null;
-    for _ in 0..100 {
-        let (_, d) = call(
-            &app,
-            Method::GET,
-            &format!("/v1/projects/{slug}/deployments/{id}"),
-            &admin,
-            Body::empty(),
-        )
-        .await;
-        status = d["status"].clone();
-        if status == "removed" {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert_eq!(status, "removed");
-    for _ in 0..100 {
-        if fake
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|c| c.1.contains("/comments"))
-            .count()
-            > n_comments
-            && saw(&|(_, p, _, v)| p.ends_with("/statuses") && v["state"] == "inactive")
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let calls = fake.calls.lock().unwrap().clone();
-    let last = calls
-        .iter()
-        .rev()
-        .find(|c| c.1.contains("/comments"))
-        .unwrap();
-    assert!(
-        last.3["body"].as_str().unwrap().contains("Removed"),
-        "{}",
-        last.3
-    );
-    assert!(
-        calls
-            .iter()
-            .any(|c| c.1.ends_with("/statuses") && c.3["state"] == "inactive")
-    );
+    assert_eq!(r["ignored"], "no previews to remove");
+    let (_, d) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/deployments/{id}"),
+        &admin,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(d["status"], "ready");
 
     // Installations: removing the repo from the App forgets its installation.
     let payload = json!({"action": "removed", "installation": {"id": 77},

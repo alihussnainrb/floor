@@ -5,7 +5,7 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
-use floor_api::{CreateProject, Project, PutSecret, SecretInfo, UpdateProject};
+use floor_api::{CreateEnvironment, CreateProject, Project, PutSecret, SecretInfo, UpdateProject};
 
 use crate::error::Result;
 use crate::{CoreState, projects, secrets};
@@ -18,6 +18,10 @@ pub fn router(state: CoreState) -> Router {
             get(get_project)
                 .patch(update_project)
                 .delete(delete_project),
+        )
+        .route(
+            "/projects/{slug}/environments",
+            axum::routing::post(create_environment),
         )
         .route("/projects/{slug}/secrets", get(list_secrets))
         .route(
@@ -37,6 +41,15 @@ async fn create_project(
 ) -> Result<(StatusCode, Json<Project>)> {
     let project = projects::create(&s.db, body).await?;
     Ok((StatusCode::CREATED, Json(project)))
+}
+
+async fn create_environment(
+    State(s): State<CoreState>,
+    Path(slug): Path<String>,
+    Json(input): Json<CreateEnvironment>,
+) -> Result<(StatusCode, Json<Project>)> {
+    let p = projects::create_environment(&s.db, &slug, input).await?;
+    Ok((StatusCode::CREATED, Json(p)))
 }
 
 async fn get_project(

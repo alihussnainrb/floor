@@ -187,34 +187,41 @@ pub async fn exchange(s: &DeploysState, input: GithubTokenExchange) -> Result<De
         .as_str()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let Some((project, branch)) = repos::lookup(s, &repository).await? else {
+    let links = repos::lookup(s, &repository).await?;
+    if links.is_empty() {
         return Err(Error::forbidden(format!(
             "{repository} isn't linked to a Floor project"
         )));
-    };
-    if project != input.project {
+    }
+    // The run's branch picks the environment: main → sac, staging → sac-staging. The run names
+    // the project from its floor.toml (`sac`); any of that project's environments will do.
+    let event = claims["event_name"].as_str().unwrap_or_default();
+    let git_ref = claims["ref"].as_str().unwrap_or_default();
+    let Some(branch) = git_ref.strip_prefix("refs/heads/") else {
         return Err(Error::forbidden(format!(
-            "{repository} deploys to {project}, not {}",
-            input.project
+            "only pushes to a branch deploy; {git_ref} doesn't (pull requests don't deploy)"
+        )));
+    };
+    if !matches!(event, "push" | "workflow_dispatch") {
+        return Err(Error::forbidden(format!(
+            "a {event} run doesn't deploy; push to the branch, or run the workflow by hand"
         )));
     }
-    let event = claims["event_name"].as_str().unwrap_or_default();
-    let on_branch = claims["ref"].as_str() == Some(format!("refs/heads/{branch}").as_str());
-    let environment = if on_branch && matches!(event, "push" | "workflow_dispatch") {
-        DeployEnvironment::Production
-    } else {
-        DeployEnvironment::Preview
+    let Some((project, _, _)) = links
+        .iter()
+        .find(|(p, b, root)| b == branch && (*p == input.project || *root == input.project))
+    else {
+        let linked: Vec<String> = links.iter().map(|(p, b, _)| format!("{b} → {p}")).collect();
+        return Err(Error::forbidden(format!(
+            "{repository}'s {branch} branch doesn't deploy to {}; linked: {}",
+            input.project,
+            linked.join(", ")
+        )));
     };
-    // `refs/pull/48/merge`: a pull request's run may touch only that PR's previews.
-    let pr = claims["ref"]
-        .as_str()
-        .and_then(|r| r.strip_prefix("refs/pull/"))
-        .and_then(|r| r.split('/').next())
-        .and_then(|n| n.parse::<i32>().ok());
-    let env_str = match environment {
-        DeployEnvironment::Production => "production",
-        DeployEnvironment::Preview => "preview",
-    };
+    let project = project.clone();
+    let environment = DeployEnvironment::Production;
+    let pr: Option<i32> = None;
+    let env_str = "production";
     let now = OffsetDateTime::now_utc();
     let exp = now + time::Duration::seconds(TOKEN_TTL);
     let key = floor_identity::keys::active(&s.db, &s.secrets).await?;
@@ -239,5 +246,6 @@ pub async fn exchange(s: &DeploysState, input: GithubTokenExchange) -> Result<De
         expires_at: exp,
         repository,
         environment,
+        project,
     })
 }

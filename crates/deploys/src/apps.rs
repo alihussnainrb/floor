@@ -265,7 +265,18 @@ pub async fn start(
         .collect();
     env.push(format!("PORT={port}"));
     env.push(format!("FLOOR_PROJECT={project}"));
-    env.push(format!("FLOOR_ENVIRONMENT={environment}"));
+    // `production`, or an environment's name (`staging`): that environment is a project of
+    // its own, whose deploys are all its "production".
+    let named: Option<String> =
+        sqlx::query_scalar("SELECT environment FROM core.projects WHERE id = $1")
+            .bind(project_id)
+            .fetch_optional(&s.db)
+            .await?;
+    let env_name = match named.as_deref() {
+        Some(n) if environment == "production" => n.to_owned(),
+        _ => environment.to_owned(),
+    };
+    env.push(format!("FLOOR_ENVIRONMENT={env_name}"));
     env.push(format!("FLOOR_DEPLOYMENT={id}"));
 
     let name = container_name(project, target, environment, pr, id);

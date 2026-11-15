@@ -26,7 +26,10 @@ use std::io::{IsTerminal, Read};
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use floor_api::{CreateProject, HealthStatus, LoginRequest, LoginResponse, Project, UpdateProject};
+use floor_api::{
+    CreateEnvironment, CreateProject, HealthStatus, LoginRequest, LoginResponse, Project,
+    UpdateProject,
+};
 use reqwest::Method;
 
 use crate::ai::AiCmd;
@@ -195,6 +198,15 @@ enum ProjectsCmd {
         /// Hostname routed to this project; repeat for several.
         #[arg(long = "host")]
         hosts: Vec<String>,
+    },
+    /// Add an environment (e.g. staging): a project of its own, `<slug>-<name>`, with its own
+    /// data. Link the branch that deploys it with `floor deployments link`.
+    AddEnv {
+        slug: String,
+        name: String,
+        /// Its addresses (default: each of the project's as `<name>.<address>`); repeat for several.
+        #[arg(long = "host")]
+        hosts: Option<Vec<String>>,
     },
     Update {
         slug: String,
@@ -404,6 +416,19 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
                 .await?;
             show_project(&p, json)?;
         }
+        ProjectsCmd::AddEnv { slug, name, hosts } => {
+            let p: Project = client
+                .call(
+                    Method::POST,
+                    &format!("/v1/projects/{slug}/environments"),
+                    &CreateEnvironment {
+                        name,
+                        hostnames: hosts,
+                    },
+                )
+                .await?;
+            show_project(&p, json)?;
+        }
         ProjectsCmd::Update {
             slug,
             name,
@@ -482,6 +507,9 @@ fn show_project(p: &Project, json: bool) -> anyhow::Result<()> {
         return print_json(p);
     }
     println!("{} ({})", p.name, p.slug);
+    if let Some(parent) = &p.parent {
+        println!("  environment: {} of {parent}", p.environment);
+    }
     println!("  id:        {}", p.id);
     let hosts = if p.hostnames.is_empty() {
         "-".to_owned()

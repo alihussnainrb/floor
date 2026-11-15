@@ -1,4 +1,6 @@
 //! GitHub repositories linked to a project: their CI may trade an OIDC token for a deploy token.
+//! A repository can deploy several environments, one per branch: `main` to `sac`, `staging`
+//! to `sac-staging`.
 
 use floor_api::{LinkRepo, LinkedRepo};
 use floor_core::{Error, Result, projects};
@@ -43,9 +45,9 @@ pub async fn link(s: &DeploysState, slug: &str, input: LinkRepo) -> Result<Linke
     .fetch_optional(&s.db)
     .await
     .map_err(|e| match &e {
-        sqlx::Error::Database(d) if d.is_unique_violation() => {
-            Error::conflict(format!("{repository} already deploys to another project"))
-        }
+        sqlx::Error::Database(d) if d.is_unique_violation() => Error::conflict(format!(
+            "{repository}'s {branch} branch already deploys to another environment"
+        )),
         _ => e.into(),
     })?;
     let (created_at,) = row.ok_or_else(|| Error::conflict("link failed"))?;
@@ -98,14 +100,19 @@ pub async fn list(s: &DeploysState, slug: Option<&str>) -> Result<Vec<LinkedRepo
         .collect())
 }
 
-/// The project and production branch a repository deploys to.
-pub async fn lookup(s: &DeploysState, repository: &str) -> Result<Option<(String, String)>> {
+/// Where a repository deploys: `(project, branch, the project's own project)` for each branch
+/// linked, e.g. `[("sac", "main", "sac"), ("sac-staging", "staging", "sac")]`.
+pub async fn lookup(s: &DeploysState, repository: &str) -> Result<Vec<(String, String, String)>> {
     Ok(sqlx::query_as(
-        "SELECT p.slug, r.production_branch FROM deploys.repos r
-           JOIN core.projects p ON p.id = r.project_id WHERE r.repository = $1",
+        "SELECT p.slug, r.production_branch, coalesce(pp.slug, p.slug)
+           FROM deploys.repos r
+           JOIN core.projects p ON p.id = r.project_id
+           LEFT JOIN core.projects pp ON pp.id = p.parent_id
+          WHERE r.repository = $1
+          ORDER BY p.slug",
     )
     .bind(repository.to_ascii_lowercase())
-    .fetch_optional(&s.db)
+    .fetch_all(&s.db)
     .await?)
 }
 

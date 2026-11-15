@@ -125,7 +125,8 @@ pub struct ContainersSection {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct DeploysSection {
-    /// Previews at `<target>-pr-<n>.<project>.<preview_domain>`; unset turns previews off.
+    /// Pull-request previews are gone (each environment deploys from its own branch); this only
+    /// keeps the wildcard certificate for previews deployed before. Leave it unset.
     pub preview_domain: Option<String>,
     /// `https` when the gateway serves the hostnames with certificates.
     pub scheme: String,

@@ -18,6 +18,13 @@ pub struct Project {
     /// The console's colour for it, `#rrggbb`; `None` lets the console pick one from the slug.
     #[serde(default)]
     pub color: Option<String>,
+    /// For an environment (e.g. `sac-staging`), the project it belongs to (`sac`). A project
+    /// with no parent is its own production.
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// `production` for a project itself, else the environment's name (`staging`).
+    #[serde(default = "production")]
+    pub environment: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -30,6 +37,20 @@ pub struct CreateProject {
     pub name: String,
     #[serde(default)]
     pub hostnames: Vec<String>,
+}
+
+fn production() -> String {
+    "production".into()
+}
+
+/// A new environment of a project: a project of its own, `<project>-<name>`, with its own data.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateEnvironment {
+    /// Lowercase, e.g. `staging` or `qa`.
+    pub name: String,
+    /// Its addresses. Left out, each of the project's becomes `<name>.<address>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostnames: Option<Vec<String>>,
 }
 
 /// Partial update; `None` leaves a field unchanged. `hostnames` replaces the whole set.
@@ -3038,6 +3059,10 @@ pub struct DeployToken {
     pub repository: String,
     /// What it may deploy: `production` (the production branch) or `preview`.
     pub environment: DeployEnvironment,
+    /// The project it deploys to: the environment its branch is linked to (`sac-staging` for
+    /// `staging`), which may differ from the project the run asked for (`sac`).
+    #[serde(default)]
+    pub project: String,
 }
 
 #[cfg(test)]
@@ -3078,6 +3103,8 @@ mod tests {
             name: "Street Lights".into(),
             hostnames: vec![],
             color: None,
+            parent: None,
+            environment: "production".into(),
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,
         };

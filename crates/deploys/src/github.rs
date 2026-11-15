@@ -207,6 +207,7 @@ struct Row {
     github_deployment_id: Option<i64>,
     target: String,
     project: String,
+    environment: String,
 }
 
 /// Tell GitHub where a deployment stands. Spawned after each change; failures are logged.
@@ -229,7 +230,8 @@ pub async fn sync(s: &DeploysState, id: Uuid) -> Result<()> {
     let _one = app.reporting.lock().await;
     let r: Row = sqlx::query_as(
         "SELECT d.repository, d.commit_sha, d.pr, d.status, d.url, d.ci_url, d.error,
-                d.check_run_id, d.github_deployment_id, t.name AS target, p.slug AS project
+                d.check_run_id, d.github_deployment_id, t.name AS target, p.slug AS project,
+                p.environment
            FROM deploys.deployments d
            JOIN deploys.targets t ON t.id = d.target_id
            JOIN core.projects p ON p.id = t.project_id
@@ -245,7 +247,13 @@ pub async fn sync(s: &DeploysState, id: Uuid) -> Result<()> {
     let api = format!("{}/repos/{repo}", app.api_url);
     let env_label = match r.pr {
         Some(n) => format!("Preview #{n} ({})", r.target),
-        None => format!("Production ({})", r.target),
+        None => {
+            let mut env = r.environment.clone();
+            if let Some(first) = env.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            format!("{env} ({})", r.target)
+        }
     };
 
     // The check run.
@@ -336,7 +344,7 @@ pub async fn sync(s: &DeploysState, id: Uuid) -> Result<()> {
                     "auto_merge": false,
                     "required_contexts": [],
                     "transient_environment": r.pr.is_some(),
-                    "production_environment": r.pr.is_none(),
+                    "production_environment": r.pr.is_none() && r.environment == "production",
                     "description": format!("Floor: {} in {}", r.target, r.project),
                 })),
             )
@@ -485,8 +493,19 @@ pub async fn webhook(s: &DeploysState, event: &str, signature: &str, body: &[u8]
                 .unwrap_or_default()
                 .to_ascii_lowercase();
             let pr = v["number"].as_i64().unwrap_or(0) as i32;
-            let Some((project, _)) = crate::repos::lookup(s, &repo).await? else {
-                return Ok(json!({"ignored": "repository isn't linked"}));
+            // Previews are gone; this clears any a pull request still has from before.
+            let project: Option<String> = sqlx::query_scalar(
+                "SELECT p.slug FROM deploys.deployments d
+                   JOIN deploys.targets t ON t.id = d.target_id
+                   JOIN core.projects p ON p.id = t.project_id
+                  WHERE d.repository = $1 AND d.pr = $2 AND d.status <> 'removed' LIMIT 1",
+            )
+            .bind(&repo)
+            .bind(pr)
+            .fetch_optional(&s.db)
+            .await?;
+            let Some(project) = project else {
+                return Ok(json!({"ignored": "no previews to remove"}));
             };
             let ids: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT id FROM deploys.deployments WHERE repository = $1 AND pr = $2 AND status <> 'removed'",

@@ -226,21 +226,10 @@ pub async fn create(
 ) -> Result<Deployment> {
     let kind = check_spec(&input.target)?;
     let env = env_str(input.environment);
-    match (input.environment, input.pr) {
-        (DeployEnvironment::Preview, None) => {
-            return Err(Error::invalid(
-                "a preview needs pr, the pull request's number",
-            ));
-        }
-        (DeployEnvironment::Production, Some(_)) => {
-            return Err(Error::invalid("pr is only for previews"));
-        }
-        (DeployEnvironment::Preview, Some(_)) if s.config.preview_domain.is_none() => {
-            return Err(Error::conflict(
-                "previews are off: floord has no deploys.preview_domain",
-            ));
-        }
-        _ => {}
+    if input.environment == DeployEnvironment::Preview || input.pr.is_some() {
+        return Err(Error::invalid(
+            "pull-request previews are gone: give the project an environment (staging) with its own branch, and deploy there",
+        ));
     }
     // A pull request's run can't touch production, or another pull request's previews.
     if let Principal::Deploy {
@@ -260,13 +249,22 @@ pub async fn create(
             )));
         }
     }
-    let project_id = projects::id_for_slug(&s.db, slug).await?;
-    let hostname = input
+    let project = projects::get(&s.db, slug).await?;
+    let project_id = project.id;
+    let mut hostname = input
         .target
         .hostname
         .as_deref()
         .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
         .filter(|h| !h.is_empty());
+    // floor.toml names production's address; an environment serves the same target at its own
+    // (`staging.sac.example` for `sac.example`), unless floor.toml already names one of its own.
+    if let Some(h) = hostname.as_deref()
+        && project.parent.is_some()
+        && !project.hostnames.iter().any(|x| x == h)
+    {
+        hostname = Some(format!("{}.{h}", project.environment));
+    }
     if let Some(h) = &hostname {
         let owner: Option<Uuid> =
             sqlx::query_scalar("SELECT project_id FROM core.project_hostnames WHERE hostname = $1")

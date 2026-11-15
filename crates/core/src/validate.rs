@@ -29,6 +29,25 @@ pub fn project_name(s: &str) -> Result<()> {
     }
 }
 
+/// An environment's name: `staging`, `qa`. Lowercase letters, digits and `-`, up to 20.
+/// `production` is the project itself.
+pub fn environment(s: &str) -> Result<()> {
+    let ok = (1..=20).contains(&s.len())
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && !s.ends_with('-')
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !ok {
+        Err(Error::invalid(
+            "an environment's name is lowercase letters, digits and -, e.g. staging",
+        ))
+    } else if s == "production" {
+        Err(Error::invalid("production is the project itself"))
+    } else {
+        Ok(())
+    }
+}
+
 /// A console colour: `#rrggbb`, lowercase.
 pub fn color(s: &str) -> Result<()> {
     let hex = s.strip_prefix('#').unwrap_or("");
@@ -82,6 +101,23 @@ pub const MAX_SECRET_BYTES: usize = 64 * 1024;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn environments() {
+        for good in ["staging", "qa", "qa-2"] {
+            assert!(environment(good).is_ok(), "{good:?} refused");
+        }
+        for bad in [
+            "production",
+            "Staging",
+            "2nd",
+            "qa-",
+            "",
+            "a-very-long-environment-name",
+        ] {
+            assert!(environment(bad).is_err(), "{bad:?} passed");
+        }
+    }
 
     #[test]
     fn colors() {

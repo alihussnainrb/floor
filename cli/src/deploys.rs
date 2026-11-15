@@ -31,18 +31,16 @@ pub struct DeployArgs {
     pub skip_build: bool,
     #[arg(long, short, default_value = "")]
     pub message: String,
-    /// Deploy a preview for this pull request (in GitHub Actions: found on its own).
-    #[arg(long)]
-    pub preview: Option<i32>,
+    /// The environment to deploy to, e.g. `staging` (default: production). In GitHub Actions
+    /// the branch decides: each environment is linked to its own.
+    #[arg(long = "env", value_name = "NAME")]
+    pub environment: Option<String>,
     /// An app's image, e.g. `api=ghcr.io/inlights/sl-api:3f2c1ab` (overrides floor.toml).
     #[arg(long = "image", value_name = "NAME=IMAGE")]
     pub images: Vec<String>,
     /// The audience to ask GitHub's OIDC token for (default: the endpoint).
     #[arg(long, env = "FLOOR_AUDIENCE")]
     pub audience: Option<String>,
-    /// The pull request closed: remove its previews instead of deploying.
-    #[arg(long)]
-    pub close: bool,
 }
 
 /// `floor.toml` at the top of a repo.
@@ -102,8 +100,6 @@ struct Source {
     message: String,
     author: String,
     ci_url: Option<String>,
-    /// A pull request's run.
-    pr: Option<i32>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -121,12 +117,6 @@ fn git(args: &[&str]) -> String {
 }
 
 fn source(message: &str) -> Source {
-    let pr = match env("GITHUB_EVENT_NAME").as_deref() {
-        Some("pull_request" | "pull_request_target") => env("GITHUB_REF")
-            .and_then(|r| r.strip_prefix("refs/pull/").map(str::to_owned))
-            .and_then(|r| r.split('/').next().and_then(|n| n.parse().ok())),
-        _ => None,
-    };
     let ci_url = match (
         env("GITHUB_SERVER_URL"),
         env("GITHUB_REPOSITORY"),
@@ -147,7 +137,6 @@ fn source(message: &str) -> Source {
         },
         author: env("GITHUB_ACTOR").unwrap_or_else(|| git(&["log", "-1", "--pretty=%an"])),
         ci_url,
-        pr,
     }
 }
 
@@ -210,7 +199,7 @@ async fn github_token(
     endpoint: &str,
     project: &str,
     audience: &str,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<(String, String)>> {
     let (Some(url), Some(bearer)) = (
         env("ACTIONS_ID_TOKEN_REQUEST_URL"),
         env("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
@@ -244,15 +233,13 @@ async fn github_token(
             },
         )
         .await?;
-    eprintln!(
-        "Signed in as {} ({})",
-        t.repository,
-        match t.environment {
-            DeployEnvironment::Production => "production",
-            DeployEnvironment::Preview => "previews only",
-        }
-    );
-    Ok(Some(t.token))
+    let to = if t.project.is_empty() {
+        project.to_owned()
+    } else {
+        t.project
+    };
+    eprintln!("Signed in as {}, deploying to {to}", t.repository);
+    Ok(Some((t.token, to)))
 }
 
 /// Follow a deployment until it's ready or failed, printing its log.
@@ -301,12 +288,13 @@ pub async fn deploy(
         .unwrap_or(Path::new("."))
         .to_path_buf();
     let src = source(&args.message);
-    let pr = args.preview.or(src.pr);
-    let environment = if pr.is_some() {
-        DeployEnvironment::Preview
-    } else {
-        DeployEnvironment::Production
+    // Each environment is a project of its own: `sac-staging` for staging.
+    let mut project = match args.environment.as_deref() {
+        None | Some("production") => m.project.clone(),
+        Some(e) => format!("{}-{e}", m.project),
     };
+    let environment = DeployEnvironment::Production;
+    let pr: Option<i32> = None;
     let images: BTreeMap<String, String> = args
         .images
         .iter()
@@ -326,24 +314,13 @@ pub async fn deploy(
             .clone()
             .unwrap_or_else(|| endpoint.trim_end_matches('/').to_owned());
         match github_token(endpoint, &m.project, &audience).await? {
-            Some(t) => Client::new(endpoint, Some(t))?,
+            Some((t, to)) => {
+                project = to;
+                Client::new(endpoint, Some(t))?
+            }
             None => client,
         }
     };
-
-    if args.close {
-        let pr =
-            pr.context("--close needs a pull request: --preview <n>, or run on pull_request")?;
-        let r: serde_json::Value = client
-            .call(
-                Method::DELETE,
-                &format!("/v1/projects/{}/previews/{pr}", m.project),
-                &serde_json::json!({}),
-            )
-            .await?;
-        println!("Removed {} preview(s) of #{pr}", r["removed"]);
-        return Ok(());
-    }
 
     let mut done = Vec::new();
     let announce = |spec: DeployTargetSpec| CreateDeployment {
@@ -356,7 +333,7 @@ pub async fn deploy(
         author: src.author.clone(),
         ci_url: src.ci_url.clone(),
     };
-    let base = format!("/v1/projects/{}/deployments", m.project);
+    let base = format!("/v1/projects/{}/deployments", project);
 
     for s in m.sites.iter().filter(|s| wanted(&s.name)) {
         if let (Some(cmd), false) = (&s.build, args.skip_build) {
@@ -398,7 +375,7 @@ pub async fn deploy(
             let put: anyhow::Result<Worker> = client
                 .call(
                     Method::PUT,
-                    &format!("/v1/projects/{}/workers/{}", m.project, w.name),
+                    &format!("/v1/projects/{}/workers/{}", project, w.name),
                     &PutWorker {
                         memory_mb: w.memory_mb,
                         timeout_secs: w.timeout.map(|t| t.as_secs().max(1) as i32),
@@ -475,7 +452,7 @@ pub async fn deploy(
                 &DeployImage { image },
             )
             .await?;
-        done.push(follow(&client, &m.project, d.id).await?);
+        done.push(follow(&client, &project, d.id).await?);
     }
 
     if done.is_empty() {

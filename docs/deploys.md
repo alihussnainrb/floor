@@ -1,8 +1,9 @@
 # Deploys from GitHub
 
-A repo says what it ships in `floor.toml`, and its GitHub Actions run deploys it. A push to the
-production branch deploys production; each pull request gets a preview at its own hostname,
-removed when the PR closes. CI signs in with GitHub's OIDC token, so repos hold no Floor secret.
+A repo says what it ships in `floor.toml`, and its GitHub Actions run deploys it. Each push
+deploys the environment its branch is linked to: `main` to production, `staging` to a staging
+environment, and so on. Pull requests don't deploy (one server can't run a copy per pull request).
+CI signs in with GitHub's OIDC token, so repos hold no Floor secret.
 
 Three kinds of target:
 
@@ -44,17 +45,25 @@ queue = "faults"
 
 ## Setting a repo up
 
-1. Add the production hostnames to the project: Projects, or `floor projects update`.
-2. Link the repo to the project:
+1. Add the production hostnames to the project: its Settings › General, or
+   `floor projects update`.
+2. Link the repo to the project, with the branch that deploys production:
    ```bash
    floor deployments link sl inlights/street-lights --branch main
    ```
-3. Call Floor's reusable workflow
-   ([deploy/github/floor-deploy.yml](../deploy/github/floor-deploy.yml)) from the repo:
+3. **Other environments** (optional): add one, then link its branch. In the console it's one step
+   (Settings › Environments); from the CLI:
+   ```bash
+   floor projects add-env sl staging                                  # makes sl-staging
+   floor deployments link sl-staging inlights/street-lights --branch staging
+   ```
+4. Call Floor's reusable workflow
+   ([deploy/github/floor-deploy.yml](../deploy/github/floor-deploy.yml)) from the repo, on a
+   push to any linked branch:
    ```yaml
    on:
-     push: { branches: [main] }
-     pull_request: { types: [opened, synchronize, reopened, closed] }
+     push: { branches: [main, staging] }
+     workflow_dispatch:
    jobs:
      floor:
        uses: inlights/workflows/.github/workflows/floor-deploy.yml@main
@@ -62,19 +71,15 @@ queue = "faults"
          floor-url: https://floor.inlights.ai
          build: bun install --frozen-lockfile && bun run build
    ```
-4. **Apps:** build and push the image in an earlier job, then pass it with
+5. **Apps:** build and push the image in an earlier job, then pass it with
    `images: api=ghcr.io/inlights/sl-api:${{ github.sha }}`. If the registry is private, give
-   floord credentials under `[gateway.acme.dns]                         # wildcard certificate for previews (DNS-01)
-provider = "cloudflare"
-api_token = "…"                            # Zone:DNS:Edit on the preview domain's zone
-
-[[deploys.registries]]`.
+   floord credentials under `[[deploys.registries]]`.
 
 From a laptop, the same command deploys with your own sign-in:
 
 ```bash
 floor deploy                  # production
-floor deploy --preview 12     # pull request 12's preview
+floor deploy --env staging    # the staging environment (sl-staging)
 ```
 
 ## How a deploy goes
@@ -96,40 +101,39 @@ floor deploy --preview 12     # pull request 12's preview
 4. **The deployment's log** (`GET …/{id}`) records each step. `floor deploy` prints it as it
    goes.
 
-Apps get the project's variables for their environment as environment variables, plus `PORT`,
-`FLOOR_PROJECT`, `FLOOR_ENVIRONMENT` and `FLOOR_DEPLOYMENT`.
+Apps get their environment's variables as environment variables, plus `PORT`,
+`FLOOR_PROJECT` (e.g. `sl-staging`), `FLOOR_ENVIRONMENT` (`production`, `staging`) and
+`FLOOR_DEPLOYMENT`.
 
-## Previews
+## Environments
 
-- **Where they live:** a pull request's targets are served at
-  `<target>-<project>-pr-<n>.<deploys.preview_domain>`, e.g.
-  `dashboard-sl-pr-12.preview.inlights.ai`. Every preview is one label under the preview
-  domain, so one wildcard DNS record and one wildcard certificate cover them all.
-- **DNS and certificates:** point one wildcard DNS record (`*.preview.inlights.ai`) at the
-  server.
-  - The gateway holds a wildcard certificate for the preview domain, issued by Let's Encrypt over
-    DNS-01: floord writes the `_acme-challenge` TXT record through Cloudflare's API, then removes
-    it.
-  - Give floord a Cloudflare token allowed `Zone:DNS:Edit` on that zone (`[gateway.acme.dns]`,
-    below).
-  - Without DNS-01, each preview hostname gets its own certificate over HTTP-01 instead, a
-    minute after it first appears.
-  - In dev the wildcard is self-signed.
-- **What previews get:** the `preview` and `all` variables, never `production` ones.
-- **Workers:** a preview runs as its own worker, `<name>-pr-<n>`.
-- **When the PR closes:** CI calls `floor deploy --close`. The routes, hostnames, containers and
-  preview workers go, and stored files are deleted unless a promoted deployment still uses them.
+- **What one is:** a project of its own under the main one: `sl-staging` for `sl`'s staging. So
+  it has its own database, key-value, files, queues, device topics (`sl-staging/…`), camera
+  paths, secrets, people and sign-in apps, and nothing in it touches production.
+- **Its branch:** each environment is linked to one branch of the repository, and a push to that
+  branch deploys it. A branch deploys one environment only.
+- **Its addresses:** made with the environment, each of the project's addresses as
+  `<environment>.<address>` (`staging.dashboard.street-lights.inlights.ai`). floor.toml names
+  production's addresses; in an environment each target is served at its own instead. Point the
+  DNS at the server, and the gateway gets the certificates.
+- **What it costs:** an environment runs only what it deploys: its apps' containers and its
+  workers. Delete one you don't need (delete its database and cache first).
+- **Deleting the project:** its environments go first.
+
+Pull-request previews are gone. Previews deployed before stay until their pull request closes
+(the App's webhook removes them) or `floor deployments remove-preview`.
 
 ## In the console
 
 Everything here is on the project's own pages (`/p/<slug>`):
 
-- **Code › Deploys:** what's live per target (and which production deploy failed), then every
-  deployment, filterable by environment.
-- **A deployment's page:**
-  - its details and production history, with roll back and "serve again";
-  - the target's open previews, with promote and remove;
-  - its deploy log, updated as it runs.
+- **The environment picker** beside the project: production, then each environment, each with
+  its own pages. An environment's pages carry a striped strip across the top.
+- **Settings › Environments:** add one (its name and branch), see what each deploys from and
+  where, and delete one.
+- **Code › Deploys:** what's live per target (and which deploy failed), then every deployment.
+- **A deployment's page:** its details and history, with roll back and "serve again", and its
+  deploy log, updated as it runs.
 - **Settings › General › Repository:** link and unlink the project's repository, and see whether
   the GitHub App reaches it.
 - **Settings › Variables and secrets:** the variables its deploys get, per environment, and the
@@ -141,7 +145,6 @@ Everything here is on the project's own pages (`/p/<slug>`):
 ```bash
 floor deployments list sl
 floor deployments rollback sl <deployment>     # serve an earlier ready one again
-floor deployments promote sl <preview>         # the preview's files, image or component to production
 floor deployments retire sl <target>           # stop serving it everywhere; history stays
 ```
 
@@ -151,14 +154,10 @@ With the App installed, every deployment made from a linked repo's CI reports ba
 
 - **A check run** per target on the commit, `Floor · <target>`. It stays in progress until the
   deployment is live, then succeeds (linking to it) or fails with its log.
-- **A GitHub deployment** with statuses, so production and each preview show under the repo's
-  Environments. A preview's goes inactive when it's removed.
-- **One comment per pull request** listing each target's preview, its status and commit. It is
-  edited as they change, never posted twice.
+- **A GitHub deployment** with statuses, so production and each environment show under the
+  repo's Environments, by name (`Staging (dashboard)`).
 
-When a pull request closes, the App's webhook removes its previews, so the workflow's
-`remove-preview` job is only a fallback. Reporting is best effort: GitHub being down never
-fails a deploy.
+Reporting is best effort: GitHub being down never fails a deploy.
 
 **Setting it up (once):** in the InLights organization's settings, make a GitHub App:
 
@@ -166,10 +165,9 @@ fails a deploy.
 2. **Permissions:**
    - Checks: write;
    - Deployments: write;
-   - Issues: write (PR comments);
-   - Pull requests: read;
    - Metadata: read.
-3. **Events:** Pull request, Installation, Installation repositories.
+3. **Events:** Installation, Installation repositories (and Pull request, while old previews
+   remain).
 4. **Key:** generate a private key and give floord the App id, the key and the secret
    (below).
 5. **Install** it on the product repos.
@@ -181,10 +179,10 @@ floord finds each repo's installation on its own and keeps it up to date from th
 - **The token exchange:** GitHub Actions asks GitHub for an OIDC token with floord's public URL
   as its audience, and trades it at `POST /v1/deploy-tokens/github`. floord checks:
   - GitHub's signature, the issuer, the audience and the expiry;
-  - that the repository is linked to the project.
-- **The deploy token** it gets back lasts an hour and opens only deploy routes.
-  - A push or manual run on the production branch may deploy production.
-  - Anything else, a pull request included, may only deploy previews.
+  - that it's a push or a manual run on a branch linked to the project or one of its
+    environments; pull requests and other branches get nothing.
+- **The deploy token** it gets back lasts an hour, opens only deploy routes, and is for the
+  environment the branch is linked to (`sl-staging` for `staging`) and nothing else.
 - **Others:**
   - Operators and the admin token can do everything.
   - A project's service tokens can deploy to it.
@@ -198,7 +196,9 @@ floor deployments set-var sl DB_PASSWORD … --env production --secret
 floor deployments vars sl
 ```
 
-- **Environments:** `production`, `preview` or `all`; an environment's own value wins over `all`.
+- **Per environment:** each environment is a project of its own, so it has its own variables:
+  `floor deployments set-var sl-staging API_URL https://staging-api…`. (`production`,
+  `preview` and `all` remain for the old previews; set `all` or `production`.)
 - **Storage:** values are sealed under the master key. Secret ones are never shown again.
 - **When they apply:** on an app's next deploy.
 
@@ -206,7 +206,6 @@ floor deployments vars sl
 
 ```toml
 [deploys]
-preview_domain = "preview.inlights.ai"     # unset: previews are off
 scheme = "https"
 docker_network = "floor_default"           # floord in compose: apps on its network, by name
 apps = true                                # run apps on the container engine
@@ -217,10 +216,6 @@ app_id = 123456
 private_key_file = "/etc/floor/github-app.pem"   # or private_key = "-----BEGIN RSA PRIVATE KEY-----…"
 webhook_secret = "…"
 # api_url = "https://api.github.com"
-
-[gateway.acme.dns]                         # wildcard certificate for previews (DNS-01)
-provider = "cloudflare"
-api_token = "…"                            # Zone:DNS:Edit on the preview domain's zone
 
 [[deploys.registries]]
 server = "ghcr.io"
@@ -246,12 +241,13 @@ socket = "unix:///run/podman/podman.sock"   # unset: Podman's socket if there is
 | Route | Who | What |
 |---|---|---|
 | `POST /v1/deploy-tokens/github` | anyone with a GitHub OIDC token | Trade it for a deploy token |
-| `POST /v1/github/webhook` | GitHub (signed with the App's secret) | Pull requests closing, installations |
+| `POST /v1/github/webhook` | GitHub (signed with the App's secret) | Installations; pull requests closing (old previews) |
 | `POST /v1/projects/{slug}/deployments` | deployers | Announce a deployment |
 | `PUT …/deployments/{id}/site`, `…/worker`, `POST …/image` | deployers | What it ships |
 | `GET /v1/projects/{slug}/deployments[/{id}]` | deployers | History, one with its log |
-| `POST …/deployments/{id}/promote`, `…/activate` | deployers (production) | Promote a preview, roll back |
-| `DELETE /v1/projects/{slug}/previews/{pr}` | deployers | Remove a pull request's previews |
+| `POST …/deployments/{id}/activate` | deployers | Roll back |
+| `DELETE /v1/projects/{slug}/previews/{pr}` | deployers | Remove a pull request's old previews |
+| `POST /v1/projects/{slug}/environments` | operators | Add an environment (`{"name": "staging"}`) |
 | `DELETE /v1/projects/{slug}/targets/{name}` | operators | Retire a target |
 | `GET/POST /v1/projects/{slug}/repos`, `DELETE …/repos/{owner}/{name}` | operators | Linked repos |
 | `GET /v1/projects/{slug}/deploy-variables`, `PUT/DELETE …/{env}/{name}` | operators | Variables |

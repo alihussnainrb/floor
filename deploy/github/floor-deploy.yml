@@ -2,8 +2,8 @@
 # workflows repo, as .github/workflows/floor-deploy.yml), then call it from a product:
 #
 #   on:
-#     push: { branches: [main] }
-#     pull_request: { types: [opened, synchronize, reopened, closed] }
+#     push: { branches: [main, staging] }
+#     workflow_dispatch:
 #   jobs:
 #     floor:
 #       uses: inlights/workflows/.github/workflows/floor-deploy.yml@main
@@ -11,10 +11,12 @@
 #         floor-url: https://floor.inlights.ai
 #         build: bun install --frozen-lockfile && bun run build
 #
-# A push to the production branch deploys production; a pull request deploys its preview, and
-# closing it removes the preview. The job signs in to Floor with GitHub's OIDC token: the repo
-# must be linked to its project (`floor deployments link <project> <owner/repo>`) and needs no
-# secret. Apps: build and push the image in an earlier job and pass it with `images`.
+# Each push deploys the environment its branch is linked to: main to production, staging to
+# staging (list every linked branch under `push`). Pull requests don't deploy. The job signs in
+# to Floor with GitHub's OIDC token, and Floor picks the environment from the branch: each
+# branch is linked in the console (the project's Settings › Environments) or with
+# `floor deployments link <project-or-environment> <owner/repo> --branch <branch>`. No secret is
+# needed. Apps: build and push the image in an earlier job and pass it with `images`.
 name: Floor deploy
 
 on:
@@ -56,7 +58,7 @@ permissions:
 
 jobs:
   deploy:
-    if: github.event_name != 'pull_request' || github.event.action != 'closed'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -76,16 +78,3 @@ jobs:
           floor --endpoint "${{ inputs.floor-url }}" deploy --skip-build \
             --config "${{ inputs.config }}" "${args[@]}" ${{ inputs.targets }}
 
-  remove-preview:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: floor-cli
-      - name: Install the floor CLI
-        run: cargo install --locked --git "${{ inputs.floor-cli }}" floor-cli
-      - name: Remove the preview
-        run: floor --endpoint "${{ inputs.floor-url }}" deploy --close --config "${{ inputs.config }}"

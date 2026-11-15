@@ -94,6 +94,37 @@ async fn project_lifecycle(db: PgPool) {
     let (_, body) = patch(json!({ "color": "" })).await;
     assert_eq!(body["color"], Value::Null);
 
+    // An environment is a project of its own under it, at staging.<each address>.
+    let env = |body| call(&app, Method::POST, "/projects/sl/environments", Some(body));
+    let (status, body) = env(json!({ "name": "Staging" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let staging: Project = serde_json::from_value(body).unwrap();
+    assert_eq!(staging.slug, "sl-staging");
+    assert_eq!(staging.parent.as_deref(), Some("sl"));
+    assert_eq!(staging.environment, "staging");
+    assert_eq!(staging.name, "Street lights");
+    assert_eq!(staging.hostnames, vec!["staging.sl.inlights.ai"]);
+    let (status, _) = env(json!({ "name": "staging" })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "one staging per project");
+    let (status, _) = env(json!({ "name": "production" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/projects/sl-staging/environments",
+        Some(json!({ "name": "qa" })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "no environments of environments"
+    );
+    let (status, _) = call(&app, Method::DELETE, "/projects/sl", None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "its environments go first");
+    let (status, _) = call(&app, Method::DELETE, "/projects/sl-staging", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
     let (status, _) = call(&app, Method::DELETE, "/projects/sl", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, body) = call(&app, Method::GET, "/projects/sl", None).await;

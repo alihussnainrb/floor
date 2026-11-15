@@ -163,7 +163,7 @@ fn site(files: &[(&str, &str)]) -> Vec<u8> {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn sites_previews_promote_and_rollback(db: PgPool) {
+async fn sites_environments_and_rollback(db: PgPool) {
     let Some(s3) = s3_env() else {
         eprintln!("skipped: S3_* not set");
         return;
@@ -243,7 +243,6 @@ async fn sites_previews_promote_and_rollback(db: PgPool) {
         db.clone(),
         secrets.clone(),
         DeploysConfig {
-            preview_domain: Some("preview.test".into()),
             github_issuer: gh_url.clone(),
             github_audience: AUDIENCE.into(),
             apps: false,
@@ -294,18 +293,26 @@ async fn sites_previews_promote_and_rollback(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{t}");
     assert_eq!(t["environment"], "production");
+    assert_eq!(t["project"], slug.as_str());
     let prod_token = t["token"].as_str().unwrap().to_owned();
-    let on_pr = github.token(json!({"repository": "inlights/dash", "ref": "refs/pull/7/merge", "event_name": "pull_request"}));
-    let (_, t) = call(
-        &app,
-        Method::POST,
-        "/v1/deploy-tokens/github",
-        "",
-        Some(json!({"project": slug, "token": on_pr})),
-    )
-    .await;
-    assert_eq!(t["environment"], "preview");
-    let pr_token = t["token"].as_str().unwrap().to_owned();
+    // Pull requests, and branches no environment follows, don't deploy.
+    for (git_ref, event) in [
+        ("refs/pull/7/merge", "pull_request"),
+        ("refs/heads/feature", "push"),
+        ("refs/heads/main", "pull_request"),
+    ] {
+        let tok = github
+            .token(json!({"repository": "inlights/dash", "ref": git_ref, "event_name": event}));
+        let (status, r) = call(
+            &app,
+            Method::POST,
+            "/v1/deploy-tokens/github",
+            "",
+            Some(json!({"project": slug, "token": tok})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{git_ref} {event}: {r}");
+    }
     // Wrong audience, unlinked repo, forged signature: refused.
     let wrong_aud = github.token(json!({"repository": "inlights/dash", "aud": "https://elsewhere", "ref": "refs/heads/main", "event_name": "push"}));
     let (status, _) = call(
@@ -353,16 +360,16 @@ async fn sites_previews_promote_and_rollback(db: PgPool) {
 
     let target = json!({"name": "dash", "kind": "site", "hostname": prod_host, "spa": true});
     let base = format!("/v1/projects/{slug}/deployments");
-    // A pull request's run can't deploy production.
+    // Previews are gone.
     let (status, _) = call(
         &app,
         Method::POST,
         &base,
-        &pr_token,
-        Some(json!({"target": target, "environment": "production"})),
+        &prod_token,
+        Some(json!({"target": target, "environment": "preview", "pr": 7})),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Production, v1.
     let (status, d1) = call(&app, Method::POST, &base, &prod_token,
@@ -450,46 +457,97 @@ async fn sites_previews_promote_and_rollback(db: PgPool) {
     .await;
     assert_eq!(page(&app, &prod_host, "/", None).await.1, "<h1>v2</h1>");
 
-    // A preview for pull request 7 at its own hostname.
-    let (status, p) = call(
+    // A staging environment: a project of its own, following the staging branch, served at
+    // staging.<production's address>, with production untouched.
+    let staging = floor_core::projects::create_environment(
+        &db,
+        &slug,
+        floor_api::CreateEnvironment {
+            name: "staging".into(),
+            hostnames: None,
+        },
+    )
+    .await
+    .unwrap();
+    let stage = format!("{slug}-staging");
+    let stage_host = format!("staging.{prod_host}");
+    assert_eq!(staging.slug, stage);
+    assert_eq!(staging.parent.as_deref(), Some(slug.as_str()));
+    assert_eq!(staging.hostnames, vec![stage_host.clone()]);
+    let (status, r) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{stage}/repos"),
+        ADMIN,
+        Some(json!({"repository": "inlights/dash", "production_branch": "staging"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{r}");
+    // A branch deploys to one environment only.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{stage}/repos"),
+        ADMIN,
+        Some(json!({"repository": "inlights/dash", "production_branch": "main"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // A run on staging asks for the project in floor.toml and gets the staging one.
+    let on_staging = github.token(
+        json!({"repository": "inlights/dash", "ref": "refs/heads/staging", "event_name": "push"}),
+    );
+    let (status, t) = call(
+        &app,
+        Method::POST,
+        "/v1/deploy-tokens/github",
+        "",
+        Some(json!({"project": slug, "token": on_staging})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{t}");
+    assert_eq!(t["project"], stage.as_str());
+    let stage_token = t["token"].as_str().unwrap().to_owned();
+    // It can't deploy production.
+    let (status, _) = call(
         &app,
         Method::POST,
         &base,
-        &pr_token,
-        Some(json!({"target": target, "environment": "preview", "pr": 7, "commit": "ccccccc3"})),
+        &stage_token,
+        Some(json!({"target": target, "environment": "production"})),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{p}");
-    let pid = p["id"].as_str().unwrap().to_owned();
-    let (_, p) = upload(
-        &app,
-        &format!("{base}/{pid}/site"),
-        &pr_token,
-        site(&[("index.html", "<h1>pr 7</h1>")]),
-    )
-    .await;
-    let preview_host = format!("dash-{slug}-pr-7.preview.test");
-    assert_eq!(p["url"], format!("http://{preview_host}"));
-    assert_eq!(
-        page(&app, &preview_host, "/", None).await.1,
-        "<h1>pr 7</h1>"
-    );
-    assert_eq!(page(&app, &prod_host, "/", None).await.1, "<h1>v2</h1>");
-
-    // Promote the preview: production serves its files.
-    let (status, promoted) = call(
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let stage_base = format!("/v1/projects/{stage}/deployments");
+    let (status, d) = call(
         &app,
         Method::POST,
-        &format!("{base}/{pid}/promote"),
-        ADMIN,
-        None,
+        &stage_base,
+        &stage_token,
+        Some(json!({"target": target, "environment": "production", "branch": "staging", "commit": "ccccccc3"})),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{promoted}");
-    assert_eq!(promoted["environment"], "production");
-    assert_eq!(page(&app, &prod_host, "/", None).await.1, "<h1>pr 7</h1>");
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let sid = d["id"].as_str().unwrap().to_owned();
+    let (status, d) = upload(
+        &app,
+        &format!("{stage_base}/{sid}/site"),
+        &stage_token,
+        site(&[("index.html", "<h1>staging</h1>")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{d}");
+    assert_eq!(d["url"], format!("http://{stage_host}"));
+    assert_eq!(
+        page(&app, &stage_host, "/", None).await.1,
+        "<h1>staging</h1>"
+    );
+    assert_eq!(page(&app, &prod_host, "/", None).await.1, "<h1>v2</h1>");
+    // A project with environments can't be deleted before them.
+    let gone = floor_core::projects::delete(&db, &slug).await.unwrap_err();
+    assert!(gone.to_string().contains("environments"), "{gone}");
 
-    // Roll back to v1.
+    // Roll production back to v1.
     let (status, back) = call(
         &app,
         Method::POST,
@@ -500,54 +558,9 @@ async fn sites_previews_promote_and_rollback(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{back}");
     assert_eq!(page(&app, &prod_host, "/", None).await.1, "<h1>v1</h1>");
-    let (_, list) = call(&app, Method::GET, &base, ADMIN, None).await;
-    let live: Vec<&Value> = list
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|d| d["active"] == true)
-        .collect();
-    assert_eq!(live.len(), 2, "production v1 and the preview");
-
-    // The pull request closes: its preview goes, but the promoted copy keeps its files.
-    let (status, r) = call(
-        &app,
-        Method::DELETE,
-        &format!("/v1/projects/{slug}/previews/7"),
-        &pr_token,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{r}");
-    assert_eq!(r["removed"], 1);
     assert_eq!(
-        page(&app, &preview_host, "/", None).await.0,
-        StatusCode::IM_A_TEAPOT
-    );
-    let (_, back) = call(
-        &app,
-        Method::POST,
-        &format!("{base}/{}/activate", promoted["id"].as_str().unwrap()),
-        ADMIN,
-        None,
-    )
-    .await;
-    assert_eq!(back["active"], true);
-    assert_eq!(page(&app, &prod_host, "/", None).await.1, "<h1>pr 7</h1>");
-    let hosts: Vec<String> =
-        sqlx::query_scalar("SELECT hostname FROM core.project_hostnames ORDER BY 1")
-            .fetch_all(&db)
-            .await
-            .unwrap();
-    assert_eq!(hosts, vec![prod_host.clone()]);
-    let (_, d) = call(&app, Method::GET, &format!("{base}/{pid}"), ADMIN, None).await;
-    assert_eq!(d["status"], "removed");
-    assert!(
-        d["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["message"].as_str().unwrap().contains("Removed"))
+        page(&app, &stage_host, "/", None).await.1,
+        "<h1>staging</h1>"
     );
 
     // Variables per environment; secrets never shown again.
