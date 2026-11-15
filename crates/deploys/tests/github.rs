@@ -640,7 +640,8 @@ async fn lists_the_apps_repositories(db: PgPool) {
     );
     assert_eq!(accounts[1]["repositories"], json!([]));
 
-    // Newest push first; the project each has already, and whether it has a floor.toml.
+    // Newest push first; the branches already deploying somewhere, and whether it has a
+    // floor.toml.
     let repos = accounts[0]["repositories"].as_array().unwrap();
     let names: Vec<&str> = repos
         .iter()
@@ -655,12 +656,15 @@ async fn lists_the_apps_repositories(db: PgPool) {
         ]
     );
     assert_eq!(repos[0]["floor_toml"], true);
-    assert_eq!(repos[0]["project"], Value::Null);
+    assert_eq!(repos[0]["links"], json!([]));
     assert_eq!(repos[0]["private"], true);
     assert_eq!(repos[0]["default_branch"], "main");
     assert_eq!(repos[0]["pushed_at"], "2026-11-12T10:00:00Z");
     assert_eq!(repos[1]["floor_toml"], false);
-    assert_eq!(repos[1]["project"], slug.as_str());
+    assert_eq!(
+        repos[1]["links"],
+        json!([{"branch": "main", "project": slug, "environment": null}])
+    );
     assert_eq!(repos[1]["private"], false);
     assert_eq!(repos[2]["floor_toml"], false);
 

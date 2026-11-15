@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use floor_api::{GithubAccount, GithubRepositories, GithubRepository};
+use floor_api::{GithubAccount, GithubRepoLink, GithubRepositories, GithubRepository};
 use floor_core::{Error, Result};
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
@@ -363,7 +363,7 @@ async fn account(
     s: &DeploysState,
     app: &GithubApp,
     inst: &Value,
-    linked: &HashMap<String, String>,
+    linked: &HashMap<String, Vec<GithubRepoLink>>,
 ) -> GithubAccount {
     let id = inst["id"].as_i64().unwrap_or_default();
     let mut a = GithubAccount {
@@ -411,7 +411,10 @@ async fn account(
             let default_branch = r["default_branch"].as_str().unwrap_or("main").to_owned();
             let floor_toml = has_floor_toml(s, app, tok, &full_name, &default_branch, pushed).await;
             GithubRepository {
-                project: linked.get(&full_name.to_ascii_lowercase()).cloned(),
+                links: linked
+                    .get(&full_name.to_ascii_lowercase())
+                    .cloned()
+                    .unwrap_or_default(),
                 private: r["private"].as_bool().unwrap_or(true),
                 pushed_at: pushed.and_then(|p| {
                     OffsetDateTime::parse(p, &time::format_description::well_known::Rfc3339).ok()
@@ -432,8 +435,8 @@ async fn account(
     a
 }
 
-/// What the App can read: each installation's repositories, the project each already deploys
-/// to, and whether each has a `floor.toml`. Without the App, an empty "not set up" answer.
+/// What the App can read: each installation's repositories, which of their branches already
+/// deploy to which projects, and whether each has a `floor.toml`. Without the App, an empty "not set up" answer.
 pub async fn repositories(s: &DeploysState) -> Result<GithubRepositories> {
     let Some(app) = s.github.as_deref() else {
         return Ok(GithubRepositories {
@@ -449,13 +452,22 @@ pub async fn repositories(s: &DeploysState) -> Result<GithubRepositories> {
         None,
     )
     .await?;
-    let linked: HashMap<String, String> = sqlx::query_as(
-        "SELECT r.repository, p.slug FROM deploys.repos r JOIN core.projects p ON p.id = r.project_id",
+    // Which branches of each repository deploy where.
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT r.repository, r.production_branch, p.slug
+           FROM deploys.repos r JOIN core.projects p ON p.id = r.project_id
+          ORDER BY r.repository, r.production_branch",
     )
     .fetch_all(&s.db)
-    .await?
-    .into_iter()
-    .collect();
+    .await?;
+    let mut linked: HashMap<String, Vec<GithubRepoLink>> = HashMap::new();
+    for (repository, branch, project) in rows {
+        linked.entry(repository).or_default().push(GithubRepoLink {
+            branch,
+            project,
+            environment: None,
+        });
+    }
     let mut accounts =
         futures_util::future::join_all(installations.iter().map(|i| account(s, app, i, &linked)))
             .await;

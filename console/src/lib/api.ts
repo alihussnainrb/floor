@@ -1853,6 +1853,14 @@ export interface LinkedRepo {
   created_at: string
 }
 
+/** A branch of a repository that deploys to a project. */
+export interface GithubRepoLink {
+  branch: string
+  project: string
+  /** e.g. `staging`, when the project is one of another project's environments. */
+  environment: string | null
+}
+
 /** What the Floor GitHub App can read (`GET /v1/github/repositories`). */
 export interface GithubRepositories {
   /** The App is set up on this Floor; `false` lists nothing. */
@@ -1881,8 +1889,8 @@ export interface GithubRepository {
   private: boolean
   pushed_at: string | null
   default_branch: string
-  /** The project it already deploys to. */
-  project: string | null
+  /** The branches of it that already deploy somewhere, by branch. */
+  links: GithubRepoLink[]
   /** `null` when GitHub didn't say. */
   floor_toml: boolean | null
 }

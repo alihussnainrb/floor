@@ -175,7 +175,8 @@ Reporting is best effort: GitHub being down never fails a deploy.
 floord finds each repo's installation on its own and keeps it up to date from the webhook.
 
 **New project** lists the repositories each installation can read, newest push first: which
-have a `floor.toml` on their default branch, and which a project has already. Picking one fills
+have a `floor.toml` on their default branch, and which of their branches already deploy to
+which projects. Picking one fills
 in the repository and its branch. Without the App, the page says how to add it and takes a typed
 `owner/name` instead.
 

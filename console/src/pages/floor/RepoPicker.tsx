@@ -30,21 +30,26 @@ function FloorToml({ has }: { has: boolean | null }) {
   )
 }
 
-/** A repository a project already deploys from: shown, not picked. */
+/** A repository whose branches already deploy somewhere: shown with where, not picked. */
 function Taken({ repo }: { repo: GithubRepository }) {
   const projects = useProjects()
-  const project = projects.data?.find((p) => p.slug === repo.project)
-  const slug = repo.project ?? ''
+  const named = (slug: string) => projects.data?.find((p) => p.slug === slug)
+  const first = named(repo.links[0]?.project ?? '')
   return (
     <li className="flex min-h-14 items-center gap-3 rounded-[12px] px-3 py-2.5">
-      <ProjectDot slug={slug} color={project?.color} size={22} />
+      <ProjectDot slug={repo.links[0]?.project ?? ''} color={first?.color} size={22} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-sm font-bold text-subtle">{repo.full_name.split('/')[1]}</span>
-        <span className="text-xs text-subtle">
-          Already{' '}
-          <Link to={paths.project(slug)} className="font-bold">
-            {project?.name ?? slug}
-          </Link>
+        <span className="flex flex-col gap-0.5 text-xs text-subtle">
+          {repo.links.map((l) => (
+            <span key={l.branch} className="break-words">
+              <span className="font-mono">{l.branch}</span> deploys to{' '}
+              <Link to={paths.project(l.project)} className="font-bold">
+                {named(l.project)?.name ?? l.project}
+              </Link>
+              {l.environment ? ` (${l.environment})` : null}
+            </span>
+          ))}
         </span>
       </span>
     </li>
@@ -63,8 +68,8 @@ function Repos({
   const [search, setSearch] = useState('')
   const q = search.trim().toLowerCase()
   const shown = account.repositories.filter((r) => !q || r.full_name.toLowerCase().includes(q))
-  const free = shown.filter((r) => !r.project)
-  const taken = shown.filter((r) => r.project)
+  const free = shown.filter((r) => r.links.length === 0)
+  const taken = shown.filter((r) => r.links.length > 0)
   const picked = account.repositories.find((r) => r.full_name.toLowerCase() === value.trim().toLowerCase())
 
   if (account.error) {
@@ -99,7 +104,7 @@ function Repos({
         {free.length ? (
           <RadioGroup.Root
             aria-label="Repository"
-            value={picked && !picked.project ? picked.full_name : ''}
+            value={picked && picked.links.length === 0 ? picked.full_name : ''}
             onValueChange={(v) => {
               const r = account.repositories.find((x) => x.full_name === v)
               if (r) onPick(r)
@@ -171,8 +176,8 @@ function NotSetUp() {
 }
 
 /**
- * The repositories the Floor GitHub App can read, by account, to link with a click. Repositories a
- * project has already are shown but can't be picked.
+ * The repositories the Floor GitHub App can read, by account, to link with a click. Repositories
+ * whose branches already deploy somewhere are shown with where, and can't be picked here.
  */
 export function RepoPicker({ value, onPick }: { value: string; onPick: (r: GithubRepository) => void }) {
   const q = useGithubRepositories()

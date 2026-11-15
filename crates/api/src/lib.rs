@@ -3076,10 +3076,20 @@ pub struct GithubRepository {
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub pushed_at: Option<OffsetDateTime>,
     pub default_branch: String,
-    /// The project it already deploys to.
-    pub project: Option<String>,
+    /// The branches of it that already deploy somewhere, by branch.
+    pub links: Vec<GithubRepoLink>,
     /// It has a `floor.toml` on its default branch; `None` when GitHub didn't say.
     pub floor_toml: Option<bool>,
+}
+
+/// A branch of a repository that deploys to a project.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GithubRepoLink {
+    pub branch: String,
+    pub project: String,
+    /// The project's environment (e.g. `staging`) when it's one of another project's
+    /// environments; `None` for a project of its own.
+    pub environment: Option<String>,
 }
 
 /// Trade a GitHub Actions OIDC token for a short Floor deploy token.
