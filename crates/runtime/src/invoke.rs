@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use floor_api::{Claim, ClaimedJob, FailJob, Lease};
+use floor::api::{Claim, ClaimedJob, FailJob, Lease};
 use floor_gateway::{BoxError, ProxyBody};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Body;

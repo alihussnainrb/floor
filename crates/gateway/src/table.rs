@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use floor_api::RouteKind;
+use floor::api::RouteKind;
 use http::Uri;
 use uuid::Uuid;
 

@@ -1616,28 +1616,51 @@ dependencies = [
 
 [[package]]
 name = "floor"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
+ "axum",
+ "base64 0.23.1",
  "bytes",
- "floor-link",
+ "clap",
+ "dirs",
+ "flate2",
  "floor-macros",
  "futures-util",
+ "getrandom 0.4.3",
+ "hex",
+ "hmac",
  "http",
  "http-body-util",
+ "humantime-serde",
  "hyper",
  "hyper-util",
  "matchit",
+ "p256",
+ "postcard",
+ "reqwest",
+ "rpassword",
+ "rumqttc",
  "serde",
  "serde_json",
  "serde_urlencoded",
  "sha2 0.11.1",
  "sqlx",
+ "subtle",
+ "syn 2.0.119",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
  "tokio",
  "tokio-tungstenite",
+ "tokio-util",
+ "toml 1.1.8+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "wasip2 2.0.1+wasi-0.2.12",
+ "wit-bindgen 0.62.0",
 ]
 
 [[package]]
@@ -1647,10 +1670,10 @@ dependencies = [
  "anyhow",
  "axum",
  "bytes",
+ "floor",
  "floor-core",
  "floor-identity",
  "http-body-util",
- "inlights-floor-api",
  "metrics",
  "reqwest",
  "rig-core",
@@ -1681,61 +1704,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "floor-build"
-version = "0.2.0"
-dependencies = [
- "proc-macro2",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "floor-bundle"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "hex",
- "inlights-floor-api",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tar",
- "tempfile",
-]
-
-[[package]]
-name = "floor-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.23.1",
- "clap",
- "dirs",
- "flate2",
- "floor-bundle",
- "getrandom 0.4.3",
- "hex",
- "hmac",
- "humantime-serde",
- "inlights-floor",
- "inlights-floor-api",
- "p256",
- "reqwest",
- "rpassword",
- "rumqttc",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "sqlx",
- "tar",
- "time",
- "tokio",
- "tokio-util",
- "toml 1.1.8+spec-1.1.0",
- "uuid",
-]
-
-[[package]]
 name = "floor-core"
 version = "0.1.0"
 dependencies = [
@@ -1743,9 +1711,9 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "chacha20poly1305",
+ "floor",
  "getrandom 0.4.3",
  "http-body-util",
- "inlights-floor-api",
  "reqwest",
  "serde",
  "serde_json",
@@ -1765,12 +1733,12 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "floor",
  "floor-core",
  "floor-identity",
  "floor-jobs",
  "getrandom 0.4.3",
  "http-body-util",
- "inlights-floor-api",
  "jiff",
  "redis",
  "reqwest",
@@ -1793,7 +1761,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "flate2",
- "floor-bundle",
+ "floor",
  "floor-core",
  "floor-data",
  "floor-gateway",
@@ -1803,7 +1771,6 @@ dependencies = [
  "hex",
  "hmac",
  "http-body-util",
- "inlights-floor-api",
  "rand_core 0.6.4",
  "reqwest",
  "rsa",
@@ -1826,11 +1793,11 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "floor",
  "floor-core",
  "floor-identity",
  "getrandom 0.4.3",
  "http-body-util",
- "inlights-floor-api",
  "p256",
  "serde",
  "serde_json",
@@ -1851,18 +1818,17 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "floor",
  "floor-ai",
  "floor-core",
  "floor-data",
  "floor-devices",
  "floor-identity",
  "floor-jobs",
- "floor-link",
  "floor-mqtt",
  "floor-notify",
  "floor-realtime",
  "futures-util",
- "inlights-floor-api",
  "metrics",
  "serde",
  "serde_json",
@@ -1880,6 +1846,7 @@ dependencies = [
  "anyhow",
  "axum",
  "bytes",
+ "floor",
  "floor-core",
  "floor-identity",
  "http",
@@ -1887,7 +1854,6 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "inlights-floor-api",
  "instant-acme",
  "ipnet",
  "metrics",
@@ -1914,10 +1880,10 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.23.1",
+ "floor",
  "floor-core",
  "getrandom 0.4.3",
  "http-body-util",
- "inlights-floor-api",
  "p256",
  "serde",
  "serde_json",
@@ -1937,10 +1903,10 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "croner",
+ "floor",
  "floor-core",
  "floor-identity",
  "http-body-util",
- "inlights-floor-api",
  "jiff",
  "serde",
  "serde_json",
@@ -1953,23 +1919,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "floor-link"
-version = "0.2.0"
-dependencies = [
- "futures-util",
- "postcard",
- "serde",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tracing",
-]
-
-[[package]]
 name = "floor-macros"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
- "floor-build",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -1984,6 +1936,7 @@ dependencies = [
  "bollard",
  "bytes",
  "flate2",
+ "floor",
  "floor-core",
  "floor-data",
  "floor-identity",
@@ -1993,7 +1946,6 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "http-body-util",
- "inlights-floor-api",
  "md-5",
  "pmtiles",
  "png",
@@ -2040,12 +1992,12 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "floor",
  "floor-core",
  "floor-data",
  "floor-identity",
  "floor-realtime",
  "http-body-util",
- "inlights-floor-api",
  "reqwest",
  "serde",
  "serde_json",
@@ -2078,6 +2030,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "floor",
  "floor-core",
  "floor-identity",
  "floor-jobs",
@@ -2086,7 +2039,6 @@ dependencies = [
  "hickory-resolver",
  "hmac",
  "http-body-util",
- "inlights-floor-api",
  "lettre",
  "rand_core 0.6.4",
  "reqwest",
@@ -2108,12 +2060,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "floor",
  "floor-core",
  "floor-identity",
  "floor-notify",
  "floor-webhooks",
  "http-body-util",
- "inlights-floor-api",
  "metrics",
  "regex",
  "rustix",
@@ -2134,11 +2086,11 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "floor",
  "floor-core",
  "floor-identity",
  "hex",
  "http-body-util",
- "inlights-floor-api",
  "semver",
  "serde",
  "serde_json",
@@ -2159,6 +2111,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "floor",
  "floor-core",
  "floor-data",
  "floor-devices",
@@ -2168,7 +2121,6 @@ dependencies = [
  "floor-webhooks",
  "futures-util",
  "http-body-util",
- "inlights-floor-api",
  "reqwest",
  "rumqttc",
  "serde",
@@ -2189,13 +2141,13 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "floor",
  "floor-core",
  "floor-data",
  "floor-identity",
  "floor-realtime",
  "hex",
  "http-body-util",
- "inlights-floor-api",
  "p256",
  "reqwest",
  "serde",
@@ -2216,6 +2168,7 @@ dependencies = [
  "anyhow",
  "axum",
  "bytes",
+ "floor",
  "floor-core",
  "floor-data",
  "floor-gateway",
@@ -2226,7 +2179,6 @@ dependencies = [
  "http",
  "http-body-util",
  "hyper",
- "inlights-floor-api",
  "metrics",
  "reqwest",
  "serde",
@@ -2250,6 +2202,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "floor",
  "floor-core",
  "floor-identity",
  "floor-jobs",
@@ -2257,7 +2210,6 @@ dependencies = [
  "hex",
  "hmac",
  "http-body-util",
- "inlights-floor-api",
  "reqwest",
  "serde",
  "serde_json",
@@ -2279,6 +2231,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "figment",
+ "floor",
  "floor-ai",
  "floor-core",
  "floor-data",
@@ -2301,7 +2254,6 @@ dependencies = [
  "floor-webhooks",
  "getrandom 0.4.3",
  "humantime-serde",
- "inlights-floor-api",
  "metrics",
  "metrics-exporter-prometheus",
  "reqwest",
@@ -2504,7 +2456,6 @@ name = "gate"
 version = "0.1.0"
 dependencies = [
  "floor",
- "floor-build",
  "serde",
  "serde_json",
  "sqlx",
@@ -2558,7 +2509,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi 5.3.0",
- "wasip2",
+ "wasip2 1.0.4+wasi-0.2.12",
 ]
 
 [[package]]
@@ -3124,37 +3075,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "inlights-floor"
-version = "0.3.0"
-dependencies = [
- "axum",
- "base64 0.23.1",
- "bytes",
- "futures-util",
- "hex",
- "hmac",
- "inlights-floor-api",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "inlights-floor-api"
-version = "0.3.0"
-dependencies = [
- "serde",
- "serde_json",
- "time",
- "uuid",
-]
-
-[[package]]
 name = "inlinable_string"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3568,6 +3488,17 @@ name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
+name = "macro-string"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e7b3a5bbb2f63aaa223a671ea1bd0e7bc16bd30ce387324cf63995deaddbbd2"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
 
 [[package]]
 name = "matchers"
@@ -6772,7 +6703,16 @@ version = "1.0.4+wasi-0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
 dependencies = [
- "wit-bindgen",
+ "wit-bindgen 0.57.1",
+]
+
+[[package]]
+name = "wasip2"
+version = "2.0.1+wasi-0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89aafd4b69fb41a64cfd5d7f214cde92ab422ec4d9bcd55fcc816d3f5f49bbf3"
+dependencies = [
+ "wit-bindgen 0.62.0",
 ]
 
 [[package]]
@@ -6832,12 +6772,34 @@ dependencies = [
 
 [[package]]
 name = "wasm-encoder"
+version = "0.259.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1d0246511d901aacf25d2dc9111f0054947de5e093fe662099e709ff7530dc3"
+dependencies = [
+ "leb128fmt",
+ "wasmparser 0.259.0",
+]
+
+[[package]]
+name = "wasm-encoder"
 version = "0.261.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2608e8bb6d67fd68f5a8d0eb1363d6e7bcbc1f8ded5a0bd3a1e382462b876b22"
 dependencies = [
  "leb128fmt",
- "wasmparser",
+ "wasmparser 0.261.0",
+]
+
+[[package]]
+name = "wasm-metadata"
+version = "0.259.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e7bf119eb01f4a246864c10bd87c8f26c566350abb25aa4d5273c415bbab338"
+dependencies = [
+ "anyhow",
+ "indexmap",
+ "wasm-encoder 0.259.0",
+ "wasmparser 0.259.0",
 ]
 
 [[package]]
@@ -6848,8 +6810,8 @@ checksum = "b88de21560ecd49deb8d8f1616b9b695f66fc312c5eca503f43accdc5795339e"
 dependencies = [
  "anyhow",
  "indexmap",
- "wasm-encoder",
- "wasmparser",
+ "wasm-encoder 0.261.0",
+ "wasmparser 0.261.0",
 ]
 
 [[package]]
@@ -6863,6 +6825,18 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.259.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f7c12eac7bb587801590f6a67ff0bc84d0748513864b71108e4b311cc3df694"
+dependencies = [
+ "bitflags 2.13.2",
+ "hashbrown 0.17.1",
+ "indexmap",
+ "semver",
 ]
 
 [[package]]
@@ -6886,7 +6860,7 @@ checksum = "86a21c9e3325655ba02de3e645bc8357a8b3651a2e3ada25b6dbc37560deb9b7"
 dependencies = [
  "anyhow",
  "termcolor",
- "wasmparser",
+ "wasmparser 0.261.0",
 ]
 
 [[package]]
@@ -6919,7 +6893,7 @@ dependencies = [
  "serde_derive",
  "smallvec",
  "target-lexicon",
- "wasmparser",
+ "wasmparser 0.261.0",
  "wasmtime-environ",
  "wasmtime-internal-component-macro",
  "wasmtime-internal-component-util",
@@ -6956,8 +6930,8 @@ dependencies = [
  "serde_derive",
  "smallvec",
  "target-lexicon",
- "wasm-encoder",
- "wasmparser",
+ "wasm-encoder 0.261.0",
+ "wasmparser 0.261.0",
  "wasmprinter",
  "wasmtime-internal-component-util",
  "wasmtime-internal-core",
@@ -6975,7 +6949,7 @@ dependencies = [
  "syn 3.0.9",
  "wasmtime-internal-component-util",
  "wasmtime-internal-wit-bindgen",
- "wit-parser",
+ "wit-parser 0.261.0",
 ]
 
 [[package]]
@@ -7014,7 +6988,7 @@ dependencies = [
  "smallvec",
  "target-lexicon",
  "thiserror 2.0.21",
- "wasmparser",
+ "wasmparser 0.261.0",
  "wasmtime-environ",
  "wasmtime-internal-core",
  "wasmtime-internal-unwinder",
@@ -7089,8 +7063,8 @@ dependencies = [
  "bitflags 2.13.2",
  "heck",
  "indexmap",
- "wit-component",
- "wit-parser",
+ "wit-component 0.261.0",
+ "wit-parser 0.261.0",
 ]
 
 [[package]]
@@ -7477,6 +7451,78 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
+name = "wit-bindgen"
+version = "0.62.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53cb4b5556c3a791e86838ea287782bdafa704d55b0e68b5b81a3a16b9ea5f4b"
+dependencies = [
+ "bitflags 2.13.2",
+ "wit-bindgen-rust-macro",
+]
+
+[[package]]
+name = "wit-bindgen-core"
+version = "0.62.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72ad22a37ecbc0e1fdca34d2b670ba41368cb0920735643e00fdf39a16ee5431"
+dependencies = [
+ "anyhow",
+ "heck",
+ "wit-parser 0.259.0",
+]
+
+[[package]]
+name = "wit-bindgen-rust"
+version = "0.62.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84ba5213d4332c260a0d4e69e34b0f7e4b85ddae10b6ebfbac00d9c185ba628a"
+dependencies = [
+ "anyhow",
+ "heck",
+ "indexmap",
+ "prettyplease",
+ "syn 3.0.9",
+ "wasm-metadata 0.259.0",
+ "wit-bindgen-core",
+ "wit-component 0.259.0",
+]
+
+[[package]]
+name = "wit-bindgen-rust-macro"
+version = "0.62.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f19d63da8e478a370ef8192d90ccb517965b7747d6b46cd2d831dd0ef4d2541"
+dependencies = [
+ "anyhow",
+ "macro-string",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+ "wit-bindgen-core",
+ "wit-bindgen-rust",
+]
+
+[[package]]
+name = "wit-component"
+version = "0.259.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "092f783dee3253265fcde131475055f8c275ac0176a9c0396db1dc7b5544bfb4"
+dependencies = [
+ "anyhow",
+ "bitflags 2.13.2",
+ "indexmap",
+ "log",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "wasm-encoder 0.259.0",
+ "wasm-metadata 0.259.0",
+ "wasmparser 0.259.0",
+ "wit-parser 0.259.0",
+]
+
+[[package]]
 name = "wit-component"
 version = "0.261.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7489,10 +7535,29 @@ dependencies = [
  "serde",
  "serde_derive",
  "serde_json",
- "wasm-encoder",
- "wasm-metadata",
- "wasmparser",
- "wit-parser",
+ "wasm-encoder 0.261.0",
+ "wasm-metadata 0.261.0",
+ "wasmparser 0.261.0",
+ "wit-parser 0.261.0",
+]
+
+[[package]]
+name = "wit-parser"
+version = "0.259.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6390f4f02493ce678d509c859cf1698e38929fb75c8012a6ee2f7d6b6cb66cd7"
+dependencies = [
+ "anyhow",
+ "hashbrown 0.17.1",
+ "id-arena",
+ "indexmap",
+ "log",
+ "semver",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "unicode-ident",
+ "wasmparser 0.259.0",
 ]
 
 [[package]]
@@ -7511,7 +7576,7 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "unicode-ident",
- "wasmparser",
+ "wasmparser 0.261.0",
 ]
 
 [[package]]

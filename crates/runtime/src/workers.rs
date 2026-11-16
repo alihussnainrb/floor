@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use floor_api::{PutWorker, Worker, WorkerDetail, WorkerInvocation, WorkerLog, WorkerVersion};
+use floor::api::{PutWorker, Worker, WorkerDetail, WorkerInvocation, WorkerLog, WorkerVersion};
 use floor_core::{Error, Result, projects};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;

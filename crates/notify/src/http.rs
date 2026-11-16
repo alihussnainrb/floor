@@ -6,7 +6,7 @@ use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
-use floor_api::{
+use floor::api::{
     AddSuppression, CreateEmailDomain, CreateEmailSender, CreateWhatsappNumber, EmailDomain,
     EmailOverview, EmailSender, Message, MessageDetail, MessageStats, NumberLink, PairingCode,
     PauseNumber, PushToken, PutTemplate, RegisterPushToken, RequestPairingCode, SendMessage,

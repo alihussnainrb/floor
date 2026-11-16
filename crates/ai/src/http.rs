@@ -5,7 +5,7 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
-use floor_api::{AiLimits, AiOverview, AiUsage, ChatRequest, ChatResponse, OcrResult};
+use floor::api::{AiLimits, AiOverview, AiUsage, ChatRequest, ChatResponse, OcrResult};
 use floor_core::Result;
 use floor_identity::Principal;
 use serde::Deserialize;

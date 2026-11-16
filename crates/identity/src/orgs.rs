@@ -1,4 +1,4 @@
-use floor_api::{CreateOrg, Org, UpdateOrg};
+use floor::api::{CreateOrg, Org, UpdateOrg};
 use floor_core::{Error, Result, validate as core_validate};
 use sqlx::PgPool;
 use time::OffsetDateTime;

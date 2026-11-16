@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, e.g. cli-v0.2.0 (must match the floor-cli version)
+        description: Release tag, e.g. cli-v0.3.0 (must match the floor crate's version)
         required: true
         type: string
 
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: Check the tag against floor-cli's version
+      - name: Check the tag against the floor crate's version
         id: check
         run: |
           case "$TAG" in
@@ -51,9 +51,9 @@ jobs:
           esac
           version="${TAG#cli-v}"
           crate=$(cargo metadata --no-deps --format-version 1 |
-            jq -r '.packages[] | select(.name == "floor-cli") | .version')
+            jq -r '.packages[] | select(.name == "floor") | .version')
           if [ "$version" != "$crate" ]; then
-            echo "::error::$TAG says $version, but floor-cli is $crate (Cargo.toml, [workspace.package])"
+            echo "::error::$TAG says $version, but the floor crate is $crate (crates/floor/Cargo.toml)"
             exit 1
           fi
           # Build the tag's commit if it exists; otherwise the commit this run started from (the
@@ -117,7 +117,7 @@ jobs:
           key: cli-${{ matrix.target }}
       - name: Build
         shell: bash
-        run: cargo build --release --locked -p floor-cli --target "$TARGET"
+        run: cargo build --release --locked -p floor --features cli --bin floor --target "$TARGET"
       - name: Check it runs
         if: ${{ !matrix.cross }}
         shell: bash

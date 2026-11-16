@@ -4,7 +4,7 @@
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use floor_api::{CreateProject, Invited, LoginResponse, User};
+use floor::api::{CreateProject, Invited, LoginResponse, User};
 use floor_core::{CoreState, MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator};
 use http_body_util::BodyExt;
@@ -88,7 +88,7 @@ async fn seed_project(db: &PgPool, slug: &str, roles: &[&str]) {
     .unwrap();
     let defs: Vec<_> = roles
         .iter()
-        .map(|r| floor_api::RoleDef {
+        .map(|r| floor::api::RoleDef {
             role: (*r).into(),
             description: String::new(),
         })
@@ -218,7 +218,7 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let invited: Invited = serde_json::from_value(body).unwrap();
-    assert_eq!(invited.user.status, floor_api::UserStatus::Invited);
+    assert_eq!(invited.user.status, floor::api::UserStatus::Invited);
     assert!(invited.user.invite_expires_at.is_some());
     let token = invited
         .link

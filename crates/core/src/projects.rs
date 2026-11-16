@@ -1,4 +1,4 @@
-use floor_api::{CreateEnvironment, CreateProject, Project, UpdateProject};
+use floor::api::{CreateEnvironment, CreateProject, Project, UpdateProject};
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;

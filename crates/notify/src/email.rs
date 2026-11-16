@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use floor_api::{
+use floor::api::{
     AddSuppression, CreateEmailDomain, CreateEmailSender, DnsRecord, EmailDomain, EmailOverview,
     EmailSender, Suppression,
 };

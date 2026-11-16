@@ -10,7 +10,7 @@
 //!
 //! This module keeps the records; floord's MQTT bridge does the publishing.
 
-use floor_api::{Command, CommandStatus, ConfigSetting, DeviceConfig, PatchConfig, SendCommand};
+use floor::api::{Command, CommandStatus, ConfigSetting, DeviceConfig, PatchConfig, SendCommand};
 use floor_core::{Error, Result};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;

@@ -22,14 +22,14 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::link::{Reply, Trigger, User};
 use bytes::Bytes;
-use floor_link::{Reply, Trigger, User};
 use http::{HeaderMap, HeaderValue, Method};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sqlx::PgPool;
 
-pub use floor_link::Call;
+pub use crate::link::Call;
 
 use crate::App;
 use crate::cx::FloorApi;
@@ -454,7 +454,7 @@ impl TestApp {
     /// `nightly`), as Floor's cron would start it.
     pub async fn cron(&self, name: &str) -> Result<(), String> {
         self.job(
-            &floor_link::cron_queue(name),
+            &crate::link::cron_queue(name),
             &serde_json::json!({ "cron": name }),
         )
         .await

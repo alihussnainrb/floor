@@ -45,21 +45,28 @@ publish = ["floor"]
 
 # Cargo.toml of a crate that uses one
 [dependencies]
-floor-sdk = { version = "0.1", registry = "floor" }
+floor = { version = "0.3", registry = "floor" }
 ```
 
 ```bash
 cargo publish --registry floor
-cargo yank --registry floor floor-sdk@0.1.3
+cargo yank --registry floor floor@0.3.1
 ```
 
-**The Floor framework** is published here: `floor`, `floor-build`, `floor-macros` and
-`floor-link`, each with its own version (`publish = ["floor"]` in their Cargo.toml). Publish them
-in that order of dependency: `floor-link`, `floor-build`, `floor-macros`, then `floor`. A backend
-`floor new` makes depends on them from here.
+**Floor in Rust is one crate, `floor`**, as Next.js is `next`: its features pick the part
+(the framework by default; `build` for a backend's build.rs, `client` for Floor's API client,
+`cli` for the command-line tool, `worker` for Wasm workers). It's published here with
+`floor-macros`, the attributes it uses inside (a compiler rule: a crate of macros holds only
+macros), which nobody adds themselves. Publish `floor-macros` first, then `floor`, each at the
+version in its Cargo.toml (`publish = ["floor"]`). The CLI from here:
+`cargo install floor --registry floor --features cli`. A backend
+`floor new` makes depends on it from here.
 
-`-` and `_` count as the same in crate names, as on crates.io: `floor_sdk` can't be published
-next to `floor-sdk`.
+The crates it replaced (`floor-build`, `floor-link`, `floor-sdk`, `inlights-floor`,
+`inlights-floor-api`) are yanked: lockfiles that have them still build, nothing new picks them.
+
+`-` and `_` count as the same in crate names, as on crates.io: `floor_macros` can't be
+published next to `floor-macros`.
 
 ## JavaScript and TypeScript
 

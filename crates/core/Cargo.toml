@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-floor-api.workspace = true
+floor = { workspace = true, features = ["api"] }
 
 anyhow.workspace = true
 axum.workspace = true

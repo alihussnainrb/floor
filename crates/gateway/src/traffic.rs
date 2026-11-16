@@ -5,7 +5,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
-use floor_api::{GatewayRequest, RouteTraffic, TrafficPoint};
+use floor::api::{GatewayRequest, RouteTraffic, TrafficPoint};
 use floor_core::Result;
 use sqlx::PgPool;
 use time::OffsetDateTime;

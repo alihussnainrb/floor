@@ -6,7 +6,7 @@ the public key and hands out 1-hour **device tokens** that floord's MQTT broker 
 to the device's own topics and video paths.
 
 `floor devices simulate <project>` runs this whole protocol from a laptop. Read
-[cli/src/devices.rs](../cli/src/devices.rs) (`simulate`) as a reference implementation.
+[the CLI's devices.rs](../crates/floor/src/bin/floor/devices.rs) (`simulate`) as a reference implementation.
 
 ## 1. First boot: make a key
 

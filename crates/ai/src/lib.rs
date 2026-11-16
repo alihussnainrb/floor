@@ -14,7 +14,7 @@ mod providers;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use floor_api::{AiLimits, AiOverview, AiUsage, ChatRequest, ChatResponse, ModelUsage, OcrResult};
+use floor::api::{AiLimits, AiOverview, AiUsage, ChatRequest, ChatResponse, ModelUsage, OcrResult};
 use floor_core::{Error, Result, SecretBox, projects};
 use sqlx::PgPool;
 use uuid::Uuid;

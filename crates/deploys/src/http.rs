@@ -9,7 +9,7 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
-use floor_api::{
+use floor::api::{
     BuildVariable, CreateDeployment, DeployToken, DeployVariable, Deployment, DeploymentDetail,
     GithubRepositories, GithubTokenExchange, LinkRepo, LinkedRepo, PutDeployVariable, ReleaseFile,
 };

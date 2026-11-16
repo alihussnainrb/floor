@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use floor_api::RoleDef;
+use floor::api::RoleDef;
 use floor_core::{Error, Result, projects};
 use sqlx::PgPool;
 

@@ -1,7 +1,7 @@
 //! Signing keys: the P-256 public keys a project's CI signs releases with. Floor only ever holds
 //! the public half.
 
-use floor_api::{AddSigningKey, SigningKey};
+use floor::api::{AddSigningKey, SigningKey};
 use floor_core::{Error, Result, projects};
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use p256::ecdsa::{DerSignature, Signature, VerifyingKey};

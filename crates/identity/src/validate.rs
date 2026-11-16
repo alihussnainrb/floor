@@ -90,7 +90,7 @@ pub fn client_id(c: &str) -> Result<()> {
 
 /// Exact-match redirect URIs: https anywhere, http only for localhost, and custom schemes
 /// (e.g. `inlights-sl://auth/callback`) only for native apps. No fragments.
-pub fn redirect_uri(uri: &str, kind: floor_api::ClientKind) -> Result<()> {
+pub fn redirect_uri(uri: &str, kind: floor::api::ClientKind) -> Result<()> {
     let bad = |why: &str| Err(Error::invalid(format!("redirect URI {uri:?} {why}")));
     if uri.contains('#') {
         return bad("can't contain a fragment (#)");
@@ -122,7 +122,7 @@ pub fn redirect_uri(uri: &str, kind: floor_api::ClientKind) -> Result<()> {
         "https" if !host.is_empty() => Ok(()),
         "http" if matches!(host, "localhost" | "127.0.0.1" | "[") => Ok(()),
         "http" => bad("must use https (http is only allowed for localhost)"),
-        s if kind == floor_api::ClientKind::Native
+        s if kind == floor::api::ClientKind::Native
             && s.chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c))
             && s.starts_with(|c: char| c.is_ascii_lowercase()) =>
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn redirect_uris() {
-        use floor_api::ClientKind::{Native, Web};
+        use floor::api::ClientKind::{Native, Web};
         assert!(redirect_uri("https://street-lights.inlights.ai/auth/callback", Web).is_ok());
         assert!(redirect_uri("http://localhost:5173/callback", Web).is_ok());
         assert!(redirect_uri("inlights-sl://auth/callback", Native).is_ok());

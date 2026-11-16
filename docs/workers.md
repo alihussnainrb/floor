@@ -14,15 +14,16 @@ deployed.
 crate-type = ["cdylib"]
 
 [dependencies]
-floor-sdk = { path = "…/crates/floor-sdk", features = ["jobs"] }   # "jobs" only if it takes jobs
+# The floor crate, its worker part only; "worker-jobs" only if it takes jobs.
+floor = { version = "0.3", registry = "floor", default-features = false, features = ["worker-jobs"] }
 ```
 
 ```rust
-use floor_sdk::http::{Request, Response};
-use floor_sdk::{config, kv, log, realtime};
+use floor::worker::http::{Request, Response};
+use floor::worker::{config, kv, log, realtime};
 
 struct Api;
-impl floor_sdk::http::Handler for Api {
+impl floor::worker::http::Handler for Api {
     fn handle(req: Request) -> Response {
         log::info(&format!("{} {}", req.method, req.path));
         kv::set("last-path", &req.path).ok();
@@ -30,16 +31,16 @@ impl floor_sdk::http::Handler for Api {
         Response::text(200, format!("hello from {}", config::project()))
     }
 }
-floor_sdk::http_handler!(Api);
+floor::http_handler!(Api);
 
 struct Jobs;
-impl floor_sdk::jobs::Guest for Jobs {
-    fn handle(job: floor_sdk::jobs::Job) -> Result<(), String> {
+impl floor::worker::jobs::Guest for Jobs {
+    fn handle(job: floor::worker::jobs::Job) -> Result<(), String> {
         log::info(&format!("job {}: {}", job.id, job.payload));
         Ok(())   // an Err fails this attempt; the queue retries with backoff
     }
 }
-floor_sdk::export_jobs!(Jobs);
+floor::export_jobs!(Jobs);
 ```
 
 Build with `rustup target add wasm32-wasip2` once, then

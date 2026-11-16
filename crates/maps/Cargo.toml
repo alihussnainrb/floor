@@ -43,7 +43,7 @@ md-5 = "0.11.0"
 uuid.workspace = true
 
 [dev-dependencies]
-floor-api.workspace = true
+floor = { workspace = true, features = ["api"] }
 http-body-util.workspace = true
 pmtiles = { version = "0.28.1", default-features = false, features = ["file-async-tokio", "write"] }
 tower.workspace = true

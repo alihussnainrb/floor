@@ -6,7 +6,7 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use floor_api::{CameraStatus, DeviceStatus, NumberStatus};
+use floor::api::{CameraStatus, DeviceStatus, NumberStatus};
 use metrics_exporter_prometheus::PrometheusHandle;
 
 pub struct Sources {

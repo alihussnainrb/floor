@@ -2,7 +2,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use floor_api::{CreateWebhook, UpdateWebhook, WebhookEndpoint, WebhookSecret};
+use floor::api::{CreateWebhook, UpdateWebhook, WebhookEndpoint, WebhookSecret};
 use floor_core::crypto::Sealed;
 use floor_core::{Error, Result, projects};
 use time::OffsetDateTime;

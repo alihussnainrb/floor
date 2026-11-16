@@ -2,7 +2,7 @@
 //! (24 hours). Until `notify` can email them (Phase 4), operators copy the link from the
 //! console or CLI and send it themselves.
 
-use floor_api::{
+use floor::api::{
     CreateInvite, CreateUser, Invited, Link, LinkInfo, LinkKind, UseLink, User, UserStatus,
 };
 use floor_core::{Error, Result};

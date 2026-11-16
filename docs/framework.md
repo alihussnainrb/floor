@@ -33,8 +33,8 @@ route`, `job` and `mqtt` add a handler file, or another method to a route file t
 
 ```
 gate/
-├── Cargo.toml            floor, sqlx, serde, serde_json; [build-dependencies] floor-build
-├── build.rs              fn main() { floor_build::generate() }
+├── Cargo.toml            floor, sqlx, serde, serde_json; floor again as a build-dependency
+├── build.rs              fn main() { floor::build::generate() }
 ├── src/lib.rs            floor::app!();  plus the crate's own modules (models, logic)
 ├── src/main.rs           fn main() -> std::process::ExitCode { floor::run(gate::app()) }
 ├── api/
@@ -55,8 +55,22 @@ gate/
 └── tests/gate.rs         floor::testing::TestApp
 ```
 
-The build step (`floor-build`, run from `build.rs`) turns the files into a module tree and
-`pub fn app() -> floor::App`:
+The crate's Cargo.toml names one Floor crate, `floor`, twice: as the dependency, and as the
+build-dependency whose `build` feature runs from `build.rs`:
+
+```toml
+[dependencies]
+floor = { version = "0.3", registry = "floor" }
+
+[build-dependencies]
+floor = { version = "0.3", registry = "floor", default-features = false, features = ["build"] }
+```
+
+A build script, not a macro, because it's what lets Cargo rebuild when a handler file is added
+(a macro can't watch a folder on stable Rust). serde, serde_json and sqlx stay your own
+dependencies: their derives and `query!` look for them by name.
+
+The build step turns the files into a module tree and `pub fn app() -> floor::App`:
 - **Paths come from file names:** `index.rs` is its folder's path, `[id].rs` a parameter,
   `[...rest].rs` the rest of the path.
 - **Files starting with `_` aren't read**, for helpers next to routes. Shared code goes under

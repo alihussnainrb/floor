@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use floor_api::{GithubAccount, GithubRepoLink, GithubRepositories, GithubRepository};
+use floor::api::{GithubAccount, GithubRepoLink, GithubRepositories, GithubRepository};
 use floor_core::{Error, Result};
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};

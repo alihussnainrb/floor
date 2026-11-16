@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use floor_api::{
+use floor::api::{
     Alert, AlertRule, AlertSeverity, AlertState, AlertsOverview, Channel, PutAlertRule, SendMessage,
 };
 use floor_core::{Error, Result};

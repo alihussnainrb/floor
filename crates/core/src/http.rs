@@ -5,7 +5,7 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
-use floor_api::{CreateEnvironment, CreateProject, Project, PutSecret, SecretInfo, UpdateProject};
+use floor::api::{CreateEnvironment, CreateProject, Project, PutSecret, SecretInfo, UpdateProject};
 
 use crate::error::Result;
 use crate::{CoreState, projects, secrets};

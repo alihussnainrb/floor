@@ -5,7 +5,7 @@ use axum::http::header::USER_AGENT;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
-use floor_api::{
+use floor::api::{
     ClientSecret, CreateClient, CreateInvite, CreateOrg, CreateUser, CreatedClient, Invited, Link,
     LinkInfo, LoginRequest, LoginResponse, Me, OidcClient, Org, RoleDef, SessionInfo, SetPassword,
     SetRoleDefs, SetRoles, UpdateOrg, UpdateUser, UseLink, User, UserEvent, UserStatus,

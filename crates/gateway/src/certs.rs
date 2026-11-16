@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use floor_api::{Certificate, CertificateStatus};
+use floor::api::{Certificate, CertificateStatus};
 use floor_core::crypto::Sealed;
 use floor_core::{Error, Result};
 use instant_acme::{

@@ -79,13 +79,13 @@ async fn link(State(s): State<EngineState>, ws: WebSocketUpgrade) -> Response {
     if s.config().listen.is_empty() {
         return Error::conflict("the engine is off on this Floor").into_response();
     }
-    ws.max_message_size(floor_link::MAX_FRAME + 64 * 1024)
+    ws.max_message_size(floor::link::MAX_FRAME + 64 * 1024)
         .on_upgrade(move |socket| bridge(s, socket))
 }
 
 /// Carries the link's bytes between the WebSocket and the engine's connection handler.
 async fn bridge(engine: EngineState, socket: WebSocket) {
-    let (mine, theirs) = tokio::io::duplex(floor_link::MAX_FRAME + 4);
+    let (mine, theirs) = tokio::io::duplex(floor::link::MAX_FRAME + 4);
     tokio::spawn(crate::conn::handle(engine, theirs));
     let (mut rd, mut wr) = tokio::io::split(mine);
     let (mut sink, mut stream) = socket.split();

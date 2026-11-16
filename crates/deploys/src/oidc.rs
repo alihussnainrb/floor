@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use floor_api::{DeployEnvironment, DeployToken, GithubTokenExchange};
+use floor::api::{DeployEnvironment, DeployToken, GithubTokenExchange};
 use floor_core::{Error, Result};
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::signature::Verifier;

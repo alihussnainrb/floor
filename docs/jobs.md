@@ -8,7 +8,7 @@ sidecars (street-lights' `scheduler`) and in-process timers that stop when a con
 Workers are ordinary product backends calling Floor's HTTP API with an operator token or one of
 the project's service tokens (see [data.md](data.md#fetching-credentials-from-a-product-backend)).
 `floor jobs work <project> <queue>` runs the whole worker loop and is a reference
-implementation ([cli/src/jobs.rs](../cli/src/jobs.rs), `work`).
+implementation ([the CLI's jobs.rs](../crates/floor/src/bin/floor/jobs.rs), `work`).
 
 ## Adding jobs
 

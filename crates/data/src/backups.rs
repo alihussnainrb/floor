@@ -11,7 +11,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use floor_api::{Archiving, Backup, BackupRun, BackupStatus, ReportDrill, RestoreDrill};
+use floor::api::{Archiving, Backup, BackupRun, BackupStatus, ReportDrill, RestoreDrill};
 use floor_core::{Error, Result};
 use serde_json::Value;
 use sqlx::{Connection as _, PgConnection};

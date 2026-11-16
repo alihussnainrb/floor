@@ -11,7 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::routing::{delete, get, patch, post};
 use base64::Engine;
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator, require_project_caller};
 use floor_media::{MediaConfig, MediaState};

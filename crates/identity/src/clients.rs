@@ -1,7 +1,7 @@
 //! Sign-in clients: the apps of a project that use Floor for sign-in (`web`, `native`) or call
 //! with their own identity (`service`).
 
-use floor_api::{ClientKind, CreateClient, CreatedClient, OidcClient};
+use floor::api::{ClientKind, CreateClient, CreatedClient, OidcClient};
 use floor_core::{Error, Result, projects};
 use sqlx::PgPool;
 use time::OffsetDateTime;

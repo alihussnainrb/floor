@@ -1,7 +1,7 @@
 //! Hosted model providers through Rig (rig.rs): Anthropic's Messages API, and any
 //! OpenAI-compatible Chat Completions endpoint (OpenAI, Groq, a local Ollama, …).
 
-use floor_api::{ChatRequest, TokenUsage};
+use floor::api::{ChatRequest, TokenUsage};
 use floor_core::{Error, Result};
 use rig_core::ProviderError;
 use rig_core::completion::options::{Effort, Reasoning};

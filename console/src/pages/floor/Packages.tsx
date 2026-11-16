@@ -38,7 +38,7 @@ function steps(lang: Lang, base: string) {
       },
       {
         title: 'Depend, or publish',
-        code: 'floor-sdk = { version = "0.4", registry = "floor" }\n\ncargo publish --registry floor',
+        code: 'floor = { version = "0.3", registry = "floor" }\n\ncargo publish --registry floor',
         note: (
           <>
             A crate we publish says <code className="font-mono">publish = ["floor"]</code>, so it never goes to crates.io.

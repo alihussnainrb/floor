@@ -1,3 +1,3 @@
 fn main() {
-    floor_build::generate();
+    floor::build::generate();
 }

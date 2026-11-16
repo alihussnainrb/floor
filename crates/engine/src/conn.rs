@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use floor_link::{ToBackend, ToFloor, VERSION, Welcome, decode, encode, read_frame};
+use floor::link::{ToBackend, ToFloor, VERSION, Welcome, decode, encode, read_frame};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 

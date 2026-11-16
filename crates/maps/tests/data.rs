@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{MIGRATOR, SecretBox};
 use floor_data::blob::BlobConfig;
 use floor_identity::{AdminToken, IdentityState};

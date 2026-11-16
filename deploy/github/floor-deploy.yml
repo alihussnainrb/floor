@@ -135,7 +135,8 @@ jobs:
           version="${WANT#cli-}"; version="${version#v}"
           ref=()
           [ "$version" = latest ] || ref=(--tag "cli-v$version")
-          CARGO_NET_GIT_FETCH_WITH_CLI=true cargo install --locked --git "$URL" "${ref[@]}" floor-cli
+          # The CLI is the floor crate's `cli` feature (cli-v0.3.0 on; older tags had a floor-cli crate).
+          CARGO_NET_GIT_FETCH_WITH_CLI=true cargo install --locked --git "$URL" "${ref[@]}" --features cli floor
           git config --global --remove-section "url.https://x-access-token:$GH_TOKEN@github.com/"
       - if: inputs.bun
         uses: oven-sh/setup-bun@v2

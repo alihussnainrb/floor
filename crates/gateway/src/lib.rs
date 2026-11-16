@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use anyhow::Context;
-use floor_api::{GatewayOverview, RouteKind};
+use floor::api::{GatewayOverview, RouteKind};
 use floor_core::{Result, SecretBox};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -500,7 +500,7 @@ impl GatewayState {
         project: Option<&str>,
         errors_only: bool,
         limit: usize,
-    ) -> Vec<floor_api::GatewayRequest> {
+    ) -> Vec<floor::api::GatewayRequest> {
         self.traffic.recent(host, project, errors_only, limit)
     }
 }

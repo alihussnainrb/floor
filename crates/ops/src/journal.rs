@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use floor_api::LogLine;
+use floor::api::LogLine;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 

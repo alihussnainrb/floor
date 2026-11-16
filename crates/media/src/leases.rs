@@ -2,7 +2,7 @@
 //! after 60 (pinned ones last until ended); each renewal hands out a fresh viewer token that
 //! MediaMTX accepts for reading those cameras' paths only.
 
-use floor_api::{CreateLease, LeaseCamera, ViewerLease};
+use floor::api::{CreateLease, LeaseCamera, ViewerLease};
 use floor_core::{Error, Result, projects};
 use serde_json::json;
 use time::OffsetDateTime;

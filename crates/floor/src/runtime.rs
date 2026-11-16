@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::link::{Call, Reply, Trigger, User};
 use bytes::Bytes;
-use floor_link::{Call, Reply, Trigger, User};
 use http::{HeaderMap, Method};
 use sha2::{Digest, Sha256};
 
@@ -357,7 +357,7 @@ impl Runtime {
                     .app
                     .cron
                     .iter()
-                    .find(|(n, _, _, _)| floor_link::cron_queue(n) == *queue)
+                    .find(|(n, _, _, _)| crate::link::cron_queue(n) == *queue)
                     .ok_or_else(|| format!("no cron handler for {queue:?}"))?;
                 h(cx)
             }

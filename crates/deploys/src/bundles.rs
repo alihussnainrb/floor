@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use floor_api::{CreateDeployment, DeployEnvironment, DeployKind, Deployment, ReleaseFile};
+use floor::api::{CreateDeployment, DeployEnvironment, DeployKind, Deployment, ReleaseFile};
 use floor_core::{Error, Result};
 use floor_identity::Principal;
 use futures_util::StreamExt;
@@ -48,7 +48,7 @@ async fn receive(body: axum::body::Body, file: &Path) -> Result<u64> {
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| Error::invalid(format!("the upload broke off: {e}")))?;
         size += chunk.len() as u64;
-        if size > floor_bundle::MAX_SIZE {
+        if size > floor::bundle::MAX_SIZE {
             return Err(Error::invalid("a .floor file is at most 2 GB"));
         }
         out.write_all(&chunk)
@@ -91,7 +91,7 @@ async fn take(
     let file = work.join("upload.floor");
     receive(body, &file).await?;
     let (f, parts) = (file.clone(), work.join("parts"));
-    let unpacked = tokio::task::spawn_blocking(move || floor_bundle::unpack(&f, &parts))
+    let unpacked = tokio::task::spawn_blocking(move || floor::bundle::unpack(&f, &parts))
         .await
         .map_err(|e| Error::Internal(e.into()))?
         .map_err(|e| Error::invalid(format!("this isn't a good .floor file: {e:#}")))?;

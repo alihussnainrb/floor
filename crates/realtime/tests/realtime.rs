@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{MIGRATOR, SecretBox};
 use floor_devices::presence;
 use floor_identity::{AdminToken, IdentityState, keys};
@@ -413,14 +413,14 @@ async fn config_and_commands(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let list = control::commands(&db, "sl", "SL-GW-1", None).await.unwrap();
-    assert_eq!(list[0].status, floor_api::CommandStatus::Failed);
+    assert_eq!(list[0].status, floor::api::CommandStatus::Failed);
 
     // Acks match the command and the device; others are ignored.
     let (cmd, topic, msg) = control::create_command(
         &db,
         "sl",
         "SL-GW-1",
-        floor_api::SendCommand {
+        floor::api::SendCommand {
             name: "relay.set".into(),
             args: json!({ "switch": 3 }),
             timeout_secs: Some(1),
@@ -449,7 +449,7 @@ async fn config_and_commands(db: PgPool) {
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(acked.status, floor_api::CommandStatus::Acked);
+    assert_eq!(acked.status, floor::api::CommandStatus::Acked);
     assert_eq!(acked.result, Some(json!({ "on": true })));
     // A second ack for the same command changes nothing.
     assert!(
@@ -470,7 +470,7 @@ async fn config_and_commands(db: PgPool) {
         &db,
         "sl",
         "SL-GW-1",
-        floor_api::SendCommand {
+        floor::api::SendCommand {
             name: "lora.discover".into(),
             args: Value::Null,
             timeout_secs: Some(1),
@@ -486,7 +486,7 @@ async fn config_and_commands(db: PgPool) {
         .unwrap();
     let expired = control::expire_commands(&db).await.unwrap();
     assert_eq!(expired.len(), 1);
-    assert_eq!(expired[0].1.status, floor_api::CommandStatus::TimedOut);
+    assert_eq!(expired[0].1.status, floor::api::CommandStatus::TimedOut);
 }
 
 /// A real device token signs in to floord's broker; presence, health and a revoke follow.

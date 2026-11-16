@@ -7,7 +7,7 @@ use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{CoreState, MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator, require_project_caller};
 use floor_webhooks::WebhooksState;

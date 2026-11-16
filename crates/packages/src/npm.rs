@@ -25,7 +25,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use floor_api::PackageRegistry;
+use floor::api::PackageRegistry;
 use floor_core::{Error, Result};
 use floor_identity::auth::Access;
 use serde::Deserialize;

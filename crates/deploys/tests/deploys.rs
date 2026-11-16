@@ -10,7 +10,7 @@ use axum::http::{Method, Request, StatusCode};
 use axum::routing::get;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{MIGRATOR, SecretBox};
 use floor_data::blob::BlobConfig;
 use floor_deploys::{DeploysConfig, DeploysState};
@@ -462,7 +462,7 @@ async fn sites_environments_and_rollback(db: PgPool) {
     let staging = floor_core::projects::create_environment(
         &db,
         &slug,
-        floor_api::CreateEnvironment {
+        floor::api::CreateEnvironment {
             name: "staging".into(),
             hostnames: None,
         },
@@ -633,7 +633,7 @@ async fn sites_environments_and_rollback(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{env}");
-    let env: Vec<floor_api::BuildVariable> = serde_json::from_value(env).unwrap();
+    let env: Vec<floor::api::BuildVariable> = serde_json::from_value(env).unwrap();
     let get = |n: &str| env.iter().find(|v| v.name == n).cloned().unwrap();
     assert_eq!(get("API_URL").value, "https://api.test");
     assert!(!get("API_URL").secret);

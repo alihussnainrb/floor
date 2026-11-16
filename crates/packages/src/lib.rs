@@ -15,7 +15,7 @@ pub mod npm;
 
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use floor_api::{Package, PackageDetail, PackageRegistry, PackageVersion};
+use floor::api::{Package, PackageDetail, PackageRegistry, PackageVersion};
 use floor_core::{Error, Result};
 use floor_identity::auth::Access;
 use floor_identity::{IdentityState, Principal};

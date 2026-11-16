@@ -4,7 +4,7 @@
 //! - `sso` sessions live in the hosted sign-in cookie, so a user signed in to one InLights
 //!   product isn't asked for their password again by the next.
 
-use floor_api::SessionInfo;
+use floor::api::SessionInfo;
 use floor_core::Result;
 use sqlx::{PgConnection, PgPool};
 use time::{Duration, OffsetDateTime};

@@ -1,4 +1,4 @@
-use floor_api::SecretInfo;
+use floor::api::SecretInfo;
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;

@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{MIGRATOR, SecretBox};
 use floor_gateway::{GatewayConfig, GatewayState};
 use floor_identity::{AdminToken, IdentityState, require_operator};
@@ -421,7 +421,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     floor_core::projects::update(
         &db,
         "sl",
-        floor_api::UpdateProject {
+        floor::api::UpdateProject {
             hostnames: Some(vec!["sl.test".into()]),
             ..Default::default()
         },

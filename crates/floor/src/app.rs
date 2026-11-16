@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use floor_link::TriggerSpec;
+use crate::link::TriggerSpec;
 use http::Method;
 use serde_json::json;
 

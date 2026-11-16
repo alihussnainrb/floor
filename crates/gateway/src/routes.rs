@@ -1,6 +1,6 @@
 //! Routes in `gateway.routes`: create, update, delete, list, and what the table is built from.
 
-use floor_api::{CreateRoute, GatewayRoute, RouteKind, UpdateRoute};
+use floor::api::{CreateRoute, GatewayRoute, RouteKind, UpdateRoute};
 use floor_core::{Error, Result, validate};
 use sqlx::PgPool;
 use time::OffsetDateTime;

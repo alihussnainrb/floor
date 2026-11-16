@@ -92,8 +92,8 @@ impl From<serde_json::Error> for Error {
     }
 }
 
-impl From<floor_link::Error> for Error {
-    fn from(e: floor_link::Error) -> Self {
+impl From<crate::link::Error> for Error {
+    fn from(e: crate::link::Error) -> Self {
         Self::Floor(e.to_string())
     }
 }

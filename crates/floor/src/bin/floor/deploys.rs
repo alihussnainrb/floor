@@ -1,0 +1,1156 @@
+//! `floor build` and `floor deploy`: what `floor.toml` describes (sites, apps, a framework
+//! backend, workers) built into one `.floor` release file and shipped to the environment's
+//! project. In GitHub Actions it signs in on its own with the run's OIDC token. Builds get the
+//! environment's variables from Floor (secrets masked in the log), so a repo keeps none in
+//! GitHub, and nothing needs a registry or a container. `floor deployments` lists, promotes and
+//! rolls back.
+
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use clap::{Args, Subcommand};
+use floor::api::{
+    BuildVariable, DeployEnvironment, DeployKind, DeployStatus, DeployTargetSpec, DeployToken,
+    DeployVariable, Deployment, DeploymentDetail, GithubTokenExchange, LinkRepo, LinkedRepo,
+    PutDeployVariable, PutWorker, Worker,
+};
+use reqwest::Method;
+use serde::Deserialize;
+
+use crate::client::Client;
+use crate::{print_json, print_table};
+
+#[derive(Args, Clone)]
+pub struct BuildArgs {
+    /// Only these targets (default: everything in floor.toml).
+    pub targets: Vec<String>,
+    #[arg(long, short, default_value = "floor.toml")]
+    pub config: PathBuf,
+    /// Pack what's already built.
+    #[arg(long)]
+    pub skip_build: bool,
+    #[arg(long, short, default_value = "")]
+    pub message: String,
+    /// The environment, e.g. `staging` (default: production). In GitHub Actions the branch
+    /// decides: each environment is linked to its own.
+    #[arg(long = "env", value_name = "NAME")]
+    pub environment: Option<String>,
+    /// Where the `.floor` file goes (`floor build`: here; `floor deploy`: a temporary folder).
+    #[arg(long, value_name = "DIR")]
+    pub out: Option<PathBuf>,
+    /// The audience to ask GitHub's OIDC token for (default: the endpoint).
+    #[arg(long, env = "FLOOR_AUDIENCE")]
+    pub audience: Option<String>,
+}
+
+#[derive(Args)]
+pub struct DeployArgs {
+    /// A `.floor` file to ship as it is (`floor deploy sac-1.5.0+3f2c1ab.floor`); else the
+    /// targets to build from floor.toml (default: all of them).
+    #[command(flatten)]
+    pub build: BuildArgs,
+}
+
+#[derive(Args)]
+pub struct BuildEnvArgs {
+    #[arg(long, short, default_value = "floor.toml")]
+    pub config: PathBuf,
+    /// The environment, e.g. `staging` (default: production). In GitHub Actions the branch
+    /// decides.
+    #[arg(long = "env", value_name = "NAME")]
+    pub environment: Option<String>,
+    /// The audience to ask GitHub's OIDC token for (default: the endpoint).
+    #[arg(long, env = "FLOOR_AUDIENCE")]
+    pub audience: Option<String>,
+}
+
+/// `floor.toml` at the top of a repo.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    project: String,
+    /// The release's version (`sac-<version>+<commit>.floor`); else the backend crate's.
+    version: Option<String>,
+    #[serde(default)]
+    sites: Vec<SiteSpec>,
+    #[serde(default)]
+    apps: Vec<AppSpec>,
+    /// A backend written with the `floor` framework.
+    backend: Option<BackendSpec>,
+    #[serde(default)]
+    workers: Vec<WorkerSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SiteSpec {
+    name: String,
+    build: Option<String>,
+    /// The built files, relative to floor.toml.
+    dir: PathBuf,
+    hostname: Option<String>,
+    #[serde(default)]
+    spa: bool,
+}
+
+/// An app that isn't a framework backend: its built folder and how to start it. It listens on
+/// `$PORT`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppSpec {
+    name: String,
+    build: Option<String>,
+    /// The built app (a binary, or a bundle with its runtime), relative to floor.toml.
+    dir: PathBuf,
+    /// Run in that folder with `sh -c`, e.g. `./sac-api`.
+    run: String,
+    /// `sac.inlights.ai`, or `sac.inlights.ai/api` to mount it under a path.
+    hostname: Option<String>,
+    health: Option<String>,
+    memory_mb: Option<i32>,
+    /// Cores, e.g. 0.5 (default 1).
+    cpu: Option<f64>,
+    /// Stop after this long with no request (`15m`); start again on the next one.
+    #[serde(default, with = "humantime_serde")]
+    idle: Option<Duration>,
+    /// The only hosts it may reach (`["api.github.com"]`); unset: anywhere.
+    outbound: Option<Vec<String>>,
+}
+
+/// `[backend]`: the crate next to floor.toml, built with `cargo build --release`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackendSpec {
+    #[serde(default = "api")]
+    name: String,
+    /// Where it answers: `access-control.inlights.ai/api` (the dashboard keeps the rest).
+    mount: String,
+    /// Default `cargo build --release --locked`.
+    build: Option<String>,
+    health: Option<String>,
+    memory_mb: Option<i32>,
+    /// Cores, e.g. 0.5 (default 1).
+    cpu: Option<f64>,
+    /// Stop after this long with no request or trigger (`15m`); start again on the next one.
+    #[serde(default, with = "humantime_serde")]
+    idle: Option<Duration>,
+    /// The only hosts it may reach (`["api.github.com"]`); unset: anywhere.
+    outbound: Option<Vec<String>>,
+}
+
+fn api() -> String {
+    "api".into()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerSpec {
+    name: String,
+    build: Option<String>,
+    wasm: PathBuf,
+    hostname: Option<String>,
+    memory_mb: Option<i32>,
+    #[serde(default, with = "humantime_serde")]
+    timeout: Option<Duration>,
+    concurrency: Option<i32>,
+    queue: Option<String>,
+    #[serde(default)]
+    vars: BTreeMap<String, String>,
+}
+
+/// What's being deployed, from GitHub Actions' environment or git.
+struct Source {
+    commit: String,
+    branch: String,
+    message: String,
+    author: String,
+    ci_url: Option<String>,
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+fn git(args: &[&str]) -> String {
+    std::process::Command::new("git")
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
+fn source(message: &str) -> Source {
+    let ci_url = match (
+        env("GITHUB_SERVER_URL"),
+        env("GITHUB_REPOSITORY"),
+        env("GITHUB_RUN_ID"),
+    ) {
+        (Some(s), Some(r), Some(id)) => Some(format!("{s}/{r}/actions/runs/{id}")),
+        _ => None,
+    };
+    Source {
+        commit: env("GITHUB_SHA").unwrap_or_else(|| git(&["rev-parse", "HEAD"])),
+        branch: env("GITHUB_HEAD_REF")
+            .or_else(|| env("GITHUB_REF_NAME"))
+            .unwrap_or_else(|| git(&["rev-parse", "--abbrev-ref", "HEAD"])),
+        message: if message.is_empty() {
+            git(&["log", "-1", "--pretty=%s"])
+        } else {
+            message.to_owned()
+        },
+        author: env("GITHUB_ACTOR").unwrap_or_else(|| git(&["log", "-1", "--pretty=%an"])),
+        ci_url,
+    }
+}
+
+fn run_build(
+    dir: &Path,
+    name: &str,
+    cmd: &str,
+    vars: &[BuildVariable],
+    extra: &[(&str, &str)],
+) -> anyhow::Result<()> {
+    eprintln!("Building {name} ({cmd})");
+    let mut c = if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", cmd]);
+        c
+    } else {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", cmd]);
+        c
+    };
+    let status = c
+        .current_dir(dir)
+        .envs(vars.iter().map(|v| (&v.name, &v.value)))
+        .envs(extra.iter().copied())
+        .status()
+        .with_context(|| format!("running {cmd}"))?;
+    if !status.success() {
+        bail!("building {name} failed");
+    }
+    Ok(())
+}
+
+/// The environment's build variables, from Floor. In GitHub Actions secret ones are masked, so
+/// they never show in the run's log.
+async fn build_env(client: &Client, project: &str) -> anyhow::Result<Vec<BuildVariable>> {
+    let vars: Vec<BuildVariable> = client
+        .get(&format!("/v1/projects/{project}/build-env"))
+        .await?;
+    if env("GITHUB_ACTIONS").is_some() {
+        for v in vars.iter().filter(|v| v.secret) {
+            for line in v.value.lines().filter(|l| !l.trim().is_empty()) {
+                println!("::add-mask::{line}");
+            }
+        }
+    }
+    Ok(vars)
+}
+
+/// The folder as a `.tar.gz`, paths relative to it.
+fn pack(dir: &Path) -> anyhow::Result<Vec<u8>> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        tar: &mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>,
+    ) -> anyhow::Result<usize> {
+        let mut n = 0;
+        for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+            let path = entry?.path();
+            if path.is_dir() {
+                n += walk(root, &path, tar)?;
+            } else if path.is_file() {
+                let rel = path
+                    .strip_prefix(root)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                tar.append_path_with_name(&path, rel)?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    let n = walk(dir, dir, &mut tar)?;
+    if n == 0 {
+        bail!("{} has no files; build the site first", dir.display());
+    }
+    Ok(tar.into_inner()?.finish()?)
+}
+
+/// In GitHub Actions with `id-token: write`, trade the run's OIDC token for a deploy token.
+async fn github_token(
+    endpoint: &str,
+    project: &str,
+    audience: &str,
+) -> anyhow::Result<Option<(String, String)>> {
+    let (Some(url), Some(bearer)) = (
+        env("ACTIONS_ID_TOKEN_REQUEST_URL"),
+        env("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
+    ) else {
+        return Ok(None);
+    };
+    let http = reqwest::Client::new();
+    let res: serde_json::Value = http
+        .get(format!("{url}&audience={audience}"))
+        .bearer_auth(bearer)
+        .send()
+        .await?
+        .error_for_status()
+        .context(
+            "asking GitHub for an OIDC token (does the job have `permissions: id-token: write`?)",
+        )?
+        .json()
+        .await?;
+    let token = res["value"]
+        .as_str()
+        .context("GitHub gave no OIDC token")?
+        .to_owned();
+    let anon = Client::new(endpoint, None)?;
+    let t: DeployToken = anon
+        .call(
+            Method::POST,
+            "/v1/deploy-tokens/github",
+            &GithubTokenExchange {
+                project: project.to_owned(),
+                token,
+            },
+        )
+        .await?;
+    let to = if t.project.is_empty() {
+        project.to_owned()
+    } else {
+        t.project
+    };
+    eprintln!("Signed in as {}, deploying to {to}", t.repository);
+    Ok(Some((t.token, to)))
+}
+
+/// Follow a deployment until it's ready or failed, printing its log.
+async fn follow(client: &Client, project: &str, id: uuid::Uuid) -> anyhow::Result<Deployment> {
+    let mut shown = 0;
+    let started = std::time::Instant::now();
+    loop {
+        let d: DeploymentDetail = client
+            .get(&format!("/v1/projects/{project}/deployments/{id}"))
+            .await?;
+        for e in d.events.iter().skip(shown) {
+            eprintln!(
+                "  {} {}",
+                if e.level == "error" { "!" } else { "·" },
+                e.message
+            );
+        }
+        shown = d.events.len();
+        match d.deployment.status {
+            DeployStatus::Ready | DeployStatus::Failed | DeployStatus::Removed => {
+                return Ok(d.deployment);
+            }
+            _ if started.elapsed() > Duration::from_secs(600) => {
+                bail!("still deploying after 10 minutes")
+            }
+            _ => tokio::time::sleep(Duration::from_secs(2)).await,
+        }
+    }
+}
+
+/// Sign in for `project` (from floor.toml or a `.floor` file): an operator's saved token, or in
+/// GitHub Actions the run's OIDC token, which Floor trades for a deploy token of the environment
+/// its branch is linked to. Returns the client and the project it deploys to.
+async fn sign_in(
+    client: Client,
+    endpoint: &str,
+    signed_in: bool,
+    project: &str,
+    environment: Option<&str>,
+    audience: Option<&str>,
+) -> anyhow::Result<(Client, String)> {
+    // Each environment is a project of its own: `sac-staging` for staging.
+    let mut target = match environment {
+        None | Some("production") => project.to_owned(),
+        Some(e) => format!("{project}-{e}"),
+    };
+    if signed_in {
+        return Ok((client, target));
+    }
+    let audience = audience
+        .map(str::to_owned)
+        .unwrap_or_else(|| endpoint.trim_end_matches('/').to_owned());
+    let client = match github_token(endpoint, project, &audience).await? {
+        Some((t, to)) => {
+            target = to;
+            Client::new(endpoint, Some(t))?
+        }
+        None => client,
+    };
+    Ok((client, target))
+}
+
+/// The binary `cargo build --release` makes for the crate next to floor.toml.
+fn backend_binary(dir: &Path) -> anyhow::Result<(String, String)> {
+    let text = std::fs::read_to_string(dir.join("Cargo.toml"))
+        .context("[backend] needs a Cargo.toml next to floor.toml")?;
+    let cargo: toml::Value = toml::from_str(&text).context("reading Cargo.toml")?;
+    let name = cargo["package"]["name"]
+        .as_str()
+        .context("Cargo.toml has no [package] name")?
+        .to_owned();
+    let version = cargo["package"]["version"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    Ok((name, version))
+}
+
+/// Where cargo puts release binaries: `CARGO_TARGET_DIR`, else the workspace's `target/`.
+fn release_dir(dir: &Path) -> PathBuf {
+    if let Some(t) = env("CARGO_TARGET_DIR") {
+        return PathBuf::from(t).join("release");
+    }
+    let mut d = Some(dir);
+    while let Some(here) = d {
+        if here.join("target/release").is_dir() {
+            return here.join("target/release");
+        }
+        d = here.parent();
+    }
+    dir.join("target/release")
+}
+
+/// Build what floor.toml describes and pack it as one `.floor` file in `out`.
+async fn build_release(
+    client: &Client,
+    project: &str,
+    m: &Manifest,
+    dir: &Path,
+    args: &BuildArgs,
+    out: &Path,
+) -> anyhow::Result<(PathBuf, floor::bundle::Manifest)> {
+    let wanted = |name: &str| args.targets.is_empty() || args.targets.iter().any(|t| t == name);
+    let vars = if args.skip_build {
+        Vec::new()
+    } else {
+        match build_env(client, project).await {
+            Ok(v) => {
+                eprintln!("{} build variables from Floor", v.len());
+                v
+            }
+            Err(e) => {
+                eprintln!("No build variables from Floor ({e}); building without them");
+                Vec::new()
+            }
+        }
+    };
+    let work = std::env::temp_dir().join(format!("floor-build-{}", uuid::Uuid::now_v7().simple()));
+    std::fs::create_dir_all(&work)?;
+    let mut b = floor::bundle::Builder::new();
+
+    for s in m.sites.iter().filter(|s| wanted(&s.name)) {
+        if let (Some(cmd), false) = (&s.build, args.skip_build) {
+            run_build(dir, &s.name, cmd, &vars, &[])?;
+        }
+        let file = work.join(format!("site-{}.tar.gz", s.name));
+        std::fs::write(&file, pack(&dir.join(&s.dir))?)?;
+        b.add(
+            DeployTargetSpec {
+                name: s.name.clone(),
+                kind: Some(DeployKind::Site),
+                hostname: s.hostname.clone(),
+                spa: s.spa,
+                ..Default::default()
+            },
+            file,
+        )?;
+    }
+
+    for a in m.apps.iter().filter(|a| wanted(&a.name)) {
+        if let (Some(cmd), false) = (&a.build, args.skip_build) {
+            run_build(dir, &a.name, cmd, &vars, &[])?;
+        }
+        let file = work.join(format!("app-{}.tar.gz", a.name));
+        std::fs::write(&file, pack(&dir.join(&a.dir))?)?;
+        b.add(
+            DeployTargetSpec {
+                name: a.name.clone(),
+                kind: Some(DeployKind::App),
+                hostname: a.hostname.clone(),
+                run: Some(a.run.clone()),
+                health_path: a.health.clone(),
+                memory_mb: a.memory_mb,
+                cpu: a.cpu,
+                idle_secs: a.idle.map(|d| d.as_secs()),
+                outbound: a.outbound.clone(),
+                ..Default::default()
+            },
+            file,
+        )?;
+    }
+
+    let mut version = m.version.clone();
+    if let Some(be) = m.backend.as_ref().filter(|be| wanted(&be.name)) {
+        let (bin, crate_version) = backend_binary(dir)?;
+        if version.is_none() && !crate_version.is_empty() {
+            version = Some(crate_version);
+        }
+        if !args.skip_build {
+            let cmd = be
+                .build
+                .clone()
+                .unwrap_or_else(|| "cargo build --release --locked".into());
+            // Checked queries (`query!`) build from the data `floor prepare` wrote, not a database.
+            let offline: &[(&str, &str)] = if dir.join(".sqlx").is_dir() {
+                &[("SQLX_OFFLINE", "true")]
+            } else {
+                &[]
+            };
+            run_build(dir, &be.name, &cmd, &vars, offline)?;
+        }
+        let exe = if cfg!(windows) {
+            format!("{bin}.exe")
+        } else {
+            bin.clone()
+        };
+        let built = release_dir(dir).join(&exe);
+        if cfg!(windows) && !args.skip_build {
+            eprintln!(
+                "  (built on Windows: Floor runs Linux binaries, so deploy from CI or Linux)"
+            );
+        }
+        let stage = work.join(format!("backend-{}", be.name));
+        std::fs::create_dir_all(&stage)?;
+        std::fs::copy(&built, stage.join(&bin))
+            .with_context(|| format!("copying {} (built?)", built.display()))?;
+        let file = work.join(format!("app-{}.tar.gz", be.name));
+        std::fs::write(&file, pack(&stage)?)?;
+        b.add(
+            DeployTargetSpec {
+                name: be.name.clone(),
+                kind: Some(DeployKind::App),
+                hostname: Some(be.mount.clone()),
+                run: Some(format!("./{bin}")),
+                // Its db/migrations, as a step of the deploy before the new version starts.
+                migrate: Some(format!("./{bin} --migrate")),
+                health_path: be.health.clone(),
+                memory_mb: be.memory_mb,
+                cpu: be.cpu,
+                idle_secs: be.idle.map(|d| d.as_secs()),
+                outbound: be.outbound.clone(),
+                ..Default::default()
+            },
+            file,
+        )?;
+    }
+
+    for w in m.workers.iter().filter(|w| wanted(&w.name)) {
+        if let (Some(cmd), false) = (&w.build, args.skip_build) {
+            run_build(dir, &w.name, cmd, &vars, &[])?;
+        }
+        b.add(
+            DeployTargetSpec {
+                name: w.name.clone(),
+                kind: Some(DeployKind::Worker),
+                hostname: w.hostname.clone(),
+                ..Default::default()
+            },
+            dir.join(&w.wasm),
+        )?;
+    }
+
+    let src = source(&args.message);
+    let short: String = src.commit.chars().take(7).collect();
+    let version = match version {
+        Some(v) if !short.is_empty() => format!("{v}+{short}"),
+        Some(v) => v,
+        None if !short.is_empty() => short.clone(),
+        None => "0.0.0".into(),
+    };
+    let release = floor::bundle::release_name(&m.project, &version);
+    std::fs::create_dir_all(out)?;
+    let file = out.join(format!("{release}.floor"));
+    let manifest = b.write(
+        floor::bundle::Manifest {
+            format: floor::bundle::FORMAT,
+            project: m.project.clone(),
+            release,
+            version,
+            commit: src.commit,
+            branch: src.branch,
+            message: src.message,
+            author: src.author,
+            ci_url: src.ci_url,
+            built_at: time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+            targets: Vec::new(),
+        },
+        &file,
+    )?;
+    let _ = std::fs::remove_dir_all(&work);
+    if manifest.targets.is_empty() {
+        bail!("nothing to build in {}", args.config.display());
+    }
+    let size = std::fs::metadata(&file)?.len();
+    eprintln!(
+        "{} ({} target{}, {} KB)",
+        file.display(),
+        manifest.targets.len(),
+        if manifest.targets.len() == 1 { "" } else { "s" },
+        size.div_ceil(1024)
+    );
+    Ok((file, manifest))
+}
+
+fn read_manifest(config: &Path) -> anyhow::Result<(Manifest, PathBuf)> {
+    let text =
+        std::fs::read_to_string(config).with_context(|| format!("reading {}", config.display()))?;
+    let m: Manifest =
+        toml::from_str(&text).with_context(|| format!("parsing {}", config.display()))?;
+    let dir = config
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    Ok((m, dir))
+}
+
+/// `floor build`: the `.floor` file, without deploying it.
+pub async fn build(
+    client: Client,
+    endpoint: &str,
+    signed_in: bool,
+    args: BuildArgs,
+) -> anyhow::Result<()> {
+    let (m, dir) = read_manifest(&args.config)?;
+    let (client, project) = sign_in(
+        client,
+        endpoint,
+        signed_in,
+        &m.project,
+        args.environment.as_deref(),
+        args.audience.as_deref(),
+    )
+    .await?;
+    let out = args.out.clone().unwrap_or_else(|| PathBuf::from("."));
+    let (file, _) = build_release(&client, &project, &m, &dir, &args, &out).await?;
+    println!("{}", file.display());
+    Ok(())
+}
+
+/// `floor deploy`: build the `.floor` file (or take one) and ship it.
+pub async fn deploy(
+    client: Client,
+    endpoint: &str,
+    signed_in: bool,
+    args: DeployArgs,
+    json: bool,
+) -> anyhow::Result<()> {
+    let given = match args.build.targets.as_slice() {
+        [one] if one.ends_with(".floor") => Some(PathBuf::from(one)),
+        _ => None,
+    };
+    let (file, manifest, toml_manifest) = match given {
+        Some(file) => {
+            let manifest = floor::bundle::read_manifest(&file)?;
+            (file, manifest, None)
+        }
+        None => {
+            let (m, dir) = read_manifest(&args.build.config)?;
+            (
+                PathBuf::new(),
+                floor::bundle::Manifest {
+                    format: 0,
+                    project: m.project.clone(),
+                    release: String::new(),
+                    version: String::new(),
+                    commit: String::new(),
+                    branch: String::new(),
+                    message: String::new(),
+                    author: String::new(),
+                    ci_url: None,
+                    built_at: String::new(),
+                    targets: Vec::new(),
+                },
+                Some((m, dir)),
+            )
+        }
+    };
+    let (client, project) = sign_in(
+        client,
+        endpoint,
+        signed_in,
+        &manifest.project,
+        args.build.environment.as_deref(),
+        args.build.audience.as_deref(),
+    )
+    .await?;
+    let (file, manifest) = match &toml_manifest {
+        Some((m, dir)) => {
+            let out = args
+                .build
+                .out
+                .clone()
+                .unwrap_or_else(|| std::env::temp_dir().join("floor-releases"));
+            build_release(&client, &project, m, dir, &args.build, &out).await?
+        }
+        None => (file, manifest),
+    };
+
+    // Worker settings come from floor.toml (an operator's or service token; CI's keeps them).
+    if let Some((m, _)) = &toml_manifest {
+        for w in m
+            .workers
+            .iter()
+            .filter(|w| manifest.targets.iter().any(|t| t.spec.name == w.name))
+        {
+            let put: anyhow::Result<Worker> = client
+                .call(
+                    Method::PUT,
+                    &format!("/v1/projects/{project}/workers/{}", w.name),
+                    &PutWorker {
+                        memory_mb: w.memory_mb,
+                        timeout_secs: w.timeout.map(|t| t.as_secs().max(1) as i32),
+                        concurrency: w.concurrency,
+                        vars: Some(w.vars.clone()),
+                        queue: Some(w.queue.clone().unwrap_or_default()),
+                        enabled: None,
+                    },
+                )
+                .await;
+            if let Err(e) = put {
+                eprintln!("  (worker {} settings unchanged: {e})", w.name);
+            }
+        }
+    }
+
+    eprintln!("Shipping {} to {project}", manifest.release);
+    let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+    let (body, _) = client
+        .bytes(
+            Method::POST,
+            &format!("/v1/projects/{project}/bundles"),
+            Some((bytes, "application/x-tar")),
+        )
+        .await?;
+    let started: Vec<Deployment> = serde_json::from_slice(&body)?;
+    let mut done = Vec::new();
+    for d in started {
+        done.push(match d.status {
+            DeployStatus::Ready | DeployStatus::Failed | DeployStatus::Removed => d,
+            _ => {
+                eprintln!("{} ({})", d.target, d.id);
+                follow(&client, &project, d.id).await?
+            }
+        });
+    }
+    if json {
+        return print_json(&done);
+    }
+    let mut failed = false;
+    for d in &done {
+        match d.status {
+            DeployStatus::Ready => println!(
+                "{} {}: {}",
+                d.target,
+                d.id,
+                d.url.as_deref().unwrap_or("deployed")
+            ),
+            _ => {
+                failed = true;
+                println!(
+                    "{} {}: {}",
+                    d.target,
+                    d.id,
+                    d.error.as_deref().unwrap_or("failed")
+                );
+            }
+        }
+    }
+    std::io::stdout().flush()?;
+    if failed {
+        bail!("a deployment failed");
+    }
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum DeploymentsCmd {
+    /// Recent deployments, of one project or all.
+    List {
+        project: Option<String>,
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// One deployment and its log.
+    Show {
+        project: String,
+        id: uuid::Uuid,
+    },
+    /// Copy a ready preview to production.
+    Promote {
+        project: String,
+        id: uuid::Uuid,
+    },
+    /// Serve an earlier ready deployment again.
+    Rollback {
+        project: String,
+        id: uuid::Uuid,
+    },
+    /// Remove a pull request's previews (CI does this when the PR closes).
+    RemovePreview {
+        project: String,
+        pr: i32,
+    },
+    /// Stop serving a target everywhere (its history stays).
+    Retire {
+        project: String,
+        target: String,
+    },
+    /// GitHub repositories that deploy to a project.
+    Repos {
+        project: Option<String>,
+    },
+    /// Let a repository's GitHub Actions deploy to a project.
+    Link {
+        project: String,
+        repository: String,
+        #[arg(long, default_value = "main")]
+        branch: String,
+    },
+    Unlink {
+        project: String,
+        repository: String,
+    },
+    /// Variables apps get, per environment.
+    Vars {
+        project: String,
+    },
+    SetVar {
+        project: String,
+        name: String,
+        value: String,
+        /// production, preview or all.
+        #[arg(long, default_value = "all")]
+        env: String,
+        /// Never shown again.
+        #[arg(long)]
+        secret: bool,
+    },
+    RmVar {
+        project: String,
+        name: String,
+        #[arg(long, default_value = "all")]
+        env: String,
+    },
+}
+
+/// `floor build-env`: the environment's build variables, for a build step of its own. In GitHub
+/// Actions they're added to `$GITHUB_ENV` (secrets masked) for the steps that follow; elsewhere
+/// they're printed as `export` lines for `eval`.
+pub async fn print_build_env(
+    client: Client,
+    endpoint: &str,
+    signed_in: bool,
+    args: BuildEnvArgs,
+) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(&args.config)
+        .with_context(|| format!("reading {}", args.config.display()))?;
+    let m: Manifest =
+        toml::from_str(&text).with_context(|| format!("parsing {}", args.config.display()))?;
+    let mut project = match args.environment.as_deref() {
+        None | Some("production") => m.project.clone(),
+        Some(e) => format!("{}-{e}", m.project),
+    };
+    let client = if signed_in {
+        client
+    } else {
+        let audience = args
+            .audience
+            .clone()
+            .unwrap_or_else(|| endpoint.trim_end_matches('/').to_owned());
+        match github_token(endpoint, &m.project, &audience).await? {
+            Some((t, to)) => {
+                project = to;
+                Client::new(endpoint, Some(t))?
+            }
+            None => client,
+        }
+    };
+    let vars = build_env(&client, &project).await?;
+    match env("GITHUB_ENV") {
+        Some(path) => {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .with_context(|| format!("opening {path}"))?;
+            for v in &vars {
+                // GitHub's heredoc form, so values with newlines survive.
+                let mark = format!("FLOOR_{}", uuid::Uuid::now_v7().simple());
+                writeln!(f, "{}<<{mark}\n{}\n{mark}", v.name, v.value)?;
+            }
+            eprintln!(
+                "{} build variables from Floor for the next steps",
+                vars.len()
+            );
+        }
+        None => {
+            for v in &vars {
+                println!("export {}='{}'", v.name, v.value.replace('\'', "'\\''"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn env_name(e: DeployEnvironment, pr: Option<i32>) -> String {
+    match (e, pr) {
+        (DeployEnvironment::Production, _) => "production".into(),
+        (DeployEnvironment::Preview, Some(n)) => format!("preview #{n}"),
+        (DeployEnvironment::Preview, None) => "preview".into(),
+    }
+}
+
+pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> anyhow::Result<()> {
+    match cmd {
+        DeploymentsCmd::List { project, target } => {
+            let mut path = match &project {
+                Some(p) => format!("/v1/projects/{p}/deployments?limit=50"),
+                None => "/v1/deployments?limit=50".into(),
+            };
+            if let Some(t) = &target {
+                path.push_str(&format!("&target={t}"));
+            }
+            let list: Vec<Deployment> = client.get(&path).await?;
+            if json {
+                return print_json(&list);
+            }
+            let rows: Vec<[String; 7]> = list
+                .iter()
+                .map(|d| {
+                    let status = serde_json::to_value(d.status)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .unwrap_or_default();
+                    [
+                        d.id.to_string(),
+                        d.project.clone(),
+                        d.target.clone(),
+                        env_name(d.environment, d.pr),
+                        d.commit.chars().take(7).collect(),
+                        format!("{status}{}", if d.active { " (live)" } else { "" }),
+                        d.url.clone().unwrap_or_default(),
+                    ]
+                })
+                .collect();
+            print_table(
+                ["ID", "PROJECT", "TARGET", "ENV", "COMMIT", "STATUS", "URL"],
+                &rows,
+            );
+        }
+        DeploymentsCmd::Show { project, id } => {
+            let d: DeploymentDetail = client
+                .get(&format!("/v1/projects/{project}/deployments/{id}"))
+                .await?;
+            if json {
+                return print_json(&d);
+            }
+            let x = &d.deployment;
+            println!(
+                "{} {} · {} · {:?}{}",
+                x.target,
+                x.id,
+                env_name(x.environment, x.pr),
+                x.status,
+                if x.active { " · live" } else { "" }
+            );
+            if let Some(u) = &x.url {
+                println!("{u}");
+            }
+            for e in &d.events {
+                println!("  {} {:<5} {}", e.at.time(), e.level, e.message);
+            }
+        }
+        DeploymentsCmd::Promote { project, id } => {
+            let d: Deployment = client
+                .post_empty(&format!("/v1/projects/{project}/deployments/{id}/promote"))
+                .await?;
+            let d = if d.kind == DeployKind::App {
+                follow(client, &project, d.id).await?
+            } else {
+                d
+            };
+            if json {
+                return print_json(&d);
+            }
+            println!(
+                "{} production {}: {}",
+                d.target,
+                d.id,
+                d.url.as_deref().unwrap_or("")
+            );
+        }
+        DeploymentsCmd::Rollback { project, id } => {
+            let d: Deployment = client
+                .post_empty(&format!("/v1/projects/{project}/deployments/{id}/activate"))
+                .await?;
+            if json {
+                return print_json(&d);
+            }
+            println!("{} serves {} again", d.target, d.id);
+        }
+        DeploymentsCmd::RemovePreview { project, pr } => {
+            let r: serde_json::Value = client
+                .call(
+                    Method::DELETE,
+                    &format!("/v1/projects/{project}/previews/{pr}"),
+                    &serde_json::json!({}),
+                )
+                .await?;
+            println!("Removed {} preview(s) of #{pr}", r["removed"]);
+        }
+        DeploymentsCmd::Retire { project, target } => {
+            let r: serde_json::Value = client
+                .call(
+                    Method::DELETE,
+                    &format!("/v1/projects/{project}/targets/{target}"),
+                    &serde_json::json!({}),
+                )
+                .await?;
+            println!("{target} stopped in {} environment(s)", r["stopped"]);
+        }
+        DeploymentsCmd::Repos { project } => {
+            let path = match &project {
+                Some(p) => format!("/v1/projects/{p}/repos"),
+                None => "/v1/repos".into(),
+            };
+            let list: Vec<LinkedRepo> = client.get(&path).await?;
+            if json {
+                return print_json(&list);
+            }
+            let rows: Vec<[String; 3]> = list
+                .iter()
+                .map(|r| {
+                    [
+                        r.project.clone(),
+                        r.repository.clone(),
+                        r.production_branch.clone(),
+                    ]
+                })
+                .collect();
+            print_table(["PROJECT", "REPOSITORY", "PRODUCTION BRANCH"], &rows);
+        }
+        DeploymentsCmd::Link {
+            project,
+            repository,
+            branch,
+        } => {
+            let r: LinkedRepo = client
+                .call(
+                    Method::POST,
+                    &format!("/v1/projects/{project}/repos"),
+                    &LinkRepo {
+                        repository,
+                        production_branch: branch,
+                    },
+                )
+                .await?;
+            println!(
+                "{} deploys to {} (production from {})",
+                r.repository, r.project, r.production_branch
+            );
+        }
+        DeploymentsCmd::Unlink {
+            project,
+            repository,
+        } => {
+            client
+                .no_content::<()>(
+                    Method::DELETE,
+                    &format!("/v1/projects/{project}/repos/{repository}"),
+                    None,
+                )
+                .await?;
+            println!("Unlinked {repository}");
+        }
+        DeploymentsCmd::Vars { project } => {
+            let list: Vec<DeployVariable> = client
+                .get(&format!("/v1/projects/{project}/deploy-variables"))
+                .await?;
+            if json {
+                return print_json(&list);
+            }
+            let rows: Vec<[String; 3]> = list
+                .iter()
+                .map(|v| {
+                    [
+                        v.name.clone(),
+                        v.environment.clone(),
+                        v.value.clone().unwrap_or_else(|| "(secret)".into()),
+                    ]
+                })
+                .collect();
+            print_table(["NAME", "ENV", "VALUE"], &rows);
+        }
+        DeploymentsCmd::SetVar {
+            project,
+            name,
+            value,
+            env,
+            secret,
+        } => {
+            let v: DeployVariable = client
+                .call(
+                    Method::PUT,
+                    &format!("/v1/projects/{project}/deploy-variables/{env}/{name}"),
+                    &PutDeployVariable { value, secret },
+                )
+                .await?;
+            println!(
+                "Set {} for {}; apps get it on their next deploy",
+                v.name, v.environment
+            );
+        }
+        DeploymentsCmd::RmVar { project, name, env } => {
+            client
+                .no_content::<()>(
+                    Method::DELETE,
+                    &format!("/v1/projects/{project}/deploy-variables/{env}/{name}"),
+                    None,
+                )
+                .await?;
+            println!("Removed {name} ({env})");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floor_toml_refuses_unknown_keys() {
+        let ok = r#"
+            project = "sac"
+            [[apps]]
+            name = "api"
+            dir = "dist/api"
+            run = "./sac-api"
+            hostname = "sac.inlights.ai/api"
+        "#;
+        let m: Manifest = toml::from_str(ok).unwrap();
+        assert_eq!(m.apps[0].hostname.as_deref(), Some("sac.inlights.ai/api"));
+        // `mount` belongs to [backend]; on an app it's a mistake, not something to drop quietly.
+        let typo = ok.replace("hostname =", "mount =");
+        let e = toml::from_str::<Manifest>(&typo).unwrap_err().to_string();
+        assert!(e.contains("mount"), "{e}");
+    }
+}

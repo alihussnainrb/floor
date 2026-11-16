@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{CoreState, MIGRATOR, SecretBox};
 use floor_data::blob::BlobConfig;
 use floor_data::{DataConfig, DataState};
@@ -785,7 +785,7 @@ async fn blob_uploads_and_lifecycle(db: PgPool) {
         floor_data::blob::upload_url(
             &state,
             &slug,
-            floor_api::UploadUrlRequest {
+            floor::api::UploadUrlRequest {
                 key: "q.bin".into(),
                 size: Some(size),
                 ..Default::default()

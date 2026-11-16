@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use floor_api::{ErrorBody, ErrorDetail};
+use floor::api::{ErrorBody, ErrorDetail};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 

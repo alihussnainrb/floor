@@ -1,6 +1,6 @@
 //! Cameras: a project's streams, with their live status from MediaMTX.
 
-use floor_api::{Camera, CameraStatus, CreateCamera, MediaOverview, UpdateCamera};
+use floor::api::{Camera, CameraStatus, CreateCamera, MediaOverview, UpdateCamera};
 use floor_core::{Error, Result, projects};
 use time::OffsetDateTime;
 use uuid::Uuid;

@@ -25,7 +25,7 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, put};
 use axum::{Json, Router};
-use floor_api::PackageRegistry;
+use floor::api::PackageRegistry;
 use floor_core::{Error, Result};
 use floor_identity::auth::Access;
 use serde::Deserialize;

@@ -1,7 +1,7 @@
 //! Floor engine: runs product backends serverless-style (docs/engine.md, docs/framework-plan.md).
 //!
 //! A backend is a native process, deployed as an app (`floor-app@` on a Floor server). It
-//! connects to the engine over the Floor link ([`floor_link`]) with a token naming its project,
+//! connects to the engine over the Floor link ([`floor::link`]) with a token naming its project,
 //! says what it wants to hear, and says when it's ready. From then on the engine:
 //!
 //! - **feeds it triggers**: MQTT messages on its filters (always inside its project's prefix),
@@ -24,8 +24,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use floor::link::{ToBackend, Trigger, TriggerSpec};
 use floor_core::SecretBox;
-use floor_link::{ToBackend, Trigger, TriggerSpec};
 use serde::Serialize;
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -843,7 +843,7 @@ pub(crate) fn check_specs(project: &str, specs: Vec<TriggerSpec>) -> Result<Vec<
                 };
                 floor_jobs::queues::check_name("cron entry", &spec.entry())
                     .map_err(|e| format!("cron {:?}: {e}", spec.name))?;
-                let queue = floor_link::cron_queue(&spec.name);
+                let queue = floor::link::cron_queue(&spec.name);
                 floor_jobs::queues::check_name("queue", &queue).map_err(|e| e.to_string())?;
                 floor_jobs::cron::parse(&spec.schedule)
                     .map_err(|e| format!("cron {:?}: {e}", spec.name))?;

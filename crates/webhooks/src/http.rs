@@ -4,7 +4,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use floor_api::{
+use floor::api::{
     CreateWebhook, UpdateWebhook, WebhookDelivery, WebhookDeliveryDetail, WebhookEndpoint,
     WebhookSecret,
 };

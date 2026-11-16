@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Extension, Json, Router};
-use floor_api::{Command, DeviceConfig, PatchConfig, SendCommand};
+use floor::api::{Command, DeviceConfig, PatchConfig, SendCommand};
 use floor_core::Result;
 use floor_devices::control;
 use floor_identity::Principal;

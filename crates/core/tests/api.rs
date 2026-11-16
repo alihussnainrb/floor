@@ -5,7 +5,7 @@
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use floor_api::{ErrorBody, Project, SecretInfo};
+use floor::api::{ErrorBody, Project, SecretInfo};
 use floor_core::{CoreState, MIGRATOR, SecretBox, secrets};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};

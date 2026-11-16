@@ -19,7 +19,7 @@ isn't a request.
 
 One connection per running backend: a Unix socket on a server (`unix:/run/floor/link.sock`), or
 TCP on loopback on a laptop. Each message is a frame, a big-endian `u32` length and the message
-in postcard ([`crates/link`](../crates/link/src/lib.rs)):
+in postcard ([`floor::link`](../crates/floor/src/link.rs)):
 
 | From | Message | Means |
 |---|---|---|

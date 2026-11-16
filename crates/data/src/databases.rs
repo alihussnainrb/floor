@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use floor_api::{
+use floor::api::{
     Connection, CreateDatabase, Database, DatabaseServer, Extension, PlatformDatabase,
     UpdateDatabase,
 };

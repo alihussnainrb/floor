@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use floor_api::{KvKey, KvNamespace, KvPage};
+use floor::api::{KvKey, KvNamespace, KvPage};
 use floor_core::{Error, Result, projects};
 use time::OffsetDateTime;
 

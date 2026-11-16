@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::process::Stdio;
 
-use floor_api::{LogHits, LogLine};
+use floor::api::{LogHits, LogLine};
 use floor_core::{Error, Result};
 use serde::Deserialize;
 use serde_json::Value;

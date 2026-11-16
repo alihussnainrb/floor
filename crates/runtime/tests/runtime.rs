@@ -10,7 +10,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator, require_project_caller};
 use floor_runtime::{RuntimeConfig, RuntimeState};
@@ -488,11 +488,11 @@ async fn gateway_route(db: &PgPool, rt: &RuntimeState) {
         .with_workers(Arc::new(rt.clone()));
     floor_gateway::routes::create(
         &gw,
-        floor_api::CreateRoute {
+        floor::api::CreateRoute {
             hostname: "sl.test".into(),
             path_prefix: "/w".into(),
             project: Some("sl".into()),
-            kind: floor_api::RouteKind::Worker,
+            kind: floor::api::RouteKind::Worker,
             upstreams: vec![],
             redirect_to: None,
             worker: Some("hello".into()),

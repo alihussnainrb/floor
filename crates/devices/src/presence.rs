@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use floor_api::{ConnectionHistory, ConnectionSegment};
+use floor::api::{ConnectionHistory, ConnectionSegment};
 use floor_core::{Error, Result};
 use sqlx::PgPool;
 use sqlx::types::Json;

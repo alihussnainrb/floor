@@ -4,7 +4,7 @@
 use axum::extract::State;
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
-use floor_api::{NumberStatus, OperatorInfo, PlatformSettings, ServiceStatus, SetAdminToken};
+use floor::api::{NumberStatus, OperatorInfo, PlatformSettings, ServiceStatus, SetAdminToken};
 use floor_core::{Error, Result};
 use floor_identity::{IdentityState, Principal};
 use sqlx::PgPool;

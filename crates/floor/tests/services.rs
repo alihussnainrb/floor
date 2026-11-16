@@ -1,10 +1,10 @@
 //! Floor's services through `Cx` (messages, blob URLs, devices, AI) and `#[cron]` handlers, on
 //! the fake Floor.
 
+use floor::link::{Call, TriggerSpec};
 use floor::services::Sent;
 use floor::testing::TestApp;
 use floor::{App, Auth, Chat, Cx, Json, Method, Notification, Result, Upload};
-use floor_link::{Call, TriggerSpec};
 use serde_json::{Value, json};
 
 /// A gate goes offline: tell the guard, ask the model for a summary, turn on its fallback.

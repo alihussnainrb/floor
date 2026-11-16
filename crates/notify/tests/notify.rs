@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{CoreState, MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator, require_project_caller};
 use floor_notify::{EmailConfig, NotifyState, messages};
@@ -231,7 +231,7 @@ async fn sends_signed_template_email(db: PgPool) {
     floor_webhooks::endpoints::create(
         &hooks,
         "sl",
-        floor_api::CreateWebhook {
+        floor::api::CreateWebhook {
             url: "http://127.0.0.1:9/hooks".into(),
             description: String::new(),
             events: vec!["message.*".into()],

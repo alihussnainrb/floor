@@ -5,7 +5,7 @@
 use std::str::FromStr;
 
 use croner::Cron;
-use floor_api::{CronEntry, CronOverview, Enqueue, Enqueued, PutCron};
+use floor::api::{CronEntry, CronOverview, Enqueue, Enqueued, PutCron};
 use floor_core::{Error, Result, projects};
 use jiff::tz::TimeZone;
 use sqlx::types::Json;

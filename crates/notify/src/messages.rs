@@ -4,7 +4,7 @@
 use std::error::Error as _;
 use std::time::Duration;
 
-use floor_api::{
+use floor::api::{
     Channel, Message, MessageDetail, MessageEvent, MessageStats, MessageStatus, SendMessage,
 };
 use floor_core::{Error, Result, projects};

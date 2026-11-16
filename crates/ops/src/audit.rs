@@ -9,7 +9,7 @@ use axum::extract::{MatchedPath, Request, State};
 use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::Response;
-use floor_api::AuditEvent;
+use floor::api::AuditEvent;
 use floor_core::Result;
 use floor_identity::Principal;
 use http_body_util::BodyExt;

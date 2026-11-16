@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use floor_link::{Call, Client, Hello, Incoming, Reply, Trigger, TriggerSpec, VERSION};
+use floor::link::{Call, Client, Hello, Incoming, Reply, Trigger, TriggerSpec, VERSION};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

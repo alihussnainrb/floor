@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::routing::post;
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{CoreState, MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator, require_project_caller};
 use floor_notify::{EmailConfig, NotifyState, PushConfig, push};

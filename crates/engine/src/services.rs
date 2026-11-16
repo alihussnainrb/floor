@@ -3,12 +3,12 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use floor_api::{
+use floor::api::{
     ChatRequest, Claim, DownloadUrlRequest, Enqueue, FailJob, Lease, PatchConfig, PutCron,
     SendCommand, SendMessage, UploadUrlRequest,
 };
+use floor::link::{Call, Reply, User};
 use floor_core::SecretBox;
-use floor_link::{Call, Reply, User};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
@@ -424,7 +424,7 @@ impl Services for FloorServices {
                     PutCron {
                         schedule: c.schedule.clone(),
                         timezone: c.timezone.clone(),
-                        queue: floor_link::cron_queue(&c.name),
+                        queue: floor::link::cron_queue(&c.name),
                         payload: json!({ "cron": c.name }),
                         enabled: true,
                     },

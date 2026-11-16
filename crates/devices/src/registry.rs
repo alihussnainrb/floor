@@ -1,6 +1,6 @@
 //! The device registry: list, inspect, approve, revoke, label.
 
-use floor_api::{Device, DeviceStatus, UpdateDevice};
+use floor::api::{Device, DeviceStatus, UpdateDevice};
 use floor_core::{Error, Result};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -169,7 +169,7 @@ pub async fn approve(
     .await?;
     if done.rows_affected() == 0 {
         let d = get(db, id).await?;
-        if fingerprint.is_some() && d.status == floor_api::DeviceStatus::Pending {
+        if fingerprint.is_some() && d.status == floor::api::DeviceStatus::Pending {
             return Err(Error::conflict(
                 "the device's key changed since you looked; check the new fingerprint before approving",
             ));

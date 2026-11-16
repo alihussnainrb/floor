@@ -11,7 +11,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use bytes::Bytes;
-use floor_api::{GatewayRequest, RouteKind};
+use floor::api::{GatewayRequest, RouteKind};
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{Request, Response, StatusCode, Uri, Version};
 use http_body_util::combinators::UnsyncBoxBody;

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use floor_link::{Call, Reply, User};
+use crate::link::{Call, Reply, User};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sqlx::PgPool;

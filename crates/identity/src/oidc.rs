@@ -20,7 +20,7 @@ use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use floor_api::{AuthRequestInfo, OidcLogin, OidcLoginResponse};
+use floor::api::{AuthRequestInfo, OidcLogin, OidcLoginResponse};
 use floor_core::{Error, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1081,7 +1081,7 @@ async fn userinfo(State(s): State<IdentityState>, headers: HeaderMap) -> Respons
         _ => return unauthorized(),
     };
     match users::get(&s.db, user_id).await {
-        Ok(user) if user.status == floor_api::UserStatus::Active => Json(json!({
+        Ok(user) if user.status == floor::api::UserStatus::Active => Json(json!({
             "sub": user.id, "email": user.email, "name": user.name,
             "org": user.org.map(|o| o.slug), "project": claims["project"],
             "roles": user.roles.iter()

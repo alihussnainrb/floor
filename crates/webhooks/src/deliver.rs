@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use floor_api::{DeliveryStatus, WebhookDelivery, WebhookDeliveryDetail};
+use floor::api::{DeliveryStatus, WebhookDelivery, WebhookDeliveryDetail};
 use floor_core::{Error, Result, projects};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};

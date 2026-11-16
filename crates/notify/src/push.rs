@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use floor_api::{MessageStatus, PushDelivery, PushToken, RegisterPushToken};
+use floor::api::{MessageStatus, PushDelivery, PushToken, RegisterPushToken};
 use floor_core::{Error, Result, projects};
 use serde::Deserialize;
 use serde_json::{Value, json};

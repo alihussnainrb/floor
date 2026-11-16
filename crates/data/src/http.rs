@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use floor_api::{
+use floor::api::{
     BackupRun, BackupStatus, BlobObject, BlobPage, BlobRule, BlobStore, Cache, CacheServer,
     CompleteMultipart, Connection, CreateDatabase, CreateMultipart, Database, DatabaseServer,
     DownloadUrlRequest, IngestRule, KvKey, KvNamespace, KvPage, Multipart, MultipartRef,
@@ -261,8 +261,8 @@ async fn kv_get(
     Path((slug, key)): Path<(String, String)>,
 ) -> Result<Response> {
     let Some(e) = kv::lookup(&s, &slug, &key).await? else {
-        let body = floor_api::ErrorBody {
-            error: floor_api::ErrorDetail {
+        let body = floor::api::ErrorBody {
+            error: floor::api::ErrorDetail {
                 code: "no_such_key".to_owned(),
                 message: format!("no key {key:?}"),
             },

@@ -3,7 +3,7 @@
 //! storage) before anything can roll out.
 
 use base64::Engine;
-use floor_api::{
+use floor::api::{
     CreateRelease, CreatedRelease, DownloadUrlRequest, Release, ReleaseDetail, ReleaseEvent,
     ReleaseKind, ReleaseStatus, RolloutDevice, UploadUrlRequest,
 };
@@ -440,7 +440,7 @@ pub async fn delete(s: &ReleasesState, slug: &str, id: Uuid, by: &str) -> Result
     if let Some(ro) = rollout::summary(s, id).await?
         && matches!(
             ro.state,
-            floor_api::RolloutState::Rolling | floor_api::RolloutState::Paused
+            floor::api::RolloutState::Rolling | floor::api::RolloutState::Paused
         )
     {
         return Err(Error::conflict("abort the rollout first"));

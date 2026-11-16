@@ -1,4 +1,4 @@
-use floor_api::{CreateUser, OrgRef, ProjectRole, UpdateUser, User, UserStatus};
+use floor::api::{CreateUser, OrgRef, ProjectRole, UpdateUser, User, UserStatus};
 use floor_core::{Error, Result, projects};
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};

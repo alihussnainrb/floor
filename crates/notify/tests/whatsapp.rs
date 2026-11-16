@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::routing::{get, post};
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{CoreState, MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator, require_project_caller};
 use floor_notify::{EmailConfig, NotifyState, WhatsappConfig, whatsapp};
@@ -258,7 +258,7 @@ async fn setup(db: &PgPool) -> (Router, NotifyState, Fake) {
     floor_webhooks::endpoints::create(
         &hooks,
         "sl",
-        floor_api::CreateWebhook {
+        floor::api::CreateWebhook {
             url: "http://127.0.0.1:9/hooks".into(),
             description: String::new(),
             events: vec!["message.*".into()],

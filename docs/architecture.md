@@ -95,7 +95,7 @@ activity log. The admin API accepts an operator session or the bootstrap admin t
     `roles` and `aud`.
   - Refresh tokens rotate and are stored hashed; sessions can be revoked.
   - Products verify tokens offline against `/.well-known/jwks.json`. The `@inlights/floor`
-    (TypeScript) and `floor-sdk` (Rust) helpers do this in a few lines.
+    (TypeScript) and `floor` (Rust) crates do this in a few lines.
 - **Passwords** are argon2id. Existing users are imported with their current hashes
   (bcrypt from STS and street-lights, scrypt from SAC's Better Auth) and upgraded to argon2id
   on their next login, so nobody is forced to reset.

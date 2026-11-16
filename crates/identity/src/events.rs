@@ -1,6 +1,6 @@
 //! Account activity log shown on the user detail page.
 
-use floor_api::UserEvent;
+use floor::api::UserEvent;
 use floor_core::Result;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;

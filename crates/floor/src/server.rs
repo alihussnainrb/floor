@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::link::{Call, Client, Hello, Incoming, Reply, VERSION};
 use anyhow::Context;
 use bytes::Bytes;
-use floor_link::{Call, Client, Hello, Incoming, Reply, VERSION};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -395,7 +395,7 @@ async fn reconnect(
                     tracing::info!("linked to floord again");
                     return Some(rx);
                 }
-                Err(floor_link::Error::Refused(reason)) => {
+                Err(crate::link::Error::Refused(reason)) => {
                     tracing::error!(%reason, "floord refused this backend");
                     return None;
                 }

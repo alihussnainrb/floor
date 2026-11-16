@@ -5,7 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
-use floor_api::{
+use floor::api::{
     AddSigningKey, CreateRelease, CreatedRelease, PauseRollout, Release, ReleaseDetail, Rollout,
     SigningKey, StartRollout,
 };

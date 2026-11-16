@@ -1,13 +1,13 @@
 //! An example Floor worker: HTTP routes that use the project's KV, config, realtime and queues,
 //! a job handler, and two routes that hit the limits on purpose (`/spin`, `/grow`).
 
-use floor_sdk::http::{Request, Response};
-use floor_sdk::jobs::Job;
-use floor_sdk::{config, kv, log, queue, realtime};
+use floor::worker::http::{Request, Response};
+use floor::worker::jobs::Job;
+use floor::worker::{config, kv, log, queue, realtime};
 
 struct Hello;
 
-impl floor_sdk::http::Handler for Hello {
+impl floor::worker::http::Handler for Hello {
     fn handle(req: Request) -> Response {
         log::info(&format!("{} {}", req.method, req.path));
         match (req.method.as_str(), req.path.as_str()) {
@@ -47,7 +47,7 @@ impl floor_sdk::http::Handler for Hello {
             }
             ("GET", "/fetch") => {
                 let url = req.query_param("url").unwrap_or("");
-                match floor_sdk::http::fetch("GET", url, &[], &[]) {
+                match floor::worker::http::fetch("GET", url, &[], &[]) {
                     Ok(r) => Response::text(200, format!("upstream answered {}", r.status)),
                     Err(e) => Response::text(502, e),
                 }
@@ -85,11 +85,11 @@ impl floor_sdk::http::Handler for Hello {
     }
 }
 
-floor_sdk::http_handler!(Hello);
+floor::http_handler!(Hello);
 
 struct Jobs;
 
-impl floor_sdk::jobs::Guest for Jobs {
+impl floor::worker::jobs::Guest for Jobs {
     fn handle(job: Job) -> Result<(), String> {
         log::info(&format!("job {} attempt {}: {}", job.id, job.attempt, job.payload));
         if job.payload.contains("fail") {
@@ -100,4 +100,4 @@ impl floor_sdk::jobs::Guest for Jobs {
     }
 }
 
-floor_sdk::export_jobs!(Jobs);
+floor::export_jobs!(Jobs);

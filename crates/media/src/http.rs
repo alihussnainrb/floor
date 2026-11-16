@@ -8,7 +8,7 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use floor_api::{
+use floor::api::{
     Camera, CreateCamera, CreateLease, MediaOverview, Recording, UpdateCamera, ViewerLease,
 };
 use floor_core::Result;

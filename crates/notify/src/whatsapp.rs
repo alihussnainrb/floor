@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use floor_api::{
+use floor::api::{
     CreateWhatsappNumber, MessageStatus, NumberLink, NumberStatus, StartWarmup,
     UpdateWhatsappNumber, WhatsappNumber,
 };

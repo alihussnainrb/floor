@@ -5,7 +5,7 @@
 //! finished soaks for `soak_minutes`, then the next one starts.
 
 use base64::Engine;
-use floor_api::{DownloadUrlRequest, Rollout, RolloutRing, RolloutState, StartRollout};
+use floor::api::{DownloadUrlRequest, Rollout, RolloutRing, RolloutState, StartRollout};
 use floor_core::{Error, Result};
 use serde::Deserialize;
 use serde_json::json;

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use floor_api::{Claim, ClaimedJob, Enqueue, Enqueued, FailJob, Job, JobState, Lease, QueueStats};
+use floor::api::{Claim, ClaimedJob, Enqueue, Enqueued, FailJob, Job, JobState, Lease, QueueStats};
 use floor_core::{Error, Result, projects};
 use sqlx::types::Json;
 use sqlx::{PgExecutor, PgPool};

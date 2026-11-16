@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use floor_api::PatchConfig;
+use floor::api::PatchConfig;
 use floor_core::SecretBox;
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -408,8 +408,8 @@ impl MediaState {
         Ok(())
     }
 
-    pub(crate) fn status_of(&self, id: Uuid, path: &str) -> (floor_api::CameraStatus, PathStatus) {
-        use floor_api::CameraStatus as S;
+    pub(crate) fn status_of(&self, id: Uuid, path: &str) -> (floor::api::CameraStatus, PathStatus) {
+        use floor::api::CameraStatus as S;
         let live = self.live.read().expect("live lock");
         let p = live.paths.get(path).cloned().unwrap_or_default();
         let status = if p.ready {

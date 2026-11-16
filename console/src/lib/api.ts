@@ -1,4 +1,4 @@
-// Typed client for the floord admin API. Types mirror crates/api/src/lib.rs.
+// Typed client for the floord admin API. Types mirror crates/floor/src/api.rs (floor::api).
 
 import { rememberColors } from '@/lib/colors'
 

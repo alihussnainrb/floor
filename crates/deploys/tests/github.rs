@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request, StatusCode, Uri};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use floor_api::CreateProject;
+use floor::api::CreateProject;
 use floor_core::{MIGRATOR, SecretBox};
 use floor_data::blob::BlobConfig;
 use floor_deploys::github::GithubApp;
@@ -161,7 +161,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     let slug = floor_core::projects::create_environment(
         &db,
         &root,
-        floor_api::CreateEnvironment {
+        floor::api::CreateEnvironment {
             name: "staging".into(),
             hostnames: None,
         },
@@ -592,7 +592,7 @@ async fn lists_the_apps_repositories(db: PgPool) {
     let staging = floor_core::projects::create_environment(
         &db,
         &slug,
-        floor_api::CreateEnvironment {
+        floor::api::CreateEnvironment {
             name: "staging".into(),
             hostnames: Some(vec![]),
         },

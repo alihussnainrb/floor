@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::time::Instant;
 
-use floor_api::PlatformTask;
+use floor::api::PlatformTask;
 use floor_core::Result;
 use sqlx::PgPool;
 use time::OffsetDateTime;

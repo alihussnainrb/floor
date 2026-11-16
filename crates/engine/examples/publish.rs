@@ -7,7 +7,7 @@
 //! FLOOR_LINK=… FLOOR_LINK_TOKEN=… cargo run -p floor-engine --example publish -- call '{"DeviceGet":{"device":"dev-1"}}'
 //! ```
 
-use floor_link::{Call, Client, Hello, VERSION};
+use floor::link::{Call, Client, Hello, VERSION};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

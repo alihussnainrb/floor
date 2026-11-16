@@ -366,9 +366,9 @@ fn on_state(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: Off
     });
 }
 
-fn announce_command(s: &RealtimeState, project: &str, c: &floor_api::Command) {
+fn announce_command(s: &RealtimeState, project: &str, c: &floor::api::Command) {
     // Products hear about a command once it is answered or timed out.
-    if c.status != floor_api::CommandStatus::Sent {
+    if c.status != floor::api::CommandStatus::Sent {
         s.webhook(project, "device.command", json!({ "command": c }));
     }
     s.hub.publish(

@@ -4,8 +4,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use crate::link::Trigger;
 use bytes::Bytes;
-use floor_link::Trigger;
 use http::{HeaderMap, Method};
 use serde::de::DeserializeOwned;
 

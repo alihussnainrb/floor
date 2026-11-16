@@ -1,9 +1,8 @@
 [workspace]
 resolver = "3"
 # Built for wasm32-wasip2 on their own.
-exclude = ["crates/floor-sdk", "examples/workers"]
+exclude = ["examples/workers"]
 members = [
-    "crates/api",
     "crates/core",
     "crates/identity",
     "crates/devices",
@@ -15,10 +14,8 @@ members = [
     "crates/notify",
     "crates/gateway",
     "crates/runtime",
-    "crates/link",
     "crates/engine",
     "crates/floor",
-    "crates/floor-build",
     "crates/floor-macros",
     "examples/backends/gate",
     "crates/media",
@@ -28,12 +25,9 @@ members = [
     "crates/ops",
     "crates/deploys",
     "crates/packages",
-    "crates/bundle",
     "crates/maps",
     "crates/mcp",
-    "crates/client",
     "crates/floord",
-    "cli",
 ]
 
 [workspace.package]
@@ -45,7 +39,6 @@ publish = false
 repository = "https://github.com/inlights/floor"
 
 [workspace.dependencies]
-floor-api = { path = "crates/api", version = "0.3.0", package = "inlights-floor-api", registry = "floor" }
 floor-core = { path = "crates/core" }
 floor-identity = { path = "crates/identity" }
 floor-devices = { path = "crates/devices" }
@@ -57,21 +50,18 @@ floor-webhooks = { path = "crates/webhooks" }
 floor-notify = { path = "crates/notify" }
 floor-gateway = { path = "crates/gateway" }
 floor-runtime = { path = "crates/runtime" }
-floor-link = { path = "crates/link", version = "0.2.0", registry = "floor" }
 floor-engine = { path = "crates/engine" }
-floor = { path = "crates/floor", version = "0.2.0", registry = "floor" }
-floor-build = { path = "crates/floor-build", version = "0.2.0", registry = "floor" }
-floor-macros = { path = "crates/floor-macros", version = "0.2.0", registry = "floor" }
+# The one crate products use: features pick its parts (crates/floor/Cargo.toml).
+floor = { path = "crates/floor", version = "0.3.0", registry = "floor", default-features = false }
+floor-macros = { path = "crates/floor-macros", version = "0.3.0", registry = "floor" }
 floor-media = { path = "crates/media" }
 floor-releases = { path = "crates/releases" }
 floor-ai = { path = "crates/ai" }
 floor-ops = { path = "crates/ops" }
 floor-deploys = { path = "crates/deploys" }
 floor-packages = { path = "crates/packages" }
-floor-bundle = { path = "crates/bundle" }
 floor-maps = { path = "crates/maps" }
 floor-mcp = { path = "crates/mcp" }
-floor-client = { path = "crates/client", version = "0.3.0", package = "inlights-floor", registry = "floor" }
 
 anyhow = "1.0.104"
 argon2 = "0.6.0"

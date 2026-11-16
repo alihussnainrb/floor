@@ -1,11 +1,17 @@
-//! The Floor framework's attributes. Each checks what it's given (the same parser as the build
-//! step, `floor_build::attrs`) and leaves the function as it is: the build step reads the
-//! attributes and registers the functions (docs/framework.md).
+//! The Floor framework's attributes and derive, used through the `floor` crate (`floor::get`,
+//! `floor::prelude::*`): don't depend on this crate yourself.
+//!
+//! Each attribute checks what it's given, leaves the function as it is, and adds a hidden
+//! `__floor_<attribute>_<function>(app, at)` beside it that registers the function with the
+//! attribute's settings. The build step (`floor::build`) finds the functions in the backend's
+//! files and calls those with where each one is: a route's path, or a trigger's name.
 
+mod attrs;
 mod derive;
 
+use attrs::{Auth, Kind, Limits};
 use proc_macro::TokenStream;
-use quote::quote;
+use quote::{format_ident, quote};
 
 /// Describes a type for the TypeScript client, OpenAPI and zod, as serde writes it.
 #[proc_macro_derive(Type, attributes(floor))]
@@ -17,8 +23,61 @@ pub fn derive_type(input: TokenStream) -> TokenStream {
     }
 }
 
+fn auth(a: &Auth) -> proc_macro2::TokenStream {
+    match a {
+        Auth::Public => quote!(::floor::Auth::Public),
+        Auth::SignedIn => quote!(::floor::Auth::SignedIn),
+        Auth::Roles(r) => quote!(::floor::Auth::Roles(&[#(#r),*])),
+        Auth::Can(p) => quote!(::floor::Auth::Can(#p)),
+        Auth::Device => quote!(::floor::Auth::Device),
+    }
+}
+
+fn option<T: quote::ToTokens>(v: &Option<T>) -> proc_macro2::TokenStream {
+    match v {
+        Some(v) => quote!(::core::option::Option::Some(#v)),
+        None => quote!(::core::option::Option::None),
+    }
+}
+
+/// What registering `f` takes: `at` is the route's path or the trigger's name.
+fn register(kind: &Kind, f: &syn::Ident) -> proc_macro2::TokenStream {
+    match kind {
+        Kind::Route {
+            method,
+            auth: a,
+            limits,
+        } => {
+            let m = format_ident!("{}", method.to_uppercase());
+            let a = auth(a);
+            if *limits == Limits::default() {
+                quote!(app.route(::floor::Method::#m, at, #a, #f);)
+            } else {
+                let body = option(&limits.body);
+                let timeout = option(&limits.timeout_ms);
+                quote!(app.route_with(::floor::Method::#m, at, #a, ::floor::Limits { body: #body, timeout_ms: #timeout }, #f);)
+            }
+        }
+        Kind::Ws { auth: a } => {
+            let a = auth(a);
+            quote!(app.ws(at, #a, #f);)
+        }
+        Kind::Mqtt(filter) => quote!(let _ = at; app.mqtt(#filter, #f);),
+        Kind::Every(ms) => quote!(app.every(at, #ms, #f);),
+        Kind::Cron { schedule, tz } => {
+            let tz = option(tz);
+            quote!(app.cron(at, #schedule, #tz, #f);)
+        }
+        Kind::Device(events) => quote!(let _ = at; app.device(&[#(#events),*], #f);),
+        Kind::Job { queue, concurrency } => {
+            quote!(let _ = at; app.job(#queue, #concurrency, #f);)
+        }
+        Kind::Background => quote!(app.background(at, #f);),
+    }
+}
+
 fn check(name: &str, attr: TokenStream, item: TokenStream) -> TokenStream {
-    let f = match syn::parse::<syn::ItemFn>(item.clone()) {
+    let f = match syn::parse::<syn::ItemFn>(item) {
         Ok(f) => f,
         Err(_) => {
             return syn::Error::new(
@@ -29,12 +88,14 @@ fn check(name: &str, attr: TokenStream, item: TokenStream) -> TokenStream {
             .into();
         }
     };
-    if let Err(e) = floor_build::attrs::parse(name, attr.into()) {
-        let msg = e.to_string();
-        return syn::Error::new_spanned(&f.sig.ident, msg)
-            .to_compile_error()
-            .into();
-    }
+    let kind = match attrs::parse(name, attr.into()) {
+        Ok(k) => k,
+        Err(e) => {
+            return syn::Error::new_spanned(&f.sig.ident, e.to_string())
+                .to_compile_error()
+                .into();
+        }
+    };
     if f.sig.asyncness.is_none() || !matches!(f.vis, syn::Visibility::Public(_)) {
         return syn::Error::new_spanned(
             &f.sig.ident,
@@ -43,7 +104,23 @@ fn check(name: &str, attr: TokenStream, item: TokenStream) -> TokenStream {
         .to_compile_error()
         .into();
     }
-    quote!(#f).into()
+    let ident = &f.sig.ident;
+    let reg = format_ident!(
+        "__floor_{}_{}",
+        name,
+        ident.to_string().trim_start_matches("r#")
+    );
+    let body = register(&kind, ident);
+    quote! {
+        #f
+
+        #[doc(hidden)]
+        #[allow(non_snake_case, clippy::all)]
+        pub fn #reg(app: &mut ::floor::App, at: &'static str) {
+            #body
+        }
+    }
+    .into()
 }
 
 macro_rules! attribute {

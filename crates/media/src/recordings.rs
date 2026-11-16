@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use floor_api::{DownloadUrlRequest, Recording, UploadUrlRequest};
+use floor::api::{DownloadUrlRequest, Recording, UploadUrlRequest};
 use floor_core::Result;
 use time::OffsetDateTime;
 use time::macros::format_description;

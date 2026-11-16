@@ -16,7 +16,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use floor_api::{
+use floor::api::{
     BlobObject, BlobPage, BlobPrefix, BlobRule, BlobStore, CompleteMultipart, CreateMultipart,
     DownloadUrlRequest, Multipart, MultipartRef, SignParts, SignedPart, SignedParts, SignedUrl,
     UploadUrlRequest,
@@ -541,14 +541,14 @@ pub async fn list_parts(
     s: &DataState,
     slug: &str,
     req: MultipartRef,
-) -> Result<Vec<floor_api::UploadedPart>> {
+) -> Result<Vec<floor::api::UploadedPart>> {
     let st = store(s)?;
     existing_project(s, slug).await?;
     let key = full_key(slug, &req.key)?;
     Ok(stored_parts(st, &key, &req.upload_id)
         .await?
         .into_iter()
-        .map(|(part_number, etag, _)| floor_api::UploadedPart { part_number, etag })
+        .map(|(part_number, etag, _)| floor::api::UploadedPart { part_number, etag })
         .collect())
 }
 

@@ -30,7 +30,10 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 ## Layout
 
 ```
-crates/api      inlights-floor-api: wire types shared by the server, the CLI and the SDK
+crates/floor    floor, the one crate products use: the framework (default), its build step
+                (build), the CLI (cli), Floor's API client and types (client, api), the link
+                (link), the .floor file (bundle) and Wasm workers (worker); floord uses its
+                api, link and bundle parts. crates/floor-macros holds its attributes.
 crates/core     floor-core: projects, encrypted secrets, errors, migrations
 crates/identity floor-identity: orgs, users, roles, sessions, links, OIDC provider
 crates/devices  floor-devices: device registry, claim codes, device tokens
@@ -40,7 +43,6 @@ crates/realtime floor-realtime: MQTT bridge, device presence, WebSocket/SSE hub
 crates/webhooks floor-webhooks: signed callbacks to products, retries, delivery log
 crates/notify   floor-notify: email over SMTP, WhatsApp through OpenWA, Expo push, templates, message log
 crates/floord   floord: the server binary
-cli             floor: the command-line tool
 console         Floor console: React + Vite + Tailwind + shadcn, InLights theme
 migrations      Postgres migrations for every module (one schema per module)
 deploy          dev compose and service configs; deploy/server: the production server (systemd + Podman, no Docker)
@@ -78,11 +80,14 @@ your PATH. Open a new terminal and run `floor --version`.
   Windows, pass `-Version 0.2.0` to the script, or set `$env:FLOOR_VERSION = "0.2.0"` before the
   `Invoke-Expression` line.
 - **Remove:** delete the `floor` file (`floor.exe` on Windows).
-- **Anything else** (Intel Macs, Alpine and other musl Linux): build it with cargo:
-  `cargo install --locked --git https://github.com/inlights3/floor floor-cli`.
+- **Anything else** (Intel Macs, Alpine and other musl Linux): build it with cargo, from
+  Floor's registry (set up as in [docs/packages.md](docs/packages.md)):
+  `cargo install floor --registry floor --features cli`, or from git:
+  `cargo install --locked --git https://github.com/inlights3/floor --features cli floor`.
 
-**Releasing a new version:** set `version` under `[workspace.package]` in `Cargo.toml` (floor-cli
-uses it), merge, then push a tag such as `cli-v0.2.0`. The `cli-release` workflow builds the
+**Releasing a new version:** the CLI is the `floor` crate's `cli` feature and takes its
+version: set `version` in `crates/floor/Cargo.toml`, merge, then push a tag such as
+`cli-v0.3.0`. The `cli-release` workflow builds the
 four binaries and attaches them, with `SHA256SUMS`, to that tag's release. A version with a dash
 (`cli-v0.2.0-rc.1`) is a prerelease, which installers only take when asked for it by name.
 
@@ -121,7 +126,7 @@ You need Rust (stable), Bun (for the console) and Docker.
 
 4. Log the CLI in with the dev admin token from `deploy/floord.dev.toml`, then create a
    project. These use the installed `floor` (above); to try this checkout's own CLI, put
-   `cargo run -p floor-cli --` where they say `floor`.
+   `cargo run -p floor --features cli --` where they say `floor`.
 
    ```bash
    echo floor-dev-admin-token-change-me-0000 | floor login

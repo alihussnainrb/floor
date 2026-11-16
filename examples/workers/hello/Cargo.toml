@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-floor-sdk = { path = "../../../crates/floor-sdk", features = ["jobs"] }
+floor = { path = "../../../crates/floor", default-features = false, features = ["worker-jobs"] }
 
 [profile.release]
 opt-level = "s"

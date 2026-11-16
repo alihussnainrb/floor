@@ -5,7 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use floor_api::{Package, PackageDetail, SetYanked};
+use floor::api::{Package, PackageDetail, SetYanked};
 use floor_core::Result;
 
 use crate::PackagesState;

@@ -4,7 +4,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
-use floor_api::{
+use floor::api::{
     Alert, AlertRule, AlertsOverview, AuditEvent, LogHits, LogLine, PutAlertRule, SilenceAlert,
 };
 use floor_core::Result;

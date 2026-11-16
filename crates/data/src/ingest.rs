@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use floor_api::{IngestColumn, IngestRule, PutIngestRule, TestIngest};
+use floor::api::{IngestColumn, IngestRule, PutIngestRule, TestIngest};
 use floor_core::mqtt::{topic_matches, valid_filter};
 use floor_core::{Error, Result, projects};
 use serde_json::{Map, Value};

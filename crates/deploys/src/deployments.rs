@@ -3,7 +3,7 @@
 //! for a worker. The newest ready deployment serves its environment; an older one can be served
 //! again (rollback), and a preview can be promoted to production.
 
-use floor_api::{
+use floor::api::{
     CreateDeployment, DeployEnvironment, DeployEvent, DeployKind, DeployStatus, DeployTargetSpec,
     Deployment, DeploymentDetail,
 };

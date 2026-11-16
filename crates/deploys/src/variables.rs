@@ -2,7 +2,7 @@
 //! `preview`, or `all`. Sealed under the master key; secret ones are never shown again.
 //! Previews never get production values.
 
-use floor_api::{BuildVariable, DeployVariable};
+use floor::api::{BuildVariable, DeployVariable};
 use floor_core::crypto::Sealed;
 use floor_core::{Error, Result, projects};
 use time::OffsetDateTime;

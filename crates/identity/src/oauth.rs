@@ -200,7 +200,7 @@ async fn register_inner(
                 "a redirect URI is at most 500 characters",
             ));
         }
-        if let Err(e) = validate::redirect_uri(uri, floor_api::ClientKind::Native) {
+        if let Err(e) = validate::redirect_uri(uri, floor::api::ClientKind::Native) {
             return Ok(reg_error("invalid_redirect_uri", e.to_string()));
         }
         if !agent_redirect_ok(uri) {

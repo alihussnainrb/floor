@@ -7,7 +7,7 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router, middleware};
-use floor_api::{Health, HealthCheck, HealthStatus};
+use floor::api::{Health, HealthCheck, HealthStatus};
 use floor_core::{CoreState, Error};
 use sqlx::PgPool;
 use tokio::net::TcpListener;

@@ -2,7 +2,7 @@
 //! A repository can deploy several environments, one per branch: `main` to `sac`, `staging`
 //! to `sac-staging`.
 
-use floor_api::{LinkRepo, LinkedRepo};
+use floor::api::{LinkRepo, LinkedRepo};
 use floor_core::{Error, Result, projects};
 use time::OffsetDateTime;
 

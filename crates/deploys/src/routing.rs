@@ -2,7 +2,7 @@
 //! pull request), which deploys creates, changes and removes itself. Preview hostnames are added
 //! to the project's hostnames while the preview exists.
 
-use floor_api::{CreateRoute, DeployKind, RouteKind, UpdateRoute};
+use floor::api::{CreateRoute, DeployKind, RouteKind, UpdateRoute};
 use floor_core::{Error, Result};
 use uuid::Uuid;
 

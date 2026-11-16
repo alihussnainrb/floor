@@ -7,7 +7,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use floor_api::{DeviceClaim, DeviceClaimResponse, DeviceStatus, DeviceToken, DeviceTokenRequest};
+use floor::api::{DeviceClaim, DeviceClaimResponse, DeviceStatus, DeviceToken, DeviceTokenRequest};
 use floor_core::{Error, Result, projects};
 use floor_identity::{IdentityState, keys};
 use serde_json::{Value, json};

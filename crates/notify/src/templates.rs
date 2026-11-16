@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use floor_api::{Channel, PutTemplate, Template, TemplateContent, TemplateVariable};
+use floor::api::{Channel, PutTemplate, Template, TemplateContent, TemplateVariable};
 use floor_core::{Error, Result, projects};
 use serde_json::{Map, Value};
 use sqlx::types::Json;

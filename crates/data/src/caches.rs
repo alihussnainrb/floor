@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use floor_api::{Cache, CacheServer, Connection};
+use floor::api::{Cache, CacheServer, Connection};
 use floor_core::crypto::Sealed;
 use floor_core::{Error, Result, projects};
 use redis::AsyncConnectionConfig;

@@ -1,7 +1,7 @@
 //! Claim codes: short codes operators create ahead of time (printed on device labels).
 //! Format `XXXX-XXXX-XXXX` in Crockford base32 (no I, L, O, U), 60 random bits.
 
-use floor_api::{ClaimCode, CreateClaimCodes, CreatedClaimCodes};
+use floor::api::{ClaimCode, CreateClaimCodes, CreatedClaimCodes};
 use floor_core::{Error, Result, projects};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};

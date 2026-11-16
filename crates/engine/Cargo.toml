@@ -8,13 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-floor-api.workspace = true
+floor = { workspace = true, features = ["api", "link"] }
 floor-core.workspace = true
 floor-data.workspace = true
 floor-devices.workspace = true
 floor-identity.workspace = true
 floor-jobs.workspace = true
-floor-link.workspace = true
 floor-mqtt.workspace = true
 floor-notify.workspace = true
 floor-ai.workspace = true
