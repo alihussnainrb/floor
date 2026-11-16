@@ -121,7 +121,7 @@ export function RepoCard({ slug }: { slug: string }) {
           </p>
         ) : mine.length === 0 ? (
           <p className="m-0 text-[13px] text-subtle">
-            No repository yet. Link one and its pushes deploy here: workers, sites and apps from its
+            No repository yet. Link one and its pushes deploy here: sites and apps from its
             floor.toml.
           </p>
         ) : (

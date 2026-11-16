@@ -41,14 +41,12 @@ import {
   useProjects,
   useRenewCertificate,
   useUpdateRoute,
-  useWorkers,
 } from '@/lib/queries'
 import { formatDate, formatWhen } from '@/lib/utils'
 import { hostnameError } from '@/lib/validate'
 
 const KINDS: { value: RouteKind; label: string; needsProject: boolean }[] = [
   { value: 'upstream', label: "A project's app or backend", needsProject: true },
-  { value: 'worker', label: "A project's worker", needsProject: true },
   { value: 'floor', label: 'Floor itself (console and API)', needsProject: false },
   { value: 'redirect', label: 'Another address (redirect)', needsProject: false },
   { value: 'media', label: 'Live video (WebRTC)', needsProject: false },
@@ -61,8 +59,6 @@ function target(r: GatewayRoute): string {
       return 'Floor itself: the console and the API'
     case 'upstream':
       return r.upstreams.join(', ') || 'No app address yet'
-    case 'worker':
-      return `Worker ${r.worker ?? '?'}`
     case 'redirect':
       return `Sends people to ${r.redirect_to ?? '?'}`
     case 'media':
@@ -90,14 +86,12 @@ function certBadge(c: Certificate | undefined, selfSigned: boolean) {
 
 function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const projects = useProjects()
-  const workers = useWorkers()
   const create = useCreateRoute()
   const [hostname, setHostname] = useState('')
   const [kind, setKind] = useState<RouteKind>('upstream')
   const [project, setProject] = useState('')
   const [path, setPath] = useState('/')
   const [upstream, setUpstream] = useState('')
-  const [worker, setWorker] = useState('')
   const [redirect, setRedirect] = useState('')
   const [touched, setTouched] = useState(false)
   const meta = KINDS.find((k) => k.value === kind)!
@@ -109,7 +103,6 @@ function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     owned: owner && host && !owner.hostnames.includes(host) ? `Add ${host} to ${owner.name}'s addresses first (its Settings).` : null,
     path: path.startsWith('/') ? null : 'Starts with /',
     upstream: kind === 'upstream' && !/^https?:\/\/\S+$/.test(upstream.trim()) ? 'Like http://127.0.0.1:3000' : null,
-    worker: kind === 'worker' && !worker ? 'Choose the worker.' : null,
     redirect: kind === 'redirect' && !/^https?:\/\/\S+$/.test(redirect.trim()) ? 'A full address, https://…' : null,
   }
   const bad = Object.values(problems).some(Boolean)
@@ -122,7 +115,6 @@ function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       setProject('')
       setPath('/')
       setUpstream('')
-      setWorker('')
       setRedirect('')
       setTouched(false)
       create.reset()
@@ -136,7 +128,6 @@ function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     const body: CreateRoute = { hostname: host, kind, path_prefix: path }
     if (project) body.project = project
     if (kind === 'upstream') body.upstreams = [upstream.trim()]
-    if (kind === 'worker') body.worker = worker
     if (kind === 'redirect') body.redirect_to = redirect.trim()
     const ok = await create.mutateAsync(body).then(() => true).catch(() => false)
     if (ok) close(false)
@@ -184,18 +175,6 @@ function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           {kind === 'upstream' ? (
             <Field label="The app's address on this server" htmlFor="ga-up" error={show('upstream')}>
               <Input id="ga-up" value={upstream} onChange={(e) => setUpstream(e.target.value)} placeholder="http://127.0.0.1:3000" className="font-mono" />
-            </Field>
-          ) : null}
-          {kind === 'worker' ? (
-            <Field label="Worker" htmlFor="ga-worker" error={show('worker')}>
-              <Select
-                id="ga-worker"
-                value={worker}
-                onValueChange={setWorker}
-                placeholder={project ? 'Choose…' : 'Choose the project first'}
-                disabled={!project}
-                options={(workers.data ?? []).filter((w) => w.project === project).map((w) => ({ value: w.name, label: w.name }))}
-              />
             </Field>
           ) : null}
           {kind === 'redirect' ? (

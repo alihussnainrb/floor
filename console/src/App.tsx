@@ -48,8 +48,6 @@ import { TokensTab } from '@/pages/settings/TokensTab'
 import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
 import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
 import { Welcome } from '@/pages/Welcome'
-import { WorkerDetail } from '@/pages/workers/WorkerDetail'
-import { WorkersList } from '@/pages/workers/WorkersList'
 
 // MapLibre is large: the live map loads when it is opened.
 const MapLiveTab = lazy(() => import('@/pages/maps/MapLiveTab').then((m) => ({ default: m.MapLiveTab })))
@@ -172,8 +170,6 @@ export function App() {
           <Route path="fleet/cameras" element={<MediaCameras />} />
           <Route path="code/deploys" element={<DeploysList />} />
           <Route path="code/deploys/:id" element={<DeploymentDetail />} />
-          <Route path="code/workers" element={<WorkersList />} />
-          <Route path="code/workers/:name" element={<WorkerDetail />} />
           <Route
             path="data"
             element={
@@ -231,7 +227,7 @@ export function App() {
           <Route
             path="watch"
             element={
-              <Titled title="Logs" description="From this project's workers, apps and devices.">
+              <Titled title="Logs" description="From this project's apps and devices.">
                 <LogsTab />
               </Titled>
             }

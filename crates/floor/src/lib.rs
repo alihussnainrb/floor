@@ -6,7 +6,6 @@
 //! | `build` | [`build::generate`], for a backend's `build.rs` | product backends (build-dependency) |
 //! | `client` | [`client`]: a typed client for Floor's API, and its types ([`api`]) | tools, scripts, services |
 //! | `cli` | the `floor` command-line tool | `cargo install floor --registry floor --features cli` |
-//! | `worker` | [`worker`]: Wasm workers (wasm32-wasip2) | small functions on Floor |
 //! | `link`, `api`, `bundle` | the link, the API's types, the .floor release file | floord itself |
 //!
 //! A backend:
@@ -40,11 +39,6 @@ pub mod bundle;
 pub mod client;
 #[cfg(feature = "link")]
 pub mod link;
-#[cfg(feature = "worker")]
-pub mod worker;
-/// A worker's queue jobs: `floor::export_jobs!(MyJobs)` (the `worker-jobs` feature).
-#[cfg(feature = "worker-jobs")]
-pub use worker::export_jobs;
 
 #[cfg(feature = "app")]
 mod app;

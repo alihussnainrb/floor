@@ -1190,49 +1190,6 @@ export const api = {
   renewCertificate: (hostname: string) =>
     request<Certificate>('POST', `/v1/gateway/certificates/${enc(hostname)}/renew`),
 
-  workers: () => request<Worker[]>('GET', '/v1/workers'),
-  worker: (slug: string, name: string) =>
-    request<WorkerDetail>('GET', `/v1/projects/${enc(slug)}/workers/${enc(name)}`),
-  putWorker: (slug: string, name: string, body: PutWorker) =>
-    request<Worker>('PUT', `/v1/projects/${enc(slug)}/workers/${enc(name)}`, body),
-  activateWorkerVersion: (slug: string, name: string, number: number) =>
-    request<Worker>(
-      'POST',
-      `/v1/projects/${enc(slug)}/workers/${enc(name)}/versions/${number}/activate`,
-    ),
-  workerInvocations: (slug: string, name: string, limit = 200) =>
-    request<WorkerInvocation[]>(
-      'GET',
-      `/v1/projects/${enc(slug)}/workers/${enc(name)}/invocations${qs({ limit })}`,
-    ),
-  workerLogs: (slug: string, name: string, params: { invocation?: string; limit?: number } = {}) =>
-    request<WorkerLog[]>('GET', `/v1/projects/${enc(slug)}/workers/${enc(name)}/logs${qs(params)}`),
-  /** Send a request to a worker through the API; any status comes back as a result. */
-  invokeWorker: async (
-    slug: string,
-    name: string,
-    req: { method: string; path: string; body?: string; contentType?: string },
-  ): Promise<InvokeResult> => {
-    const started = performance.now()
-    const path = req.path.replace(/^\/+/, '')
-    const hasBody = req.body !== undefined && req.body !== '' && !['GET', 'HEAD'].includes(req.method)
-    const res = await fetch(`/v1/projects/${enc(slug)}/workers/${enc(name)}/invoke/${path}`, {
-      method: req.method,
-      headers: {
-        ...(hasBody ? { 'content-type': req.contentType ?? 'application/json' } : {}),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: hasBody ? req.body : undefined,
-    })
-    if (res.status === 401) onUnauthorized()
-    return {
-      status: res.status,
-      contentType: res.headers.get('content-type') ?? '',
-      body: await res.text(),
-      ms: Math.round(performance.now() - started),
-    }
-  },
-
   mediaOverview: () => request<MediaOverview>('GET', '/v1/media'),
   cameras: () => request<Camera[]>('GET', '/v1/media/cameras'),
   viewerLeases: () => request<ViewerLease[]>('GET', '/v1/media/leases'),
@@ -1328,9 +1285,9 @@ export const api = {
     request<PlatformSettings>('PUT', '/v1/settings/admin-token', { enabled }),
 }
 
-// Gateway, workers, media and releases -------------------------------------------------------
+// Gateway, media and releases -------------------------------------------------------
 
-export type RouteKind = 'upstream' | 'floor' | 'media' | 'mqtt' | 'redirect' | 'worker'
+export type RouteKind = 'upstream' | 'floor' | 'media' | 'mqtt' | 'redirect'
 
 export interface CreateRoute {
   hostname: string
@@ -1339,7 +1296,6 @@ export interface CreateRoute {
   kind: RouteKind
   upstreams?: string[]
   redirect_to?: string
-  worker?: string
   strip_prefix?: boolean
   rate_limit?: number
   note?: string
@@ -1348,7 +1304,6 @@ export interface CreateRoute {
 /** Partial; `rate_limit: 0` removes the limit. */
 export interface UpdateRoute {
   upstreams?: string[]
-  worker?: string
   redirect_to?: string
   strip_prefix?: boolean
   rate_limit?: number
@@ -1397,7 +1352,6 @@ export interface GatewayRoute {
   kind: RouteKind
   upstreams: string[]
   redirect_to: string | null
-  worker: string | null
   strip_prefix: boolean
   rate_limit: number | null
   enabled: boolean
@@ -1408,82 +1362,6 @@ export interface GatewayRoute {
   updated_at: string
   requests_24h: number
   errors_24h: number
-}
-
-export interface Worker {
-  id: string
-  project: string
-  name: string
-  memory_mb: number
-  timeout_secs: number
-  concurrency: number
-  vars: Record<string, string>
-  queue: string | null
-  enabled: boolean
-  active_version: number | null
-  /** `http`, `jobs` */
-  exports: string[]
-  problem: string | null
-  created_at: string
-  updated_at: string
-  invocations_24h: number
-  errors_24h: number
-  last_invocation_at: string | null
-}
-
-export interface PutWorker {
-  memory_mb?: number
-  timeout_secs?: number
-  concurrency?: number
-  vars?: Record<string, string>
-  /** An empty string removes the queue trigger. */
-  queue?: string
-  enabled?: boolean
-}
-
-export interface WorkerVersion {
-  number: number
-  sha256: string
-  size_bytes: number
-  exports: string[]
-  message: string
-  deployed_by: string
-  created_at: string
-  active: boolean
-}
-
-export interface WorkerDetail extends Worker {
-  /** Newest first. */
-  versions: WorkerVersion[]
-}
-
-export type InvocationOutcome = 'ok' | 'error' | 'timeout' | 'memory' | 'busy'
-
-export interface WorkerInvocation {
-  id: string
-  version: number
-  /** `http`, `invoke` or `job` */
-  trigger: string
-  outcome: InvocationOutcome
-  status: number | null
-  duration_ms: number
-  error: string | null
-  detail: string
-  started_at: string
-}
-
-export interface WorkerLog {
-  at: string
-  level: 'debug' | 'info' | 'warn' | 'error'
-  message: string
-  invocation_id: string
-}
-
-export interface InvokeResult {
-  status: number
-  contentType: string
-  body: string
-  ms: number
 }
 
 export type CameraStatus = 'live' | 'weak' | 'starting' | 'offline' | 'idle'
@@ -1831,7 +1709,7 @@ export interface PlatformSettings {
 
 // Deploys --------------------------------------------------------------------------------------
 
-export type DeployKind = 'site' | 'app' | 'worker'
+export type DeployKind = 'site' | 'app'
 export type DeployStatus = 'pending' | 'deploying' | 'ready' | 'failed' | 'removed'
 
 export interface Deployment {
@@ -1850,7 +1728,7 @@ export interface Deployment {
   status: DeployStatus
   error: string | null
   url: string | null
-  /** `{prefix, files, bytes}` for sites, `{image, container}` for apps, `{component, worker, version}` for workers */
+  /** `{prefix, files, bytes}` for sites, `{release, unit, port}` for apps */
   artifact: Record<string, unknown>
   /** Serving its environment (and pull request) now. */
   active: boolean

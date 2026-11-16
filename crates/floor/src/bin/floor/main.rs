@@ -21,7 +21,6 @@ mod storage;
 mod tokens;
 mod webhooks;
 mod whatsapp;
-mod workers;
 
 use std::io::{IsTerminal, Read};
 
@@ -54,7 +53,6 @@ use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
 use crate::webhooks::WebhooksCmd;
 use crate::whatsapp::WhatsappCmd;
-use crate::workers::WorkersCmd;
 
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]
@@ -128,7 +126,7 @@ enum Command {
     /// Upload, download and manage each project's files in blob storage.
     #[command(subcommand, alias = "blobs")]
     Blob(BlobCmd),
-    /// Queue jobs for a project's workers, inspect and retry them, or act as a worker.
+    /// Queue jobs for a project, inspect and retry them, or act as a worker that takes them.
     #[command(subcommand, alias = "job")]
     Jobs(JobsCmd),
     /// Schedules that enqueue jobs, and Floor's own background tasks.
@@ -164,9 +162,6 @@ enum Command {
     /// The gateway: routes by hostname, TLS certificates, recent requests.
     #[command(subcommand, alias = "gw")]
     Gateway(GatewayCmd),
-    /// Workers: WebAssembly components floord runs for HTTP routes and queue jobs.
-    #[command(subcommand, alias = "worker")]
-    Workers(WorkersCmd),
     /// Build what floor.toml describes into one `.floor` release file, without deploying it.
     Build(deploys::BuildArgs),
     /// Build the `.floor` release and ship it (or ship a `.floor` file given as the argument).
@@ -342,7 +337,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Whatsapp(cmd) => whatsapp::whatsapp(&client, cmd, cli.json).await,
         Command::Push(cmd) => push::push(&client, cmd, cli.json).await,
         Command::Gateway(cmd) => gateway::gateway(&client, cmd, cli.json).await,
-        Command::Workers(cmd) => workers::workers(&client, cmd, cli.json).await,
         Command::Deploy(args) => {
             deploys::deploy(client, &endpoint, signed_in, args, cli.json).await
         }

@@ -20,9 +20,6 @@ use uuid::Uuid;
 
 use crate::{DeploysState, bundles, deployments, oidc, repos, sites, variables};
 
-/// Largest worker component (the runtime's own limit).
-const MAX_WASM: usize = 64 * 1024 * 1024;
-
 pub fn deployer_router(state: DeploysState) -> Router {
     Router::new()
         .route("/projects/{slug}/deployments", get(list).post(create))
@@ -30,10 +27,6 @@ pub fn deployer_router(state: DeploysState) -> Router {
         .route(
             "/projects/{slug}/deployments/{id}/site",
             put(site).layer(DefaultBodyLimit::max(sites::MAX_UPLOAD)),
-        )
-        .route(
-            "/projects/{slug}/deployments/{id}/worker",
-            put(worker).layer(DefaultBodyLimit::max(MAX_WASM)),
         )
         .route("/projects/{slug}/build-env", get(build_env))
         .route(
@@ -137,18 +130,6 @@ async fn site(
         return Err(Error::invalid("send the site as a .tar.gz body"));
     }
     Ok(Json(deployments::upload_site(&s, &slug, id, body).await?))
-}
-
-async fn worker(
-    State(s): State<DeploysState>,
-    Path((slug, id)): Path<(String, Uuid)>,
-    Extension(who): Extension<Principal>,
-    body: Bytes,
-) -> Result<Json<Deployment>> {
-    deployments::check_filler(&s, &slug, id, &who).await?;
-    Ok(Json(
-        deployments::upload_worker(&s, &slug, id, body.to_vec()).await?,
-    ))
 }
 
 /// A `.floor` release file: every target in it deploys.

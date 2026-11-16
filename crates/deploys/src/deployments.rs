@@ -1,6 +1,6 @@
 //! Deployments: CI announces one (target, environment, commit), uploads what it built, and
-//! Floor makes it serve: files to blob storage for a site, a container for an app, a component
-//! for a worker. The newest ready deployment serves its environment; an older one can be served
+//! Floor makes it serve: files to blob storage for a site, a sandboxed service for an app. The
+//! newest ready deployment serves its environment; an older one can be served
 //! again (rollback), and a preview can be promoted to production.
 
 use floor::api::{
@@ -52,7 +52,6 @@ struct Row {
 pub fn kind_of(s: &str) -> DeployKind {
     match s {
         "app" => DeployKind::App,
-        "worker" => DeployKind::Worker,
         _ => DeployKind::Site,
     }
 }
@@ -61,7 +60,6 @@ pub fn kind_str(k: DeployKind) -> &'static str {
     match k {
         DeployKind::Site => "site",
         DeployKind::App => "app",
-        DeployKind::Worker => "worker",
     }
 }
 
@@ -197,12 +195,9 @@ fn check_spec(t: &DeployTargetSpec) -> Result<DeployKind> {
             t.name
         )));
     }
-    let kind = t.kind.ok_or_else(|| {
-        Error::invalid(format!(
-            "target {}: say its kind (site, app or worker)",
-            t.name
-        ))
-    })?;
+    let kind = t
+        .kind
+        .ok_or_else(|| Error::invalid(format!("target {}: say its kind (site or app)", t.name)))?;
     if kind == DeployKind::App && t.run.as_deref().is_none_or(|r| r.trim().is_empty()) {
         return Err(Error::invalid(format!(
             "app {}: say how to start it (`run`, e.g. ./sac-api); it listens on $PORT",
@@ -323,7 +318,7 @@ pub async fn create(
                 "{h} isn't one of {slug}'s hostnames; add it to the project first"
             )));
         }
-    } else if kind != DeployKind::Worker && env == "production" {
+    } else if env == "production" {
         return Err(Error::invalid(format!(
             "{} {}: say its production hostname",
             kind_str(kind),
@@ -547,15 +542,6 @@ async fn fail(s: &DeploysState, id: Uuid, e: &Error) {
     github::report(s, id);
 }
 
-/// The worker's name in an environment: previews get their own.
-fn worker_name(p: &Plan) -> String {
-    if p.environment == "preview" {
-        format!("{}-pr-{}", p.target, p.pr)
-    } else {
-        p.target.clone()
-    }
-}
-
 /// Make `p` serve: start what it needs, then switch its hostname to it.
 async fn go_live(s: &DeploysState, p: &Plan) -> Result<()> {
     // One deployment at a time per hostname: two finishing together can't leave the route on
@@ -589,7 +575,6 @@ async fn go_live(s: &DeploysState, p: &Plan) -> Result<()> {
 async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<String>) -> Result<()> {
     let host = hostname(s, p)?;
     let mut upstream = None;
-    let mut worker = None;
     let previous_container: Option<String> = match p.kind {
         DeployKind::App => sqlx::query_scalar(
             "SELECT d.artifact->>'unit' FROM deploys.active a
@@ -625,44 +610,6 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
                 .execute(&s.db)
                 .await?;
         }
-        DeployKind::Worker => {
-            let runtime = s
-                .runtime
-                .as_ref()
-                .ok_or_else(|| Error::conflict("workers aren't running on this Floor"))?;
-            let key = p.artifact["component"]
-                .as_str()
-                .ok_or_else(|| Error::invalid("no component yet"))?;
-            let wasm = floor_data::blob::get_bytes(&s.data, &p.project, key)
-                .await?
-                .ok_or_else(|| Error::not_found("the component is gone from storage"))?
-                .body;
-            if let Some(want) = p.artifact["sha256"].as_str()
-                && hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&wasm)) != want
-            {
-                return Err(Error::conflict(
-                    "the stored component isn't the one uploaded for this deployment; deploy again",
-                ));
-            }
-            let name = worker_name(p);
-            let v = floor_runtime::workers::deploy(
-                runtime,
-                &p.project,
-                &name,
-                wasm,
-                &format!("deploy {}", p.id),
-                "deploys",
-                true,
-            )
-            .await?;
-            event(s, p.id, "info", format!("Worker {name} runs v{}", v.number)).await;
-            sqlx::query("UPDATE deploys.deployments SET artifact = artifact || $2 WHERE id = $1")
-                .bind(p.id)
-                .bind(json!({"worker": name, "version": v.number}))
-                .execute(&s.db)
-                .await?;
-            worker = Some(name);
-        }
     }
     let url = match &host {
         Some(h) => {
@@ -679,7 +626,6 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
                     deployment: p.id,
                     hostname: h,
                     upstream,
-                    worker,
                 },
             )
             .await?;
@@ -689,7 +635,8 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
             Some(format!("{}://{h}", s.config.scheme))
         }
         None => {
-            // A worker without a hostname still counts as what serves its environment.
+            // A deployment without a hostname (a preview, say) still counts as what serves its
+            // environment.
             sqlx::query(
                 "INSERT INTO deploys.active (target_id, environment, pr, deployment_id, hostname)
                  VALUES ($1, $2, $3, $4, '')
@@ -833,36 +780,6 @@ pub async fn upload_site(
     get(s, slug, id).await
 }
 
-/// Workers: the component.
-pub async fn upload_worker(
-    s: &DeploysState,
-    slug: &str,
-    id: Uuid,
-    wasm: Vec<u8>,
-) -> Result<Deployment> {
-    let p = plan(s, slug, id).await?;
-    claim(s, &p, DeployKind::Worker).await?;
-    let result = async {
-        let key = format!("deploys/{id}/component.wasm");
-        let size = wasm.len();
-        // Checked again before it runs: what goes live is exactly what CI uploaded.
-        let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&wasm));
-        floor_data::blob::put_bytes(&s.data, &p.project, &key, wasm, "application/wasm").await?;
-        sqlx::query("UPDATE deploys.deployments SET artifact = $2 WHERE id = $1")
-            .bind(id)
-            .bind(json!({"component": key, "bytes": size, "sha256": sha}))
-            .execute(&s.db)
-            .await?;
-        go_live(s, &plan(s, slug, id).await?).await
-    }
-    .await;
-    if let Err(e) = &result {
-        fail(s, id, e).await;
-    }
-    result?;
-    get(s, slug, id).await
-}
-
 /// Apps: the image CI pushed. Pulling and starting continue in the background.
 /// Apps: the app's part of a `.floor` release (a `.tar.gz` of its folder). It's unpacked for
 /// this deployment and the answer goes back at once; starting it and going live follow, in the
@@ -952,7 +869,7 @@ pub async fn promote(
     if p.environment != "preview" || p.status != "ready" {
         return Err(Error::conflict("only a ready preview can be promoted"));
     }
-    if p.kind != DeployKind::Worker && p.hostname.is_none() {
+    if p.hostname.is_none() {
         return Err(Error::conflict(format!(
             "{} has no production hostname yet; deploy it to production once with one",
             p.target
@@ -963,8 +880,6 @@ pub async fn promote(
     if let Some(o) = artifact.as_object_mut() {
         o.remove("unit");
         o.remove("port");
-        o.remove("worker");
-        o.remove("version");
     }
     sqlx::query(
         "INSERT INTO deploys.deployments
@@ -1003,7 +918,7 @@ pub async fn promote(
     get(s, slug, new_id).await
 }
 
-/// Retire a target: every environment stops serving, its containers and workers go. Its
+/// Retire a target: every environment stops serving, and its apps stop. Its
 /// deployments stay in the history; deploying it again brings it back.
 pub async fn remove_target(s: &DeploysState, slug: &str, name: &str) -> Result<usize> {
     let project_id = projects::id_for_slug(&s.db, slug).await?;
@@ -1025,18 +940,10 @@ pub async fn remove_target(s: &DeploysState, slug: &str, name: &str) -> Result<u
     .await?;
     for (environment, pr, artifact) in &active {
         routing::unserve(s, target_id, environment, *pr).await?;
-        match kind.as_str() {
-            "app" => {
-                if let Some(c) = artifact["unit"].as_str() {
-                    apps::stop(s, c).await;
-                }
-            }
-            "worker" => {
-                if let (Some(rt), Some(w)) = (&s.runtime, artifact["worker"].as_str()) {
-                    let _ = floor_runtime::workers::delete(rt, slug, w).await;
-                }
-            }
-            _ => {}
+        if kind == "app"
+            && let Some(c) = artifact["unit"].as_str()
+        {
+            apps::stop(s, c).await;
         }
     }
     tracing::info!(project = %slug, target = %name, "deploy target retired");
@@ -1079,21 +986,12 @@ pub async fn remove_previews(
     .bind(repository)
     .fetch_all(&s.db)
     .await?;
-    for (target_id, _, kind, artifact, name) in &active {
+    for (target_id, _, kind, artifact, _) in &active {
         routing::unserve(s, *target_id, "preview", pr).await?;
-        match kind.as_str() {
-            "app" => {
-                if let Some(c) = artifact["unit"].as_str() {
-                    apps::stop(s, c).await;
-                }
-            }
-            "worker" => {
-                if let Some(rt) = &s.runtime {
-                    let _ =
-                        floor_runtime::workers::delete(rt, slug, &format!("{name}-pr-{pr}")).await;
-                }
-            }
-            _ => {}
+        if kind == "app"
+            && let Some(c) = artifact["unit"].as_str()
+        {
+            apps::stop(s, c).await;
         }
     }
     // Every deployment of this pull request: mark removed, and drop stored files nothing else uses.

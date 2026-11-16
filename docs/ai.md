@@ -119,8 +119,6 @@ ocr_token = "…"                # the worker's FLOOR_AI_TOKEN
 ## Not built yet
 
 - **Streaming replies.** Chat answers in one piece.
-- **Workers calling models.** The `inlights:floor` WIT has no AI interface yet; workers use
-  `http::fetch` to Floor's API meanwhile.
 - **Tools and structured output** through the gateway, and prompt caching controls.
 - **Packaging.** No container image for `floor-ai` yet; run the binary next to floord.
 - **Console screen**: AI usage has no design yet.

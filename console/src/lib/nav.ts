@@ -57,7 +57,6 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
       icon: CodeIcon,
       items: [
         { label: 'Deploys', to: paths.deploys(slug) },
-        { label: 'Workers', to: paths.workers(slug) },
       ],
     },
     {

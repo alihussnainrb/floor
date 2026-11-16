@@ -84,7 +84,7 @@ export function DeploysList() {
     <>
       <PageHeader
         title="Deploys"
-        description="Sites, apps and workers, shipped from GitHub: each push to this environment's branch goes live."
+        description="Sites and apps, shipped from GitHub: each push to this environment's branch goes live."
         actions={
           scoped ? (
             <>

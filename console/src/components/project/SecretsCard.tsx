@@ -67,7 +67,7 @@ function SecretDialog({
           <DialogTitle>{fixedName ? `Replace ${fixedName}` : 'Add secret'}</DialogTitle>
           <DialogDescription>
             Values are encrypted at rest and write-only: nobody can read them back here. Floor
-            services and workers read them at runtime.
+            services and apps read them at runtime.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
@@ -113,7 +113,7 @@ function SecretDialog({
   )
 }
 
-/** Secrets that workers and Floor services read while they run. */
+/** Secrets that apps and Floor services read while they run. */
 export function SecretsCard({ slug }: { slug: string }) {
   const secrets = useSecrets(slug)
   const del = useDeleteSecret(slug)
@@ -124,8 +124,8 @@ export function SecretsCard({ slug }: { slug: string }) {
     <Card aria-labelledby="pd-secrets">
       <CardHeader>
         <div className="flex flex-col gap-0.5">
-          <CardTitle id="pd-secrets">For workers</CardTitle>
-          <span className="text-[13px] text-subtle">Secrets that workers and Floor services read while they run.</span>
+          <CardTitle id="pd-secrets">For apps</CardTitle>
+          <span className="text-[13px] text-subtle">Secrets that apps and Floor services read while they run.</span>
         </div>
         <Button size="sm" onClick={() => setEditing({ name: null })}>
           Add a secret
@@ -182,8 +182,8 @@ export function SecretsCard({ slug }: { slug: string }) {
           </Table>
         )}
         <p className="m-0 text-[13px] text-muted-foreground">
-          Values are encrypted, and nobody can read them back here. A change reaches workers on
-          their next run.
+          Values are encrypted, and nobody can read them back here. A change reaches apps the
+          next time they read the secret.
         </p>
       </CardContent>
 

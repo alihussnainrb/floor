@@ -2,7 +2,8 @@
 
 The InLights platform: a single-region "mini-Cloudflare" in Rust that every InLights product
 builds on. Floor provides identity, device onboarding and firmware updates, database, cache,
-KV, queues, realtime, video, WhatsApp and email, Rust workers, logs and metrics, so products
+KV, queues, realtime, video, WhatsApp and email, the framework product backends are written
+in, logs and metrics, so products
 keep only their own domain logic.
 
 See [docs/architecture.md](docs/architecture.md) for the design, and
@@ -17,14 +18,13 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/whatsapp.md](docs/whatsapp.md) for WhatsApp numbers through OpenWA,
 [docs/push.md](docs/push.md) for push notifications through Expo,
 [docs/gateway.md](docs/gateway.md) for HTTPS, routes, certificates and MQTTS,
-[docs/workers.md](docs/workers.md) for workers (WebAssembly components) and `floor deploy`,
 [docs/framework.md](docs/framework.md) for writing a product backend with the Floor framework,
 [docs/engine.md](docs/engine.md) for how floord runs backends over the Floor link,
 [docs/media.md](docs/media.md) for cameras, viewer leases, snapshots and recording,
 [docs/releases.md](docs/releases.md) for signed firmware and model rollouts,
 [docs/ai.md](docs/ai.md) for hosted models and OCR,
 [docs/observability.md](docs/observability.md) for logs, metrics, alerts and the audit log,
-[docs/deploys.md](docs/deploys.md) for deploys from GitHub (sites, apps, workers, environments such as staging), and
+[docs/deploys.md](docs/deploys.md) for deploys from GitHub (sites, apps and backends, environments such as staging), and
 [docs/backups.md](docs/backups.md) for backups and restores.
 
 ## Layout
@@ -32,7 +32,7 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 ```
 crates/floor    floor, the one crate products use: the framework (default), its build step
                 (build), the CLI (cli), Floor's API client and types (client, api), the link
-                (link), the .floor file (bundle) and Wasm workers (worker); floord uses its
+                (link) and the .floor file (bundle); floord uses its
                 api, link and bundle parts. crates/floor-macros holds its attributes.
 crates/core     floor-core: projects, encrypted secrets, errors, migrations
 crates/identity floor-identity: orgs, users, roles, sessions, links, OIDC provider
@@ -191,7 +191,6 @@ variables, with `__` between sections:
 | `gateway.media_upstream`, `…mqtt_upstream`, `…floor_upstream` | `FLOORD_GATEWAY__MEDIA_UPSTREAM`, … | none, none, `server.listen`; where `media`, `mqtt` and `floor` routes go |
 | `gateway.trusted_proxies`, `…redirect_http`, `…upstream_timeout`, `…mqtt_proxy_protocol` | `FLOORD_GATEWAY__TRUSTED_PROXIES`, … | `[]` (`cloudflare` for Cloudflare's ranges), true, `60s`, true |
 | `gateway.acme.*` | `FLOORD_GATEWAY__ACME__CONTACT`, `…__DIRECTORY`, `…__CA_PEM` | none (self-signed certificates); directory defaults to Let's Encrypt |
-| `runtime.max_memory_mb`, `…allow_private_http` | `FLOORD_RUNTIME__MAX_MEMORY_MB`, `…__ALLOW_PRIVATE_HTTP` | `512`, false; see [docs/workers.md](docs/workers.md) |
 | `media.*` | `FLOORD_MEDIA__API_URL`, `…__WHEP_BASE`, `…__RTSP_URL`, `…__FFMPEG`, `…__RECORDINGS_DIR`, … | none (media off); see [docs/media.md](docs/media.md) |
 | `ai.*` | `FLOORD_AI__ANTHROPIC_API_KEY`, `…__OPENAI_API_KEY`, `…__OPENAI_BASE_URL`, `…__DEFAULT_MODEL`, `…__OCR_URL`, `…__OCR_TOKEN` | no platform keys (projects bring their own), `claude-opus-5-5`, OCR off; see [docs/ai.md](docs/ai.md) |
 | `observability.metrics_days` | `FLOORD_OBSERVABILITY__METRICS_DAYS` | `7`; see [docs/observability.md](docs/observability.md) |

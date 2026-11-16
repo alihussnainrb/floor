@@ -21,7 +21,6 @@ pub(crate) struct RouteRow {
     pub kind: String,
     pub upstreams: Vec<String>,
     pub redirect_to: Option<String>,
-    pub worker: Option<String>,
     pub strip_prefix: bool,
     pub rate_limit: Option<i32>,
     pub enabled: bool,
@@ -36,7 +35,7 @@ pub(crate) struct RouteRow {
 
 const SELECT: &str =
     "SELECT r.id, r.hostname, r.path_prefix, p.slug AS project, r.kind, r.upstreams,
-        r.redirect_to, r.worker, r.strip_prefix, r.rate_limit, r.enabled, r.note, r.created_at, r.updated_at,
+        r.redirect_to, r.strip_prefix, r.rate_limit, r.enabled, r.note, r.created_at, r.updated_at,
         (r.project_id IS NULL OR EXISTS (
             SELECT 1 FROM core.project_hostnames h
              WHERE h.hostname = r.hostname AND h.project_id = r.project_id)) AS hostname_ok,
@@ -55,7 +54,6 @@ fn kind_from(s: &str) -> RouteKind {
         "media" => RouteKind::Media,
         "mqtt" => RouteKind::Mqtt,
         "redirect" => RouteKind::Redirect,
-        "worker" => RouteKind::Worker,
         _ => RouteKind::Upstream,
     }
 }
@@ -67,7 +65,6 @@ fn kind_str(k: RouteKind) -> &'static str {
         RouteKind::Media => "media",
         RouteKind::Mqtt => "mqtt",
         RouteKind::Redirect => "redirect",
-        RouteKind::Worker => "worker",
     }
 }
 
@@ -76,7 +73,7 @@ fn kind_str(k: RouteKind) -> &'static str {
 pub(crate) async fn routing_rows(db: &PgPool) -> Result<Vec<RouteRow>> {
     Ok(sqlx::query_as(
         "SELECT r.id, r.hostname, r.path_prefix, p.slug AS project, r.kind, r.upstreams,
-                r.redirect_to, r.worker, r.strip_prefix, r.rate_limit, r.enabled, r.note,
+                r.redirect_to, r.strip_prefix, r.rate_limit, r.enabled, r.note,
                 r.created_at, r.updated_at,
                 (r.project_id IS NULL OR EXISTS (
                     SELECT 1 FROM core.project_hostnames h
@@ -105,7 +102,6 @@ pub(crate) fn fingerprint(rows: &[RouteRow]) -> u64 {
             .hash(&mut h);
         (
             &r.redirect_to,
-            &r.worker,
             r.strip_prefix,
             r.rate_limit,
             r.enabled,
@@ -139,9 +135,6 @@ pub(crate) fn problem(state: &GatewayState, r: &RouteRow) -> Option<String> {
         RouteKind::Media if state.media.is_none() => {
             Some("MediaMTX isn't configured (gateway.media_upstream)".into())
         }
-        RouteKind::Worker if state.workers.is_none() => {
-            Some("workers aren't running on this Floor".into())
-        }
         RouteKind::Mqtt if state.config.mqtts.is_none() || state.config.mqtt_upstream.is_none() => {
             Some(
                 "the MQTTS listener isn't configured (gateway.mqtts, gateway.mqtt_upstream)".into(),
@@ -161,7 +154,7 @@ pub(crate) fn to_route(state: &GatewayState, r: &RouteRow) -> Option<Route> {
         .iter()
         .filter_map(|u| Upstream::parse(u).ok())
         .collect();
-    let mut route = Route::new(
+    let route = Route::new(
         r.id,
         r.hostname.clone(),
         r.path_prefix.clone(),
@@ -172,7 +165,6 @@ pub(crate) fn to_route(state: &GatewayState, r: &RouteRow) -> Option<Route> {
         r.strip_prefix,
         r.rate_limit.map(|n| n as u32),
     );
-    route.worker = r.worker.clone();
     Some(route)
 }
 
@@ -192,7 +184,6 @@ fn to_api(state: &GatewayState, r: RouteRow) -> GatewayRoute {
         project: r.project,
         upstreams: r.upstreams,
         redirect_to: r.redirect_to,
-        worker: r.worker,
         strip_prefix: r.strip_prefix,
         rate_limit: r.rate_limit,
         enabled: r.enabled,
@@ -289,19 +280,8 @@ fn check_kind(
     kind: RouteKind,
     upstreams: &[String],
     redirect_to: Option<&str>,
-    worker: Option<&str>,
     prefix: &str,
 ) -> Result<()> {
-    match (kind, worker) {
-        (RouteKind::Worker, None) => {
-            return Err(Error::invalid(
-                "a worker route needs worker (the worker's name)",
-            ));
-        }
-        (RouteKind::Worker, Some(w)) => check_worker_name(w)?,
-        (_, Some(_)) => return Err(Error::invalid("only worker routes take a worker")),
-        _ => {}
-    }
     match kind {
         RouteKind::Upstream if upstreams.is_empty() => Err(Error::invalid(
             "an upstream route needs at least one upstream URL",
@@ -312,11 +292,7 @@ fn check_kind(
         RouteKind::Mqtt if prefix != "/" => Err(Error::invalid(
             "an MQTT route covers the whole hostname; leave the path prefix as /",
         )),
-        RouteKind::Floor
-        | RouteKind::Media
-        | RouteKind::Mqtt
-        | RouteKind::Redirect
-        | RouteKind::Worker
+        RouteKind::Floor | RouteKind::Media | RouteKind::Mqtt | RouteKind::Redirect
             if !upstreams.is_empty() =>
         {
             Err(Error::invalid(format!(
@@ -325,20 +301,6 @@ fn check_kind(
             )))
         }
         _ => Ok(()),
-    }
-}
-
-/// Worker names: lowercase letters, digits and dashes, starting with a letter.
-fn check_worker_name(name: &str) -> Result<()> {
-    let ok = name.len() <= 63
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    if ok {
-        Ok(())
-    } else {
-        Err(Error::invalid(format!("{name:?} is not a worker name")))
     }
 }
 
@@ -356,14 +318,7 @@ pub async fn create(state: &GatewayState, input: CreateRoute) -> Result<GatewayR
         .as_deref()
         .map(check_redirect)
         .transpose()?;
-    let worker = input.worker.as_deref().map(str::trim);
-    check_kind(
-        input.kind,
-        &upstreams,
-        redirect_to.as_deref(),
-        worker,
-        &prefix,
-    )?;
+    check_kind(input.kind, &upstreams, redirect_to.as_deref(), &prefix)?;
     if let Some(n) = input.rate_limit {
         check_rate_limit(n)?;
     }
@@ -393,17 +348,12 @@ pub async fn create(state: &GatewayState, input: CreateRoute) -> Result<GatewayR
         }
         (None, None) => None,
     };
-    if input.kind == RouteKind::Worker && project_id.is_none() {
-        return Err(Error::invalid(
-            "a worker route needs one of the project's hostnames and the project",
-        ));
-    }
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO gateway.routes
              (id, hostname, path_prefix, project_id, kind, upstreams, redirect_to, strip_prefix,
-              rate_limit, note, worker)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+              rate_limit, note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(id)
     .bind(&hostname)
@@ -415,7 +365,6 @@ pub async fn create(state: &GatewayState, input: CreateRoute) -> Result<GatewayR
     .bind(input.strip_prefix)
     .bind(input.rate_limit)
     .bind(input.note.trim())
-    .bind(worker)
     .execute(&state.db)
     .await
     .map_err(|e| match &e {
@@ -438,15 +387,10 @@ pub async fn update(state: &GatewayState, id: Uuid, input: UpdateRoute) -> Resul
         Some(to) => Some(check_redirect(to)?),
         None => current.redirect_to.clone(),
     };
-    let worker = match input.worker.as_deref() {
-        Some(w) => Some(w.trim().to_owned()),
-        None => current.worker.clone(),
-    };
     check_kind(
         current.kind,
         &upstreams,
         redirect_to.as_deref(),
-        worker.as_deref(),
         &current.path_prefix,
     )?;
     let rate_limit = match input.rate_limit {
@@ -460,7 +404,7 @@ pub async fn update(state: &GatewayState, id: Uuid, input: UpdateRoute) -> Resul
     sqlx::query(
         "UPDATE gateway.routes
             SET upstreams = $2, redirect_to = $3, strip_prefix = $4, rate_limit = $5,
-                enabled = $6, note = $7, worker = $8, updated_at = now()
+                enabled = $6, note = $7, updated_at = now()
           WHERE id = $1",
     )
     .bind(id)
@@ -476,7 +420,6 @@ pub async fn update(state: &GatewayState, id: Uuid, input: UpdateRoute) -> Resul
             .map(str::trim)
             .unwrap_or(&current.note),
     )
-    .bind(&worker)
     .execute(&state.db)
     .await?;
     state.reload_or_log().await;
@@ -511,16 +454,12 @@ mod tests {
     #[test]
     fn kinds_need_their_parts() {
         let up = vec!["http://10.0.0.1:3000".to_owned()];
-        assert!(check_kind(RouteKind::Upstream, &[], None, None, "/").is_err());
-        assert!(check_kind(RouteKind::Upstream, &up, None, None, "/").is_ok());
-        assert!(check_kind(RouteKind::Floor, &up, None, None, "/").is_err());
-        assert!(check_kind(RouteKind::Redirect, &[], None, None, "/").is_err());
-        assert!(check_kind(RouteKind::Redirect, &[], Some("https://x.io"), None, "/").is_ok());
-        assert!(check_kind(RouteKind::Mqtt, &[], None, None, "/x").is_err());
-        assert!(check_kind(RouteKind::Worker, &[], None, None, "/").is_err());
-        assert!(check_kind(RouteKind::Worker, &[], None, Some("hello"), "/").is_ok());
-        assert!(check_kind(RouteKind::Worker, &[], None, Some("Hello!"), "/").is_err());
-        assert!(check_kind(RouteKind::Floor, &[], None, Some("hello"), "/").is_err());
+        assert!(check_kind(RouteKind::Upstream, &[], None, "/").is_err());
+        assert!(check_kind(RouteKind::Upstream, &up, None, "/").is_ok());
+        assert!(check_kind(RouteKind::Floor, &up, None, "/").is_err());
+        assert!(check_kind(RouteKind::Redirect, &[], None, "/").is_err());
+        assert!(check_kind(RouteKind::Redirect, &[], Some("https://x.io"), "/").is_ok());
+        assert!(check_kind(RouteKind::Mqtt, &[], None, "/x").is_err());
         assert!(check_redirect("/relative").is_err());
         assert!(check_upstreams(&["http://10.0.0.1:3000/".into()]).unwrap()[0] == up[0]);
     }

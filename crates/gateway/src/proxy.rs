@@ -264,40 +264,6 @@ async fn route(
                 }
             }
         }
-        RouteKind::Worker => {
-            let name = route.worker.clone().unwrap_or_default();
-            log.entry.upstream = Some(format!("worker:{name}"));
-            let (Some(handler), Some(project)) = (&state.workers, route.project.clone()) else {
-                return text(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Workers aren't running on this Floor.",
-                );
-            };
-            let path = route.forwarded_path(path).into_owned();
-            let pq = match req.uri().query() {
-                Some(q) => format!("{path}?{q}"),
-                None => path,
-            };
-            let host_header = req.headers().get(header::HOST).cloned().or_else(|| {
-                req.uri()
-                    .authority()
-                    .and_then(|a| HeaderValue::from_str(a.as_str()).ok())
-            });
-            let (mut parts, body) = req.into_parts();
-            strip_hop_by_hop(&mut parts.headers, false);
-            forwarded_headers(state, conn, client, request_id, &mut parts.headers);
-            if let Some(h) = host_header {
-                parts.headers.insert(header::HOST, h);
-            }
-            let Ok(uri) = pq.parse::<Uri>() else {
-                return text(StatusCode::BAD_REQUEST, "Malformed request path.");
-            };
-            parts.uri = uri;
-            parts.version = Version::HTTP_11;
-            return handler
-                .handle(project, name, conn.tls, Request::from_parts(parts, body))
-                .await;
-        }
         RouteKind::Floor => state.floor.clone(),
         RouteKind::Upstream => {
             // An app stopped for being idle starts again before its request goes on.
@@ -322,9 +288,7 @@ async fn route(
 const DEPLOY_UPLOAD_TIMEOUT: Duration = Duration::from_secs(900);
 
 fn is_deploy_upload(method: &http::Method, path: &str) -> bool {
-    (method == http::Method::PUT
-        && path.contains("/deployments/")
-        && ["/site", "/worker"].iter().any(|end| path.ends_with(end)))
+    (method == http::Method::PUT && path.contains("/deployments/") && path.ends_with("/site"))
         || (method == http::Method::POST && path.ends_with("/bundles"))
 }
 
@@ -373,7 +337,7 @@ async fn forward(
     *out.version_mut() = Version::HTTP_11;
     *out.headers_mut() = headers;
 
-    // Deploy uploads to floord (a .floor release, a site, a worker) send their whole body before
+    // Deploy uploads to floord (a .floor release, a site) send their whole body before
     // the answer: give them as long as floord does.
     let limit =
         if route.kind == RouteKind::Floor && is_deploy_upload(out.method(), out.uri().path()) {

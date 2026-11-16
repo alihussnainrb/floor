@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 # Built for wasm32-wasip2 on their own.
-exclude = ["examples/workers"]
 members = [
     "crates/core",
     "crates/identity",
@@ -13,7 +12,6 @@ members = [
     "crates/webhooks",
     "crates/notify",
     "crates/gateway",
-    "crates/runtime",
     "crates/engine",
     "crates/floor",
     "crates/floor-macros",
@@ -49,7 +47,6 @@ floor-mqtt = { path = "crates/mqtt" }
 floor-webhooks = { path = "crates/webhooks" }
 floor-notify = { path = "crates/notify" }
 floor-gateway = { path = "crates/gateway" }
-floor-runtime = { path = "crates/runtime" }
 floor-engine = { path = "crates/engine" }
 # The one crate products use: features pick its parts (crates/floor/Cargo.toml).
 floor = { path = "crates/floor", version = "0.3.0", registry = "floor", default-features = false }

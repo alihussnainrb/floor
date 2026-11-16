@@ -21,7 +21,6 @@ Both cover the same project APIs:
 | Device config and commands | `floor.devices` | `project.devices()` |
 | AI chat and OCR | `floor.ai` | `project.ai()` |
 | Camera leases, snapshots | `floor.media` | `project.media()` |
-| Calling a worker | `floor.workers.invoke` | the raw `Client` |
 | Service tokens | `serviceToken()` | `ServiceToken` |
 | Browser sign-in (OIDC + PKCE) | `FloorSignIn` | — |
 | Checking Floor's tokens | `verifyToken()` (ES256, JWKS) | — |

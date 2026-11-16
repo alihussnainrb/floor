@@ -16,7 +16,6 @@ and (with a read-write token) change things the way the console does.
   - `whoami`;
   - `list_projects`, `get_project`;
   - `list_deployments`, `get_deployment`;
-  - `list_workers`, `worker_logs`;
   - `list_devices`, `get_device`;
   - `search_logs`, `query_metrics`;
   - `alerts`, `audit_log`;
@@ -52,7 +51,7 @@ The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
   | Area | Routes (after `/v1`, or after `/v1/projects/{slug}`) |
   |---|---|
   | `packages` | `/packages/…` (Cargo, npm): read installs, write publishes |
-  | `deploys` | deployments, bundles, build-env, repos, deploy-variables, workers, backends |
+  | `deploys` | deployments, bundles, build-env, repos, deploy-variables, backends |
   | `data` | database, cache, kv, blobs, queues, jobs, cron, secrets, webhooks, realtime, ingest |
   | `devices` | devices, claim-codes, releases, signing-keys, media, mqtt |
   | `messages` | messages, whatsapp, email, templates, ai, ocr |

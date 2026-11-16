@@ -30,7 +30,6 @@ import {
   type AuditParams,
   type LogParams,
   type PutAlertRule,
-  type PutWorker,
   type UpdateCamera,
   type DeliveryStatus,
   type UpdateWebhook,
@@ -793,36 +792,6 @@ export function useNumberAction() {
   )
 }
 
-// Workers ----------------------------------------------------------------------------------
-
-export function useWorkers() {
-  return useQuery({ queryKey: ['workers'], queryFn: api.workers, refetchInterval: 15_000 })
-}
-
-export function useWorker(slug: string, name: string) {
-  return useQuery({
-    queryKey: ['workers', slug, name],
-    queryFn: () => api.worker(slug, name),
-    refetchInterval: 15_000,
-  })
-}
-
-export function useWorkerInvocations(slug: string, name: string) {
-  return useQuery({
-    queryKey: ['workers', slug, name, 'invocations'],
-    queryFn: () => api.workerInvocations(slug, name, 200),
-    refetchInterval: 5_000,
-  })
-}
-
-export function useWorkerLogs(slug: string, name: string) {
-  return useQuery({
-    queryKey: ['workers', slug, name, 'logs'],
-    queryFn: () => api.workerLogs(slug, name, { limit: 200 }),
-    refetchInterval: 3_000,
-  })
-}
-
 export function useGatewayRoutes() {
   return useQuery({ queryKey: ['gateway', 'routes'], queryFn: api.gatewayRoutes, staleTime: 30_000 })
 }
@@ -858,26 +827,6 @@ export function useRenewCertificate() {
 
 export function useCronEntries() {
   return useQuery({ queryKey: keys.cron, queryFn: api.cron, staleTime: 30_000 })
-}
-
-export function usePutWorker() {
-  return useDataMutation(['workers'], (v: { slug: string; name: string; body: PutWorker }) =>
-    api.putWorker(v.slug, v.name, v.body),
-  )
-}
-
-export function useActivateWorkerVersion() {
-  return useDataMutation(['workers'], (v: { slug: string; name: string; number: number }) =>
-    api.activateWorkerVersion(v.slug, v.name, v.number),
-  )
-}
-
-export function useInvokeWorker() {
-  return useDataMutation(
-    ['workers'],
-    (v: { slug: string; name: string; method: string; path: string; body?: string }) =>
-      api.invokeWorker(v.slug, v.name, v),
-  )
 }
 
 // Media ------------------------------------------------------------------------------------

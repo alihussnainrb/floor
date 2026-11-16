@@ -66,8 +66,6 @@ pub struct Serve<'a> {
     pub hostname: &'a str,
     /// Apps: where the container answers.
     pub upstream: Option<String>,
-    /// Workers: the worker's name.
-    pub worker: Option<String>,
 }
 
 /// Route `hostname` to this deployment, replacing whatever deployment served it.
@@ -104,8 +102,8 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
     .await?;
     // The old route goes only once the new one serves (below): if the new hostname turns out
     // to be taken, production keeps serving where it was.
-    let (kind, upstreams, worker) = match v.kind {
-        DeployKind::Site => (RouteKind::Floor, Vec::new(), None),
+    let (kind, upstreams) = match v.kind {
+        DeployKind::Site => (RouteKind::Floor, Vec::new()),
         DeployKind::App => (
             RouteKind::Upstream,
             vec![
@@ -113,9 +111,7 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
                     .clone()
                     .ok_or_else(|| Error::invalid("an app needs an upstream"))?,
             ],
-            None,
         ),
-        DeployKind::Worker => (RouteKind::Worker, Vec::new(), v.worker.clone()),
     };
     let (host, prefix) = split_mount(v.hostname)?;
     let existing = floor_gateway::routes::list(&s.gateway, Some(v.project))
@@ -144,7 +140,6 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
                 r.id,
                 UpdateRoute {
                     upstreams: (kind == RouteKind::Upstream).then_some(upstreams),
-                    worker,
                     enabled: Some(true),
                     note: Some(note),
                     ..UpdateRoute::default()
@@ -167,7 +162,6 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
                     kind,
                     upstreams,
                     redirect_to: None,
-                    worker,
                     strip_prefix: false,
                     rate_limit: None,
                     note,

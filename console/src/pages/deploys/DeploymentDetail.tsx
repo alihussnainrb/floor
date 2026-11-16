@@ -178,7 +178,7 @@ export function DeploymentDetail() {
                   ),
                 ],
                 ['By', `${d.author || d.created_by}${d.created_by.startsWith('github ') ? ', through GitHub Actions' : ''}`],
-                [d.kind === 'site' ? 'Files' : d.kind === 'app' ? 'Image' : 'Worker', <span key="a" className={d.kind === 'app' ? 'font-mono' : undefined}>{artifactText(d)}</span>],
+                [d.kind === 'site' ? 'Files' : 'Release', <span key="a" className={d.kind === 'app' ? 'font-mono' : undefined}>{artifactText(d)}</span>],
                 ['GitHub', d.ci_url ? <a key="ci" href={d.ci_url} target="_blank" rel="noreferrer">The CI run</a> : 'Deployed without CI'],
                 [
                   d.ready_at ? 'Ready' : 'Started',

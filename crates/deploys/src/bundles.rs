@@ -150,9 +150,6 @@ async fn take(
             Some(DeployKind::Site) => {
                 deployments::upload_site(s, slug, d.id, bytes().await?.into()).await?
             }
-            Some(DeployKind::Worker) => {
-                deployments::upload_worker(s, slug, d.id, bytes().await?).await?
-            }
             Some(DeployKind::App) => {
                 deployments::deploy_app(s, slug, d.id, part, &m.release).await?
             }

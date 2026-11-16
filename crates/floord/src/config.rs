@@ -27,8 +27,6 @@ pub struct Config {
     /// The gateway in front of everything (HTTPS with certificates, host routing, MQTTS). Unset:
     /// floord serves only its API listener.
     pub gateway: Option<GatewayConfig>,
-    #[serde(default)]
-    pub runtime: RuntimeConfig,
     /// The engine: product backends connect over the Floor link and get their triggers. Unset
     /// turns it off.
     pub engine: Option<EngineSection>,
@@ -125,7 +123,7 @@ impl Default for PackagesSection {
     }
 }
 
-/// Deploys from CI: `.floor` releases holding sites, apps and workers. Apps run as sandboxed
+/// Deploys from CI: `.floor` releases holding sites and apps. Apps run as sandboxed
 /// systemd services (`floor-app@.service`), not containers.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
@@ -286,25 +284,6 @@ pub struct EngineSection {
     /// Where backends connect: `unix:/run/floor/link.sock` on a server, `127.0.0.1:<port>` on a
     /// laptop.
     pub listen: String,
-}
-
-/// Workers (WebAssembly components) run inside floord.
-#[derive(Debug, Deserialize)]
-#[serde(default)]
-pub struct RuntimeConfig {
-    /// Most memory one invocation may be given.
-    pub max_memory_mb: i32,
-    /// Let workers call private and loopback addresses (floord's neighbours) over HTTP.
-    pub allow_private_http: bool,
-}
-
-impl Default for RuntimeConfig {
-    fn default() -> Self {
-        Self {
-            max_memory_mb: 512,
-            allow_private_http: false,
-        }
-    }
 }
 
 #[derive(Debug, Deserialize)]

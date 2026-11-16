@@ -16,7 +16,6 @@ import {
   useNumbers,
   useReleases,
   useRepos,
-  useWorkers,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn, formatWhen } from '@/lib/utils'
@@ -102,7 +101,6 @@ export function ProjectHome() {
   const { project, slug = '' } = useScopedProject()
   const devices = useDevices()
   const cameras = useCameras()
-  const workers = useWorkers()
   const numbers = useNumbers()
   const deploys = useDeployments()
   const releases = useReleases()
@@ -116,7 +114,6 @@ export function ProjectHome() {
     return {
       devices: own(devices.data).filter((d) => d.status !== 'revoked'),
       cameras: own(cameras.data),
-      workers: own(workers.data),
       numbers: own(numbers.data),
       deploys: own(deploys.data),
       releases: own(releases.data),
@@ -124,7 +121,7 @@ export function ProjectHome() {
       alerts: (alerts.data?.active ?? []).filter((a) => a.state === 'firing' && a.labels.project === slug),
       repo: own(repos.data)[0],
     }
-  }, [slug, devices.data, cameras.data, workers.data, numbers.data, deploys.data, releases.data, messages.data, alerts.data, repos.data])
+  }, [slug, devices.data, cameras.data, numbers.data, deploys.data, releases.data, messages.data, alerts.data, repos.data])
 
   const active = mine.devices.filter((d) => d.status === 'active')
   const online = active.filter((d) => d.online)
@@ -132,7 +129,6 @@ export function ProjectHome() {
   const pending = mine.devices.filter((d) => d.status === 'pending')
   const live = mine.cameras.filter((c) => c.status === 'live' || c.status === 'weak')
   const watching = mine.cameras.reduce((n, c) => n + c.readers, 0)
-  const running = mine.workers.filter((w) => w.enabled && w.active_version !== null)
   const sending = mine.numbers.filter((n) => n.status === 'active' || n.status === 'warming')
   const troubled = mine.numbers.filter((n) => ['paused', 'disconnected', 'logged_out', 'banned'].includes(n.status))
   const [today] = useState(() => new Date().toDateString())
@@ -232,9 +228,6 @@ export function ProjectHome() {
         </Tile>
         <Tile to={paths.cameras(slug)} label="Cameras" foot={watching ? `${watching} being watched now` : mine.cameras.length ? 'Nobody watching' : 'None yet'}>
           {live.length} <Small>live</Small>
-        </Tile>
-        <Tile to={paths.workers(slug)} label="Workers" foot={running.length ? <span className="font-mono">{running.map((w) => w.name).join(' · ')}</span> : 'None yet'}>
-          {running.length} <Small>running</Small>
         </Tile>
         <Tile
           to={paths.whatsapp(slug)}

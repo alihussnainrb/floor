@@ -591,4 +591,4 @@ hostname keeps SAC working at every step and lets each area be checked against t
 - V8 isolates: [Supabase edge-runtime](https://supabase.com/blog/edge-runtime-self-hosted-deno-functions), [deno_core](https://docs.rs/deno_core)
 - JS engines: [Boa 0.21](https://boajs.dev/blog/2025/10/22/boa-release-21), [LLRT](https://github.com/awslabs/llrt), [ComponentizeJS](https://github.com/bytecodealliance/componentizejs)
 - Scripting: [Rhai benchmarks](https://rhai.rs/book/about/benchmarks.html); hot patching: [subsecond](https://docs.rs/subsecond/)
-- Floor: [workers.md](workers.md), [architecture.md](architecture.md), [deploys.md](deploys.md), [data.md](data.md), [realtime.md](realtime.md), [server.md](server.md)
+- Floor: [architecture.md](architecture.md), [deploys.md](deploys.md), [data.md](data.md), [realtime.md](realtime.md), [server.md](server.md)

@@ -7,8 +7,7 @@
 //! sac-1.4.2+3f2c1ab.floor
 //! ├── floor.json                 the manifest: what this is, and each part's SHA-256
 //! ├── sites/dashboard.tar.gz     a site's built files
-//! ├── apps/api.tar.gz            an app's built files (a binary, or a bundle and its runtime)
-//! └── workers/fault-alerts.wasm  a worker's component
+//! └── apps/api.tar.gz            an app's built files (a binary, or a bundle and its runtime)
 //! ```
 //!
 //! Parts are compressed on their own, so the archive itself isn't. Reading checks every part
@@ -70,13 +69,11 @@ pub struct Target {
     pub size: u64,
 }
 
-/// Where a target's part goes: `sites/<name>.tar.gz`, `apps/<name>.tar.gz`,
-/// `workers/<name>.wasm`.
+/// Where a target's part goes: `sites/<name>.tar.gz` or `apps/<name>.tar.gz`.
 pub fn part_path(kind: DeployKind, name: &str) -> String {
     match kind {
         DeployKind::Site => format!("sites/{name}.tar.gz"),
         DeployKind::App => format!("apps/{name}.tar.gz"),
-        DeployKind::Worker => format!("workers/{name}.wasm"),
     }
 }
 
@@ -122,7 +119,7 @@ impl Builder {
         Self::default()
     }
 
-    /// A target and the file that is its part (a `.tar.gz` for sites and apps, a `.wasm`).
+    /// A target and the file that is its part (a `.tar.gz`).
     pub fn add(&mut self, spec: DeployTargetSpec, file: PathBuf) -> anyhow::Result<()> {
         let kind = spec
             .kind
@@ -221,7 +218,7 @@ pub fn unpack(file: &Path, dir: &Path) -> anyhow::Result<Unpacked> {
             continue;
         }
         let ok = path.split_once('/').is_some_and(|(folder, name)| {
-            matches!(folder, "sites" | "apps" | "workers")
+            matches!(folder, "sites" | "apps")
                 && !name.is_empty()
                 && name
                     .chars()
@@ -301,11 +298,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let site = dir.path().join("site.tar.gz");
         std::fs::write(&site, b"site bytes").unwrap();
-        let wasm = dir.path().join("w.wasm");
-        std::fs::write(&wasm, b"\0asm").unwrap();
+        let app = dir.path().join("app.tar.gz");
+        std::fs::write(&app, b"app bytes").unwrap();
         let mut b = Builder::new();
         b.add(spec("dash", DeployKind::Site), site).unwrap();
-        b.add(spec("hooks", DeployKind::Worker), wasm).unwrap();
+        b.add(spec("api", DeployKind::App), app).unwrap();
         assert!(
             b.add(spec("dash", DeployKind::App), dir.path().join("x"))
                 .is_err()
@@ -319,7 +316,7 @@ mod tests {
         let u = unpack(&file, out.path()).unwrap();
         assert_eq!(u.manifest, m);
         assert_eq!(std::fs::read(&u.parts["dash"]).unwrap(), b"site bytes");
-        assert_eq!(std::fs::read(&u.parts["hooks"]).unwrap(), b"\0asm");
+        assert_eq!(std::fs::read(&u.parts["api"]).unwrap(), b"app bytes");
 
         // A changed byte in a part fails the whole file.
         let mut bytes = std::fs::read(&file).unwrap();

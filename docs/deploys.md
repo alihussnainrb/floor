@@ -13,7 +13,6 @@ environment's variables and secrets from Floor. Nothing needs Docker or a regist
 | `site` | The built files (an SPA, a dashboard) | floord serves them from blob storage, behind a gateway route |
 | `app` | A built app: a binary, or a bundle with its runtime | A sandboxed systemd service on the Floor server (`floor-app@`), behind a gateway route |
 | `backend` | A backend written with the `floor` framework ([framework.md](framework.md)) | An app, connected to Floor's engine for its triggers and calls |
-| `worker` | A WebAssembly component | The workers runtime; a gateway route if it has a hostname |
 
 ## floor.toml
 
@@ -46,15 +45,6 @@ dir = "dist/edge"
 run = "./edge"
 hostname = "edge.access-control.inlights.ai"
 memory_mb = 128
-
-[[workers]]
-name = "fault-alerts"
-build = "cargo build --release --target wasm32-wasip2"
-wasm = "target/wasm32-wasip2/release/fault_alerts.wasm"
-hostname = "hooks.street-lights.inlights.ai"   # optional
-memory_mb = 64
-timeout = "10s"
-queue = "faults"
 ```
 
 - **Addresses:** a hostname (`sac.inlights.ai`), or a hostname and a path for an app or backend
@@ -77,8 +67,7 @@ sac-1.5.0+3f2c1ab.floor          a tar
 │                                and each part's size and SHA-256
 ├── sites/dashboard.tar.gz
 ├── apps/api.tar.gz              the backend's binary
-├── apps/edge.tar.gz
-└── workers/fault-alerts.wasm
+└── apps/edge.tar.gz
 ```
 
 Floor checks every part against the manifest before anything deploys, keeps the last 5 files per
@@ -142,7 +131,6 @@ and run it again to upgrade; see the [README](../README.md#install-the-floor-cli
 3. **Floor makes each one live:**
    - **Sites:** the files go to blob storage under `deploys/<id>/`, and the hostname switches to
      them at once.
-   - **Workers:** the component becomes the worker's new version.
    - **Apps and backends:** the app's files are unpacked for this deployment and it starts as
      `floor-app@<deployment>.service` next to the old one. Once it answers its health path, the
      route switches to it and the old one stops, so a deploy drops no requests. One that doesn't
@@ -179,8 +167,7 @@ as plain child processes.
   `<environment>.<address>` (`staging.dashboard.street-lights.inlights.ai`). floor.toml names
   production's addresses; in an environment each target is served at its own instead. Point the
   DNS at the server, and the gateway gets the certificates.
-- **What it costs:** an environment runs only what it deploys: its apps' containers and its
-  workers. Delete one you don't need (delete its database and cache first).
+- **What it costs:** an environment runs only what it deploys: its apps. Delete one you don't need (delete its database and cache first).
 - **Deleting the project:** its environments go first.
 
 Pull-request previews are gone. Previews deployed before stay until their pull request closes
@@ -200,7 +187,7 @@ Everything here is on the project's own pages (`/p/<slug>`):
 - **Settings › General › Repository:** link and unlink the project's repository, and see whether
   the GitHub App reaches it.
 - **Settings › Variables and secrets:** the variables its deploys get, per environment, and the
-  secrets its workers read. Secret values are never shown again.
+  secrets its apps read. Secret values are never shown again.
 - **New project** (from the project switcher): make a project and link its repository in one go.
 
 ## Rollback and promote
@@ -310,7 +297,7 @@ version, and an idle unit started again by a request (0.7 s).
 | `POST /v1/projects/{slug}/bundles` | deployers | Ship a `.floor` file: every target in it deploys |
 | `GET /v1/projects/{slug}/bundles[/{release}]` | deployers | The kept `.floor` files; one to download |
 | `POST /v1/projects/{slug}/deployments` | deployers | Announce one deployment (without a `.floor` file) |
-| `PUT …/deployments/{id}/site`, `…/worker` | deployers | What it ships |
+| `PUT …/deployments/{id}/site` | deployers | What it ships |
 | `GET /v1/projects/{slug}/deployments[/{id}]` | deployers | History, one with its log |
 | `POST …/deployments/{id}/activate` | deployers | Roll back |
 | `DELETE /v1/projects/{slug}/previews/{pr}` | deployers | Remove a pull request's old previews |

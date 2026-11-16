@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router'
 import { Dialog, DialogTitle } from '@/components/ui/dialog'
 import { floorGroups, projectGroups } from '@/lib/nav'
 import { paths } from '@/lib/paths'
-import { useDevices, useProjects, useUsers, useWorkers } from '@/lib/queries'
+import { useDevices, useProjects, useUsers } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 import { Dialog as DialogPrimitive } from 'radix-ui'
@@ -29,7 +29,6 @@ export const GO_KEYS: Record<string, Go> = {
   r: (s) => (s ? paths.releases(s) : undefined),
   c: (s) => (s ? paths.cameras(s) : undefined),
   y: (s) => (s ? paths.deploys(s) : undefined),
-  k: (s) => (s ? paths.workers(s) : undefined),
   t: (s) => (s ? paths.database(s) : undefined),
   m: (s) => (s ? paths.whatsapp(s) : undefined),
   a: (s) => (s ? paths.map(s) : paths.maps),
@@ -48,7 +47,7 @@ function matches(q: string, ...fields: (string | undefined)[]) {
   return fields.some((f) => f?.toLowerCase().includes(q))
 }
 
-/** What the palette finds: pages, then projects, devices, people and workers. */
+/** What the palette finds: pages, then projects, devices and people. */
 function Results({
   q,
   onPick,
@@ -63,7 +62,6 @@ function Results({
   const projects = useProjects()
   const devices = useDevices()
   const users = useUsers()
-  const workers = useWorkers()
   const [active, setActive] = useState(0)
 
   const items = useMemo<Item[]>(() => {
@@ -110,14 +108,9 @@ function Results({
           out.push({ id: `u-${u.id}`, group: 'People', label: u.name, hint: u.email, to: paths.person(u.id) })
         }
       }
-      for (const w of workers.data ?? []) {
-        if (matches(query, w.name, w.project)) {
-          out.push({ id: `w-${w.id}`, group: 'Workers', label: w.name, hint: w.project, to: paths.worker(w.project, w.name) })
-        }
-      }
     }
     return out.slice(0, 40)
-  }, [q, slug, projects.data, devices.data, users.data, workers.data])
+  }, [q, slug, projects.data, devices.data, users.data])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -193,7 +186,7 @@ function Results({
   )
 }
 
-/** Ctrl/Cmd+K: go to any page, project, device, person or worker. */
+/** Ctrl/Cmd+K: go to any page, project, device or person. */
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [q, setQ] = useState('')
   // Focus stays in the search box; screen readers follow the active result through it.
@@ -232,7 +225,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               aria-expanded={activeId !== undefined}
               aria-controls="cp-results"
               aria-activedescendant={activeId}
-              placeholder="Search projects, devices, people, workers…"
+              placeholder="Search projects, devices, people…"
               className="min-w-0 flex-1 border-0 bg-transparent text-base text-heading outline-none"
             />
             <kbd className="rounded-sm border border-border px-1.5 font-mono text-xs text-subtle">Esc</kbd>

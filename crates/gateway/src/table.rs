@@ -17,8 +17,6 @@ pub(crate) struct Route {
     pub kind: RouteKind,
     pub upstreams: Vec<Upstream>,
     pub redirect_to: Option<String>,
-    /// For `worker` routes.
-    pub worker: Option<String>,
     pub strip_prefix: bool,
     pub rate_limit: Option<u32>,
     /// Round-robin position among `upstreams`.
@@ -95,7 +93,6 @@ impl Route {
             kind,
             upstreams,
             redirect_to,
-            worker: None,
             strip_prefix,
             rate_limit,
             next: AtomicUsize::new(0),

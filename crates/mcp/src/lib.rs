@@ -36,7 +36,7 @@ use tower::ServiceExt;
 const MAX_ANSWER: usize = 100_000;
 
 const INSTRUCTIONS: &str = "Floor is InLights' platform: projects (one per product) with their \
-databases, caches, queues, workers, deployments, devices, cameras, releases, messages and maps. \
+databases, caches, queues, deployments, devices, cameras, releases, messages and maps. \
 Start with list_projects. Read tools are safe to call; call_api with a method other than GET \
 changes things exactly like the console would, and is recorded in Floor's audit log under your \
 operator's name. Prefer the specific tools; use call_api for anything else in Floor's /v1 API \
@@ -128,15 +128,6 @@ pub struct DeploymentParam {
     pub project: String,
     /// The deployment's id.
     pub id: String,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct WorkerLogsParam {
-    pub project: String,
-    /// The worker's name.
-    pub worker: String,
-    /// How many lines, newest first (default 100).
-    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -329,7 +320,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "Recent deployments (sites, workers, apps; production and previews), newest first.",
+        description = "Recent deployments (sites and apps; production and previews), newest first.",
         annotations(read_only_hint = true)
     )]
     async fn list_deployments(
@@ -365,65 +356,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "Every Rust/WebAssembly worker, with its version, triggers and recent health.",
-        annotations(read_only_hint = true)
-    )]
-    async fn list_workers(
-        &self,
-        Extension(parts): Extension<http::request::Parts>,
-    ) -> Result<CallToolResult, ErrorData> {
-        self.call(&parts, Method::GET, "/v1/workers", None).await
-    }
-
-    #[tool(
-        description = "A worker's recent log lines.",
-        annotations(read_only_hint = true)
-    )]
-    async fn worker_logs(
-        &self,
-        Extension(parts): Extension<http::request::Parts>,
-        Parameters(p): Parameters<WorkerLogsParam>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let path = format!(
-            "/v1/projects/{}/workers/{}/logs{}",
-            enc(&p.project),
-            enc(&p.worker),
-            qs(&[("limit", Some(p.limit.unwrap_or(100).to_string()))])
-        );
-        self.call(&parts, Method::GET, &path, None).await
-    }
-
-    #[tool(
-        description = "Devices (gateways, controllers, cameras' hosts): status, firmware, last seen.",
-        annotations(read_only_hint = true)
-    )]
-    async fn list_devices(
-        &self,
-        Extension(parts): Extension<http::request::Parts>,
-        Parameters(p): Parameters<DevicesParam>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let path = format!(
-            "/v1/devices{}",
-            qs(&[("project", p.project), ("status", p.status)])
-        );
-        self.call(&parts, Method::GET, &path, None).await
-    }
-
-    #[tool(
-        description = "One device by its id.",
-        annotations(read_only_hint = true)
-    )]
-    async fn get_device(
-        &self,
-        Extension(parts): Extension<http::request::Parts>,
-        Parameters(p): Parameters<IdParam>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let path = format!("/v1/devices/{}", enc(&p.id));
-        self.call(&parts, Method::GET, &path, None).await
-    }
-
-    #[tool(
-        description = "Search the server's logs (the system journal): floord's, the workers', the daemons' and the apps'.",
+        description = "Search the server's logs (the system journal): floord's, the daemons' and the apps'.",
         annotations(read_only_hint = true)
     )]
     async fn search_logs(

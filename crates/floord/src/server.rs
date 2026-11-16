@@ -29,7 +29,6 @@ use floor_media::MediaState;
 use floor_notify::NotifyState;
 use floor_realtime::RealtimeState;
 use floor_releases::ReleasesState;
-use floor_runtime::RuntimeState;
 use floor_webhooks::WebhooksState;
 
 use crate::config::ServerConfig;
@@ -55,7 +54,6 @@ pub struct AppParts {
     pub webhooks: WebhooksState,
     pub notify: NotifyState,
     pub gateway: GatewayState,
-    pub runtime: RuntimeState,
     pub engine: floor_engine::EngineState,
     pub media: MediaState,
     pub releases: ReleasesState,
@@ -81,7 +79,6 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_jobs::http::project_router(parts.jobs.clone()))
         .merge(floor_realtime::control::router(parts.realtime.clone()))
         .merge(floor_webhooks::http::project_router(parts.webhooks.clone()))
-        .merge(floor_runtime::http::project_router(parts.runtime.clone()))
         .merge(floor_media::http::project_router(parts.media.clone()))
         .merge(floor_releases::http::project_router(parts.releases.clone()))
         .merge(floor_ai::http::project_router(parts.ai.clone()))
@@ -98,7 +95,6 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_webhooks::http::operator_router(parts.webhooks))
         .merge(floor_notify::http::operator_router(parts.notify.clone()))
         .merge(floor_gateway::http::operator_router(parts.gateway))
-        .merge(floor_runtime::http::operator_router(parts.runtime))
         .merge(floor_engine::http::operator_router(parts.engine.clone()))
         .merge(floor_media::http::operator_router(parts.media))
         .merge(floor_releases::http::operator_router(parts.releases))
@@ -240,7 +236,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
                 .layer(CatchPanicLayer::new())
                 .layer(middleware::from_fn_with_state(request_timeout, time_limit))
                 .layer(middleware::from_fn(client_address))
-                // Extractors read at most this; a route can allow more (worker deploys).
+                // Extractors read at most this; a route can allow more (deploy uploads).
                 .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES)),
         );
     // Outermost, so a browser's preflight is answered before auth sees it. Tokens go in the
@@ -264,7 +260,6 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             .expose_headers([
                 HeaderName::from_static("x-request-id"),
                 HeaderName::from_static("x-floor-expires-at"),
-                HeaderName::from_static("x-floor-worker"),
                 header::RETRY_AFTER,
             ])
             .max_age(Duration::from_secs(3600)),
@@ -297,7 +292,7 @@ async fn client_address(
 
 /// Hosted models can think for minutes: chat gets longer than the usual request time.
 const AI_CHAT_TIMEOUT: Duration = Duration::from_secs(180);
-/// Site and worker uploads, and removing a pull request's previews.
+/// Site uploads, and removing a pull request's previews.
 const DEPLOY_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// Answer 408 when a request takes longer than its limit (to start its response).
@@ -309,8 +304,7 @@ async fn time_limit(
     let path = req.uri().path();
     let limit = if path.ends_with("/ai/chat") {
         limit.max(AI_CHAT_TIMEOUT)
-    } else if (path.contains("/deployments/")
-        && (path.ends_with("/site") || path.ends_with("/worker")))
+    } else if (path.contains("/deployments/") && path.ends_with("/site"))
         || (path.ends_with("/bundles") && req.method() == axum::http::Method::POST)
         || (path.contains("/previews/") && req.method() == axum::http::Method::DELETE)
     {

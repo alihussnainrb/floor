@@ -1,11 +1,10 @@
 //! `floor build` and `floor deploy`: what `floor.toml` describes (sites, apps, a framework
-//! backend, workers) built into one `.floor` release file and shipped to the environment's
+//! backend) built into one `.floor` release file and shipped to the environment's
 //! project. In GitHub Actions it signs in on its own with the run's OIDC token. Builds get the
 //! environment's variables from Floor (secrets masked in the log), so a repo keeps none in
 //! GitHub, and nothing needs a registry or a container. `floor deployments` lists, promotes and
 //! rolls back.
 
-use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,7 +14,7 @@ use clap::{Args, Subcommand};
 use floor::api::{
     BuildVariable, DeployEnvironment, DeployKind, DeployStatus, DeployTargetSpec, DeployToken,
     DeployVariable, Deployment, DeploymentDetail, GithubTokenExchange, LinkRepo, LinkedRepo,
-    PutDeployVariable, PutWorker, Worker,
+    PutDeployVariable,
 };
 use reqwest::Method;
 use serde::Deserialize;
@@ -80,8 +79,6 @@ struct Manifest {
     apps: Vec<AppSpec>,
     /// A backend written with the `floor` framework.
     backend: Option<BackendSpec>,
-    #[serde(default)]
-    workers: Vec<WorkerSpec>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -143,22 +140,6 @@ struct BackendSpec {
 
 fn api() -> String {
     "api".into()
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorkerSpec {
-    name: String,
-    build: Option<String>,
-    wasm: PathBuf,
-    hostname: Option<String>,
-    memory_mb: Option<i32>,
-    #[serde(default, with = "humantime_serde")]
-    timeout: Option<Duration>,
-    concurrency: Option<i32>,
-    queue: Option<String>,
-    #[serde(default)]
-    vars: BTreeMap<String, String>,
 }
 
 /// What's being deployed, from GitHub Actions' environment or git.
@@ -550,21 +531,6 @@ async fn build_release(
         )?;
     }
 
-    for w in m.workers.iter().filter(|w| wanted(&w.name)) {
-        if let (Some(cmd), false) = (&w.build, args.skip_build) {
-            run_build(dir, &w.name, cmd, &vars, &[])?;
-        }
-        b.add(
-            DeployTargetSpec {
-                name: w.name.clone(),
-                kind: Some(DeployKind::Worker),
-                hostname: w.hostname.clone(),
-                ..Default::default()
-            },
-            dir.join(&w.wasm),
-        )?;
-    }
-
     let src = source(&args.message);
     let short: String = src.commit.chars().take(7).collect();
     let version = match version {
@@ -703,33 +669,6 @@ pub async fn deploy(
         }
         None => (file, manifest),
     };
-
-    // Worker settings come from floor.toml (an operator's or service token; CI's keeps them).
-    if let Some((m, _)) = &toml_manifest {
-        for w in m
-            .workers
-            .iter()
-            .filter(|w| manifest.targets.iter().any(|t| t.spec.name == w.name))
-        {
-            let put: anyhow::Result<Worker> = client
-                .call(
-                    Method::PUT,
-                    &format!("/v1/projects/{project}/workers/{}", w.name),
-                    &PutWorker {
-                        memory_mb: w.memory_mb,
-                        timeout_secs: w.timeout.map(|t| t.as_secs().max(1) as i32),
-                        concurrency: w.concurrency,
-                        vars: Some(w.vars.clone()),
-                        queue: Some(w.queue.clone().unwrap_or_default()),
-                        enabled: None,
-                    },
-                )
-                .await;
-            if let Err(e) = put {
-                eprintln!("  (worker {} settings unchanged: {e})", w.name);
-            }
-        }
-    }
 
     eprintln!("Shipping {} to {project}", manifest.release);
     let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;

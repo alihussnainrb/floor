@@ -288,19 +288,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     )?;
     releases.spawn_workers();
 
-    let runtime = floor_runtime::RuntimeState::new(
-        db.clone(),
-        secrets.clone(),
-        floor_runtime::RuntimeConfig {
-            max_memory_mb: cfg.runtime.max_memory_mb,
-            allow_private_http: cfg.runtime.allow_private_http,
-        },
-    )?
-    .with_data(data.clone())
-    .with_jobs(jobs.clone())
-    .with_hub(realtime.hub.clone());
-    runtime.start().await.context("starting workers")?;
-
     if cfg.engine.is_some() {
         let e = engine.clone();
         tokio::spawn(async move {
@@ -311,8 +298,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     }
 
     let gateway =
-        floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?
-            .with_workers(std::sync::Arc::new(runtime.clone()));
+        floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?;
     gateway.spawn_workers();
 
     let deploys = floor_deploys::DeploysState::new(
@@ -335,8 +321,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         identity.clone(),
         data.clone(),
         gateway.clone(),
-    )?
-    .with_runtime(runtime.clone());
+    )?;
     // Deployed backends get the engine's link and a token for their deployment.
     let deploys = match cfg.engine.as_ref() {
         Some(e) => {
@@ -482,7 +467,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             maps: maps.clone(),
             settings,
             gateway: gateway.clone(),
-            runtime,
             engine,
             media,
             releases,

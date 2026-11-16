@@ -5,13 +5,13 @@ everything, and on each project's pages for that project only. **Floor itself â€
 the metrics, and **Settings** and **Audit log** show how Floor is set up and every change made
 through the API. The parts:
 
-- **Logs** are the system journal's. Everything on a server logs there: floord and its
-  workers (to standard output), Postgres and Valkey (over syslog), MediaMTX, and Podman's
+- **Logs** are the system journal's. Everything on a server logs there: floord, the apps,
+  Postgres and Valkey (over syslog), MediaMTX, and Podman's
   containers. floord reads the journal with `journalctl` when the console asks, so no log
   store or agent runs. journald keeps 1 GB and 14 days at most
   ([server.md](server.md#logs)). A laptop without a journal shows no logs.
 - **Metrics** are floord's own. Every 30 s it samples:
-  - its counters (API, gateway, MQTT, workers, AI);
+  - its counters (API, gateway, MQTT, AI);
   - the platform's state: device last-seen times, WhatsApp number sessions, camera bitrates,
     the last good backup;
   - the machine, from `/proc` and the cgroup tree: CPU, memory, disk, network, and each
@@ -44,7 +44,6 @@ GET /v1/logs/hits?query=â€¦&minutes=60     # counts over time by level, and per 
   refreshes them less often for longer ranges.
 - **Every line has a `source` and usually a `level`:**
   - `floord.<module>` for floord itself (`floord.webhooks`, `floord.http`);
-  - `worker <name>` for a worker's lines, with `project` and `worker` fields;
   - the service's name for containers (`openwa`, `mediamtx`, `postgres`).
 - **Levels** are `error`, `warn`, `info` or `debug`. A service's level comes from its JSON, or
   the first level word in a plain-text line, or (from the journal) its priority.
@@ -64,7 +63,6 @@ far as the metrics are kept. Floor's own series:
 | `floor_http_requests_total` | method, route, status | The API |
 | `floor_http_request_duration_seconds` | route | The API's latency (a histogram) |
 | `floor_gateway_requests_total`, `floor_gateway_request_duration_seconds` | | The gateway |
-| `floor_worker_invocations_total`, `floor_worker_duration_seconds` | | Workers |
 | `floor_ai_requests_total`, `floor_ai_tokens_total` | | AI |
 | `floor_device_last_seen_timestamp_seconds` | project, device, kind | When an approved device last sent anything |
 | `floor_devices` | project, state (`online`/`offline`) | Approved devices |
@@ -151,7 +149,7 @@ If Floor itself is down, nothing inside it can say so: point an outside uptime c
   here.
 - **What's left out:** high-volume calls that aren't changes, with their own logs elsewhere:
   - viewer lease renewals;
-  - calls into workers and AI;
+  - calls into AI;
   - message sends;
   - KV writes;
   - device token refreshes.

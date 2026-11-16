@@ -3,7 +3,6 @@
 //! - **Sites** are files served by floord from blob storage, with SPA fallback.
 //! - **Apps** are plain files (a binary, or a bundle with its runtime), each release run as a
 //!   sandboxed systemd service behind a gateway route: no container engine.
-//! - **Workers** are WebAssembly components handed to the runtime.
 //!
 //! CI builds a `.floor` release file holding all of them (see `floor-bundle`) and uploads it;
 //! Floor keeps the last few per project. Each environment follows its own branch. CI signs in by
@@ -87,7 +86,6 @@ pub struct DeploysState {
     pub identity: floor_identity::IdentityState,
     pub data: floor_data::DataState,
     pub gateway: floor_gateway::GatewayState,
-    pub runtime: Option<floor_runtime::RuntimeState>,
     runner: Option<Arc<apps::Runner>>,
     /// The engine's link, given to each app (see [`Link`]).
     pub(crate) link: Option<Link>,
@@ -155,7 +153,6 @@ impl DeploysState {
             identity,
             data,
             gateway,
-            runtime: None,
             runner,
             link: None,
             idle: Arc::default(),
@@ -178,11 +175,6 @@ impl DeploysState {
     /// Hand each app the engine's link: its address and a token for its deployment.
     pub fn with_link(mut self, link: Link) -> Self {
         self.link = Some(link);
-        self
-    }
-
-    pub fn with_runtime(mut self, runtime: floor_runtime::RuntimeState) -> Self {
-        self.runtime = Some(runtime);
         self
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "floor"
-description = "InLights Floor in one crate: the framework for product backends, the floor CLI, Floor's API client and types, and Wasm workers"
+description = "InLights Floor in one crate: the framework for product backends, the floor CLI, and Floor's API client and types"
 # Published to Floor's registry (docs/packages.md), on its own versions.
 version = "0.3.0"
 edition.workspace = true
@@ -80,10 +80,6 @@ cli = [
     "tokio/macros",
     "time/macros",
 ]
-# Wasm workers (wasm32-wasip2): `default-features = false, features = ["worker"]`.
-worker = ["dep:wasip2", "dep:wit-bindgen"]
-# A worker that takes queue jobs too.
-worker-jobs = ["worker"]
 
 [[bin]]
 name = "floor"
@@ -132,8 +128,6 @@ toml = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
-wasip2 = { version = "2.0.1", optional = true }
-wit-bindgen = { version = "0.62", optional = true }
 
 [dev-dependencies]
 axum.workspace = true

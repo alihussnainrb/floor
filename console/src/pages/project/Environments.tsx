@@ -343,7 +343,7 @@ export function Environments() {
         />
       ))}
       <p className="m-0 text-[13px] text-muted-foreground">
-        An environment uses the server&apos;s memory only for what it runs: its apps&apos; containers and its workers. Delete
+        An environment uses the server&apos;s memory only for what it runs: its apps. Delete
         one you don&apos;t need.
       </p>
       <AddDialog root={root} repo={repoOf(root.slug)} open={adding} onOpenChange={setAdding} />

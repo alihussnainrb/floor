@@ -14,7 +14,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use crate::config::{LogConfig, LogFormat};
 
 /// Logs to standard output; under systemd that is the journal, which the console's log explorer
-/// reads. Workers' lines (target `floor_worker`) come out here too, with `project` and `worker`.
+/// reads.
 pub fn init_logging(cfg: &LogConfig) {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&cfg.filter));
     let registry = tracing_subscriber::registry().with(filter);

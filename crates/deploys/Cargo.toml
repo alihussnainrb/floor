@@ -13,7 +13,6 @@ floor-core.workspace = true
 floor-data.workspace = true
 floor-gateway.workspace = true
 floor-identity.workspace = true
-floor-runtime.workspace = true
 
 anyhow.workspace = true
 axum.workspace = true

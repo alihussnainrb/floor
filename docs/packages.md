@@ -63,7 +63,7 @@ cargo yank --registry floor floor@0.3.1
 
 **Floor in Rust is one crate, `floor`**, as Next.js is `next`: its features pick the part
 (the framework by default; `build` for a backend's build.rs, `client` for Floor's API client,
-`cli` for the command-line tool, `worker` for Wasm workers). It's published here with
+`cli` for the command-line tool). It's published here with
 `floor-macros`, the attributes it uses inside (a compiler rule: a crate of macros holds only
 macros), which nobody adds themselves. Publish `floor-macros` first, then `floor`, each at the
 version in its Cargo.toml (`publish = ["floor"]`). The CLI from here:
