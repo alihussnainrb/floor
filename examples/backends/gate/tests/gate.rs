@@ -216,3 +216,49 @@ fn the_manifest_lists_everything() {
     assert_eq!(d["device"], json!([["online", "offline"]]));
     assert_eq!(d["migrations"], json!(["1_gate"]));
 }
+
+#[test]
+fn the_client_is_typed() {
+    let app = gate::app();
+    let ts = app.typescript();
+    for want in [
+        "export interface Visit {\n  id: number\n  plate: string\n  vehicle_id?: number | null\n",
+        "export interface Page {\n  before?: number | null\n  limit?: number\n}",
+        "export interface LaneCard {",
+        // GET /api/visits takes an optional query; /api/visits/{id} its id; POST a body.
+        "get: (query?: Page, options?: CallOptions) => call<Visits>(\"GET\", `/api/visits`, \"json\", { query, ...options }),",
+        "$id: {\n      get: (id: number, options?: CallOptions) => call<Visit>(\"GET\", `/api/visits/${encodeURIComponent(String(id))}`, \"json\", { ...options }),",
+        "post: (body: NewVehicle, options?: CallOptions) => call<Vehicle>(\"POST\", `/api/vehicles`, \"json\", { body, ...options }),",
+        "get: (options?: CallOptions) => call<string>(\"GET\", `/api/health`, \"text\", { ...options }),",
+        "lanes: \"app:lanes\" as Channel<LaneCard>,",
+        "\"gates:open\": [\"admin\", \"guard\"],",
+    ] {
+        assert!(ts.contains(want), "missing:\n{want}\n\nin:\n{ts}");
+    }
+
+    let api = app.openapi();
+    let visit = &api["paths"]["/api/visits/{id}"]["get"];
+    assert_eq!(visit["parameters"][0]["schema"]["type"], "integer");
+    assert_eq!(visit["x-floor-auth"], json!({ "can": "visits:read" }));
+    assert_eq!(
+        visit["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/Visit"
+    );
+    assert_eq!(api["paths"]["/api/health"]["get"]["security"], json!([]));
+    let query: Vec<&str> = api["paths"]["/api/visits"]["get"]["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(query, ["before", "limit"]);
+    assert_eq!(
+        api["components"]["schemas"]["Vehicle"]["required"],
+        json!(["id", "plate", "allowed"])
+    );
+
+    let zod = app.zod("./floor.gen");
+    assert!(zod.contains(
+        "export const NewVehicleSchema: z.ZodType<T.NewVehicle> = z.object({ plate: z.string(), allowed: z.boolean().optional() })"
+    ));
+}

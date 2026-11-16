@@ -20,6 +20,7 @@
 //! a trigger's `Ok` acks it.
 
 mod app;
+mod codegen;
 mod cx;
 mod error;
 mod handler;
@@ -27,6 +28,10 @@ mod response;
 mod runtime;
 mod server;
 pub mod testing;
+pub mod types;
+
+// So the derive's `::floor::…` paths work inside this crate too.
+extern crate self as floor;
 
 pub use app::{App, Auth, Permissions};
 pub use cx::{Cx, FloorApi};
@@ -46,11 +51,15 @@ pub mod prelude {
         Body, Channel, Created, Cx, DeviceEvent, Error, Headers, Job, Json, Mqtt, MqttRaw,
         NoContent, OrNotFound, Path, Query, Result, Stop,
     };
-    pub use floor_macros::{background, delete, device, every, get, job, mqtt, patch, post, put};
+    pub use floor_macros::{
+        Type, background, delete, device, every, get, job, mqtt, patch, post, put,
+    };
     pub use serde::{Deserialize, Serialize};
 }
 
-pub use floor_macros::{background, delete, device, every, get, job, mqtt, patch, post, put};
+pub use floor_macros::{Type, background, delete, device, every, get, job, mqtt, patch, post, put};
+pub use handler::{Input, Output};
+pub use types::Type;
 
 // For the generated code and handler files.
 #[doc(hidden)]
@@ -61,7 +70,7 @@ pub use sqlx;
 /// A realtime channel and the messages it carries: `floor::channel!(pub Lanes = "lanes", LaneCard)`
 /// publishes on `app:lanes`.
 pub trait Channel {
-    type Message: serde::Serialize;
+    type Message: serde::Serialize + types::Type;
     const NAME: &'static str;
 }
 

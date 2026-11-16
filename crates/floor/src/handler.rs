@@ -10,7 +10,41 @@ use http::{HeaderMap, Method};
 use serde::de::DeserializeOwned;
 
 use crate::response::{IntoResponse, Json, Response};
+use crate::types::{Registry, Shape, Type};
 use crate::{Cx, Error, Result};
+
+/// What a route takes, for the client: one entry per extractor.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum Input {
+    Body {
+        shape: Shape,
+    },
+    Query {
+        shape: Shape,
+    },
+    Path {
+        shape: Shape,
+    },
+    /// The raw body.
+    Bytes,
+    /// Nothing the client sends on purpose (headers).
+    Other,
+}
+
+/// What a route answers, for the client.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Output {
+    Json {
+        status: u16,
+        shape: Shape,
+    },
+    Text,
+    Empty,
+    /// A `Response` built by hand.
+    Unknown,
+}
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
@@ -29,9 +63,20 @@ pub struct Request {
 /// Something a route takes from its request.
 pub trait FromRequest: Sized {
     fn from_request(req: &Request) -> Result<Self>;
+
+    /// What the client sends for it.
+    fn input(_reg: &mut Registry) -> Input {
+        Input::Other
+    }
 }
 
-impl<T: DeserializeOwned> FromRequest for Json<T> {
+impl<T: DeserializeOwned + Type> FromRequest for Json<T> {
+    fn input(reg: &mut Registry) -> Input {
+        Input::Body {
+            shape: T::shape(reg),
+        }
+    }
+
     fn from_request(req: &Request) -> Result<Self> {
         if req.body.is_empty() {
             return Err(Error::bad_request("the request needs a JSON body"));
@@ -46,7 +91,13 @@ impl<T: DeserializeOwned> FromRequest for Json<T> {
 #[derive(Debug, Clone, Default)]
 pub struct Query<T>(pub T);
 
-impl<T: DeserializeOwned> FromRequest for Query<T> {
+impl<T: DeserializeOwned + Type> FromRequest for Query<T> {
+    fn input(reg: &mut Registry) -> Input {
+        Input::Query {
+            shape: T::shape(reg),
+        }
+    }
+
     fn from_request(req: &Request) -> Result<Self> {
         serde_urlencoded::from_str(&req.query)
             .map(Query)
@@ -69,7 +120,13 @@ fn param_values(raw: &str) -> Vec<serde_json::Value> {
     v
 }
 
-impl<T: DeserializeOwned> FromRequest for Path<T> {
+impl<T: DeserializeOwned + Type> FromRequest for Path<T> {
+    fn input(reg: &mut Registry) -> Input {
+        Input::Path {
+            shape: T::shape(reg),
+        }
+    }
+
     fn from_request(req: &Request) -> Result<Self> {
         let bad =
             |name: &str| Error::bad_request(format!("{name} in the path isn't what this takes"));
@@ -110,6 +167,10 @@ impl<T: DeserializeOwned> FromRequest for Path<T> {
 pub struct Body(pub Bytes);
 
 impl FromRequest for Body {
+    fn input(_reg: &mut Registry) -> Input {
+        Input::Bytes
+    }
+
     fn from_request(req: &Request) -> Result<Self> {
         Ok(Body(req.body.clone()))
     }
@@ -130,6 +191,8 @@ pub(crate) type HttpFn = Arc<dyn Fn(Cx, Request) -> BoxFuture<Response> + Send +
 /// An `async fn(Cx, extractors…) -> impl IntoResponse`.
 pub trait Handler<T>: Clone + Send + Sync + Sized + 'static {
     fn call(self, cx: Cx, req: Request) -> BoxFuture<Response>;
+    /// What it takes and answers, for the client.
+    fn describe(reg: &mut Registry) -> (Vec<Input>, Output);
 }
 
 macro_rules! handler {
@@ -150,6 +213,10 @@ macro_rules! handler {
                     };)*
                     (self)(cx, $($a,)*).await.into_response()
                 })
+            }
+
+            fn describe(reg: &mut Registry) -> (Vec<Input>, Output) {
+                (vec![$($a::input(reg)),*], R::output(reg))
             }
         }
     };

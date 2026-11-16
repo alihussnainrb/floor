@@ -2,7 +2,7 @@
 
 use floor::prelude::*;
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, Type)]
 pub struct Visit {
     pub id: i64,
     pub plate: String,
@@ -14,7 +14,7 @@ pub struct Visit {
 }
 
 /// What the dashboards' lane cards show, on the `lanes` channel.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Type)]
 pub struct LaneCard {
     pub lane: i64,
     pub plate: String,

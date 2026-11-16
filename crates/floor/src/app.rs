@@ -7,10 +7,12 @@ use floor_link::TriggerSpec;
 use http::Method;
 use serde_json::json;
 
+use crate::Channel;
 use crate::handler::{
-    BackgroundFn, BackgroundHandler, Handler, HttpFn, TickFn, TickHandler, TriggerFn,
-    TriggerHandler,
+    BackgroundFn, BackgroundHandler, Handler, HttpFn, Input, Output, TickFn, TickHandler,
+    TriggerFn, TriggerHandler,
 };
+use crate::types::{Registry, Shape, Type};
 
 /// Who may call a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,14 @@ pub(crate) struct Route {
     pub path: &'static str,
     pub auth: Auth,
     pub handler: HttpFn,
+    pub inputs: Vec<Input>,
+    pub output: Output,
+}
+
+/// A realtime channel: `app:<name>` and its messages.
+pub(crate) struct ChannelDef {
+    pub name: &'static str,
+    pub message: Shape,
 }
 
 pub struct App {
@@ -75,6 +85,9 @@ pub struct App {
     pub(crate) background: Vec<(String, BackgroundFn)>,
     pub(crate) permissions: Permissions,
     pub(crate) migrations: Option<Arc<sqlx::migrate::Migrator>>,
+    pub(crate) channels: Vec<ChannelDef>,
+    /// Every named type the routes and channels use.
+    pub(crate) types: Registry,
 }
 
 impl App {
@@ -90,6 +103,8 @@ impl App {
             background: Vec::new(),
             permissions: Permissions::default(),
             migrations: None,
+            channels: Vec::new(),
+            types: Registry::default(),
         }
     }
 
@@ -97,12 +112,24 @@ impl App {
     where
         H: Handler<T>,
     {
+        let (inputs, output) = <H as Handler<T>>::describe(&mut self.types);
         let handler: HttpFn = Arc::new(move |cx, req| h.clone().call(cx, req));
         self.routes.push(Route {
             method,
             path,
             auth,
             handler,
+            inputs,
+            output,
+        });
+    }
+
+    /// A realtime channel declared in `channels.rs` (the build step registers each).
+    pub fn channel<C: Channel>(&mut self, _ident: &'static str) {
+        let message = <C::Message as Type>::shape(&mut self.types);
+        self.channels.push(ChannelDef {
+            name: C::NAME,
+            message,
         });
     }
 
@@ -163,6 +190,9 @@ impl App {
     /// Mistakes the build step can't see: a `can` naming a permission `permissions.rs` doesn't
     /// have, a queue handled twice.
     pub fn check(&self) -> Result<(), String> {
+        if let Some(p) = self.types.problems.first() {
+            return Err(p.clone());
+        }
         for r in &self.routes {
             if let Auth::Can(p) = r.auth
                 && !self.permissions.has(p)
@@ -218,7 +248,11 @@ impl App {
         json!({
             "name": self.name,
             "version": self.version,
-            "routes": self.routes.iter().map(|r| json!({ "method": r.method.as_str(), "path": r.path, "auth": auth(&r.auth) })).collect::<Vec<_>>(),
+            "routes": self.routes.iter().map(|r| json!({
+                "method": r.method.as_str(), "path": r.path, "auth": auth(&r.auth), "inputs": r.inputs, "output": r.output,
+            })).collect::<Vec<_>>(),
+            "channels": self.channels.iter().map(|c| json!({ "name": c.name, "message": c.message })).collect::<Vec<_>>(),
+            "types": self.types.types,
             "mqtt": self.mqtt.iter().map(|(f, _)| f).collect::<Vec<_>>(),
             "every": self.every.iter().map(|(n, ms, _)| json!({ "name": n, "millis": ms })).collect::<Vec<_>>(),
             "device": self.device.iter().map(|(e, _)| e).collect::<Vec<_>>(),

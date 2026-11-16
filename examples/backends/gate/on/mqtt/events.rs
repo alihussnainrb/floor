@@ -10,10 +10,11 @@ pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> {
     let e = msg.body;
     let mut tx = cx.db().begin().await?;
     // Delivery is at least once: an event seen before is done.
-    let seen: Option<String> = sqlx::query_scalar("select action from edge_events where event_id = $1")
-        .bind(&e.event_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let seen: Option<String> =
+        sqlx::query_scalar("select action from edge_events where event_id = $1")
+            .bind(&e.event_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     if seen.is_some() {
         return Ok(());
     }
@@ -24,17 +25,24 @@ pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> {
             .await?
             .ok_or_else(|| Error::bad_request(format!("lane {} doesn't exist", e.lane_id)))?;
     if device != msg.device {
-        return Err(Error::bad_request(format!("lane {} isn't on {}", e.lane_id, msg.device)));
+        return Err(Error::bad_request(format!(
+            "lane {} isn't on {}",
+            e.lane_id, msg.device
+        )));
     }
     // One event at a time per lane: pairing reads then writes.
-    sqlx::query("select pg_advisory_xact_lock($1)").bind(e.lane_id).execute(&mut *tx).await?;
+    sqlx::query("select pg_advisory_xact_lock($1)")
+        .bind(e.lane_id)
+        .execute(&mut *tx)
+        .await?;
 
-    let vehicle: Option<(i64, bool)> =
-        sqlx::query_as("select id, allowed from vehicles where organization = $1 and plate_loose = $2")
-            .bind(&org)
-            .bind(loose(&e.plate))
-            .fetch_optional(&mut *tx)
-            .await?;
+    let vehicle: Option<(i64, bool)> = sqlx::query_as(
+        "select id, allowed from vehicles where organization = $1 and plate_loose = $2",
+    )
+    .bind(&org)
+    .bind(loose(&e.plate))
+    .fetch_optional(&mut *tx)
+    .await?;
     let vehicle_id = vehicle.map(|v| v.0);
     let visit: i64 = if direction == "in" {
         sqlx::query_scalar(
@@ -77,18 +85,34 @@ pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> {
         Some((_, false)) => "denied",
         None => "stranger",
     };
-    sqlx::query("insert into edge_events (event_id, lane_id, action, visit_id) values ($1, $2, $3, $4)")
-        .bind(&e.event_id)
-        .bind(e.lane_id)
-        .bind(action)
-        .bind(visit)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "insert into edge_events (event_id, lane_id, action, visit_id) values ($1, $2, $3, $4)",
+    )
+    .bind(&e.event_id)
+    .bind(e.lane_id)
+    .bind(action)
+    .bind(visit)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     if action == "open" {
-        cx.command(&device, "open_gate", &serde_json::json!({ "lane": e.lane_id, "event": e.event_id })).await?;
+        cx.command(
+            &device,
+            "open_gate",
+            &serde_json::json!({ "lane": e.lane_id, "event": e.event_id }),
+        )
+        .await?;
     }
-    cx.publish(Lanes, &LaneCard { lane: e.lane_id, plate: e.plate, action: action.into(), visit }).await?;
+    cx.publish(
+        Lanes,
+        &LaneCard {
+            lane: e.lane_id,
+            plate: e.plate,
+            action: action.into(),
+            visit,
+        },
+    )
+    .await?;
     Ok(())
 }

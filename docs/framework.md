@@ -168,7 +168,53 @@ floor::channel!(pub Lanes = "lanes", crate::model::LaneCard);
 ```
 
 A `can = "…"` that `permissions.rs` doesn't define stops the backend at start, and fails its
-tests. The typed TypeScript client from these is F4.
+tests.
+
+## The dashboard's client
+
+The backend writes its dashboard's client from what it registered, so the two can't drift:
+
+```bash
+gate --ts web/src/floor.gen.ts --zod web/src/floor.zod.ts --openapi web/openapi.json
+```
+
+```ts
+import { api, channels, can, configure, listen, ApiError } from './floor.gen'
+
+configure({ token: () => signIn.accessToken() })          // @inlights/floor's FloorSignIn, say
+const page = await api.visits.get({ limit: 20 })            // Visits
+const visit = await api.visits.$id.get(42)                  // Visit
+await api.vehicles.post({ plate: 'LEB-4821' })              // Vehicle
+await api.gates.$lane.open.post(1)                          // Opened
+listen(floor.realtime, channels.lanes, (card) => card.plate) // card: LaneCard
+if (can(user, 'gates:open')) …                              // a typo here is a type error
+```
+
+- **Routes:** `api.<path>.<method>`. A path parameter is a `$name` level, and the method takes
+  the parameters first, then the body or the query, then options (`signal`, `headers`).
+- **Errors:** a failed call throws `ApiError` with the status and the backend's message.
+- **Types:**
+  - request and response types derive `floor::Type` (`#[derive(Serialize, Type)]`), and
+    `Json<T>`, `Query<T>`, `Path<T>`, `Created<T>` and channel messages need it;
+  - the shape follows serde: `rename`, `rename_all`, `tag`, `content`, `untagged`, `default`,
+    `skip` and `skip_serializing_if`;
+  - an `Option` field is `name?: T | null`;
+  - a field written by custom serde code says its shape with `#[floor(as = "string")]`;
+  - generic types and `flatten` aren't described yet: the derive says so at compile time.
+- **Also in the file:**
+  - `channels` (typed `Channel<T>`);
+  - `listen`, which takes `@inlights/floor`'s `floor.realtime` or anything with the same
+    `subscribe`;
+  - `permissions`, `Permission` and `can`.
+- **`--zod`** writes a schema per type (`VisitSchema.parse(x)`), typed against the client's
+  types.
+- **`--openapi`** writes an OpenAPI 3.1 document, with each route's auth as `x-floor-auth`.
+
+Renaming `Visit.plate` in Rust and regenerating made `tsc` fail at each place the gate's
+dashboard read `.plate` (`examples/backends/gate/web`).
+
+The handler files are included by path, so `cargo fmt` doesn't reach them; run `rustfmt
+--edition 2024` on `api/`, `on/` and `jobs/` (`floor dev` will).
 
 ## Running it
 
@@ -222,7 +268,6 @@ async fn a_known_plate_opens_the_gate() {
 
 - **F3:** a `backend` in `floor.toml` and the `.floor` file; floord applying migrations
   before start.
-- **F4:** the typed TypeScript client.
 - **F5:** `floor dev`.
 - **F7:** TypeScript handlers.
 - **Smaller gaps:**

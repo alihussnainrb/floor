@@ -4,7 +4,7 @@ use floor::prelude::*;
 
 use crate::model::loose;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Type)]
 pub struct NewVehicle {
     plate: String,
     #[serde(default = "yes")]
@@ -15,7 +15,7 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, Type)]
 pub struct Vehicle {
     id: i64,
     plate: String,

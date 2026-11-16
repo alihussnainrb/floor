@@ -135,8 +135,48 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
         };
         let _ = writeln!(code, "    {line}");
     }
+    let channels = root.join("channels.rs");
+    if channels.is_file() {
+        for name in channel_names(&channels)? {
+            let _ = writeln!(code, "    app.channel::<channels::{name}>({name:?});");
+        }
+    }
     code.push_str("    app\n}\n");
     Ok((code, watched))
+}
+
+/// The channels `channels.rs` declares with `floor::channel!(pub Lanes = "lanes", LaneCard)`.
+fn channel_names(path: &Path) -> Result<Vec<String>, String> {
+    use syn::parse::Parser;
+    let src = std::fs::read_to_string(path).map_err(|e| format!("channels.rs: {e}"))?;
+    let file = syn::parse_file(&src).map_err(|e| format!("channels.rs: {e}"))?;
+    let mut names = Vec::new();
+    for item in file.items {
+        let syn::Item::Macro(m) = item else { continue };
+        if !m
+            .mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "channel")
+        {
+            continue;
+        }
+        let parse = |input: syn::parse::ParseStream| {
+            let _: syn::Visibility = input.parse()?;
+            let ident: syn::Ident = input.parse()?;
+            let _: syn::Token![=] = input.parse()?;
+            let _: syn::LitStr = input.parse()?;
+            let _: syn::Token![,] = input.parse()?;
+            let _: syn::Type = input.parse()?;
+            Ok(ident)
+        };
+        let ident = parse
+            .parse2(m.mac.tokens.clone())
+            .map_err(|e| format!("channels.rs: channel!(pub Name = \"name\", Message): {e}"))?;
+        names.push(ident.to_string());
+    }
+    Ok(names)
 }
 
 fn auth_code(a: &Auth) -> String {

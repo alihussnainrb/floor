@@ -46,6 +46,18 @@ pub fn run(app: App) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
+    // The dashboard's side: `--ts web/src/floor.gen.ts`, `--openapi openapi.json`, `--zod …`.
+    let args: Vec<String> = std::env::args().collect();
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let (ts, openapi, zod) = (flag("--ts"), flag("--openapi"), flag("--zod"));
+    if ts.is_some() || openapi.is_some() || zod.is_some() {
+        return generate(&app, ts, openapi, zod, flag("--zod-client"));
+    }
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -63,6 +75,46 @@ pub fn run(app: App) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Writes the TypeScript client, OpenAPI and zod files asked for.
+fn generate(
+    app: &App,
+    ts: Option<String>,
+    openapi: Option<String>,
+    zod: Option<String>,
+    zod_client: Option<String>,
+) -> ExitCode {
+    if let Err(e) = app.check() {
+        eprintln!("floor: {e}");
+        return ExitCode::FAILURE;
+    }
+    let mut files = Vec::new();
+    if let Some(p) = ts {
+        files.push((p, crate::codegen::typescript(app)));
+    }
+    if let Some(p) = openapi {
+        let doc = serde_json::to_string_pretty(&crate::codegen::openapi(app)).unwrap_or_default();
+        files.push((p, doc + "\n"));
+    }
+    if let Some(p) = zod {
+        let client = zod_client.unwrap_or_else(|| "./floor.gen".into());
+        files.push((p, crate::codegen::zod_schemas(app, &client)));
+    }
+    for (path, body) in files {
+        if let Some(dir) = std::path::Path::new(&path)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+        {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::write(&path, body) {
+            eprintln!("floor: writing {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+        println!("wrote {path}");
+    }
+    ExitCode::SUCCESS
 }
 
 /// floord over the link; the client is swapped when the link is made again.

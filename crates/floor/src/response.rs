@@ -4,6 +4,8 @@ use bytes::Bytes;
 use serde::Serialize;
 
 use crate::Error;
+use crate::handler::Output;
+use crate::types::{Registry, Type};
 
 /// A response: a status, headers and a body.
 #[derive(Debug, Clone)]
@@ -37,6 +39,14 @@ impl Response {
 
 pub trait IntoResponse {
     fn into_response(self) -> Response;
+
+    /// What the client gets, for the TypeScript client and OpenAPI.
+    fn output(_reg: &mut Registry) -> Output
+    where
+        Self: Sized,
+    {
+        Output::Unknown
+    }
 }
 
 /// JSON in a request body, or out as a response (200).
@@ -57,15 +67,29 @@ impl IntoResponse for Response {
     }
 }
 
-impl<T: Serialize> IntoResponse for Json<T> {
+impl<T: Serialize + Type> IntoResponse for Json<T> {
     fn into_response(self) -> Response {
         Response::json(200, &self.0)
     }
+
+    fn output(reg: &mut Registry) -> Output {
+        Output::Json {
+            status: 200,
+            shape: T::shape(reg),
+        }
+    }
 }
 
-impl<T: Serialize> IntoResponse for Created<T> {
+impl<T: Serialize + Type> IntoResponse for Created<T> {
     fn into_response(self) -> Response {
         Response::json(201, &self.0)
+    }
+
+    fn output(reg: &mut Registry) -> Output {
+        Output::Json {
+            status: 201,
+            shape: T::shape(reg),
+        }
     }
 }
 
@@ -73,11 +97,19 @@ impl IntoResponse for NoContent {
     fn into_response(self) -> Response {
         Response::new(204, Bytes::new())
     }
+
+    fn output(_reg: &mut Registry) -> Output {
+        Output::Empty
+    }
 }
 
 impl IntoResponse for () {
     fn into_response(self) -> Response {
         Response::new(204, Bytes::new())
+    }
+
+    fn output(_reg: &mut Registry) -> Output {
+        Output::Empty
     }
 }
 
@@ -85,11 +117,19 @@ impl IntoResponse for &'static str {
     fn into_response(self) -> Response {
         Response::new(200, self).header("content-type", "text/plain; charset=utf-8")
     }
+
+    fn output(_reg: &mut Registry) -> Output {
+        Output::Text
+    }
 }
 
 impl IntoResponse for String {
     fn into_response(self) -> Response {
         Response::new(200, self).header("content-type", "text/plain; charset=utf-8")
+    }
+
+    fn output(_reg: &mut Registry) -> Output {
+        Output::Text
     }
 }
 
@@ -113,5 +153,9 @@ impl<T: IntoResponse> IntoResponse for Result<T, Error> {
             Ok(v) => v.into_response(),
             Err(e) => e.into_response(),
         }
+    }
+
+    fn output(reg: &mut Registry) -> Output {
+        T::output(reg)
     }
 }

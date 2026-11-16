@@ -14,7 +14,15 @@ pub async fn send(cx: Cx, job: Job<Receipt>) -> Result<()> {
         .fetch_optional(cx.db())
         .await?;
     if exists.is_none() {
-        return Err(Error::not_found(format!("visit {} is gone", job.body.visit)));
+        return Err(Error::not_found(format!(
+            "visit {} is gone",
+            job.body.visit
+        )));
     }
-    cx.kv_set(&format!("receipt:{}", job.body.visit), job.id.into_bytes(), None).await
+    cx.kv_set(
+        &format!("receipt:{}", job.body.visit),
+        job.id.into_bytes(),
+        None,
+    )
+    .await
 }

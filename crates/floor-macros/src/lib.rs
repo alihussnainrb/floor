@@ -2,8 +2,20 @@
 //! step, `floor_build::attrs`) and leaves the function as it is: the build step reads the
 //! attributes and registers the functions (docs/framework.md).
 
+mod derive;
+
 use proc_macro::TokenStream;
 use quote::quote;
+
+/// Describes a type for the TypeScript client, OpenAPI and zod, as serde writes it.
+#[proc_macro_derive(Type, attributes(floor))]
+pub fn derive_type(input: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    match derive::expand(&input) {
+        Ok(t) => t.into(),
+        Err(e) => e.to_compile_error().into(),
+    }
+}
 
 fn check(name: &str, attr: TokenStream, item: TokenStream) -> TokenStream {
     let f = match syn::parse::<syn::ItemFn>(item.clone()) {

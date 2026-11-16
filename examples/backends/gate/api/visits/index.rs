@@ -4,7 +4,7 @@ use floor::prelude::*;
 
 use crate::model::{VISIT_COLUMNS, Visit};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Type)]
 pub struct Page {
     #[serde(default)]
     before: Option<i64>,
@@ -16,7 +16,7 @@ fn fifty() -> i64 {
     50
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Type)]
 pub struct Visits {
     items: Vec<Visit>,
     next: Option<i64>,
