@@ -159,13 +159,13 @@ export function PackageDetailPage() {
               A yanked version still installs for lockfiles that have it, but nothing new picks it.
             </p>
           </Card>
-          <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-[15px] font-bold text-ink">Delete this package</span>
-              <span className="text-[13px] text-subtle">
+          <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
+            <div className="min-w-0 flex-[1_1_300px]">
+              <h2 className="m-0 text-base font-bold">Delete this package</h2>
+              <p className="m-0 mt-0.5 text-subtle">
                 Every version and file goes. Anything that still names it stops building; yank a version instead to keep those
                 working.
-              </span>
+              </p>
             </div>
             <Button
               variant="danger-outline"
