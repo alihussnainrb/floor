@@ -1,7 +1,7 @@
 # The Floor framework: writing a backend
 
 A product's backend is one Rust crate. Its routes are files in `api/`, its triggers are files
-in `on/` and `jobs/`, and its migrations are SQL in `db/migrations/`. floord's engine runs it
+in `on/` and `jobs/`, and its migrations are SQL and Rust files in `db/migrations/`. floord's engine runs it
 ([engine.md](engine.md)): it feeds the backend MQTT messages, device events, ticks and queue
 jobs, checks callers' tokens, and swaps versions without losing anything. The plan behind it
 is [framework-plan.md](framework-plan.md). A working example, cut down from SAC's gate, is
@@ -20,9 +20,11 @@ floor new mqtt events --filter "+/events"          # on/mqtt/events.rs
 floor dev --project gate-dev                       # run it against Floor while you edit
 ```
 
-`floor new <name>` writes a crate that builds on its own: `Cargo.toml` (the framework from git,
-or from a checkout with `--floor-path`), `floor.toml`, `build.rs`, `src/`, `api/health.rs`,
-`permissions.rs`, `channels.rs`, a first migration, a test and `rust-toolchain.toml`. `floor new
+`floor new <name>` writes a crate that builds on its own: `Cargo.toml`, `floor.toml` (with a
+`[backend]` to deploy), `build.rs`, `src/`, `api/health.rs`, `permissions.rs`, `channels.rs`, a
+first migration, a test and `rust-toolchain.toml`. The framework comes from Floor's Cargo
+registry (the Floor you're signed in to, written in `.cargo/config.toml`; `cargo login
+--registry floor` once per machine), or from a checkout with `--floor-path`. `floor new
 route`, `job` and `mqtt` add a handler file, or another method to a route file that has some.
 
 ## A backend
@@ -288,7 +290,7 @@ The first build and start took 11.5 s.
 | `FLOOR_LINK`, `FLOOR_LINK_TOKEN` | floord's engine (`unix:/run/floor/link.sock`, `127.0.0.1:7811` on a laptop) and the backend's token. Without them: HTTP only, no triggers, signed-in routes refused |
 | `PORT`, or `FLOOR_HTTP` | HTTP on `127.0.0.1:$PORT` (default 3000), or `FLOOR_HTTP` as an address |
 | `DATABASE_URL`, `FLOOR_DB_POOL` | the project's database (a pool of 4) |
-| `FLOOR_MIGRATE=1` | apply `db/migrations` at start (on Floor, floord will) |
+| `FLOOR_MIGRATE=1` | apply `db/migrations` at start (`floor dev`; a deploy migrates as a step of its own) |
 | `FLOOR_LOG` | the log filter, default `info` |
 
 - **Lifecycle:** at start the backend connects, says what it wants to hear, serves HTTP and
@@ -297,7 +299,8 @@ The first build and start took 11.5 s.
   exits 0.
 - **If floord restarts,** it connects again, and floord sends again whatever wasn't acked.
 - **`gate --describe`** prints the manifest: routes with who may call them, triggers,
-  permissions and migrations.
+  permissions and migrations. **`gate --migrate`** applies `db/migrations` to `DATABASE_URL`,
+  prints each one it applied and exits.
 - **`/_floor/health`** answers `ok` once the backend serves; deploys and `floor dev` wait for it.
 
 A token for running a backend by hand:
@@ -305,6 +308,66 @@ A token for running a backend by hand:
 ```
 POST /v1/projects/{slug}/backends/tokens   {"deployment": "optional"}   → {"token", "link"}
 ```
+
+## Migrations
+
+`db/migrations/` holds the schema's history, SQL and Rust files side by side, applied in
+version order:
+
+```
+db/migrations/0001_gate.sql           SQL
+db/migrations/0002_plate_loose.rs     Rust, for what SQL can't do
+db/migrations/0003_drop_plate.sql
+```
+
+```rust
+// db/migrations/0002_plate_loose.rs: the backend's own rules on old rows.
+pub async fn up(db: &mut sqlx::PgConnection) -> floor::Result<()> {
+    for (id, plate) in sqlx::query_as::<_, (i64, String)>("select id, plate from vehicles")
+        .fetch_all(&mut *db).await?
+    {
+        sqlx::query("update vehicles set plate_loose = $2 where id = $1")
+            .bind(id).bind(crate::model::loose(&plate)).execute(&mut *db).await?;
+    }
+    Ok(())
+}
+```
+
+- **Each runs once, in its own transaction** (a SQL file whose first line is
+  `-- no-transaction` doesn't), under a lock, recorded in sqlx's `_sqlx_migrations` table: a
+  database sqlx migrated carries on.
+- **On Floor, a deploy migrates before the new version starts:** floord runs
+  `<backend> --migrate` in the new release's sandbox with its variables
+  (`floor-migrate@<deployment>.service`), and the deployment's log shows each migration. One
+  that fails stops the deploy, and the old version keeps serving.
+- **A file that ran is never edited:** its checksum is kept, and a changed one fails the
+  migration. Add a new file instead.
+- **Rollbacks run on the newer schema:** migrations the database has and an older version
+  doesn't know are no error. So keep each release working on the next one's schema: add a
+  column in one release, stop using the old one, drop it in a later one.
+- **`floor dev` and `floor test`** apply them too.
+
+## Deploying it
+
+`floor.toml` next to the crate:
+
+```toml
+project = "gate"
+
+[backend]
+mount = "gate.inlights.ai/api"   # the project's hostname, and the path it serves under
+health = "/api/health"           # what must answer before it goes live (default /)
+memory_mb = 128                  # default 256
+cpu = 0.5                        # cores, default 1
+idle = "15m"                     # optional: stop when idle, start on the next request or trigger
+outbound = ["api.github.com"]    # optional: the only hosts it may reach
+```
+
+`floor deploy` builds it (`cargo build --release --locked`), packs the binary in the `.floor`
+release and ships it. floord migrates, starts the new version next to the old one with its
+link token, `DATABASE_URL` and variables, waits for its health path, switches the route and
+the engine's live connection to it, and stops the old one. `floor deployments rollback`
+serves an earlier release again the same way ([deploys.md](deploys.md)).
 
 ## Testing
 
@@ -332,8 +395,6 @@ async fn a_known_plate_opens_the_gate() {
 
 ## Not yet
 
-- **F3:** a `backend` in `floor.toml` and the `.floor` file; floord applying migrations
-  before start.
 - **F7:** TypeScript handlers.
 - **Smaller gaps:**
   - compile-time-checked queries (sqlx's `query!` works with its offline data; nothing

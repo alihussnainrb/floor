@@ -53,6 +53,11 @@ cargo publish --registry floor
 cargo yank --registry floor floor-sdk@0.1.3
 ```
 
+**The Floor framework** is published here: `floor`, `floor-build`, `floor-macros` and
+`floor-link`, each with its own version (`publish = ["floor"]` in their Cargo.toml). Publish them
+in that order of dependency: `floor-link`, `floor-build`, `floor-macros`, then `floor`. A backend
+`floor new` makes depends on them from here.
+
 `-` and `_` count as the same in crate names, as on crates.io: `floor_sdk` can't be published
 next to `floor-sdk`.
 

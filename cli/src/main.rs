@@ -283,7 +283,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         return tokens::mcp(&endpoint, cmd);
     }
     if let Command::New(args) = cli.command {
-        return dev::new(args);
+        return dev::new(args, &endpoint);
     }
 
     // The saved token goes only to the floord it came from: `--endpoint` pointing elsewhere

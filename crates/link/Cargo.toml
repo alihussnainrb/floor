@@ -1,11 +1,12 @@
 [package]
 name = "floor-link"
 description = "The Floor link: how floord and a product's backend talk (triggers, acks, calls)"
-version.workspace = true
+# The framework, published to Floor's registry (docs/packages.md): its own versions.
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = ["floor"]
 
 [features]
 # The link over a WebSocket, for backends that reach floord only through its API.

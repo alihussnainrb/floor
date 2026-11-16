@@ -131,7 +131,7 @@ fn rust_ident(s: &str) -> String {
         .collect()
 }
 
-pub fn new(args: NewArgs) -> anyhow::Result<()> {
+pub fn new(args: NewArgs, endpoint: &str) -> anyhow::Result<()> {
     match args.what {
         Some(NewCmd::Route(r)) => new_route(r),
         Some(NewCmd::Job(j)) => new_job(j),
@@ -144,12 +144,18 @@ pub fn new(args: NewArgs) -> anyhow::Result<()> {
                 &name,
                 args.project.as_deref().unwrap_or(&name),
                 args.floor_path.as_deref(),
+                endpoint,
             )
         }
     }
 }
 
-fn new_backend(name: &str, project: &str, floor_path: Option<&Path>) -> anyhow::Result<()> {
+fn new_backend(
+    name: &str,
+    project: &str,
+    floor_path: Option<&Path>,
+    endpoint: &str,
+) -> anyhow::Result<()> {
     if name.is_empty()
         || !name
             .chars()
@@ -169,7 +175,8 @@ fn new_backend(name: &str, project: &str, floor_path: Option<&Path>) -> anyhow::
             let p = p.trim_start_matches("//?/");
             format!("{{ path = \"{p}/crates/{c}\" }}")
         }
-        None => "{ git = \"https://github.com/inlights3/floor\", branch = \"main\" }".to_owned(),
+        // Floor's own Cargo registry: the framework's published versions (docs/packages.md).
+        None => "{ version = \"0.1\", registry = \"floor\" }".to_owned(),
     };
     println!("making {name}:");
     write_new(
@@ -202,8 +209,19 @@ floor-build = {build}
     )?;
     write_new(
         &root.join("floor.toml"),
-        &format!("project = \"{project}\"\n"),
+        &format!(
+            "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's backend (docs/deploys.md).\n[backend]\n# One of the project's hostnames, and the path the backend serves under.\nmount = \"{project}.inlights.ai/api\"\nhealth = \"/api/health\"\nmemory_mb = 128\n"
+        ),
     )?;
+    if floor_path.is_none() {
+        let endpoint = endpoint.trim_end_matches('/');
+        write_new(
+            &root.join(".cargo/config.toml"),
+            &format!(
+                "# The framework comes from Floor's Cargo registry (docs/packages.md). Once per machine:\n# cargo login --registry floor   (your Floor access token)\n[registries.floor]\nindex = \"sparse+{endpoint}/packages/cargo/\"\ncredential-provider = \"cargo:token\"\n"
+            ),
+        )?;
+    }
     write_new(
         &root.join("build.rs"),
         "fn main() {\n    floor_build::generate();\n}\n",
