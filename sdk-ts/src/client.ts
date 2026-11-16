@@ -158,7 +158,9 @@ export class Floor {
       // can't set the length, so there the stream is read first.
       const init: RequestInit & { duplex?: 'half' } = { method: signed.method, headers, body }
       if (typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) {
-        const node = typeof process !== 'undefined' && !!process.versions?.node
+        // `process` through globalThis: browsers have none, and the build has no Node types.
+        const proc = (globalThis as { process?: { versions?: { node?: string } } }).process
+        const node = !!proc?.versions?.node
         if (node) {
           headers['content-length'] = String(size)
           init.duplex = 'half'

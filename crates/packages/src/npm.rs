@@ -234,7 +234,11 @@ async fn publish(
             &s,
             PackageRegistry::Npm,
             &name,
-            p.description.as_deref().unwrap_or_default(),
+            // npm sends it at the top; Bun only inside the version's manifest.
+            p.description
+                .as_deref()
+                .or(manifest["description"].as_str())
+                .unwrap_or_default(),
         )
         .await?;
         let mut manifest = manifest;

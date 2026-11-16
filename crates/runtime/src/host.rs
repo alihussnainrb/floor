@@ -485,4 +485,17 @@ mod tests {
             assert!(!private(a), "{a}");
         }
     }
+
+    /// floor-sdk carries its own copy of the WIT (a published crate can't reach outside
+    /// itself); it must be the same contract the runtime serves.
+    #[test]
+    fn sdk_wit_matches() {
+        let here = |p: &str| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(p);
+        let runtime = std::fs::read_to_string(here("../../wit/floor.wit")).unwrap();
+        let sdk = std::fs::read_to_string(here("../floor-sdk/wit/floor.wit")).unwrap();
+        assert!(
+            runtime.replace(char::from(13), "") == sdk.replace(char::from(13), ""),
+            "crates/floor-sdk/wit/floor.wit differs from wit/floor.wit: copy it over"
+        );
+    }
 }
