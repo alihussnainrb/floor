@@ -208,7 +208,13 @@ fn source(message: &str) -> Source {
     }
 }
 
-fn run_build(dir: &Path, name: &str, cmd: &str, vars: &[BuildVariable]) -> anyhow::Result<()> {
+fn run_build(
+    dir: &Path,
+    name: &str,
+    cmd: &str,
+    vars: &[BuildVariable],
+    extra: &[(&str, &str)],
+) -> anyhow::Result<()> {
     eprintln!("Building {name} ({cmd})");
     let mut c = if cfg!(windows) {
         let mut c = std::process::Command::new("cmd");
@@ -222,6 +228,7 @@ fn run_build(dir: &Path, name: &str, cmd: &str, vars: &[BuildVariable]) -> anyho
     let status = c
         .current_dir(dir)
         .envs(vars.iter().map(|v| (&v.name, &v.value)))
+        .envs(extra.iter().copied())
         .status()
         .with_context(|| format!("running {cmd}"))?;
     if !status.success() {
@@ -449,7 +456,7 @@ async fn build_release(
 
     for s in m.sites.iter().filter(|s| wanted(&s.name)) {
         if let (Some(cmd), false) = (&s.build, args.skip_build) {
-            run_build(dir, &s.name, cmd, &vars)?;
+            run_build(dir, &s.name, cmd, &vars, &[])?;
         }
         let file = work.join(format!("site-{}.tar.gz", s.name));
         std::fs::write(&file, pack(&dir.join(&s.dir))?)?;
@@ -467,7 +474,7 @@ async fn build_release(
 
     for a in m.apps.iter().filter(|a| wanted(&a.name)) {
         if let (Some(cmd), false) = (&a.build, args.skip_build) {
-            run_build(dir, &a.name, cmd, &vars)?;
+            run_build(dir, &a.name, cmd, &vars, &[])?;
         }
         let file = work.join(format!("app-{}.tar.gz", a.name));
         std::fs::write(&file, pack(&dir.join(&a.dir))?)?;
@@ -499,7 +506,13 @@ async fn build_release(
                 .build
                 .clone()
                 .unwrap_or_else(|| "cargo build --release --locked".into());
-            run_build(dir, &be.name, &cmd, &vars)?;
+            // Checked queries (`query!`) build from the data `floor prepare` wrote, not a database.
+            let offline: &[(&str, &str)] = if dir.join(".sqlx").is_dir() {
+                &[("SQLX_OFFLINE", "true")]
+            } else {
+                &[]
+            };
+            run_build(dir, &be.name, &cmd, &vars, offline)?;
         }
         let exe = if cfg!(windows) {
             format!("{bin}.exe")
@@ -539,7 +552,7 @@ async fn build_release(
 
     for w in m.workers.iter().filter(|w| wanted(&w.name)) {
         if let (Some(cmd), false) = (&w.build, args.skip_build) {
-            run_build(dir, &w.name, cmd, &vars)?;
+            run_build(dir, &w.name, cmd, &vars, &[])?;
         }
         b.add(
             DeployTargetSpec {

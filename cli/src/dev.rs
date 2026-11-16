@@ -80,6 +80,14 @@ pub struct NewMqtt {
 }
 
 #[derive(Args)]
+pub struct PrepareArgs {
+    /// The database to check against (default: `<name>_dev` on the local Postgres, as `floor
+    /// dev` uses; made if missing).
+    #[arg(long, env = "DATABASE_URL")]
+    database_url: Option<String>,
+}
+
+#[derive(Args)]
 pub struct DevArgs {
     /// The project or environment to run against, e.g. `sac-dev` (default: floor.toml's).
     #[arg(long)]
@@ -434,8 +442,98 @@ fn snapshot(root: &Path) -> u64 {
 }
 
 /// `cargo build`; the binary's path when it worked.
-async fn build(root: &Path, name: &str) -> anyhow::Result<Option<PathBuf>> {
-    let mut child = Command::new("cargo")
+/// db/migrations' SQL files, applied to `db` (the Rust ones run when the backend starts): the
+/// schema `query!` checks against. How many it applied.
+async fn sql_migrations(root: &Path, db: &str) -> anyhow::Result<usize> {
+    let dir = root.join("db/migrations");
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let mut m = sqlx::migrate::Migrator::new(dir).await?;
+    // Rust migrations the backend ran are in the same table: not an error here.
+    m.set_ignore_missing(true);
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(db)
+        .await
+        .context("the dev database")?;
+    let count = |pool: sqlx::PgPool| async move {
+        sqlx::query_scalar::<_, i64>("select count(*) from _sqlx_migrations")
+            .fetch_one(&pool)
+            .await
+            .unwrap_or(0)
+    };
+    let before = count(pool.clone()).await;
+    m.run(&pool).await.context("applying db/migrations")?;
+    let after = count(pool.clone()).await;
+    pool.close().await;
+    Ok((after - before).max(0) as usize)
+}
+
+/// `floor prepare`: `query!` checked against the migrated dev database, its data in .sqlx/.
+pub async fn prepare(args: PrepareArgs) -> anyhow::Result<()> {
+    let (root, name) = here()?;
+    let db = match args.database_url {
+        Some(u) => u,
+        None => local_database(&name).await?,
+    };
+    let n = sql_migrations(&root, &db).await?;
+    if n > 0 {
+        println!("applied {n} migrations to the dev database");
+    }
+    let out = root.join(".sqlx");
+    if out.is_dir() {
+        for e in std::fs::read_dir(&out)?.flatten() {
+            if e.path().extension().is_some_and(|x| x == "json") {
+                std::fs::remove_file(e.path())?;
+            }
+        }
+    }
+    std::fs::create_dir_all(&out)?;
+    // Its crates compiled again (not cleaned: that throws away far more), so every query! runs
+    // against the database: the library, the binary and each test.
+    let mut roots = vec![root.join("src/lib.rs"), root.join("src/main.rs")];
+    if let Ok(tests) = std::fs::read_dir(root.join("tests")) {
+        roots.extend(
+            tests
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "rs")),
+        );
+    }
+    for f in roots.iter().filter(|f| f.is_file()) {
+        std::fs::File::options()
+            .write(true)
+            .open(f)?
+            .set_modified(std::time::SystemTime::now())?;
+    }
+    let status = Command::new("cargo")
+        .args(["check", "--all-targets", "-p", &name])
+        .current_dir(&root)
+        .env("DATABASE_URL", &db)
+        .env("SQLX_OFFLINE", "false")
+        .env("SQLX_OFFLINE_DIR", &out)
+        .status()
+        .await
+        .context("running cargo")?;
+    if !status.success() {
+        bail!("a query doesn't check against the database (see above)");
+    }
+    let n = std::fs::read_dir(&out)?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .count();
+    println!("{n} queries checked; .sqlx/ has what builds need without a database: commit it");
+    Ok(())
+}
+
+async fn build(root: &Path, name: &str, db: Option<&str>) -> anyhow::Result<Option<PathBuf>> {
+    let mut cmd = Command::new("cargo");
+    // query! checks against the dev database while you edit.
+    if let Some(db) = db {
+        cmd.env("DATABASE_URL", db).env("SQLX_OFFLINE", "false");
+    }
+    let mut child = cmd
         .args([
             "build",
             "--message-format",
@@ -607,6 +705,14 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
             }
         },
     };
+    // The schema the backend's query! checks against, before the first build.
+    if let Some(db) = &db {
+        match sql_migrations(&root, db).await {
+            Ok(0) => {}
+            Ok(n) => println!("applied {n} migrations to the dev database"),
+            Err(e) => println!("migrations: {e:#}"),
+        }
+    }
     let ts = args.ts.clone().or_else(|| {
         root.join("web")
             .is_dir()
@@ -663,7 +769,7 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
     loop {
         let started = changed_at.unwrap_or_else(Instant::now);
         let building = Instant::now();
-        match build(&root, &name).await? {
+        match build(&root, &name, db.as_deref()).await? {
             None => println!(
                 "✗ the build failed: fix it and save (the last good version keeps running)"
             ),

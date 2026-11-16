@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select device from lanes where id = $1 and organization = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "device",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lanes",
+            "name": "device"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a9500e91133cf1c7493b027dd727037a413dcf0dba7e55373934e86432d11c85"
+}

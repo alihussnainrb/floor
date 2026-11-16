@@ -352,6 +352,31 @@ pub async fn up(db: &mut sqlx::PgConnection) -> floor::Result<()> {
   column in one release, stop using the old one, drop it in a later one.
 - **`floor dev` and `floor test`** apply them too.
 
+## Checked queries
+
+sqlx's macros check SQL against the schema when the backend builds: a wrong column or type is a
+build error, and the row comes back typed.
+
+```rust
+let device = sqlx::query_scalar!(
+    "select device from lanes where id = $1 and organization = $2",
+    lane,
+    cx.org()?
+)
+.fetch_optional(cx.db())
+.await?;
+```
+
+- **While you edit,** `floor dev` applies `db/migrations`' SQL files to its dev database and
+  builds against it.
+- **For deploys and CI,** `floor prepare` checks every query against the migrated dev database
+  and writes what the builds need to `.sqlx/`: commit it. Builds then check offline
+  (`SQLX_OFFLINE=true`), with no database; `floor deploy` sets that when `.sqlx/` is there.
+- **After a migration or a query changes,** run `floor prepare` again; a build whose `.sqlx/`
+  is out of date fails and says which query.
+- Rust migrations run when the backend starts, so a query can't check against a table only a
+  Rust migration makes: make tables in SQL.
+
 ## Deploying it
 
 `floor.toml` next to the crate:
@@ -402,6 +427,4 @@ async fn a_known_plate_opens_the_gate() {
 
 - **F7:** TypeScript handlers.
 - **Smaller gaps:**
-  - compile-time-checked queries (sqlx's `query!` works with its offline data; nothing
-    generates it yet);
   - signed-in WebSockets.
