@@ -98,7 +98,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_notify::http::operator_router(parts.notify.clone()))
         .merge(floor_gateway::http::operator_router(parts.gateway))
         .merge(floor_runtime::http::operator_router(parts.runtime))
-        .merge(floor_engine::http::operator_router(parts.engine))
+        .merge(floor_engine::http::operator_router(parts.engine.clone()))
         .merge(floor_media::http::operator_router(parts.media))
         .merge(floor_releases::http::operator_router(parts.releases))
         .merge(floor_ai::http::operator_router(parts.ai))
@@ -122,6 +122,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             ),
         )
         .merge(floor_deploys::http::public_router(parts.deploys.clone()))
+        // Backends' link over a WebSocket: the link token in the hello says who it is.
+        .merge(floor_engine::http::public_router(parts.engine.clone()))
         // Realtime authenticates in its handlers (browsers pass ?access_token=).
         .merge(floor_realtime::http::router(parts.realtime.clone()))
         .merge(floor_identity::http::public_router(identity.clone()))

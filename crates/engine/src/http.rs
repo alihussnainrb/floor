@@ -1,11 +1,16 @@
-//! The engine's API, for operators: what's connected, and link tokens for backends run by hand
-//! (`floor dev`, tests). Deployed backends get theirs from their deployment.
+//! The engine's API: for operators, what's connected and link tokens for backends run by hand
+//! (`floor dev`, tests); and `/v1/link`, the link over a WebSocket for backends that can only
+//! reach floord's API.
 
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use floor_core::{Error, Result};
+use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{EngineState, ProjectBackends};
 
@@ -14,6 +19,11 @@ pub fn operator_router(state: EngineState) -> Router {
         .route("/projects/{slug}/backends", get(list))
         .route("/projects/{slug}/backends/tokens", post(token))
         .with_state(state)
+}
+
+/// `/link`: no operator needed, the link token in the backend's hello says who it is.
+pub fn public_router(state: EngineState) -> Router {
+    Router::new().route("/link", get(link)).with_state(state)
 }
 
 async fn list(
@@ -34,7 +44,7 @@ struct TokenInput {
 #[derive(Serialize)]
 struct TokenOutput {
     token: String,
-    /// Where the backend connects.
+    /// Where the backend connects on floord's machine.
     link: String,
 }
 
@@ -63,4 +73,56 @@ async fn token(
         token,
         link: s.config().listen.clone(),
     }))
+}
+
+async fn link(State(s): State<EngineState>, ws: WebSocketUpgrade) -> Response {
+    if s.config().listen.is_empty() {
+        return Error::conflict("the engine is off on this Floor").into_response();
+    }
+    ws.max_message_size(floor_link::MAX_FRAME + 64 * 1024)
+        .on_upgrade(move |socket| bridge(s, socket))
+}
+
+/// Carries the link's bytes between the WebSocket and the engine's connection handler.
+async fn bridge(engine: EngineState, socket: WebSocket) {
+    let (mine, theirs) = tokio::io::duplex(floor_link::MAX_FRAME + 4);
+    tokio::spawn(crate::conn::handle(engine, theirs));
+    let (mut rd, mut wr) = tokio::io::split(mine);
+    let (mut sink, mut stream) = socket.split();
+    let up = async {
+        while let Some(Ok(m)) = stream.next().await {
+            match m {
+                Message::Binary(b) => {
+                    if wr.write_all(&b).await.is_err() {
+                        break;
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        let _ = wr.shutdown().await;
+    };
+    let down = async {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match rd.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if sink
+                        .send(Message::Binary(buf[..n].to_vec().into()))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = sink.close().await;
+    };
+    tokio::select! {
+        () = up => {}
+        () = down => {}
+    }
 }

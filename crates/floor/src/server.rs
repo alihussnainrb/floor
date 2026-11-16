@@ -214,6 +214,10 @@ async fn serve(app: App) -> anyhow::Result<()> {
         ),
     };
 
+    // One listener for SIGTERM and Ctrl-C for the whole run, so a signal that comes between
+    // two waits isn't missed.
+    let mut signal = stop_signal();
+
     let backgrounds = app
         .background
         .iter()
@@ -279,20 +283,20 @@ async fn serve(app: App) -> anyhow::Result<()> {
                         // floord restarted or the link broke: connect again; what was in
                         // flight comes again (at least once).
                         tracing::warn!("the link to floord closed; connecting again");
-                        match reconnect(addr, &hello(token), linked).await {
+                        match reconnect(addr, &hello(token), linked, &mut signal).await {
                             Some(new_rx) => rx = new_rx,
                             None => break,
                         }
                     }
                 },
-                () = terminated() => {
+                () = stopped(&mut signal) => {
                     tracing::info!("stopping");
                     break;
                 }
             }
         }
     } else {
-        terminated().await;
+        stopped(&mut signal).await;
         tracing::info!("stopping");
     }
 
@@ -321,6 +325,7 @@ async fn reconnect(
     addr: &str,
     hello: &Hello,
     linked: &Linked,
+    signal: &mut watch::Receiver<bool>,
 ) -> Option<tokio::sync::mpsc::Receiver<Incoming>> {
     *linked.client.lock().expect("link client") = None;
     let mut wait = Duration::from_millis(250);
@@ -341,11 +346,26 @@ async fn reconnect(
                 }
                 Err(e) => tracing::warn!(error = %e, "floord isn't answering yet"),
             },
-            () = terminated() => return None,
+            () = stopped(signal) => return None,
         }
         tokio::time::sleep(wait).await;
         wait = (wait * 2).min(Duration::from_secs(10));
     }
+}
+
+/// Becomes true once SIGTERM or Ctrl-C arrives.
+fn stop_signal() -> watch::Receiver<bool> {
+    let (tx, rx) = watch::channel(false);
+    tokio::spawn(async move {
+        terminated().await;
+        let _ = tx.send(true);
+    });
+    rx
+}
+
+/// Returns once it's time to stop (at once if it already is).
+async fn stopped(signal: &mut watch::Receiver<bool>) {
+    let _ = signal.wait_for(|s| *s).await;
 }
 
 async fn terminated() {

@@ -292,8 +292,28 @@ fn collect(dir: &Path, m: &mut Module) -> Result<(), String> {
             m.files.insert(module_name(stem), path);
         }
     }
+    // `things.rs` next to `things/`: the file goes in the folder's module as `__self`, so the
+    // two don't both claim the name.
+    let both: Vec<String> = m
+        .files
+        .keys()
+        .filter(|k| m.dirs.contains_key(*k))
+        .cloned()
+        .collect();
+    for name in both {
+        if let Some(file) = m.files.remove(&name) {
+            m.dirs
+                .entry(name)
+                .or_default()
+                .files
+                .insert(SELF.to_owned(), file);
+        }
+    }
     Ok(())
 }
+
+/// The module a file gets when a folder beside it has its name.
+const SELF: &str = "__self";
 
 fn emit(code: &mut String, m: &Module, depth: usize) {
     let pad = "    ".repeat(depth);
@@ -337,6 +357,9 @@ fn scan(
         };
         let mut module = prefix.to_vec();
         module.push(module_name(stem));
+        if dir.join(stem).is_dir() {
+            module.push(SELF.to_owned());
+        }
         let rel = path
             .strip_prefix(root)
             .unwrap_or(&path)
@@ -496,6 +519,31 @@ mod tests {
             assert!(code.contains(line), "missing {line}\n\n{code}");
         }
         assert!(!code.contains("helper"));
+    }
+
+    #[test]
+    fn a_file_and_a_folder_can_share_a_name() {
+        let root = tmp("self");
+        write(
+            &root,
+            "api/things.rs",
+            "#[get(public)] pub async fn get() {}",
+        );
+        write(
+            &root,
+            "api/things/[id].rs",
+            "#[get(public)] pub async fn get() {}",
+        );
+        let (code, _) = render(&root).unwrap();
+        assert!(
+            code.contains("\"/api/things\", ::floor::Auth::Public, api::things::__self::get);"),
+            "{code}"
+        );
+        assert!(
+            code.contains("\"/api/things/{id}\", ::floor::Auth::Public, api::things::__id::get);"),
+            "{code}"
+        );
+        assert_eq!(code.matches("pub mod things").count(), 1, "{code}");
     }
 
     #[test]

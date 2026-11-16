@@ -4,6 +4,7 @@ mod client;
 mod clients;
 mod data;
 mod deploys;
+mod dev;
 mod devices;
 mod gateway;
 mod identity;
@@ -183,6 +184,11 @@ enum Command {
     /// Ask hosted models, read text in images, and see AI use and limits.
     #[command(subcommand)]
     Ai(AiCmd),
+    /// Make a backend on the Floor framework, or add a route, job or MQTT handler to one.
+    New(dev::NewArgs),
+    /// Run the backend in this folder against Floor: rebuild, restart and regenerate its
+    /// dashboard's client on every save.
+    Dev(dev::DevArgs),
 }
 
 #[derive(Subcommand)]
@@ -271,6 +277,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     if let Command::Mcp(cmd) = cli.command {
         return tokens::mcp(&endpoint, cmd);
     }
+    if let Command::New(args) = cli.command {
+        return dev::new(args);
+    }
 
     // The saved token goes only to the floord it came from: `--endpoint` pointing elsewhere
     // (a typo, a test server) doesn't get it.
@@ -287,7 +296,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Login { .. } => unreachable!(),
         Command::Whoami => identity::whoami(&client, cli.json).await,
         Command::Tokens(cmd) => tokens::tokens(&client, cmd, cli.json).await,
-        Command::Mcp(_) => unreachable!(),
+        Command::Mcp(_) | Command::New(_) => unreachable!(),
+        Command::Dev(args) => dev::dev(&client, &endpoint, args).await,
         Command::Status => status(&client, &endpoint, cli.json).await,
         Command::Projects(cmd) => projects(&client, cmd, cli.json).await,
         Command::Secrets(cmd) => secrets(&client, cmd, cli.json).await,

@@ -1842,6 +1842,7 @@ dependencies = [
  "floor-link",
  "floor-mqtt",
  "floor-realtime",
+ "futures-util",
  "inlights-floor-api",
  "metrics",
  "serde",
@@ -1936,10 +1937,12 @@ dependencies = [
 name = "floor-link"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "postcard",
  "serde",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
 ]
 

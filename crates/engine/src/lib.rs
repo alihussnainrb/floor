@@ -14,7 +14,7 @@
 //! - **answers its calls** in process, for its own project only: realtime, MQTT publish, device
 //!   commands, KV, queues, secrets ([`services`]).
 
-mod conn;
+pub(crate) mod conn;
 pub mod http;
 pub mod services;
 mod token;
