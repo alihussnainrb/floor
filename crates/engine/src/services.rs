@@ -3,16 +3,27 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use floor_api::{Enqueue, SendCommand};
+use floor_api::{Claim, Enqueue, FailJob, Lease, SendCommand};
 use floor_core::SecretBox;
-use floor_link::{Call, Reply};
+use floor_link::{Call, Reply, User};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 
-use crate::Who;
+use crate::{JobRef, Who};
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A job claimed for a backend.
+#[derive(Debug, Clone)]
+pub struct ClaimedJob {
+    pub job: JobRef,
+    pub json: String,
+    pub attempt: u32,
+}
+
+/// How long a backend has for a job before its queue gives it to someone else.
+pub const JOB_LEASE_SECS: u32 = 300;
 
 /// The engine's view of the rest of floord (a fake one in tests).
 pub trait Services: Send + Sync + 'static {
@@ -20,6 +31,29 @@ pub trait Services: Send + Sync + 'static {
     /// Device events for `project` as they happen: (`online`, the hub's JSON). `None` when
     /// there's no realtime hub.
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>>;
+
+    /// Up to `limit` ready jobs from `queue`, waiting a while for one.
+    fn claim_jobs<'a>(
+        &'a self,
+        _project: &'a str,
+        _queue: &'a str,
+        _limit: u32,
+    ) -> BoxFut<'a, Result<Vec<ClaimedJob>, String>> {
+        Box::pin(async {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            Err("queues aren't available".into())
+        })
+    }
+
+    /// Completes the job, or (with an error) fails it so its queue retries it.
+    fn finish_job<'a>(
+        &'a self,
+        _project: &'a str,
+        _job: JobRef,
+        _error: Option<String>,
+    ) -> BoxFut<'a, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// floord's modules.
@@ -179,7 +213,47 @@ impl FloorServices {
                     .map_err(msg)?;
                 Ok(Reply::Text(v))
             }
+            Call::VerifyUser { token } => self.verify_user(who, &token).await.map(Reply::User),
         }
+    }
+
+    /// A bearer token, checked the way Floor checks product tokens: signed by Floor, unexpired,
+    /// for this project, a user's access token or a service client's.
+    async fn verify_user(&self, who: &Who, token: &str) -> Result<User, String> {
+        let unauthorized = || "the token isn't valid for this project".to_string();
+        let identity = &self.realtime.identity;
+        let claims = floor_identity::keys::verify(&identity.db, token, &identity.issuer)
+            .await
+            .map_err(|_| unauthorized())?;
+        if claims["project"].as_str() != Some(who.project.as_str()) {
+            return Err(unauthorized());
+        }
+        let expires_at = claims["exp"].as_i64().ok_or_else(unauthorized)?;
+        if expires_at <= time::OffsetDateTime::now_utc().unix_timestamp() {
+            return Err(unauthorized());
+        }
+        let text = |k: &str| claims[k].as_str().map(str::to_owned);
+        let kind = match claims["token_use"].as_str() {
+            Some("access") => "user",
+            Some("service") => "service",
+            _ => return Err(unauthorized()),
+        };
+        Ok(User {
+            sub: text("sub").ok_or_else(unauthorized)?,
+            kind: kind.into(),
+            org: text("org"),
+            roles: claims["roles"]
+                .as_array()
+                .map(|r| {
+                    r.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            email: text("email"),
+            name: text("name"),
+            expires_at,
+        })
     }
 }
 
@@ -214,5 +288,82 @@ impl Services for FloorServices {
             }
         });
         Some(rx)
+    }
+
+    fn claim_jobs<'a>(
+        &'a self,
+        project: &'a str,
+        queue: &'a str,
+        limit: u32,
+    ) -> BoxFut<'a, Result<Vec<ClaimedJob>, String>> {
+        Box::pin(async move {
+            let Some(jobs) = &self.jobs else {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                return Err("queues aren't available".into());
+            };
+            let claimed = floor_jobs::queues::claim(
+                jobs,
+                project,
+                queue,
+                Claim {
+                    limit: Some(limit.clamp(1, 100)),
+                    lease_secs: Some(JOB_LEASE_SECS),
+                    wait_secs: Some(20),
+                },
+            )
+            .await
+            .map_err(msg)?;
+            Ok(claimed
+                .into_iter()
+                .map(|j| ClaimedJob {
+                    job: JobRef {
+                        id: j.id,
+                        lease: j.lease_token,
+                        queue: j.queue,
+                    },
+                    json: j.payload.to_string(),
+                    attempt: j.attempt.max(1) as u32,
+                })
+                .collect())
+        })
+    }
+
+    fn finish_job<'a>(
+        &'a self,
+        project: &'a str,
+        job: JobRef,
+        error: Option<String>,
+    ) -> BoxFut<'a, ()> {
+        Box::pin(async move {
+            let Some(jobs) = &self.jobs else { return };
+            let r = match error {
+                None => floor_jobs::queues::complete(
+                    jobs,
+                    project,
+                    job.id,
+                    Lease {
+                        lease_token: job.lease,
+                        lease_secs: None,
+                    },
+                )
+                .await
+                .map(|_| ()),
+                Some(error) => floor_jobs::queues::fail(
+                    jobs,
+                    project,
+                    job.id,
+                    FailJob {
+                        lease_token: job.lease,
+                        error,
+                        retry_in_secs: None,
+                    },
+                )
+                .await
+                .map(|_| ()),
+            };
+            if let Err(e) = r {
+                tracing::warn!(project, job = %job.id, queue = %job.queue, error = %e, "finishing a backend's job failed");
+            }
+        })
     }
 }

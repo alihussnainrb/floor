@@ -1,0 +1,221 @@
+//! `Cx`: what a handler reaches Floor and its database through.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use floor_link::{Call, Reply, User};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use sqlx::PgPool;
+
+use crate::handler::BoxFuture;
+use crate::{Channel, Error, Permissions, Result};
+
+/// floord, as a backend reaches it: the Floor link in production, a fake in tests.
+pub trait FloorApi: Send + Sync + 'static {
+    fn call(&self, call: Call) -> BoxFuture<Result<Reply, String>>;
+}
+
+pub(crate) struct Shared {
+    pub project: String,
+    pub db: Option<PgPool>,
+    pub floor: Arc<dyn FloorApi>,
+    pub permissions: Permissions,
+}
+
+/// The handle every handler gets first. Cheap to clone.
+#[derive(Clone)]
+pub struct Cx {
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) user: Option<Arc<User>>,
+}
+
+impl Cx {
+    /// The project's database, as its own role. Panics when the backend has no `DATABASE_URL`.
+    pub fn db(&self) -> &PgPool {
+        self.shared
+            .db
+            .as_ref()
+            .expect("this backend has no database (set DATABASE_URL)")
+    }
+
+    /// The project's slug (`sac`, or `sac-staging` in an environment).
+    pub fn project(&self) -> &str {
+        &self.shared.project
+    }
+
+    /// Who's calling: a signed-in user or a service client. 401 when nobody is.
+    pub fn user(&self) -> Result<&User> {
+        self.user
+            .as_deref()
+            .ok_or_else(|| Error::Unauthorized("sign in first".into()))
+    }
+
+    /// The caller's organization. 403 when they're not in one.
+    pub fn org(&self) -> Result<&str> {
+        self.user()?
+            .org
+            .as_deref()
+            .ok_or_else(|| Error::forbidden("you aren't in an organization"))
+    }
+
+    /// Whether the caller's roles allow `resource:action`.
+    pub fn can(&self, perm: &str) -> bool {
+        self.user
+            .as_deref()
+            .is_some_and(|u| self.shared.permissions.allows(&u.roles, perm))
+    }
+
+    /// 403 unless the caller's roles allow `resource:action`.
+    pub fn require(&self, perm: &str) -> Result<()> {
+        if self.can(perm) {
+            Ok(())
+        } else {
+            Err(Error::forbidden(format!("you may not {perm}")))
+        }
+    }
+
+    async fn call(&self, call: Call) -> Result<Reply> {
+        self.shared.floor.call(call).await.map_err(Error::Floor)
+    }
+
+    /// Publishes on a realtime channel; returns how many listeners got it.
+    pub async fn publish<C: Channel>(&self, _channel: C, message: &C::Message) -> Result<u32> {
+        self.publish_to(C::NAME, message).await
+    }
+
+    /// Publishes on `app:<name>` without a declared channel.
+    pub async fn publish_to(&self, name: &str, message: &impl Serialize) -> Result<u32> {
+        let json = serde_json::to_string(message)?;
+        match self
+            .call(Call::RealtimePublish {
+                channel: format!("app:{name}"),
+                json,
+            })
+            .await?
+        {
+            Reply::Delivered(n) => Ok(n),
+            _ => Ok(0),
+        }
+    }
+
+    /// Publishes over MQTT inside the project's prefix: `dev-1/config`.
+    pub async fn mqtt_publish(
+        &self,
+        topic: &str,
+        payload: impl Into<Vec<u8>>,
+        retain: bool,
+    ) -> Result<()> {
+        self.call(Call::MqttPublish {
+            topic: topic.to_owned(),
+            payload: payload.into(),
+            retain,
+        })
+        .await
+        .map(|_| ())
+    }
+
+    /// Sends a device a command; Floor tracks its ack. Returns the command's id.
+    pub async fn command(&self, device: &str, name: &str, args: &impl Serialize) -> Result<String> {
+        let args = serde_json::to_string(args)?;
+        match self
+            .call(Call::DeviceCommand {
+                device: device.to_owned(),
+                name: name.to_owned(),
+                args,
+                timeout_secs: None,
+            })
+            .await?
+        {
+            Reply::Command { id } => Ok(id),
+            other => Err(Error::Floor(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    pub async fn kv_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        match self
+            .call(Call::KvGet {
+                key: key.to_owned(),
+            })
+            .await?
+        {
+            Reply::Value(v) => Ok(v),
+            _ => Ok(None),
+        }
+    }
+
+    pub async fn kv_get_json<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        match self.kv_get(key).await? {
+            Some(v) => Ok(Some(serde_json::from_slice(&v)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Sets a key; with `ttl`, it goes away after that long.
+    pub async fn kv_set(
+        &self,
+        key: &str,
+        value: impl Into<Vec<u8>>,
+        ttl: Option<Duration>,
+    ) -> Result<()> {
+        let call = Call::KvSet {
+            key: key.to_owned(),
+            value: value.into(),
+            ttl_secs: ttl.map(|t| t.as_secs().max(1)),
+        };
+        self.call(call).await.map(|_| ())
+    }
+
+    pub async fn kv_set_json(
+        &self,
+        key: &str,
+        value: &impl Serialize,
+        ttl: Option<Duration>,
+    ) -> Result<()> {
+        self.kv_set(key, serde_json::to_vec(value)?, ttl).await
+    }
+
+    pub async fn kv_delete(&self, key: &str) -> Result<()> {
+        self.call(Call::KvDelete {
+            key: key.to_owned(),
+        })
+        .await
+        .map(|_| ())
+    }
+
+    /// Adds a job to one of the project's queues; returns its id.
+    pub async fn enqueue(&self, queue: &str, payload: &impl Serialize) -> Result<String> {
+        self.enqueue_after(queue, payload, None).await
+    }
+
+    pub async fn enqueue_after(
+        &self,
+        queue: &str,
+        payload: &impl Serialize,
+        delay: Option<Duration>,
+    ) -> Result<String> {
+        let json = serde_json::to_string(payload)?;
+        let call = Call::Enqueue {
+            queue: queue.to_owned(),
+            json,
+            delay_secs: delay.map(|d| d.as_secs()),
+        };
+        match self.call(call).await? {
+            Reply::Job { id } => Ok(id),
+            other => Err(Error::Floor(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// One of the project's secrets.
+    pub async fn secret(&self, name: &str) -> Result<Option<String>> {
+        match self
+            .call(Call::Secret {
+                name: name.to_owned(),
+            })
+            .await?
+        {
+            Reply::Text(v) => Ok(v),
+            _ => Ok(None),
+        }
+    }
+}

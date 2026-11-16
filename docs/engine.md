@@ -42,6 +42,7 @@ visible part of each event's CPU cost.
 | `Mqtt { filter: "+/events" }` | Messages on `<project>/+/events`. Filters always stay inside the project's prefix: `#` means `<project>/#`, and `$SYS/…` is refused |
 | `Device { events: ["online", "offline"] }` | Those device events (`online`, `offline`, `health`, `config`, `command`; empty means all) |
 | `Every { name, millis }` | A tick every `millis` (100 or more), one at a time: a tick due while the last one runs is skipped |
+| `Job { queue, concurrency }` | Jobs from one of the project's queues, up to `concurrency` at once. The engine claims them (a 5-minute lease); an ack completes the job, an error fails it and the queue retries it with backoff. A backend that drops fails its jobs at once, so they're retried soon, not after the lease |
 
 ### Calls
 
@@ -53,12 +54,14 @@ visible part of each event's CPU cost.
 | `KvGet`, `KvSet { ttl_secs }`, `KvDelete` | The project's KV |
 | `Enqueue { queue, json, delay_secs }` | Adds a job to one of the project's queues |
 | `Secret { name }` | One of the project's secrets |
+| `VerifyUser { token }` | Who a request's bearer token belongs to: checked as Floor checks product tokens (its signature, unexpired, **this project's**), a user's access token or a service client's. Replies with the user: `sub`, `kind`, `org`, `roles`, `email`, `name`, `expires_at` |
 
 ## Delivery
 
 - **In flight:** each backend has up to 256 triggers in flight. More wait in order.
 - **When a backend drops** (a crash or a restart), its unacked triggers go back to the front of
-  the queue and go to the next backend that's ready. Ticks are never queued or sent twice.
+  the queue and go to the next backend that's ready. Ticks are never queued or sent twice;
+  jobs go back to their queue.
 - **While no version is live**, the project's triggers wait, up to 10,000, oldest dropped first.
   Filters are remembered from the last live version, so nothing is missed during a restart.
 - **During a swap,** the old version keeps what it had and its acks count. Everything new goes
@@ -90,7 +93,7 @@ Without `[engine]` it's off. A TCP listener takes connections from loopback only
 
 Metrics:
 - `floor_engine_backends`: connected backends;
-- `floor_engine_triggers_total{project,kind,outcome}`: kind is `mqtt`, `device` or `tick`;
+- `floor_engine_triggers_total{project,kind,outcome}`: kind is `mqtt`, `device`, `tick` or `job`;
   outcome is `delivered`, `redelivered`, `ok`, `error` or `dropped`.
 
 ## Not built yet
@@ -99,7 +102,6 @@ These come once the deploys rework (apps as `floor-app@` units) has landed:
 
 - giving each deployed app its link token and address, and binding the socket into its sandbox;
 - applying a release's migrations before its backend starts;
-- stopping idle environments' backends and starting them on their next trigger;
-- queue jobs as triggers (backends can already enqueue).
+- stopping idle environments' backends and starting them on their next trigger.
 
-The `floor` crate that backends are written with is F2.
+Backends are written with the `floor` crate ([framework.md](framework.md)).

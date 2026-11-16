@@ -1,0 +1,370 @@
+//! Testing a backend: its handlers against a real Postgres (a fresh database with its
+//! migrations) and a fake Floor that records what they asked of it.
+//!
+//! ```ignore
+//! #[tokio::test]
+//! async fn an_event_opens_the_gate() {
+//!     let t = floor::testing::TestApp::start(my_backend::app()).await;
+//!     t.mqtt("dev-1/events", &serde_json::json!({ "plate": "LEB-4821" })).await.unwrap();
+//!     assert!(t.commands().iter().any(|(device, name)| device == "dev-1" && name == "open_gate"));
+//!     let token = t.sign_in(&["guard"]);
+//!     let r = t.get("/api/visits", Some(&token)).await;
+//!     assert_eq!(r.status, 200);
+//!     t.close().await;
+//! }
+//! ```
+//!
+//! The database comes from `FLOOR_TEST_DATABASE_URL` (a server where the test may create
+//! databases, e.g. `postgres://floor:floor@127.0.0.1:5432/postgres`): each `TestApp` makes its
+//! own, applies the app's migrations, and drops it on `close`.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
+use floor_link::{Reply, Trigger, User};
+use http::{HeaderMap, HeaderValue, Method};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use sqlx::PgPool;
+
+pub use floor_link::Call;
+
+use crate::App;
+use crate::cx::FloorApi;
+use crate::handler::BoxFuture;
+use crate::runtime::Runtime;
+
+/// The project tests run as.
+pub const PROJECT: &str = "test";
+
+/// Floor, faked: answers calls and remembers them.
+#[derive(Default)]
+pub struct FakeFloor {
+    calls: Mutex<Vec<Call>>,
+    kv: Mutex<HashMap<String, Vec<u8>>>,
+    secrets: Mutex<HashMap<String, String>>,
+    users: Mutex<HashMap<String, User>>,
+    next: AtomicU64,
+}
+
+impl FloorApi for FakeFloor {
+    fn call(&self, call: Call) -> BoxFuture<Result<Reply, String>> {
+        let n = self.next.fetch_add(1, Ordering::Relaxed);
+        let reply = match &call {
+            Call::RealtimePublish { .. } => Ok(Reply::Delivered(1)),
+            Call::MqttPublish { .. } => Ok(Reply::Done),
+            Call::DeviceCommand { .. } => Ok(Reply::Command {
+                id: format!("cmd-{n}"),
+            }),
+            Call::KvGet { key } => Ok(Reply::Value(self.kv.lock().unwrap().get(key).cloned())),
+            Call::KvSet { key, value, .. } => {
+                self.kv.lock().unwrap().insert(key.clone(), value.clone());
+                Ok(Reply::Done)
+            }
+            Call::KvDelete { key } => {
+                self.kv.lock().unwrap().remove(key);
+                Ok(Reply::Done)
+            }
+            Call::Enqueue { .. } => Ok(Reply::Job {
+                id: format!("job-{n}"),
+            }),
+            Call::Secret { name } => {
+                Ok(Reply::Text(self.secrets.lock().unwrap().get(name).cloned()))
+            }
+            Call::VerifyUser { token } => match self.users.lock().unwrap().get(token) {
+                Some(u) => Ok(Reply::User(u.clone())),
+                None => Err("the token isn't valid for this project".into()),
+            },
+        };
+        if !matches!(call, Call::VerifyUser { .. }) {
+            self.calls.lock().unwrap().push(call);
+        }
+        Box::pin(async move { reply })
+    }
+}
+
+/// A response in a test.
+#[derive(Debug, Clone)]
+pub struct TestResponse {
+    pub status: u16,
+    pub body: Bytes,
+}
+
+impl TestResponse {
+    pub fn json<T: DeserializeOwned>(&self) -> T {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|e| panic!("not the JSON expected ({e}): {}", self.text()))
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+}
+
+/// A backend under test.
+pub struct TestApp {
+    rt: Arc<Runtime>,
+    pub floor: Arc<FakeFloor>,
+    db: Option<(PgPool, String, String)>,
+    users: AtomicU64,
+}
+
+impl TestApp {
+    /// Starts `app` with a fresh database (when it has migrations or `FLOOR_TEST_DATABASE_URL`
+    /// is set) and a fake Floor. Panics with what's missing.
+    pub async fn start(app: App) -> Self {
+        let admin = std::env::var("FLOOR_TEST_DATABASE_URL").ok();
+        let db = match (&admin, app.migrations.clone()) {
+            (None, Some(_)) => panic!(
+                "this backend has migrations: set FLOOR_TEST_DATABASE_URL to a Postgres the tests may create databases on, \
+                 e.g. postgres://floor:floor@127.0.0.1:5432/postgres"
+            ),
+            (None, None) => None,
+            (Some(admin), migrations) => {
+                let name = format!("floor_test_{}", uuid::Uuid::now_v7().simple());
+                let server = sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(1)
+                    .connect(admin)
+                    .await
+                    .expect("FLOOR_TEST_DATABASE_URL");
+                sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+                    .execute(&server)
+                    .await
+                    .expect("creating the test database");
+                server.close().await;
+                let url = with_database(admin, &name);
+                let pool = sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(4)
+                    .connect(&url)
+                    .await
+                    .expect("the test database");
+                if let Some(m) = migrations {
+                    m.run(&pool).await.expect("applying the migrations");
+                }
+                Some((pool, name, admin.clone()))
+            }
+        };
+        let floor = Arc::new(FakeFloor::default());
+        let rt = Runtime::new(
+            app,
+            PROJECT.into(),
+            db.as_ref().map(|d| d.0.clone()),
+            floor.clone(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        Self {
+            rt: Arc::new(rt),
+            floor,
+            db,
+            users: AtomicU64::new(1),
+        }
+    }
+
+    /// The test database.
+    pub fn db(&self) -> &PgPool {
+        &self.db.as_ref().expect("this test has no database").0
+    }
+
+    /// A bearer token for a user with `roles` in the organization `test-org`.
+    pub fn sign_in(&self, roles: &[&str]) -> String {
+        let n = self.users.fetch_add(1, Ordering::Relaxed);
+        self.sign_in_as(User {
+            sub: format!("00000000-0000-0000-0000-{n:012}"),
+            kind: "user".into(),
+            org: Some("test-org".into()),
+            roles: roles.iter().map(|r| (*r).to_owned()).collect(),
+            email: Some(format!("user{n}@test")),
+            name: Some(format!("User {n}")),
+            expires_at: i64::MAX / 2,
+        })
+    }
+
+    pub fn sign_in_as(&self, user: User) -> String {
+        let token = format!("test-token-{}", self.users.fetch_add(1, Ordering::Relaxed));
+        self.floor.users.lock().unwrap().insert(token.clone(), user);
+        token
+    }
+
+    pub fn set_secret(&self, name: &str, value: &str) {
+        self.floor
+            .secrets
+            .lock()
+            .unwrap()
+            .insert(name.into(), value.into());
+    }
+
+    pub async fn send(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        token: Option<&str>,
+        json: Option<serde_json::Value>,
+    ) -> TestResponse {
+        let (path, query) = path_and_query
+            .split_once('?')
+            .unwrap_or((path_and_query, ""));
+        let mut headers = HeaderMap::new();
+        if let Some(t) = token {
+            headers.insert(
+                http::header::AUTHORIZATION,
+                HeaderValue::from_str(&format!("Bearer {t}")).unwrap(),
+            );
+        }
+        let body = match json {
+            Some(v) => {
+                headers.insert(
+                    http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                );
+                Bytes::from(serde_json::to_vec(&v).unwrap())
+            }
+            None => Bytes::new(),
+        };
+        let r = self.rt.http(method, path, query, headers, body).await;
+        TestResponse {
+            status: r.status,
+            body: r.body,
+        }
+    }
+
+    pub async fn get(&self, path: &str, token: Option<&str>) -> TestResponse {
+        self.send(Method::GET, path, token, None).await
+    }
+
+    pub async fn post(
+        &self,
+        path: &str,
+        token: Option<&str>,
+        json: serde_json::Value,
+    ) -> TestResponse {
+        self.send(Method::POST, path, token, Some(json)).await
+    }
+
+    /// An MQTT message on `topic` (inside the project: `dev-1/events`).
+    pub async fn mqtt(&self, topic: &str, body: &impl Serialize) -> Result<(), String> {
+        let topic = if topic.starts_with(&format!("{PROJECT}/")) {
+            topic.to_owned()
+        } else {
+            format!("{PROJECT}/{topic}")
+        };
+        let payload = serde_json::to_vec(body).unwrap();
+        self.rt
+            .trigger(Trigger::Mqtt {
+                topic,
+                payload,
+                retain: false,
+            })
+            .await
+    }
+
+    /// A tick, by its name (`ocr_sweep.sweep` for `jobs/ocr-sweep.rs`'s `sweep`).
+    pub async fn tick(&self, name: &str) -> Result<(), String> {
+        self.rt.trigger(Trigger::Tick { name: name.into() }).await
+    }
+
+    /// A job on `queue` with `body`.
+    pub async fn job(&self, queue: &str, body: &impl Serialize) -> Result<(), String> {
+        let json = serde_json::to_string(body).unwrap();
+        self.rt
+            .trigger(Trigger::Job {
+                id: uuid::Uuid::now_v7().to_string(),
+                queue: queue.into(),
+                json,
+                attempt: 1,
+            })
+            .await
+    }
+
+    /// A device event (`online`, …) with the hub's JSON.
+    pub async fn device(&self, event: &str, data: serde_json::Value) -> Result<(), String> {
+        self.rt
+            .trigger(Trigger::Device {
+                event: event.into(),
+                json: data.to_string(),
+            })
+            .await
+    }
+
+    /// Everything the backend asked of Floor, in order.
+    pub fn calls(&self) -> Vec<Call> {
+        self.floor.calls.lock().unwrap().clone()
+    }
+
+    /// The device commands sent: (device, command).
+    pub fn commands(&self) -> Vec<(String, String)> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::DeviceCommand { device, name, .. } => Some((device, name)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What was published on realtime channels: (`app:<name>`, the message).
+    pub fn published(&self) -> Vec<(String, serde_json::Value)> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::RealtimePublish { channel, json } => {
+                    Some((channel, serde_json::from_str(&json).unwrap_or_default()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Drops the test database.
+    pub async fn close(self) {
+        if let Some((pool, name, admin)) = self.db {
+            pool.close().await;
+            if let Ok(server) = sqlx::postgres::PgPoolOptions::new()
+                .max_connections(1)
+                .connect(&admin)
+                .await
+            {
+                let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+                )))
+                .execute(&server)
+                .await;
+                server.close().await;
+            }
+        }
+    }
+}
+
+/// `postgres://…/postgres?x` with another database name.
+fn with_database(url: &str, name: &str) -> String {
+    let (base, query) = url
+        .split_once('?')
+        .map(|(b, q)| (b, Some(q)))
+        .unwrap_or((url, None));
+    let base = match base.rfind('/') {
+        Some(i) if base[..i].contains("://") && i > base.find("://").unwrap() + 2 => &base[..i],
+        _ => base,
+    };
+    match query {
+        Some(q) => format!("{base}/{name}?{q}"),
+        None => format!("{base}/{name}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_database;
+
+    #[test]
+    fn database_urls() {
+        assert_eq!(
+            with_database("postgres://a:b@h:5432/postgres", "t1"),
+            "postgres://a:b@h:5432/t1"
+        );
+        assert_eq!(
+            with_database("postgres://a:b@h:5432/postgres?sslmode=disable", "t1"),
+            "postgres://a:b@h:5432/t1?sslmode=disable"
+        );
+    }
+}

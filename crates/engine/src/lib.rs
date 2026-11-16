@@ -19,7 +19,7 @@ pub mod http;
 pub mod services;
 mod token;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -33,7 +33,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 pub use conn::{handle, serve};
-pub use services::{FloorServices, Services};
+pub use services::{ClaimedJob, FloorServices, Services};
 
 /// Triggers a backend may have in flight before more wait.
 const DEFAULT_MAX_INFLIGHT: usize = 256;
@@ -76,6 +76,15 @@ pub(crate) enum Spec {
     Mqtt(String),
     Device(Vec<String>),
     Every { name: String, every: Duration },
+    Job { queue: String, concurrency: usize },
+}
+
+/// A claimed queue job: what finishing it needs.
+#[derive(Debug, Clone)]
+pub struct JobRef {
+    pub id: Uuid,
+    pub lease: Uuid,
+    pub queue: String,
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +92,8 @@ struct Pending {
     trigger: Trigger,
     /// A tick's name: ticks are never queued or sent twice.
     tick: Option<String>,
+    /// A queue job: never queued here or sent twice (the queue retries it).
+    job: Option<JobRef>,
     attempts: u32,
 }
 
@@ -116,6 +127,8 @@ struct Slot {
     parked: VecDeque<Pending>,
     ticks: HashMap<String, Tick>,
     devices_listening: bool,
+    /// Queues whose jobs are being claimed for this project.
+    job_loops: HashSet<String>,
     redelivered: u64,
     dropped: u64,
     skipped_ticks: u64,
@@ -230,6 +243,7 @@ impl EngineState {
                     retain,
                 },
                 tick: None,
+                job: None,
                 attempts: 0,
             };
             self.offer(project, slot, p);
@@ -252,14 +266,16 @@ impl EngineState {
                     json,
                 },
                 tick: None,
+                job: None,
                 attempts: 0,
             };
             self.offer(project, slot, p);
         }
     }
 
-    /// Sends `p` to the live backend, or keeps it until there's room or a live one.
-    fn offer(&self, project: &str, slot: &mut Slot, p: Pending) {
+    /// Sends `p` to the live backend, or keeps it until there's room or a live one. A job that
+    /// can't go now comes back, for the caller to hand back to its queue.
+    fn offer(&self, project: &str, slot: &mut Slot, p: Pending) -> Option<Pending> {
         let max = self.inner.config.max_inflight;
         if let Some(conn) = slot.live.and_then(|id| slot.conns.get_mut(&id))
             && conn.inflight.len() < max
@@ -284,8 +300,11 @@ impl EngineState {
                     },
                 );
                 conn.inflight.insert(id, p);
-                return;
+                return None;
             }
+        }
+        if p.job.is_some() {
+            return Some(p);
         }
         if let Some(name) = &p.tick {
             // A tick that can't go now is skipped, not queued.
@@ -293,7 +312,7 @@ impl EngineState {
                 t.busy = false;
             }
             slot.skipped_ticks += 1;
-            return;
+            return None;
         }
         if slot.parked.len() >= self.inner.config.max_parked {
             slot.parked.pop_front();
@@ -301,6 +320,7 @@ impl EngineState {
             count(project, "any", "dropped");
         }
         slot.parked.push_back(p);
+        None
     }
 
     /// Moves waiting triggers to the live backend while it has room.
@@ -317,7 +337,7 @@ impl EngineState {
             let Some(p) = slot.parked.pop_front() else {
                 break;
             };
-            self.offer(project, slot, p);
+            let _ = self.offer(project, slot, p);
         }
     }
 
@@ -356,7 +376,7 @@ impl EngineState {
 
     /// The backend is ready: it becomes the live one, the one before it drains.
     pub(crate) fn ready(&self, project: &str, conn: u64) {
-        let start_devices = {
+        let (start_devices, new_queues) = {
             let mut projects = self.inner.projects.lock().expect("engine lock");
             let Some(slot) = projects.get_mut(project) else {
                 return;
@@ -392,14 +412,25 @@ impl EngineState {
             }
             slot.ticks = ticks;
             let wants_devices = specs.iter().any(|s| matches!(s, Spec::Device(_)));
+            let mut new_queues = Vec::new();
+            for s in &specs {
+                if let Spec::Job { queue, .. } = s
+                    && slot.job_loops.insert(queue.clone())
+                {
+                    new_queues.push(queue.clone());
+                }
+            }
             slot.specs = specs;
             self.pump(project, slot);
             let start = wants_devices && !slot.devices_listening;
             if start {
                 slot.devices_listening = true;
             }
-            start
+            (start, new_queues)
         };
+        for queue in new_queues {
+            tokio::spawn(self.clone().job_loop(project.to_owned(), queue));
+        }
         if start_devices && let Some(mut rx) = self.inner.services.device_events(project) {
             let me = self.clone();
             let project = project.to_owned();
@@ -438,7 +469,89 @@ impl EngineState {
         {
             t.busy = false;
         }
+        if let Some(job) = p.job {
+            self.finish_job(project, job, error);
+        }
         self.pump(project, slot);
+    }
+
+    /// Completes a job, or fails it so its queue retries it.
+    fn finish_job(&self, project: &str, job: JobRef, error: Option<String>) {
+        let services = self.inner.services.clone();
+        let project = project.to_owned();
+        tokio::spawn(async move { services.finish_job(&project, job, error).await });
+    }
+
+    /// Claims the project's jobs on `queue` while its live backend wants them and has room.
+    async fn job_loop(self, project: String, queue: String) {
+        loop {
+            let free = {
+                let projects = self.inner.projects.lock().expect("engine lock");
+                let Some(slot) = projects.get(&project) else {
+                    return;
+                };
+                let want = slot.specs.iter().find_map(|s| match s {
+                    Spec::Job {
+                        queue: q,
+                        concurrency,
+                    } if *q == queue => Some(*concurrency),
+                    _ => None,
+                });
+                match (want, slot.live.and_then(|id| slot.conns.get(&id))) {
+                    (Some(n), Some(c)) => {
+                        let busy = c
+                            .inflight
+                            .values()
+                            .filter(|p| p.job.as_ref().is_some_and(|j| j.queue == queue))
+                            .count();
+                        n.saturating_sub(busy).min(c.tx.capacity()).min(100)
+                    }
+                    _ => 0,
+                }
+            };
+            if free == 0 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+            let claimed = match self
+                .inner
+                .services
+                .claim_jobs(&project, &queue, free as u32)
+                .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!(project, queue, error = %e, "claiming jobs for a backend failed");
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    continue;
+                }
+            };
+            for j in claimed {
+                let p = Pending {
+                    trigger: Trigger::Job {
+                        id: j.job.id.to_string(),
+                        queue: queue.clone(),
+                        json: j.json,
+                        attempt: j.attempt,
+                    },
+                    tick: None,
+                    job: Some(j.job),
+                    attempts: 0,
+                };
+                let back = {
+                    let mut projects = self.inner.projects.lock().expect("engine lock");
+                    match projects.get_mut(&project) {
+                        Some(slot) => self.offer(&project, slot, p),
+                        None => Some(p),
+                    }
+                };
+                if let Some(p) = back
+                    && let Some(job) = p.job
+                {
+                    self.finish_job(&project, job, Some("no backend could take it".into()));
+                }
+            }
+        }
     }
 
     /// The backend's link closed: what it had in flight goes to the next one.
@@ -454,6 +567,10 @@ impl EngineState {
         let mut unacked: Vec<(u64, Pending)> = c.inflight.into_iter().collect();
         unacked.sort_by_key(|(id, _)| *id);
         for (_, mut p) in unacked.into_iter().rev() {
+            if let Some(job) = p.job.take() {
+                self.finish_job(project, job, Some("the backend went away".into()));
+                continue;
+            }
             if let Some(name) = &p.tick {
                 if let Some(t) = slot.ticks.get_mut(name) {
                     t.busy = false;
@@ -508,6 +625,7 @@ impl EngineState {
                     let p = Pending {
                         trigger: Trigger::Tick { name: name.clone() },
                         tick: Some(name),
+                        job: None,
                         attempts: 0,
                     };
                     self.offer(&project, slot, p);
@@ -569,6 +687,7 @@ fn kind(t: &Trigger) -> &'static str {
         Trigger::Mqtt { .. } => "mqtt",
         Trigger::Device { .. } => "device",
         Trigger::Tick { .. } => "tick",
+        Trigger::Job { .. } => "job",
     }
 }
 
@@ -583,6 +702,7 @@ fn spec_text(s: &Spec) -> String {
         Spec::Device(e) if e.is_empty() => "device events".into(),
         Spec::Device(e) => format!("device {}", e.join(", ")),
         Spec::Every { name, every } => format!("every {} ms: {name}", every.as_millis()),
+        Spec::Job { queue, concurrency } => format!("jobs on {queue}, {concurrency} at a time"),
     }
 }
 
@@ -628,6 +748,16 @@ pub(crate) fn check_specs(project: &str, specs: Vec<TriggerSpec>) -> Result<Vec<
                     ));
                 }
                 Spec::Every { name, every }
+            }
+            TriggerSpec::Job { queue, concurrency } => {
+                floor_jobs::queues::check_name("queue", &queue).map_err(|e| e.to_string())?;
+                if !(1..=64).contains(&concurrency) {
+                    return Err(format!("jobs on {queue:?}: concurrency must be 1-64"));
+                }
+                Spec::Job {
+                    queue,
+                    concurrency: usize::from(concurrency),
+                }
             }
         });
     }

@@ -1,0 +1,368 @@
+//! `floor::run`: a backend's life, from start to drained.
+//!
+//! | Variable | |
+//! |---|---|
+//! | `FLOOR_LINK`, `FLOOR_LINK_TOKEN` | floord's engine and this backend's token (without them: HTTP only, no triggers, signed-in routes refused) |
+//! | `PORT` / `FLOOR_HTTP` | where HTTP is served: `127.0.0.1:$PORT` (default 3000), or `FLOOR_HTTP` as an address |
+//! | `DATABASE_URL`, `FLOOR_DB_POOL` | the project's database (pool of 4 by default) |
+//! | `FLOOR_MIGRATE=1` | apply `db/migrations` at start (development; on Floor, floord applies them) |
+//! | `FLOOR_LOG` | log filter, default `info` |
+//!
+//! `--describe` prints the backend's manifest and exits.
+
+use std::convert::Infallible;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use anyhow::Context;
+use bytes::Bytes;
+use floor_link::{Call, Client, Hello, Incoming, Reply, VERSION};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
+use tokio::sync::watch;
+
+use crate::App;
+use crate::cx::FloorApi;
+use crate::handler::{BoxFuture, Stop};
+use crate::runtime::Runtime;
+
+/// The largest request body.
+const MAX_BODY: usize = 1024 * 1024;
+/// How long a stopping backend waits for what's in flight.
+const DRAIN_WITHIN: Duration = Duration::from_secs(30);
+
+/// Runs the backend until floord drains it or it's told to stop.
+pub fn run(app: App) -> ExitCode {
+    let filter = std::env::var("FLOOR_LOG").unwrap_or_else(|_| "info".into());
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+    if std::env::args().any(|a| a == "--describe") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&app.describe()).unwrap_or_default()
+        );
+        return ExitCode::SUCCESS;
+    }
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("floor: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match rt.block_on(serve(app)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!(error = format!("{e:#}"), "the backend stopped");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// floord over the link; the client is swapped when the link is made again.
+struct Linked {
+    client: std::sync::Mutex<Option<Arc<Client>>>,
+}
+
+impl FloorApi for Linked {
+    fn call(&self, call: Call) -> BoxFuture<Result<Reply, String>> {
+        let client = current(self);
+        Box::pin(async move {
+            let client = client.ok_or("not connected to floord")?;
+            client.call(call).await.map_err(|e| e.to_string())
+        })
+    }
+}
+
+/// No floord: every call says so.
+struct Offline;
+
+impl FloorApi for Offline {
+    fn call(&self, _call: Call) -> BoxFuture<Result<Reply, String>> {
+        Box::pin(async {
+            Err(
+                "this backend isn't connected to Floor (set FLOOR_LINK and FLOOR_LINK_TOKEN)"
+                    .to_owned(),
+            )
+        })
+    }
+}
+
+async fn serve(app: App) -> anyhow::Result<()> {
+    let name = format!("{} {}", app.name, app.version);
+    let db = match std::env::var("DATABASE_URL") {
+        Ok(url) => {
+            let pool: u32 = std::env::var("FLOOR_DB_POOL")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(4);
+            let db = sqlx::postgres::PgPoolOptions::new()
+                .max_connections(pool)
+                .connect(&url)
+                .await
+                .context("connecting to DATABASE_URL")?;
+            if std::env::var("FLOOR_MIGRATE").is_ok_and(|v| v == "1")
+                && let Some(m) = &app.migrations
+            {
+                m.run(&db).await.context("applying migrations")?;
+                tracing::info!(migrations = m.iter().count(), "migrations applied");
+            }
+            Some(db)
+        }
+        Err(_) => None,
+    };
+
+    let link = match (
+        std::env::var("FLOOR_LINK"),
+        std::env::var("FLOOR_LINK_TOKEN"),
+    ) {
+        (Ok(addr), Ok(token)) => Some((addr, token)),
+        _ => {
+            tracing::warn!(
+                "no FLOOR_LINK/FLOOR_LINK_TOKEN: HTTP only, no triggers, signed-in routes refused"
+            );
+            None
+        }
+    };
+    let triggers = app.triggers();
+    let hello = |token: &str| Hello {
+        version: VERSION,
+        token: token.to_owned(),
+        triggers: triggers.clone(),
+        name: name.clone(),
+        pid: std::process::id(),
+    };
+    let (linked, floor, mut incoming, project): (
+        Option<Arc<Linked>>,
+        Arc<dyn FloorApi>,
+        _,
+        String,
+    ) = match &link {
+        Some((addr, token)) => {
+            let (client, rx) = Client::connect(addr, hello(token))
+                .await
+                .with_context(|| format!("connecting to floord at {addr}"))?;
+            let project = client.welcome.project.clone();
+            let linked = Arc::new(Linked {
+                client: std::sync::Mutex::new(Some(Arc::new(client))),
+            });
+            (Some(linked.clone()), linked, Some(rx), project)
+        }
+        None => (
+            None,
+            Arc::new(Offline),
+            None,
+            std::env::var("FLOOR_PROJECT").unwrap_or_else(|_| "local".into()),
+        ),
+    };
+
+    let backgrounds = app
+        .background
+        .iter()
+        .map(|(n, h)| (n.clone(), h.clone()))
+        .collect::<Vec<_>>();
+    let rt = Arc::new(
+        Runtime::new(app, project.clone(), db.clone(), floor.clone())
+            .map_err(anyhow::Error::msg)?,
+    );
+
+    // HTTP.
+    let addr = match std::env::var("FLOOR_HTTP") {
+        Ok(a) => a,
+        Err(_) => format!(
+            "127.0.0.1:{}",
+            std::env::var("PORT").unwrap_or_else(|_| "3000".into())
+        ),
+    };
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .with_context(|| format!("listening on {addr}"))?;
+    tracing::info!(%addr, project, backend = %name, "serving");
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let http = tokio::spawn(serve_http(rt.clone(), listener, stop_rx.clone()));
+
+    // Background tasks run in the live version only: after ready, until drained.
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let mut tasks = Vec::new();
+    if let (Some((addr, token)), Some(linked)) = (&link, &linked) {
+        if let Some(c) = current(linked) {
+            c.ready().await?;
+        }
+        for (n, h) in &backgrounds {
+            let (cx, stop, n, h) = (rt.cx(None), Stop(stop_rx.clone()), n.clone(), h.clone());
+            tasks.push(tokio::spawn(async move {
+                if let Err(e) = h(cx, stop).await {
+                    tracing::error!(task = %n, error = %e, "a background task failed");
+                }
+            }));
+        }
+
+        // Triggers until drained, stopped, or the link can't be made again.
+        let mut rx = incoming.take().expect("link");
+        loop {
+            tokio::select! {
+                msg = rx.recv() => match msg {
+                    Some(Incoming::Trigger { id, trigger }) => {
+                        let (rt, linked, in_flight) = (rt.clone(), linked.clone(), in_flight.clone());
+                        in_flight.fetch_add(1, Ordering::SeqCst);
+                        tokio::spawn(async move {
+                            let r = rt.trigger(trigger).await;
+                            if let Some(c) = current(&linked) {
+                                let _ = c.ack(id, r).await;
+                            }
+                            in_flight.fetch_sub(1, Ordering::SeqCst);
+                        });
+                    }
+                    Some(Incoming::Drain) => {
+                        tracing::info!("a newer version took over: draining");
+                        break;
+                    }
+                    None => {
+                        // floord restarted or the link broke: connect again; what was in
+                        // flight comes again (at least once).
+                        tracing::warn!("the link to floord closed; connecting again");
+                        match reconnect(addr, &hello(token), linked).await {
+                            Some(new_rx) => rx = new_rx,
+                            None => break,
+                        }
+                    }
+                },
+                () = terminated() => {
+                    tracing::info!("stopping");
+                    break;
+                }
+            }
+        }
+    } else {
+        terminated().await;
+        tracing::info!("stopping");
+    }
+
+    // Stop: background tasks, new HTTP connections; then what's in flight finishes.
+    let _ = stop_tx.send(true);
+    let deadline = tokio::time::Instant::now() + DRAIN_WITHIN;
+    for t in tasks {
+        let _ = tokio::time::timeout_at(deadline, t).await;
+    }
+    let _ = tokio::time::timeout_at(deadline, http).await;
+    while in_flight.load(Ordering::SeqCst) > 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    if let Some(db) = db {
+        db.close().await;
+    }
+    Ok(())
+}
+
+/// The current link client, when there's one.
+fn current(linked: &Linked) -> Option<Arc<Client>> {
+    linked.client.lock().expect("link client").clone()
+}
+
+async fn reconnect(
+    addr: &str,
+    hello: &Hello,
+    linked: &Linked,
+) -> Option<tokio::sync::mpsc::Receiver<Incoming>> {
+    *linked.client.lock().expect("link client") = None;
+    let mut wait = Duration::from_millis(250);
+    loop {
+        tokio::select! {
+            r = Client::connect(addr, hello.clone()) => match r {
+                Ok((client, rx)) => {
+                    if client.ready().await.is_err() {
+                        continue;
+                    }
+                    *linked.client.lock().expect("link client") = Some(Arc::new(client));
+                    tracing::info!("linked to floord again");
+                    return Some(rx);
+                }
+                Err(floor_link::Error::Refused(reason)) => {
+                    tracing::error!(%reason, "floord refused this backend");
+                    return None;
+                }
+                Err(e) => tracing::warn!(error = %e, "floord isn't answering yet"),
+            },
+            () = terminated() => return None,
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(Duration::from_secs(10));
+    }
+}
+
+async fn terminated() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("SIGTERM");
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+async fn serve_http(
+    rt: Arc<Runtime>,
+    listener: tokio::net::TcpListener,
+    mut stop: watch::Receiver<bool>,
+) {
+    let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+    loop {
+        tokio::select! {
+            r = listener.accept() => {
+                let Ok((stream, _)) = r else { continue };
+                let _ = stream.set_nodelay(true);
+                let rt = rt.clone();
+                let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+                    let rt = rt.clone();
+                    async move { Ok::<_, Infallible>(handle(&rt, req).await) }
+                });
+                let conn = http1::Builder::new().serve_connection(TokioIo::new(stream), svc);
+                let fut = graceful.watch(conn);
+                tokio::spawn(async move { let _ = fut.await; });
+            }
+            _ = stop.changed() => break,
+        }
+    }
+    drop(listener);
+    let _ = tokio::time::timeout(DRAIN_WITHIN, graceful.shutdown()).await;
+}
+
+async fn handle(
+    rt: &Arc<Runtime>,
+    req: hyper::Request<hyper::body::Incoming>,
+) -> hyper::Response<Full<Bytes>> {
+    let (parts, body) = req.into_parts();
+    let body = match Limited::new(body, MAX_BODY).collect().await {
+        Ok(b) => b.to_bytes(),
+        Err(_) => {
+            return to_hyper(crate::Response::new(413, "the request body is over 1 MiB"));
+        }
+    };
+    let path = parts.uri.path().to_owned();
+    let query = parts.uri.query().unwrap_or("").to_owned();
+    let r = rt
+        .http(parts.method, &path, &query, parts.headers, body)
+        .await;
+    to_hyper(r)
+}
+
+fn to_hyper(r: crate::Response) -> hyper::Response<Full<Bytes>> {
+    let mut b = hyper::Response::builder().status(r.status);
+    for (k, v) in &r.headers {
+        b = b.header(k, v);
+    }
+    b.body(Full::new(r.body))
+        .unwrap_or_else(|_| hyper::Response::new(Full::new(Bytes::from_static(b"bad response"))))
+}

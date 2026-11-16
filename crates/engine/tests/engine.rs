@@ -1,13 +1,13 @@
 //! The engine against backends on in-memory links, with fake services: no database or broker.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
 use floor_core::SecretBox;
 use floor_engine::services::BoxFut;
-use floor_engine::{EngineConfig, EngineState, Services, Who};
+use floor_engine::{ClaimedJob, EngineConfig, EngineState, JobRef, Services, Who};
 use floor_link::{Call, Client, Error, Hello, Incoming, Reply, Trigger, TriggerSpec, VERSION};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::mpsc;
@@ -17,6 +17,9 @@ use uuid::Uuid;
 struct Fake {
     calls: Mutex<Vec<(String, Call)>>,
     devices: Mutex<HashMap<String, mpsc::UnboundedReceiver<(String, String)>>>,
+    /// Jobs waiting in the fake queue, and how each finished: (id, error).
+    jobs: Mutex<VecDeque<ClaimedJob>>,
+    finished: Mutex<Vec<(Uuid, Option<String>)>>,
 }
 
 impl Services for Fake {
@@ -36,6 +39,46 @@ impl Services for Fake {
 
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
         self.devices.lock().unwrap().remove(project)
+    }
+
+    fn claim_jobs<'a>(
+        &'a self,
+        _project: &'a str,
+        _queue: &'a str,
+        limit: u32,
+    ) -> BoxFut<'a, Result<Vec<ClaimedJob>, String>> {
+        Box::pin(async move {
+            let taken: Vec<ClaimedJob> = {
+                let mut q = self.jobs.lock().unwrap();
+                let n = (limit as usize).min(q.len());
+                q.drain(..n).collect()
+            };
+            if taken.is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Ok(taken)
+        })
+    }
+
+    fn finish_job<'a>(
+        &'a self,
+        _project: &'a str,
+        job: JobRef,
+        error: Option<String>,
+    ) -> BoxFut<'a, ()> {
+        Box::pin(async move { self.finished.lock().unwrap().push((job.id, error)) })
+    }
+}
+
+fn job(n: u32) -> ClaimedJob {
+    ClaimedJob {
+        job: JobRef {
+            id: Uuid::now_v7(),
+            lease: Uuid::now_v7(),
+            queue: "receipts".into(),
+        },
+        json: format!(r#"{{"n":{n}}}"#),
+        attempt: 1,
     }
 }
 
@@ -422,4 +465,67 @@ async fn a_busy_backend_gets_more_as_it_acks() {
         panic!()
     };
     assert_eq!(trigger, mqtt("sac/dev-1/events", "m2"));
+}
+
+#[tokio::test]
+async fn jobs_run_up_to_their_concurrency_and_finish_on_their_queue() {
+    let w = world(256);
+    let jobs: Vec<ClaimedJob> = (1..=3).map(job).collect();
+    let ids: Vec<Uuid> = jobs.iter().map(|j| j.job.id).collect();
+    w.fake.jobs.lock().unwrap().extend(jobs);
+    let (c, mut rx) = w
+        .backend(
+            w.token("sac", None),
+            vec![TriggerSpec::Job {
+                queue: "receipts".into(),
+                concurrency: 2,
+            }],
+            "j",
+        )
+        .await
+        .unwrap();
+    c.ready().await.unwrap();
+
+    // Two at a time.
+    let Incoming::Trigger { id: a, trigger: ta } = next(&mut rx).await else {
+        panic!()
+    };
+    let Incoming::Trigger { id: b, .. } = next(&mut rx).await else {
+        panic!()
+    };
+    assert_eq!(
+        ta,
+        Trigger::Job {
+            id: ids[0].to_string(),
+            queue: "receipts".into(),
+            json: r#"{"n":1}"#.into(),
+            attempt: 1
+        }
+    );
+    nothing(&mut rx).await;
+
+    // One done, one failed: the third comes, and the queue hears how each went.
+    c.ack(a, Ok(())).await.unwrap();
+    c.ack(b, Err("printer jammed".into())).await.unwrap();
+    let Incoming::Trigger { trigger, .. } = next(&mut rx).await else {
+        panic!()
+    };
+    assert!(matches!(trigger, Trigger::Job { ref id, .. } if *id == ids[2].to_string()));
+
+    // The backend goes away with the third in flight: it goes back to its queue at once.
+    drop(c);
+    drop(rx);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut finished = w.fake.finished.lock().unwrap().clone();
+    finished.sort_by_key(|(id, _)| *id);
+    assert_eq!(
+        finished,
+        vec![
+            (ids[0], None),
+            (ids[1], Some("printer jammed".into())),
+            (ids[2], Some("the backend went away".into())),
+        ]
+    );
+    // Jobs are never parked for the next backend: their queue has them.
+    assert_eq!(w.engine.status("sac").waiting, 0);
 }

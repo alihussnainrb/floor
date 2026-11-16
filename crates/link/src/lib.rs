@@ -46,6 +46,9 @@ pub enum TriggerSpec {
     Device { events: Vec<String> },
     /// A tick every `millis` (100 or more), one run at a time: skipped while the last runs.
     Every { name: String, millis: u64 },
+    /// Jobs from one of the project's queues, up to `concurrency` at a time. An ack completes
+    /// the job; an error fails it, and the queue retries it with backoff.
+    Job { queue: String, concurrency: u16 },
 }
 
 /// Something for the backend to handle.
@@ -64,6 +67,13 @@ pub enum Trigger {
     },
     Tick {
         name: String,
+    },
+    /// A queue job; `json` is its payload, `attempt` counts from 1.
+    Job {
+        id: String,
+        queue: String,
+        json: String,
+        attempt: u32,
     },
 }
 
@@ -110,6 +120,27 @@ pub enum Call {
     Secret {
         name: String,
     },
+    /// Who a request's bearer token belongs to: a user's access token or a service client's
+    /// token, signed by Floor and for this backend's project.
+    VerifyUser {
+        token: String,
+    },
+}
+
+/// A caller, as Floor vouches for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct User {
+    /// The user's id, or `client:<id>` for a service client.
+    pub sub: String,
+    /// `user` or `service`.
+    pub kind: String,
+    /// The organization's slug, when the user belongs to one.
+    pub org: Option<String>,
+    pub roles: Vec<String>,
+    pub email: Option<String>,
+    pub name: Option<String>,
+    /// When the token runs out (Unix seconds).
+    pub expires_at: i64,
 }
 
 /// floord's answer to a [`Call`].
@@ -128,6 +159,7 @@ pub enum Reply {
     Job {
         id: String,
     },
+    User(User),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
