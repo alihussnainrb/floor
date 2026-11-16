@@ -175,8 +175,24 @@ impl TestApp {
             kind: "user".into(),
             org: Some("test-org".into()),
             roles: roles.iter().map(|r| (*r).to_owned()).collect(),
+            device: None,
             email: Some(format!("user{n}@test")),
             name: Some(format!("User {n}")),
+            expires_at: i64::MAX / 2,
+        })
+    }
+
+    /// A bearer token for the project's device `hardware_id`, as Floor's device protocol issues.
+    pub fn sign_in_device(&self, hardware_id: &str) -> String {
+        let n = self.users.fetch_add(1, Ordering::Relaxed);
+        self.sign_in_as(User {
+            sub: format!("device:00000000-0000-0000-0000-{n:012}"),
+            kind: "device".into(),
+            org: None,
+            roles: vec![],
+            device: Some(hardware_id.into()),
+            email: None,
+            name: None,
             expires_at: i64::MAX / 2,
         })
     }

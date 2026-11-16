@@ -132,11 +132,13 @@ pub enum Call {
 pub struct User {
     /// The user's id, or `client:<id>` for a service client.
     pub sub: String,
-    /// `user` or `service`.
+    /// `user`, `service` or `device`.
     pub kind: String,
     /// The organization's slug, when the user belongs to one.
     pub org: Option<String>,
     pub roles: Vec<String>,
+    /// The device's hardware id, when a device is calling (`kind` is `device`).
+    pub device: Option<String>,
     pub email: Option<String>,
     pub name: Option<String>,
     /// When the token runs out (Unix seconds).

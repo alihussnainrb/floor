@@ -186,6 +186,12 @@ impl Runtime {
         let allowed = match (route.auth, &user) {
             (Auth::Public, _) => Ok(()),
             (_, None) => Err(Error::Unauthorized("sign in first".into())),
+            (Auth::Device, Some(u)) if u.kind == "device" => Ok(()),
+            (Auth::Device, Some(_)) => Err(Error::forbidden("only a device may call this")),
+            // A device signs in only where a route says `device`.
+            (_, Some(u)) if u.kind == "device" => {
+                Err(Error::forbidden("a device may not call this"))
+            }
             (Auth::SignedIn, Some(_)) => Ok(()),
             (Auth::Roles(roles), Some(u))
                 if u.roles.iter().any(|r| roles.contains(&r.as_str())) =>

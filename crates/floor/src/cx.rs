@@ -51,6 +51,14 @@ impl Cx {
             .ok_or_else(|| Error::Unauthorized("sign in first".into()))
     }
 
+    /// The calling device's hardware id, on a `device` route. 403 for anyone else.
+    pub fn device(&self) -> Result<&str> {
+        self.user()?
+            .device
+            .as_deref()
+            .ok_or_else(|| Error::forbidden("only a device may call this"))
+    }
+
     /// The caller's organization. 403 when they're not in one.
     pub fn org(&self) -> Result<&str> {
         self.user()?

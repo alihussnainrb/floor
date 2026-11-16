@@ -91,6 +91,7 @@ pub async fn get(cx: Cx, Path(id): Path<i64>) -> Result<Json<Visit>> {
 | `#[get(signed_in)]` | any valid Floor token for the project: a user's access token or a service client's |
 | `#[get(role = "admin")]`, `#[get(roles = "admin, guard")]` | those roles |
 | `#[get(can = "visits:read")]` | the roles `permissions.rs` allows for it |
+| `#[post(device)]` | the project's devices, by the token Floor's device protocol gave them; `cx.device()` is the caller's hardware id. A device token is refused on every other kind of route |
 
 A token is checked by floord over the link (`VerifyUser`): Floor's signature, unexpired, and
 **for this project**. The answer is remembered for a minute, or less if the token runs out

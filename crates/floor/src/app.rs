@@ -22,6 +22,8 @@ pub enum Auth {
     Roles(&'static [&'static str]),
     /// `resource:action` from `permissions.rs`.
     Can(&'static str),
+    /// One of the project's devices, by its Floor device token; nobody else.
+    Device,
 }
 
 /// `resource:action` → the roles allowed.
@@ -244,6 +246,7 @@ impl App {
             Auth::SignedIn => json!("signed_in"),
             Auth::Roles(r) => json!({ "roles": r }),
             Auth::Can(p) => json!({ "can": p }),
+            Auth::Device => json!("device"),
         };
         json!({
             "name": self.name,

@@ -518,6 +518,7 @@ pub fn openapi(app: &App) -> Value {
                     Auth::SignedIn => json!("signed_in"),
                     Auth::Roles(roles) => json!({ "roles": roles }),
                     Auth::Can(p) => json!({ "can": p }),
+                    Auth::Device => json!("device"),
                     Auth::Public => unreachable!(),
                 };
                 op.insert("x-floor-auth".into(), who);

@@ -236,6 +236,8 @@ impl FloorServices {
         let kind = match claims["token_use"].as_str() {
             Some("access") => "user",
             Some("service") => "service",
+            // A device of this project, by its Floor device token (sub `device:<id>`).
+            Some("device") => "device",
             _ => return Err(unauthorized()),
         };
         Ok(User {
@@ -250,6 +252,11 @@ impl FloorServices {
                         .collect()
                 })
                 .unwrap_or_default(),
+            device: if kind == "device" {
+                Some(text("hardware_id").ok_or_else(unauthorized)?)
+            } else {
+                None
+            },
             email: text("email"),
             name: text("name"),
             expires_at,

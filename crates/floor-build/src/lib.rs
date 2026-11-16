@@ -185,6 +185,7 @@ fn auth_code(a: &Auth) -> String {
         Auth::SignedIn => "::floor::Auth::SignedIn".into(),
         Auth::Roles(r) => format!("::floor::Auth::Roles(&{r:?})"),
         Auth::Can(p) => format!("::floor::Auth::Can({p:?})"),
+        Auth::Device => "::floor::Auth::Device".into(),
     }
 }
 

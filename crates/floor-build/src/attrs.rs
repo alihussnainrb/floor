@@ -1,7 +1,7 @@
 //! The framework's attributes, parsed the same way by the build step and by `floor-macros`.
 //!
 //! ```text
-//! #[get(public)]  #[get(signed_in)]  #[get(role = "admin")]  #[get(roles = "admin, guard")]
+//! #[get(public)]  #[get(signed_in)]  #[post(device)]  #[get(role = "admin")]  #[get(roles = "admin, guard")]
 //! #[get(can = "visits:read")]        (also post, put, patch, delete)
 //! #[mqtt("+/events")]                MQTT messages inside the project's prefix
 //! #[every("30s")]                    a tick: ms, s, m or h; 100 ms or more
@@ -39,6 +39,8 @@ pub enum Auth {
     Roles(Vec<String>),
     /// `resource:action`, from `permissions.rs`.
     Can(String),
+    /// The project's devices, by their Floor device tokens.
+    Device,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +147,8 @@ fn route_auth(tokens: TokenStream) -> syn::Result<Auth> {
             Auth::Public
         } else if m.path.is_ident("signed_in") {
             Auth::SignedIn
+        } else if m.path.is_ident("device") {
+            Auth::Device
         } else if m.path.is_ident("role") || m.path.is_ident("roles") {
             let list = m.value()?.parse::<LitStr>()?.value();
             let roles: Vec<String> = list
@@ -164,7 +168,7 @@ fn route_auth(tokens: TokenStream) -> syn::Result<Auth> {
             }
         } else {
             return Err(m.error(
-                "say who may call it: public, signed_in, role = \"…\" or can = \"resource:action\"",
+                "say who may call it: public, signed_in, device, role = \"…\" or can = \"resource:action\"",
             ));
         };
         if auth.replace(a).is_some() {
@@ -174,7 +178,7 @@ fn route_auth(tokens: TokenStream) -> syn::Result<Auth> {
     })
     .parse2(tokens)?;
     auth.ok_or_else(|| {
-        err("say who may call it: public, signed_in, role = \"…\" or can = \"resource:action\"")
+        err("say who may call it: public, signed_in, device, role = \"…\" or can = \"resource:action\"")
     })
 }
 
@@ -218,6 +222,13 @@ mod tests {
             Kind::Route {
                 method: "post".into(),
                 auth: Auth::Roles(vec!["admin".into(), "guard".into()])
+            }
+        );
+        assert_eq!(
+            parse("post", ts("device")).unwrap(),
+            Kind::Route {
+                method: "post".into(),
+                auth: Auth::Device
             }
         );
         assert!(parse("get", ts("")).is_err());
