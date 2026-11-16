@@ -15,8 +15,18 @@
 # staging (list every linked branch under `push`). Pull requests don't deploy. The job signs in
 # to Floor with GitHub's OIDC token, and Floor picks the environment from the branch: each
 # branch is linked in the console (the project's Settings › Environments) or with
-# `floor deployments link <project-or-environment> <owner/repo> --branch <branch>`. No secret is
-# needed. Apps: build and push the image in an earlier job and pass it with `images`.
+# `floor deployments link <project-or-environment> <owner/repo> --branch <branch>`. No Floor
+# secret is needed. Apps: build and push the image in an earlier job and pass it with `images`.
+#
+# The floor CLI comes from Floor's GitHub releases (inlights3/floor, made by its cli-release
+# workflow), the newest one unless `floor-version` pins one. That repo is private, so pass a
+# token that can read it as the `floor-token` secret (a fine-grained token with Contents: read
+# on inlights3/floor, or a GitHub App's):
+#
+#       secrets:
+#         floor-token: ${{ secrets.FLOOR_CLI_TOKEN }}
+#
+# To build the CLI from source instead (slow), set `floor-cli` to a git URL.
 name: Floor deploy
 
 on:
@@ -37,7 +47,7 @@ on:
         type: string
         default: ""
       images:
-        description: Apps' images, space-separated name=image (e.g. api=ghcr.io/inlights/sl-api:${{ github.sha }})
+        description: Apps' images, space-separated name=image (e.g. api=ghcr.io/inlights/sl-api:<commit>)
         required: false
         type: string
         default: ""
@@ -46,11 +56,25 @@ on:
         required: false
         type: string
         default: floor.toml
-      floor-cli:
-        description: Where cargo installs the floor CLI from
+      floor-version:
+        description: floor CLI version to download (e.g. 0.2.0), or latest
         required: false
         type: string
-        default: https://github.com/inlights/floor
+        default: latest
+      floor-repo:
+        description: GitHub repo with the floor CLI releases
+        required: false
+        type: string
+        default: inlights3/floor
+      floor-cli:
+        description: Build the CLI with cargo from this git URL instead of downloading a release (e.g. https://github.com/inlights3/floor; floor-version picks the cli-v tag)
+        required: false
+        type: string
+        default: ""
+    secrets:
+      floor-token:
+        description: Token that can read floor-repo (needed while it's private); defaults to this run's GITHUB_TOKEN
+        required: false
 
 permissions:
   id-token: write
@@ -62,12 +86,59 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Download the floor CLI
+        if: inputs.floor-cli == ''
+        env:
+          GH_TOKEN: ${{ secrets.floor-token || github.token }}
+          REPO: ${{ inputs.floor-repo }}
+          WANT: ${{ inputs.floor-version }}
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) target=x86_64-unknown-linux-gnu ;;
+            ARM64) target=aarch64-unknown-linux-gnu ;;
+            *) echo "::error::no floor build for $RUNNER_OS on $RUNNER_ARCH"; exit 1 ;;
+          esac
+          version="${WANT#cli-}"; version="${version#v}"
+          if [ "$version" = latest ]; then
+            # The newest cli-v tag that isn't a prerelease (no dash) and has its build.
+            version=$(gh api "repos/$REPO/git/matching-refs/tags/cli-v" --jq '.[].ref' |
+              sed 's|^refs/tags/cli-v||' | grep -v -- - | sort -t. -k1,1nr -k2,2nr -k3,3nr |
+              while read -r v; do
+                if gh release view "cli-v$v" -R "$REPO" --json assets --jq '.assets[].name' 2>/dev/null |
+                  grep -qx "floor-$v-$target.tar.gz"; then echo "$v"; break; fi
+              done)
+            if [ -z "$version" ]; then
+              echo "::error::no floor CLI release in $REPO (does floor-token reach it?)"; exit 1
+            fi
+          fi
+          dir="$RUNNER_TEMP/floor-cli"
+          mkdir -p "$dir/bin"
+          gh release download "cli-v$version" -R "$REPO" -D "$dir" \
+            -p "floor-$version-$target.tar.gz" -p SHA256SUMS
+          (cd "$dir" && sha256sum -c --ignore-missing SHA256SUMS)
+          tar -xzf "$dir/floor-$version-$target.tar.gz" -C "$dir/bin" floor
+          echo "$dir/bin" >> "$GITHUB_PATH"
+          "$dir/bin/floor" --version
       - uses: dtolnay/rust-toolchain@stable
+        if: inputs.floor-cli != ''
       - uses: Swatinem/rust-cache@v2
+        if: inputs.floor-cli != ''
         with:
           key: floor-cli
-      - name: Install the floor CLI
-        run: cargo install --locked --git "${{ inputs.floor-cli }}" floor-cli
+      - name: Build the floor CLI from git
+        if: inputs.floor-cli != ''
+        env:
+          GH_TOKEN: ${{ secrets.floor-token || github.token }}
+          URL: ${{ inputs.floor-cli }}
+          WANT: ${{ inputs.floor-version }}
+        run: |
+          # A private repo: cargo fetches with git, which gets the token for github.com.
+          git config --global url."https://x-access-token:$GH_TOKEN@github.com/".insteadOf "https://github.com/"
+          version="${WANT#cli-}"; version="${version#v}"
+          ref=()
+          [ "$version" = latest ] || ref=(--tag "cli-v$version")
+          CARGO_NET_GIT_FETCH_WITH_CLI=true cargo install --locked --git "$URL" "${ref[@]}" floor-cli
+          git config --global --remove-section "url.https://x-access-token:$GH_TOKEN@github.com/"
       - name: Build
         if: inputs.build != ''
         run: ${{ inputs.build }}

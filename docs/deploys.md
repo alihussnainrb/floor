@@ -71,11 +71,25 @@ queue = "faults"
          floor-url: https://floor.inlights.ai
          build: bun install --frozen-lockfile && bun run build
    ```
-5. **Apps:** build and push the image in an earlier job, then pass it with
+5. **The floor CLI:** the workflow downloads the released `floor` binary (the newest one;
+   pin it with `floor-version: 0.2.0`). Floor's repo is private, so give the job a token that can
+   read it: a fine-grained token with *Contents: read* on `inlights3/floor` (or a GitHub App's),
+   kept as an org or repo secret and passed as `floor-token`:
+   ```yaml
+       uses: inlights/workflows/.github/workflows/floor-deploy.yml@main
+       with:
+         floor-url: https://floor.inlights.ai
+       secrets:
+         floor-token: ${{ secrets.FLOOR_CLI_TOKEN }}
+   ```
+   Without it, the download fails with "no floor CLI release". To build the CLI from source
+   instead (minutes slower), set `floor-cli: https://github.com/inlights3/floor`.
+6. **Apps:** build and push the image in an earlier job, then pass it with
    `images: api=ghcr.io/inlights/sl-api:${{ github.sha }}`. If the registry is private, give
    floord credentials under `[[deploys.registries]]`.
 
-From a laptop, the same command deploys with your own sign-in:
+From a laptop, the same command deploys with your own sign-in (install `floor` as the
+[README](../README.md#install-the-floor-cli) says; run the installer again to upgrade):
 
 ```bash
 floor deploy                  # production
@@ -262,4 +276,3 @@ socket = "unix:///run/podman/podman.sock"   # unset: Podman's socket if there is
 ## Not built yet
 
 - **Building inside Floor.** CI builds everything.
-- **A released `floor` binary.** The workflow installs the CLI with cargo for now.
