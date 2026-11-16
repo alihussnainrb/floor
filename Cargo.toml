@@ -21,6 +21,7 @@ members = [
     "crates/ai-worker",
     "crates/ops",
     "crates/deploys",
+    "crates/packages",
     "crates/maps",
     "crates/mcp",
     "crates/client",
@@ -54,6 +55,7 @@ floor-releases = { path = "crates/releases" }
 floor-ai = { path = "crates/ai" }
 floor-ops = { path = "crates/ops" }
 floor-deploys = { path = "crates/deploys" }
+floor-packages = { path = "crates/packages" }
 floor-maps = { path = "crates/maps" }
 floor-mcp = { path = "crates/mcp" }
 floor-client = { path = "crates/client", version = "0.2.0", package = "inlights-floor" }

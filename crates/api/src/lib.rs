@@ -3162,3 +3162,58 @@ mod tests {
         assert_eq!(json["created_at"], "1970-01-01T00:00:00Z");
     }
 }
+
+// --- Packages (private registries) ---------------------------------------------------------
+
+/// Which registry a package is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageRegistry {
+    Cargo,
+    Npm,
+}
+
+/// A package in Floor's own registries (`GET /v1/packages`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Package {
+    pub registry: PackageRegistry,
+    /// `floor-sdk`, `@inlights/floor`.
+    pub name: String,
+    pub description: String,
+    /// The newest version that isn't yanked (npm: the `latest` tag).
+    pub latest: Option<String>,
+    pub versions: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+/// One published version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PackageVersion {
+    pub version: String,
+    pub size: i64,
+    pub sha256: String,
+    pub yanked: bool,
+    pub published_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub published_at: OffsetDateTime,
+}
+
+/// A package with every version, newest first (`GET /v1/packages/{registry}/{name}`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PackageDetail {
+    pub package: Package,
+    pub versions: Vec<PackageVersion>,
+    /// npm's dist-tags.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, String>,
+    /// What a repo adds to install it, and the dependency line.
+    pub install: String,
+}
+
+/// `POST /v1/packages/{registry}/{name}/versions/{version}/yank`: yanked versions stay
+/// downloadable for lockfiles that have them, but nothing new picks them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetYanked {
+    pub yanked: bool,
+}

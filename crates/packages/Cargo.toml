@@ -1,0 +1,35 @@
+[package]
+name = "floor-packages"
+description = "Floor's private package registries: Cargo and npm, for InLights' own crates and packages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+floor-api.workspace = true
+floor-core.workspace = true
+floor-identity.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+hex.workspace = true
+semver = "1.0.28"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+sha2.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

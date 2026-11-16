@@ -62,6 +62,7 @@ pub struct AppParts {
     pub ops: floor_ops::OpsState,
     pub deploys: floor_deploys::DeploysState,
     pub maps: floor_maps::MapsState,
+    pub packages: floor_packages::PackagesState,
     pub settings: crate::settings::SettingsState,
     pub console_dir: Option<PathBuf>,
     /// Origins allowed to call the API from browsers elsewhere (`server.cors_origins`).
@@ -103,6 +104,9 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_ops::http::operator_router(parts.ops))
         .merge(floor_deploys::http::operator_router(parts.deploys.clone()))
         .merge(floor_maps::admin::operator_router(parts.maps.clone()))
+        .merge(floor_packages::http::operator_router(
+            parts.packages.clone(),
+        ))
         .merge(crate::settings::router(parts.settings))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
@@ -160,6 +164,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(mcp)
         // MQTT over WebSocket, where EMQX served it (devices behind HTTPS-only proxies).
         .merge(floor_realtime::mqtt_ws::router(parts.realtime.clone()))
+        // Floor's own Cargo and npm registries (they check tokens themselves).
+        .merge(floor_packages::http::registries(parts.packages))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz).with_state(db))
         .nest("/v1", v1)

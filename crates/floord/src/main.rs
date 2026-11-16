@@ -423,6 +423,12 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
 
     let app = server::app(
         server::AppParts {
+            packages: floor_packages::PackagesState {
+                db: db.clone(),
+                identity: identity.clone(),
+                public_url: cfg.server.public_url.clone(),
+                npm_scopes: cfg.packages.npm_scopes.clone(),
+            },
             ops,
             deploys,
             maps: maps.clone(),

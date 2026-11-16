@@ -40,6 +40,8 @@ pub struct Config {
     #[serde(default)]
     pub webhooks: WebhooksSection,
     #[serde(default)]
+    pub packages: PackagesSection,
+    #[serde(default)]
     pub deploys: DeploysSection,
     /// The container engine floord drives (apps, previews, map daemons).
     #[serde(default)]
@@ -100,6 +102,22 @@ pub struct WebhooksSection {
 pub struct ContainersSection {
     /// `unix:///run/podman/podman.sock`, a socket path, or `http://127.0.0.1:2375`.
     pub socket: Option<String>,
+}
+
+/// Floor's own package registries (Cargo and npm) at /packages/.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct PackagesSection {
+    /// npm scopes published here; everything else installs from npmjs.
+    pub npm_scopes: Vec<String>,
+}
+
+impl Default for PackagesSection {
+    fn default() -> Self {
+        Self {
+            npm_scopes: vec!["@inlights".into()],
+        }
+    }
 }
 
 /// Deploys from CI: sites, container apps and workers, with previews per pull request.
