@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-11-16)
+
+Published to Floor's own registry (`https://floor.inlights.ai/packages/npm/`) from now on,
+not npmjs.
 
 - **Fixed:** `workers.invoke` and every other call refuse `.` and `..` path segments, encoded
   (`%2e`) or not. Before, `workers.invoke('w', '/../../kv/x')` could reach another of the

@@ -353,8 +353,9 @@ async fn sends_signed_template_email(db: PgPool) {
     );
 
     // The product heard about each of the three sends.
+    // Written in the background: up to 5 s on a slow machine.
     let mut events = 0;
-    for _ in 0..50 {
+    for _ in 0..250 {
         events = sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM webhooks.events WHERE type = 'message.status'",
         )
@@ -367,12 +368,17 @@ async fn sends_signed_template_email(db: PgPool) {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(events, 3);
-    let data: Value = sqlx::query_scalar("SELECT data FROM webhooks.events WHERE type = 'message.status' ORDER BY created_at LIMIT 1")
-        .fetch_one(&db)
-        .await
-        .unwrap();
-    assert_eq!(data["status"], "sent");
-    assert_eq!(data["idempotency_key"], "fault-0217-3");
+    // The send that had an idempotency key reports it. (Not "the first event": the three can be
+    // written in the same instant, with no order between them.)
+    let keyed: Vec<Value> = sqlx::query_scalar(
+        "SELECT data FROM webhooks.events
+          WHERE type = 'message.status' AND data->>'idempotency_key' = 'fault-0217-3'",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(keyed.len(), 1, "one status event carries the key");
+    assert_eq!(keyed[0]["status"], "sent");
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

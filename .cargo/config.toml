@@ -1,0 +1,4 @@
+# Floor's own Cargo registry, where our crates are published (docs/packages.md).
+[registries.floor]
+index = "sparse+https://floor.inlights.ai/packages/cargo/"
+credential-provider = "cargo:token"

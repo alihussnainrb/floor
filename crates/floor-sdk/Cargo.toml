@@ -4,7 +4,7 @@ description = "Write Floor workers in Rust: WASI 0.2 components with Floor's KV,
 version = "0.1.0"
 edition = "2024"
 license = "UNLICENSED"
-publish = false
+publish = ["floor"]
 
 # Built for wasm32-wasip2 only, so it stays out of the main workspace.
 [workspace]
