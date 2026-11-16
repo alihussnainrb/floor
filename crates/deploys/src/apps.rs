@@ -431,11 +431,12 @@ fn outbound_hosts(settings: &Value) -> Option<Vec<String>> {
     })
 }
 
-/// What `IPAddressAllow` gets: localhost (its database, the engine, the local resolver), the
+/// What `IPAddressAllow` gets: loopback (its database, the engine, the local resolver), the
 /// machine's name servers, and each listed host's addresses as they resolve now. systemd keeps
 /// addresses, not names: a host that moves to new addresses is reached again after a restart.
 async fn outbound_allow(hosts: &[String]) -> Vec<String> {
-    let mut allow = vec!["localhost".to_owned()];
+    // Loopback as prefixes: `set-property` takes addresses only (not unit files' `localhost`).
+    let mut allow = vec!["127.0.0.0/8".to_owned(), "::1/128".to_owned()];
     let resolv = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
     allow.extend(
         resolv
@@ -741,7 +742,7 @@ mod tests {
     #[tokio::test]
     async fn outbound_takes_addresses_and_cidrs_as_they_are() {
         let allow = outbound_allow(&["10.1.2.3".into(), "192.168.0.0/16".into()]).await;
-        assert!(allow.contains(&"localhost".to_owned()));
+        assert!(allow.contains(&"127.0.0.0/8".to_owned()) && allow.contains(&"::1/128".to_owned()));
         assert!(allow.contains(&"10.1.2.3".to_owned()));
         assert!(allow.contains(&"192.168.0.0/16".to_owned()));
         assert_eq!(outbound_hosts(&serde_json::json!({})), None);

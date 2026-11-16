@@ -137,7 +137,7 @@ else
 fi
 apt-get install -y -q --no-install-recommends \
     postgresql-17 postgresql-17-postgis-3 postgresql-17-pgvector timescaledb-2-postgresql-17 \
-    pgbackrest "$kv_pkg" podman crun nftables aardvark-dns ffmpeg
+    pgbackrest "$kv_pkg" podman crun nftables aardvark-dns ffmpeg polkitd
 
 say "Ubuntu extras Floor doesn't use"
 # A cloud image starts snapd, multipath, ModemManager and the like: around 140 MB and some CPU

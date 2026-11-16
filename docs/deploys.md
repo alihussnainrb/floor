@@ -298,6 +298,16 @@ webhook_secret = "…"
 
 On a server, apps need `floor-app@.service` and its polkit rule, which install.sh puts in place.
 Without them floord leaves apps off (it never runs them unsandboxed on Linux).
+The rule needs polkitd (install.sh installs it; minimal images and WSL may not have it).
+
+To test the real sandbox on a laptop (WSL or Linux with systemd), `sudo bash
+deploy/dev/sandbox-setup.sh` once: it makes the floor user, installs `floor-app@` and
+`floor-migrate@` with their polkit rule, and a `floord-test.service` that runs floord as floor
+from `/opt/floor-test`, which you may restart without sudo. `sudo bash
+deploy/dev/sandbox-teardown.sh` removes all of it. Tested this way: migrations in
+`floor-migrate@`, apps as a DynamicUser with CPUQuota, MemoryMax and the outbound allow list,
+the engine over `/run/floor/link.sock`, swap, rollback, a failing migration keeping the old
+version, and an idle unit started again by a request (0.7 s).
 
 ## API
 
