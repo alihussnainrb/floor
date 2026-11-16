@@ -53,7 +53,7 @@ on:
         description: Where cargo installs the floor CLI from
         required: false
         type: string
-        default: https://github.com/inlights/floor
+        default: https://github.com/inlights3/floor
 
 permissions:
   id-token: write

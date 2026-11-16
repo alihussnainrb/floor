@@ -69,6 +69,7 @@ pub struct BuildEnvArgs {
 
 /// `floor.toml` at the top of a repo.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Manifest {
     project: String,
     /// The release's version (`sac-<version>+<commit>.floor`); else the backend crate's.
@@ -84,6 +85,7 @@ struct Manifest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SiteSpec {
     name: String,
     build: Option<String>,
@@ -97,6 +99,7 @@ struct SiteSpec {
 /// An app that isn't a framework backend: its built folder and how to start it. It listens on
 /// `$PORT`.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AppSpec {
     name: String,
     build: Option<String>,
@@ -112,6 +115,7 @@ struct AppSpec {
 
 /// `[backend]`: the crate next to floor.toml, built with `cargo build --release`.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BackendSpec {
     #[serde(default = "api")]
     name: String,
@@ -128,6 +132,7 @@ fn api() -> String {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WorkerSpec {
     name: String,
     build: Option<String>,
@@ -1090,4 +1095,27 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floor_toml_refuses_unknown_keys() {
+        let ok = r#"
+            project = "sac"
+            [[apps]]
+            name = "api"
+            dir = "dist/api"
+            run = "./sac-api"
+            hostname = "sac.inlights.ai/api"
+        "#;
+        let m: Manifest = toml::from_str(ok).unwrap();
+        assert_eq!(m.apps[0].hostname.as_deref(), Some("sac.inlights.ai/api"));
+        // `mount` belongs to [backend]; on an app it's a mistake, not something to drop quietly.
+        let typo = ok.replace("hostname =", "mount =");
+        let e = toml::from_str::<Manifest>(&typo).unwrap_err().to_string();
+        assert!(e.contains("mount"), "{e}");
+    }
 }
