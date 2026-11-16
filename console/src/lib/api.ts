@@ -1310,6 +1310,11 @@ export const api = {
   createAccessToken: (body: { name: string; scope: 'read' | 'write'; expires_in_days: number | null }) =>
     request<NewAccessToken>('POST', '/v1/access-tokens', body),
   revokeAccessToken: (id: string) => request<AccessToken>('DELETE', `/v1/access-tokens/${enc(id)}`),
+  packages: () => request<Package[]>('GET', '/v1/packages'),
+  package: (registry: PackageRegistry, name: string) =>
+    request<PackageDetail>('GET', `/v1/packages/${registry}/${enc(name)}`),
+  setYanked: (registry: PackageRegistry, name: string, version: string, yanked: boolean) =>
+    request<void>('POST', `/v1/packages/${registry}/${enc(name)}/versions/${enc(version)}/yank`, { yanked }),
   setAdminToken: (enabled: boolean) =>
     request<PlatformSettings>('PUT', '/v1/settings/admin-token', { enabled }),
 }
@@ -2103,4 +2108,34 @@ export const mapsApi = {
     request<{ days: number; usage: MapUsageRow[] }>('GET', `/v1/maps/usage${qs({ days })}`).then((r) => r.usage),
   versions: () => request<MapVersions>('GET', '/v1/maps/data'),
   useVersion: (version: string) => request<{ switching: MapSwitching }>('POST', `/v1/maps/data/${enc(version)}/use`),
+}
+
+// Packages: Floor's own Cargo and npm registries ---------------------------------------------
+
+export type PackageRegistry = 'cargo' | 'npm'
+
+export interface Package {
+  registry: PackageRegistry
+  name: string
+  description: string
+  latest: string | null
+  versions: number
+  updated_at: string
+}
+
+export interface PackageVersion {
+  version: string
+  size: number
+  sha256: string
+  yanked: boolean
+  published_by: string
+  published_at: string
+}
+
+export interface PackageDetail {
+  package: Package
+  versions: PackageVersion[]
+  /** npm's dist-tags: `latest`, `next`. */
+  tags: Record<string, string>
+  install: string
 }

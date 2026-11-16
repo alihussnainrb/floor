@@ -14,6 +14,7 @@ import {
   type LucideIcon,
   MapIcon,
   MessageSquareIcon,
+  PackageIcon,
   ScrollTextIcon,
   ServerIcon,
   SlidersHorizontalIcon,
@@ -130,6 +131,7 @@ export const floorGroups: NavGroup[] = [
   { id: 'backups', label: 'Backups', icon: ArchiveIcon, items: [{ label: 'Backups', to: paths.backups }] },
   { id: 'jobs', label: 'Jobs', icon: ClockIcon, items: [{ label: 'Jobs', to: paths.jobs }] },
   { id: 'maps', label: 'Maps', icon: MapIcon, items: [{ label: 'Maps', to: paths.maps }] },
+  { id: 'packages', label: 'Packages', icon: PackageIcon, items: [{ label: 'Packages', to: paths.packages }] },
   {
     id: 'watch',
     label: 'Watch',

@@ -321,14 +321,15 @@ pub async fn detail(s: &PackagesState, registry: &str, name: &str) -> Result<Pac
     let latest = latest(s, id, registry).await?;
     let install = match registry {
         PackageRegistry::Cargo => format!(
-            "# .cargo/config.toml\n[registries.floor]\nindex = \"sparse+{}/packages/cargo/\"\n\n# Cargo.toml\n{name} = {{ version = \"{}\", registry = \"floor\" }}",
+            "# .cargo/config.toml\n[registries.floor]\nindex = \"sparse+{}/packages/cargo/\"\ncredential-provider = \"cargo:token\"\n\n# Cargo.toml\n{name} = {{ version = \"{}\", registry = \"floor\" }}",
             s.base(),
             latest.as_deref().unwrap_or("*")
         ),
         PackageRegistry::Npm => {
             let scope = name.split('/').next().unwrap_or(name);
+            let host = s.base().split_once("://").map_or(s.base(), |(_, h)| h);
             format!(
-                "# .npmrc\n{scope}:registry={}/packages/npm/\n\nbun add {name}",
+                "# .npmrc\n{scope}:registry={}/packages/npm/\n//{host}/packages/npm/:_authToken=${{FLOOR_TOKEN}}\n\nbun add {name}",
                 s.base()
             )
         }
