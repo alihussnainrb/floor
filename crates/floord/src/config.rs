@@ -29,6 +29,9 @@ pub struct Config {
     pub gateway: Option<GatewayConfig>,
     #[serde(default)]
     pub runtime: RuntimeConfig,
+    /// The engine: product backends connect over the Floor link and get their triggers. Unset
+    /// turns it off.
+    pub engine: Option<EngineSection>,
     /// The media control plane over MediaMTX; unset turns it off.
     pub media: Option<MediaConfig>,
     #[serde(default)]
@@ -275,6 +278,14 @@ fn default_segment() -> String {
 
 fn default_weak_kbps() -> i64 {
     300
+}
+
+/// Product backends (native processes) and their link to floord (docs/engine.md).
+#[derive(Debug, Deserialize)]
+pub struct EngineSection {
+    /// Where backends connect: `unix:/run/floor/link.sock` on a server, `127.0.0.1:<port>` on a
+    /// laptop.
+    pub listen: String,
 }
 
 /// Workers (WebAssembly components) run inside floord.

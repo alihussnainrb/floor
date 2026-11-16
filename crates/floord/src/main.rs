@@ -174,6 +174,23 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let realtime = floor_realtime::RealtimeState::new(identity.clone())
         .with_ingest(data.clone())
         .with_webhooks(webhooks.clone());
+    // Product backends: they hear the broker's messages too, so the engine comes first.
+    let engine = floor_engine::EngineState::new(
+        db.clone(),
+        secrets.clone(),
+        std::sync::Arc::new(floor_engine::FloorServices {
+            db: db.clone(),
+            secrets: secrets.clone(),
+            realtime: realtime.clone(),
+            data: Some(data.clone()),
+            jobs: Some(jobs.clone()),
+        }),
+        floor_engine::EngineConfig::new(
+            cfg.engine
+                .as_ref()
+                .map_or_else(String::new, |e| e.listen.clone()),
+        ),
+    );
     // The MQTT broker, in this process: devices sign in with their Floor tokens.
     let broker = floor_mqtt::Broker::new(
         floor_mqtt::Config {
@@ -186,7 +203,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             ..floor_mqtt::Config::default()
         },
         std::sync::Arc::new(floor_realtime::DeviceAuth(identity.clone())),
-        floor_realtime::hooks(&realtime),
+        engine.wrap_hooks(floor_realtime::hooks(&realtime)),
         Some(db.clone()),
     );
     broker.start().await.context("starting the MQTT broker")?;
@@ -282,6 +299,15 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     .with_jobs(jobs.clone())
     .with_hub(realtime.hub.clone());
     runtime.start().await.context("starting workers")?;
+
+    if cfg.engine.is_some() {
+        let e = engine.clone();
+        tokio::spawn(async move {
+            if let Err(err) = floor_engine::serve(e).await {
+                tracing::error!(error = %err, "the engine stopped taking backends");
+            }
+        });
+    }
 
     let gateway =
         floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?
@@ -435,6 +461,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             settings,
             gateway: gateway.clone(),
             runtime,
+            engine,
             media,
             releases,
             ai,

@@ -1615,6 +1615,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "floor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "floor-link",
+ "floor-macros",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "matchit",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2 0.11.1",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "floor-ai"
 version = "0.1.0"
 dependencies = [
@@ -1652,6 +1676,14 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "floor-build"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1795,6 +1827,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "floor-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "floor-core",
+ "floor-data",
+ "floor-devices",
+ "floor-identity",
+ "floor-jobs",
+ "floor-link",
+ "floor-mqtt",
+ "floor-realtime",
+ "inlights-floor-api",
+ "metrics",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "floor-gateway"
 version = "0.1.0"
 dependencies = [
@@ -1871,6 +1930,27 @@ dependencies = [
  "tower",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "floor-link"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "floor-macros"
+version = "0.1.0"
+dependencies = [
+ "floor-build",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2182,6 +2262,7 @@ dependencies = [
  "floor-data",
  "floor-deploys",
  "floor-devices",
+ "floor-engine",
  "floor-gateway",
  "floor-identity",
  "floor-jobs",
@@ -2394,6 +2475,18 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "gate"
+version = "0.1.0"
+dependencies = [
+ "floor",
+ "floor-build",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]

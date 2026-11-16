@@ -1,0 +1,290 @@
+//! Running an app: routing requests (with their callers checked), and dispatching triggers.
+//! The server and the test harness both go through here.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use floor_link::{Call, Reply, Trigger, User};
+use http::{HeaderMap, Method};
+use sha2::{Digest, Sha256};
+
+use crate::Error;
+use crate::app::{App, Auth};
+use crate::cx::{Cx, FloorApi, Shared};
+use crate::handler::{BoxFuture, Request};
+use crate::response::{IntoResponse, Response};
+
+/// How long a checked token is believed before floord is asked again (sooner if it runs out).
+const USER_CACHE: Duration = Duration::from_secs(60);
+/// Tokens remembered at most.
+const USER_CACHE_MAX: usize = 10_000;
+
+pub(crate) struct Runtime {
+    pub app: App,
+    shared: Arc<Shared>,
+    router: matchit::Router<usize>,
+    /// Per path, the route index for each method.
+    endpoints: Vec<HashMap<Method, usize>>,
+    users: UserCache,
+}
+
+/// Checked tokens by their hash: who, and until when to believe it.
+type UserCache = Mutex<HashMap<[u8; 32], (Arc<User>, Instant)>>;
+
+impl Runtime {
+    pub fn new(
+        app: App,
+        project: String,
+        db: Option<sqlx::PgPool>,
+        floor: Arc<dyn FloorApi>,
+    ) -> Result<Self, String> {
+        app.check()?;
+        let mut router = matchit::Router::new();
+        let mut endpoints: Vec<HashMap<Method, usize>> = Vec::new();
+        let mut by_path: HashMap<&'static str, usize> = HashMap::new();
+        for (i, r) in app.routes.iter().enumerate() {
+            let at = match by_path.get(r.path) {
+                Some(at) => *at,
+                None => {
+                    let at = endpoints.len();
+                    endpoints.push(HashMap::new());
+                    router
+                        .insert(r.path, at)
+                        .map_err(|e| format!("route {}: {e}", r.path))?;
+                    by_path.insert(r.path, at);
+                    at
+                }
+            };
+            endpoints[at].insert(r.method.clone(), i);
+        }
+        let shared = Arc::new(Shared {
+            project,
+            db,
+            floor,
+            permissions: app.permissions.clone(),
+        });
+        Ok(Self {
+            app,
+            shared,
+            router,
+            endpoints,
+            users: Mutex::default(),
+        })
+    }
+
+    pub fn cx(&self, user: Option<Arc<User>>) -> Cx {
+        Cx {
+            shared: self.shared.clone(),
+            user,
+        }
+    }
+
+    /// The caller behind a bearer token, asking floord when it's not remembered.
+    async fn caller(&self, headers: &HeaderMap) -> Result<Option<Arc<User>>, Error> {
+        let Some(token) = headers
+            .get(http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| {
+                v.strip_prefix("Bearer ")
+                    .or_else(|| v.strip_prefix("bearer "))
+            })
+        else {
+            return Ok(None);
+        };
+        let key: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+        let now = Instant::now();
+        if let Some((u, until)) = self.users.lock().expect("users").get(&key)
+            && *until > now
+        {
+            return Ok(Some(u.clone()));
+        }
+        let user = match self
+            .shared
+            .floor
+            .call(Call::VerifyUser {
+                token: token.to_owned(),
+            })
+            .await
+        {
+            Ok(Reply::User(u)) => Arc::new(u),
+            Ok(_) | Err(_) => return Err(Error::Unauthorized("the token isn't valid".into())),
+        };
+        let left = user.expires_at - time_now();
+        let until = now + USER_CACHE.min(Duration::from_secs(left.max(0) as u64));
+        let mut users = self.users.lock().expect("users");
+        if users.len() >= USER_CACHE_MAX {
+            users.retain(|_, (_, t)| *t > now);
+            if users.len() >= USER_CACHE_MAX {
+                users.clear();
+            }
+        }
+        users.insert(key, (user.clone(), until));
+        Ok(Some(user))
+    }
+
+    pub async fn http(
+        self: &Arc<Self>,
+        method: Method,
+        path: &str,
+        query: &str,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let Ok(m) = self.router.at(path) else {
+            return Error::not_found("no such route").into_response();
+        };
+        let Some(&i) = self.endpoints[*m.value].get(&method) else {
+            let allowed: Vec<&str> = self.endpoints[*m.value]
+                .keys()
+                .map(Method::as_str)
+                .collect();
+            return Response::json(
+                405,
+                &serde_json::json!({ "error": format!("{method} isn't served here") }),
+            )
+            .header("allow", &allowed.join(", "));
+        };
+        let params: Vec<(String, String)> = m
+            .params
+            .iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let route = &self.app.routes[i];
+
+        let user = match self.caller(&headers).await {
+            Ok(u) => u,
+            Err(e) if route.auth != Auth::Public => return e.into_response(),
+            Err(_) => None,
+        };
+        let allowed = match (route.auth, &user) {
+            (Auth::Public, _) => Ok(()),
+            (_, None) => Err(Error::Unauthorized("sign in first".into())),
+            (Auth::SignedIn, Some(_)) => Ok(()),
+            (Auth::Roles(roles), Some(u))
+                if u.roles.iter().any(|r| roles.contains(&r.as_str())) =>
+            {
+                Ok(())
+            }
+            (Auth::Roles(_), Some(_)) => Err(Error::forbidden("your role doesn't allow this")),
+            (Auth::Can(p), Some(u)) if self.shared.permissions.allows(&u.roles, p) => Ok(()),
+            (Auth::Can(p), Some(_)) => Err(Error::forbidden(format!("you may not {p}"))),
+        };
+        if let Err(e) = allowed {
+            return e.into_response();
+        }
+
+        let req = Request {
+            method,
+            path: path.to_owned(),
+            query: query.to_owned(),
+            headers,
+            params,
+            body,
+        };
+        let fut = (route.handler)(self.cx(user), req);
+        // On its own task, so a panic is a 500, not the backend gone.
+        match tokio::spawn(fut).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(path, error = %e, "a handler panicked");
+                Error::Internal(anyhow::anyhow!("handler panicked")).into_response()
+            }
+        }
+    }
+
+    /// Runs the trigger's handler; `Err` is what the ack reports.
+    pub async fn trigger(self: &Arc<Self>, t: Trigger) -> Result<(), String> {
+        let project = self.shared.project.clone();
+        let cx = self.cx(None);
+        let fut: BoxFuture<Result<(), String>> = match &t {
+            Trigger::Mqtt { topic, .. } => {
+                let rel = topic.strip_prefix(&format!("{project}/")).unwrap_or(topic);
+                let (_, h) = self
+                    .app
+                    .mqtt
+                    .iter()
+                    .find(|(f, _)| topic_matches(f, rel))
+                    .ok_or_else(|| format!("no handler for {topic}"))?;
+                h(cx, &project, &t)
+            }
+            Trigger::Tick { name } => {
+                let (_, _, h) = self
+                    .app
+                    .every
+                    .iter()
+                    .find(|(n, _, _)| n == name)
+                    .ok_or_else(|| format!("no tick {name:?}"))?;
+                h(cx)
+            }
+            Trigger::Job { queue, .. } => {
+                let (_, _, h) = self
+                    .app
+                    .jobs
+                    .iter()
+                    .find(|(q, _, _)| q == queue)
+                    .ok_or_else(|| format!("no handler for jobs on {queue:?}"))?;
+                h(cx, &project, &t)
+            }
+            Trigger::Device { event, .. } => {
+                let handlers: Vec<_> = self
+                    .app
+                    .device
+                    .iter()
+                    .filter(|(evs, _)| evs.is_empty() || evs.iter().any(|e| e == event))
+                    .map(|(_, h)| h(cx.clone(), &project, &t))
+                    .collect();
+                Box::pin(async move {
+                    for h in handlers {
+                        h.await?;
+                    }
+                    Ok(())
+                })
+            }
+        };
+        match tokio::spawn(fut).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(error = %e, "a trigger handler panicked");
+                Err("the handler panicked".into())
+            }
+        }
+    }
+}
+
+fn time_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// MQTT topic matching: `+` is one level, `#` the rest.
+pub(crate) fn topic_matches(filter: &str, topic: &str) -> bool {
+    let mut f = filter.split('/');
+    let mut t = topic.split('/');
+    loop {
+        match (f.next(), t.next()) {
+            (Some("#"), _) => return true,
+            (Some("+"), Some(_)) => {}
+            (Some(a), Some(b)) if a == b => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::topic_matches;
+
+    #[test]
+    fn topics() {
+        assert!(topic_matches("+/events", "dev-1/events"));
+        assert!(!topic_matches("+/events", "dev-1/events/x"));
+        assert!(topic_matches("#", "a/b/c"));
+        assert!(topic_matches("dev-1/#", "dev-1/health/cpu"));
+        assert!(!topic_matches("dev-2/#", "dev-1/health"));
+    }
+}

@@ -1,0 +1,246 @@
+//! The framework's attributes, parsed the same way by the build step and by `floor-macros`.
+//!
+//! ```text
+//! #[get(public)]  #[get(signed_in)]  #[get(role = "admin")]  #[get(roles = "admin, guard")]
+//! #[get(can = "visits:read")]        (also post, put, patch, delete)
+//! #[mqtt("+/events")]                MQTT messages inside the project's prefix
+//! #[every("30s")]                    a tick: ms, s, m or h; 100 ms or more
+//! #[device(online, offline)]         device events; no list means all
+//! #[job(queue = "receipts", concurrency = 4)]
+//! #[background]                      a long-running task in the live version
+//! ```
+
+use proc_macro2::TokenStream;
+use syn::parse::Parser;
+use syn::{LitInt, LitStr};
+
+/// The attributes the build step looks for.
+pub const NAMES: &[&str] = &[
+    "get",
+    "post",
+    "put",
+    "patch",
+    "delete",
+    "mqtt",
+    "every",
+    "device",
+    "job",
+    "background",
+];
+
+const METHODS: &[&str] = &["get", "post", "put", "patch", "delete"];
+const DEVICE_EVENTS: &[&str] = &["online", "offline", "health", "config", "command"];
+
+/// Who may call a route.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Auth {
+    Public,
+    SignedIn,
+    Roles(Vec<String>),
+    /// `resource:action`, from `permissions.rs`.
+    Can(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    Route {
+        method: String,
+        auth: Auth,
+    },
+    Mqtt(String),
+    /// Milliseconds.
+    Every(u64),
+    Device(Vec<String>),
+    Job {
+        queue: String,
+        concurrency: u16,
+    },
+    Background,
+}
+
+fn err(msg: impl std::fmt::Display) -> syn::Error {
+    syn::Error::new(proc_macro2::Span::call_site(), msg)
+}
+
+/// Parses `#[name(tokens)]`.
+pub fn parse(name: &str, tokens: TokenStream) -> syn::Result<Kind> {
+    if METHODS.contains(&name) {
+        return Ok(Kind::Route {
+            method: name.to_owned(),
+            auth: route_auth(tokens)?,
+        });
+    }
+    match name {
+        "mqtt" => {
+            let filter: LitStr =
+                syn::parse2(tokens).map_err(|_| err("write #[mqtt(\"+/events\")]"))?;
+            let f = filter.value();
+            if f.is_empty() || f.starts_with('/') || f.starts_with('$') {
+                return Err(err(format!("{f:?} isn't a filter inside the project")));
+            }
+            Ok(Kind::Mqtt(f))
+        }
+        "every" => {
+            let d: LitStr = syn::parse2(tokens).map_err(|_| err("write #[every(\"30s\")]"))?;
+            let ms = duration_ms(&d.value()).map_err(err)?;
+            if ms < 100 {
+                return Err(err("ticks are 100 ms or more"));
+            }
+            Ok(Kind::Every(ms))
+        }
+        "device" => {
+            let mut events = Vec::new();
+            syn::meta::parser(|m| {
+                let e = m
+                    .path
+                    .get_ident()
+                    .map(|i| i.to_string())
+                    .unwrap_or_default();
+                if !DEVICE_EVENTS.contains(&e.as_str()) {
+                    return Err(m.error(format!(
+                        "{e:?} isn't a device event ({})",
+                        DEVICE_EVENTS.join(", ")
+                    )));
+                }
+                events.push(e);
+                Ok(())
+            })
+            .parse2(tokens)?;
+            Ok(Kind::Device(events))
+        }
+        "job" => {
+            let (mut queue, mut concurrency) = (None, 1u16);
+            syn::meta::parser(|m| {
+                if m.path.is_ident("queue") {
+                    queue = Some(m.value()?.parse::<LitStr>()?.value());
+                    Ok(())
+                } else if m.path.is_ident("concurrency") {
+                    concurrency = m.value()?.parse::<LitInt>()?.base10_parse()?;
+                    Ok(())
+                } else {
+                    Err(m.error("#[job] takes queue = \"…\" and concurrency = n"))
+                }
+            })
+            .parse2(tokens)?;
+            let queue = queue.ok_or_else(|| err("#[job] needs queue = \"…\""))?;
+            if !(1..=64).contains(&concurrency) {
+                return Err(err("concurrency is 1-64"));
+            }
+            Ok(Kind::Job { queue, concurrency })
+        }
+        "background" => {
+            if !tokens.is_empty() {
+                return Err(err("#[background] takes nothing"));
+            }
+            Ok(Kind::Background)
+        }
+        other => Err(err(format!("#[{other}] isn't a Floor attribute"))),
+    }
+}
+
+fn route_auth(tokens: TokenStream) -> syn::Result<Auth> {
+    let mut auth = None;
+    syn::meta::parser(|m| {
+        let a = if m.path.is_ident("public") {
+            Auth::Public
+        } else if m.path.is_ident("signed_in") {
+            Auth::SignedIn
+        } else if m.path.is_ident("role") || m.path.is_ident("roles") {
+            let list = m.value()?.parse::<LitStr>()?.value();
+            let roles: Vec<String> = list
+                .split(',')
+                .map(|r| r.trim().to_owned())
+                .filter(|r| !r.is_empty())
+                .collect();
+            if roles.is_empty() {
+                return Err(m.error("name at least one role"));
+            }
+            Auth::Roles(roles)
+        } else if m.path.is_ident("can") {
+            let p = m.value()?.parse::<LitStr>()?.value();
+            match p.split_once(':') {
+                Some((r, a)) if !r.is_empty() && !a.is_empty() && !a.contains(':') => Auth::Can(p),
+                _ => return Err(m.error(format!("{p:?} isn't resource:action"))),
+            }
+        } else {
+            return Err(m.error(
+                "say who may call it: public, signed_in, role = \"…\" or can = \"resource:action\"",
+            ));
+        };
+        if auth.replace(a).is_some() {
+            return Err(m.error("say who may call it once"));
+        }
+        Ok(())
+    })
+    .parse2(tokens)?;
+    auth.ok_or_else(|| {
+        err("say who may call it: public, signed_in, role = \"…\" or can = \"resource:action\"")
+    })
+}
+
+/// `500ms`, `30s`, `5m`, `1h` in milliseconds.
+pub fn duration_ms(s: &str) -> Result<u64, String> {
+    let s = s.trim();
+    let (num, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
+    let n: u64 = num
+        .parse()
+        .map_err(|_| format!("{s:?} isn't a duration like 30s"))?;
+    let mul = match unit {
+        "ms" => 1,
+        "s" => 1000,
+        "m" => 60_000,
+        "h" => 3_600_000,
+        _ => return Err(format!("{s:?} isn't a duration like 30s (ms, s, m or h)")),
+    };
+    Ok(n * mul)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    fn ts(s: &str) -> TokenStream {
+        TokenStream::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn routes() {
+        assert_eq!(
+            parse("get", ts("public")).unwrap(),
+            Kind::Route {
+                method: "get".into(),
+                auth: Auth::Public
+            }
+        );
+        assert_eq!(
+            parse("post", ts("roles = \"admin, guard\"")).unwrap(),
+            Kind::Route {
+                method: "post".into(),
+                auth: Auth::Roles(vec!["admin".into(), "guard".into()])
+            }
+        );
+        assert!(parse("get", ts("")).is_err());
+        assert!(parse("get", ts("public, signed_in")).is_err());
+        assert!(parse("get", ts("can = \"nope\"")).is_err());
+    }
+
+    #[test]
+    fn triggers() {
+        assert_eq!(parse("every", ts("\"2s\"")).unwrap(), Kind::Every(2000));
+        assert_eq!(
+            parse("job", ts("queue = \"r\"")).unwrap(),
+            Kind::Job {
+                queue: "r".into(),
+                concurrency: 1
+            }
+        );
+        assert_eq!(parse("device", ts("")).unwrap(), Kind::Device(vec![]));
+        assert_eq!(parse("background", ts("")).unwrap(), Kind::Background);
+        assert!(parse("mqtt", ts("\"$SYS/#\"")).is_err());
+        assert!(parse("job", ts("concurrency = 2")).is_err());
+        assert_eq!(duration_ms("500ms").unwrap(), 500);
+        assert_eq!(duration_ms("1h").unwrap(), 3_600_000);
+        assert!(duration_ms("5").is_err());
+    }
+}

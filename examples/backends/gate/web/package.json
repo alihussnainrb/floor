@@ -1,0 +1,13 @@
+{
+  "name": "gate-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "gen": "cargo run -q -p gate -- --ts src/floor.gen.ts --zod src/floor.zod.ts --openapi openapi.json",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "5.6.3",
+    "zod": "3.23.8"
+  }
+}

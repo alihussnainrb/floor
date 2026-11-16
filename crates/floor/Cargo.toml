@@ -1,0 +1,29 @@
+[package]
+name = "floor"
+description = "The Floor framework: product backends as files, run by floord (docs/framework.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+floor-link.workspace = true
+floor-macros.workspace = true
+
+anyhow.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["server-graceful", "http1", "tokio"] }
+matchit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "net", "time", "sync"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

@@ -27,6 +27,11 @@ valkey_url = "redis://:floor-dev@127.0.0.1:6379"
 # The gateway's MQTTS (8883) passes here; MQTT over WebSocket is /mqtt on floord's listener.
 listen = "127.0.0.1:1883"
 
+[engine]
+# Product backends connect here over the Floor link (docs/engine.md). A server uses
+# unix:/run/floor/link.sock.
+listen = "127.0.0.1:7811"
+
 [data.backups]
 repository = "Dev volume pgbackrest-repo (encrypted)"
 
