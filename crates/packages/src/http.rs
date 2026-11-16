@@ -23,7 +23,7 @@ pub fn operator_router(state: PackagesState) -> Router {
     Router::new()
         .route("/packages", get(list))
         // npm names have a slash (`@inlights/sdk`): sent as `@inlights%2Fsdk`.
-        .route("/packages/{registry}/{name}", get(detail))
+        .route("/packages/{registry}/{name}", get(detail).delete(remove))
         .route(
             "/packages/{registry}/{name}/versions/{version}/yank",
             post(yank),
@@ -40,6 +40,16 @@ async fn detail(
     Path((registry, name)): Path<(String, String)>,
 ) -> Result<Json<PackageDetail>> {
     Ok(Json(crate::detail(&s, &registry, &name).await?))
+}
+
+/// Removes the package with all its versions and files (the audit log keeps who did it).
+async fn remove(
+    State(s): State<PackagesState>,
+    Path((registry, name)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    let registry = crate::parse_registry(&registry)?;
+    crate::delete(&s, registry, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn yank(

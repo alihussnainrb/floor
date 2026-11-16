@@ -22,6 +22,9 @@ Everything is kept in floord's database, the files too: they're small (a crate o
 50 MB at most), go out with the database's backups, and a version is never listed without its
 file. A published version never changes; publish a new one. Yanking a version keeps it
 installable for lockfiles that have it, but nothing new picks it.
+Deleting a package (Delete on its page in the console, or `DELETE
+/v1/packages/{registry}/{name}`) removes every version and file for good: anything that still
+names it stops building, so it's for packages nobody should use.
 
 ## Rust
 
@@ -64,9 +67,6 @@ macros), which nobody adds themselves. Publish `floor-macros` first, then `floor
 version in its Cargo.toml (`publish = ["floor"]`). The CLI from here:
 `cargo install floor --registry floor --features cli`. A backend
 `floor new` makes depends on it from here.
-
-The crates it replaced (`floor-build`, `floor-link`, `floor-sdk`, `inlights-floor`,
-`inlights-floor-api`) are yanked: lockfiles that have them still build, nothing new picks them.
 
 `-` and `_` count as the same in crate names, as on crates.io: `floor_macros` can't be
 published next to `floor-macros`.

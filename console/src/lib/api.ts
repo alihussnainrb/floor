@@ -1313,6 +1313,9 @@ export const api = {
   packages: () => request<Package[]>('GET', '/v1/packages'),
   package: (registry: PackageRegistry, name: string) =>
     request<PackageDetail>('GET', `/v1/packages/${registry}/${enc(name)}`),
+  /** Removes the package, every version and file: lockfiles that name it stop building. */
+  deletePackage: (registry: PackageRegistry, name: string) =>
+    request<void>('DELETE', `/v1/packages/${registry}/${enc(name)}`),
   setYanked: (registry: PackageRegistry, name: string, version: string, yanked: boolean) =>
     request<void>('POST', `/v1/packages/${registry}/${enc(name)}/versions/${enc(version)}/yank`, { yanked }),
   setAdminToken: (enabled: boolean) =>

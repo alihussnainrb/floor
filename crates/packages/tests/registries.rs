@@ -189,6 +189,47 @@ async fn cargo_registry(db: PgPool) {
     assert_eq!(list[0]["name"], "floor-sdk");
     assert_eq!(list[0]["latest"], "0.1.0");
     assert_eq!(list[0]["versions"], 2);
+
+    // Deleted: gone from the console, the index and the downloads.
+    let admin = format!("Bearer {ADMIN}");
+    let (status, _) = send(
+        &app,
+        Method::DELETE,
+        "/v1/packages/cargo/floor-sdk",
+        Some(&admin),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = send(&app, Method::GET, "/v1/packages", Some(&admin), vec![]).await;
+    assert_eq!(json_of(&body), json!([]));
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        "/packages/cargo/fl/oo/floor-sdk",
+        auth,
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        "/packages/cargo/api/v1/crates/floor-sdk/0.1.0/download",
+        auth,
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &app,
+        Method::DELETE,
+        "/v1/packages/cargo/floor-sdk",
+        Some(&admin),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 fn hex_sha256(b: &[u8]) -> String {

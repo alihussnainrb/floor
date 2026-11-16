@@ -1,6 +1,7 @@
 import { ArrowLeftIcon } from 'lucide-react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 
+import { useConfirm } from '@/components/Confirm'
 import { CopyBlock } from '@/components/CopyBlock'
 import { useDocumentTitle } from '@/lib/media'
 import { Alert } from '@/components/ui/alert'
@@ -9,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { errorMessage, type PackageRegistry, type PackageVersion } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { usePackage, useSetYanked, useSettings } from '@/lib/queries'
+import { useDeletePackage, usePackage, useSetYanked, useSettings } from '@/lib/queries'
 import { formatBytes, formatWhen } from '@/lib/utils'
 
 function VersionRow({
@@ -79,6 +80,9 @@ export function PackageDetailPage() {
   const name = params.name ?? ''
   const q = usePackage(registry, name)
   const yank = useSetYanked(registry, name)
+  const remove = useDeletePackage(registry, name)
+  const confirm = useConfirm()
+  const navigate = useNavigate()
   useDocumentTitle(name)
   const d = q.data
   const tagsOf = (version: string) =>
@@ -154,6 +158,34 @@ export function PackageDetailPage() {
             <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-subtle">
               A yanked version still installs for lockfiles that have it, but nothing new picks it.
             </p>
+          </Card>
+          <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-[15px] font-bold text-ink">Delete this package</span>
+              <span className="text-[13px] text-subtle">
+                Every version and file goes. Anything that still names it stops building; yank a version instead to keep those
+                working.
+              </span>
+            </div>
+            <Button
+              variant="danger-outline"
+              disabled={remove.isPending}
+              onClick={() =>
+                void confirm({
+                  title: `Delete ${d.package.name}?`,
+                  description: `Its ${d.versions.length === 1 ? 'version' : `${d.versions.length} versions`} and files are removed for good, and lockfiles that name it stop building.`,
+                  confirmLabel: 'Delete package',
+                  destructive: true,
+                  typeToConfirm: d.package.name,
+                  onConfirm: async () => {
+                    await remove.mutateAsync()
+                    navigate(paths.packages, { replace: true })
+                  },
+                })
+              }
+            >
+              Delete package
+            </Button>
           </Card>
         </>
       ) : null}

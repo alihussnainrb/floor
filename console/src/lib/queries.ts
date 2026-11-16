@@ -1230,6 +1230,14 @@ export function usePackage(registry: PackageRegistry, name: string) {
   return useQuery({ queryKey: ['packages', registry, name], queryFn: () => api.package(registry, name) })
 }
 
+export function useDeletePackage(registry: PackageRegistry, name: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.deletePackage(registry, name),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['packages'] }),
+  })
+}
+
 export function useSetYanked(registry: PackageRegistry, name: string) {
   const qc = useQueryClient()
   return useMutation({

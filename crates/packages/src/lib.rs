@@ -412,6 +412,20 @@ pub async fn set_yanked(
     Ok(())
 }
 
+/// Removes a package: every version, tag and file. Unlike yanking, lockfiles that name one of
+/// its versions stop building, so it's for packages nobody should have (replaced, published by
+/// mistake).
+pub async fn delete(s: &PackagesState, registry: PackageRegistry, name: &str) -> Result<()> {
+    let id = find(s, registry, name)
+        .await?
+        .ok_or_else(|| Error::not_found(format!("no package {name}")))?;
+    sqlx::query("DELETE FROM packages.packages WHERE id = $1")
+        .bind(id)
+        .execute(&s.db)
+        .await?;
+    Ok(())
+}
+
 /// How Cargo wants errors: `{"errors": [{"detail": "…"}]}` with the status.
 pub(crate) fn cargo_error(e: Error) -> Response {
     let status = e.clone_status();
