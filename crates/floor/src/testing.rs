@@ -89,6 +89,8 @@ impl FloorApi for FakeFloor {
 #[derive(Debug, Clone)]
 pub struct TestResponse {
     pub status: u16,
+    /// Lower-case names.
+    pub headers: Vec<(String, String)>,
     pub body: Bytes,
 }
 
@@ -96,6 +98,14 @@ impl TestResponse {
     pub fn json<T: DeserializeOwned>(&self) -> T {
         serde_json::from_slice(&self.body)
             .unwrap_or_else(|e| panic!("not the JSON expected ({e}): {}", self.text()))
+    }
+
+    /// A response header, by its lower-case name.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 
     pub fn text(&self) -> String {
@@ -221,10 +231,29 @@ impl TestApp {
         token: Option<&str>,
         json: Option<serde_json::Value>,
     ) -> TestResponse {
+        self.send_with(method, path_and_query, token, &[], json)
+            .await
+    }
+
+    /// [`send`](Self::send) with request headers (`If-None-Match`, …).
+    pub async fn send_with(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        token: Option<&str>,
+        extra: &[(&str, &str)],
+        json: Option<serde_json::Value>,
+    ) -> TestResponse {
         let (path, query) = path_and_query
             .split_once('?')
             .unwrap_or((path_and_query, ""));
         let mut headers = HeaderMap::new();
+        for (k, v) in extra {
+            headers.insert(
+                http::header::HeaderName::from_bytes(k.as_bytes()).expect("a header name"),
+                HeaderValue::from_str(v).expect("a header value"),
+            );
+        }
         if let Some(t) = token {
             headers.insert(
                 http::header::AUTHORIZATION,
@@ -244,6 +273,11 @@ impl TestApp {
         let r = self.rt.http(method, path, query, headers, body).await;
         TestResponse {
             status: r.status,
+            headers: r
+                .headers
+                .iter()
+                .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+                .collect(),
             body: r.body,
         }
     }
