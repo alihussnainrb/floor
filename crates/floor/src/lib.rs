@@ -34,7 +34,7 @@ pub mod types;
 // So the derive's `::floor::…` paths work inside this crate too.
 extern crate self as floor;
 
-pub use app::{App, Auth, Permissions};
+pub use app::{App, Auth, Limits, Permissions};
 pub use cx::{Cx, FloorApi};
 pub use error::{Error, OrNotFound, Result};
 pub use floor_link::User;

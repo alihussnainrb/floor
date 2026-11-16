@@ -22,7 +22,8 @@ pub struct Vehicle {
     allowed: bool,
 }
 
-#[post(can = "vehicles:write")]
+// A plate and a few fields: a small body is enough, and a short time.
+#[post(can = "vehicles:write", body = "16kb", timeout = "10s")]
 pub async fn post(cx: Cx, Json(v): Json<NewVehicle>) -> Result<Created<Vehicle>> {
     if loose(&v.plate).len() < 3 {
         return Err(Error::bad_request("that isn't a plate"));

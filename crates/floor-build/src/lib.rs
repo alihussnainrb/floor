@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-pub use attrs::{Auth, Kind};
+pub use attrs::{Auth, Kind, Limits};
 
 /// What the build found: for `--describe` and the generated code.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,11 +138,27 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
     for f in &found {
         let h = &f.handler;
         let line = match &f.kind {
-            Kind::Route { method, auth } => format!(
+            Kind::Route {
+                method,
+                auth,
+                limits,
+            } if *limits == Limits::default() => format!(
                 "app.route(::floor::Method::{}, {:?}, {}, {h});",
                 method.to_uppercase(),
                 f.path.as_deref().unwrap_or("/"),
                 auth_code(auth)
+            ),
+            Kind::Route {
+                method,
+                auth,
+                limits,
+            } => format!(
+                "app.route_with(::floor::Method::{}, {:?}, {}, ::floor::Limits {{ body: {:?}, timeout_ms: {:?} }}, {h});",
+                method.to_uppercase(),
+                f.path.as_deref().unwrap_or("/"),
+                auth_code(auth),
+                limits.body,
+                limits.timeout_ms
             ),
             Kind::Mqtt(filter) => format!("app.mqtt({filter:?}, {h});"),
             Kind::Every(ms) => format!("app.every({:?}, {ms}, {h});", tick_name(h)),

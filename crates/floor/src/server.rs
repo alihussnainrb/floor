@@ -31,8 +31,6 @@ use crate::cx::FloorApi;
 use crate::handler::{BoxFuture, Stop};
 use crate::runtime::Runtime;
 
-/// The largest request body.
-const MAX_BODY: usize = 1024 * 1024;
 /// How long a stopping backend waits for what's in flight.
 const DRAIN_WITHIN: Duration = Duration::from_secs(30);
 
@@ -473,10 +471,15 @@ async fn handle(
     req: hyper::Request<hyper::body::Incoming>,
 ) -> hyper::Response<Full<Bytes>> {
     let (parts, body) = req.into_parts();
-    let body = match Limited::new(body, MAX_BODY).collect().await {
+    // The route's own limit, before the body is read.
+    let max = rt.body_limit(&parts.method, parts.uri.path());
+    let body = match Limited::new(body, max).collect().await {
         Ok(b) => b.to_bytes(),
         Err(_) => {
-            return to_hyper(crate::Response::new(413, "the request body is over 1 MiB"));
+            return to_hyper(crate::Response::json(
+                413,
+                &serde_json::json!({ "error": format!("the request body is over {} KiB", max >> 10) }),
+            ));
         }
     };
     let path = parts.uri.path().to_owned();

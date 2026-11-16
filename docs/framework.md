@@ -95,6 +95,11 @@ pub async fn get(cx: Cx, Path(id): Path<i64>) -> Result<Json<Visit>> {
 | `#[get(can = "visits:read")]` | the roles `permissions.rs` allows for it |
 | `#[post(device)]` | the project's devices, by the token Floor's device protocol gave them; `cx.device()` is the caller's hardware id. A device token is refused on every other kind of route |
 
+**Limits:** a request body is at most 1 MiB and a handler has 60 s, unless the route says
+otherwise: `#[post(can = "files:write", body = "20mb", timeout = "2m")]` (bodies 1kb to 1gb,
+times 1s to 30m). Over the body limit is a 413 before the body is read; past the time, the
+handler is stopped and the caller gets a 504.
+
 A token is checked by floord over the link (`VerifyUser`): Floor's signature, unexpired, and
 **for this project**. The answer is remembered for a minute, or less if the token runs out
 sooner. No token, or a token floord doesn't vouch for, is a 401; a valid token without the
@@ -399,5 +404,4 @@ async fn a_known_plate_opens_the_gate() {
 - **Smaller gaps:**
   - compile-time-checked queries (sqlx's `query!` works with its offline data; nothing
     generates it yet);
-  - request size and time limits per route;
   - signed-in WebSockets.

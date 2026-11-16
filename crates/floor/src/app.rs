@@ -61,10 +61,34 @@ impl Permissions {
     }
 }
 
+/// A route's request limits (`#[post(…, body = "10mb", timeout = "2m")]`); unset ones are the
+/// defaults, [`Limits::BODY`] and [`Limits::TIMEOUT_MS`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub body: Option<u64>,
+    pub timeout_ms: Option<u64>,
+}
+
+impl Limits {
+    /// The largest request body by default: 1 MiB.
+    pub const BODY: u64 = 1 << 20;
+    /// How long a handler may take by default: 60 s.
+    pub const TIMEOUT_MS: u64 = 60_000;
+
+    pub fn body(&self) -> usize {
+        self.body.unwrap_or(Self::BODY) as usize
+    }
+
+    pub fn timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.timeout_ms.unwrap_or(Self::TIMEOUT_MS))
+    }
+}
+
 pub(crate) struct Route {
     pub method: Method,
     pub path: &'static str,
     pub auth: Auth,
+    pub limits: Limits,
     pub handler: HttpFn,
     pub inputs: Vec<Input>,
     pub output: Output,
@@ -114,12 +138,27 @@ impl App {
     where
         H: Handler<T>,
     {
+        self.route_with(method, path, auth, Limits::default(), h);
+    }
+
+    /// A route with its own body size or time limit.
+    pub fn route_with<H, T>(
+        &mut self,
+        method: Method,
+        path: &'static str,
+        auth: Auth,
+        limits: Limits,
+        h: H,
+    ) where
+        H: Handler<T>,
+    {
         let (inputs, output) = <H as Handler<T>>::describe(&mut self.types);
         let handler: HttpFn = Arc::new(move |cx, req| h.clone().call(cx, req));
         self.routes.push(Route {
             method,
             path,
             auth,
+            limits,
             handler,
             inputs,
             output,
@@ -282,6 +321,7 @@ impl App {
             "version": self.version,
             "routes": self.routes.iter().map(|r| json!({
                 "method": r.method.as_str(), "path": r.path, "auth": auth(&r.auth), "inputs": r.inputs, "output": r.output,
+                "body_limit": r.limits.body(), "timeout_ms": r.limits.timeout().as_millis() as u64,
             })).collect::<Vec<_>>(),
             "channels": self.channels.iter().map(|c| json!({ "name": c.name, "message": c.message })).collect::<Vec<_>>(),
             "types": self.types.types,

@@ -177,6 +177,9 @@ impl Runtime {
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect();
         let route = &self.app.routes[i];
+        if body.len() > route.limits.body() {
+            return body_too_large(route.limits.body());
+        }
 
         let user = match self.caller(&headers).await {
             Ok(u) => u,
@@ -215,14 +218,36 @@ impl Runtime {
             body,
         };
         let fut = (route.handler)(self.cx(user), req);
-        // On its own task, so a panic is a 500, not the backend gone.
-        match tokio::spawn(fut).await {
-            Ok(r) => r,
-            Err(e) => {
+        // On its own task, so a panic is a 500, not the backend gone; past its time, a 504.
+        let limit = route.limits.timeout();
+        let task = tokio::spawn(fut);
+        let abort = task.abort_handle();
+        match tokio::time::timeout(limit, task).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
                 tracing::error!(path, error = %e, "a handler panicked");
                 Error::Internal(anyhow::anyhow!("handler panicked")).into_response()
             }
+            Err(_) => {
+                abort.abort();
+                tracing::warn!(path, "a handler took longer than {} ms", limit.as_millis());
+                Response::json(
+                    504,
+                    &serde_json::json!({ "error": format!("this took longer than {} s", limit.as_secs()) }),
+                )
+            }
         }
+    }
+
+    /// The largest body the route for `method path` takes, before it's read.
+    pub fn body_limit(&self, method: &Method, path: &str) -> usize {
+        self.router
+            .at(path)
+            .ok()
+            .and_then(|m| self.endpoints[*m.value].get(method).copied())
+            .map_or(crate::Limits::BODY as usize, |i| {
+                self.app.routes[i].limits.body()
+            })
     }
 
     /// Runs the trigger's handler; `Err` is what the ack reports.
@@ -321,6 +346,18 @@ pub(crate) fn topic_matches(filter: &str, topic: &str) -> bool {
             _ => return false,
         }
     }
+}
+
+fn body_too_large(limit: usize) -> Response {
+    let size = if limit >= 1 << 20 {
+        format!("{} MiB", limit >> 20)
+    } else {
+        format!("{} KiB", limit >> 10)
+    };
+    Response::json(
+        413,
+        &serde_json::json!({ "error": format!("the request body is over {size}") }),
+    )
 }
 
 #[cfg(test)]

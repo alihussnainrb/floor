@@ -43,11 +43,21 @@ pub enum Auth {
     Device,
 }
 
+/// A route's request limits beyond the defaults (1 MiB, 60 s).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// The largest request body, in bytes (`body = "10mb"`).
+    pub body: Option<u64>,
+    /// How long the handler may take (`timeout = "2m"`).
+    pub timeout_ms: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     Route {
         method: String,
         auth: Auth,
+        limits: Limits,
     },
     Mqtt(String),
     /// Milliseconds.
@@ -67,9 +77,11 @@ fn err(msg: impl std::fmt::Display) -> syn::Error {
 /// Parses `#[name(tokens)]`.
 pub fn parse(name: &str, tokens: TokenStream) -> syn::Result<Kind> {
     if METHODS.contains(&name) {
+        let (auth, limits) = route_spec(tokens)?;
         return Ok(Kind::Route {
             method: name.to_owned(),
-            auth: route_auth(tokens)?,
+            auth,
+            limits,
         });
     }
     match name {
@@ -140,9 +152,46 @@ pub fn parse(name: &str, tokens: TokenStream) -> syn::Result<Kind> {
     }
 }
 
-fn route_auth(tokens: TokenStream) -> syn::Result<Auth> {
+/// `"512kb"`, `"10mb"`, `"1gb"` or a number of bytes.
+pub fn size_bytes(s: &str) -> Result<u64, String> {
+    let t = s.trim().to_ascii_lowercase();
+    let (num, unit) = t.split_at(t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len()));
+    let n: u64 = num
+        .parse()
+        .map_err(|_| format!("{s:?} isn't a size like 10mb"))?;
+    let mul = match unit.trim() {
+        "" | "b" => 1,
+        "kb" | "k" => 1 << 10,
+        "mb" | "m" => 1 << 20,
+        "gb" | "g" => 1 << 30,
+        _ => return Err(format!("{s:?} isn't a size like 10mb (kb, mb or gb)")),
+    };
+    Ok(n * mul)
+}
+
+/// Who may call a route, and its limits: `can = "files:write", body = "20mb", timeout = "2m"`.
+fn route_spec(tokens: TokenStream) -> syn::Result<(Auth, Limits)> {
     let mut auth = None;
+    let mut limits = Limits::default();
     syn::meta::parser(|m| {
+        if m.path.is_ident("body") {
+            let v = m.value()?.parse::<LitStr>()?.value();
+            let b = size_bytes(&v).map_err(|e| m.error(e))?;
+            if !(1024..=1 << 30).contains(&b) {
+                return Err(m.error("body is 1kb to 1gb"));
+            }
+            limits.body = Some(b);
+            return Ok(());
+        }
+        if m.path.is_ident("timeout") {
+            let v = m.value()?.parse::<LitStr>()?.value();
+            let ms = duration_ms(&v).map_err(|e| m.error(e))?;
+            if !(1_000..=30 * 60_000).contains(&ms) {
+                return Err(m.error("timeout is 1s to 30m"));
+            }
+            limits.timeout_ms = Some(ms);
+            return Ok(());
+        }
         let a = if m.path.is_ident("public") {
             Auth::Public
         } else if m.path.is_ident("signed_in") {
@@ -177,9 +226,10 @@ fn route_auth(tokens: TokenStream) -> syn::Result<Auth> {
         Ok(())
     })
     .parse2(tokens)?;
-    auth.ok_or_else(|| {
+    let auth = auth.ok_or_else(|| {
         err("say who may call it: public, signed_in, device, role = \"…\" or can = \"resource:action\"")
-    })
+    })?;
+    Ok((auth, limits))
 }
 
 /// `500ms`, `30s`, `5m`, `1h` in milliseconds.
@@ -214,22 +264,46 @@ mod tests {
             parse("get", ts("public")).unwrap(),
             Kind::Route {
                 method: "get".into(),
-                auth: Auth::Public
+                auth: Auth::Public,
+                limits: Limits::default(),
             }
         );
         assert_eq!(
             parse("post", ts("roles = \"admin, guard\"")).unwrap(),
             Kind::Route {
                 method: "post".into(),
-                auth: Auth::Roles(vec!["admin".into(), "guard".into()])
+                auth: Auth::Roles(vec!["admin".into(), "guard".into()]),
+                limits: Limits::default(),
             }
         );
         assert_eq!(
             parse("post", ts("device")).unwrap(),
             Kind::Route {
                 method: "post".into(),
-                auth: Auth::Device
+                auth: Auth::Device,
+                limits: Limits::default(),
             }
+        );
+        assert_eq!(
+            parse(
+                "post",
+                ts("can = \"files:write\", body = \"20mb\", timeout = \"2m\"")
+            )
+            .unwrap(),
+            Kind::Route {
+                method: "post".into(),
+                auth: Auth::Can("files:write".into()),
+                limits: Limits {
+                    body: Some(20 << 20),
+                    timeout_ms: Some(120_000)
+                },
+            }
+        );
+        assert!(parse("post", ts("public, body = \"2tb\"")).is_err());
+        assert!(parse("post", ts("public, timeout = \"2h\"")).is_err());
+        assert!(
+            parse("post", ts("body = \"2mb\"")).is_err(),
+            "still says who may call it"
         );
         assert!(parse("get", ts("")).is_err());
         assert!(parse("get", ts("public, signed_in")).is_err());

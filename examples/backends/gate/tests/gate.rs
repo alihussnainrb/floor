@@ -28,6 +28,41 @@ async fn sql_and_rust_migrations_run_in_version_order() {
 }
 
 #[tokio::test]
+async fn routes_keep_their_own_limits() {
+    let t = app().await;
+    let admin = t.sign_in(&["admin"]);
+    let big = "X".repeat(20_000);
+    let r = t
+        .post("/api/vehicles", Some(&admin), json!({ "plate": big }))
+        .await;
+    assert_eq!(r.status, 413, "{}", r.text());
+    let d: Value = serde_json::from_str(&gate::app().describe().to_string()).unwrap();
+    let post = d["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == "/api/vehicles" && r["method"] == "POST")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (post["body_limit"].as_u64(), post["timeout_ms"].as_u64()),
+        (Some(16 << 10), Some(10_000))
+    );
+    let get = d["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == "/api/visits")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (get["body_limit"].as_u64(), get["timeout_ms"].as_u64()),
+        (Some(1 << 20), Some(60_000))
+    );
+    t.close().await;
+}
+
+#[tokio::test]
 async fn routes_say_who_may_call_them() {
     let t = app().await;
     assert_eq!(t.get("/api/health", None).await.status, 200);
