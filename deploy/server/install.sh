@@ -59,6 +59,7 @@ install_floord() {
     # Apps: each deployment a sandboxed floor-app@ instance, which floord (as floor) may start
     # and stop, and no other unit.
     install -m 0644 "$here/systemd/floor-app@.service" /etc/systemd/system/floor-app@.service
+    install -m 0644 "$here/systemd/floor-migrate@.service" /etc/systemd/system/floor-migrate@.service
     install -d -m 0755 /etc/polkit-1/rules.d
     install -m 0644 "$here/config/floor-apps.rules" /etc/polkit-1/rules.d/50-floor-apps.rules
     # The engine: framework backends connect to it at /run/floor/link.sock.

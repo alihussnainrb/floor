@@ -328,6 +328,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
                 .clone()
                 .unwrap_or_else(|| cfg.server.public_url.clone()),
             apps: cfg.deploys.apps,
+            unsandboxed_apps: cfg.deploys.unsandboxed_apps,
             ..floor_deploys::DeploysConfig::default()
         },
         identity.clone(),
@@ -370,6 +371,13 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         }
         None => deploys,
     };
+    // Idle apps: the gateway and the engine tell deploys of each request and trigger.
+    gateway.set_activity(std::sync::Arc::new(floor_deploys::idle::upstream_activity(
+        &deploys,
+    )));
+    engine.set_activity(std::sync::Arc::new(floor_deploys::idle::project_activity(
+        &deploys,
+    )));
     deploys.start().await.context("loading deployed sites")?;
 
     let maps = floor_maps::MapsState::new(

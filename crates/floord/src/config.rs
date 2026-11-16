@@ -137,6 +137,9 @@ pub struct DeploysSection {
     pub scheme: String,
     /// Run apps at all.
     pub apps: bool,
+    /// Run apps as plain child processes of floord, with no sandbox, even where systemd is:
+    /// for development and CI only, never on a server.
+    pub unsandboxed_apps: bool,
     /// Each app release's files (default `apps`, under floord's working folder).
     pub apps_dir: PathBuf,
     /// The `.floor` files kept per project (default `releases`).
@@ -168,6 +171,7 @@ impl Default for DeploysSection {
             preview_domain: None,
             scheme: "https".into(),
             apps: true,
+            unsandboxed_apps: false,
             apps_dir: "apps".into(),
             releases_dir: "releases".into(),
             github_audience: None,

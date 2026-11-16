@@ -2913,6 +2913,21 @@ pub struct DeployTargetSpec {
     /// Apps: memory limit (default 256).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<i32>,
+    /// Apps: CPU limit in cores, e.g. 0.5 or 2 (default 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f64>,
+    /// Apps: run once in the new release's sandbox before it starts, e.g. a framework
+    /// backend's `./sac --migrate`. If it fails, the deploy stops and the old version serves on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migrate: Option<String>,
+    /// Apps: stop after this many seconds with no request or trigger, and start again on the
+    /// next one (staging, quiet tools). Unset: always running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_secs: Option<u64>,
+    /// Apps: the hosts (`api.github.com`, `smtp.example.com:587`), addresses or CIDRs it may
+    /// reach; everything else is refused. Unset: anywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbound: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

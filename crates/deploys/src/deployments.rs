@@ -214,6 +214,32 @@ fn check_spec(t: &DeployTargetSpec) -> Result<DeployKind> {
     {
         return Err(Error::invalid("memory_mb is 32 to 8192"));
     }
+    if let Some(c) = t.cpu
+        && !(0.05..=16.0).contains(&c)
+    {
+        return Err(Error::invalid("cpu is 0.05 to 16 cores"));
+    }
+    if let Some(i) = t.idle_secs
+        && !(60..=7 * 86_400).contains(&i)
+    {
+        return Err(Error::invalid("idle is 1 minute to 7 days"));
+    }
+    if let Some(o) = &t.outbound {
+        if o.len() > 32 {
+            return Err(Error::invalid("outbound lists at most 32 hosts"));
+        }
+        if let Some(bad) = o.iter().find(|h| {
+            h.is_empty()
+                || h.len() > 253
+                || !h
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-:/[]".contains(c))
+        }) {
+            return Err(Error::invalid(format!(
+                "outbound: {bad:?} isn't a host, address or CIDR"
+            )));
+        }
+    }
     Ok(kind)
 }
 
@@ -309,6 +335,10 @@ pub async fn create(
         "run": input.target.run,
         "health_path": input.target.health_path,
         "memory_mb": input.target.memory_mb,
+        "cpu": input.target.cpu,
+        "migrate": input.target.migrate,
+        "idle_secs": input.target.idle_secs,
+        "outbound": input.target.outbound,
     });
     // Production announces set the target's current settings and hostname; a preview's stay
     // with the preview (a PR's experiment doesn't change what production serves).

@@ -1,0 +1,44 @@
+# /etc/systemd/system/floor-migrate@.service: a release's migration step, run once before the
+# release starts (floor-migrate@<deployment id>.service), in the same sandbox and with the same
+# variables as its floor-app@ instance. floord waits for it; if it fails, so does the deploy.
+# See docs/deploys.md.
+[Unit]
+Description=Floor migration %i
+After=network-online.target postgresql.service floord.service
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/var/lib/floor/apps/%i.env
+BindReadOnlyPaths=/var/lib/floor/apps/%i:/app
+# The engine's link, for framework backends (absent when floord runs no engine).
+BindPaths=-/run/floor/link.sock
+WorkingDirectory=/app
+Type=oneshot
+ExecStart=/bin/sh /app/.floor-migrate
+SyslogIdentifier=floor-migrate-%i
+TimeoutStartSec=600
+
+MemoryMax=256M
+CPUQuota=100%
+TasksMax=256
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077

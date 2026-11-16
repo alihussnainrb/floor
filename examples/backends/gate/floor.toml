@@ -1,0 +1,8 @@
+# The sample gate backend as a project deploys it (docs/deploys.md): `floor deploy` here builds
+# the crate next to this file and ships it as the `gate` project's backend.
+project = "gate"
+
+[backend]
+mount = "gate.localhost/api"
+health = "/api/health"
+memory_mb = 64

@@ -154,7 +154,9 @@ impl TestApp {
                     .await
                     .expect("the test database");
                 if let Some(m) = migrations {
-                    m.run(&pool).await.expect("applying the migrations");
+                    m.run(&pool)
+                        .await
+                        .unwrap_or_else(|e| panic!("applying the migrations: {e}"));
                 }
                 Some((pool, name, admin.clone()))
             }

@@ -111,6 +111,13 @@ struct AppSpec {
     hostname: Option<String>,
     health: Option<String>,
     memory_mb: Option<i32>,
+    /// Cores, e.g. 0.5 (default 1).
+    cpu: Option<f64>,
+    /// Stop after this long with no request (`15m`); start again on the next one.
+    #[serde(default, with = "humantime_serde")]
+    idle: Option<Duration>,
+    /// The only hosts it may reach (`["api.github.com"]`); unset: anywhere.
+    outbound: Option<Vec<String>>,
 }
 
 /// `[backend]`: the crate next to floor.toml, built with `cargo build --release`.
@@ -125,6 +132,13 @@ struct BackendSpec {
     build: Option<String>,
     health: Option<String>,
     memory_mb: Option<i32>,
+    /// Cores, e.g. 0.5 (default 1).
+    cpu: Option<f64>,
+    /// Stop after this long with no request or trigger (`15m`); start again on the next one.
+    #[serde(default, with = "humantime_serde")]
+    idle: Option<Duration>,
+    /// The only hosts it may reach (`["api.github.com"]`); unset: anywhere.
+    outbound: Option<Vec<String>>,
 }
 
 fn api() -> String {
@@ -465,6 +479,9 @@ async fn build_release(
                 run: Some(a.run.clone()),
                 health_path: a.health.clone(),
                 memory_mb: a.memory_mb,
+                cpu: a.cpu,
+                idle_secs: a.idle.map(|d| d.as_secs()),
+                outbound: a.outbound.clone(),
                 ..Default::default()
             },
             file,
@@ -507,8 +524,13 @@ async fn build_release(
                 kind: Some(DeployKind::App),
                 hostname: Some(be.mount.clone()),
                 run: Some(format!("./{bin}")),
+                // Its db/migrations, as a step of the deploy before the new version starts.
+                migrate: Some(format!("./{bin} --migrate")),
                 health_path: be.health.clone(),
                 memory_mb: be.memory_mb,
+                cpu: be.cpu,
+                idle_secs: be.idle.map(|d| d.as_secs()),
+                outbound: be.outbound.clone(),
                 ..Default::default()
             },
             file,

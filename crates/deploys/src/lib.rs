@@ -14,6 +14,7 @@ pub mod bundles;
 pub mod deployments;
 pub mod github;
 pub mod http;
+pub mod idle;
 pub mod oidc;
 pub mod repos;
 pub mod routing;
@@ -44,6 +45,8 @@ pub struct DeploysConfig {
     pub github_jwks_url: Option<String>,
     /// Run no apps (tests, or a Floor without apps).
     pub apps: bool,
+    /// Run apps as plain child processes even where systemd is (development and CI only).
+    pub unsandboxed_apps: bool,
 }
 
 impl Default for DeploysConfig {
@@ -57,6 +60,7 @@ impl Default for DeploysConfig {
             github_audience: String::new(),
             github_jwks_url: None,
             apps: true,
+            unsandboxed_apps: false,
         }
     }
 }
@@ -87,6 +91,8 @@ pub struct DeploysState {
     runner: Option<Arc<apps::Runner>>,
     /// The engine's link, given to each app (see [`Link`]).
     pub(crate) link: Option<Link>,
+    /// Apps that stop when idle and start on their next request or trigger.
+    pub(crate) idle: Arc<idle::Idle>,
     /// Hostname → the site deployment serving it.
     sites: Arc<RwLock<HashMap<String, sites::SiteRef>>>,
     cache: Arc<sites::Cache>,
@@ -113,7 +119,12 @@ impl DeploysState {
         gateway: floor_gateway::GatewayState,
     ) -> anyhow::Result<Self> {
         let runner = if config.apps {
-            match apps::Runner::detect() {
+            if config.unsandboxed_apps {
+                tracing::warn!(
+                    "apps run unsandboxed, as child processes ([deploys] unsandboxed_apps)"
+                );
+            }
+            match apps::Runner::detect(config.unsandboxed_apps) {
                 Ok(r) => Some(Arc::new(r)),
                 Err(e) => {
                     tracing::warn!(error = %e, "app deploys are off");
@@ -147,6 +158,7 @@ impl DeploysState {
             runtime: None,
             runner,
             link: None,
+            idle: Arc::default(),
             sites: Arc::default(),
             cache: Arc::new(sites::Cache::new(64 * 1024 * 1024)),
             // No redirects: an app's health check answering `302 Location: <internal address>`
@@ -200,6 +212,9 @@ impl DeploysState {
             && let Err(e) = apps::restore(self).await
         {
             tracing::warn!(error = %e, "starting the apps that serve failed");
+        }
+        if self.has_apps() {
+            idle::spawn(self);
         }
         let me = self.clone();
         tokio::spawn(async move {

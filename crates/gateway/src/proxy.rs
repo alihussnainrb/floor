@@ -299,10 +299,20 @@ async fn route(
                 .await;
         }
         RouteKind::Floor => state.floor.clone(),
-        RouteKind::Upstream => match route.pick(|u| state.is_healthy(u)) {
-            Some(u) => u.clone(),
-            None => return text(StatusCode::BAD_GATEWAY, "The route has no upstream."),
-        },
+        RouteKind::Upstream => {
+            // An app stopped for being idle starts again before its request goes on.
+            if let Some(hook) = state.activity() {
+                for u in &route.upstreams {
+                    if let Some(waking) = hook(&u.url) {
+                        waking.await;
+                    }
+                }
+            }
+            match route.pick(|u| state.is_healthy(u)) {
+                Some(u) => u.clone(),
+                None => return text(StatusCode::BAD_GATEWAY, "The route has no upstream."),
+            }
+        }
         RouteKind::Mqtt => unreachable!("answered above"),
     };
     forward(state, conn, log, &route, &upstream, client, request_id, req).await

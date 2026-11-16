@@ -223,7 +223,17 @@ pub struct GatewayState {
     client: HttpClient,
     provider: Arc<CryptoProvider>,
     workers: Option<Arc<dyn WorkerHandler>>,
+    /// Told of each request an app's upstream is about to get (idle apps sleep and wake).
+    activity: Arc<RwLock<Option<UpstreamActivity>>>,
 }
+
+/// A request is about to go to this upstream: note it. A future comes back when the app must
+/// start first (it was stopped for being idle); the request waits for it.
+pub type UpstreamActivity = Arc<
+    dyn Fn(&str) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>
+        + Send
+        + Sync,
+>;
 
 impl GatewayState {
     pub fn new(db: PgPool, secrets: SecretBox, config: GatewayConfig) -> anyhow::Result<Self> {
@@ -271,6 +281,7 @@ impl GatewayState {
             client,
             provider,
             workers: None,
+            activity: Arc::default(),
         })
     }
 
@@ -278,6 +289,15 @@ impl GatewayState {
     pub fn with_workers(mut self, workers: Arc<dyn WorkerHandler>) -> Self {
         self.workers = Some(workers);
         self
+    }
+
+    /// Who hears of requests to apps' upstreams (floord's deploys, for idle apps).
+    pub fn set_activity(&self, f: UpstreamActivity) {
+        *self.activity.write().expect("activity lock") = Some(f);
+    }
+
+    pub(crate) fn activity(&self) -> Option<UpstreamActivity> {
+        self.activity.read().expect("activity lock").clone()
     }
 
     pub(crate) fn table(&self) -> Arc<RouteTable> {

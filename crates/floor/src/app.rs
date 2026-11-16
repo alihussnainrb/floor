@@ -86,7 +86,7 @@ pub struct App {
     pub(crate) jobs: Vec<(&'static str, u16, TriggerFn)>,
     pub(crate) background: Vec<(String, BackgroundFn)>,
     pub(crate) permissions: Permissions,
-    pub(crate) migrations: Option<Arc<sqlx::migrate::Migrator>>,
+    pub(crate) migrations: Option<Arc<crate::migrate::Migrations>>,
     pub(crate) channels: Vec<ChannelDef>,
     /// Every named type the routes and channels use.
     pub(crate) types: Registry,
@@ -185,8 +185,37 @@ impl App {
         self.permissions = p;
     }
 
+    /// The SQL files of `db/migrations` (`sqlx::migrate!`); see [`crate::migrate`].
     pub fn migrations(&mut self, m: sqlx::migrate::Migrator) {
-        self.migrations = Some(Arc::new(m));
+        self.migrations_mut().sql = Some(m);
+    }
+
+    /// A Rust file of `db/migrations`: `<version>_<name>.rs` with `pub async fn up`.
+    pub fn rust_migration(
+        &mut self,
+        version: i64,
+        description: &'static str,
+        source: &'static str,
+        up: crate::migrate::Up,
+    ) {
+        self.migrations_mut()
+            .rust
+            .push(crate::migrate::RustMigration {
+                version,
+                description,
+                source,
+                up,
+            });
+    }
+
+    /// What `db/migrations` holds, to run by hand (a test, a tool).
+    pub fn migration_steps(&self) -> Option<&crate::migrate::Migrations> {
+        self.migrations.as_deref()
+    }
+
+    fn migrations_mut(&mut self) -> &mut crate::migrate::Migrations {
+        let m = self.migrations.get_or_insert_with(Default::default);
+        Arc::get_mut(m).expect("migrations are added while the app is built")
     }
 
     /// Mistakes the build step can't see: a `can` naming a permission `permissions.rs` doesn't
@@ -262,7 +291,7 @@ impl App {
             "jobs": self.jobs.iter().map(|(q, c, _)| json!({ "queue": q, "concurrency": c })).collect::<Vec<_>>(),
             "background": self.background.iter().map(|(n, _)| n).collect::<Vec<_>>(),
             "permissions": self.permissions.entries().map(|(p, r)| json!({ "permission": p, "roles": r })).collect::<Vec<_>>(),
-            "migrations": self.migrations.as_ref().map(|m| m.iter().map(|m| format!("{}_{}", m.version, m.description)).collect::<Vec<_>>()),
+            "migrations": self.migrations.as_ref().map(|m| m.names()),
         })
     }
 }

@@ -24,6 +24,7 @@ mod codegen;
 mod cx;
 mod error;
 mod handler;
+pub mod migrate;
 mod response;
 mod runtime;
 mod server;

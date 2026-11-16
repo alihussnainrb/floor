@@ -12,6 +12,22 @@ fn event(id: &str, lane: i64, plate: &str) -> Value {
 }
 
 #[tokio::test]
+async fn sql_and_rust_migrations_run_in_version_order() {
+    let t = app().await;
+    let applied: Vec<(i64, String)> =
+        sqlx::query_as("select version, description from _sqlx_migrations order by version")
+            .fetch_all(t.db())
+            .await
+            .unwrap();
+    assert_eq!(applied, vec![(1, "gate".into()), (2, "plate loose".into())]);
+    // Again: nothing to do.
+    let again = gate::app();
+    let m = again.migration_steps().expect("the gate has migrations");
+    assert!(m.run(t.db()).await.unwrap().is_empty());
+    t.close().await;
+}
+
+#[tokio::test]
 async fn routes_say_who_may_call_them() {
     let t = app().await;
     assert_eq!(t.get("/api/health", None).await.status, 200);
@@ -214,7 +230,7 @@ fn the_manifest_lists_everything() {
         json!([{ "queue": "receipts", "concurrency": 2 }])
     );
     assert_eq!(d["device"], json!([["online", "offline"]]));
-    assert_eq!(d["migrations"], json!(["1_gate"]));
+    assert_eq!(d["migrations"], json!(["1_gate", "2_plate_loose"]));
 }
 
 #[test]

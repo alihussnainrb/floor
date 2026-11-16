@@ -43,8 +43,12 @@ pub enum Runner {
 
 impl Runner {
     /// Systemd where there is one; on Linux it must have the template, or apps stay off
-    /// (they never run unsandboxed on a server).
-    pub fn detect() -> std::result::Result<Self, String> {
+    /// (they never run unsandboxed on a server). `unsandboxed` (development and CI only, by
+    /// `[deploys] unsandboxed_apps`) runs them as child processes anyway.
+    pub fn detect(unsandboxed: bool) -> std::result::Result<Self, String> {
+        if unsandboxed {
+            return Ok(Runner::Process(Arc::default()));
+        }
         if Path::new("/run/systemd/system").exists() {
             if Path::new("/etc/systemd/system/floor-app@.service").exists() {
                 Ok(Runner::Systemd)
@@ -211,7 +215,6 @@ pub async fn start(
         .filter(|r| !r.trim().is_empty())
         .ok_or_else(|| Error::invalid("the app has no run command (floor.toml's `run`)"))?
         .to_owned();
-    let memory = settings["memory_mb"].as_i64().unwrap_or(256);
     let health = settings["health_path"].as_str().unwrap_or("/").to_owned();
     check_health(&health)?;
     if !dir(s, id).is_dir() {
@@ -249,10 +252,33 @@ pub async fn start(
             Err(e) => return Err(e),
         }
     }
-    env.push(("FLOOR_MIGRATE".into(), "1".into()));
+    let mut migrate = settings["migrate"]
+        .as_str()
+        .filter(|m| !m.trim().is_empty());
+    if migrate.is_some()
+        && matches!(s.runner()?, Runner::Systemd)
+        && !Path::new("/etc/systemd/system/floor-migrate@.service").exists()
+    {
+        // A server install.sh hasn't updated yet: migrate as the app starts, as before.
+        event(
+            s,
+            id,
+            "info",
+            "No floor-migrate@.service here: the backend migrates as it starts",
+        )
+        .await;
+        migrate = None;
+    }
+    if migrate.is_none() {
+        // A release from before the migration step: the backend migrates as it starts.
+        env.push(("FLOOR_MIGRATE".into(), "1".into()));
+    }
     write_env(s, id, &env, &run).await?;
+    if let Some(m) = migrate {
+        migrate_step(s, id, m).await?;
+    }
 
-    let unit = launch(s, id, memory).await?;
+    let unit = launch(s, id, settings).await?;
     event(s, id, "info", format!("Started {unit} on port {port}")).await;
     let upstream = format!("http://127.0.0.1:{port}");
     if let Err(e) = ready(s, id, &unit, &upstream, &health).await {
@@ -293,21 +319,205 @@ async fn write_env(s: &DeploysState, id: Uuid, env: &[(String, String)], run: &s
     .map_err(|e| Error::Internal(e.into()))
 }
 
+/// How long a release's migration step may take.
+const MIGRATE_WITHIN: Duration = Duration::from_secs(600);
+
+pub fn migrate_unit_name(id: Uuid) -> String {
+    format!("floor-migrate@{}.service", id.simple())
+}
+
+/// The release's migration step: `migrate` run once in its sandbox with its variables
+/// (`floor-migrate@<id>.service`, a oneshot), before the release starts. Its output goes to
+/// the deployment's log; if it fails, so does the deploy.
+async fn migrate_step(s: &DeploysState, id: Uuid, migrate: &str) -> Result<()> {
+    let script = dir(s, id).join(".floor-migrate");
+    std::fs::write(&script, format!("#!/bin/sh\nexec {migrate}\n"))
+        .map_err(|e| Error::Internal(e.into()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| Error::Internal(e.into()))?;
+    }
+    event(s, id, "info", format!("Migrating: {migrate}")).await;
+    let started = tokio::time::Instant::now();
+    let (ok, output) = match s.runner()? {
+        Runner::Systemd => {
+            let unit = migrate_unit_name(id);
+            let r = tokio::time::timeout(MIGRATE_WITHIN, systemctl(&["start", &unit])).await;
+            let output = Command::new("journalctl")
+                .args([
+                    "--unit",
+                    &unit,
+                    "--lines=50",
+                    "--output=cat",
+                    "--no-pager",
+                    "--quiet",
+                ])
+                .output()
+                .await
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_owned())
+                .unwrap_or_default();
+            let ok = matches!(r, Ok(Ok(_)));
+            if !ok {
+                let _ = systemctl(&["stop", &unit]).await;
+                let _ = systemctl(&["reset-failed", &unit]).await;
+            }
+            (ok, output)
+        }
+        Runner::Process(_) => {
+            let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
+            let mut cmd = if cfg!(windows) {
+                let mut c = Command::new("cmd");
+                c.args(["/C", migrate]);
+                c
+            } else {
+                let mut c = Command::new("sh");
+                c.arg(".floor-migrate");
+                c
+            };
+            for line in env.lines() {
+                if let Some((k, v)) = line.split_once('=') {
+                    let v = v
+                        .trim_matches('"')
+                        .replace("\\\"", "\"")
+                        .replace("\\\\", "\\");
+                    cmd.env(k, v);
+                }
+            }
+            cmd.current_dir(dir(s, id)).kill_on_drop(true);
+            match tokio::time::timeout(MIGRATE_WITHIN, cmd.output()).await {
+                Ok(Ok(o)) => {
+                    let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
+                    text.push_str(&String::from_utf8_lossy(&o.stderr));
+                    (o.status.success(), text.trim_end().to_owned())
+                }
+                Ok(Err(e)) => (false, format!("starting it failed: {e}")),
+                Err(_) => (false, String::new()),
+            }
+        }
+    };
+    if !output.is_empty() {
+        event(s, id, if ok { "info" } else { "error" }, output).await;
+    }
+    if ok {
+        event(
+            s,
+            id,
+            "info",
+            format!("Migrated in {:.1} s", started.elapsed().as_secs_f64()),
+        )
+        .await;
+        Ok(())
+    } else if started.elapsed() >= MIGRATE_WITHIN {
+        Err(Error::invalid(format!(
+            "migrating took longer than {} s",
+            MIGRATE_WITHIN.as_secs()
+        )))
+    } else {
+        Err(Error::invalid(
+            "migrating failed: the old version keeps serving",
+        ))
+    }
+}
+
+/// floor.toml's `outbound`: the hosts (or addresses, or CIDRs) the app may reach; None when
+/// it doesn't say (anywhere).
+fn outbound_hosts(settings: &Value) -> Option<Vec<String>> {
+    settings["outbound"].as_array().map(|a| {
+        a.iter()
+            .filter_map(|h| h.as_str().map(str::to_owned))
+            .collect()
+    })
+}
+
+/// What `IPAddressAllow` gets: localhost (its database, the engine, the local resolver), the
+/// machine's name servers, and each listed host's addresses as they resolve now. systemd keeps
+/// addresses, not names: a host that moves to new addresses is reached again after a restart.
+async fn outbound_allow(hosts: &[String]) -> Vec<String> {
+    let mut allow = vec!["localhost".to_owned()];
+    let resolv = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
+    allow.extend(
+        resolv
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("nameserver"))
+            .map(|a| a.trim().to_owned())
+            .filter(|a| a.parse::<std::net::IpAddr>().is_ok()),
+    );
+    for h in hosts {
+        let host = h.trim();
+        // An address or a CIDR as it is.
+        if host.parse::<std::net::IpAddr>().is_ok()
+            || host.split_once('/').is_some_and(|(a, n)| {
+                a.parse::<std::net::IpAddr>().is_ok() && n.parse::<u8>().is_ok()
+            })
+        {
+            allow.push(host.to_owned());
+            continue;
+        }
+        let name = if host.contains(':') {
+            host.to_owned()
+        } else {
+            format!("{host}:443")
+        };
+        match tokio::net::lookup_host(name).await {
+            Ok(addrs) => allow.extend(addrs.map(|a| a.ip().to_string())),
+            Err(e) => tracing::warn!(%host, error = %e, "an app's outbound host doesn't resolve"),
+        }
+    }
+    allow.sort();
+    allow.dedup();
+    allow
+}
+
+/// systemd's caps for an app: `MemoryMax` from `memory_mb` (default 256), `CPUQuota` from
+/// `cpu` in cores (default 1).
+fn caps(settings: &Value) -> [String; 2] {
+    let memory = settings["memory_mb"].as_i64().unwrap_or(256);
+    let cpu = settings["cpu"].as_f64().unwrap_or(1.0);
+    [
+        format!("MemoryMax={memory}M"),
+        format!("CPUQuota={}%", (cpu * 100.0).round() as i64),
+    ]
+}
+
 /// Start what [`write_env`] prepared; the unit's (or process's) name.
-async fn launch(s: &DeploysState, id: Uuid, memory_mb: i64) -> Result<String> {
+pub(crate) async fn launch(s: &DeploysState, id: Uuid, settings: &Value) -> Result<String> {
     let unit = unit_name(id);
     match s.runner()? {
         Runner::Systemd => {
-            systemctl(&[
-                "set-property",
-                "--runtime",
-                &unit,
-                &format!("MemoryMax={memory_mb}M"),
-            ])
-            .await?;
+            let [memory, cpu] = caps(settings);
+            systemctl(&["set-property", "--runtime", &unit, &memory, &cpu]).await?;
+            if let Some(hosts) = outbound_hosts(settings) {
+                let allow = outbound_allow(&hosts).await;
+                event(
+                    s,
+                    id,
+                    "info",
+                    format!("Outbound only to {}", hosts.join(", ")),
+                )
+                .await;
+                systemctl(&[
+                    "set-property",
+                    "--runtime",
+                    &unit,
+                    "IPAddressDeny=any",
+                    &format!("IPAddressAllow={}", allow.join(" ")),
+                ])
+                .await?;
+            }
             systemctl(&["start", &unit]).await?;
         }
         Runner::Process(children) => {
+            if outbound_hosts(settings).is_some() {
+                event(
+                    s,
+                    id,
+                    "info",
+                    "Outbound isn't limited here: only systemd keeps it (apps run unsandboxed)",
+                )
+                .await;
+            }
             let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
             let mut cmd = if cfg!(windows) {
                 let run = std::fs::read_to_string(dir(s, id).join(".floor-run"))
@@ -361,7 +571,13 @@ async fn running(s: &DeploysState, unit: &str) -> bool {
 }
 
 /// Wait until the app answers its health path (any status below 500), or give up.
-async fn ready(s: &DeploysState, id: Uuid, unit: &str, upstream: &str, health: &str) -> Result<()> {
+pub(crate) async fn ready(
+    s: &DeploysState,
+    id: Uuid,
+    unit: &str,
+    upstream: &str,
+    health: &str,
+) -> Result<()> {
     let url = format!("{upstream}{health}");
     let started = tokio::time::Instant::now();
     loop {
@@ -480,8 +696,7 @@ pub(crate) async fn restore(s: &DeploysState) -> Result<()> {
             tracing::warn!(%unit, "an app that serves has no files here any more; deploy it again");
             continue;
         }
-        let memory = settings["memory_mb"].as_i64().unwrap_or(256);
-        match launch(s, id, memory).await {
+        match launch(s, id, &settings).await {
             Ok(_) => tracing::info!(%unit, "started an app that serves"),
             Err(e) => tracing::warn!(%unit, error = %e, "starting an app that serves failed"),
         }
@@ -520,6 +735,31 @@ mod tests {
         assert_eq!(
             env_line("B", "a \"b\" $c `d` \\e"),
             "B=\"a \\\"b\\\" \\$c \\`d\\` \\\\e\"\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn outbound_takes_addresses_and_cidrs_as_they_are() {
+        let allow = outbound_allow(&["10.1.2.3".into(), "192.168.0.0/16".into()]).await;
+        assert!(allow.contains(&"localhost".to_owned()));
+        assert!(allow.contains(&"10.1.2.3".to_owned()));
+        assert!(allow.contains(&"192.168.0.0/16".to_owned()));
+        assert_eq!(outbound_hosts(&serde_json::json!({})), None);
+        assert_eq!(
+            outbound_hosts(&serde_json::json!({ "outbound": ["api.github.com"] })),
+            Some(vec!["api.github.com".to_owned()])
+        );
+    }
+
+    #[test]
+    fn caps_from_settings() {
+        assert_eq!(
+            caps(&serde_json::json!({})),
+            ["MemoryMax=256M", "CPUQuota=100%"]
+        );
+        assert_eq!(
+            caps(&serde_json::json!({ "memory_mb": 128, "cpu": 0.5 })),
+            ["MemoryMax=128M", "CPUQuota=50%"]
         );
     }
 

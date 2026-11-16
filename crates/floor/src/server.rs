@@ -5,10 +5,11 @@
 //! | `FLOOR_LINK`, `FLOOR_LINK_TOKEN` | floord's engine and this backend's token (without them: HTTP only, no triggers, signed-in routes refused) |
 //! | `PORT` / `FLOOR_HTTP` | where HTTP is served: `127.0.0.1:$PORT` (default 3000), or `FLOOR_HTTP` as an address |
 //! | `DATABASE_URL`, `FLOOR_DB_POOL` | the project's database (pool of 4 by default) |
-//! | `FLOOR_MIGRATE=1` | apply `db/migrations` at start (development; on Floor, floord applies them) |
-//! | `FLOOR_LOG` | log filter, default `info` |
+//! | `FLOOR_MIGRATE=1` | apply `db/migrations` at start (`floor dev`) |
+//! | `FLOOR_LOG` | log filter, default `info,sqlx=warn` |
 //!
-//! `--describe` prints the backend's manifest and exits.
+//! `--describe` prints the backend's manifest and exits. `--migrate` applies `db/migrations` to
+//! `DATABASE_URL`, prints each one it applied, and exits: a deploy's migration step.
 
 use std::convert::Infallible;
 use std::process::ExitCode;
@@ -37,7 +38,7 @@ const DRAIN_WITHIN: Duration = Duration::from_secs(30);
 
 /// Runs the backend until floord drains it or it's told to stop.
 pub fn run(app: App) -> ExitCode {
-    let filter = std::env::var("FLOOR_LOG").unwrap_or_else(|_| "info".into());
+    let filter = std::env::var("FLOOR_LOG").unwrap_or_else(|_| "info,sqlx=warn".into());
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
     if std::env::args().any(|a| a == "--describe") {
         println!(
@@ -45,6 +46,9 @@ pub fn run(app: App) -> ExitCode {
             serde_json::to_string_pretty(&app.describe()).unwrap_or_default()
         );
         return ExitCode::SUCCESS;
+    }
+    if std::env::args().any(|a| a == "--migrate") {
+        return migrate_only(&app);
     }
     // The dashboard's side: `--ts web/src/floor.gen.ts`, `--openapi openapi.json`, `--zod …`.
     let args: Vec<String> = std::env::args().collect();
@@ -78,6 +82,54 @@ pub fn run(app: App) -> ExitCode {
 }
 
 /// Writes the TypeScript client, OpenAPI and zod files asked for.
+/// `--migrate`: apply `db/migrations` to `DATABASE_URL` and say what was applied.
+fn migrate_only(app: &App) -> ExitCode {
+    let Some(m) = app.migrations.clone().filter(|m| !m.is_empty()) else {
+        println!("no migrations");
+        return ExitCode::SUCCESS;
+    };
+    let Ok(url) = std::env::var("DATABASE_URL") else {
+        eprintln!("--migrate needs DATABASE_URL");
+        return ExitCode::FAILURE;
+    };
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = rt.block_on(async {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .map_err(|e| anyhow::anyhow!("connecting to DATABASE_URL: {e}"))?;
+        let applied = m.run(&db).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        db.close().await;
+        anyhow::Ok(applied)
+    });
+    match result {
+        Ok(applied) if applied.is_empty() => {
+            println!("up to date ({} migrations)", m.names().len());
+            ExitCode::SUCCESS
+        }
+        Ok(applied) => {
+            for a in &applied {
+                println!("applied {a}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("migrating failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn generate(
     app: &App,
     ts: Option<String>,
@@ -162,8 +214,13 @@ async fn serve(app: App) -> anyhow::Result<()> {
             if std::env::var("FLOOR_MIGRATE").is_ok_and(|v| v == "1")
                 && let Some(m) = &app.migrations
             {
-                m.run(&db).await.context("applying migrations")?;
-                tracing::info!(migrations = m.iter().count(), "migrations applied");
+                for a in m
+                    .run(&db)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("applying migrations: {e}"))?
+                {
+                    tracing::info!(migration = %a, "applied");
+                }
             }
             Some(db)
         }

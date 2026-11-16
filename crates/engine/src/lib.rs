@@ -142,7 +142,17 @@ struct Inner {
     projects: Mutex<HashMap<String, Slot>>,
     next_conn: AtomicU64,
     next_trigger: AtomicU64,
+    /// Told of each trigger for a project (idle backends sleep and wake).
+    activity: std::sync::RwLock<Option<TriggerActivity>>,
 }
+
+/// A trigger (not a tick) for this project's backend: note it. A future comes back when the
+/// backend must start first (it was stopped for being idle); the trigger waits parked meanwhile.
+pub type TriggerActivity = Arc<
+    dyn Fn(&str) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>
+        + Send
+        + Sync,
+>;
 
 #[derive(Clone)]
 pub struct EngineState {
@@ -165,6 +175,7 @@ impl EngineState {
                 projects: Mutex::default(),
                 next_conn: AtomicU64::new(1),
                 next_trigger: AtomicU64::new(1),
+                activity: std::sync::RwLock::default(),
             }),
         };
         let weak = Arc::downgrade(&me.inner);
@@ -182,6 +193,11 @@ impl EngineState {
 
     pub fn config(&self) -> &EngineConfig {
         &self.inner.config
+    }
+
+    /// Who hears of triggers for backends (floord's deploys, for idle backends).
+    pub fn set_activity(&self, f: TriggerActivity) {
+        *self.inner.activity.write().expect("activity lock") = Some(f);
     }
 
     pub(crate) fn db(&self) -> &PgPool {
@@ -276,6 +292,13 @@ impl EngineState {
     /// Sends `p` to the live backend, or keeps it until there's room or a live one. A job that
     /// can't go now comes back, for the caller to hand back to its queue.
     fn offer(&self, project: &str, slot: &mut Slot, p: Pending) -> Option<Pending> {
+        // Ticks don't keep an idle backend up; everything else does, and wakes it.
+        if p.tick.is_none()
+            && let Some(hook) = self.inner.activity.read().expect("activity lock").clone()
+            && let Some(waking) = hook(project)
+        {
+            tokio::spawn(waking);
+        }
         let max = self.inner.config.max_inflight;
         if let Some(conn) = slot.live.and_then(|id| slot.conns.get_mut(&id))
             && conn.inflight.len() < max

@@ -32,6 +32,9 @@ spa = true                                 # unknown paths get index.html
 [backend]
 mount = "access-control.inlights.ai/api"  # under the dashboard's hostname: no CORS
 memory_mb = 256
+cpu = 1                                    # cores (default 1); apps take it too
+# idle = "15m"                             # stop when idle, start on the next request or trigger
+# outbound = ["api.github.com"]            # the only hosts it may reach (default: anywhere)
 # build = "cargo build --release --locked" # the default
 # health = "/api/health"                   # must answer below 500 to go live (default /)
 
@@ -161,8 +164,12 @@ Apps get their environment's variables as environment variables, plus:
 - `DATABASE_URL`, when the project has a database (unless a variable sets it);
 - `FLOOR_LINK` and `FLOOR_LINK_TOKEN`: the engine's link, for framework backends
   ([engine.md](engine.md));
-- `FLOOR_MIGRATE=1`: a framework backend applies its migrations before it serves. One that fails
-  exits, the health check never passes, and the old version keeps serving.
+- for a framework backend, its migrations ran just before, as a step of the deploy: floord runs
+  `<backend> --migrate` once in the release's sandbox (`floor-migrate@<deployment>.service`,
+  `deploy/server/systemd/floor-migrate@.service`) and the deployment's log shows each one. One
+  that fails stops the deploy; the old version keeps serving. (A server whose install.sh
+  predates that unit, and releases from before it, migrate as the backend starts:
+  `FLOOR_MIGRATE=1`.)
 
 **The sandbox** (`deploy/server/systemd/floor-app@.service`): a throwaway user of its own, the
 system read-only, the app's files read-only at `/app`, a private `/tmp`, no devices or new
@@ -313,9 +320,22 @@ Without them floord leaves apps off (it never runs them unsandboxed on Linux).
 | `GET /v1/projects/{slug}/deploy-variables`, `PUT/DELETE …/{env}/{name}` | operators | Variables |
 | `GET /v1/deployments`, `GET /v1/repos` | operators | Everything |
 
+## Limits, idle apps and outbound
+
+- **`memory_mb` and `cpu`:** systemd's `MemoryMax` and `CPUQuota` on the app's unit.
+- **`idle = "15m"`:** floord stops the app after that long with no request through the
+  gateway and no trigger from the engine, and starts it again on the next one: the request
+  waits for its health path (the engine keeps triggers until it's back). Ticks don't count, and
+  a sleeping backend's ticks are skipped. For staging environments and quiet tools.
+- **`outbound`:** the app may reach only these hosts, addresses or CIDRs, plus localhost and
+  the name servers (`IPAddressDeny=any` with an allow list). Without systemd (a laptop with
+  `[deploys] unsandboxed_apps`) nothing is limited, and the deployment's log says so.
+- **`[deploys] unsandboxed_apps = true`** runs apps as child processes of floord even where
+  systemd is, for development and CI; never on a server.
+
 ## Not built yet
 
 - **Building inside Floor.** CI builds everything.
-- **Idle environments:** stopping a staging backend when it's idle, and starting it on its next
-  request or trigger.
-- **Outbound limits** per app (only the hosts it lists), and `cpu` from floor.toml.
+- **Outbound limits by name:** systemd filters addresses, so `outbound` hosts are resolved when
+  the app starts; a host that moves is reached again after the app restarts. Ports aren't
+  limited.

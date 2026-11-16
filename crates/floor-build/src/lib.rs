@@ -107,6 +107,16 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
         }
     }
 
+    // Rust migrations, `db/migrations/<version>_<name>.rs`: a module each (sqlx skips them).
+    let rust_migrations = rust_migrations(&root.join("db").join("migrations"))?;
+    for (version, _, path) in &rust_migrations {
+        let _ = writeln!(
+            code,
+            "#[path = {:?}]\nmod __floor_migration_{version};",
+            path.display().to_string()
+        );
+    }
+
     code.push_str("\n/// The backend: every route and trigger in its files.\npub fn app() -> ::floor::App {\n");
     code.push_str("    let mut app = ::floor::App::new(env!(\"CARGO_PKG_NAME\"), env!(\"CARGO_PKG_VERSION\"));\n");
     if root.join("permissions.rs").is_file() {
@@ -117,6 +127,13 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
     if migrations.is_dir() {
         // sqlx resolves it from the backend's own crate (it refuses absolute paths).
         code.push_str("    app.migrations(::sqlx::migrate!(\"db/migrations\"));\n");
+    }
+    for (version, name, path) in &rust_migrations {
+        let _ = writeln!(
+            code,
+            "    {{\n        fn up(c: &mut ::sqlx::PgConnection) -> ::std::pin::Pin<Box<dyn ::std::future::Future<Output = ::floor::Result<()>> + Send + '_>> {{\n            Box::pin(__floor_migration_{version}::up(c))\n        }}\n        app.rust_migration({version}, {name:?}, include_str!({:?}), up);\n    }}",
+            path.display().to_string()
+        );
     }
     for f in &found {
         let h = &f.handler;
@@ -143,6 +160,42 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
     }
     code.push_str("    app\n}\n");
     Ok((code, watched))
+}
+
+/// `db/migrations/<version>_<name>.rs` files: (version, name, path), by version.
+fn rust_migrations(dir: &Path) -> Result<Vec<(i64, String, PathBuf)>, String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(vec![]);
+    };
+    let mut out = vec![];
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().is_none_or(|x| x != "rs") {
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let parsed = stem
+            .split_once('_')
+            .and_then(|(v, name)| Some((v.parse::<i64>().ok()?, name)))
+            .filter(|(_, name)| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            });
+        let Some((version, name)) = parsed else {
+            return Err(format!(
+                "{}: a Rust migration is named <version>_<name>.rs, e.g. 0002_plate_loose.rs",
+                path.display()
+            ));
+        };
+        let abs = std::fs::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        // Windows' canonical form (`\\?\D:\…`) isn't a path `include_str!` takes.
+        let abs = PathBuf::from(abs.display().to_string().trim_start_matches(r"\\?\"));
+        out.push((version, name.to_owned(), abs));
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// The channels `channels.rs` declares with `floor::channel!(pub Lanes = "lanes", LaneCard)`.

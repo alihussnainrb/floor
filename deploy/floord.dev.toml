@@ -86,6 +86,8 @@ allow_private_endpoints = true
 [deploys]
 preview_domain = "preview.localhost"
 scheme = "http"
+# WSL has systemd but no floor-app@ template: run deployed apps as child processes instead.
+unsandboxed_apps = true
 
 # Inlights Maps, at http://localhost:8080/maps/v1/… (docs/maps.md). The map data (the monthly
 # OpenStreetMap build) goes in deploy/.data/maps; without it things, keys and live values still
