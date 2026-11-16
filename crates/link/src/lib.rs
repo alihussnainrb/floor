@@ -49,6 +49,20 @@ pub enum TriggerSpec {
     /// Jobs from one of the project's queues, up to `concurrency` at a time. An ack completes
     /// the job; an error fails it, and the queue retries it with backoff.
     Job { queue: String, concurrency: u16 },
+    /// A cron schedule (five fields, or `@daily` and the like) in `timezone` (default
+    /// Asia/Karachi). Floor keeps it as the project's cron entry `floor.<name>`, which puts a job
+    /// on the queue [`cron_queue`]`(name)` at each time; the backend gets those as jobs, one at a
+    /// time, so a run that falls during a swap or a restart still happens.
+    Cron {
+        name: String,
+        schedule: String,
+        timezone: Option<String>,
+    },
+}
+
+/// The queue a cron trigger's runs arrive on.
+pub fn cron_queue(name: &str) -> String {
+    format!("floor.cron.{name}")
 }
 
 /// Something for the backend to handle.
@@ -125,6 +139,42 @@ pub enum Call {
     VerifyUser {
         token: String,
     },
+    /// Send an email, WhatsApp message or push notification; `json` is the body of
+    /// `POST /v1/projects/{slug}/messages`. Replies with the message as JSON.
+    Notify {
+        json: String,
+    },
+    /// A presigned upload URL for the project's blob storage; `json` is an upload URL request
+    /// (`key`, `size`, `content_type`, `expires_in`). Replies with the signed URL as JSON.
+    BlobUploadUrl {
+        json: String,
+    },
+    /// A presigned download URL; `json` is `{ key, expires_in }`.
+    BlobDownloadUrl {
+        json: String,
+    },
+    BlobDelete {
+        key: String,
+    },
+    /// One of the project's devices, by hardware id, as JSON (presence and health included).
+    DeviceGet {
+        device: String,
+    },
+    /// Change a device's desired config; `json` is `{ set: {…}, remove: […] }`. Floor saves it
+    /// and publishes it retained. Replies with the device's config as JSON.
+    DeviceConfig {
+        device: String,
+        json: String,
+    },
+    /// A model call through Floor's AI module (the project's limits and usage log); `json` is a
+    /// chat request. Replies with the answer as JSON.
+    AiChat {
+        json: String,
+    },
+    /// Text in an image (a JPEG or PNG), through Floor's OCR service. Replies with JSON.
+    AiOcr {
+        image: Vec<u8>,
+    },
 }
 
 /// A caller, as Floor vouches for them.
@@ -162,6 +212,8 @@ pub enum Reply {
         id: String,
     },
     User(User),
+    /// A JSON answer (a message, a signed URL, a device, …).
+    Json(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

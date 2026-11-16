@@ -1,0 +1,283 @@
+//! What `Cx`'s Floor services take and give back: messages, blob URLs, devices, AI.
+//!
+//! These mirror Floor's own API (the shapes `/v1/projects/{slug}/…` takes), with only the fields
+//! a backend needs; unknown fields in Floor's answers are ignored.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// A message to send: an email, a WhatsApp message or a push notification. Start with
+/// [`Notification::email`], [`Notification::whatsapp`] or [`Notification::push`], then a template or a text.
+///
+/// ```ignore
+/// cx.notify(Notification::email("ali@example.com").template("visit-approved").var("plate", "LEB-4821")).await?;
+/// cx.notify(Notification::whatsapp("+923001234567").text("Gate 3 is open")).await?;
+/// ```
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Notification {
+    /// `email`, `whatsapp` or `push`.
+    pub channel: Option<String>,
+    /// An address, a phone number (E.164) or a push token, as the channel needs.
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    /// `en` or `ur`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub vars: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    /// The same key again (within 30 days) sends nothing new and returns the first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+    /// Push only: JSON for the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+impl Notification {
+    fn on(channel: &str, to: impl Into<String>) -> Self {
+        Self {
+            channel: Some(channel.into()),
+            to: to.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn email(to: impl Into<String>) -> Self {
+        Self::on("email", to)
+    }
+
+    pub fn whatsapp(to: impl Into<String>) -> Self {
+        Self::on("whatsapp", to)
+    }
+
+    pub fn push(to: impl Into<String>) -> Self {
+        Self::on("push", to)
+    }
+
+    pub fn template(mut self, name: impl Into<String>) -> Self {
+        self.template = Some(name.into());
+        self
+    }
+
+    pub fn var(mut self, name: impl Into<String>, value: impl Serialize) -> Self {
+        self.vars.insert(
+            name.into(),
+            serde_json::to_value(value).unwrap_or(Value::Null),
+        );
+        self
+    }
+
+    pub fn lang(mut self, lang: impl Into<String>) -> Self {
+        self.lang = Some(lang.into());
+        self
+    }
+
+    pub fn subject(mut self, s: impl Into<String>) -> Self {
+        self.subject = Some(s.into());
+        self
+    }
+
+    pub fn text(mut self, s: impl Into<String>) -> Self {
+        self.text = Some(s.into());
+        self
+    }
+
+    pub fn html(mut self, s: impl Into<String>) -> Self {
+        self.html = Some(s.into());
+        self
+    }
+
+    pub fn idempotency_key(mut self, k: impl Into<String>) -> Self {
+        self.idempotency_key = Some(k.into());
+        self
+    }
+
+    pub fn data(mut self, v: impl Serialize) -> Self {
+        self.data = serde_json::to_value(v).ok();
+        self
+    }
+}
+
+/// A message Floor took: it is queued and sent (with retries) by Floor's notify module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    pub id: String,
+    pub channel: String,
+    /// `queued`, `sent`, `delivered`, … (usually `queued` at first).
+    pub status: String,
+}
+
+/// A presigned request to blob storage: send `method` to `url` with `headers`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedUrl {
+    pub url: String,
+    pub method: String,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    /// RFC 3339.
+    pub expires_at: String,
+}
+
+/// An upload URL's terms. The upload must be exactly `size` bytes (it counts toward the
+/// project's quota), and, with `content_type`, send that type.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Upload {
+    pub key: String,
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    /// Seconds; Floor's default is 900.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+}
+
+impl Upload {
+    pub fn new(key: impl Into<String>, size: u64) -> Self {
+        Self {
+            key: key.into(),
+            size: Some(size),
+            ..Self::default()
+        }
+    }
+
+    pub fn content_type(mut self, t: impl Into<String>) -> Self {
+        self.content_type = Some(t.into());
+        self
+    }
+
+    pub fn expires_in(mut self, d: std::time::Duration) -> Self {
+        self.expires_in = Some(d.as_secs().max(1));
+        self
+    }
+}
+
+/// One of the project's devices, as Floor knows it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub hardware_id: String,
+    pub name: String,
+    pub kind: String,
+    /// `pending`, `approved` or `revoked`.
+    pub status: String,
+    /// Connected to Floor's broker now.
+    pub online: bool,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+    #[serde(default)]
+    pub firmware_version: Option<String>,
+    /// What it last published on its `health` topic.
+    #[serde(default)]
+    pub health: Option<Value>,
+    #[serde(default)]
+    pub labels: Map<String, Value>,
+}
+
+/// A device's config after a change: what Floor wants it to have (published retained).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceConfig {
+    pub device: String,
+    pub version: i32,
+    pub desired: Map<String, Value>,
+    #[serde(default)]
+    pub reported: Option<Map<String, Value>>,
+}
+
+/// A model call through Floor (the project's key, limits and usage log).
+///
+/// ```ignore
+/// let a = cx.chat(Chat::new("Summarise these visits: …").system("Be brief")).await?;
+/// ```
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Chat {
+    /// Floor's default model when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    pub messages: Vec<ChatMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    /// `user` or `assistant`.
+    pub role: String,
+    pub content: String,
+}
+
+impl Chat {
+    /// One user message.
+    pub fn new(prompt: impl Into<String>) -> Self {
+        Self::default().user(prompt)
+    }
+
+    pub fn user(mut self, content: impl Into<String>) -> Self {
+        self.messages.push(ChatMessage {
+            role: "user".into(),
+            content: content.into(),
+        });
+        self
+    }
+
+    pub fn assistant(mut self, content: impl Into<String>) -> Self {
+        self.messages.push(ChatMessage {
+            role: "assistant".into(),
+            content: content.into(),
+        });
+        self
+    }
+
+    pub fn system(mut self, s: impl Into<String>) -> Self {
+        self.system = Some(s.into());
+        self
+    }
+
+    pub fn model(mut self, m: impl Into<String>) -> Self {
+        self.model = Some(m.into());
+        self
+    }
+
+    pub fn max_tokens(mut self, n: u32) -> Self {
+        self.max_tokens = Some(n);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatAnswer {
+    pub text: String,
+    /// The model that answered.
+    pub model: String,
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+}
+
+/// Text found in an image.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Ocr {
+    /// Lines joined with newlines.
+    pub text: String,
+    #[serde(default)]
+    pub lines: Vec<OcrLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OcrLine {
+    pub text: String,
+    pub confidence: f32,
+    /// `[x0, y0, x1, y1]` in pixels.
+    #[serde(rename = "box")]
+    pub bbox: [u32; 4],
+}

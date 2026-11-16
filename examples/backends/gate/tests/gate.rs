@@ -243,6 +243,26 @@ async fn ticks_jobs_and_device_events_run() {
     t.tick("sweep.sweep").await.unwrap();
     assert!(t.tick("nope").await.is_err());
 
+    // The nightly prune: edge event ids older than 30 days go, newer ones stay.
+    sqlx::query(
+        "insert into edge_events (event_id, lane_id, action, at) values
+         ('old', 1, 'open', now() - interval '31 days'), ('new', 1, 'open', now())",
+    )
+    .execute(t.db())
+    .await
+    .unwrap();
+    t.cron("prune.prune").await.unwrap();
+    let left: Vec<String> =
+        sqlx::query_scalar("select event_id from edge_events order by event_id")
+            .fetch_all(t.db())
+            .await
+            .unwrap();
+    assert_eq!(left, ["new"]);
+    sqlx::query("delete from edge_events")
+        .execute(t.db())
+        .await
+        .unwrap();
+
     // A receipt for a visit that exists, and for one that doesn't (the queue retries it).
     t.mqtt("dev-1/events", &event("e1", 1, "ABC-123"))
         .await
@@ -309,6 +329,10 @@ fn the_manifest_lists_everything() {
     assert_eq!(
         d["jobs"],
         json!([{ "queue": "receipts", "concurrency": 2 }])
+    );
+    assert_eq!(
+        d["cron"],
+        json!([{ "name": "prune.prune", "schedule": "15 3 * * *", "timezone": null }])
     );
     assert_eq!(d["device"], json!([["online", "offline"]]));
     assert_eq!(d["migrations"], json!(["1_gate", "2_plate_loose"]));

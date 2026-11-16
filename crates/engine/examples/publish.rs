@@ -4,6 +4,7 @@
 //! ```text
 //! FLOOR_LINK=… FLOOR_LINK_TOKEN=… cargo run -p floor-engine --example publish -- mqtt dev-1/events '{"…"}'
 //! FLOOR_LINK=… FLOOR_LINK_TOKEN=… cargo run -p floor-engine --example publish -- job receipts '{"visit":1}'
+//! FLOOR_LINK=… FLOOR_LINK_TOKEN=… cargo run -p floor-engine --example publish -- call '{"DeviceGet":{"device":"dev-1"}}'
 //! ```
 
 use floor_link::{Call, Client, Hello, VERSION};
@@ -11,8 +12,11 @@ use floor_link::{Call, Client, Hello, VERSION};
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [what, target, json] = args.as_slice() else {
-        anyhow::bail!("usage: publish mqtt <topic> <json> | publish job <queue> <json>");
+    let usage = "usage: publish mqtt <topic> <json> | publish job <queue> <json> | publish call <call as JSON>";
+    let (what, target, json) = match args.as_slice() {
+        [what, target, json] => (what.clone(), target.clone(), json.clone()),
+        [what, call] if what == "call" => (what.clone(), String::new(), call.clone()),
+        _ => anyhow::bail!(usage),
     };
     let hello = Hello {
         version: VERSION,
@@ -25,21 +29,22 @@ async fn main() -> anyhow::Result<()> {
     let reply = match what.as_str() {
         "mqtt" => {
             c.call(Call::MqttPublish {
-                topic: target.clone(),
-                payload: json.clone().into_bytes(),
+                topic: target,
+                payload: json.into_bytes(),
                 retain: false,
             })
             .await?
         }
         "job" => {
             c.call(Call::Enqueue {
-                queue: target.clone(),
-                json: json.clone(),
+                queue: target,
+                json,
                 delay_secs: None,
             })
             .await?
         }
-        other => anyhow::bail!("{other}? mqtt or job"),
+        "call" => c.call(serde_json::from_str::<Call>(&json)?).await?,
+        other => anyhow::bail!("{other}? {usage}"),
     };
     println!("{reply:?}");
     Ok(())

@@ -3,14 +3,17 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use floor_api::{Claim, Enqueue, FailJob, Lease, SendCommand};
+use floor_api::{
+    ChatRequest, Claim, DownloadUrlRequest, Enqueue, FailJob, Lease, PatchConfig, PutCron,
+    SendCommand, SendMessage, UploadUrlRequest,
+};
 use floor_core::SecretBox;
 use floor_link::{Call, Reply, User};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 
-use crate::{JobRef, Who};
+use crate::{CronSpec, JobRef, Who};
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -45,6 +48,15 @@ pub trait Services: Send + Sync + 'static {
         })
     }
 
+    /// Makes the project's backend cron entries (`floor.<name>`) exactly `crons`.
+    fn sync_cron<'a>(
+        &'a self,
+        _project: &'a str,
+        _crons: &'a [CronSpec],
+    ) -> BoxFut<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Completes the job, or (with an error) fails it so its queue retries it.
     fn finish_job<'a>(
         &'a self,
@@ -63,6 +75,8 @@ pub struct FloorServices {
     pub realtime: floor_realtime::RealtimeState,
     pub data: Option<floor_data::DataState>,
     pub jobs: Option<floor_jobs::JobsState>,
+    pub notify: Option<floor_notify::NotifyState>,
+    pub ai: Option<floor_ai::AiState>,
 }
 
 fn msg(e: floor_core::Error) -> String {
@@ -77,6 +91,24 @@ fn msg(e: floor_core::Error) -> String {
 
 fn json_arg(s: &str, what: &str) -> Result<Value, String> {
     serde_json::from_str(s).map_err(|e| format!("{what} isn't JSON: {e}"))
+}
+
+fn input<T: serde::de::DeserializeOwned>(s: &str, what: &str) -> Result<T, String> {
+    serde_json::from_str(s).map_err(|e| format!("{what}: {e}"))
+}
+
+fn json_reply(v: &impl serde::Serialize) -> Result<Reply, String> {
+    serde_json::to_string(v)
+        .map(Reply::Json)
+        .map_err(|e| format!("encoding the answer: {e}"))
+}
+
+/// Who did it, in Floor's logs: the backend's deployment.
+fn actor(who: &Who) -> String {
+    format!(
+        "backend:{}",
+        who.deployment.as_deref().unwrap_or(who.project.as_str())
+    )
 }
 
 impl FloorServices {
@@ -214,6 +246,80 @@ impl FloorServices {
                 Ok(Reply::Text(v))
             }
             Call::VerifyUser { token } => self.verify_user(who, &token).await.map(Reply::User),
+            Call::Notify { json } => {
+                let notify = self.notify.as_ref().ok_or("messages aren't available")?;
+                let body: SendMessage = input(&json, "the message")?;
+                let (m, _) = floor_notify::messages::send(notify, project, body, &actor(who))
+                    .await
+                    .map_err(msg)?;
+                json_reply(&m)
+            }
+            Call::BlobUploadUrl { json } => {
+                let data = self.data.as_ref().ok_or("blob storage isn't available")?;
+                let req: UploadUrlRequest = input(&json, "the upload")?;
+                json_reply(
+                    &floor_data::blob::upload_url(data, project, req)
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::BlobDownloadUrl { json } => {
+                let data = self.data.as_ref().ok_or("blob storage isn't available")?;
+                let req: DownloadUrlRequest = input(&json, "the download")?;
+                json_reply(
+                    &floor_data::blob::download_url(data, project, req)
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::BlobDelete { key } => {
+                let data = self.data.as_ref().ok_or("blob storage isn't available")?;
+                floor_data::blob::delete(data, project, &key, &actor(who))
+                    .await
+                    .map_err(msg)?;
+                Ok(Reply::Done)
+            }
+            Call::DeviceGet { device } => {
+                let id: Option<uuid::Uuid> = sqlx::query_scalar(
+                    "SELECT d.id FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+                     WHERE p.slug = $1 AND d.hardware_id = $2",
+                )
+                .bind(project)
+                .bind(&device)
+                .fetch_optional(&self.db)
+                .await
+                .map_err(|e| msg(e.into()))?;
+                let id =
+                    id.ok_or_else(|| format!("no device {device:?} in project {project:?}"))?;
+                json_reply(
+                    &floor_devices::registry::get(&self.db, id)
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::DeviceConfig { device, json } => {
+                let patch: PatchConfig = input(&json, "the config change")?;
+                json_reply(
+                    &self
+                        .realtime
+                        .patch_device_config(project, &device, patch, &actor(who))
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::AiChat { json } => {
+                let ai = self.ai.as_ref().ok_or("AI isn't available")?;
+                let req: ChatRequest = input(&json, "the chat request")?;
+                json_reply(&ai.chat(project, req, &actor(who)).await.map_err(msg)?)
+            }
+            Call::AiOcr { image } => {
+                let ai = self.ai.as_ref().ok_or("AI isn't available")?;
+                json_reply(
+                    &ai.ocr(project, image.into(), &actor(who))
+                        .await
+                        .map_err(msg)?,
+                )
+            }
         }
     }
 
@@ -295,6 +401,50 @@ impl Services for FloorServices {
             }
         });
         Some(rx)
+    }
+
+    fn sync_cron<'a>(
+        &'a self,
+        project: &'a str,
+        crons: &'a [CronSpec],
+    ) -> BoxFut<'a, Result<(), String>> {
+        Box::pin(async move {
+            let Some(jobs) = &self.jobs else {
+                return if crons.is_empty() {
+                    Ok(())
+                } else {
+                    Err("cron isn't available".into())
+                };
+            };
+            for c in crons {
+                floor_jobs::cron::put(
+                    jobs,
+                    project,
+                    &c.entry(),
+                    PutCron {
+                        schedule: c.schedule.clone(),
+                        timezone: c.timezone.clone(),
+                        queue: floor_link::cron_queue(&c.name),
+                        payload: json!({ "cron": c.name }),
+                        enabled: true,
+                    },
+                )
+                .await
+                .map_err(msg)?;
+            }
+            let keep: Vec<String> = crons.iter().map(CronSpec::entry).collect();
+            for e in floor_jobs::cron::list(jobs, Some(project))
+                .await
+                .map_err(msg)?
+            {
+                if e.name.starts_with("floor.") && !keep.contains(&e.name) {
+                    floor_jobs::cron::delete(jobs, project, &e.name)
+                        .await
+                        .map_err(msg)?;
+                }
+            }
+            Ok(())
+        })
     }
 
     fn claim_jobs<'a>(

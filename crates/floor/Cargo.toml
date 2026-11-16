@@ -2,18 +2,13 @@
 name = "floor"
 description = "The Floor framework: product backends as files, run by floord (docs/framework.md)"
 # The framework, published to Floor's registry (docs/packages.md): its own versions.
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = ["floor"]
 
-[features]
-# TypeScript handlers in a V8 isolate (deno_core): docs/framework.md, "TypeScript handlers".
-js = ["dep:deno_core"]
-
 [dependencies]
-deno_core = { version = "0.413.0", optional = true }
 floor-link = { workspace = true, features = ["ws"] }
 floor-macros.workspace = true
 

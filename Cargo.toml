@@ -20,7 +20,7 @@ members = [
     "crates/floor",
     "crates/floor-build",
     "crates/floor-macros",
-    "examples/backends/gate", "examples/backends/notes",
+    "examples/backends/gate",
     "crates/media",
     "crates/releases",
     "crates/ai",
@@ -57,11 +57,11 @@ floor-webhooks = { path = "crates/webhooks" }
 floor-notify = { path = "crates/notify" }
 floor-gateway = { path = "crates/gateway" }
 floor-runtime = { path = "crates/runtime" }
-floor-link = { path = "crates/link", version = "0.1.0", registry = "floor" }
+floor-link = { path = "crates/link", version = "0.2.0", registry = "floor" }
 floor-engine = { path = "crates/engine" }
-floor = { path = "crates/floor", version = "0.1.0", registry = "floor" }
-floor-build = { path = "crates/floor-build", version = "0.1.0", registry = "floor" }
-floor-macros = { path = "crates/floor-macros", version = "0.1.0", registry = "floor" }
+floor = { path = "crates/floor", version = "0.2.0", registry = "floor" }
+floor-build = { path = "crates/floor-build", version = "0.2.0", registry = "floor" }
+floor-macros = { path = "crates/floor-macros", version = "0.2.0", registry = "floor" }
 floor-media = { path = "crates/media" }
 floor-releases = { path = "crates/releases" }
 floor-ai = { path = "crates/ai" }

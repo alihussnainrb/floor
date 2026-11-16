@@ -43,6 +43,7 @@ visible part of each event's CPU cost.
 | `Device { events: ["online", "offline"] }` | Those device events (`online`, `offline`, `health`, `config`, `command`; empty means all) |
 | `Every { name, millis }` | A tick every `millis` (100 or more), one at a time: a tick due while the last one runs is skipped |
 | `Job { queue, concurrency }` | Jobs from one of the project's queues, up to `concurrency` at once. The engine claims them (a 5-minute lease); an ack completes the job, an error fails it and the queue retries it with backoff. A backend that drops fails its jobs at once, so they're retried soon, not after the lease |
+| `Cron { name, schedule, timezone }` | A schedule (default zone Asia/Karachi). When the backend goes live, the engine makes the project's cron entries `floor.<name>` exactly its schedules (adding, changing and removing them); each run is a job on `floor.cron.<name>`, delivered like a `Job` trigger one at a time, so a run during a swap waits for the new version |
 
 ### Calls
 
@@ -54,6 +55,11 @@ visible part of each event's CPU cost.
 | `KvGet`, `KvSet { ttl_secs }`, `KvDelete` | The project's KV |
 | `Enqueue { queue, json, delay_secs }` | Adds a job to one of the project's queues |
 | `Secret { name }` | One of the project's secrets |
+| `Notify { json }` | Sends an email, WhatsApp message or push notification, as `POST /v1/projects/{slug}/messages`; replies with the message |
+| `BlobUploadUrl { json }`, `BlobDownloadUrl { json }`, `BlobDelete { key }` | Signed URLs for the project's blob storage (the upload's size counts toward its quota), and deleting an object |
+| `DeviceGet { device }` | One of the project's devices by hardware id, with its presence and health |
+| `DeviceConfig { device, json }` | Changes its desired config (`set`, `remove`): saved, published retained, announced on `devices` |
+| `AiChat { json }`, `AiOcr { image }` | A model call or OCR through Floor's AI module, under the project's limits and usage log |
 | `VerifyUser { token }` | Who a request's bearer token belongs to: checked as Floor checks product tokens (its signature, unexpired, **this project's**), a user's access token or a service client's. Replies with the user: `sub`, `kind`, `org`, `roles`, `email`, `name`, `expires_at` |
 
 ## Delivery
@@ -109,8 +115,10 @@ its sandbox), `FLOOR_LINK_TOKEN` (sealed for its project and deployment), `DATAB
 live, and the old version keeps serving. The socket is open to every local user (mode 0666):
 the sealed token is what admits a backend.
 
-## Not built yet
+Calls that answer with data (a message, a signed URL, a device) reply `Json(String)`. Each is
+logged in Floor as `backend:<deployment>`.
 
-- Stopping idle environments' backends and starting them on their next trigger.
+Idle backends (floor.toml's `idle`) are stopped by the deploys module and started again by the
+gateway or by a trigger waiting for them ([deploys.md](deploys.md)).
 
 Backends are written with the `floor` crate ([framework.md](framework.md)).

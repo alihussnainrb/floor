@@ -2,17 +2,12 @@
 name = "floor-build"
 description = "The Floor framework's build step: routes and triggers from a backend's files"
 # The framework, published to Floor's registry (docs/packages.md): its own versions.
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = ["floor"]
 
-[features]
-# TypeScript handlers (api/**/*.ts): their types stripped and their routes read (deno_ast).
-ts = ["dep:deno_ast"]
-
 [dependencies]
-deno_ast = { version = "0.53.3", features = ["transpiling"], optional = true }
 proc-macro2.workspace = true
 syn = { workspace = true, features = ["full", "parsing", "printing"] }

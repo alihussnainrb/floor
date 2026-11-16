@@ -197,6 +197,9 @@ enum Command {
     /// Check the backend's `query!` SQL against its migrated dev database and keep what the
     /// builds need in .sqlx/ (commit it): deploys and CI then check it offline.
     Prepare(dev::PrepareArgs),
+    /// Run the backend's tests (`cargo test`) against the local Postgres: each `TestApp` makes
+    /// a database of its own there, and checked queries build against `<name>_dev`.
+    Test(dev::TestArgs),
 }
 
 #[derive(Subcommand)]
@@ -291,6 +294,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     if let Command::Prepare(args) = cli.command {
         return dev::prepare(args).await;
     }
+    if let Command::Test(args) = cli.command {
+        return dev::test(args).await;
+    }
 
     // The saved token goes only to the floord it came from: `--endpoint` pointing elsewhere
     // (a typo, a test server) doesn't get it.
@@ -307,7 +313,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Login { .. } => unreachable!(),
         Command::Whoami => identity::whoami(&client, cli.json).await,
         Command::Tokens(cmd) => tokens::tokens(&client, cmd, cli.json).await,
-        Command::Mcp(_) | Command::New(_) | Command::Prepare(_) => unreachable!(),
+        Command::Mcp(_) | Command::New(_) | Command::Prepare(_) | Command::Test(_) => {
+            unreachable!()
+        }
         Command::Dev(args) => dev::dev(&client, &endpoint, args).await,
         Command::Status => status(&client, &endpoint, cli.json).await,
         Command::Projects(cmd) => projects(&client, cmd, cli.json).await,

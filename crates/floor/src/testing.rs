@@ -46,6 +46,10 @@ pub struct FakeFloor {
     kv: Mutex<HashMap<String, Vec<u8>>>,
     secrets: Mutex<HashMap<String, String>>,
     users: Mutex<HashMap<String, User>>,
+    devices: Mutex<HashMap<String, serde_json::Value>>,
+    configs: Mutex<HashMap<String, serde_json::Map<String, serde_json::Value>>>,
+    answers: Mutex<std::collections::VecDeque<String>>,
+    ocr_text: Mutex<String>,
     next: AtomicU64,
 }
 
@@ -77,6 +81,63 @@ impl FloorApi for FakeFloor {
                 Some(u) => Ok(Reply::User(u.clone())),
                 None => Err("the token isn't valid for this project".into()),
             },
+            Call::Notify { json } => {
+                let m: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                Ok(Reply::Json(
+                    serde_json::json!({
+                        "id": format!("msg-{n}"),
+                        "channel": m["channel"].as_str().unwrap_or("email"),
+                        "status": "queued",
+                    })
+                    .to_string(),
+                ))
+            }
+            Call::BlobUploadUrl { json } | Call::BlobDownloadUrl { json } => {
+                let r: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                let up = matches!(call, Call::BlobUploadUrl { .. });
+                Ok(Reply::Json(
+                    serde_json::json!({
+                        "url": format!("https://blob.test/{PROJECT}/{}?signed", r["key"].as_str().unwrap_or("")),
+                        "method": if up { "PUT" } else { "GET" },
+                        "headers": {},
+                        "expires_at": "2099-01-01T00:00:00Z",
+                    })
+                    .to_string(),
+                ))
+            }
+            Call::BlobDelete { .. } => Ok(Reply::Done),
+            Call::DeviceGet { device } => match self.devices.lock().unwrap().get(device) {
+                Some(d) => Ok(Reply::Json(d.to_string())),
+                None => Err(format!("no device {device:?} in project {PROJECT:?}")),
+            },
+            Call::DeviceConfig { device, json } => {
+                let p: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                let mut configs = self.configs.lock().unwrap();
+                let c = configs.entry(device.clone()).or_default();
+                if let Some(set) = p["set"].as_object() {
+                    c.extend(set.clone());
+                }
+                for k in p["remove"].as_array().into_iter().flatten() {
+                    c.remove(k.as_str().unwrap_or_default());
+                }
+                Ok(Reply::Json(
+                    serde_json::json!({ "device": device, "version": n + 1, "desired": c })
+                        .to_string(),
+                ))
+            }
+            Call::AiChat { .. } => {
+                let text = self.answers.lock().unwrap().pop_front().unwrap_or_default();
+                Ok(Reply::Json(
+                    serde_json::json!({ "text": text, "model": "fake", "stop_reason": "end_turn" })
+                        .to_string(),
+                ))
+            }
+            Call::AiOcr { .. } => {
+                let text = self.ocr_text.lock().unwrap().clone();
+                Ok(Reply::Json(
+                    serde_json::json!({ "text": text, "lines": [] }).to_string(),
+                ))
+            }
         };
         if !matches!(call, Call::VerifyUser { .. }) {
             self.calls.lock().unwrap().push(call);
@@ -387,6 +448,52 @@ impl TestApp {
     /// A tick, by its name (`ocr_sweep.sweep` for `jobs/ocr-sweep.rs`'s `sweep`).
     pub async fn tick(&self, name: &str) -> Result<(), String> {
         self.rt.trigger(Trigger::Tick { name: name.into() }).await
+    }
+
+    /// A run of the `#[cron]` handler named `name` (`reports.nightly` for `jobs/reports.rs`'s
+    /// `nightly`), as Floor's cron would start it.
+    pub async fn cron(&self, name: &str) -> Result<(), String> {
+        self.job(
+            &floor_link::cron_queue(name),
+            &serde_json::json!({ "cron": name }),
+        )
+        .await
+    }
+
+    /// Adds a device to the fake Floor, for `cx.device_info`: online, approved, with `health`.
+    pub fn add_device(&self, hardware_id: &str, health: serde_json::Value) {
+        self.floor.devices.lock().unwrap().insert(
+            hardware_id.to_owned(),
+            serde_json::json!({
+                "hardware_id": hardware_id, "name": hardware_id, "kind": "test",
+                "status": "approved", "online": true, "health": health, "labels": {},
+            }),
+        );
+    }
+
+    /// What the next `cx.chat` answers (in order; an empty answer once they run out).
+    pub fn answer_chat(&self, text: &str) {
+        self.floor
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(text.to_owned());
+    }
+
+    /// What `cx.ocr` finds in any image.
+    pub fn set_ocr_text(&self, text: &str) {
+        *self.floor.ocr_text.lock().unwrap() = text.to_owned();
+    }
+
+    /// The messages the backend sent through `cx.notify`.
+    pub fn sent(&self) -> Vec<crate::Notification> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Notify { json } => serde_json::from_str(&json).ok(),
+                _ => None,
+            })
+            .collect()
     }
 
     /// A job on `queue` with `body`.

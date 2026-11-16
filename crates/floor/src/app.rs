@@ -112,13 +112,10 @@ pub struct App {
     pub(crate) version: &'static str,
     pub(crate) routes: Vec<Route>,
     pub(crate) sockets: Vec<WsRoute>,
-    /// The TypeScript handlers' JavaScript, and the isolate once the backend starts.
-    #[cfg(feature = "js")]
-    pub(crate) js: Option<crate::js::JsBundle>,
-    #[cfg(feature = "js")]
-    pub(crate) js_engine: Arc<std::sync::OnceLock<Arc<crate::js::JsEngine>>>,
     pub(crate) mqtt: Vec<(&'static str, TriggerFn)>,
     pub(crate) every: Vec<(String, u64, TickFn)>,
+    /// (name, schedule, time zone, handler).
+    pub(crate) cron: Vec<(String, String, Option<String>, TickFn)>,
     pub(crate) device: Vec<(Vec<String>, TriggerFn)>,
     pub(crate) jobs: Vec<(&'static str, u16, TriggerFn)>,
     pub(crate) background: Vec<(String, BackgroundFn)>,
@@ -136,12 +133,9 @@ impl App {
             version,
             routes: Vec::new(),
             sockets: Vec::new(),
-            #[cfg(feature = "js")]
-            js: None,
-            #[cfg(feature = "js")]
-            js_engine: Arc::default(),
             mqtt: Vec::new(),
             every: Vec::new(),
+            cron: Vec::new(),
             device: Vec::new(),
             jobs: Vec::new(),
             background: Vec::new(),
@@ -166,45 +160,6 @@ impl App {
             path,
             auth,
             handler,
-        });
-    }
-
-    /// The TypeScript handlers' JavaScript (the build step embeds it).
-    #[cfg(feature = "js")]
-    pub fn js_bundle(&mut self, bundle: crate::js::JsBundle) {
-        self.js = Some(bundle);
-    }
-
-    /// A TypeScript route: `key` ("GET /api/x") in the bundle.
-    #[cfg(feature = "js")]
-    pub fn js_route(
-        &mut self,
-        method: Method,
-        path: &'static str,
-        auth: Auth,
-        limits: Limits,
-        key: &'static str,
-    ) {
-        let engine = self.js_engine.clone();
-        let handler: HttpFn = Arc::new(move |cx, req| {
-            let engine = engine.clone();
-            Box::pin(async move {
-                match engine.get() {
-                    Some(e) => e.handle(key, cx, req).await,
-                    None => crate::response::IntoResponse::into_response(crate::Error::Internal(
-                        anyhow::anyhow!("the TypeScript isolate isn't running"),
-                    )),
-                }
-            })
-        });
-        self.routes.push(Route {
-            method,
-            path,
-            auth,
-            limits,
-            handler,
-            inputs: vec![],
-            output: crate::handler::Output::Unknown,
         });
     }
 
@@ -255,6 +210,23 @@ impl App {
         self.every.push((
             name.to_owned(),
             millis,
+            Arc::new(move |cx| h.clone().call(cx)),
+        ));
+    }
+
+    /// A cron schedule (`#[cron("0 2 * * *")]`), read in `timezone` (Asia/Karachi when `None`).
+    /// Its runs come as jobs, so one that falls during a deploy runs on the new version.
+    pub fn cron<H: TickHandler>(
+        &mut self,
+        name: &str,
+        schedule: &str,
+        timezone: Option<&str>,
+        h: H,
+    ) {
+        self.cron.push((
+            name.to_owned(),
+            schedule.to_owned(),
+            timezone.map(str::to_owned),
             Arc::new(move |cx| h.clone().call(cx)),
         ));
     }
@@ -342,8 +314,19 @@ impl App {
         }
         let mut queues = HashSet::new();
         for (q, _, _) in &self.jobs {
+            if q.starts_with("floor.") {
+                return Err(format!(
+                    "queue {q:?}: names starting with floor. are Floor's own"
+                ));
+            }
             if !queues.insert(*q) {
                 return Err(format!("jobs on {q:?} have two handlers"));
+            }
+        }
+        let mut crons = HashSet::new();
+        for (n, _, _, _) in &self.cron {
+            if !crons.insert(n.as_str()) {
+                return Err(format!("two cron handlers are named {n:?}"));
             }
         }
         Ok(())
@@ -371,6 +354,11 @@ impl App {
             queue: (*q).to_owned(),
             concurrency: *c,
         }));
+        out.extend(self.cron.iter().map(|(n, s, tz, _)| TriggerSpec::Cron {
+            name: n.clone(),
+            schedule: s.clone(),
+            timezone: tz.clone(),
+        }));
         out
     }
 
@@ -397,6 +385,7 @@ impl App {
             "every": self.every.iter().map(|(n, ms, _)| json!({ "name": n, "millis": ms })).collect::<Vec<_>>(),
             "device": self.device.iter().map(|(e, _)| e).collect::<Vec<_>>(),
             "jobs": self.jobs.iter().map(|(q, c, _)| json!({ "queue": q, "concurrency": c })).collect::<Vec<_>>(),
+            "cron": self.cron.iter().map(|(n, s, tz, _)| json!({ "name": n, "schedule": s, "timezone": tz })).collect::<Vec<_>>(),
             "background": self.background.iter().map(|(n, _)| n).collect::<Vec<_>>(),
             "permissions": self.permissions.entries().map(|(p, r)| json!({ "permission": p, "roles": r })).collect::<Vec<_>>(),
             "migrations": self.migrations.as_ref().map(|m| m.names()),

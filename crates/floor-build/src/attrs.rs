@@ -5,6 +5,7 @@
 //! #[get(can = "visits:read")]        (also post, put, patch, delete)
 //! #[mqtt("+/events")]                MQTT messages inside the project's prefix
 //! #[every("30s")]                    a tick: ms, s, m or h; 100 ms or more
+//! #[cron("0 2 * * *")]               a schedule in Asia/Karachi; tz = "UTC" for another zone
 //! #[device(online, offline)]         device events; no list means all
 //! #[job(queue = "receipts", concurrency = 4)]
 //! #[background]                      a long-running task in the live version
@@ -24,6 +25,7 @@ pub const NAMES: &[&str] = &[
     "delete",
     "mqtt",
     "every",
+    "cron",
     "device",
     "job",
     "background",
@@ -67,6 +69,10 @@ pub enum Kind {
     Mqtt(String),
     /// Milliseconds.
     Every(u64),
+    Cron {
+        schedule: String,
+        tz: Option<String>,
+    },
     Device(Vec<String>),
     Job {
         queue: String,
@@ -116,6 +122,29 @@ pub fn parse(name: &str, tokens: TokenStream) -> syn::Result<Kind> {
             }
             Ok(Kind::Every(ms))
         }
+        "cron" => {
+            let hint = "write #[cron(\"0 2 * * *\")] or #[cron(\"@daily\", tz = \"UTC\")]";
+            let parser = |input: syn::parse::ParseStream| -> syn::Result<(String, Option<String>)> {
+                let schedule: LitStr = input.parse().map_err(|_| err(hint))?;
+                let mut tz = None;
+                if input.parse::<Option<syn::Token![,]>>()?.is_some() && !input.is_empty() {
+                    let key: syn::Ident = input.parse()?;
+                    if key != "tz" {
+                        return Err(syn::Error::new(key.span(), hint));
+                    }
+                    input.parse::<syn::Token![=]>()?;
+                    tz = Some(input.parse::<LitStr>()?.value());
+                    input.parse::<Option<syn::Token![,]>>()?;
+                }
+                if !input.is_empty() {
+                    return Err(input.error(hint));
+                }
+                Ok((schedule.value(), tz))
+            };
+            let (schedule, tz) = parser.parse2(tokens)?;
+            check_cron(&schedule).map_err(err)?;
+            Ok(Kind::Cron { schedule, tz })
+        }
         "device" => {
             let mut events = Vec::new();
             syn::meta::parser(|m| {
@@ -163,6 +192,33 @@ pub fn parse(name: &str, tokens: TokenStream) -> syn::Result<Kind> {
             Ok(Kind::Background)
         }
         other => Err(err(format!("#[{other}] isn't a Floor attribute"))),
+    }
+}
+
+/// Five fields (minute hour day month weekday), or `@hourly`, `@daily`, `@weekly`, `@monthly`,
+/// `@yearly`. Floor checks the fields themselves when the backend starts.
+fn check_cron(s: &str) -> Result<(), String> {
+    let s = s.trim();
+    if let Some(alias) = s.strip_prefix('@') {
+        return if [
+            "hourly", "daily", "midnight", "weekly", "monthly", "yearly", "annually",
+        ]
+        .contains(&alias)
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "{s:?} isn't a cron alias (@hourly, @daily, @weekly, @monthly, @yearly)"
+            ))
+        };
+    }
+    let fields = s.split_whitespace().count();
+    if fields == 5 {
+        Ok(())
+    } else {
+        Err(format!(
+            "{s:?} has {fields} fields; a cron schedule has five: minute hour day month weekday"
+        ))
     }
 }
 
@@ -336,6 +392,23 @@ mod tests {
         );
         assert_eq!(parse("device", ts("")).unwrap(), Kind::Device(vec![]));
         assert_eq!(parse("background", ts("")).unwrap(), Kind::Background);
+        assert_eq!(
+            parse("cron", ts("\"0 2 * * *\"")).unwrap(),
+            Kind::Cron {
+                schedule: "0 2 * * *".into(),
+                tz: None
+            }
+        );
+        assert_eq!(
+            parse("cron", ts("\"@daily\", tz = \"UTC\"")).unwrap(),
+            Kind::Cron {
+                schedule: "@daily".into(),
+                tz: Some("UTC".into())
+            }
+        );
+        assert!(parse("cron", ts("\"0 2 * *\"")).is_err());
+        assert!(parse("cron", ts("\"@sometimes\"")).is_err());
+        assert!(parse("cron", ts("")).is_err());
         assert!(parse("mqtt", ts("\"$SYS/#\"")).is_err());
         assert!(parse("job", ts("concurrency = 2")).is_err());
         assert_eq!(duration_ms("500ms").unwrap(), 500);

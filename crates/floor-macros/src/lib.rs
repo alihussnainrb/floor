@@ -56,5 +56,5 @@ macro_rules! attribute {
 }
 
 attribute!(
-    get, post, put, patch, delete, ws, mqtt, every, device, job, background
+    get, post, put, patch, delete, ws, mqtt, every, cron, device, job, background
 );

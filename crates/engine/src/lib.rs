@@ -75,8 +75,32 @@ pub struct Who {
 pub(crate) enum Spec {
     Mqtt(String),
     Device(Vec<String>),
-    Every { name: String, every: Duration },
-    Job { queue: String, concurrency: usize },
+    Every {
+        name: String,
+        every: Duration,
+    },
+    Job {
+        queue: String,
+        concurrency: usize,
+    },
+    /// Kept as the cron entry `floor.<name>`; its runs come as jobs on `floor.cron.<name>`
+    /// (a `Job` spec next to it).
+    Cron(CronSpec),
+}
+
+/// A backend's cron trigger, as Floor's cron entry for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CronSpec {
+    pub name: String,
+    pub schedule: String,
+    pub timezone: Option<String>,
+}
+
+impl CronSpec {
+    /// The project's cron entry for it.
+    pub fn entry(&self) -> String {
+        format!("floor.{}", self.name)
+    }
 }
 
 /// A claimed queue job: what finishing it needs.
@@ -443,6 +467,22 @@ impl EngineState {
                     new_queues.push(queue.clone());
                 }
             }
+            let crons: Vec<CronSpec> = specs
+                .iter()
+                .filter_map(|s| match s {
+                    Spec::Cron(c) => Some(c.clone()),
+                    _ => None,
+                })
+                .collect();
+            let services = self.inner.services.clone();
+            let p = project.to_owned();
+            // The live version's schedules become the project's: new ones added, changed ones
+            // updated, ones it dropped removed.
+            tokio::spawn(async move {
+                if let Err(e) = services.sync_cron(&p, &crons).await {
+                    tracing::warn!(project = %p, error = %e, "keeping the backend's cron entries failed");
+                }
+            });
             slot.specs = specs;
             self.pump(project, slot);
             let start = wants_devices && !slot.devices_listening;
@@ -726,6 +766,14 @@ fn spec_text(s: &Spec) -> String {
         Spec::Device(e) => format!("device {}", e.join(", ")),
         Spec::Every { name, every } => format!("every {} ms: {name}", every.as_millis()),
         Spec::Job { queue, concurrency } => format!("jobs on {queue}, {concurrency} at a time"),
+        Spec::Cron(c) => format!(
+            "cron {}: {} ({})",
+            c.name,
+            c.schedule,
+            c.timezone
+                .as_deref()
+                .unwrap_or(floor_jobs::cron::DEFAULT_TIMEZONE)
+        ),
     }
 }
 
@@ -735,6 +783,7 @@ pub(crate) fn check_specs(project: &str, specs: Vec<TriggerSpec>) -> Result<Vec<
         return Err("at most 64 triggers".into());
     }
     let mut out = Vec::with_capacity(specs.len());
+    let mut cron_jobs = Vec::new();
     for s in specs {
         out.push(match s {
             TriggerSpec::Mqtt { filter } => {
@@ -782,7 +831,33 @@ pub(crate) fn check_specs(project: &str, specs: Vec<TriggerSpec>) -> Result<Vec<
                     concurrency: usize::from(concurrency),
                 }
             }
+            TriggerSpec::Cron {
+                name,
+                schedule,
+                timezone,
+            } => {
+                let spec = CronSpec {
+                    name,
+                    schedule,
+                    timezone,
+                };
+                floor_jobs::queues::check_name("cron entry", &spec.entry())
+                    .map_err(|e| format!("cron {:?}: {e}", spec.name))?;
+                let queue = floor_link::cron_queue(&spec.name);
+                floor_jobs::queues::check_name("queue", &queue).map_err(|e| e.to_string())?;
+                floor_jobs::cron::parse(&spec.schedule)
+                    .map_err(|e| format!("cron {:?}: {e}", spec.name))?;
+                cron_jobs.push(Spec::Job {
+                    queue,
+                    concurrency: 1,
+                });
+                Spec::Cron(spec)
+            }
         });
+    }
+    out.extend(cron_jobs);
+    if out.len() > 64 {
+        return Err("at most 64 triggers".into());
     }
     Ok(out)
 }

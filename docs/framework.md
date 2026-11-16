@@ -15,9 +15,11 @@ cd gate
 floor new route visits --can visits:read           # api/visits.rs: GET
 floor new route "visits/[id]" --method post --role admin
 floor new job sweep --every 30s                    # jobs/sweep.rs
+floor new job prune --cron "15 3 * * *"            # jobs/prune.rs, nightly
 floor new job receipts --queue receipts --concurrency 2
 floor new mqtt events --filter "+/events"          # on/mqtt/events.rs
 floor dev --project gate-dev                       # run it against Floor while you edit
+floor test                                         # cargo test against the local Postgres
 ```
 
 `floor new <name>` writes a crate that builds on its own: `Cargo.toml`, `floor.toml` (with a
@@ -173,6 +175,10 @@ pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> { … }
 #[every("30s")]                                       // one run at a time
 pub async fn sweep(cx: Cx) -> Result<()> { … }
 
+// jobs/reports.rs
+#[cron("0 2 * * *")]                                  // 02:00 in Asia/Karachi; tz = "UTC" for another zone
+pub async fn nightly(cx: Cx) -> Result<()> { … }
+
 // jobs/receipts.rs
 #[job(queue = "receipts", concurrency = 2)]           // an Err fails the job; the queue retries it
 pub async fn send(cx: Cx, job: Job<Receipt>) -> Result<()> { … }
@@ -194,8 +200,11 @@ pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
   - `MqttRaw` gives the bytes;
   - `Job<T>` gives the job's id, its attempt and its body.
 - **Tick names** are the file and function: `jobs/sweep.rs`'s `sweep` is `sweep.sweep`.
-- **Cron:** floord's cron enqueues a job (`floor cron set … --queue receipts`), and a `#[job]`
-  handler takes it.
+- **Cron:** a `#[cron]` schedule (five fields, or `@hourly`, `@daily`, `@weekly`, `@monthly`)
+  becomes the project's cron entry `floor.<name>` when the version goes live; versions that
+  drop it remove it. Each run is a job on `floor.cron.<name>`, so a run that falls during a
+  deploy or a restart still happens, on the new version, one at a time. `<name>` is the tick
+  name (`reports.nightly`). Queues starting with `floor.` are Floor's own.
 
 ## Floor through `Cx`
 
@@ -209,6 +218,14 @@ pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
 | `kv_get`, `kv_set`, `kv_delete`, `kv_get_json`, `kv_set_json` | the project's KV |
 | `enqueue(queue, &payload)`, `enqueue_after(…, delay)` | a job |
 | `secret(name)` | a project secret |
+| `notify(Notification::email(to).template("visit-approved").var("plate", p))` | an email, WhatsApp message (`Notification::whatsapp`) or push (`Notification::push`); Floor queues it and retries |
+| `upload_url(Upload::new(key, size).content_type(t))`, `download_url(key, expires)`, `delete_blob(key)` | the project's blob storage, through signed URLs the caller uses directly |
+| `device_info(hw)` | one of the project's devices: online, last seen, health, firmware |
+| `set_device_config(hw, set, &remove)` | its desired config, saved and published retained |
+| `chat(Chat::new(prompt).system(s))`, `ocr(jpeg)` | Floor's AI module: the project's model key, limits and usage log; its OCR service |
+
+Outbound HTTP is the crate's own client (reqwest, or any): on a Floor server the sandbox only
+lets it reach the hosts in floor.toml's `outbound`.
 
 ## Permissions and channels
 
@@ -430,51 +447,6 @@ link token, `DATABASE_URL` and variables, waits for its health path, switches th
 the engine's live connection to it, and stops the old one. `floor deployments rollback`
 serves an earlier release again the same way ([deploys.md](deploys.md)).
 
-## TypeScript handlers
-
-A route can be a TypeScript file next to the Rust ones. It runs in a V8 isolate (`deno_core`)
-inside the same backend process, with the same routes table, auth, database pool, Floor link
-and channels:
-
-```ts
-// api/notes/summary.ts: GET /api/notes/summary
-import { HttpError, route, status } from "floor:app";
-
-export const GET = route({ can: "notes:read" }, async (cx) => {
-  const row = await cx.db.one("select count(*)::int as notes from notes where organization = $1", cx.user.org);
-  return { notes: row.notes, mine: await cx.can("notes:write") };
-});
-
-export const POST = route({ can: "notes:write", body: "16kb" }, async (cx, req) => {
-  if (!req.body?.text) throw new HttpError(400, "say something");
-  const [note] = await cx.db.query("insert into notes (organization, text) values ($1, $2) returning id, text",
-    cx.user.org, req.body.text);
-  await cx.publish("notes", note);
-  return status(201, note);
-});
-```
-
-- **Turning it on:** `floor = { …, features = ["js"] }` and `floor-build = { …, features =
-  ["ts"] }` in Cargo.toml. `floor new route notes/summary --ts` writes the file and
-  `floor-app.d.ts`, the types editors use for `floor:app`.
-- **The spec:** `public: true`, `signed_in: true`, `device: true`, `role`/`roles`, or `can`, and
-  optionally `body` and `timeout`, as the Rust attributes say them. The build step reads it, so
-  it's a literal object.
-- **`cx`:** `user`, `db.query` / `db.one` (rows as objects, built by Postgres) and `db.execute`
-  (rows changed), `publish(channel, message)`, `kv.get` / `set` / `delete`, `can(permission)`.
-  Parameters bind by their JSON type: cast where a column isn't text and a value may be null
-  (`$1::int`).
-- **`req`:** `method`, `path`, `query`, `params` (from `[id]` in the file's path), `headers`,
-  `body` (parsed JSON, or text). Return a value for a 200, nothing for a 204, `status(code,
-  body)` for another, or throw an `HttpError`; any other error is a 500 (logged, not shown).
-- **Modules:** files under `api/` and `lib/` import each other by relative path. npm packages and
-  `node:` built-ins aren't there; Web APIs that V8 has are.
-- **Cost (measured on the notes sample):** the isolate adds about 19 MB of idle memory (29.7 MB
-  against 11.0 MB for a backend without it), and V8 about 49 MB to the binary (56 MB against
-  6.7 MB for the gate sample). Only a backend
-  with `.ts` files starts an isolate. Keep hot paths (MQTT handlers, gate decisions) in Rust.
-- **Tests:** the same `TestApp`: a TypeScript route answers `t.get` / `t.post` like a Rust one.
-
 ## Testing
 
 ```rust
@@ -489,17 +461,24 @@ async fn a_known_plate_opens_the_gate() {
 }
 ```
 
+- **`floor test`** runs `cargo test` for the backend with `FLOOR_TEST_DATABASE_URL` set to the
+  local Postgres (`FLOOR_DEV_POSTGRES`, or the dev compose's), and checked queries built
+  against `<name>_dev` with its migrations applied, unless the crate has `.sqlx/`. Arguments
+  after it go to `cargo test` (`floor test visits -- --nocapture`).
 - **The database:** `TestApp` makes a fresh one on `FLOOR_TEST_DATABASE_URL` (a Postgres where
   tests may create databases, e.g. `postgres://floor:floor@127.0.0.1:5432/postgres`), applies
   the migrations, and drops it on `close`.
 - **The fake Floor:**
   - `sign_in(&["guard"])` gives a token it vouches for;
-  - it answers KV, commands, publishes and jobs;
-  - it records every call, which `calls()`, `commands()` and `published()` return.
-- **Triggers:** `mqtt`, `tick`, `job` and `device` run a trigger's handler and return what its
-  ack would say.
+  - it answers KV, commands, publishes, jobs, messages, blob URLs and device config;
+  - `add_device(hw, health)`, `answer_chat(text)` and `set_ocr_text(text)` set what
+    `device_info`, `chat` and `ocr` get;
+  - it records every call, which `calls()`, `commands()`, `published()` and `sent()` return.
+- **Triggers:** `mqtt`, `tick`, `cron`, `job` and `device` run a trigger's handler and return
+  what its ack would say.
 
 ## Not yet
 
-- **TypeScript handlers:** npm packages, `node:` built-ins and typed inputs in the dashboard's
-  client (their routes are there, with `unknown` bodies).
+- **TypeScript handlers:** backends are Rust only for now. TypeScript routes in a V8 isolate
+  were built (F7) and taken out on 2026-11-16 to keep the framework Rust-first; they're in
+  git (`9491978`) if we come back to them. Dashboards still get their TypeScript client.

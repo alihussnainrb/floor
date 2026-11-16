@@ -34,7 +34,8 @@ pub struct NewArgs {
 pub enum NewCmd {
     /// A route: `floor new route visits/[id] --can visits:read`.
     Route(NewRoute),
-    /// A tick (`--every 30s`) or a queue's jobs (`--queue receipts`).
+    /// A tick (`--every 30s`), a schedule (`--cron "0 2 * * *"`) or a queue's jobs
+    /// (`--queue receipts`).
     Job(NewJob),
     /// An MQTT handler: `floor new mqtt events --filter +/events`.
     Mqtt(NewMqtt),
@@ -56,24 +57,20 @@ pub struct NewRoute {
     /// Callers whose roles permissions.rs allows `resource:action`.
     #[arg(long)]
     can: Option<String>,
-    /// A TypeScript handler (api/<path>.ts) instead of Rust: needs the `js` feature on floor and
-    /// `ts` on floor-build.
-    #[arg(long)]
-    ts: bool,
 }
-
-/// `floor:app`'s types, for editors (written next to Cargo.toml by `floor new route --ts`).
-const FLOOR_APP_TYPES: &str = include_str!("../../crates/floor/src/js/floor_app.d.ts");
 
 #[derive(Args)]
 pub struct NewJob {
     name: String,
     /// A tick: 500ms, 30s, 5m, 1h.
-    #[arg(long, conflicts_with = "queue", required_unless_present = "queue")]
+    #[arg(long, conflicts_with_all = ["queue", "cron"], required_unless_present_any = ["queue", "cron"])]
     every: Option<String>,
     /// Jobs from this queue.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "cron")]
     queue: Option<String>,
+    /// A schedule in Asia/Karachi: "0 2 * * *", @hourly, @daily.
+    #[arg(long)]
+    cron: Option<String>,
     #[arg(long, default_value_t = 1)]
     concurrency: u16,
 }
@@ -92,6 +89,17 @@ pub struct PrepareArgs {
     /// dev` uses; made if missing).
     #[arg(long, env = "DATABASE_URL")]
     database_url: Option<String>,
+}
+
+#[derive(Args)]
+pub struct TestArgs {
+    /// A Postgres the tests may create (and drop) databases on (default: `FLOOR_DEV_POSTGRES`,
+    /// else the dev compose's).
+    #[arg(long, env = "FLOOR_TEST_DATABASE_URL")]
+    postgres: Option<String>,
+    /// Passed to `cargo test`: a test's name, `-- --nocapture`, …
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    cargo_args: Vec<String>,
 }
 
 #[derive(Args)]
@@ -191,7 +199,7 @@ fn new_backend(
             format!("{{ path = \"{p}/crates/{c}\" }}")
         }
         // Floor's own Cargo registry: the framework's published versions (docs/packages.md).
-        None => "{ version = \"0.1\", registry = \"floor\" }".to_owned(),
+        None => "{ version = \"0.2\", registry = \"floor\" }".to_owned(),
     };
     println!("making {name}:");
     write_new(
@@ -308,9 +316,6 @@ fn new_route(r: NewRoute) -> anyhow::Result<()> {
     if !["get", "post", "put", "patch", "delete"].contains(&method.as_str()) {
         bail!("--method is get, post, put, patch or delete");
     }
-    if r.ts {
-        return new_ts_route(&root, &r, &method);
-    }
     let rel = r
         .path
         .trim_start_matches('/')
@@ -383,70 +388,22 @@ fn new_route(r: NewRoute) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `floor new route <path> --ts`: api/<path>.ts, and floor-app.d.ts for the editor.
-fn new_ts_route(root: &Path, r: &NewRoute, method: &str) -> anyhow::Result<()> {
-    let rel = r
-        .path
-        .trim_start_matches('/')
-        .trim_start_matches("api/")
-        .trim_end_matches(".ts");
-    let file = if rel.is_empty() || rel.ends_with('/') {
-        root.join("api").join(rel).join("index.ts")
-    } else {
-        root.join("api").join(format!("{rel}.ts"))
-    };
-    let spec = if r.public {
-        "public: true".to_owned()
-    } else if let Some(role) = &r.role {
-        format!("roles: \"{role}\"")
-    } else if let Some(p) = &r.can {
-        if !p.contains(':') {
-            bail!("--can is resource:action");
-        }
-        format!("can: \"{p}\"")
-    } else {
-        "signed_in: true".to_owned()
-    };
-    let upper = method.to_ascii_uppercase();
-    let export = format!(
-        "export const {upper} = route({{ {spec} }}, async (cx, req) => {{
-  return {{ ok: true }};
-}});
-"
-    );
-    if file.is_file() {
-        let mut text = std::fs::read_to_string(&file)?;
-        if text.contains(&format!("export const {upper} ")) {
-            bail!("{} has a {upper} already", file.display());
-        }
-        text.push('\n');
-        text.push_str(&export);
-        std::fs::write(&file, text)?;
-        println!("  {} (+ {upper})", file.display());
-    } else {
-        write_new(
-            &file,
-            &format!(
-                "import {{ route }} from \"floor:app\";
-
-{export}"
-            ),
-        )?;
-    }
-    let types = root.join("floor-app.d.ts");
-    if !types.exists() {
-        write_new(&types, FLOOR_APP_TYPES)?;
-    }
-    println!(
-        "TypeScript handlers need `features = [\"js\"]` on floor and `[\"ts\"]` on floor-build in Cargo.toml."
-    );
-    Ok(())
-}
-
 fn new_job(j: NewJob) -> anyhow::Result<()> {
     let (root, _) = here()?;
     let f = rust_ident(&j.name);
     let body = match (&j.every, &j.queue) {
+        _ if j.cron.is_some() => format!(
+            "use floor::prelude::*;
+
+// Runs as a job: one that falls during a deploy runs on the new version.
+#[cron(\"{}\")]
+pub async fn {f}(cx: Cx) -> Result<()> {{
+    let _ = &cx;
+    Ok(())
+}}
+",
+            j.cron.as_deref().unwrap_or_default()
+        ),
         (Some(every), _) => format!(
             "use floor::prelude::*;\n\n#[every(\"{every}\")]\npub async fn {f}(cx: Cx) -> Result<()> {{\n    let _ = &cx;\n    Ok(())\n}}\n"
         ),
@@ -454,7 +411,7 @@ fn new_job(j: NewJob) -> anyhow::Result<()> {
             "use floor::prelude::*;\n\n// An Err fails the job; its queue retries it with backoff.\n#[job(queue = \"{q}\", concurrency = {})]\npub async fn {f}(cx: Cx, job: Job<serde_json::Value>) -> Result<()> {{\n    let _ = (&cx, &job);\n    Ok(())\n}}\n",
             j.concurrency
         ),
-        (None, None) => bail!("--every 30s, or --queue <name>"),
+        (None, None) => bail!("--every 30s, --cron \"0 2 * * *\", or --queue <name>"),
     };
     write_new(&root.join("jobs").join(format!("{}.rs", j.name)), &body)
 }
@@ -541,6 +498,35 @@ async fn sql_migrations(root: &Path, db: &str) -> anyhow::Result<usize> {
 }
 
 /// `floor prepare`: `query!` checked against the migrated dev database, its data in .sqlx/.
+/// `floor test`: `cargo test` with the local Postgres for `TestApp`, and the dev database for
+/// `query!` (with its migrations applied) unless the crate builds from .sqlx.
+pub async fn test(args: TestArgs) -> anyhow::Result<()> {
+    let (root, name) = here()?;
+    let postgres = args.postgres.unwrap_or_else(|| {
+        std::env::var("FLOOR_DEV_POSTGRES")
+            .unwrap_or_else(|_| "postgres://floor:floor@127.0.0.1:5432/postgres".into())
+    });
+    let mut cmd = Command::new("cargo");
+    cmd.arg("test")
+        .args(["-p", &name])
+        .args(&args.cargo_args)
+        .current_dir(&root)
+        .env("FLOOR_TEST_DATABASE_URL", &postgres);
+    if !root.join(".sqlx").is_dir() {
+        let db = local_database(&name).await?;
+        let n = sql_migrations(&root, &db).await?;
+        if n > 0 {
+            println!("applied {n} migrations to the dev database");
+        }
+        cmd.env("DATABASE_URL", db).env("SQLX_OFFLINE", "false");
+    }
+    let status = cmd.status().await.context("running cargo")?;
+    if !status.success() {
+        anyhow::bail!("the tests failed");
+    }
+    Ok(())
+}
+
 pub async fn prepare(args: PrepareArgs) -> anyhow::Result<()> {
     let (root, name) = here()?;
     let db = match args.database_url {

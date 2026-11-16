@@ -174,6 +174,32 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let realtime = floor_realtime::RealtimeState::new(identity.clone())
         .with_ingest(data.clone())
         .with_webhooks(webhooks.clone());
+    let ai = floor_ai::AiState::new(
+        db.clone(),
+        secrets.clone(),
+        floor_ai::AiConfig {
+            anthropic: floor_ai::Provider {
+                api_key: cfg
+                    .ai
+                    .anthropic_api_key
+                    .as_ref()
+                    .map(|k| k.expose().to_owned()),
+                base_url: cfg.ai.anthropic_base_url.clone(),
+            },
+            openai: floor_ai::Provider {
+                api_key: cfg
+                    .ai
+                    .openai_api_key
+                    .as_ref()
+                    .map(|k| k.expose().to_owned()),
+                base_url: cfg.ai.openai_base_url.clone(),
+            },
+            default_model: cfg.ai.default_model.clone(),
+            fallbacks: cfg.ai.fallbacks,
+            ocr_url: cfg.ai.ocr_url.clone(),
+            ocr_token: cfg.ai.ocr_token.as_ref().map(|k| k.expose().to_owned()),
+        },
+    )?;
     // Product backends: they hear the broker's messages too, so the engine comes first.
     let engine = floor_engine::EngineState::new(
         db.clone(),
@@ -184,6 +210,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             realtime: realtime.clone(),
             data: Some(data.clone()),
             jobs: Some(jobs.clone()),
+            notify: Some(notify.clone()),
+            ai: Some(ai.clone()),
         }),
         floor_engine::EngineConfig::new(
             cfg.engine
@@ -251,33 +279,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     if cfg.media.is_some() {
         media.spawn_workers();
     }
-
-    let ai = floor_ai::AiState::new(
-        db.clone(),
-        secrets.clone(),
-        floor_ai::AiConfig {
-            anthropic: floor_ai::Provider {
-                api_key: cfg
-                    .ai
-                    .anthropic_api_key
-                    .as_ref()
-                    .map(|k| k.expose().to_owned()),
-                base_url: cfg.ai.anthropic_base_url.clone(),
-            },
-            openai: floor_ai::Provider {
-                api_key: cfg
-                    .ai
-                    .openai_api_key
-                    .as_ref()
-                    .map(|k| k.expose().to_owned()),
-                base_url: cfg.ai.openai_base_url.clone(),
-            },
-            default_model: cfg.ai.default_model.clone(),
-            fallbacks: cfg.ai.fallbacks,
-            ocr_url: cfg.ai.ocr_url.clone(),
-            ocr_token: cfg.ai.ocr_token.as_ref().map(|k| k.expose().to_owned()),
-        },
-    )?;
 
     let releases = floor_releases::ReleasesState::new(
         db.clone(),

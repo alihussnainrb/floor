@@ -24,12 +24,11 @@ mod codegen;
 mod cx;
 mod error;
 mod handler;
-#[cfg(feature = "js")]
-pub mod js;
 pub mod migrate;
 mod response;
 mod runtime;
 mod server;
+pub mod services;
 pub mod testing;
 pub mod types;
 pub mod ws;
@@ -48,6 +47,7 @@ pub use handler::{
 pub use http::Method;
 pub use response::{Created, IntoResponse, Json, NoContent, Response};
 pub use server::run;
+pub use services::{Chat, Notification, Upload};
 
 /// What a handler file needs: `use floor::prelude::*;`.
 pub mod prelude {
@@ -56,8 +56,9 @@ pub mod prelude {
         Body, Channel, Created, Cx, DeviceEvent, Error, Headers, Job, Json, Mqtt, MqttRaw,
         NoContent, OrNotFound, Path, Query, Result, Stop,
     };
+    pub use crate::{Chat, Notification, Upload};
     pub use floor_macros::{
-        Type, background, delete, device, every, get, job, mqtt, patch, post, put, ws,
+        Type, background, cron, delete, device, every, get, job, mqtt, patch, post, put, ws,
     };
     pub use serde::{Deserialize, Serialize};
 }
@@ -73,6 +74,8 @@ pub use types::Type;
 pub use serde;
 pub use serde_json;
 pub use sqlx;
+/// For handlers' logs: `floor::tracing::info!(…)`, which `floor dev` and the journal show.
+pub use tracing;
 
 /// A realtime channel and the messages it carries: `floor::channel!(pub Lanes = "lanes", LaneCard)`
 /// publishes on `app:lanes`.

@@ -43,12 +43,6 @@ impl Runtime {
         floor: Arc<dyn FloorApi>,
     ) -> Result<Self, String> {
         app.check()?;
-        // TypeScript handlers: their isolate starts with the backend.
-        #[cfg(feature = "js")]
-        if let Some(bundle) = app.js.clone() {
-            let engine = crate::js::JsEngine::start(bundle)?;
-            let _ = app.js_engine.set(engine);
-        }
         let mut router = matchit::Router::new();
         let mut endpoints: Vec<HashMap<Method, usize>> = Vec::new();
         let mut by_path: HashMap<&'static str, usize> = HashMap::new();
@@ -320,6 +314,9 @@ impl Runtime {
         let what = match &t {
             Trigger::Mqtt { topic, .. } => format!("mqtt {topic}"),
             Trigger::Tick { name } => format!("tick {name}"),
+            Trigger::Job { queue, .. } if queue.starts_with("floor.cron.") => {
+                format!("cron {}", &queue["floor.cron.".len()..])
+            }
             Trigger::Job { queue, attempt, .. } => format!("job {queue} (attempt {attempt})"),
             Trigger::Device { event, .. } => format!("device {event}"),
         };
@@ -353,6 +350,15 @@ impl Runtime {
                     .iter()
                     .find(|(n, _, _)| n == name)
                     .ok_or_else(|| format!("no tick {name:?}"))?;
+                h(cx)
+            }
+            Trigger::Job { queue, .. } if queue.starts_with("floor.cron.") => {
+                let (_, _, _, h) = self
+                    .app
+                    .cron
+                    .iter()
+                    .find(|(n, _, _, _)| floor_link::cron_queue(n) == *queue)
+                    .ok_or_else(|| format!("no cron handler for {queue:?}"))?;
                 h(cx)
             }
             Trigger::Job { queue, .. } => {

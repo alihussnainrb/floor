@@ -19,7 +19,6 @@
 //!   handler that isn't `pub async fn` fail the build.
 
 pub mod attrs;
-pub mod ts;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -95,20 +94,8 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
         }
     }
 
-    // TypeScript handlers (api/**/*.ts), beside the Rust ones.
-    let ts = ts::collect(root)?;
-    watched.push(root.join("lib"));
-
-    // Routes: unique per method and path, Rust and TypeScript together.
+    // Routes: unique per method and path.
     let mut seen = BTreeMap::new();
-    for r in ts.iter().flat_map(|t| &t.routes) {
-        if let Some(other) = seen.insert((r.method.to_lowercase(), r.path.clone()), r.key.clone()) {
-            return Err(format!(
-                "{} {} is served twice: by {other} and {}",
-                r.method, r.path, r.key
-            ));
-        }
-    }
     for f in &found {
         if let (Kind::Route { method, .. }, Some(path)) = (&f.kind, &f.path)
             && let Some(other) = seen.insert((method.clone(), path.clone()), f.handler.clone())
@@ -175,6 +162,12 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
             ),
             Kind::Mqtt(filter) => format!("app.mqtt({filter:?}, {h});"),
             Kind::Every(ms) => format!("app.every({:?}, {ms}, {h});", tick_name(h)),
+            Kind::Cron { schedule, tz } => format!(
+                "app.cron({:?}, {schedule:?}, {}, {h});",
+                cron_name(h)?,
+                tz.as_ref()
+                    .map_or("None".to_owned(), |t| format!("Some({t:?})"))
+            ),
             Kind::Device(events) => format!("app.device(&{events:?}, {h});"),
             Kind::Job { queue, concurrency } => format!("app.job({queue:?}, {concurrency}, {h});"),
             Kind::Background => format!("app.background({:?}, {h});", tick_name(h)),
@@ -185,35 +178,6 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
             ),
         };
         let _ = writeln!(code, "    {line}");
-    }
-    if let Some(ts) = &ts {
-        code.push_str(
-            "    app.js_bundle(::floor::js::JsBundle {
-        modules: vec![
-",
-        );
-        for (spec, js) in &ts.modules {
-            let _ = writeln!(code, "            ({spec:?}, {js:?}),");
-        }
-        let _ = writeln!(
-            code,
-            "        ],
-        entry: {:?},
-    }});",
-            ts.entry
-        );
-        for r in &ts.routes {
-            let _ = writeln!(
-                code,
-                "    app.js_route(::floor::Method::{}, {:?}, {}, ::floor::Limits {{ body: {:?}, timeout_ms: {:?} }}, {:?});",
-                r.method,
-                r.path,
-                auth_code(&r.auth),
-                r.limits.body,
-                r.limits.timeout_ms,
-                r.key
-            );
-        }
     }
     let channels = root.join("channels.rs");
     if channels.is_file() {
@@ -306,6 +270,28 @@ fn auth_code(a: &Auth) -> String {
 }
 
 /// `jobs::ocr_sweep::sweep` → `ocr_sweep.sweep`: a tick's or background task's name.
+/// A cron handler's name, which names its cron entry (`floor.<name>`) and queue
+/// (`floor.cron.<name>`): lowercase letters, digits, `.`, `_` and `-`, 53 characters at most.
+fn cron_name(handler: &str) -> Result<String, String> {
+    let name: String = tick_name(handler)
+        .chars()
+        .map(|c| {
+            let c = c.to_ascii_lowercase();
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if name.is_empty() || name.len() > 53 {
+        return Err(format!(
+            "cron handler {handler}: its name {name:?} must be 1-53 characters"
+        ));
+    }
+    Ok(name)
+}
+
 fn tick_name(handler: &str) -> String {
     let parts: Vec<&str> = handler.split("::").skip(1).collect();
     parts.join(".").replace("__", "")

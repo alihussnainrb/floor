@@ -214,6 +214,85 @@ impl Cx {
         }
     }
 
+    async fn call_json<T: DeserializeOwned>(&self, call: Call) -> Result<T> {
+        match self.call(call).await? {
+            Reply::Json(j) => Ok(serde_json::from_str(&j)?),
+            other => Err(Error::Floor(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Sends an email, a WhatsApp message or a push notification through Floor, which queues
+    /// it and retries; see [`crate::Notification`].
+    pub async fn notify(&self, message: crate::Notification) -> Result<crate::services::Sent> {
+        let json = serde_json::to_string(&message)?;
+        self.call_json(Call::Notify { json }).await
+    }
+
+    /// A URL the caller uploads one object to, straight to the project's blob storage.
+    pub async fn upload_url(&self, upload: crate::Upload) -> Result<crate::services::SignedUrl> {
+        let json = serde_json::to_string(&upload)?;
+        self.call_json(Call::BlobUploadUrl { json }).await
+    }
+
+    /// A URL to download `key` from, valid for `expires` (Floor's default is an hour).
+    pub async fn download_url(
+        &self,
+        key: &str,
+        expires: Option<Duration>,
+    ) -> Result<crate::services::SignedUrl> {
+        let json = serde_json::to_string(&serde_json::json!({
+            "key": key,
+            "expires_in": expires.map(|d| d.as_secs().max(1)),
+        }))?;
+        self.call_json(Call::BlobDownloadUrl { json }).await
+    }
+
+    pub async fn delete_blob(&self, key: &str) -> Result<()> {
+        self.call(Call::BlobDelete {
+            key: key.to_owned(),
+        })
+        .await
+        .map(|_| ())
+    }
+
+    /// One of the project's devices by hardware id: whether it's online, its health, …
+    pub async fn device_info(&self, hardware_id: &str) -> Result<crate::services::DeviceInfo> {
+        self.call_json(Call::DeviceGet {
+            device: hardware_id.to_owned(),
+        })
+        .await
+    }
+
+    /// Changes some of a device's desired config (the others stay); Floor publishes it
+    /// retained on `<device>/config`, so the device gets it now or when it next connects.
+    pub async fn set_device_config(
+        &self,
+        hardware_id: &str,
+        set: serde_json::Map<String, serde_json::Value>,
+        remove: &[&str],
+    ) -> Result<crate::services::DeviceConfig> {
+        let json = serde_json::to_string(&serde_json::json!({ "set": set, "remove": remove }))?;
+        self.call_json(Call::DeviceConfig {
+            device: hardware_id.to_owned(),
+            json,
+        })
+        .await
+    }
+
+    /// Asks a model, through Floor's AI module; see [`crate::Chat`].
+    pub async fn chat(&self, chat: crate::Chat) -> Result<crate::services::ChatAnswer> {
+        let json = serde_json::to_string(&chat)?;
+        self.call_json(Call::AiChat { json }).await
+    }
+
+    /// The text in a JPEG or PNG, through Floor's OCR service.
+    pub async fn ocr(&self, image: impl Into<Vec<u8>>) -> Result<crate::services::Ocr> {
+        self.call_json(Call::AiOcr {
+            image: image.into(),
+        })
+        .await
+    }
+
     /// One of the project's secrets.
     pub async fn secret(&self, name: &str) -> Result<Option<String>> {
         match self
