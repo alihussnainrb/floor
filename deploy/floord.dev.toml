@@ -87,12 +87,10 @@ allow_private_endpoints = true
 preview_domain = "preview.localhost"
 scheme = "http"
 
-# Inlights Maps on its own hostname (browsers resolve *.localhost to this machine). The map data
-# (the monthly OpenStreetMap build) goes in deploy/.data/maps; without it things, keys and live
-# values still work, but there is no basemap. Routes and search need the `maps` compose profile.
+# Inlights Maps, at http://localhost:8080/maps/v1/… (docs/maps.md). The map data (the monthly
+# OpenStreetMap build) goes in deploy/.data/maps; without it things, keys and live values still
+# work, but there is no basemap. Routes need the `maps` compose profile.
 [maps]
-hostnames = ["maps.localhost"]
-public_url = "http://maps.localhost:8080"
 data_dir = "deploy/.data/maps"
 # With `docker compose -f deploy/compose.yml --profile maps up -d`:
 # valhalla_url = "http://127.0.0.1:8002"

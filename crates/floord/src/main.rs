@@ -375,14 +375,26 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         db.clone(),
         identity.clone(),
         floor_maps::MapsConfig {
+            // The style's URLs: the maps hostname when there is one, else Floor's own under /maps.
             public_url: cfg.maps.public_url.clone().unwrap_or_else(|| {
                 cfg.maps
                     .hostnames
                     .first()
                     .map(|h| format!("https://{h}"))
-                    .unwrap_or_else(|| cfg.server.public_url.clone())
+                    .unwrap_or_else(|| {
+                        format!(
+                            "{}{}",
+                            cfg.server.public_url.trim_end_matches('/'),
+                            floor_maps::PREFIX
+                        )
+                    })
             }),
             hostnames: cfg.maps.hostnames.clone(),
+            own_hosts: reqwest::Url::parse(&cfg.server.public_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .into_iter()
+                .collect(),
             data_dir: cfg.maps.data_dir.clone(),
             valhalla_url: cfg.maps.valhalla_url.clone(),
             data_project: cfg.maps.data_project.clone(),

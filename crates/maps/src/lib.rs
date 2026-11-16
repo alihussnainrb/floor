@@ -1,6 +1,6 @@
-//! Inlights Maps on Floor. floord answers the maps hostnames (maps.inlights.ai) with the same
-//! version 1 API mapsd had (inlights-maps docs/api.md), so a product changes nothing but, at
-//! most, the host:
+//! Inlights Maps on Floor. floord answers the version 1 API mapsd had (inlights-maps
+//! docs/api.md) on its own hostname under `/maps` (`https://floor.inlights.ai/maps/v1/…`), and on
+//! any maps hostnames configured, so a product changes nothing but its maps base URL:
 //!
 //! - map keys checked (the site a browser key comes from, its rate) and counted per day;
 //! - `/v1/style.json` with every layer the key can see drawn on the basemap, our icons merged
@@ -44,11 +44,18 @@ use sqlx::PgPool;
 
 pub use error::MapsError;
 
+/// Where Floor's own hostname answers the maps API: `/maps/v1/…` and `/maps/healthz`.
+pub const PREFIX: &str = "/maps";
+
 #[derive(Debug, Clone, Default)]
 pub struct MapsConfig {
     /// Hostnames answered with the maps API, e.g. `maps.inlights.ai`.
     pub hostnames: Vec<String>,
-    /// What the style's URLs start with, e.g. `https://maps.inlights.ai`.
+    /// Floor's own hostnames, e.g. `floor.inlights.ai`: they answer the maps API under
+    /// [`PREFIX`] (`https://floor.inlights.ai/maps/v1/style.json`), so maps need no hostname of
+    /// their own.
+    pub own_hosts: Vec<String>,
+    /// What the style's URLs start with, e.g. `https://floor.inlights.ai/maps`.
     pub public_url: String,
     /// The map data (see [`data`]); unset serves things but no basemap.
     pub data_dir: Option<PathBuf>,
@@ -142,6 +149,12 @@ impl MapsState {
             .map(|h| h.trim().to_ascii_lowercase())
             .filter(|h| !h.is_empty())
             .collect();
+        config.own_hosts = config
+            .own_hosts
+            .iter()
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            .collect();
         config.public_url = config.public_url.trim_end_matches('/').to_owned();
         Self {
             data: Arc::new(data::MapData::new(config.data_dir.clone())),
@@ -173,8 +186,14 @@ impl MapsState {
         self
     }
 
+    /// A maps hostname: everything on it is the maps API.
     pub fn serves(&self, host: &str) -> bool {
         self.config.hostnames.iter().any(|h| h == host)
+    }
+
+    /// Floor's own hostname: the maps API is under [`PREFIX`] there.
+    pub fn serves_under_prefix(&self, host: &str) -> bool {
+        self.config.own_hosts.iter().any(|h| h == host)
     }
 
     /// Loads layers, owners and keys, then keeps usage written and history pruned.

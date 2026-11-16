@@ -55,13 +55,15 @@ pub struct Config {
     pub log: LogConfig,
 }
 
-/// Inlights Maps: the version 1 maps API on its own hostnames.
+/// Inlights Maps: the version 1 maps API, on Floor's own hostname under `/maps`
+/// (`https://floor.inlights.ai/maps/v1/…`), and on any hostnames of its own.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct MapsSection {
-    /// Answered with the maps API, e.g. `["maps.inlights.ai"]`; empty turns it off.
+    /// Also answered with the maps API, whole, e.g. `["maps.inlights.ai"]`; usually empty.
     pub hostnames: Vec<String>,
-    /// What the style's URLs start with; default `https://<first hostname>`.
+    /// What the style's URLs start with; default `https://<first hostname>`, or with no
+    /// hostnames `<server.public_url>/maps`.
     pub public_url: Option<String>,
     /// The map data: a version directory, or one holding `current` (see floor-maps' data module).
     pub data_dir: Option<PathBuf>,

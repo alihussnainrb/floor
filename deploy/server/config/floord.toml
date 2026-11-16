@@ -48,10 +48,8 @@ scheme = "https"
 # Previews need a wildcard certificate (DNS-01 with a Cloudflare token): see docs/deploys.md.
 # preview_domain = "preview.inlights.ai"
 
-# Inlights Maps, when it moves here (docs/maps.md):
+# Inlights Maps, at https://FLOOR_HOST/maps/v1/… once its map data is here (docs/maps.md):
 # [maps]
-# hostnames = ["maps.inlights.ai"]
-# public_url = "https://maps.inlights.ai"
 # data_dir = "/var/lib/floor/maps"
 # data_project = "maps"
 # valhalla_url = "http://127.0.0.1:8002"

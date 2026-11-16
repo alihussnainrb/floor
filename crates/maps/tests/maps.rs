@@ -785,3 +785,80 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
 
     let _ = std::fs::remove_dir_all(&data);
 }
+
+/// With no maps hostname, Floor's own hostname answers the maps API under `/maps`, and the
+/// style's URLs point there. The rest of `/maps` is the console's.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_maps_api_under_floors_own_hostname(db: PgPool) {
+    let data = std::env::temp_dir().join(format!("floor-maps-{}", uuid::Uuid::now_v7().simple()));
+    write_data(&data);
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        SecretBox::from_base64(KEY).unwrap(),
+        "http://floor.test",
+    );
+    let maps = MapsState::new(
+        db.clone(),
+        identity,
+        MapsConfig {
+            own_hosts: vec!["Floor.test".into()],
+            public_url: "http://floor.test/maps/".into(),
+            data_dir: Some(data.clone()),
+            ..MapsConfig::default()
+        },
+    );
+    maps.start().await.unwrap();
+    let app = Router::new()
+        .fallback(|| async { (StatusCode::IM_A_TEAPOT, "the Floor API or the console") })
+        .layer(axum::middleware::from_fn_with_state(
+            (maps.clone(), floor_maps::api::router(maps.clone())),
+            floor_maps::api::serve,
+        ));
+    let on_floor = |method: Method, path: &str| {
+        let mut c = req(method, path).operator_on_maps();
+        c.host = "floor.test";
+        c
+    };
+
+    let (status, r) = call(&app, on_floor(Method::GET, "/maps/healthz")).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["data_version"], "2026-11-01");
+
+    let (status, _, body) = send(&app, on_floor(Method::GET, "/maps/v1/style.json?x=1")).await;
+    assert_eq!(status, StatusCode::OK);
+    let style: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        style["sources"]["area"]["tiles"][0],
+        "http://floor.test/maps/v1/tiles/area/{z}/{x}/{y}"
+    );
+    let (status, headers, body) =
+        send(&app, on_floor(Method::GET, "/maps/v1/tiles/area/0/0/0")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+    assert_eq!(gunzip(&body), b"a basemap tile");
+    let (status, r) = call(&app, on_floor(Method::GET, "/maps/v1/nothing")).await;
+    assert_eq!(
+        (status, r["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("not_found"))
+    );
+
+    // Not the maps API: the console's pages, Floor's /v1, and other hostnames.
+    for path in [
+        "/maps",
+        "/maps/",
+        "/maps/keys",
+        "/maps/v1",
+        "/mapsv1/style.json",
+        "/v1/style.json",
+    ] {
+        let (status, _, _) = send(&app, on_floor(Method::GET, path)).await;
+        assert_eq!(status, StatusCode::IM_A_TEAPOT, "{path}");
+    }
+    let mut elsewhere = on_floor(Method::GET, "/maps/v1/style.json");
+    elsewhere.host = "site.example";
+    let (status, _, _) = send(&app, elsewhere).await;
+    assert_eq!(status, StatusCode::IM_A_TEAPOT);
+
+    let _ = std::fs::remove_dir_all(&data);
+}
