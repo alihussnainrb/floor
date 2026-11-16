@@ -91,6 +91,10 @@ listen = "unix:/run/floor/link.sock"   # a server; "127.0.0.1:7811" on a laptop
 
 Without `[engine]` it's off. A TCP listener takes connections from loopback only.
 
+**Over the API:** `GET /v1/link` upgrades to a WebSocket that carries the same link (its bytes
+in binary messages), for a backend that can't reach floord's socket: `floor dev` on a laptop
+against a Floor server. The link token in the hello is what lets it in, as on the socket.
+
 Metrics:
 - `floor_engine_backends`: connected backends;
 - `floor_engine_triggers_total{project,kind,outcome}`: kind is `mqtt`, `device`, `tick` or `job`;

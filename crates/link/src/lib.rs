@@ -262,6 +262,63 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Option<Vec<u8
     Ok(Some(body))
 }
 
+/// The link over a WebSocket: the same byte stream, carried in binary messages. floord serves
+/// it at `/v1/link` on its API, for backends that can't reach its socket (`floor dev` on a
+/// laptop against a Floor server).
+#[cfg(feature = "ws")]
+pub mod ws {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+    use tokio_tungstenite::tungstenite::Message;
+
+    use super::{Error, MAX_FRAME, Result};
+
+    /// Connects and returns a stream the link runs over.
+    pub async fn connect(url: &str) -> Result<DuplexStream> {
+        let (socket, _) = tokio_tungstenite::connect_async(url)
+            .await
+            .map_err(|e| Error::Protocol(format!("connecting to {url}: {e}")))?;
+        let (mine, theirs) = tokio::io::duplex(MAX_FRAME + 4);
+        let (mut rd, mut wr) = tokio::io::split(theirs);
+        let (mut sink, mut stream) = socket.split();
+        // WebSocket → link.
+        tokio::spawn(async move {
+            while let Some(Ok(msg)) = stream.next().await {
+                match msg {
+                    Message::Binary(b) => {
+                        if wr.write_all(&b).await.is_err() {
+                            break;
+                        }
+                    }
+                    Message::Close(_) => break,
+                    _ => {}
+                }
+            }
+            let _ = wr.shutdown().await;
+        });
+        // Link → WebSocket.
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match rd.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if sink
+                            .send(Message::Binary(buf[..n].to_vec().into()))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            let _ = sink.close().await;
+        });
+        Ok(mine)
+    }
+}
+
 /// What reaches a backend, besides call replies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Incoming {
@@ -284,9 +341,22 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects to floord at `addr` (`unix:/run/floor/link.sock`, or `host:port`), says hello and
-    /// waits to be welcomed. Triggers and drain arrive on the returned channel.
+    /// Connects to floord at `addr` (`unix:/run/floor/link.sock`, `host:port`, or with the `ws`
+    /// feature `wss://floor.inlights.ai/v1/link` through its API), says hello and waits to be
+    /// welcomed. Triggers and drain arrive on the returned channel.
     pub async fn connect(addr: &str, hello: Hello) -> Result<(Self, mpsc::Receiver<Incoming>)> {
+        if addr.starts_with("ws://") || addr.starts_with("wss://") {
+            #[cfg(feature = "ws")]
+            {
+                return Self::start(ws::connect(addr).await?, hello).await;
+            }
+            #[cfg(not(feature = "ws"))]
+            {
+                return Err(Error::Protocol(
+                    "a WebSocket link needs floor-link's ws feature".into(),
+                ));
+            }
+        }
         if let Some(path) = addr.strip_prefix("unix:") {
             #[cfg(unix)]
             {

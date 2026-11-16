@@ -7,6 +7,24 @@ jobs, checks callers' tokens, and swaps versions without losing anything. The pl
 is [framework-plan.md](framework-plan.md). A working example, cut down from SAC's gate, is
 [`examples/backends/gate`](../examples/backends/gate).
 
+## Starting one
+
+```bash
+floor new gate                                     # a backend in ./gate (add --floor-path <Floor checkout>)
+cd gate
+floor new route visits --can visits:read           # api/visits.rs: GET
+floor new route "visits/[id]" --method post --role admin
+floor new job sweep --every 30s                    # jobs/sweep.rs
+floor new job receipts --queue receipts --concurrency 2
+floor new mqtt events --filter "+/events"          # on/mqtt/events.rs
+floor dev --project gate-dev                       # run it against Floor while you edit
+```
+
+`floor new <name>` writes a crate that builds on its own: `Cargo.toml` (the framework from git,
+or from a checkout with `--floor-path`), `floor.toml`, `build.rs`, `src/`, `api/health.rs`,
+`permissions.rs`, `channels.rs`, a first migration, a test and `rust-toolchain.toml`. `floor new
+route`, `job` and `mqtt` add a handler file, or another method to a route file that has some.
+
 ## A backend
 
 ```
@@ -214,7 +232,53 @@ Renaming `Visit.plate` in Rust and regenerating made `tsc` fail at each place th
 dashboard read `.plate` (`examples/backends/gate/web`).
 
 The handler files are included by path, so `cargo fmt` doesn't reach them; run `rustfmt
---edition 2024` on `api/`, `on/` and `jobs/` (`floor dev` will).
+--edition 2024` on `api/`, `on/` and `jobs/`.
+
+## `floor dev`
+
+`floor dev` in a backend's folder runs it against Floor and keeps it current while you edit:
+
+```
+$ floor dev --project sac
+floor dev: gate for sac
+  link      127.0.0.1:7811
+  http      http://127.0.0.1:3000
+  database  127.0.0.1:5432/gate_dev
+  client    web/src/floor.gen.ts
+
+✓ ready in 11.5 s (build 10.4 s)
+INFO floor::request: GET /api/health 200 0.1 ms
+INFO floor::trigger: mqtt sac/dev-1/events ok 10.5 ms
+
+↻ changed: rebuilding
+✓ ready in 3.0 s (build 2.7 s)
+```
+
+- **On every save** in `api/`, `on/`, `jobs/`, `src/`, `db/`, `permissions.rs`, `channels.rs`,
+  `Cargo.toml` or `build.rs` (it polls, so it works on WSL's `/mnt` drives too):
+  - it builds;
+  - it rewrites the dashboard's client (`web/src/floor.gen.ts`, and `floor.zod.ts` if it's
+    there; or `--ts <file>`);
+  - it restarts the backend with its migrations applied (`FLOOR_MIGRATE=1`);
+  - it says when the backend answers.
+- **A failed build** keeps the last good version running.
+- **Its token:** a link token from floord for `dev:<this machine>`.
+- **The link:**
+  - **floord on this machine:** its socket;
+  - **floord elsewhere:** its API's `/v1/link`, over a WebSocket (`wss://floor.inlights.ai/v1/link`).
+    floord sends the backend that project's triggers there, so use a dev environment
+    (`--project sac-dev`), not production.
+- **The database:** `--database-url`, `DATABASE_URL`, or `<name>_dev` on the local Postgres
+  (`FLOOR_DEV_POSTGRES`, default the dev compose's), made if missing.
+- **What it streams:** the backend's log, with a line per request and trigger: status and time.
+- **`--web`** also runs `bun run dev` (or `npm run dev`) in `web/`, with `FLOOR_BACKEND` set to
+  the backend's address. Point Vite's proxy at it:
+  `server: { proxy: { '/api': process.env.FLOOR_BACKEND ?? 'http://127.0.0.1:3000' } }`.
+- **Ctrl-C** stops the backend (it drains) and the dev server.
+
+Measured on the gate (WSL, a dev build): changing what a route answers took **3.2 to 3.4 s** from
+saving the file to the running backend answering with the change, about 2.6 s of it the build.
+The first build and start took 11.5 s.
 
 ## Running it
 
@@ -233,6 +297,7 @@ The handler files are included by path, so `cargo fmt` doesn't reach them; run `
 - **If floord restarts,** it connects again, and floord sends again whatever wasn't acked.
 - **`gate --describe`** prints the manifest: routes with who may call them, triggers,
   permissions and migrations.
+- **`/_floor/health`** answers `ok` once the backend serves; deploys and `floor dev` wait for it.
 
 A token for running a backend by hand:
 
@@ -268,7 +333,6 @@ async fn a_known_plate_opens_the_gate() {
 
 - **F3:** a `backend` in `floor.toml` and the `.floor` file; floord applying migrations
   before start.
-- **F5:** `floor dev`.
 - **F7:** TypeScript handlers.
 - **Smaller gaps:**
   - compile-time-checked queries (sqlx's `query!` works with its offline data; nothing

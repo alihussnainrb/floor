@@ -124,7 +124,32 @@ impl Runtime {
         Ok(Some(user))
     }
 
+    /// A request, logged with its status and time (`floor dev` shows these).
     pub async fn http(
+        self: &Arc<Self>,
+        method: Method,
+        path: &str,
+        query: &str,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        // Floor's own: health checks (deploys, `floor dev`).
+        if path == "/_floor/health" {
+            return Response::new(200, "ok");
+        }
+        let started = Instant::now();
+        let m = method.clone();
+        let r = self.route_http(method, path, query, headers, body).await;
+        tracing::info!(
+            target: "floor::request",
+            "{m} {path} {} {:.1} ms",
+            r.status,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        r
+    }
+
+    async fn route_http(
         self: &Arc<Self>,
         method: Method,
         path: &str,
@@ -196,6 +221,23 @@ impl Runtime {
 
     /// Runs the trigger's handler; `Err` is what the ack reports.
     pub async fn trigger(self: &Arc<Self>, t: Trigger) -> Result<(), String> {
+        let started = Instant::now();
+        let what = match &t {
+            Trigger::Mqtt { topic, .. } => format!("mqtt {topic}"),
+            Trigger::Tick { name } => format!("tick {name}"),
+            Trigger::Job { queue, attempt, .. } => format!("job {queue} (attempt {attempt})"),
+            Trigger::Device { event, .. } => format!("device {event}"),
+        };
+        let r = self.run_trigger(t).await;
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        match &r {
+            Ok(()) => tracing::info!(target: "floor::trigger", "{what} ok {ms:.1} ms"),
+            Err(e) => tracing::warn!(target: "floor::trigger", "{what} failed {ms:.1} ms: {e}"),
+        }
+        r
+    }
+
+    async fn run_trigger(self: &Arc<Self>, t: Trigger) -> Result<(), String> {
         let project = self.shared.project.clone();
         let cx = self.cx(None);
         let fut: BoxFuture<Result<(), String>> = match &t {
