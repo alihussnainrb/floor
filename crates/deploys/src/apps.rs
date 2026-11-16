@@ -1,22 +1,27 @@
-//! Apps: a container image CI built and pushed, run by Docker on the Floor server. A new
-//! deployment starts its own container next to the old one, waits until it answers, switches the
-//! route to it, then stops the old one, so a deploy never drops requests.
+//! Apps: a project's backend, shipped in a `.floor` release as plain files (a binary, or a bundle
+//! with its runtime) and run by floord with no container engine.
+//!
+//! On a Floor server each deployment runs as an instance of one fixed systemd template,
+//! `floor-app@<deployment>.service` (installed by install.sh). The template holds the sandbox:
+//! - a throwaway user of its own (`DynamicUser`);
+//! - the system read-only, a private `/tmp`, no devices and no new privileges;
+//! - memory and CPU caps.
+//!
+//! The app's files are mounted read-only at `/app`; floord writes its variables, `PORT` among
+//! them, to a file only systemd reads. floord may start and stop those instances and nothing
+//! else (a polkit rule). On a laptop without systemd, apps run as plain child processes instead.
+//!
+//! A new deployment starts next to the old one, waits until it answers its health path,
+//! switches the route to it, then stops the old one, so a deploy never drops requests.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
-use bollard::auth::DockerCredentials;
-use bollard::models::{
-    ContainerCreateBody, HostConfig, PortBinding, RestartPolicy, RestartPolicyNameEnum,
-};
-use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectContainerOptions,
-    LogsOptionsBuilder, RemoveContainerOptionsBuilder, StartContainerOptions,
-    StopContainerOptionsBuilder,
-};
 use floor_core::{Error, Result};
-use futures_util::StreamExt;
 use serde_json::Value;
+use tokio::process::Command;
 use uuid::Uuid;
 
 use crate::deployments::event;
@@ -25,226 +30,156 @@ use crate::{DeploysState, variables};
 /// How long an app has to answer its health check.
 const READY_WITHIN: Duration = Duration::from_secs(90);
 
+/// Releases kept per app on disk, newest first: what a rollback can go back to.
+const KEEP: i64 = 3;
+
+/// How apps run here.
+pub enum Runner {
+    /// `floor-app@<id>.service` instances (a Floor server).
+    Systemd,
+    /// Child processes of floord, unsandboxed (development without systemd).
+    Process(Arc<tokio::sync::Mutex<HashMap<String, tokio::process::Child>>>),
+}
+
+impl Runner {
+    /// Systemd where there is one; on Linux it must have the template, or apps stay off
+    /// (they never run unsandboxed on a server).
+    pub fn detect() -> std::result::Result<Self, String> {
+        if Path::new("/run/systemd/system").exists() {
+            if Path::new("/etc/systemd/system/floor-app@.service").exists() {
+                Ok(Runner::Systemd)
+            } else {
+                Err("systemd has no floor-app@.service (install.sh installs it)".into())
+            }
+        } else if cfg!(target_os = "linux") {
+            Err("apps need systemd on Linux".into())
+        } else {
+            Ok(Runner::Process(Arc::default()))
+        }
+    }
+}
+
 pub struct Started {
-    pub container: String,
+    /// `floor-app@<id>.service`, or the process's key in development.
+    pub unit: String,
+    pub port: u16,
     /// Where the gateway reaches it.
     pub upstream: String,
 }
 
 impl DeploysState {
-    pub fn has_docker(&self) -> bool {
-        self.docker.is_some()
+    pub fn has_apps(&self) -> bool {
+        self.runner.is_some()
     }
 
-    fn docker(&self) -> Result<&bollard::Docker> {
-        self.docker
-            .as_ref()
-            .ok_or_else(|| Error::conflict("apps are off: floord can't reach Docker"))
-    }
-}
-
-fn registry_of(image: &str) -> &str {
-    match image.split_once('/') {
-        Some((first, _)) if first.contains('.') || first.contains(':') || first == "localhost" => {
-            first
-        }
-        _ => "docker.io",
+    fn runner(&self) -> Result<&Runner> {
+        self.runner
+            .as_deref()
+            .ok_or_else(|| Error::conflict("apps are off on this Floor (see floord's log)"))
     }
 }
 
-/// Make sure the previews' network exists and floord is on it (at start).
-pub(crate) async fn join_previews_network(s: &DeploysState, base: &str) -> Result<()> {
-    preview_network(s, base).await.map(|_| ())
+pub fn unit_name(id: Uuid) -> String {
+    format!("floor-app@{}.service", id.simple())
 }
 
-/// Stop app containers whose deployment no longer serves (a failure after start, a crash).
-pub(crate) async fn stop_orphans(s: &DeploysState) -> Result<()> {
-    let docker = s.docker()?;
-    let list = docker
-        .list_containers(Some(
-            bollard::query_parameters::ListContainersOptionsBuilder::default()
-                .all(true)
-                .filters(&HashMap::from([("label", vec!["floor.deployment"])]))
-                .build(),
-        ))
+fn dir(s: &DeploysState, id: Uuid) -> PathBuf {
+    s.config.apps_dir.join(id.simple().to_string())
+}
+
+fn env_file(s: &DeploysState, id: Uuid) -> PathBuf {
+    s.config.apps_dir.join(format!("{}.env", id.simple()))
+}
+
+fn log_file(s: &DeploysState, id: Uuid) -> PathBuf {
+    s.config.apps_dir.join(format!("{}.log", id.simple()))
+}
+
+async fn systemctl(args: &[&str]) -> Result<String> {
+    let out = Command::new("systemctl")
+        .arg("--no-ask-password")
+        .args(args)
+        .output()
         .await
-        .map_err(|e| docker_err("listing app containers failed", e))?;
-    for c in list {
-        let Some(id) = c
-            .labels
-            .as_ref()
-            .and_then(|l| l.get("floor.deployment"))
-            .and_then(|d| d.parse::<Uuid>().ok())
-        else {
-            continue;
-        };
-        // Only this Floor's own: another Floor on the same machine labels its containers the
-        // same way, and its deployments aren't in this database.
-        let (ours, serving): (bool, bool) = sqlx::query_as(
-            "SELECT EXISTS (SELECT 1 FROM deploys.deployments WHERE id = $1),
-                    EXISTS (SELECT 1 FROM deploys.active WHERE deployment_id = $1)",
-        )
-        .bind(id)
-        .fetch_one(&s.db)
-        .await?;
-        if ours
-            && !serving
-            && let Some(name) = c.names.as_ref().and_then(|n| n.first())
-        {
-            let name = name.trim_start_matches('/').to_owned();
-            tracing::info!(container = %name, deployment = %id, "stopping an app container nothing serves");
-            stop(s, &name).await;
+        .map_err(|e| Error::Internal(anyhow::anyhow!("running systemctl: {e}")))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(Error::invalid(format!(
+            "systemctl {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
+}
+
+/// Unpack an app's part (a `.tar.gz` of its folder) for deployment `id`, readable and runnable
+/// by the app's own user.
+pub async fn install(s: &DeploysState, id: Uuid, part: &Path) -> Result<()> {
+    let to = dir(s, id);
+    let part = part.to_path_buf();
+    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        if to.exists() {
+            std::fs::remove_dir_all(&to)?;
+        }
+        std::fs::create_dir_all(&to)?;
+        let gz = flate2::read::GzDecoder::new(std::fs::File::open(&part)?);
+        let mut archive = tar::Archive::new(gz);
+        archive.set_preserve_permissions(true);
+        // `unpack` refuses paths that leave the folder (`..`, absolute ones).
+        archive.unpack(&to)?;
+        readable(&to)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| Error::Internal(e.into()))?
+    .map_err(|e| Error::invalid(format!("unpacking the app failed: {e}")))
+}
+
+#[cfg(unix)]
+fn readable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    // Everything 0755: a release packed on Windows carries no executable bits, and the folder
+    // is mounted read-only anyway.
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+    if meta.is_dir() {
+        for e in std::fs::read_dir(path)? {
+            readable(&e?.path())?;
         }
     }
     Ok(())
 }
 
-/// The previews' network, `<network>-previews`: made on first use, and joined by floord's own
-/// container (when floord runs in one) so the gateway can reach the previews in it.
-async fn preview_network(s: &DeploysState, base: &str) -> Result<String> {
-    let docker = s.docker()?;
-    let name = format!("{base}-previews");
-    if docker
-        .inspect_network(
-            &name,
-            None::<bollard::query_parameters::InspectNetworkOptions>,
-        )
-        .await
-        .is_err()
-    {
-        let made = docker
-            .create_network(bollard::models::NetworkCreateRequest {
-                name: name.clone(),
-                driver: Some("bridge".into()),
-                labels: Some(HashMap::from([(
-                    "floor.purpose".to_owned(),
-                    "previews".to_owned(),
-                )])),
-                ..Default::default()
-            })
-            .await;
-        // Two first previews at once: the second finds it made.
-        if let Err(e) = made
-            && docker
-                .inspect_network(
-                    &name,
-                    None::<bollard::query_parameters::InspectNetworkOptions>,
-                )
-                .await
-                .is_err()
-        {
-            return Err(docker_err("creating the previews' network failed", e));
-        }
-    }
-    // Inside a container, HOSTNAME is floord's container id: join, to reach previews by name.
-    if crate::in_container()
-        && let Ok(me) = std::env::var("HOSTNAME")
-    {
-        let joined = docker
-            .connect_network(
-                &name,
-                bollard::models::NetworkConnectRequest {
-                    container: me,
-                    ..Default::default()
-                },
-            )
-            .await;
-        if let Err(e) = joined
-            && !e.to_string().contains("already exists")
-        {
-            tracing::warn!(error = %e, network = %name, "floord didn't join the previews' network; previews may answer 502");
-        }
-    }
-    Ok(name)
+#[cfg(not(unix))]
+fn readable(_: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
-fn docker_err(what: &str, e: bollard::errors::Error) -> Error {
-    Error::invalid(format!("{what}: {e}"))
+/// A free port on 127.0.0.1.
+fn free_port() -> Result<u16> {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| Error::Internal(e.into()))?;
+    Ok(l.local_addr()
+        .map_err(|e| Error::Internal(e.into()))?
+        .port())
 }
 
-async fn pull(s: &DeploysState, id: Uuid, image: &str) -> Result<()> {
-    let docker = s.docker()?;
-    let registry = registry_of(image);
-    let creds = s
-        .config
-        .registries
-        .iter()
-        .find(|(server, _, _)| server == registry)
-        .map(|(server, user, pass)| DockerCredentials {
-            username: Some(user.clone()),
-            password: Some(pass.clone()),
-            serveraddress: Some(server.clone()),
-            ..Default::default()
-        });
-    event(s, id, "info", format!("Pulling {image}")).await;
-    let options = CreateImageOptionsBuilder::default()
-        .from_image(image)
-        .build();
-    let mut stream = docker.create_image(Some(options), None, creds);
-    let mut error = None;
-    while let Some(item) = stream.next().await {
-        if let Err(e) = item {
-            error = Some(e);
-            break;
+/// One line of a systemd `EnvironmentFile`, the value quoted.
+fn env_line(name: &str, value: &str) -> String {
+    let mut v = String::with_capacity(value.len() + 2);
+    for c in value.chars() {
+        if matches!(c, '\\' | '"' | '$' | '`') {
+            v.push('\\');
         }
+        v.push(c);
     }
-    match error {
-        None => {
-            event(s, id, "info", "Pulled").await;
-            Ok(())
-        }
-        // An image built on this machine (dev) has nothing to pull.
-        Some(e) if docker.inspect_image(image).await.is_ok() => {
-            event(
-                s,
-                id,
-                "warn",
-                format!("Couldn't pull ({e}); using the image already here"),
-            )
-            .await;
-            Ok(())
-        }
-        Some(e) => Err(docker_err(&format!("pulling {image} failed"), e)),
-    }
+    format!("{name}=\"{v}\"\n")
 }
 
-/// `floor-app-sl-api-production-1a2b3c4d`, unique per deployment.
-fn container_name(project: &str, target: &str, environment: &str, pr: i32, id: Uuid) -> String {
-    let env = if environment == "preview" {
-        format!("pr-{pr}")
-    } else {
-        environment.to_owned()
-    };
-    let short: String = id
-        .simple()
-        .to_string()
-        .chars()
-        .rev()
-        .take(8)
-        .collect::<String>()
-        .chars()
-        .rev()
-        .collect();
-    format!("floor-app-{project}-{target}-{env}-{short}")
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn start(
-    s: &DeploysState,
-    id: Uuid,
-    project: &str,
-    project_id: Uuid,
-    target: &str,
-    environment: &str,
-    pr: i32,
-    image: &str,
-    settings: &Value,
-) -> Result<Started> {
-    let docker = s.docker()?;
-    pull(s, id, image).await?;
-    let port = settings["port"].as_u64().unwrap_or(3000) as u16;
-    let memory = settings["memory_mb"].as_i64().unwrap_or(256);
-    let health = settings["health_path"].as_str().unwrap_or("/").to_owned();
+fn check_health(health: &str) -> Result<()> {
     // A path, nothing else: `@169.254.169.254/…` would turn the health check into a request
     // to any address.
     if !health.starts_with('/')
@@ -257,14 +192,36 @@ pub async fn start(
             "health_path is a path on the app, such as /healthz",
         ));
     }
+    Ok(())
+}
 
-    let mut env: Vec<String> = variables::resolve(s, project_id, environment)
-        .await?
-        .into_iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect();
-    env.push(format!("PORT={port}"));
-    env.push(format!("FLOOR_PROJECT={project}"));
+/// Start deployment `id`'s app and wait until it answers.
+#[allow(clippy::too_many_arguments)]
+pub async fn start(
+    s: &DeploysState,
+    id: Uuid,
+    project: &str,
+    project_id: Uuid,
+    environment: &str,
+    settings: &Value,
+) -> Result<Started> {
+    s.runner()?;
+    let run = settings["run"]
+        .as_str()
+        .filter(|r| !r.trim().is_empty())
+        .ok_or_else(|| Error::invalid("the app has no run command (floor.toml's `run`)"))?
+        .to_owned();
+    let memory = settings["memory_mb"].as_i64().unwrap_or(256);
+    let health = settings["health_path"].as_str().unwrap_or("/").to_owned();
+    check_health(&health)?;
+    if !dir(s, id).is_dir() {
+        return Err(Error::conflict(
+            "this release's app files aren't kept any more: deploy it again",
+        ));
+    }
+
+    let port = free_port()?;
+    let mut env = variables::resolve(s, project_id, environment).await?;
     // `production`, or an environment's name (`staging`): that environment is a project of
     // its own, whose deploys are all its "production".
     let named: Option<String> =
@@ -272,119 +229,139 @@ pub async fn start(
             .bind(project_id)
             .fetch_optional(&s.db)
             .await?;
-    let env_name = match named.as_deref() {
-        Some(n) if environment == "production" => n.to_owned(),
-        _ => environment.to_owned(),
-    };
-    env.push(format!("FLOOR_ENVIRONMENT={env_name}"));
-    env.push(format!("FLOOR_DEPLOYMENT={id}"));
-
-    let name = container_name(project, target, environment, pr, id);
-    let exposed = format!("{port}/tcp");
-    let mut host = HostConfig {
-        memory: Some(memory * 1024 * 1024),
-        restart_policy: Some(RestartPolicy {
-            name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
-            maximum_retry_count: None,
-        }),
-        // Apps get no new privileges (setuid binaries), a cap on processes (a fork bomb stays
-        // inside its container) and no raw sockets.
-        security_opt: Some(vec!["no-new-privileges".into()]),
-        pids_limit: Some(512),
-        cap_drop: Some(vec!["NET_RAW".into()]),
-        ..Default::default()
-    };
-    // A pull request's code runs apart from production: previews get a network of their own,
-    // where Postgres, floord's other daemons and production apps can't be reached by name.
-    let network = match &s.config.docker_network {
-        Some(net) if environment == "preview" => Some(preview_network(s, net).await?),
-        other => other.clone(),
-    };
-    if environment == "preview" {
-        host.nano_cpus = Some(1_000_000_000);
+    let env_name = named.unwrap_or_else(|| environment.to_owned());
+    env.push(("PORT".into(), port.to_string()));
+    env.push(("FLOOR_PROJECT".into(), project.to_owned()));
+    env.push(("FLOOR_ENVIRONMENT".into(), env_name));
+    env.push(("FLOOR_DEPLOYMENT".into(), id.to_string()));
+    // A Floor backend (the `floor` crate) connects to the engine for its triggers and calls,
+    // reaches its project's database, and applies its migrations before it serves: one that
+    // fails exits, the health check never passes, and the old version keeps serving.
+    if let Some(link) = &s.link {
+        let token = (link.issue)(project, project_id, &id.to_string()).map_err(Error::Internal)?;
+        env.push(("FLOOR_LINK".into(), link.address.clone()));
+        env.push(("FLOOR_LINK_TOKEN".into(), token));
     }
-    // Reached by name when floord shares the network from a container of its own; otherwise
-    // (floord as a systemd service) through a port published on 127.0.0.1, the network still
-    // keeping previews apart.
-    let by_name = network.is_some() && crate::in_container();
-    if let Some(net) = &network {
-        host.network_mode = Some(net.clone());
-    }
-    if !by_name {
-        host.port_bindings = Some(HashMap::from([(
-            exposed.clone(),
-            Some(vec![PortBinding {
-                host_ip: Some("127.0.0.1".into()),
-                host_port: Some(String::new()),
-            }]),
-        )]));
-    }
-    let body = ContainerCreateBody {
-        image: Some(image.to_owned()),
-        env: Some(env),
-        exposed_ports: Some(vec![exposed.clone()]),
-        labels: Some(HashMap::from([
-            ("floor.project".to_owned(), project.to_owned()),
-            ("floor.target".to_owned(), target.to_owned()),
-            ("floor.environment".to_owned(), environment.to_owned()),
-            ("floor.deployment".to_owned(), id.to_string()),
-        ])),
-        host_config: Some(host),
-        ..Default::default()
-    };
-    docker
-        .create_container(
-            Some(CreateContainerOptionsBuilder::default().name(&name).build()),
-            body,
-        )
-        .await
-        .map_err(|e| docker_err("creating the container failed", e))?;
-    // From here on, a failure removes the container rather than leaving it behind.
-    let upstream = async {
-        docker
-            .start_container(&name, None::<StartContainerOptions>)
-            .await
-            .map_err(|e| docker_err("starting the container failed", e))?;
-        event(s, id, "info", format!("Started {name}")).await;
-        Ok::<_, Error>(match by_name {
-            true => format!("http://{name}:{port}"),
-            false => {
-                let info = docker
-                    .inspect_container(&name, None::<InspectContainerOptions>)
-                    .await
-                    .map_err(|e| docker_err("inspecting the container failed", e))?;
-                let host_port = info
-                    .network_settings
-                    .and_then(|n| n.ports)
-                    .and_then(|p| p.get(&exposed).cloned().flatten())
-                    .and_then(|b| b.into_iter().find_map(|b| b.host_port))
-                    .ok_or_else(|| {
-                        Error::invalid("the container engine published no port for the app")
-                    })?;
-                format!("http://127.0.0.1:{host_port}")
-            }
-        })
-    }
-    .await;
-    let upstream = match upstream {
-        Ok(u) => u,
-        Err(e) => {
-            stop(s, &name).await;
-            return Err(e);
+    if !env.iter().any(|(k, _)| k == "DATABASE_URL") {
+        match floor_data::databases::reveal(&s.data, project).await {
+            Ok(c) => env.push(("DATABASE_URL".into(), c.url)),
+            Err(Error::NotFound(_)) => {}
+            Err(e) => return Err(e),
         }
-    };
-    if let Err(e) = ready(s, id, &name, &upstream, &health).await {
-        stop(s, &name).await;
+    }
+    env.push(("FLOOR_MIGRATE".into(), "1".into()));
+    write_env(s, id, &env, &run).await?;
+
+    let unit = launch(s, id, memory).await?;
+    event(s, id, "info", format!("Started {unit} on port {port}")).await;
+    let upstream = format!("http://127.0.0.1:{port}");
+    if let Err(e) = ready(s, id, &unit, &upstream, &health).await {
+        stop(s, &unit).await;
         return Err(e);
     }
     Ok(Started {
-        container: name,
+        unit,
+        port,
         upstream,
     })
 }
 
+/// The variables file (0600, read by systemd as root, never by the app's user) and the start
+/// script in the app's folder.
+async fn write_env(s: &DeploysState, id: Uuid, env: &[(String, String)], run: &str) -> Result<()> {
+    let text: String = env.iter().map(|(k, v)| env_line(k, v)).collect();
+    let file = env_file(s, id);
+    let script = dir(s, id).join(".floor-run");
+    let run = run.to_owned();
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        std::fs::write(&file, text)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+        }
+        std::fs::write(&script, format!("#!/bin/sh\nexec {run}\n"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| Error::Internal(e.into()))?
+    .map_err(|e| Error::Internal(e.into()))
+}
+
+/// Start what [`write_env`] prepared; the unit's (or process's) name.
+async fn launch(s: &DeploysState, id: Uuid, memory_mb: i64) -> Result<String> {
+    let unit = unit_name(id);
+    match s.runner()? {
+        Runner::Systemd => {
+            systemctl(&[
+                "set-property",
+                "--runtime",
+                &unit,
+                &format!("MemoryMax={memory_mb}M"),
+            ])
+            .await?;
+            systemctl(&["start", &unit]).await?;
+        }
+        Runner::Process(children) => {
+            let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
+            let mut cmd = if cfg!(windows) {
+                let run = std::fs::read_to_string(dir(s, id).join(".floor-run"))
+                    .unwrap_or_default()
+                    .lines()
+                    .find_map(|l| l.strip_prefix("exec ").map(str::to_owned))
+                    .unwrap_or_default();
+                let mut c = Command::new("cmd");
+                c.args(["/C", &run]);
+                c
+            } else {
+                let mut c = Command::new("sh");
+                c.arg(".floor-run");
+                c
+            };
+            for line in env.lines() {
+                if let Some((k, v)) = line.split_once('=') {
+                    let v = v
+                        .trim_matches('"')
+                        .replace("\\\"", "\"")
+                        .replace("\\\\", "\\");
+                    cmd.env(k, v);
+                }
+            }
+            let log =
+                std::fs::File::create(log_file(s, id)).map_err(|e| Error::Internal(e.into()))?;
+            let err = log.try_clone().map_err(|e| Error::Internal(e.into()))?;
+            let child = cmd
+                .current_dir(dir(s, id))
+                .stdout(log)
+                .stderr(err)
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|e| Error::invalid(format!("starting the app failed: {e}")))?;
+            children.lock().await.insert(unit.clone(), child);
+        }
+    }
+    Ok(unit)
+}
+
+async fn running(s: &DeploysState, unit: &str) -> bool {
+    match s.runner() {
+        Ok(Runner::Systemd) => systemctl(&["is-active", "--quiet", unit]).await.is_ok(),
+        Ok(Runner::Process(children)) => children
+            .lock()
+            .await
+            .get_mut(unit)
+            .is_some_and(|c| matches!(c.try_wait(), Ok(None))),
+        Err(_) => false,
+    }
+}
+
 /// Wait until the app answers its health path (any status below 500), or give up.
-async fn ready(s: &DeploysState, id: Uuid, name: &str, upstream: &str, health: &str) -> Result<()> {
+async fn ready(s: &DeploysState, id: Uuid, unit: &str, upstream: &str, health: &str) -> Result<()> {
     let url = format!("{upstream}{health}");
     let started = tokio::time::Instant::now();
     loop {
@@ -405,20 +382,13 @@ async fn ready(s: &DeploysState, id: Uuid, name: &str, upstream: &str, health: &
             .await;
             return Ok(());
         }
-        let running = s
-            .docker()?
-            .inspect_container(name, None::<InspectContainerOptions>)
-            .await
-            .ok()
-            .and_then(|i| i.state)
-            .and_then(|st| st.running)
-            .unwrap_or(false);
-        if !running || started.elapsed() > READY_WITHIN {
-            let tail = logs(s, name).await;
+        let up = running(s, unit).await;
+        if !up || started.elapsed() > READY_WITHIN {
+            let tail = last_lines(s, id, unit).await;
             if !tail.is_empty() {
                 event(s, id, "error", format!("Last lines:\n{tail}")).await;
             }
-            return Err(Error::invalid(if running {
+            return Err(Error::invalid(if up {
                 format!(
                     "the app didn't answer {health} within {} s",
                     READY_WITHIN.as_secs()
@@ -431,40 +401,112 @@ async fn ready(s: &DeploysState, id: Uuid, name: &str, upstream: &str, health: &
     }
 }
 
-async fn logs(s: &DeploysState, name: &str) -> String {
-    let Ok(docker) = s.docker() else {
-        return String::new();
-    };
-    let options = LogsOptionsBuilder::default()
-        .stdout(true)
-        .stderr(true)
-        .tail("20")
-        .build();
-    let mut out = String::new();
-    let mut stream = docker.logs(name, Some(options));
-    while let Some(Ok(chunk)) = stream.next().await {
-        out.push_str(&chunk.to_string());
+async fn last_lines(s: &DeploysState, id: Uuid, unit: &str) -> String {
+    match s.runner() {
+        Ok(Runner::Systemd) => Command::new("journalctl")
+            .args([
+                "--unit",
+                unit,
+                "--lines=20",
+                "--output=cat",
+                "--no-pager",
+                "--quiet",
+            ])
+            .output()
+            .await
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_owned())
+            .unwrap_or_default(),
+        Ok(Runner::Process(_)) => {
+            let text = std::fs::read_to_string(log_file(s, id)).unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            lines[lines.len().saturating_sub(20)..].join("\n")
+        }
+        Err(_) => String::new(),
     }
-    out.trim_end().to_owned()
 }
 
-/// Stop and remove a container; a missing one is fine.
-pub async fn stop(s: &DeploysState, name: &str) {
-    let Ok(docker) = s.docker() else { return };
-    let _ = docker
-        .stop_container(
-            name,
-            Some(StopContainerOptionsBuilder::default().t(10).build()),
-        )
-        .await;
-    if let Err(e) = docker
-        .remove_container(
-            name,
-            Some(RemoveContainerOptionsBuilder::default().force(true).build()),
-        )
+/// Stop an app; a missing one is fine.
+pub async fn stop(s: &DeploysState, unit: &str) {
+    match s.runner() {
+        Ok(Runner::Systemd) => {
+            if let Err(e) = systemctl(&["stop", unit]).await {
+                tracing::debug!(%unit, error = %e, "stopping an app failed");
+            }
+        }
+        Ok(Runner::Process(children)) => {
+            if let Some(mut c) = children.lock().await.remove(unit) {
+                let _ = c.kill().await;
+            }
+        }
+        Err(_) => {}
+    }
+}
+
+/// At start: run every app that serves again (after a reboot nothing runs them), on the port
+/// its route already points at, and stop app instances nothing serves.
+pub(crate) async fn restore(s: &DeploysState) -> Result<()> {
+    let serving: Vec<(Uuid, Value, Value)> = sqlx::query_as(
+        "SELECT d.id, d.artifact, t.settings FROM deploys.active a
+           JOIN deploys.deployments d ON d.id = a.deployment_id
+           JOIN deploys.targets t ON t.id = a.target_id
+          WHERE t.kind = 'app'",
+    )
+    .fetch_all(&s.db)
+    .await?;
+    let keep: Vec<String> = serving.iter().map(|(id, ..)| unit_name(*id)).collect();
+    if let Ok(Runner::Systemd) = s.runner() {
+        let listed = systemctl(&[
+            "list-units",
+            "floor-app@*",
+            "--all",
+            "--plain",
+            "--no-legend",
+        ])
         .await
-    {
-        tracing::debug!(container = %name, error = %e, "removing a container failed");
+        .unwrap_or_default();
+        for unit in listed.lines().filter_map(|l| l.split_whitespace().next()) {
+            if !keep.iter().any(|k| k == unit) {
+                tracing::info!(%unit, "stopping an app nothing serves");
+                stop(s, unit).await;
+            }
+        }
+    }
+    for (id, _, settings) in serving {
+        let unit = unit_name(id);
+        if running(s, &unit).await {
+            continue;
+        }
+        if !env_file(s, id).exists() || !dir(s, id).is_dir() {
+            tracing::warn!(%unit, "an app that serves has no files here any more; deploy it again");
+            continue;
+        }
+        let memory = settings["memory_mb"].as_i64().unwrap_or(256);
+        match launch(s, id, memory).await {
+            Ok(_) => tracing::info!(%unit, "started an app that serves"),
+            Err(e) => tracing::warn!(%unit, error = %e, "starting an app that serves failed"),
+        }
+    }
+    Ok(())
+}
+
+/// Remove the files of an app's older releases, keeping the newest few (and whatever serves),
+/// so a rollback can still go back to them.
+pub(crate) async fn prune(s: &DeploysState, target_id: Uuid) {
+    let old: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT d.id FROM deploys.deployments d
+          WHERE d.target_id = $1
+            AND NOT EXISTS (SELECT 1 FROM deploys.active a WHERE a.deployment_id = d.id)
+          ORDER BY d.created_at DESC OFFSET $2",
+    )
+    .bind(target_id)
+    .bind(KEEP)
+    .fetch_all(&s.db)
+    .await
+    .unwrap_or_default();
+    for id in old {
+        let _ = tokio::fs::remove_dir_all(dir(s, id)).await;
+        let _ = tokio::fs::remove_file(env_file(s, id)).await;
+        let _ = tokio::fs::remove_file(log_file(s, id)).await;
     }
 }
 
@@ -473,19 +515,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registries_from_images() {
-        assert_eq!(registry_of("ghcr.io/inlights/sl-api:1"), "ghcr.io");
-        assert_eq!(registry_of("nginx:1.27"), "docker.io");
-        assert_eq!(registry_of("inlights/api"), "docker.io");
-        assert_eq!(registry_of("localhost:5000/api"), "localhost:5000");
+    fn env_values_are_quoted() {
+        assert_eq!(env_line("A", "x"), "A=\"x\"\n");
+        assert_eq!(
+            env_line("B", "a \"b\" $c `d` \\e"),
+            "B=\"a \\\"b\\\" \\$c \\`d\\` \\\\e\"\n"
+        );
     }
 
     #[test]
-    fn container_names_are_unique_per_deployment() {
+    fn health_paths() {
+        assert!(check_health("/healthz").is_ok());
+        assert!(check_health("@169.254.169.254/x").is_err());
+        assert!(check_health("/a b").is_err());
+    }
+
+    #[test]
+    fn units_name_the_deployment() {
         let id = Uuid::parse_str("01a1d3a6-5e63-731a-80ee-52a07efaef84").unwrap();
         assert_eq!(
-            container_name("sl", "api", "preview", 7, id),
-            "floor-app-sl-api-pr-7-7efaef84"
+            unit_name(id),
+            "floor-app@01a1d3a65e63731a80ee52a07efaef84.service"
         );
     }
 }

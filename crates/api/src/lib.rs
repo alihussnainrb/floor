@@ -2891,7 +2891,7 @@ pub enum DeployEnvironment {
 }
 
 /// What a repo deploys, from its `floor.toml`; sent with each deployment.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DeployTargetSpec {
     pub name: String,
     pub kind: Option<DeployKind>,
@@ -2901,9 +2901,12 @@ pub struct DeployTargetSpec {
     /// Sites: answer unknown paths with index.html (client-side routing).
     #[serde(default)]
     pub spa: bool,
-    /// Apps: the port the container listens on.
+    /// Apps: no longer used. An app listens on the port Floor gives it in `PORT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    /// Apps: how to start it, run with `sh -c` in its folder, e.g. `./sac-api`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     /// Apps: answers 2xx/3xx when ready (default `/`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health_path: Option<String>,
@@ -2992,10 +2995,24 @@ pub struct DeploymentDetail {
     pub events: Vec<DeployEvent>,
 }
 
-/// Apps: the image CI built and pushed, e.g. `ghcr.io/inlights/sl-api:3f2c1ab`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeployImage {
-    pub image: String,
+/// A `.floor` release file Floor keeps (`GET /v1/projects/{slug}/bundles`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReleaseFile {
+    /// `sac-1.4.2+3f2c1ab`; the file is `<release>.floor`.
+    pub release: String,
+    pub size: u64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+}
+
+/// A variable a CI build gets (`GET /v1/projects/{slug}/build-env`): the environment's deploy
+/// variables, so a repo keeps none of its own in GitHub.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BuildVariable {
+    pub name: String,
+    pub value: String,
+    /// Hide it in build logs (`::add-mask::`); pass it to `docker build` as a secret.
+    pub secret: bool,
 }
 
 /// A variable a project's apps and workers get, per environment.

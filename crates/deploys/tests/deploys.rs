@@ -622,6 +622,35 @@ async fn sites_environments_and_rollback(db: PgPool) {
         preview,
         vec![("API_URL".into(), "https://staging.test".into())]
     );
+    // The repo's deploy run gets the same values for its build, each marked secret or not,
+    // with the project and environment, so the repo keeps no variable in GitHub.
+    let (status, env) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/build-env"),
+        &prod_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{env}");
+    let env: Vec<floor_api::BuildVariable> = serde_json::from_value(env).unwrap();
+    let get = |n: &str| env.iter().find(|v| v.name == n).cloned().unwrap();
+    assert_eq!(get("API_URL").value, "https://api.test");
+    assert!(!get("API_URL").secret);
+    assert_eq!(get("DB_PASSWORD").value, "hunter2");
+    assert!(get("DB_PASSWORD").secret);
+    assert_eq!(get("FLOOR_PROJECT").value, slug);
+    assert_eq!(get("FLOOR_ENVIRONMENT").value, "production");
+    // Another project's run gets nothing.
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/v1/projects/other/build-env",
+        &prod_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = call(
         &app,
         Method::PUT,

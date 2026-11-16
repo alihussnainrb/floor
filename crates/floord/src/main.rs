@@ -320,20 +320,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         floor_deploys::DeploysConfig {
             preview_domain: cfg.deploys.preview_domain.clone(),
             scheme: cfg.deploys.scheme.clone(),
-            docker_network: cfg.deploys.docker_network.clone(),
-            container_socket: cfg.containers.socket.clone(),
-            registries: cfg
-                .deploys
-                .registries
-                .iter()
-                .map(|r| {
-                    (
-                        r.server.clone(),
-                        r.username.clone(),
-                        r.password.expose().to_owned(),
-                    )
-                })
-                .collect(),
+            apps_dir: cfg.deploys.apps_dir.clone(),
+            releases_dir: cfg.deploys.releases_dir.clone(),
             github_audience: cfg
                 .deploys
                 .github_audience
@@ -347,6 +335,19 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         gateway.clone(),
     )?
     .with_runtime(runtime.clone());
+    // Deployed backends get the engine's link and a token for their deployment.
+    let deploys = match cfg.engine.as_ref() {
+        Some(e) => {
+            let issuer = engine.clone();
+            deploys.with_link(floor_deploys::Link {
+                address: e.listen.clone(),
+                issue: std::sync::Arc::new(move |project, project_id, deployment| {
+                    issuer.issue_token(project, project_id, Some(deployment))
+                }),
+            })
+        }
+        None => deploys,
+    };
     let deploys = match &cfg.deploys.github_app {
         Some(g) => {
             let pem = match (&g.private_key, &g.private_key_file) {

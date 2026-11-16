@@ -167,7 +167,13 @@ enum Command {
     #[command(subcommand, alias = "worker")]
     Workers(WorkersCmd),
     /// Deploy what floor.toml describes (sites, apps, workers), to production or as a preview.
+    /// Build what floor.toml describes into one `.floor` release file, without deploying it.
+    Build(deploys::BuildArgs),
+    /// Build the `.floor` release and ship it (or ship a `.floor` file given as the argument).
     Deploy(DeployArgs),
+    /// The environment's build variables from Floor, for a build step of your own: added to
+    /// $GITHUB_ENV in GitHub Actions (secrets masked), else printed as `export` lines.
+    BuildEnv(deploys::BuildEnvArgs),
     /// Deployments: list, promote, roll back, previews, linked repos and variables.
     #[command(subcommand, alias = "deployment")]
     Deployments(DeploymentsCmd),
@@ -316,6 +322,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Workers(cmd) => workers::workers(&client, cmd, cli.json).await,
         Command::Deploy(args) => {
             deploys::deploy(client, &endpoint, signed_in, args, cli.json).await
+        }
+        Command::Build(args) => deploys::build(client, &endpoint, signed_in, args).await,
+        Command::BuildEnv(args) => {
+            deploys::print_build_env(client, &endpoint, signed_in, args).await
         }
         Command::Deployments(cmd) => deploys::deployments(&client, cmd, cli.json).await,
         Command::Media(cmd) => media::media(&client, cmd, cli.json).await,

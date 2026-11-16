@@ -96,12 +96,17 @@ Metrics:
 - `floor_engine_triggers_total{project,kind,outcome}`: kind is `mqtt`, `device`, `tick` or `job`;
   outcome is `delivered`, `redelivered`, `ok`, `error` or `dropped`.
 
+## Deployed backends
+
+A backend deployed from a `.floor` release ([deploys.md](deploys.md)) runs as its own
+`floor-app@<deployment>` unit. Its variables file gives it `FLOOR_LINK` (this socket, bound into
+its sandbox), `FLOOR_LINK_TOKEN` (sealed for its project and deployment), `DATABASE_URL` and
+`FLOOR_MIGRATE=1`, so it applies its migrations before it serves; one that fails never goes
+live, and the old version keeps serving. The socket is open to every local user (mode 0666):
+the sealed token is what admits a backend.
+
 ## Not built yet
 
-These come once the deploys rework (apps as `floor-app@` units) has landed:
-
-- giving each deployed app its link token and address, and binding the socket into its sandbox;
-- applying a release's migrations before its backend starts;
-- stopping idle environments' backends and starting them on their next trigger.
+- Stopping idle environments' backends and starting them on their next trigger.
 
 Backends are written with the `floor` crate ([framework.md](framework.md)).

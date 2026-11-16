@@ -10,15 +10,15 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use floor_api::{
-    CreateDeployment, DeployImage, DeployToken, DeployVariable, Deployment, DeploymentDetail,
-    GithubRepositories, GithubTokenExchange, LinkRepo, LinkedRepo, PutDeployVariable,
+    BuildVariable, CreateDeployment, DeployToken, DeployVariable, Deployment, DeploymentDetail,
+    GithubRepositories, GithubTokenExchange, LinkRepo, LinkedRepo, PutDeployVariable, ReleaseFile,
 };
 use floor_core::{Error, Result};
 use floor_identity::Principal;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{DeploysState, deployments, oidc, repos, sites, variables};
+use crate::{DeploysState, bundles, deployments, oidc, repos, sites, variables};
 
 /// Largest worker component (the runtime's own limit).
 const MAX_WASM: usize = 64 * 1024 * 1024;
@@ -35,7 +35,15 @@ pub fn deployer_router(state: DeploysState) -> Router {
             "/projects/{slug}/deployments/{id}/worker",
             put(worker).layer(DefaultBodyLimit::max(MAX_WASM)),
         )
-        .route("/projects/{slug}/deployments/{id}/image", post(image))
+        .route("/projects/{slug}/build-env", get(build_env))
+        .route(
+            "/projects/{slug}/bundles",
+            // The upload streams to disk under its own 2 GB limit.
+            get(bundles_list)
+                .post(bundle_upload)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route("/projects/{slug}/bundles/{release}", get(bundle_download))
         .route("/projects/{slug}/deployments/{id}/promote", post(promote))
         .route("/projects/{slug}/deployments/{id}/activate", post(activate))
         .route(
@@ -143,17 +151,73 @@ async fn worker(
     ))
 }
 
-async fn image(
+/// A `.floor` release file: every target in it deploys.
+async fn bundle_upload(
     State(s): State<DeploysState>,
-    Path((slug, id)): Path<(String, Uuid)>,
+    Path(slug): Path<String>,
     Extension(who): Extension<Principal>,
-    Json(body): Json<DeployImage>,
-) -> Result<(StatusCode, Json<Deployment>)> {
-    deployments::check_filler(&s, &slug, id, &who).await?;
+    body: axum::body::Body,
+) -> Result<(StatusCode, Json<Vec<Deployment>>)> {
     Ok((
         StatusCode::ACCEPTED,
-        Json(deployments::deploy_image(&s, &slug, id, &body.image).await?),
+        Json(bundles::upload(&s, &slug, &who, body).await?),
     ))
+}
+
+async fn bundles_list(
+    State(s): State<DeploysState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<ReleaseFile>>> {
+    Ok(Json(bundles::list(&s, &slug).await?))
+}
+
+/// A kept `.floor` file, to keep or ship again.
+async fn bundle_download(
+    State(s): State<DeploysState>,
+    Path((slug, release)): Path<(String, String)>,
+) -> Result<axum::response::Response> {
+    let path = bundles::path(&s, &slug, &release).await?;
+    let file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|e| Error::Internal(e.into()))?;
+    let stream = futures_util::stream::unfold(file, |mut f| async move {
+        use tokio::io::AsyncReadExt as _;
+        let mut buf = vec![0u8; 256 * 1024];
+        match f.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                Some((Ok::<_, std::io::Error>(Bytes::from(buf)), f))
+            }
+            Err(e) => Some((Err(e), f)),
+        }
+    });
+    axum::response::Response::builder()
+        .header("content-type", "application/x-tar")
+        .header(
+            "content-disposition",
+            format!("attachment; filename=\"{release}.floor\""),
+        )
+        .body(axum::body::Body::from_stream(stream))
+        .map_err(|e| Error::Internal(e.into()))
+}
+
+/// The variables a CI build of the project gets, secrets included: a linked repo's run or an
+/// operator, never a product's own service token.
+async fn build_env(
+    State(s): State<DeploysState>,
+    Path(slug): Path<String>,
+    Extension(who): Extension<Principal>,
+) -> Result<Json<Vec<BuildVariable>>> {
+    if !matches!(
+        who,
+        Principal::Deploy { .. } | Principal::Operator { .. } | Principal::AdminToken
+    ) {
+        return Err(Error::forbidden(
+            "build variables are for a linked repo's deploy run, or an operator",
+        ));
+    }
+    Ok(Json(variables::build_env(&s, &slug).await?))
 }
 
 async fn promote(

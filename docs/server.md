@@ -140,22 +140,20 @@ Each entry gets the fields the console filters on:
 - **`level`:** from a JSON line's own level, else the first level word in the line, else the
   journal's priority.
 
-## Containers
+## Apps
 
-floord drives Podman through its Docker-compatible API (`[containers] socket`). Apps, of
-production and of each environment such as staging, run there:
-- each is published on 127.0.0.1;
-- they have the same limits as before: memory, CPU, 512 processes, no-new-privileges, no
-  NET_RAW.
+Product apps and framework backends run without containers: each deployment is an instance of
+`floor-app@.service` (`deploy/server/systemd/`), which floord starts and stops. A polkit rule
+(`/etc/polkit-1/rules.d/50-floor-apps.rules`) lets the `floor` user manage those units and no
+others, so floord never needs root. The sandbox:
+- a throwaway user per app (`DynamicUser`), the system read-only, no home, a private `/tmp`, no
+  devices, no new privileges, a system-call filter;
+- the app's files read-only at `/app`, and its variables in a file only systemd reads;
+- `MemoryMax` (floor.toml's `memory_mb`), a CPU cap and 256 tasks;
+- the engine's socket, `/run/floor/link.sock`, for framework backends.
 
-Any engine with Docker's API can take Podman's place by changing the socket. That includes
-Kiri, a container engine written in Rust, once it is stable on Linux.
-
-**Checking an engine:** run this against any engine to check the calls floord makes:
-
-```bash
-FLOOR_CONTAINER_API=unix:///run/podman/podman.sock cargo run -p floor-deploys --example container_api_check
-```
+Podman stays only for OpenWA and Valhalla, the two images Floor runs but doesn't build
+([deploys.md](deploys.md)).
 
 ## OpenWA, only where WhatsApp is sent
 

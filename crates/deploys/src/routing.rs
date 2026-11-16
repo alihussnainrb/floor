@@ -27,6 +27,32 @@ pub fn preview_hostname(s: &DeploysState, project: &str, target: &str, pr: i32) 
     Ok(format!("{label}.{domain}"))
 }
 
+/// A target's address: `sac.inlights.ai`, or `sac.inlights.ai/api` for an app mounted under a
+/// path (one hostname for a dashboard and its API, no CORS). Returns the hostname and the
+/// gateway route's path prefix (`/`, or `/api`).
+pub fn split_mount(address: &str) -> Result<(&str, String)> {
+    let Some((host, path)) = address.split_once('/') else {
+        return Ok((address, "/".into()));
+    };
+    let path = path.trim_end_matches('/');
+    let ok = !path.is_empty()
+        && path.len() <= 100
+        && path.split('/').all(|seg| {
+            !seg.is_empty()
+                && seg != "."
+                && seg != ".."
+                && seg.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')
+                })
+        });
+    if !ok {
+        return Err(Error::invalid(format!(
+            "{address:?}: a mount is a hostname and a path, like sac.inlights.ai/api"
+        )));
+    }
+    Ok((host, format!("/{path}")))
+}
+
 pub struct Serve<'a> {
     pub project: &'a str,
     pub project_id: Uuid,
@@ -36,6 +62,7 @@ pub struct Serve<'a> {
     pub environment: &'a str,
     pub pr: i32,
     pub deployment: Uuid,
+    /// `host` or `host/path` (see [`split_mount`]).
     pub hostname: &'a str,
     /// Apps: where the container answers.
     pub upstream: Option<String>,
@@ -90,10 +117,11 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
         ),
         DeployKind::Worker => (RouteKind::Worker, Vec::new(), v.worker.clone()),
     };
+    let (host, prefix) = split_mount(v.hostname)?;
     let existing = floor_gateway::routes::list(&s.gateway, Some(v.project))
         .await?
         .into_iter()
-        .find(|r| r.hostname == v.hostname && r.path_prefix == "/");
+        .find(|r| r.hostname == host && r.path_prefix == prefix);
     let route_id = match existing {
         Some(r) if !r.note.starts_with(NOTE_PREFIX) => {
             return Err(Error::conflict(format!(
@@ -132,8 +160,9 @@ pub async fn serve(s: &DeploysState, v: Serve<'_>) -> Result<()> {
             floor_gateway::routes::create(
                 &s.gateway,
                 CreateRoute {
-                    hostname: v.hostname.to_owned(),
-                    path_prefix: "/".into(),
+                    hostname: host.to_owned(),
+                    // The app sees the whole path (`/api/visits`), as its routes name it.
+                    path_prefix: prefix.clone(),
                     project: Some(v.project.to_owned()),
                     kind,
                     upstreams,
@@ -213,4 +242,33 @@ pub async fn unserve(s: &DeploysState, target_id: Uuid, environment: &str, pr: i
     }
     sites::reload(s).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mounts() {
+        assert_eq!(
+            split_mount("sac.inlights.ai").unwrap(),
+            ("sac.inlights.ai", "/".into())
+        );
+        assert_eq!(
+            split_mount("sac.inlights.ai/api/").unwrap(),
+            ("sac.inlights.ai", "/api".into())
+        );
+        assert_eq!(
+            split_mount("sac.inlights.ai/v1/edge").unwrap().1,
+            "/v1/edge"
+        );
+        for bad in [
+            "sac.inlights.ai/",
+            "sac.inlights.ai/../x",
+            "sac.inlights.ai/A",
+            "h/a b",
+        ] {
+            assert!(split_mount(bad).is_err(), "{bad}");
+        }
+    }
 }

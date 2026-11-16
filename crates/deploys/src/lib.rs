@@ -1,14 +1,16 @@
 //! Deploys: what a project's repos ship, deployed from CI.
 //!
 //! - **Sites** are files served by floord from blob storage, with SPA fallback.
-//! - **Apps** are container images run by Docker on the Floor server behind a gateway route.
+//! - **Apps** are plain files (a binary, or a bundle with its runtime), each release run as a
+//!   sandboxed systemd service behind a gateway route: no container engine.
 //! - **Workers** are WebAssembly components handed to the runtime.
 //!
-//! Production follows the repo's production branch. Each pull request gets a preview at its own
-//! hostname, removed when the PR closes. CI signs in by trading its GitHub OIDC token for a
-//! short deploy token, so repos hold no long-lived secret.
+//! CI builds a `.floor` release file holding all of them (see `floor-bundle`) and uploads it;
+//! Floor keeps the last few per project. Each environment follows its own branch. CI signs in by
+//! trading its GitHub OIDC token for a short deploy token, so repos hold no long-lived secret.
 
 pub mod apps;
+pub mod bundles;
 pub mod deployments;
 pub mod github;
 pub mod http;
@@ -31,19 +33,16 @@ pub struct DeploysConfig {
     pub preview_domain: Option<String>,
     /// `https` when the gateway has certificates for the hostnames.
     pub scheme: String,
-    /// Run apps on this Docker network and reach them by container name (floord in compose);
-    /// unset publishes each app on 127.0.0.1 and reaches it there (floord on the host).
-    pub docker_network: Option<String>,
-    /// The container engine's API (see [`connect_engine`]); unset: Podman's socket or Docker's.
-    pub container_socket: Option<String>,
-    /// Registry credentials for pulling private images: (server, username, password).
-    pub registries: Vec<(String, String, String)>,
+    /// Each app release's files, its variables file and (in development) its log.
+    pub apps_dir: std::path::PathBuf,
+    /// The `.floor` files Floor keeps, per project.
+    pub releases_dir: std::path::PathBuf,
     /// GitHub Actions OIDC: the issuer and the audience CI asks for (floord's public URL).
     pub github_issuer: String,
     pub github_audience: String,
     /// Where the issuer's keys come from (tests point it at a fake).
     pub github_jwks_url: Option<String>,
-    /// Ask Docker for nothing (tests, or a Floor without apps).
+    /// Run no apps (tests, or a Floor without apps).
     pub apps: bool,
 }
 
@@ -52,15 +51,25 @@ impl Default for DeploysConfig {
         Self {
             preview_domain: None,
             scheme: "http".into(),
-            docker_network: None,
-            container_socket: None,
-            registries: Vec::new(),
+            apps_dir: "apps".into(),
+            releases_dir: "releases".into(),
             github_issuer: oidc::GITHUB_ISSUER.into(),
             github_audience: String::new(),
             github_jwks_url: None,
             apps: true,
         }
     }
+}
+
+/// Issues a backend's link token: (project, project id, deployment) → `fl1_…`.
+pub type IssueLinkToken = Arc<dyn Fn(&str, Uuid, &str) -> anyhow::Result<String> + Send + Sync>;
+
+/// The engine's link, when floord runs one: where backends connect, and their tokens.
+#[derive(Clone)]
+pub struct Link {
+    /// What a backend dials: `unix:/run/floor/link.sock`, or `127.0.0.1:7811` on a laptop.
+    pub address: String,
+    pub issue: IssueLinkToken,
 }
 
 /// (target, environment, pull request) → its go-live lock.
@@ -75,7 +84,9 @@ pub struct DeploysState {
     pub data: floor_data::DataState,
     pub gateway: floor_gateway::GatewayState,
     pub runtime: Option<floor_runtime::RuntimeState>,
-    docker: Option<bollard::Docker>,
+    runner: Option<Arc<apps::Runner>>,
+    /// The engine's link, given to each app (see [`Link`]).
+    pub(crate) link: Option<Link>,
     /// Hostname → the site deployment serving it.
     sites: Arc<RwLock<HashMap<String, sites::SiteRef>>>,
     cache: Arc<sites::Cache>,
@@ -101,17 +112,31 @@ impl DeploysState {
         data: floor_data::DataState,
         gateway: floor_gateway::GatewayState,
     ) -> anyhow::Result<Self> {
-        let docker = if config.apps {
-            match connect_engine(config.container_socket.as_deref()) {
-                Ok(d) => Some(d),
+        let runner = if config.apps {
+            match apps::Runner::detect() {
+                Ok(r) => Some(Arc::new(r)),
                 Err(e) => {
-                    tracing::warn!(error = %e, "no container engine (Podman or Docker); app deploys are off");
+                    tracing::warn!(error = %e, "app deploys are off");
                     None
                 }
             }
         } else {
             None
         };
+        let mut config = config;
+        for d in [&mut config.apps_dir, &mut config.releases_dir] {
+            std::fs::create_dir_all(&*d)?;
+            // systemd mounts an app's folder by its full path.
+            *d = std::fs::canonicalize(&*d)?;
+            #[cfg(windows)]
+            {
+                // canonicalize gives `\\?\D:\…`, which child processes don't take.
+                let plain = d.display().to_string();
+                if let Some(p) = plain.strip_prefix(r"\\?\") {
+                    *d = p.into();
+                }
+            }
+        }
         Ok(Self {
             db,
             secrets,
@@ -120,7 +145,8 @@ impl DeploysState {
             data,
             gateway,
             runtime: None,
-            docker,
+            runner,
+            link: None,
             sites: Arc::default(),
             cache: Arc::new(sites::Cache::new(64 * 1024 * 1024)),
             // No redirects: an app's health check answering `302 Location: <internal address>`
@@ -135,6 +161,12 @@ impl DeploysState {
             live: Arc::default(),
             unpacking: Arc::new(tokio::sync::Semaphore::new(2)),
         })
+    }
+
+    /// Hand each app the engine's link: its address and a token for its deployment.
+    pub fn with_link(mut self, link: Link) -> Self {
+        self.link = Some(link);
+        self
     }
 
     pub fn with_runtime(mut self, runtime: floor_runtime::RuntimeState) -> Self {
@@ -164,18 +196,10 @@ impl DeploysState {
     /// Load which sites serve which hostnames, close deployments a restart cut short, stop app
     /// containers nothing serves, and keep closing stuck deployments every 10 minutes.
     pub async fn start(&self) -> anyhow::Result<()> {
-        if let Some(net) = &self.config.docker_network
-            && self.docker.is_some()
+        if self.has_apps()
+            && let Err(e) = apps::restore(self).await
         {
-            // So existing previews answer after floord's container is recreated.
-            if let Err(e) = apps::join_previews_network(self, net).await {
-                tracing::warn!(error = %e, "joining the previews' network failed; previews may answer 502");
-            }
-        }
-        if self.docker.is_some()
-            && let Err(e) = apps::stop_orphans(self).await
-        {
-            tracing::warn!(error = %e, "checking for leftover app containers failed");
+            tracing::warn!(error = %e, "starting the apps that serve failed");
         }
         let me = self.clone();
         tokio::spawn(async move {
@@ -234,33 +258,4 @@ impl DeploysState {
         }
         Ok(())
     }
-}
-
-/// The container engine's Docker-compatible API: `socket` when set (`unix:///run/podman/podman.sock`,
-/// a bare socket path, or `http://host:port`); else Podman's system socket when there is one (no
-/// daemon to keep running: systemd starts the API on demand); else Docker's usual place.
-pub fn connect_engine(socket: Option<&str>) -> Result<bollard::Docker, bollard::errors::Error> {
-    const PODMAN: &str = "/run/podman/podman.sock";
-    let found = socket.map(str::to_owned).or_else(|| {
-        std::path::Path::new(PODMAN)
-            .exists()
-            .then(|| format!("unix://{PODMAN}"))
-    });
-    match found.as_deref() {
-        Some(s) if s.starts_with("http://") || s.starts_with("tcp://") => {
-            bollard::Docker::connect_with_http(s, 120, bollard::API_DEFAULT_VERSION)
-        }
-        Some(s) => bollard::Docker::connect_with_socket(
-            s.strip_prefix("unix://").unwrap_or(s),
-            120,
-            bollard::API_DEFAULT_VERSION,
-        ),
-        None => bollard::Docker::connect_with_local_defaults(),
-    }
-}
-
-/// Whether floord itself runs in a container (and can reach others by name on a shared network).
-pub fn in_container() -> bool {
-    std::path::Path::new("/.dockerenv").exists()
-        || std::path::Path::new("/run/.containerenv").exists()
 }

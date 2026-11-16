@@ -9,14 +9,17 @@
 #       uses: inlights/workflows/.github/workflows/floor-deploy.yml@main
 #       with:
 #         floor-url: https://floor.inlights.ai
-#         build: bun install --frozen-lockfile && bun run build
+#         bun: true
 #
 # Each push deploys the environment its branch is linked to: main to production, staging to
-# staging (list every linked branch under `push`). Pull requests don't deploy. The job signs in
-# to Floor with GitHub's OIDC token, and Floor picks the environment from the branch: each
-# branch is linked in the console (the project's Settings › Environments) or with
-# `floor deployments link <project-or-environment> <owner/repo> --branch <branch>`. No secret is
-# needed. Apps: build and push the image in an earlier job and pass it with `images`.
+# staging (list every linked branch under `push`). The job signs in to Floor with GitHub's OIDC
+# token, and Floor picks the environment from the branch (linked in the console, the project's
+# Settings › Environments, or with `floor deployments link`). No secret is needed in GitHub.
+#
+# `floor deploy` builds what floor.toml describes with the environment's variables from Floor
+# (secrets masked in the log), packs it into one .floor release file, and ships it. Nothing needs
+# Docker or a registry: sites go to blob storage, apps and framework backends run as sandboxed
+# services on the Floor server.
 name: Floor deploy
 
 on:
@@ -26,18 +29,18 @@ on:
         description: floord's public URL (also the OIDC audience)
         required: true
         type: string
+      bun:
+        description: Set up Bun for the build commands in floor.toml
+        required: false
+        type: boolean
+        default: false
       build:
-        description: Command that builds what floor.toml deploys (skipped when empty)
+        description: A build step of your own before floor.toml's (it gets Floor's variables too)
         required: false
         type: string
         default: ""
       targets:
         description: Only these targets from floor.toml, space-separated
-        required: false
-        type: string
-        default: ""
-      images:
-        description: Apps' images, space-separated name=image (e.g. api=ghcr.io/inlights/sl-api:${{ github.sha }})
         required: false
         type: string
         default: ""
@@ -64,17 +67,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          key: floor-cli
+      - if: inputs.bun
+        uses: oven-sh/setup-bun@v2
       - name: Install the floor CLI
         run: cargo install --locked --git "${{ inputs.floor-cli }}" floor-cli
-      - name: Build
+      # $GITHUB_ENV reaches the steps after the one that writes it.
+      - name: Floor's variables for your build step
+        if: inputs.build != ''
+        run: floor --endpoint "${{ inputs.floor-url }}" build-env --config "${{ inputs.config }}"
+      - name: Build step of your own
         if: inputs.build != ''
         run: ${{ inputs.build }}
-      - name: Deploy
+      - name: Build and ship the release
         run: |
-          args=()
-          for i in ${{ inputs.images }}; do args+=(--image "$i"); done
-          floor --endpoint "${{ inputs.floor-url }}" deploy --skip-build \
-            --config "${{ inputs.config }}" "${args[@]}" ${{ inputs.targets }}
-
+          floor --endpoint "${{ inputs.floor-url }}" deploy --config "${{ inputs.config }}" \
+            --out floor-release ${{ inputs.targets }}
+      - name: Keep the release file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: floor-release
+          path: floor-release/*.floor
+          if-no-files-found: ignore
+          retention-days: 14

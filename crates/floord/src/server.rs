@@ -309,9 +309,11 @@ async fn time_limit(
         limit.max(AI_CHAT_TIMEOUT)
     } else if (path.contains("/deployments/")
         && (path.ends_with("/site") || path.ends_with("/worker")))
+        || (path.ends_with("/bundles") && req.method() == axum::http::Method::POST)
         || (path.contains("/previews/") && req.method() == axum::http::Method::DELETE)
     {
-        // A site of 200 MB is read, unpacked and stored before the answer; removing previews
+        // A site of 200 MB is read, unpacked and stored before the answer, and a .floor file of
+        // up to 2 GB is received; removing previews
         // waits for any of them going live. Cut short, either would leave things half done.
         limit.max(DEPLOY_TIMEOUT)
     } else {

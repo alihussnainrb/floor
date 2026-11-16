@@ -16,6 +16,9 @@ ExecStart=/usr/local/bin/floord --config /etc/floor/floord.toml serve
 WorkingDirectory=/var/lib/floor
 StateDirectory=floor
 StateDirectoryMode=0750
+# /run/floor: the engine's socket, which apps (other users) reach through floor-app@'s sandbox.
+RuntimeDirectory=floor
+RuntimeDirectoryMode=0755
 Restart=always
 RestartSec=2
 TimeoutStopSec=30

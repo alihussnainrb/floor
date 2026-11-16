@@ -157,7 +157,11 @@ impl Client {
     ) -> Result<(Vec<u8>, Option<String>, header::HeaderMap)> {
         let req = self.request(method, path).await?;
         let req = match body {
-            Some((b, ct)) => req.header(header::CONTENT_TYPE, ct).body(b),
+            // Uploads (a site, an app's image) can take minutes: as long as floord allows.
+            Some((b, ct)) => req
+                .header(header::CONTENT_TYPE, ct)
+                .timeout(Duration::from_secs(900))
+                .body(b),
             None => req,
         };
         let res = self.send(req).await?;

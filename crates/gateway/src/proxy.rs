@@ -308,6 +308,16 @@ async fn route(
     forward(state, conn, log, &route, &upstream, client, request_id, req).await
 }
 
+/// As long as floord allows a deploy upload.
+const DEPLOY_UPLOAD_TIMEOUT: Duration = Duration::from_secs(900);
+
+fn is_deploy_upload(method: &http::Method, path: &str) -> bool {
+    (method == http::Method::PUT
+        && path.contains("/deployments/")
+        && ["/site", "/worker"].iter().any(|end| path.ends_with(end)))
+        || (method == http::Method::POST && path.ends_with("/bundles"))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn forward(
     state: &GatewayState,
@@ -353,12 +363,15 @@ async fn forward(
     *out.version_mut() = Version::HTTP_11;
     *out.headers_mut() = headers;
 
-    let mut resp = match tokio::time::timeout(
-        state.config.upstream_timeout,
-        state.client.request(out),
-    )
-    .await
-    {
+    // Deploy uploads to floord (a .floor release, a site, a worker) send their whole body before
+    // the answer: give them as long as floord does.
+    let limit =
+        if route.kind == RouteKind::Floor && is_deploy_upload(out.method(), out.uri().path()) {
+            state.config.upstream_timeout.max(DEPLOY_UPLOAD_TIMEOUT)
+        } else {
+            state.config.upstream_timeout
+        };
+    let mut resp = match tokio::time::timeout(limit, state.client.request(out)).await {
         Err(_) => {
             return text(
                 StatusCode::GATEWAY_TIMEOUT,

@@ -28,6 +28,7 @@ members = [
     "crates/ops",
     "crates/deploys",
     "crates/packages",
+    "crates/bundle",
     "crates/maps",
     "crates/mcp",
     "crates/client",
@@ -67,6 +68,7 @@ floor-ai = { path = "crates/ai" }
 floor-ops = { path = "crates/ops" }
 floor-deploys = { path = "crates/deploys" }
 floor-packages = { path = "crates/packages" }
+floor-bundle = { path = "crates/bundle" }
 floor-maps = { path = "crates/maps" }
 floor-mcp = { path = "crates/mcp" }
 floor-client = { path = "crates/client", version = "0.3.0", package = "inlights-floor", registry = "floor" }

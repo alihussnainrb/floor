@@ -1687,6 +1687,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "floor-bundle"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "inlights-floor-api",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+ "tempfile",
+]
+
+[[package]]
 name = "floor-cli"
 version = "0.1.0"
 dependencies = [
@@ -1696,6 +1710,7 @@ dependencies = [
  "clap",
  "dirs",
  "flate2",
+ "floor-bundle",
  "getrandom 0.4.3",
  "hex",
  "hmac",
@@ -1775,8 +1790,8 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "bollard",
  "flate2",
+ "floor-bundle",
  "floor-core",
  "floor-data",
  "floor-gateway",

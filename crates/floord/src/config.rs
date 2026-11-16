@@ -125,7 +125,8 @@ impl Default for PackagesSection {
     }
 }
 
-/// Deploys from CI: sites, container apps and workers, with previews per pull request.
+/// Deploys from CI: `.floor` releases holding sites, apps and workers. Apps run as sandboxed
+/// systemd services (`floor-app@.service`), not containers.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct DeploysSection {
@@ -134,12 +135,12 @@ pub struct DeploysSection {
     pub preview_domain: Option<String>,
     /// `https` when the gateway serves the hostnames with certificates.
     pub scheme: String,
-    /// Run apps on this Docker network (floord in compose); unset publishes them on 127.0.0.1.
-    pub docker_network: Option<String>,
-    /// Ask Docker to run apps at all.
+    /// Run apps at all.
     pub apps: bool,
-    /// Credentials for private images.
-    pub registries: Vec<RegistryAuth>,
+    /// Each app release's files (default `apps`, under floord's working folder).
+    pub apps_dir: PathBuf,
+    /// The `.floor` files kept per project (default `releases`).
+    pub releases_dir: PathBuf,
     /// The audience CI asks GitHub for; default server.public_url.
     pub github_audience: Option<String>,
     /// The Floor GitHub App: check runs, deployments and PR comments, and its webhook.
@@ -161,21 +162,14 @@ fn default_github_api() -> String {
     "https://api.github.com".into()
 }
 
-#[derive(Debug, Deserialize)]
-pub struct RegistryAuth {
-    pub server: String,
-    pub username: String,
-    pub password: Redacted,
-}
-
 impl Default for DeploysSection {
     fn default() -> Self {
         Self {
             preview_domain: None,
             scheme: "https".into(),
-            docker_network: None,
             apps: true,
-            registries: Vec::new(),
+            apps_dir: "apps".into(),
+            releases_dir: "releases".into(),
             github_audience: None,
             github_app: None,
         }
