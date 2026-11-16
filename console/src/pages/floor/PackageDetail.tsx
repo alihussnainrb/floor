@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { errorMessage, type PackageRegistry, type PackageVersion } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { usePackage, useSetYanked } from '@/lib/queries'
+import { usePackage, useSetYanked, useSettings } from '@/lib/queries'
 import { formatBytes, formatWhen } from '@/lib/utils'
 
 function VersionRow({
@@ -18,12 +18,15 @@ function VersionRow({
   latest,
   onYank,
   busy,
+  download,
 }: {
   v: PackageVersion
   tags: string[]
   latest: boolean
   onYank: (yanked: boolean) => void
   busy: boolean
+  /** Binaries: where the version's files download from. */
+  download?: string
 }) {
   const isLatest = latest || tags.includes('latest')
   const dot = v.yanked ? 'bg-warning' : isLatest ? 'bg-success' : tags.length ? 'bg-violet-500' : 'bg-border'
@@ -45,6 +48,23 @@ function VersionRow({
         <Button variant="secondary" size="sm" disabled={busy} onClick={() => onYank(!v.yanked)}>
           {v.yanked ? 'Unyank' : 'Yank'}
         </Button>
+        {download && v.files?.length ? (
+          <ul className="m-0 flex basis-full list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[13px]">
+            {v.files.map((f) => (
+              <li key={f.name} className="min-w-0 break-all">
+                <a href={`${download}/${encodeURIComponent(v.version)}/${encodeURIComponent(f.name)}`} className="font-mono">
+                  {f.name}
+                </a>{' '}
+                <span className="text-subtle">{formatBytes(f.size)}</span>
+              </li>
+            ))}
+            <li>
+              <a href={`${download}/${encodeURIComponent(v.version)}/SHA256SUMS`} className="font-mono">
+                SHA256SUMS
+              </a>
+            </li>
+          </ul>
+        ) : null}
       </div>
     </li>
   )
@@ -53,7 +73,9 @@ function VersionRow({
 /** One package (design: "Packages, set-up first"): how to install it, then every version. */
 export function PackageDetailPage() {
   const params = useParams()
-  const registry = (params.registry === 'npm' ? 'npm' : 'cargo') as PackageRegistry
+  const registry: PackageRegistry = params.registry === 'npm' || params.registry === 'binaries' ? params.registry : 'cargo'
+  const settings = useSettings()
+  const base = (settings.data?.public_url ?? window.location.origin).replace(/\/$/, '')
   const name = params.name ?? ''
   const q = usePackage(registry, name)
   const yank = useSetYanked(registry, name)
@@ -78,7 +100,7 @@ export function PackageDetailPage() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 flex-col gap-1.5">
                 <span className="text-xs font-extrabold tracking-wide text-accent-foreground uppercase">
-                  {registry === 'cargo' ? 'Rust crate' : 'npm package'}
+                  {registry === 'cargo' ? 'Rust crate' : registry === 'npm' ? 'npm package' : 'Program'}
                 </span>
                 <h1 className="m-0 font-mono text-[26px] font-medium break-all text-ink">{d.package.name}</h1>
                 {d.package.description ? <span className="text-[13px] text-subtle">{d.package.description}</span> : null}
@@ -102,10 +124,12 @@ export function PackageDetailPage() {
                   Sign in once with <code className="font-mono">cargo login --registry floor</code> and an access token; CI uses its deploy
                   token.
                 </>
-              ) : (
+              ) : registry === 'npm' ? (
                 <>
                   With <code className="font-mono">FLOOR_TOKEN</code> set to your access token, or CI's deploy token.
                 </>
+              ) : (
+                <>Anyone can download it, no sign-in needed. Run the same command again to upgrade.</>
               )}
             </span>
           </Card>
@@ -120,8 +144,9 @@ export function PackageDetailPage() {
                   key={v.version}
                   v={v}
                   tags={tagsOf(v.version)}
-                  latest={registry === 'cargo' && d.package.latest === v.version}
+                  latest={registry !== 'npm' && d.package.latest === v.version}
                   busy={yank.isPending}
+                  download={registry === 'binaries' ? `${base}/packages/binaries/${encodeURIComponent(name)}` : undefined}
                   onYank={(yanked) => yank.mutate({ version: v.version, yanked })}
                 />
               ))}

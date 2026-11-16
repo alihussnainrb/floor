@@ -158,18 +158,19 @@ function Column({ title, aside, items, empty }: { title: string; aside: string; 
 
 /**
  * Floor's own packages (design: "Packages, set-up first"): how to connect a repo on top, then
- * our crates and npm packages side by side.
+ * our crates, npm packages and programs side by side.
  */
 export function Packages() {
   const packages = usePackages()
   const all = packages.data ?? []
   const crates = all.filter((p) => p.registry === 'cargo')
   const npm = all.filter((p) => p.registry === 'npm')
+  const programs = all.filter((p) => p.registry === 'binaries')
   return (
     <>
       <PageHeader
         title="Packages"
-        description="Our crates and npm packages, kept here instead of crates.io and npmjs. Nothing installs without a Floor token."
+        description="Our crates and npm packages, kept here instead of crates.io and npmjs, and our programs. Crates and packages install with a Floor token; programs download for anyone."
       />
       <SetUp />
       {packages.error ? <Alert tone="danger">{errorMessage(packages.error)}</Alert> : null}
@@ -196,6 +197,12 @@ export function Packages() {
                 No packages yet. Publish one with <code className="font-mono">bun publish</code>.
               </>
             }
+          />
+          <Column
+            title="Programs"
+            aside={String(programs.length)}
+            items={programs}
+            empty={<>No programs yet. The floor CLI's release workflow publishes it here.</>}
           />
         </div>
       )}

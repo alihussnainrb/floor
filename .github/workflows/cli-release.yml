@@ -1,15 +1,19 @@
 name: cli-release
 
 # The floor CLI's binaries. On a cli-v* tag (or by hand), build `floor` for Linux (x86_64 and
-# aarch64, glibc 2.35+), macOS (Apple silicon) and Windows (x86_64), and attach the archives and
-# SHA256SUMS to the tag's GitHub release. deploy/install-floor.sh and deploy/install-floor.ps1
-# install from there, and so does deploy/github/floor-deploy.yml.
+# aarch64, glibc 2.35+), macOS (Apple silicon) and Windows (x86_64), publish the archives to
+# Floor's packages (/packages/binaries/floor/, where floor.inlights.ai/install.sh and
+# install.ps1 download from, and so does deploy/github/floor-deploy.yml), and attach them with
+# SHA256SUMS to the tag's GitHub release as well.
+#
+# Secret: FLOOR_PUBLISH_TOKEN, an operator's access token (flp_…, the console's Settings).
 #
 # Release: set the version in Cargo.toml ([workspace.package]), merge, then
 #   git tag cli-v0.2.0 && git push origin cli-v0.2.0
 # By hand (Actions › cli-release › Run workflow): give the tag. If it doesn't exist yet, it's
 # made on the commit the run was started from. A version with a dash (cli-v0.2.0-rc.1) is a
-# prerelease, which the installers skip unless asked for it by name.
+# prerelease, which the installers skip unless asked for it by name. A version Floor already has
+# stays as it was there (versions never change).
 
 on:
   push:
@@ -165,6 +169,25 @@ jobs:
         run: |
           sha256sum floor-* > SHA256SUMS
           cat SHA256SUMS
+      - name: Publish to Floor's packages
+        env:
+          FLOOR_URL: https://floor.inlights.ai
+          FLOOR_TOKEN: ${{ secrets.FLOOR_PUBLISH_TOKEN }}
+        run: |
+          if [ -z "$FLOOR_TOKEN" ]; then
+            echo "::error::Set the FLOOR_PUBLISH_TOKEN secret: an operator's access token (flp_…) from Floor's console, Settings"
+            exit 1
+          fi
+          tar -cf floor.tar -C dist .
+          code=$(curl -sS -o answer.json -w '%{http_code}' -X PUT --data-binary @floor.tar \
+            -H "Authorization: Bearer $FLOOR_TOKEN" -H "Content-Type: application/x-tar" \
+            "$FLOOR_URL/packages/binaries/floor/$VERSION?description=The%20floor%20command-line%20tool")
+          cat answer.json; echo
+          case "$code" in
+            201) echo "Published floor $VERSION: $FLOOR_URL/packages/view/binaries/floor" ;;
+            409) echo "::notice::Floor already has floor $VERSION; it stays as it was" ;;
+            *) echo "::error::Floor answered $code"; exit 1 ;;
+          esac
       - name: Publish the release
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -175,5 +198,5 @@ jobs:
             case "$VERSION" in *-*) pre=(--prerelease) ;; esac
             gh release create "$TAG" dist/* "${pre[@]}" --target "$SHA" \
               --title "floor CLI $VERSION" \
-              --notes "The floor command-line tool, $VERSION. Install or upgrade it with deploy/install-floor.sh (Linux, macOS) or deploy/install-floor.ps1 (Windows); see the README."
+              --notes "The floor command-line tool, $VERSION. Install or upgrade it with: curl -fsSL https://floor.inlights.ai/install.sh | sh (Linux, macOS), or irm https://floor.inlights.ai/install.ps1 | iex (Windows)."
           fi

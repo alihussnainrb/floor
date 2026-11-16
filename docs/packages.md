@@ -1,15 +1,18 @@
-# Packages: our own Cargo and npm registries
+# Packages: our own Cargo, npm and binaries registries
 
 Floor hosts InLights' own crates and npm packages, so they stay private instead of going to
-crates.io or npmjs. Everything is under one address:
+crates.io or npmjs, and our programs' builds (the floor CLI). Everything is under one address:
 
 | What | Where |
 |---|---|
 | Cargo's registry | `https://floor.inlights.ai/packages/cargo/` |
 | npm's registry, for `@inlights/…` | `https://floor.inlights.ai/packages/npm/` |
+| Programs (binaries) | `https://floor.inlights.ai/packages/binaries/` |
+| The floor CLI's installers | `https://floor.inlights.ai/install.sh`, `…/install.ps1` |
 | The console's Packages page | `https://floor.inlights.ai/packages` |
 
-Nothing is readable without a Floor token:
+Crates and npm packages aren't readable without a Floor token (programs are; see
+[Programs](#programs-binaries)):
 - **Operators** read and publish, with their access token (`flp_…`, from the console's Settings).
   A read-only token only installs.
 - **A CI run** installs with the deploy token it already gets from GitHub's sign-in; it can't
@@ -88,6 +91,35 @@ npm whoami           # who Floor sees
 Only scoped packages are here (`npm_scopes`, `@inlights` by default); everything else (React,
 Vite) still installs from npmjs.
 
+## Programs (binaries)
+
+A program's version is a set of files, one per platform: the floor CLI's
+`floor-0.2.0-x86_64-unknown-linux-gnu.tar.gz`, `…-aarch64-apple-darwin.tar.gz`,
+`…-x86_64-pc-windows-msvc.zip` and so on. **Anyone may download them**, no token: a binary holds
+no secrets and does nothing without a Floor sign-in, and a new machine has no token yet. That's
+what lets a laptop or a CI run install the CLI with
+
+```bash
+curl -fsSL https://floor.inlights.ai/install.sh | sh     # Windows: irm https://floor.inlights.ai/install.ps1 | iex
+```
+
+floord serves those installers (from [deploy/](../deploy/install-floor.sh)) with its own address in
+them. They read `/packages/binaries/floor/latest`, then download the build for the machine and
+the version's `SHA256SUMS`, and check one against the other.
+
+Operators publish a version as one tar of its files (a `SHA256SUMS` in it is checked against
+them, then dropped: floord makes its own from what it stored):
+
+```bash
+tar -cf floor.tar -C dist .
+curl -fsS -X PUT --data-binary @floor.tar -H "Authorization: Bearer $FLOOR_TOKEN" \
+  "https://floor.inlights.ai/packages/binaries/floor/0.2.0?description=The%20floor%20command-line%20tool"
+```
+
+The floor CLI's `cli-release` workflow does that on every `cli-v*` tag, with the repo's
+`FLOOR_PUBLISH_TOKEN` secret. A version is 400 MB at most, a file 150 MB. Yanking one (the
+console's package page) makes `latest` skip it; it still downloads by version.
+
 ## API
 
 | Route | Who | What |
@@ -99,6 +131,10 @@ Vite) still installs from npmjs.
 | `GET /packages/npm/@inlights%2fsdk` | readers | A package's versions |
 | `GET /packages/npm/@inlights/sdk/-/sdk-1.0.0.tgz` | readers | A tarball |
 | `PUT /packages/npm/@inlights%2fsdk` | operators | `npm publish` / `bun publish` |
+| `GET /packages/binaries/{name}/latest` | anyone | The newest version that isn't yanked or a prerelease, as text |
+| `GET /packages/binaries/{name}/{version}/{file}` | anyone | A file; `SHA256SUMS` lists them all |
+| `PUT /packages/binaries/{name}/{version}` | operators | Publish: a tar of the version's files |
+| `GET /install.sh`, `GET /install.ps1` | anyone | The floor CLI's installers |
 | `GET /v1/packages` | operators | Every package, for the console |
 | `GET /v1/packages/{registry}/{name}` | operators | A package's versions, tags and install lines |
 | `POST /v1/packages/{registry}/{name}/versions/{version}/yank` | operators | `{"yanked": true}` |
