@@ -13,10 +13,7 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) {
     for p in entries {
         if p.is_dir() {
             walk(&p, root, out);
-        } else if p
-            .extension()
-            .is_some_and(|x| x == "md" || x == "toml")
-        {
+        } else if p.extension().is_some_and(|x| x == "md" || x == "toml") {
             let rel = p
                 .strip_prefix(root)
                 .unwrap_or(&p)

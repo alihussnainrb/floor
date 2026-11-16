@@ -132,7 +132,10 @@ pub fn page(docs: &Docs, p: &Page) -> String {
         section = if p.section.is_empty() {
             String::new()
         } else {
-            format!(r#"<span>{}</span><span aria-hidden="true">/</span>"#, escape(&p.section))
+            format!(
+                r#"<span>{}</span><span aria-hidden="true">/</span>"#,
+                escape(&p.section)
+            )
         },
         title = escape(&p.title),
         md = escape(&md),
@@ -196,7 +199,11 @@ pub fn home(docs: &Docs) -> String {
         Some(h) => (h.title.as_str(), h.description.as_str(), h.html.as_str()),
         None => ("Floor docs", "", ""),
     };
-    let mut out = head(&format!("{title} · Floor docs"), description, "/docs/index.md");
+    let mut out = head(
+        &format!("{title} · Floor docs"),
+        description,
+        "/docs/index.md",
+    );
     out.push_str(&top_bar());
     out.push_str(r#"<main class="home">"#);
     let _ = write!(

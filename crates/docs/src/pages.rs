@@ -167,7 +167,11 @@ pub fn slug(text: &str) -> String {
             dash = true;
         }
     }
-    if out.is_empty() { "section".into() } else { out }
+    if out.is_empty() {
+        "section".into()
+    } else {
+        out
+    }
 }
 
 fn render(body: &str) -> (String, Vec<Heading>, String) {
@@ -259,10 +263,7 @@ impl Docs {
     pub fn neighbours(&self, path: &str) -> (Option<&Page>, Option<&Page>) {
         let all: Vec<&Page> = self.ordered().collect();
         match all.iter().position(|p| p.path == path) {
-            Some(i) => (
-                i.checked_sub(1).map(|j| all[j]),
-                all.get(i + 1).copied(),
-            ),
+            Some(i) => (i.checked_sub(1).map(|j| all[j]), all.get(i + 1).copied()),
             None => (None, None),
         }
     }
@@ -285,12 +286,20 @@ impl Docs {
             "# Floor\n\n> InLights' platform: product backends in Rust (the `floor` crate), devices and MQTT, files, messages, sign-in, deploys. These are its public docs; every page is also Markdown at its URL plus `.md`.\n\n",
         );
         if let Some(h) = self.home() {
-            let _ = write!(out, "- [{}](/docs/index.md): {}\n\n", h.title, h.description);
+            let _ = write!(
+                out,
+                "- [{}](/docs/index.md): {}\n\n",
+                h.title, h.description
+            );
         }
         for s in &self.sections {
             let _ = writeln!(out, "## {}\n", s.title);
             for p in s.pages.iter().filter_map(|p| self.pages.get(p)) {
-                let _ = writeln!(out, "- [{}](/docs/{}.md): {}", p.title, p.path, p.description);
+                let _ = writeln!(
+                    out,
+                    "- [{}](/docs/{}.md): {}",
+                    p.title, p.path, p.description
+                );
             }
             out.push('\n');
         }
@@ -433,20 +442,29 @@ mod tests {
 
     #[test]
     fn front_matter_and_anchors() {
-        let (f, body) = split_front("+++\ntitle = \"Hello\"\ndescription = \"D\"\n+++\n\n## 1. Make it\ntext");
+        let (f, body) =
+            split_front("+++\ntitle = \"Hello\"\ndescription = \"D\"\n+++\n\n## 1. Make it\ntext");
         assert_eq!((f.title.as_str(), f.description.as_str()), ("Hello", "D"));
         assert!(body.starts_with("## 1. Make it"));
-        let (html, headings, _) = render("## 1. Make the crate\n\n## Make the crate\n\n## Make the crate\n\n<script>x</script>\n");
+        let (html, headings, _) = render(
+            "## 1. Make the crate\n\n## Make the crate\n\n## Make the crate\n\n<script>x</script>\n",
+        );
         assert_eq!(headings[0].id, "1-make-the-crate");
         assert_eq!(headings[2].id, "make-the-crate-2");
         assert!(html.contains("id=\"1-make-the-crate\""));
-        assert!(!html.contains("<script>"), "raw HTML is shown as text: {html}");
+        assert!(
+            !html.contains("<script>"),
+            "raw HTML is shown as text: {html}"
+        );
         assert_eq!(slug("`cx.notify`"), "cx-notify");
     }
 
     #[test]
     fn snippets_sit_around_the_word() {
-        let s = snippet("a b c the gate opens when a known plate arrives d e f", "plate");
+        let s = snippet(
+            "a b c the gate opens when a known plate arrives d e f",
+            "plate",
+        );
         assert!(s.contains("known plate"));
     }
 }

@@ -42,10 +42,16 @@ fn respond(content_type: &'static str, body: impl Into<String>, cache: &'static 
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     if content_type.starts_with("text/html") {
-        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CSP),
+        );
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     }
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     // Agents find the Markdown and the index from any page.
     h.insert(
         header::LINK,
@@ -57,7 +63,11 @@ fn respond(content_type: &'static str, body: impl Into<String>, cache: &'static 
 const PAGE_CACHE: &str = "public, max-age=300";
 
 async fn home() -> Response {
-    respond("text/html; charset=utf-8", html::home(pages::docs()), PAGE_CACHE)
+    respond(
+        "text/html; charset=utf-8",
+        html::home(pages::docs()),
+        PAGE_CACHE,
+    )
 }
 
 async fn page(Path(path): Path<String>) -> Response {
@@ -69,7 +79,11 @@ async fn page(Path(path): Path<String>) -> Response {
         }
         "search.json" => return respond("application/json", docs.search_json(), PAGE_CACHE),
         "assets/docs.css" => {
-            return respond("text/css; charset=utf-8", html::CSS, "public, max-age=31536000, immutable");
+            return respond(
+                "text/css; charset=utf-8",
+                html::CSS,
+                "public, max-age=31536000, immutable",
+            );
         }
         "assets/docs.js" => {
             return respond(
@@ -118,11 +132,7 @@ mod tests {
     async fn get(path: &str) -> (StatusCode, String, String) {
         let app: Router = router();
         let res = app
-            .oneshot(
-                axum::http::Request::get(path)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(axum::http::Request::get(path).body(Body::empty()).unwrap())
             .await
             .unwrap();
         let status = res.status();
@@ -145,7 +155,10 @@ mod tests {
                 assert_eq!(status, StatusCode::OK, "/docs/{p}");
                 assert!(ct.starts_with("text/html"));
                 let title = &docs.get(p).unwrap().title;
-                assert!(body.contains(&html::escape(title)), "/docs/{p} shows its title");
+                assert!(
+                    body.contains(&html::escape(title)),
+                    "/docs/{p} shows its title"
+                );
                 let (status, ct, md) = get(&format!("/docs/{p}.md")).await;
                 assert_eq!(status, StatusCode::OK);
                 assert!(ct.starts_with("text/markdown"));
