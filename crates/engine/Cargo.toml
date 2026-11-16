@@ -1,0 +1,34 @@
+[package]
+name = "floor-engine"
+description = "Floor engine: product backends as native processes, fed triggers and answered over the Floor link"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+floor-api.workspace = true
+floor-core.workspace = true
+floor-data.workspace = true
+floor-devices.workspace = true
+floor-jobs.workspace = true
+floor-link.workspace = true
+floor-mqtt.workspace = true
+floor-realtime.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+metrics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["sync", "net", "io-util", "time", "rt"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["sync", "macros", "rt-multi-thread", "net", "io-util", "time"] }

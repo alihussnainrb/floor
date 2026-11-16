@@ -1,0 +1,105 @@
+# The engine: product backends on Floor
+
+The engine is the part of floord that runs product backends serverless-style
+([framework-plan.md](framework-plan.md), phase F1). A backend is a native process (in Rust,
+with the framework from F2 on). It connects to floord over the **Floor link**, and floord then:
+
+- **feeds it triggers**: MQTT messages on its filters, device events and ticks;
+- **delivers at least once**: a trigger stays in flight until the backend acks it, goes to the
+  next backend if this one drops, and waits while no version is live;
+- **swaps versions**: the newest backend that says it's ready takes over, and the one before
+  drains;
+- **answers its calls** in process, for its own project only: realtime, MQTT publish, device
+  commands, KV, queues and secrets.
+
+HTTP to a backend goes through the gateway like any app's. The engine handles everything that
+isn't a request.
+
+## The Floor link
+
+One connection per running backend: a Unix socket on a server (`unix:/run/floor/link.sock`), or
+TCP on loopback on a laptop. Each message is a frame, a big-endian `u32` length and the message
+in postcard ([`crates/link`](../crates/link/src/lib.rs)):
+
+| From | Message | Means |
+|---|---|---|
+| backend | `Hello { version, token, triggers, name, pid }` | Who it is (the token names its project) and what it wants to hear |
+| floord | `Welcome { project, deployment }` or `Refused { reason }` | |
+| backend | `Ready` | Started: it becomes the project's live backend |
+| floord | `Trigger { id, trigger }` | An MQTT message (full topic, payload), a device event (the hub's JSON) or a tick |
+| backend | `Ack { id, error }` | Done. An error is logged and counted, and the trigger isn't sent again |
+| backend | `Call { id, call }` | Something for floord to do |
+| floord | `Reply { id, result }` | |
+| floord | `Drain` | A newer version took over: finish what's running, then stop |
+
+User data travels as bytes and JSON strings inside the frames. In F0, a JSON envelope was a
+visible part of each event's CPU cost.
+
+### Triggers a backend can ask for
+
+| In the hello | Gets |
+|---|---|
+| `Mqtt { filter: "+/events" }` | Messages on `<project>/+/events`. Filters always stay inside the project's prefix: `#` means `<project>/#`, and `$SYS/…` is refused |
+| `Device { events: ["online", "offline"] }` | Those device events (`online`, `offline`, `health`, `config`, `command`; empty means all) |
+| `Every { name, millis }` | A tick every `millis` (100 or more), one at a time: a tick due while the last one runs is skipped |
+
+### Calls
+
+| Call | Does |
+|---|---|
+| `RealtimePublish { channel, json }` | Publishes on the project's hub; `channel` is `app:<name>` |
+| `MqttPublish { topic, payload, retain }` | Publishes as floord, inside the project's prefix (`dev-1/config` means `<project>/dev-1/config`) |
+| `DeviceCommand { device, name, args, timeout_secs }` | Sends a device command that Floor tracks, as the API does; replies with its id |
+| `KvGet`, `KvSet { ttl_secs }`, `KvDelete` | The project's KV |
+| `Enqueue { queue, json, delay_secs }` | Adds a job to one of the project's queues |
+| `Secret { name }` | One of the project's secrets |
+
+## Delivery
+
+- **In flight:** each backend has up to 256 triggers in flight. More wait in order.
+- **When a backend drops** (a crash or a restart), its unacked triggers go back to the front of
+  the queue and go to the next backend that's ready. Ticks are never queued or sent twice.
+- **While no version is live**, the project's triggers wait, up to 10,000, oldest dropped first.
+  Filters are remembered from the last live version, so nothing is missed during a restart.
+- **During a swap,** the old version keeps what it had and its acks count. Everything new goes
+  to the new version.
+
+## Tokens
+
+`fl1_…` tokens are sealed under Floor's master key and name the project and, for a deployed
+backend, its deployment. They survive floord restarts and nothing is stored. A deployed backend
+will get its token from its deployment in the environment file only systemd reads. Operators
+issue one by hand for `floor dev` and tests:
+
+```
+POST /v1/projects/{slug}/backends/tokens   {"deployment": "optional"}  → {"token", "link"}
+GET  /v1/projects/{slug}/backends          what's connected: each backend's state (starting,
+                                           ready, live, draining), what it has in flight,
+                                           delivered, acked and failed, and the project's
+                                           waiting, redelivered, dropped and skipped ticks
+```
+
+## Configuration
+
+```toml
+[engine]
+listen = "unix:/run/floor/link.sock"   # a server; "127.0.0.1:7811" on a laptop
+```
+
+Without `[engine]` it's off. A TCP listener takes connections from loopback only.
+
+Metrics:
+- `floor_engine_backends`: connected backends;
+- `floor_engine_triggers_total{project,kind,outcome}`: kind is `mqtt`, `device` or `tick`;
+  outcome is `delivered`, `redelivered`, `ok`, `error` or `dropped`.
+
+## Not built yet
+
+These come once the deploys rework (apps as `floor-app@` units) has landed:
+
+- giving each deployed app its link token and address, and binding the socket into its sandbox;
+- applying a release's migrations before its backend starts;
+- stopping idle environments' backends and starting them on their next trigger;
+- queue jobs as triggers (backends can already enqueue).
+
+The `floor` crate that backends are written with is F2.

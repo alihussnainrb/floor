@@ -56,6 +56,7 @@ pub struct AppParts {
     pub notify: NotifyState,
     pub gateway: GatewayState,
     pub runtime: RuntimeState,
+    pub engine: floor_engine::EngineState,
     pub media: MediaState,
     pub releases: ReleasesState,
     pub ai: AiState,
@@ -97,6 +98,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_notify::http::operator_router(parts.notify.clone()))
         .merge(floor_gateway::http::operator_router(parts.gateway))
         .merge(floor_runtime::http::operator_router(parts.runtime))
+        .merge(floor_engine::http::operator_router(parts.engine))
         .merge(floor_media::http::operator_router(parts.media))
         .merge(floor_releases::http::operator_router(parts.releases))
         .merge(floor_ai::http::operator_router(parts.ai))

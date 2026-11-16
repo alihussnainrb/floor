@@ -170,17 +170,18 @@ micro-VMs without product changes, because the framework talks to floord through
 
 ### 4.2 The protocol between floord and a backend
 
-Two Unix sockets per backend, owned by floord, readable only by that backend's user:
+*As built in F1 ([engine.md](engine.md)): HTTP goes to the backend the way it goes to any app
+(the deploys work's `floor-app@` units on a local port), and the link is one socket that every
+backend connects to with its own sealed token. Both choices avoid a second path beside the
+apps one.*
 
-- **HTTP** for requests. The gateway already proxies HTTP to apps; here it does so over a
-  socket. It adds the verified caller (`sub`, org, roles) as headers that only floord can set.
-  You can debug a backend with `curl --unix-socket`.
-- **The Floor link** for everything else: a small framed protocol (length-prefixed messages,
-  multiplexed by id). floord sends **triggers** (an MQTT message, a device event, a job, a cron
-  run, a tick, a Floor event), and the backend acks each one when its handler returns, so MQTT
-  QoS 1 stays at least once end to end. The backend makes **calls** (realtime publish, device
-  config and commands, MQTT publish, notify, AI, KV, blob URLs, secrets), and floord answers in
-  process, scoped to the caller's project.
+- **HTTP** for requests: the gateway proxies to the backend like any app. It adds the verified
+  caller (`sub`, org, roles) as headers that only floord can set.
+- **The Floor link** for everything else: postcard frames, multiplexed by id. floord sends
+  **triggers** (an MQTT message, a device event, a tick; jobs later), and the backend acks each
+  one when its handler returns, so MQTT QoS 1 stays at least once end to end. The backend makes
+  **calls** (realtime publish, device commands, MQTT publish, KV, queues, secrets; notify, AI
+  and blob URLs later), and floord answers in process, scoped to the caller's project.
 
 The database is the exception: the backend connects to Postgres directly as its project's role
 (`sac_app`), with a small pool the framework sets. That keeps queries as fast as any native app
@@ -534,7 +535,7 @@ accepted; the F-numbers are for this plan.
 | Phase | Scope | Done when |
 |---|---|---|
 | **F0 Spike** (~1 week) | One SAC list route and the MQTT events → `open_gate` path as a hand-written native backend behind floord over a Unix socket; the same as a wasm worker; the same on Bun; measured on the server | the §6 gates have numbers, and we decide |
-| **F1 Engine** | In floord, alongside the deploys work: backends as `floor-app@` units driven over D-Bus, the sandbox profile, HTTP over Unix sockets in the gateway, the Floor link (triggers with acks, calls), MQTT and device-event subscriptions, ticks, migrations before start, swaps with buffered triggers, idle stop and start | a hand-written backend gets requests, MQTT messages and ticks, and swaps with nothing lost |
+| **F1 Engine** | **Built (2026-11-16, [engine.md](engine.md)):** `floor-link` (postcard frames, the backend's client) and `floor-engine` in floord (sealed link tokens, MQTT and device-event triggers, single-flight ticks, at-least-once delivery with redelivery, swaps that drain the old version, calls for realtime, MQTT, device commands, KV, queues and secrets, an operator API). **Waiting for the deploys rework:** handing each `floor-app@` deployment its token, migrations before start, idle stop and start, jobs as triggers | a hand-written backend gets MQTT messages and ticks, and swaps with nothing lost (engine tests and the probe against a running floord) |
 | **F2 The crate** | `floor`: `Cx`, extractors, errors, `#[get]`…`#[background]`, `permissions!`, `channel!`, the `build.rs` file router, sqlx wiring, graceful shutdown, `--describe`; `floor test` | a sample backend with routes, a trigger, a tick and a job passes `floor test` and runs on Floor |
 | **F3 Release and deploy** | the manifest in `.floor`, path-mounted targets, rollback | one push deploys the backend and its site from one `.floor` file, with migrations, and rolls back |
 | **F4 Typed client** | `floor.gen.ts`, OpenAPI, zod, typed channels and `can()` | `tsc` catches a renamed field |

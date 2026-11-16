@@ -1,0 +1,425 @@
+//! The engine against backends on in-memory links, with fake services: no database or broker.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use floor_core::SecretBox;
+use floor_engine::services::BoxFut;
+use floor_engine::{EngineConfig, EngineState, Services, Who};
+use floor_link::{Call, Client, Error, Hello, Incoming, Reply, Trigger, TriggerSpec, VERSION};
+use sqlx::postgres::PgPoolOptions;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct Fake {
+    calls: Mutex<Vec<(String, Call)>>,
+    devices: Mutex<HashMap<String, mpsc::UnboundedReceiver<(String, String)>>>,
+}
+
+impl Services for Fake {
+    fn call<'a>(&'a self, who: &'a Who, call: Call) -> BoxFut<'a, Result<Reply, String>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((who.project.clone(), call.clone()));
+            match call {
+                Call::RealtimePublish { .. } => Ok(Reply::Delivered(3)),
+                Call::Secret { name } if name == "missing" => Err("no such secret".into()),
+                _ => Ok(Reply::Done),
+            }
+        })
+    }
+
+    fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
+        self.devices.lock().unwrap().remove(project)
+    }
+}
+
+struct World {
+    engine: EngineState,
+    fake: Arc<Fake>,
+    project_id: Uuid,
+}
+
+fn world(max_inflight: usize) -> World {
+    let secrets =
+        SecretBox::from_base64(&base64::engine::general_purpose::STANDARD.encode([7u8; 32]))
+            .unwrap();
+    // Never connected: the engine's own logic doesn't touch the database.
+    let db = PgPoolOptions::new()
+        .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+        .unwrap();
+    let fake = Arc::new(Fake::default());
+    let mut config = EngineConfig::new("127.0.0.1:0");
+    config.max_inflight = max_inflight;
+    let engine = EngineState::new(db, secrets, fake.clone(), config);
+    World {
+        engine,
+        fake,
+        project_id: Uuid::now_v7(),
+    }
+}
+
+impl World {
+    fn token(&self, project: &str, deployment: Option<&str>) -> String {
+        self.engine
+            .issue_token(project, self.project_id, deployment)
+            .unwrap()
+    }
+
+    async fn backend(
+        &self,
+        token: String,
+        triggers: Vec<TriggerSpec>,
+        name: &str,
+    ) -> Result<(Client, mpsc::Receiver<Incoming>), Error> {
+        let (a, b) = tokio::io::duplex(1 << 20);
+        tokio::spawn(floor_engine::handle(self.engine.clone(), b));
+        Client::start(
+            a,
+            Hello {
+                version: VERSION,
+                token,
+                triggers,
+                name: name.into(),
+                pid: 1,
+            },
+        )
+        .await
+    }
+
+    /// A backend for `sac` that hears `sac/+/events`, connected and ready.
+    async fn ready_backend(&self, name: &str) -> (Client, mpsc::Receiver<Incoming>) {
+        let (c, rx) = self
+            .backend(
+                self.token("sac", Some(name)),
+                vec![TriggerSpec::Mqtt {
+                    filter: "+/events".into(),
+                }],
+                name,
+            )
+            .await
+            .unwrap();
+        c.ready().await.unwrap();
+        settle().await;
+        (c, rx)
+    }
+}
+
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(30)).await;
+}
+
+async fn next(rx: &mut mpsc::Receiver<Incoming>) -> Incoming {
+    tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("nothing arrived")
+        .expect("link closed")
+}
+
+async fn nothing(rx: &mut mpsc::Receiver<Incoming>) {
+    if let Ok(Some(m)) = tokio::time::timeout(Duration::from_millis(150), rx.recv()).await {
+        panic!("expected nothing, got {m:?}");
+    }
+}
+
+fn mqtt(topic: &str, payload: &str) -> Trigger {
+    Trigger::Mqtt {
+        topic: topic.into(),
+        payload: payload.as_bytes().to_vec(),
+        retain: false,
+    }
+}
+
+#[tokio::test]
+async fn mqtt_messages_reach_the_live_backend_inside_its_project() {
+    let w = world(256);
+    let (a, mut rx) = w.ready_backend("a").await;
+    assert_eq!(a.welcome.project, "sac");
+
+    w.engine.on_mqtt("sac/dev-1/events", b"e1", false);
+    let Incoming::Trigger { id, trigger } = next(&mut rx).await else {
+        panic!()
+    };
+    assert_eq!(trigger, mqtt("sac/dev-1/events", "e1"));
+    a.ack(id, Ok(())).await.unwrap();
+
+    // Another project's topic, and a topic outside the filter: not for it.
+    w.engine.on_mqtt("sl/dev-1/events", b"x", false);
+    w.engine.on_mqtt("sac/dev-1/status", b"x", false);
+    nothing(&mut rx).await;
+
+    let s = w.engine.status("sac");
+    assert_eq!(s.backends.len(), 1);
+    assert_eq!(s.backends[0].state, "live");
+    assert_eq!(
+        (
+            s.backends[0].delivered,
+            s.backends[0].acked,
+            s.backends[0].in_flight
+        ),
+        (1, 1, 0)
+    );
+    assert_eq!(s.backends[0].triggers, vec!["mqtt sac/+/events"]);
+}
+
+#[tokio::test]
+async fn bad_tokens_and_filters_are_refused() {
+    let w = world(256);
+    let e = w
+        .backend("fl1_forged".into(), vec![], "x")
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(e, Error::Refused(_)), "{e:?}");
+    let e = w
+        .backend(
+            w.token("sac", None),
+            vec![TriggerSpec::Mqtt {
+                filter: "$SYS/#".into(),
+            }],
+            "x",
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(e, Error::Refused(_)), "{e:?}");
+    let e = w
+        .backend(
+            w.token("sac", None),
+            vec![TriggerSpec::Every {
+                name: "t".into(),
+                millis: 10,
+            }],
+            "x",
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(e, Error::Refused(_)), "{e:?}");
+}
+
+#[tokio::test]
+async fn a_backend_that_drops_hands_its_triggers_to_the_next() {
+    let w = world(256);
+    let (a, mut rx_a) = w.ready_backend("a").await;
+    w.engine.on_mqtt("sac/dev-1/events", b"t1", false);
+    let Incoming::Trigger { .. } = next(&mut rx_a).await else {
+        panic!()
+    };
+    // It crashes before acking.
+    drop(a);
+    drop(rx_a);
+    settle().await;
+    // A message while nothing is live waits.
+    w.engine.on_mqtt("sac/dev-2/events", b"t2", false);
+    assert_eq!(w.engine.status("sac").waiting, 2);
+
+    let (b, mut rx_b) = w.ready_backend("b").await;
+    let Incoming::Trigger {
+        id: id1,
+        trigger: t1,
+    } = next(&mut rx_b).await
+    else {
+        panic!()
+    };
+    let Incoming::Trigger {
+        id: id2,
+        trigger: t2,
+    } = next(&mut rx_b).await
+    else {
+        panic!()
+    };
+    // In order: the redelivered one first.
+    assert_eq!(t1, mqtt("sac/dev-1/events", "t1"));
+    assert_eq!(t2, mqtt("sac/dev-2/events", "t2"));
+    b.ack(id1, Ok(())).await.unwrap();
+    b.ack(id2, Ok(())).await.unwrap();
+    settle().await;
+    let s = w.engine.status("sac");
+    assert_eq!((s.waiting, s.redelivered, s.dropped), (0, 1, 0));
+    assert_eq!(s.backends[0].acked, 2);
+}
+
+#[tokio::test]
+async fn a_new_version_takes_over_and_the_old_one_drains() {
+    let w = world(256);
+    let (a, mut rx_a) = w.ready_backend("v1").await;
+    w.engine.on_mqtt("sac/dev-1/events", b"before", false);
+    let Incoming::Trigger { id: in_flight, .. } = next(&mut rx_a).await else {
+        panic!()
+    };
+
+    let (b, mut rx_b) = w.ready_backend("v2").await;
+    assert_eq!(next(&mut rx_a).await, Incoming::Drain);
+    w.engine.on_mqtt("sac/dev-1/events", b"after", false);
+    let Incoming::Trigger { id, trigger } = next(&mut rx_b).await else {
+        panic!()
+    };
+    assert_eq!(trigger, mqtt("sac/dev-1/events", "after"));
+    nothing(&mut rx_a).await;
+
+    // The old version's ack for what it had still counts.
+    a.ack(in_flight, Ok(())).await.unwrap();
+    b.ack(id, Ok(())).await.unwrap();
+    settle().await;
+    let s = w.engine.status("sac");
+    let states: Vec<_> = s
+        .backends
+        .iter()
+        .map(|b| (b.name.as_str(), b.state, b.acked))
+        .collect();
+    assert_eq!(states, vec![("v1", "draining", 1), ("v2", "live", 1)]);
+
+    // The old one stops: nothing is redelivered, nothing lost.
+    drop(a);
+    drop(rx_a);
+    settle().await;
+    let s = w.engine.status("sac");
+    assert_eq!((s.backends.len(), s.redelivered, s.waiting), (1, 0, 0));
+}
+
+#[tokio::test]
+async fn ticks_run_one_at_a_time() {
+    let w = world(256);
+    let (c, mut rx) = w
+        .backend(
+            w.token("sac", None),
+            vec![TriggerSpec::Every {
+                name: "sweep".into(),
+                millis: 100,
+            }],
+            "ticker",
+        )
+        .await
+        .unwrap();
+    c.ready().await.unwrap();
+
+    // A slow handler: 450 ms per tick, so ticks due meanwhile are skipped.
+    let start = tokio::time::Instant::now();
+    let mut got = 0;
+    while start.elapsed() < Duration::from_millis(1000) {
+        if let Ok(Some(Incoming::Trigger { id, trigger })) =
+            tokio::time::timeout(Duration::from_millis(50), rx.recv()).await
+        {
+            assert_eq!(
+                trigger,
+                Trigger::Tick {
+                    name: "sweep".into()
+                }
+            );
+            got += 1;
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            c.ack(id, Ok(())).await.unwrap();
+        }
+    }
+    assert!((1..=3).contains(&got), "{got} ticks");
+    assert!(w.engine.status("sac").skipped_ticks >= 3);
+
+    // A quick handler gets roughly one every 100 ms.
+    let start = tokio::time::Instant::now();
+    let mut quick = 0;
+    while start.elapsed() < Duration::from_millis(600) {
+        if let Ok(Some(Incoming::Trigger { id, .. })) =
+            tokio::time::timeout(Duration::from_millis(50), rx.recv()).await
+        {
+            quick += 1;
+            c.ack(id, Ok(())).await.unwrap();
+        }
+    }
+    assert!((4..=8).contains(&quick), "{quick} ticks");
+}
+
+#[tokio::test]
+async fn calls_go_to_floor_for_the_backends_own_project() {
+    let w = world(256);
+    let (c, _rx) = w.ready_backend("a").await;
+    let r = c
+        .call(Call::RealtimePublish {
+            channel: "app:lanes".into(),
+            json: "{}".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(r, Reply::Delivered(3));
+    let e = c
+        .call(Call::Secret {
+            name: "missing".into(),
+        })
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        matches!(e, Error::Call(ref m) if m == "no such secret"),
+        "{e:?}"
+    );
+    let calls = w.fake.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|(p, _)| p == "sac"));
+}
+
+#[tokio::test]
+async fn device_events_arrive_for_the_events_asked_for() {
+    let w = world(256);
+    let (tx, rx_dev) = mpsc::unbounded_channel();
+    w.fake.devices.lock().unwrap().insert("sac".into(), rx_dev);
+    let (c, mut rx) = w
+        .backend(
+            w.token("sac", None),
+            vec![TriggerSpec::Device {
+                events: vec!["online".into()],
+            }],
+            "d",
+        )
+        .await
+        .unwrap();
+    c.ready().await.unwrap();
+    settle().await;
+
+    tx.send(("health".into(), r#"{"type":"device.health"}"#.into()))
+        .unwrap();
+    tx.send((
+        "online".into(),
+        r#"{"type":"device.online","device":"dev-1"}"#.into(),
+    ))
+    .unwrap();
+    let Incoming::Trigger { trigger, .. } = next(&mut rx).await else {
+        panic!()
+    };
+    assert_eq!(
+        trigger,
+        Trigger::Device {
+            event: "online".into(),
+            json: r#"{"type":"device.online","device":"dev-1"}"#.into()
+        }
+    );
+    nothing(&mut rx).await;
+}
+
+#[tokio::test]
+async fn a_busy_backend_gets_more_as_it_acks() {
+    let w = world(2);
+    let (c, mut rx) = w.ready_backend("a").await;
+    for i in 0..5 {
+        w.engine
+            .on_mqtt("sac/dev-1/events", format!("m{i}").as_bytes(), false);
+    }
+    // Two in flight; three wait.
+    let Incoming::Trigger { id: first, .. } = next(&mut rx).await else {
+        panic!()
+    };
+    let Incoming::Trigger { .. } = next(&mut rx).await else {
+        panic!()
+    };
+    nothing(&mut rx).await;
+    assert_eq!(w.engine.status("sac").waiting, 3);
+    c.ack(first, Ok(())).await.unwrap();
+    let Incoming::Trigger { trigger, .. } = next(&mut rx).await else {
+        panic!()
+    };
+    assert_eq!(trigger, mqtt("sac/dev-1/events", "m2"));
+}
