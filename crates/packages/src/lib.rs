@@ -1,7 +1,9 @@
 //! Floor's private package registries, so InLights' crates and npm packages stay ours instead
 //! of going to crates.io or npmjs:
 //! - **Cargo** at `/packages/cargo/` (Cargo's sparse registry protocol, sign-in required);
-//! - **npm** at `/packages/npm/` (npm's registry API, for the scopes we own, `@inlights`).
+//! - **npm** at `/packages/npm/` (npm's registry API, for the scopes we own, `@inlights`);
+//! - **binaries** at `/packages/binaries/` (programs built for each platform: the floor CLI),
+//!   which anyone may download, with the CLI's installers at `/install.sh` and `/install.ps1`.
 //!
 //! The console's Packages page reads `/v1/packages`. Everything is in Postgres, the files too:
 //! they're small, go out with the database's backups, and need no blob storage.
@@ -9,6 +11,7 @@
 //! Who may do what: operators (a session or an access token) read and publish; a read-only
 //! access token, or a CI run's deploy token, only reads, so builds can install without a secret.
 
+pub mod binaries;
 pub mod cargo;
 pub mod http;
 pub mod npm;
@@ -107,6 +110,7 @@ fn registry_str(r: PackageRegistry) -> &'static str {
     match r {
         PackageRegistry::Cargo => "cargo",
         PackageRegistry::Npm => "npm",
+        PackageRegistry::Binaries => "binaries",
     }
 }
 
@@ -263,7 +267,10 @@ fn parse_registry(r: &str) -> Result<PackageRegistry> {
     match r {
         "cargo" => Ok(PackageRegistry::Cargo),
         "npm" => Ok(PackageRegistry::Npm),
-        _ => Err(Error::not_found("the registries are cargo and npm")),
+        "binaries" => Ok(PackageRegistry::Binaries),
+        _ => Err(Error::not_found(
+            "the registries are cargo, npm and binaries",
+        )),
     }
 }
 
@@ -333,6 +340,20 @@ pub async fn detail(s: &PackagesState, registry: &str, name: &str) -> Result<Pac
                 s.base()
             )
         }
+        PackageRegistry::Binaries if name == "floor" => format!(
+            "# Linux, macOS
+curl -fsSL {0}/install.sh | sh
+
+# Windows (PowerShell)
+irm {0}/install.ps1 | iex",
+            s.base()
+        ),
+        PackageRegistry::Binaries => format!(
+            "# The files, and their sums
+curl -fsSL {}/packages/binaries/{name}/{}/SHA256SUMS",
+            s.base(),
+            latest.as_deref().unwrap_or("<version>")
+        ),
     };
     Ok(PackageDetail {
         package: Package {
@@ -346,13 +367,17 @@ pub async fn detail(s: &PackagesState, registry: &str, name: &str) -> Result<Pac
         versions: rows
             .into_iter()
             .map(
-                |(version, _, sha256, size, yanked, published_by, published_at)| PackageVersion {
-                    version,
-                    size,
-                    sha256,
-                    yanked,
-                    published_by,
-                    published_at,
+                |(version, meta, sha256, size, yanked, published_by, published_at)| {
+                    PackageVersion {
+                        version,
+                        size,
+                        sha256,
+                        yanked,
+                        published_by,
+                        published_at,
+                        // Binaries keep their files in the version's meta; Cargo and npm have one.
+                        files: serde_json::from_value(meta["files"].clone()).unwrap_or_default(),
+                    }
                 },
             )
             .collect(),

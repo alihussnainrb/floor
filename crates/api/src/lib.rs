@@ -3203,6 +3203,8 @@ mod tests {
 pub enum PackageRegistry {
     Cargo,
     Npm,
+    /// Programs as built binaries, one file per platform (the floor CLI). Downloads are public.
+    Binaries,
 }
 
 /// A package in Floor's own registries (`GET /v1/packages`).
@@ -3229,6 +3231,18 @@ pub struct PackageVersion {
     pub published_by: String,
     #[serde(with = "time::serde::rfc3339")]
     pub published_at: OffsetDateTime,
+    /// Binaries: the version's files, one per platform.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PackageFile>,
+}
+
+/// One of a binaries version's files, downloadable at
+/// `/packages/binaries/{name}/{version}/{file}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PackageFile {
+    pub name: String,
+    pub size: i64,
+    pub sha256: String,
 }
 
 /// A package with every version, newest first (`GET /v1/packages/{registry}/{name}`).

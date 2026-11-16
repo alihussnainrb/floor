@@ -1,6 +1,6 @@
 [package]
 name = "floor-packages"
-description = "Floor's private package registries: Cargo and npm, for InLights' own crates and packages"
+description = "Floor's own package registries: Cargo, npm and binaries, for InLights' crates, packages and programs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
+tar = "0.4.46"
 time.workspace = true
 tokio.workspace = true
 tracing.workspace = true

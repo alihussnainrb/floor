@@ -49,42 +49,41 @@ docs            architecture and runbooks
 
 ## Install the floor CLI
 
-`floor` is built for Linux (x86_64 and aarch64; glibc 2.35+, so Ubuntu 22.04, Debian 12 or
-newer), macOS (Apple silicon) and Windows (x86_64), and published as this repo's GitHub releases
-(tags `cli-v*`). The repo is private, so sign in to GitHub first: `gh auth login`, or set
-`GH_TOKEN` to a token that can read it.
-
 Linux and macOS:
 
 ```bash
-gh api repos/inlights3/floor/contents/deploy/install-floor.sh -H "Accept: application/vnd.github.raw" | sh
+curl -fsSL https://floor.inlights.ai/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-gh api repos/inlights3/floor/contents/deploy/install-floor.ps1 -H "Accept: application/vnd.github.raw" | Out-String | Invoke-Expression
+irm https://floor.inlights.ai/install.ps1 | iex
 ```
 
-From a checkout it's `sh deploy/install-floor.sh`, or on Windows
-`powershell -ExecutionPolicy Bypass -File deploy\install-floor.ps1`.
+No sign-in is needed to install. The installer downloads the newest `floor` from Floor's packages
+(`/packages/binaries/floor/`), checks it against that version's `SHA256SUMS`, puts it in
+`~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\floor`) and adds that folder to your PATH. Open
+a new terminal, run `floor --version`, then `floor login`.
 
-The installer downloads the newest release, checks it against the release's `SHA256SUMS`, puts
-`floor` in `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\floor`) and adds that folder to
-your PATH. Open a new terminal and run `floor --version`.
+There are builds for Linux (x86_64 and aarch64; glibc 2.35+, so Ubuntu 22.04, Debian 12 or
+newer), macOS (Apple silicon) and Windows (x86_64).
 
 - **Upgrade:** run the same command again.
-- **A given version** (also to go back to one): add `-s -- --version 0.2.0` after `sh`. On
-  Windows, pass `-Version 0.2.0` to the script, or set `$env:FLOOR_VERSION = "0.2.0"` before the
-  `Invoke-Expression` line.
+- **A given version** (also to go back to one): `curl -fsSL https://floor.inlights.ai/install.sh | sh -s -- --version 0.2.0`.
+  On Windows, `$env:FLOOR_VERSION = "0.2.0"` first.
 - **Remove:** delete the `floor` file (`floor.exe` on Windows).
 - **Anything else** (Intel Macs, Alpine and other musl Linux): build it with cargo:
   `cargo install --locked --git https://github.com/inlights3/floor floor-cli`.
 
 **Releasing a new version:** set `version` under `[workspace.package]` in `Cargo.toml` (floor-cli
-uses it), merge, then push a tag such as `cli-v0.2.0`. The `cli-release` workflow builds the
-four binaries and attaches them, with `SHA256SUMS`, to that tag's release. A version with a dash
-(`cli-v0.2.0-rc.1`) is a prerelease, which installers only take when asked for it by name.
+uses it), merge, then push a tag such as `cli-v0.2.0`. The `cli-release` workflow builds the four
+binaries and publishes them to Floor's packages (the repo's `FLOOR_PUBLISH_TOKEN` secret, an
+operator's access token), and attaches them to the tag's GitHub release too. A version with a dash
+(`cli-v0.2.0-rc.1`) is a prerelease: the installers take it only when asked for it by version.
+The installers are [deploy/install-floor.sh](deploy/install-floor.sh) and
+[deploy/install-floor.ps1](deploy/install-floor.ps1); floord serves them at `/install.sh` and
+`/install.ps1`.
 
 ## Run it locally
 

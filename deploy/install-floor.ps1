@@ -1,33 +1,27 @@
 <#
 .SYNOPSIS
-Installs (or upgrades) the floor CLI on Windows from Floor's GitHub releases.
+Installs (or upgrades) the floor CLI on Windows.
 
 .DESCRIPTION
-Downloads floor.exe for x86_64 Windows (it also runs on Windows on Arm, emulated), checks it
-against the release's SHA256SUMS, puts it in %LOCALAPPDATA%\Programs\floor and adds that folder
-to your user PATH.
+Downloads floor.exe for x86_64 Windows (it also runs on Windows on Arm, emulated) from Floor's
+packages (/packages/binaries/floor/, no sign-in needed), checks it against the version's
+SHA256SUMS, puts it in %LOCALAPPDATA%\Programs\floor and adds that folder to your user PATH.
+floord serves this script at /install.ps1:
 
-The repo is private, so it signs in to GitHub with $env:GH_TOKEN, $env:GITHUB_TOKEN or
-`gh auth token` (any token that can read the repo's contents).
+  irm https://floor.inlights.ai/install.ps1 | iex
+  $env:FLOOR_VERSION = '0.2.0'; irm https://floor.inlights.ai/install.ps1 | iex
 
-  .\install-floor.ps1                      # the latest release
-  .\install-floor.ps1 -Version 0.2.0       # that one (also to go back to it)
-  gh api repos/inlights3/floor/contents/deploy/install-floor.ps1 -H "Accept: application/vnd.github.raw" | Out-String | Invoke-Expression
-
-Options also come from the environment: FLOOR_VERSION, FLOOR_INSTALL_DIR, FLOOR_REPO and
-FLOOR_NO_MODIFY_PATH (any value).
+Options also come from the environment: FLOOR_VERSION, FLOOR_INSTALL_DIR,
+FLOOR_NO_MODIFY_PATH (any value) and FLOOR_URL (the Floor to download from).
 
 .PARAMETER Version
-e.g. 0.2.0 or cli-v0.2.0. Default: the newest release (prereleases only by name).
+e.g. 0.2.0. Default: the newest.
 
 .PARAMETER Dir
 Where floor.exe goes. Default: %LOCALAPPDATA%\Programs\floor.
 
-.PARAMETER Repo
-The GitHub repo with the releases. Default: inlights3/floor.
-
 .PARAMETER From
-Install from a folder holding a release's files (the zip and SHA256SUMS) instead of GitHub.
+Install from a folder holding a version's files (the zip and SHA256SUMS) instead of Floor.
 
 .PARAMETER NoModifyPath
 Leave the user PATH alone.
@@ -36,7 +30,6 @@ Leave the user PATH alone.
 param(
     [string]$Version = $env:FLOOR_VERSION,
     [string]$Dir = $env:FLOOR_INSTALL_DIR,
-    [string]$Repo = $env:FLOOR_REPO,
     [string]$From,
     [switch]$NoModifyPath
 )
@@ -72,10 +65,9 @@ function Add-ToUserPath([string]$Folder, [string]$KeyName = 'Environment') {
 }
 
 if ($env:FLOOR_NO_MODIFY_PATH) { $NoModifyPath = [switch]$true }
-if (-not $Repo) { $Repo = 'inlights3/floor' }
 if (-not $Dir) { $Dir = Join-Path $env:LOCALAPPDATA 'Programs\floor' }
 $Version = ([string]$Version) -replace '^cli-', '' -replace '^v', ''
-$Api = if ($env:FLOOR_GITHUB_API) { $env:FLOOR_GITHUB_API.TrimEnd('/') } else { 'https://api.github.com' }
+$Url = if ($env:FLOOR_URL) { $env:FLOOR_URL.TrimEnd('/') } else { 'https://floor.inlights.ai' }
 
 $arch = $env:PROCESSOR_ARCHITECTURE
 if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
@@ -103,61 +95,22 @@ try {
         Copy-Item (Join-Path $From $archive), (Join-Path $From 'SHA256SUMS') $tmp
         Say "installing floor $Version ($target) from $From"
     } else {
-        # GitHub wants TLS 1.2, which Windows PowerShell 5.1 doesn't always offer by default.
+        # Windows PowerShell 5.1 doesn't always offer TLS 1.2 by default.
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-
-        $token = if ($env:GH_TOKEN) { $env:GH_TOKEN } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } else { $null }
-        if (-not $token -and (Get-Command gh -ErrorAction SilentlyContinue)) {
-            try { $token = (& gh auth token 2>$null | Out-String).Trim() } catch { $token = $null }
+        $base = "$Url/packages/binaries/floor"
+        if (-not $Version) {
+            try { $Version = ([string](Invoke-RestMethod -UseBasicParsing -Uri "$base/latest")).Trim() }
+            catch { throw "floor-install: can't reach $Url, or it has no floor CLI yet: $_" }
         }
-        if (-not $token) { Say 'no GitHub token (GH_TOKEN, GITHUB_TOKEN or gh auth login); trying without one' }
-
-        function Get-Headers([string]$Accept) {
-            $h = @{ 'Accept' = $Accept; 'X-GitHub-Api-Version' = '2022-11-28' }
-            if ($token) { $h['Authorization'] = "Bearer $token" }
-            return $h
-        }
-        function Get-Api([string]$Path) {
-            Invoke-RestMethod -UseBasicParsing -Uri "$Api/repos/$Repo/$Path" -Headers (Get-Headers 'application/vnd.github+json')
-        }
-
-        if ($Version) {
-            $candidates = @($Version)
-        } else {
-            try { $refs = @(Get-Api 'git/matching-refs/tags/cli-v') }
-            catch { throw "floor-install: can't list $Repo's tags (is the token allowed to read the repo?): $_" }
-            # Newest first; a version with a dash is a prerelease.
-            $candidates = @($refs | ForEach-Object { $_.ref -replace '^refs/tags/cli-v', '' } |
-                Where-Object { $_ -match '^\d+\.\d+\.\d+$' } |
-                Sort-Object { [version]$_ } -Descending | Select-Object -First 3)
-            if ($candidates.Count -eq 0) { throw "floor-install: $Repo has no floor CLI releases yet" }
-        }
-
-        # A tag can be there before its release has finished building, so fall back to the one before.
-        $archive = $null
-        foreach ($v in $candidates) {
-            $release = $null
-            try { $release = Get-Api "releases/tags/cli-v$v" } catch { $release = $null }
-            if ($release) {
-                $zip = @($release.assets | Where-Object { $_.name -eq "floor-$v-$target.zip" })
-                $sums = @($release.assets | Where-Object { $_.name -eq 'SHA256SUMS' })
-                if ($zip.Count -eq 1 -and $sums.Count -eq 1) {
-                    $Version = $v; $archive = $zip[0].name; break
-                }
-            }
-            Say "cli-v$v has no $target build yet"
-        }
-        if (-not $archive) { throw "floor-install: no release of $Repo has a floor build for $target" }
-
-        Say "downloading floor $Version ($target) from $Repo"
-        foreach ($asset in @($zip[0], $sums[0])) {
-            # The API answers with a redirect to the file; the Authorization header isn't sent on.
-            Invoke-WebRequest -UseBasicParsing -Uri $asset.url -Headers (Get-Headers 'application/octet-stream') `
-                -OutFile (Join-Path $tmp $asset.name)
-        }
+        $archive = "floor-$Version-$target.zip"
+        Say "downloading floor $Version ($target) from $Url"
+        try { Invoke-WebRequest -UseBasicParsing -Uri "$base/$Version/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS') }
+        catch { throw "floor-install: $Url has no floor ${Version}: $_" }
+        try { Invoke-WebRequest -UseBasicParsing -Uri "$base/$Version/$archive" -OutFile (Join-Path $tmp $archive) }
+        catch { throw "floor-install: floor $Version has no build for ${target}: $_" }
     }
 
-    # Check the zip against the release's sums.
+    # Check the zip against the version's sums.
     $want = $null
     foreach ($line in Get-Content (Join-Path $tmp 'SHA256SUMS')) {
         $parts = $line.Trim() -split '\s+', 2

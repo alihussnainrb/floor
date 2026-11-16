@@ -1,5 +1,6 @@
 //! The console's routes, mounted by floord under `/v1`, for operators only. The registries
-//! themselves are [`registries`], at the root (`/packages/cargo/`, `/packages/npm/`).
+//! themselves are [`registries`], at the root (`/packages/cargo/`, `/packages/npm/`,
+//! `/packages/binaries/`).
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -11,9 +12,11 @@ use floor_core::Result;
 use crate::PackagesState;
 
 /// Cargo's and npm's registries, which check tokens themselves (Cargo sends its token without
-/// `Bearer`).
+/// `Bearer`), and the binaries with the floor CLI's installers (public downloads).
 pub fn registries(state: PackagesState) -> Router {
-    crate::cargo::router(state.clone()).merge(crate::npm::router(state))
+    crate::cargo::router(state.clone())
+        .merge(crate::npm::router(state.clone()))
+        .merge(crate::binaries::router(state))
 }
 
 pub fn operator_router(state: PackagesState) -> Router {
