@@ -834,6 +834,8 @@ async fn platform_token(
             } else {
                 crate::access_tokens::Scope::Write
             },
+            areas: None,
+            projects: None,
             expires_in_days: Some(crate::oauth::TOKEN_DAYS),
         },
         Some(client.id),

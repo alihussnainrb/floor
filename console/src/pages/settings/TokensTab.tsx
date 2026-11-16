@@ -20,8 +20,8 @@ import {
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { type AccessToken, type NewAccessToken, errorMessage } from '@/lib/api'
-import { useAccessTokens, useCreateAccessToken, useMe, useRevokeAccessToken, useSettings } from '@/lib/queries'
+import { type AccessToken, type NewAccessToken, type TokenArea, type TokenLevel, errorMessage } from '@/lib/api'
+import { useAccessTokens, useCreateAccessToken, useMe, useProjects, useRevokeAccessToken, useSettings } from '@/lib/queries'
 import { cn, formatDate, formatWhen } from '@/lib/utils'
 
 type Tool = 'claude' | 'codex' | 'cursor' | 'other'
@@ -123,7 +123,7 @@ function ConnectCard() {
             <div className="font-bold text-heading">Or with a token</div>
             <CopyBlock text={s.token} label="token setup" />
             <p className="m-0 text-[13px] text-muted-foreground">
-              Make a read-only token unless the agent should change things.{' '}
+              Make a Look only token unless the agent should change things.{' '}
               <code className="font-mono">floor mcp config</code> prints this too.
             </p>
           </div>
@@ -140,10 +140,100 @@ const EXPIRY = [
   { value: '', label: 'Never' },
 ]
 
+type Areas = Partial<Record<TokenArea, TokenLevel>>
+
+/** Floor's areas, as the API names them, with what each covers. */
+const AREAS: { id: TokenArea; name: string; what: string; read: string; write: string }[] = [
+  { id: 'packages', name: 'Packages', what: 'Install and publish crates and npm packages', read: 'Install', write: 'Publish' },
+  { id: 'deploys', name: 'Deploys', what: 'Releases, deployments, build variables, linked repos', read: 'Read', write: 'Read & write' },
+  { id: 'data', name: 'Projects and data', what: 'Databases, cache, KV, files, queues, jobs, secrets, webhooks', read: 'Read', write: 'Read & write' },
+  { id: 'devices', name: 'Devices and media', what: 'Devices, claim codes, firmware releases, cameras', read: 'Read', write: 'Read & write' },
+  { id: 'messages', name: 'Messages', what: 'WhatsApp, email, templates, AI and OCR', read: 'Read', write: 'Read & write' },
+  { id: 'maps', name: 'Maps', what: 'Layers, map keys, things', read: 'Read', write: 'Read & write' },
+  { id: 'watch', name: 'Watch', what: 'Logs, metrics, alerts, audit log', read: 'Read', write: 'Read & write' },
+  { id: 'platform', name: 'Platform', what: 'People, projects, settings, gateway, backups', read: 'Read', write: 'Read & write' },
+]
+
+/** What a token is for: each fills in its reach. `everything` is every area at that level. */
+type Kind = { id: string; name: string; what: string; everything?: TokenLevel; areas?: Areas }
+
+const KINDS: Kind[] = [
+  { id: 'publish', name: 'Publish packages', what: 'cargo publish and npm publish to Floor’s registries', areas: { packages: 'write' } },
+  { id: 'install', name: 'Install packages', what: 'A laptop or CI that only installs them', areas: { packages: 'read' } },
+  { id: 'deploy', name: 'Deploy from a script', what: 'Ship and roll back releases, and read their logs', areas: { deploys: 'write', watch: 'read' } },
+  { id: 'look', name: 'Look only', what: 'An AI tool or a dashboard: reads everything, changes nothing', everything: 'read' },
+  { id: 'everything', name: 'Everything', what: 'Can do whatever you can: deploy, roll back, approve devices', everything: 'write' },
+  { id: 'custom', name: 'Custom', what: 'Pick an access level for each area' },
+]
+
+/** A row of choices drawn as one control; `value` is the pressed one. */
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  size = 'md',
+}: {
+  label: string
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (v: T) => void
+  size?: 'sm' | 'md'
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 flex-wrap gap-0.5 rounded-lg bg-muted p-[3px]">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            'cursor-pointer rounded-md px-2.5 font-semibold',
+            size === 'sm' ? 'min-h-7 text-[13px]' : 'min-h-8',
+            value === o.value ? 'bg-white text-heading shadow-sm' : 'text-subtle hover:text-heading',
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The reach a token was made with, as chips: `Packages · publish`, or `Everything · read`. */
+function ReachChips({ scope, areas }: { scope: TokenLevel; areas: Areas | null }) {
+  if (!areas) {
+    return (
+      <Badge tone={scope === 'write' ? 'danger' : 'info'}>
+        Everything · {scope === 'write' ? 'read & write' : 'read'}
+      </Badge>
+    )
+  }
+  return (
+    <>
+      {AREAS.filter((a) => areas[a.id]).map((a) => {
+        const level = areas[a.id] as TokenLevel
+        const word = a.id === 'packages' ? (level === 'write' ? 'publish' : 'install') : level
+        return (
+          <Badge key={a.id} tone={level === 'write' ? 'warning' : 'info'}>
+            {a.name} · {word}
+          </Badge>
+        )
+      })}
+    </>
+  )
+}
+
 function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const create = useCreateAccessToken()
+  const projects = useProjects()
   const [name, setName] = useState('')
-  const [scope, setScope] = useState<'read' | 'write'>('read')
+  const [kind, setKind] = useState('look')
+  const [custom, setCustom] = useState<Areas>({})
+  const [onlySome, setOnlySome] = useState(false)
+  const [picked, setPicked] = useState<string[]>([])
   const [days, setDays] = useState('90')
   const [made, setMade] = useState<NewAccessToken | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -152,12 +242,21 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
     onOpenChange(o)
     if (!o) {
       setName('')
-      setScope('read')
+      setKind('look')
+      setCustom({})
+      setOnlySome(false)
+      setPicked([])
       setDays('90')
       setMade(null)
       setError(null)
     }
   }
+
+  const chosen = KINDS.find((k) => k.id === kind) ?? KINDS[0]
+  const everything = chosen.everything ?? null
+  const areas: Areas | null = everything ? null : kind === 'custom' ? custom : (chosen.areas ?? {})
+  const onlyPackages = !!areas && Object.keys(areas).length > 0 && Object.keys(areas).every((a) => a === 'packages')
+  const empty = !!areas && Object.keys(areas).length === 0
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -165,33 +264,42 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
       setError('Name it after what it’s for.')
       return
     }
+    if (empty) {
+      setError('Give it at least one area.')
+      return
+    }
+    if (onlySome && !onlyPackages && picked.length === 0) {
+      setError('Pick at least one project, or let it reach all of them.')
+      return
+    }
     setError(null)
     try {
-      setMade(await create.mutateAsync({ name: name.trim(), scope, expires_in_days: days ? Number(days) : null }))
+      setMade(
+        await create.mutateAsync({
+          name: name.trim(),
+          scope: everything ?? 'read',
+          areas,
+          projects: onlySome && !onlyPackages ? picked : null,
+          expires_in_days: days ? Number(days) : null,
+        }),
+      )
     } catch (err) {
       setError(errorMessage(err))
     }
   }
 
-  const choice = (value: 'read' | 'write', title: string, body: string) => (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={scope === value}
-      onClick={() => setScope(value)}
-      className={cn(
-        'cursor-pointer rounded-lg px-3 py-2.5 text-left',
-        scope === value ? 'border-2 border-brand bg-accent/50' : 'border border-input bg-white hover:border-subtle',
-      )}
-    >
-      <div className="font-bold text-heading">{title}</div>
-      <div className="text-[13px] text-subtle">{body}</div>
-    </button>
-  )
+  const setLevel = (area: TokenArea, level: TokenLevel | 'none') =>
+    setCustom((c) => {
+      const next = { ...c }
+      if (level === 'none') delete next[area]
+      else next[area] = level
+      return next
+    })
 
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
+        className="max-w-[760px]"
         // While the new token shows, only Done (or the close button) closes: a stray Esc or
         // click outside would lose a secret Floor can't show again.
         onEscapeKeyDown={(e) => {
@@ -204,13 +312,15 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
         <DialogHeader>
           <DialogTitle>{made ? 'Copy your token' : 'New access token'}</DialogTitle>
           <DialogDescription>
-            {made
-              ? `${made.token.name} · ${made.token.scope === 'write' ? 'read & write' : 'read only'}`
-              : 'It acts as you. Give it to one script or tool, and revoke it here when it’s done.'}
+            {made ? made.token.name : 'What’s it for? Floor gives it only what that needs.'}
           </DialogDescription>
         </DialogHeader>
         {made ? (
           <>
+            <div className="flex flex-wrap gap-1.5">
+              <ReachChips scope={made.token.scope} areas={made.token.areas} />
+              {made.token.projects ? <Badge tone="neutral">Only {made.token.projects.join(', ')}</Badge> : null}
+            </div>
             <SecretOnce secret={made.secret} note="This is the only time it's shown. Floor keeps only a hash." />
             <DialogFooter>
               <Button onClick={() => close(false)}>Done</Button>
@@ -218,33 +328,149 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
           </>
         ) : (
           <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-            <Field label="Name" htmlFor="tok-name" hint="What it's for, so you know which one to revoke later." error={error}>
-              <Input
-                id="tok-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Claude Code on my laptop"
-                maxLength={80}
-                autoFocus
-              />
-            </Field>
-            <div role="radiogroup" aria-label="Access" className="flex flex-col gap-2">
-              <span className="font-semibold text-heading">Access</span>
-              {choice('read', 'Read only', 'Can look at everything, change nothing. Right for most agents.')}
-              {choice('write', 'Read & write', 'Can do whatever you can: deploy, roll back, approve devices.')}
+            <div
+              role="radiogroup"
+              aria-label="What it's for"
+              className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))]"
+            >
+              {KINDS.map((k) => (
+                <button
+                  key={k.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={kind === k.id}
+                  onClick={() => setKind(k.id)}
+                  className={cn(
+                    'flex cursor-pointer flex-col gap-1 rounded-lg px-3 py-2.5 text-left',
+                    kind === k.id ? 'border-2 border-brand bg-accent/50' : 'border border-input bg-white hover:border-subtle',
+                  )}
+                >
+                  <span className="font-bold text-heading">{k.name}</span>
+                  <span className="text-[13px] text-subtle">{k.what}</span>
+                </button>
+              ))}
             </div>
-            <div className="flex flex-col gap-1.5">
-              <span id="tok-exp-label" className="font-semibold text-heading">
-                Expires
-              </span>
-              <Select aria-label="Expires" value={days} onValueChange={setDays} options={EXPIRY} />
+
+            {kind === 'custom' ? (
+              <div className="flex flex-col rounded-lg border border-border">
+                {AREAS.map((a, i) => (
+                  <div
+                    key={a.id}
+                    className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5', i > 0 && 'border-t border-border')}
+                  >
+                    <div className="min-w-0 flex-[1_1_220px]">
+                      <div className="font-semibold text-heading">{a.name}</div>
+                      <div className="text-[13px] text-subtle">{a.what}</div>
+                    </div>
+                    <Segmented
+                      size="sm"
+                      label={a.name}
+                      value={custom[a.id] ?? 'none'}
+                      onChange={(v) => setLevel(a.id, v)}
+                      options={[
+                        { value: 'none', label: 'No access' },
+                        { value: 'read', label: a.read },
+                        { value: 'write', label: a.write },
+                      ]}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 rounded-lg border border-border px-3.5 py-3">
+                <span className="font-semibold text-heading">It can</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <ReachChips scope={everything ?? 'read'} areas={areas} />
+                </div>
+                <p className="m-0 text-[13px] text-subtle">
+                  {everything
+                    ? 'Every area. Like every token, it can’t change people, sign-in or tokens: that takes the console.'
+                    : 'Nothing else. '}
+                  {everything ? null : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustom(areas ?? {})
+                        setKind('custom')
+                      }}
+                      className="cursor-pointer font-semibold text-brand underline-offset-2 hover:underline"
+                    >
+                      Change areas
+                    </button>
+                  )}
+                </p>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold text-heading">Projects</span>
+                {onlyPackages ? (
+                  <span className="text-[13px] text-subtle">None to pick: packages are Floor’s, not a project’s.</span>
+                ) : (
+                  <Segmented
+                    label="Projects"
+                    value={onlySome ? 'some' : 'all'}
+                    onChange={(v) => setOnlySome(v === 'some')}
+                    options={[
+                      { value: 'all', label: 'All' },
+                      { value: 'some', label: 'Only some' },
+                    ]}
+                  />
+                )}
+              </div>
+              {onlySome && !onlyPackages ? (
+                <div role="group" aria-label="Which projects" className="flex flex-wrap gap-1.5">
+                  {(projects.data ?? []).map((p) => {
+                    const on = picked.includes(p.slug)
+                    return (
+                      <button
+                        key={p.slug}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setPicked((x) => (on ? x.filter((s) => s !== p.slug) : [...x, p.slug]))}
+                        className={cn(
+                          'min-h-8 cursor-pointer rounded-full border px-3 text-[13px] font-semibold',
+                          on ? 'border-brand bg-accent text-accent-foreground' : 'border-input bg-white text-subtle hover:text-heading',
+                        )}
+                      >
+                        {p.slug}
+                      </button>
+                    )
+                  })}
+                  {projects.data?.length === 0 ? <span className="text-[13px] text-subtle">No projects yet.</span> : null}
+                </div>
+              ) : null}
+              {onlySome && !onlyPackages ? (
+                <p className="m-0 text-[13px] text-subtle">
+                  Routes that aren’t one project’s (Maps, Watch, the device list) are then out of its reach.
+                </p>
+              ) : null}
+            </div>
+
+            <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))]">
+              <Field label="Name" htmlFor="tok-name" hint="So you know which one to revoke later." error={error}>
+                <Input
+                  id="tok-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={kind === 'publish' ? 'cargo publish on my laptop' : 'Claude Code on my laptop'}
+                  maxLength={80}
+                />
+              </Field>
+              <div className="flex flex-col gap-1.5">
+                <span id="tok-exp-label" className="font-semibold text-heading">
+                  Expires
+                </span>
+                <Select aria-label="Expires" value={days} onValueChange={setDays} options={EXPIRY} />
+              </div>
             </div>
             <DialogFooter>
               <Button variant="secondary" onClick={() => close(false)}>
                 Cancel
               </Button>
               <Button type="submit" disabled={create.isPending}>
-                {create.isPending ? 'Creating…' : 'Create token'}
+                {create.isPending ? 'Making…' : 'Make token'}
               </Button>
             </DialogFooter>
           </form>
@@ -282,9 +508,10 @@ function TokenRow({ t, showOwner, now }: { t: AccessToken; showOwner: boolean; n
         </div>
       </TableCell>
       <TableCell>
-        <Badge tone={t.scope === 'write' ? 'warning' : 'success'}>
-          {t.scope === 'write' ? 'Read & write' : 'Read only'}
-        </Badge>
+        <div className="flex flex-wrap gap-1.5">
+          <ReachChips scope={t.scope} areas={t.areas} />
+        </div>
+        {t.projects ? <div className="mt-1 text-xs text-subtle">Only {t.projects.join(', ')}</div> : null}
       </TableCell>
       <TableCell className="text-subtle">{t.last_used_at ? formatWhen(t.last_used_at) : 'never'}</TableCell>
       <TableCell className="text-subtle">{t.expires_at ? formatDate(t.expires_at) : 'never'}</TableCell>
@@ -331,7 +558,7 @@ export function TokensTab() {
           <div>
             <CardTitle>Access tokens</CardTitle>
             <CardDescription>
-              They act as the operator who made them. Revoke a lost or leaked one here; it stops at once.
+              They act as the operator who made them, only in the areas and projects they list. Revoke a lost or leaked one here; it stops at once.
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -384,7 +611,7 @@ export function TokensTab() {
             <TableHeader>
               <TableRow>
                 <TableHead>Token</TableHead>
-                <TableHead>Access</TableHead>
+                <TableHead>Can reach</TableHead>
                 <TableHead>Last used</TableHead>
                 <TableHead>Expires</TableHead>
                 <TableHead>

@@ -1307,7 +1307,13 @@ export const api = {
   settings: () => request<PlatformSettings>('GET', '/v1/settings'),
   accessTokens: (mine: boolean) =>
     request<AccessToken[]>('GET', `/v1/access-tokens${mine ? '?mine=true' : ''}`),
-  createAccessToken: (body: { name: string; scope: 'read' | 'write'; expires_in_days: number | null }) =>
+  createAccessToken: (body: {
+    name: string
+    scope: TokenLevel
+    areas: Partial<Record<TokenArea, TokenLevel>> | null
+    projects: string[] | null
+    expires_in_days: number | null
+  }) =>
     request<NewAccessToken>('POST', '/v1/access-tokens', body),
   revokeAccessToken: (id: string) => request<AccessToken>('DELETE', `/v1/access-tokens/${enc(id)}`),
   packages: () => request<Package[]>('GET', '/v1/packages'),
@@ -1778,6 +1784,11 @@ export interface ServiceStatus {
 
 // Access tokens ------------------------------------------------------------------------------
 
+export type TokenLevel = 'read' | 'write'
+
+/** A part of Floor's API an access token may be limited to. */
+export type TokenArea = 'packages' | 'deploys' | 'data' | 'devices' | 'messages' | 'maps' | 'watch' | 'platform'
+
 export interface AccessToken {
   id: string
   user_id: string
@@ -1785,7 +1796,12 @@ export interface AccessToken {
   name: string
   /** The first characters, to tell tokens apart: `flp_AbCd…`. */
   prefix: string
-  scope: 'read' | 'write'
+  /** With no `areas`: how far it goes everywhere. With areas: the most any of them allows. */
+  scope: TokenLevel
+  /** The only areas it reaches; null for every area. */
+  areas: Partial<Record<TokenArea, TokenLevel>> | null
+  /** The only projects it touches; null for every project. */
+  projects: string[] | null
   created_at: string
   last_used_at: string | null
   expires_at: string | null

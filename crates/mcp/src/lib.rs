@@ -63,7 +63,15 @@ pub fn router(identity: IdentityState, api: Router, allowed_hosts: Vec<String>) 
 /// where to sign in (RFC 9728).
 async fn signed_in(State(identity): State<IdentityState>, req: Request, next: Next) -> Response {
     // The session's own requests (GET for the event stream, DELETE to end it) only read.
-    match auth::operator(&identity, auth::bearer(&req), Access::Read).await {
+    // Any token may connect: each tool calls Floor's API with it, which checks its reach.
+    match auth::operator(
+        &identity,
+        auth::bearer(&req),
+        Access::Read,
+        auth::Reach::Any,
+    )
+    .await
+    {
         Ok(_) => next.run(req).await,
         Err(floor_core_error) => {
             let status = floor_core_error.into_response().status();

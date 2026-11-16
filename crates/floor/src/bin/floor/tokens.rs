@@ -21,9 +21,17 @@ pub enum TokensCmd {
     Create {
         /// What it's for, e.g. "Claude Code on my laptop".
         name: String,
-        /// read: GET only. write: whatever you can do.
+        /// Everywhere: read (GET only) or write (whatever you can do). Ignored with --area.
         #[arg(long, value_enum, default_value_t = Scope::Read)]
         scope: Scope,
+        /// Only this area, as AREA or AREA:read|write (read when left out); repeat for more.
+        /// Areas: packages, deploys, data, devices, messages, maps, watch, platform.
+        /// E.g. `--area packages:write` for a token that only publishes packages.
+        #[arg(long = "area", value_parser = parse_area)]
+        areas: Vec<(String, String)>,
+        /// Only this project (its slug); repeat for more. Packages aren't any project's.
+        #[arg(long = "project")]
+        projects: Vec<String>,
         /// Days until it stops working (leave out for never).
         #[arg(long)]
         days: Option<u32>,
@@ -38,6 +46,38 @@ pub enum Scope {
     Write,
 }
 
+const AREAS: [&str; 8] = [
+    "packages", "deploys", "data", "devices", "messages", "maps", "watch", "platform",
+];
+
+fn parse_area(s: &str) -> Result<(String, String), String> {
+    let (area, level) = s.split_once(':').unwrap_or((s, "read"));
+    if !AREAS.contains(&area) {
+        return Err(format!("no area {area}; areas are {}", AREAS.join(", ")));
+    }
+    if !matches!(level, "read" | "write") {
+        return Err(format!("{level}: say read or write"));
+    }
+    Ok((area.to_owned(), level.to_owned()))
+}
+
+/// What a token reaches, in one line: `everything:write`, or `packages:write, watch:read`,
+/// then the projects it's limited to.
+fn reach(t: &Token) -> String {
+    let areas = match &t.areas {
+        Some(a) => a
+            .iter()
+            .map(|(k, v)| format!("{k}:{v}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        None => format!("everything:{}", t.scope),
+    };
+    match &t.projects {
+        Some(p) => format!("{areas} (only {})", p.join(", ")),
+        None => areas,
+    }
+}
+
 #[derive(Deserialize, serde::Serialize)]
 struct Token {
     id: String,
@@ -45,6 +85,10 @@ struct Token {
     name: String,
     prefix: String,
     scope: String,
+    #[serde(default)]
+    areas: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    projects: Option<Vec<String>>,
     created_at: String,
     last_used_at: Option<String>,
     expires_at: Option<String>,
@@ -76,7 +120,7 @@ pub async fn tokens(client: &Client, cmd: TokensCmd, json: bool) -> anyhow::Resu
                         t.id.clone(),
                         t.name.clone(),
                         t.email.clone(),
-                        t.scope.clone(),
+                        reach(t),
                         day(&t.last_used_at),
                         day(&t.expires_at),
                         if t.revoked_at.is_some() {
@@ -92,7 +136,7 @@ pub async fn tokens(client: &Client, cmd: TokensCmd, json: bool) -> anyhow::Resu
                     "ID",
                     "NAME",
                     "OPERATOR",
-                    "SCOPE",
+                    "REACHES",
                     "LAST USED",
                     "EXPIRES",
                     "TOKEN",
@@ -100,7 +144,19 @@ pub async fn tokens(client: &Client, cmd: TokensCmd, json: bool) -> anyhow::Resu
                 &rows,
             );
         }
-        TokensCmd::Create { name, scope, days } => {
+        TokensCmd::Create {
+            name,
+            scope,
+            areas,
+            projects,
+            days,
+        } => {
+            let areas: Option<serde_json::Map<String, Value>> = (!areas.is_empty()).then(|| {
+                areas
+                    .into_iter()
+                    .map(|(a, l)| (a, Value::from(l)))
+                    .collect()
+            });
             let made: Value = client
                 .call(
                     Method::POST,
@@ -108,6 +164,8 @@ pub async fn tokens(client: &Client, cmd: TokensCmd, json: bool) -> anyhow::Resu
                     &json!({
                         "name": name,
                         "scope": match scope { Scope::Read => "read", Scope::Write => "write" },
+                        "areas": areas,
+                        "projects": (!projects.is_empty()).then_some(projects),
                         "expires_in_days": days,
                     }),
                 )
@@ -165,7 +223,8 @@ pub fn mcp(endpoint: &str, cmd: McpCmd) -> anyhow::Result<()> {
     println!("Floor's MCP server: {url}");
     println!(
         "Sign in with OAuth (the tool opens a browser; operators only), or with a token from\n\
-         `floor tokens create \"<name>\" --scope read|write` in the FLOOR_TOKEN environment variable.\n"
+         `floor tokens create \"<name>\" --scope read|write` (or only some areas, `--area watch`)\n\
+         in the FLOOR_TOKEN environment variable.\n"
     );
     if show(Tool::Claude) {
         println!("# Claude Code (OAuth: run /mcp in Claude Code and choose Authenticate)");

@@ -14,7 +14,9 @@ crates.io or npmjs, and our programs' builds (the floor CLI). Everything is unde
 Crates and npm packages aren't readable without a Floor token (programs are; see
 [Programs](#programs-binaries)):
 - **Operators** read and publish, with their access token (`flp_…`, from the console's Settings).
-  A read-only token only installs.
+  A read-only token only installs. A token for packages alone is the safest for a laptop or a
+  publish job: Publish packages in the console, or
+  `floor tokens create "cargo publish" --area packages:write`; it can't touch anything else.
 - **A CI run** installs with the deploy token it already gets from GitHub's sign-in; it can't
   publish.
 

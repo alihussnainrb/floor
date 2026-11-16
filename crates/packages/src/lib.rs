@@ -63,7 +63,8 @@ fn token(headers: &HeaderMap) -> Option<&str> {
 /// (reads only).
 pub async fn caller(s: &PackagesState, headers: &HeaderMap, access: Access) -> Result<Caller> {
     let t = token(headers).ok_or(Error::Unauthorized)?;
-    match floor_identity::auth::operator(&s.identity, Some(t), access).await {
+    let reach = floor_identity::auth::Reach::area(floor_identity::auth::Area::Packages);
+    match floor_identity::auth::operator(&s.identity, Some(t), access, reach).await {
         Ok(p) => {
             return Ok(Caller {
                 actor: actor_of(&p),

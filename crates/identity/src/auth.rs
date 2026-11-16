@@ -19,6 +19,7 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use crate::access_tokens;
+pub use crate::access_tokens::Area;
 use crate::{IdentityState, keys, sessions, tokens};
 
 /// The bootstrap admin token. Operators can turn it off once people sign in with accounts;
@@ -170,12 +171,98 @@ impl Access {
     }
 }
 
+/// Where a request goes, for access tokens that reach only some areas or projects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach<'a> {
+    /// Any token may come in; what it then does is checked again (the MCP server, whose tools
+    /// call Floor's API with the same token).
+    Any,
+    /// A route in `area`, for `project` when it's one project's.
+    To {
+        area: Area,
+        project: Option<&'a str>,
+    },
+}
+
+impl<'a> Reach<'a> {
+    /// The area and project of a request path.
+    pub fn of_path(path: &'a str) -> Self {
+        let (area, project) = Area::of_path(path);
+        Self::To { area, project }
+    }
+
+    /// A route of `area` that isn't one project's.
+    pub fn area(area: Area) -> Self {
+        Self::To {
+            area,
+            project: None,
+        }
+    }
+}
+
+/// Whether access token `u` may do `access` where `reach` goes; the refusal says why not.
+fn token_reaches(
+    u: &access_tokens::TokenUser,
+    access: Access,
+    reach: Reach<'_>,
+) -> Result<(), String> {
+    use access_tokens::Scope;
+    let Reach::To { area, project } = reach else {
+        return Ok(());
+    };
+    match &u.areas {
+        Some(areas) => match areas.get(&area) {
+            None => {
+                let list: Vec<&str> = areas.keys().map(|a| a.as_str()).collect();
+                return Err(format!(
+                    "this access token reaches only {}, not {area}",
+                    list.join(", ")
+                ));
+            }
+            Some(Scope::Read) if access == Access::Write => {
+                return Err(format!(
+                    "this access token may only read {area}; use one that may change it"
+                ));
+            }
+            Some(_) => {}
+        },
+        None if u.scope == Scope::Read && access == Access::Write => {
+            return Err(
+                "this access token is read-only; use a read-write token to change things".into(),
+            );
+        }
+        None => {}
+    }
+    if let Some(projects) = &u.projects {
+        match project {
+            Some(p) if projects.iter().any(|x| x == p) => {}
+            Some(p) => {
+                return Err(format!(
+                    "this access token is for {} only, not {p}",
+                    projects.join(", ")
+                ));
+            }
+            // Floor's registries belong to no project.
+            None if area == Area::Packages => {}
+            None => {
+                return Err(format!(
+                    "this access token is for {} only, and this isn't one project's",
+                    projects.join(", ")
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// An operator, or the admin token (also for modules that read the bearer token themselves).
-/// `access` is what the request does: a read-only access token is refused for writes.
+/// `access` is what the request does and `reach` where it goes: an access token is refused
+/// outside the areas and projects it lists, and for writes where it may only read.
 pub async fn operator(
     state: &IdentityState,
     token: Option<&str>,
     access: Access,
+    reach: Reach<'_>,
 ) -> Result<Principal, Error> {
     match token {
         Some(t) if t.starts_with(access_tokens::PREFIX) => {
@@ -183,18 +270,15 @@ pub async fn operator(
                 Some(u) if !u.operator => Err(Error::forbidden(
                     "this token's account isn't a platform operator any more",
                 )),
-                Some(u) if u.scope == access_tokens::Scope::Read && access == Access::Write => {
-                    Err(Error::forbidden(
-                        "this access token is read-only; use a read-write token to change things",
-                    ))
-                }
-                Some(u) => Ok(Principal::Operator {
-                    user_id: u.user_id,
-                    email: u.email,
-                    // The token stands in for a session: signing out doesn't end it, revoking does.
-                    session_id: u.id,
-                    via_token: true,
-                }),
+                Some(u) => token_reaches(&u, access, reach)
+                    .map_err(Error::forbidden)
+                    .map(|()| Principal::Operator {
+                        user_id: u.user_id,
+                        email: u.email,
+                        // The token stands in for a session: signing out doesn't end it, revoking does.
+                        session_id: u.id,
+                        via_token: true,
+                    }),
                 None => Err(Error::Unauthorized),
             }
         }
@@ -277,13 +361,15 @@ async fn product_token(
 }
 
 /// Who may use project `slug`: an operator or the admin token, a service token of that project,
-/// or (with `users`) a signed-in user of that project.
+/// or (with `users`) a signed-in user of that project. `area` is the part of the project the
+/// request touches, for access tokens that reach only some.
 pub async fn project_access(
     state: &IdentityState,
     token: Option<&str>,
     slug: &str,
     users: bool,
     access: Access,
+    area: Area,
 ) -> Result<Principal, Error> {
     match token {
         Some(t)
@@ -300,7 +386,13 @@ pub async fn project_access(
                 p => Ok(p),
             }
         }
-        _ => operator(state, token, access).await,
+        _ => {
+            let reach = Reach::To {
+                area,
+                project: Some(slug),
+            };
+            operator(state, token, access, reach).await
+        }
     }
 }
 
@@ -311,6 +403,7 @@ pub async fn deploy_access(
     token: Option<&str>,
     slug: &str,
     access: Access,
+    area: Area,
 ) -> Result<Principal, Error> {
     if let Some(t) = token.filter(|t| !t.starts_with(tokens::SESSION_PREFIX))
         && let Ok(claims) = keys::verify(&state.db, t, &state.issuer).await
@@ -331,7 +424,7 @@ pub async fn deploy_access(
             pr: claims["pr"].as_i64().and_then(|n| i32::try_from(n).ok()),
         });
     }
-    project_access(state, token, slug, false, access).await
+    project_access(state, token, slug, false, access, area).await
 }
 
 /// Middleware for deploy routes under `/projects/{slug}/…`.
@@ -342,7 +435,8 @@ pub async fn require_deployer(
     next: Next,
 ) -> Response {
     let slug = params.get("slug").map(String::as_str).unwrap_or_default();
-    match deploy_access(&state, bearer(&req), slug, Access::of_request(&req)).await {
+    let area = Area::of_path(req.uri().path()).0;
+    match deploy_access(&state, bearer(&req), slug, Access::of_request(&req), area).await {
         Ok(p) => {
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
@@ -357,7 +451,8 @@ pub async fn require_operator(
     mut req: Request,
     next: Next,
 ) -> Response {
-    match operator(&state, bearer(&req), Access::of_request(&req)).await {
+    let reach = Reach::of_path(req.uri().path());
+    match operator(&state, bearer(&req), Access::of_request(&req), reach).await {
         Ok(p) => {
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
@@ -381,7 +476,17 @@ pub async fn require_project_caller(
     next: Next,
 ) -> Response {
     let slug = params.get("slug").map(String::as_str).unwrap_or_default();
-    match project_access(&state, bearer(&req), slug, false, Access::of_request(&req)).await {
+    let area = Area::of_path(req.uri().path()).0;
+    match project_access(
+        &state,
+        bearer(&req),
+        slug,
+        false,
+        Access::of_request(&req),
+        area,
+    )
+    .await
+    {
         Ok(p) => {
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)

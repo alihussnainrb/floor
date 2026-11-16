@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use floor_core::{Error, Result};
-use floor_identity::auth::Access;
+use floor_identity::auth::{Access, Area};
 use floor_identity::{Principal, project_access};
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
@@ -69,7 +69,7 @@ async fn caller(
         ));
     }
     let token = header.or(query_token);
-    let p = project_access(&s.identity, token, slug, true, access).await?;
+    let p = project_access(&s.identity, token, slug, true, access, Area::Data).await?;
     Ok((p, token.map(str::to_owned)))
 }
 
@@ -78,7 +78,7 @@ async fn caller(
 const RECHECK: Duration = Duration::from_secs(60);
 
 async fn still_allowed(s: &RealtimeState, token: Option<&str>, slug: &str) -> bool {
-    project_access(&s.identity, token, slug, true, Access::Read)
+    project_access(&s.identity, token, slug, true, Access::Read, Area::Data)
         .await
         .is_ok()
 }
@@ -165,9 +165,16 @@ async fn ws(
         caller(&s, &headers, q.access_token.as_deref(), &slug, Access::Read).await?;
     // A read-only access token listens like a signed-in user: it can't publish either.
     if let Principal::Operator { user_id, .. } = &principal
-        && project_access(&s.identity, token.as_deref(), &slug, true, Access::Write)
-            .await
-            .is_err()
+        && project_access(
+            &s.identity,
+            token.as_deref(),
+            &slug,
+            true,
+            Access::Write,
+            Area::Data,
+        )
+        .await
+        .is_err()
     {
         principal = Principal::User {
             user_id: *user_id,

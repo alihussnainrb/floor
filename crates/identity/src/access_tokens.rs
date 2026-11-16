@@ -1,10 +1,16 @@
 //! Personal access tokens (`flp_…`): an operator's long-lived token for scripts, CI and AI
-//! tools (MCP). Only a SHA-256 is kept. A `read` token may only read; a `write` token may do
-//! what its operator can.
+//! tools (MCP). Only a SHA-256 is kept.
+//!
+//! A token reaches either everything its operator can (at `read` or `write`), or only the
+//! [`Area`]s it lists, each at `read` or `write`; and, optionally, only some projects.
+//! [`crate::auth::operator`] checks a request against that.
+
+use std::collections::BTreeMap;
 
 use floor_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use sqlx::types::Json;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -12,7 +18,8 @@ use crate::tokens;
 
 pub const PREFIX: &str = "flp_";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How far a token goes: only read, or read and change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
     Read,
@@ -28,6 +35,102 @@ impl Scope {
     }
 }
 
+fn default_scope() -> Scope {
+    Scope::Read
+}
+
+/// A part of Floor's API, by the routes it covers ([`Area::of_path`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Area {
+    /// Floor's Cargo and npm registries: read installs, write publishes.
+    Packages,
+    /// Deployments, releases, build variables, linked repos, workers, backends.
+    Deploys,
+    /// A project's database, cache, KV, files, queues, jobs, cron, secrets, webhooks, realtime.
+    Data,
+    /// Devices, claim codes, firmware releases, signing keys, cameras, MQTT.
+    Devices,
+    /// WhatsApp, email, templates, AI and OCR.
+    Messages,
+    /// Inlights Maps: layers, keys, things.
+    Maps,
+    /// Logs, metrics, alerts, the audit log.
+    Watch,
+    /// Everything else: people, projects, settings, gateway, backups.
+    Platform,
+}
+
+impl Area {
+    pub const ALL: [Area; 8] = [
+        Area::Packages,
+        Area::Deploys,
+        Area::Data,
+        Area::Devices,
+        Area::Messages,
+        Area::Maps,
+        Area::Watch,
+        Area::Platform,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Packages => "packages",
+            Self::Deploys => "deploys",
+            Self::Data => "data",
+            Self::Devices => "devices",
+            Self::Messages => "messages",
+            Self::Maps => "maps",
+            Self::Watch => "watch",
+            Self::Platform => "platform",
+        }
+    }
+
+    /// The area a route belongs to, by its first path segment (after `/v1`, and after
+    /// `/projects/{slug}` for a project's routes), and the project it's for. Anything not named
+    /// here is `Platform`.
+    pub fn of_path(path: &str) -> (Area, Option<&str>) {
+        let path = path.strip_prefix("/v1").unwrap_or(path);
+        let mut segments = path.trim_start_matches('/').split('/');
+        let first = segments.next().unwrap_or_default();
+        if first == "projects" {
+            return match segments.next().filter(|s| !s.is_empty()) {
+                Some(slug) => (
+                    Self::of_segment(segments.next().unwrap_or_default()),
+                    Some(slug),
+                ),
+                None => (Area::Platform, None),
+            };
+        }
+        (Self::of_segment(first), None)
+    }
+
+    fn of_segment(segment: &str) -> Area {
+        match segment {
+            "packages" => Area::Packages,
+            "deployments" | "bundles" | "build-env" | "repos" | "deploy-variables" | "workers"
+            | "backends" => Area::Deploys,
+            "database" | "databases" | "cache" | "caches" | "kv" | "blobs" | "queues" | "jobs"
+            | "cron" | "secrets" | "webhooks" | "webhook-deliveries" | "realtime" | "ingest" => {
+                Area::Data
+            }
+            "devices" | "claim-codes" | "releases" | "signing-keys" | "media" | "mqtt" => {
+                Area::Devices
+            }
+            "messages" | "whatsapp" | "email" | "templates" | "ai" | "ocr" => Area::Messages,
+            "maps" => Area::Maps,
+            "logs" | "metrics" | "alerts" | "audit" => Area::Watch,
+            _ => Area::Platform,
+        }
+    }
+}
+
+impl std::fmt::Display for Area {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AccessToken {
     pub id: Uuid,
@@ -36,7 +139,12 @@ pub struct AccessToken {
     pub name: String,
     /// The first characters, to tell tokens apart: `flp_AbCd…`.
     pub prefix: String,
+    /// With no `areas`: how far it goes everywhere. With areas: the most any of them allows.
     pub scope: Scope,
+    /// The only areas it reaches, each read or write; none for every area.
+    pub areas: Option<BTreeMap<Area, Scope>>,
+    /// The only projects it touches; none for every project.
+    pub projects: Option<Vec<String>>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -50,7 +158,15 @@ pub struct AccessToken {
 #[derive(Debug, Deserialize)]
 pub struct CreateAccessToken {
     pub name: String,
+    /// Everywhere, when `areas` is none. Ignored with `areas`.
+    #[serde(default = "default_scope")]
     pub scope: Scope,
+    /// Only these areas, each read or write.
+    #[serde(default)]
+    pub areas: Option<BTreeMap<Area, Scope>>,
+    /// Only these projects (slugs).
+    #[serde(default)]
+    pub projects: Option<Vec<String>>,
     /// Days until it stops; none for a token that never expires.
     pub expires_in_days: Option<u32>,
 }
@@ -62,7 +178,7 @@ pub struct NewAccessToken {
     pub secret: String,
 }
 
-/// The operator behind a working token.
+/// The operator behind a working token, and what the token reaches.
 #[derive(Debug, Clone)]
 pub struct TokenUser {
     pub id: Uuid,
@@ -70,6 +186,8 @@ pub struct TokenUser {
     pub email: String,
     pub operator: bool,
     pub scope: Scope,
+    pub areas: Option<BTreeMap<Area, Scope>>,
+    pub projects: Option<Vec<String>>,
 }
 
 type Row = (
@@ -79,14 +197,24 @@ type Row = (
     String,
     String,
     String,
+    Option<Json<BTreeMap<Area, Scope>>>,
+    Option<Vec<String>>,
     OffsetDateTime,
     Option<OffsetDateTime>,
     Option<OffsetDateTime>,
     Option<OffsetDateTime>,
 );
 
-const COLUMNS: &str = "t.id, t.user_id, u.email, t.name, t.prefix, t.scope, t.created_at, \
-    t.last_used_at, t.expires_at, t.revoked_at";
+const COLUMNS: &str = "t.id, t.user_id, u.email, t.name, t.prefix, t.scope, t.areas, t.projects, \
+    t.created_at, t.last_used_at, t.expires_at, t.revoked_at";
+
+fn scope_of(s: &str) -> Scope {
+    if s == "write" {
+        Scope::Write
+    } else {
+        Scope::Read
+    }
+}
 
 fn from_row(r: Row) -> AccessToken {
     AccessToken {
@@ -95,15 +223,13 @@ fn from_row(r: Row) -> AccessToken {
         email: r.2,
         name: r.3,
         prefix: r.4,
-        scope: if r.5 == "write" {
-            Scope::Write
-        } else {
-            Scope::Read
-        },
-        created_at: r.6,
-        last_used_at: r.7,
-        expires_at: r.8,
-        revoked_at: r.9,
+        scope: scope_of(&r.5),
+        areas: r.6.map(|j| j.0),
+        projects: r.7,
+        created_at: r.8,
+        last_used_at: r.9,
+        expires_at: r.10,
+        revoked_at: r.11,
     }
 }
 
@@ -128,20 +254,53 @@ pub(crate) async fn create_for(
         Some(d) => Some(OffsetDateTime::now_utc() + Duration::days(i64::from(d))),
         None => None,
     };
+    let scope = match &req.areas {
+        Some(areas) if areas.is_empty() => {
+            return Err(Error::invalid(
+                "give the token at least one area, or leave areas out for every area",
+            ));
+        }
+        Some(areas) => areas.values().copied().max().unwrap_or(Scope::Read),
+        None => req.scope,
+    };
+    let projects = match req.projects {
+        Some(slugs) => {
+            let mut slugs: Vec<String> = slugs.into_iter().map(|s| s.trim().to_owned()).collect();
+            slugs.sort();
+            slugs.dedup();
+            if slugs.is_empty() || slugs.iter().any(String::is_empty) {
+                return Err(Error::invalid(
+                    "give the token at least one project, or leave projects out for every project",
+                ));
+            }
+            let known: Vec<String> =
+                sqlx::query_scalar("SELECT slug FROM core.projects WHERE slug = ANY($1)")
+                    .bind(&slugs)
+                    .fetch_all(db)
+                    .await?;
+            if let Some(missing) = slugs.iter().find(|s| !known.contains(s)) {
+                return Err(Error::invalid(format!("there's no project {missing}")));
+            }
+            Some(slugs)
+        }
+        None => None,
+    };
     let secret = tokens::generate(PREFIX)?;
     let prefix = format!("{}…", &secret[..PREFIX.len() + 6]);
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO identity.access_tokens
-             (id, user_id, name, prefix, token_hash, scope, expires_at, client_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             (id, user_id, name, prefix, token_hash, scope, areas, projects, expires_at, client_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(id)
     .bind(user_id)
     .bind(name)
     .bind(&prefix)
     .bind(tokens::hash(&secret))
-    .bind(req.scope.as_str())
+    .bind(scope.as_str())
+    .bind(req.areas.map(Json))
+    .bind(projects)
     .bind(expires_at)
     .bind(client)
     .execute(db)
@@ -188,10 +347,21 @@ pub async fn revoke(db: &PgPool, id: Uuid) -> Result<AccessToken> {
     get(db, id).await
 }
 
+type AuthRow = (
+    Uuid,
+    Uuid,
+    String,
+    bool,
+    String,
+    Option<Json<BTreeMap<Area, Scope>>>,
+    Option<Vec<String>>,
+    bool,
+);
+
 /// The operator behind a working token, noting that it was used (at most once a minute).
 pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>> {
-    let row: Option<(Uuid, Uuid, String, bool, String, bool)> = sqlx::query_as(
-        "SELECT t.id, u.id, u.email, u.operator, t.scope,
+    let row: Option<AuthRow> = sqlx::query_as(
+        "SELECT t.id, u.id, u.email, u.operator, t.scope, t.areas, t.projects,
                 t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute'
            FROM identity.access_tokens t JOIN identity.users u ON u.id = t.user_id
           WHERE t.token_hash = $1 AND t.revoked_at IS NULL
@@ -201,8 +371,11 @@ pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>
     .bind(tokens::hash(secret))
     .fetch_optional(db)
     .await?;
+    let Some((id, user_id, email, operator, scope, areas, projects, stale)) = row else {
+        return Ok(None);
+    };
     // Noted at most once a minute: no row write (and lock) on every request.
-    if let Some((id, .., true)) = &row {
+    if stale {
         sqlx::query(
             "UPDATE identity.access_tokens SET last_used_at = now()
              WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
@@ -211,16 +384,64 @@ pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>
         .execute(db)
         .await?;
     }
-    let row = row.map(|(a, b, c, d, e, _)| (a, b, c, d, e));
-    Ok(row.map(|(id, user_id, email, operator, scope)| TokenUser {
+    Ok(Some(TokenUser {
         id,
         user_id,
         email,
         operator,
-        scope: if scope == "write" {
-            Scope::Write
-        } else {
-            Scope::Read
-        },
+        scope: scope_of(&scope),
+        areas: areas.map(|j| j.0),
+        projects,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_fall_in_areas() {
+        let cases = [
+            ("/packages/cargo/config.json", Area::Packages, None),
+            ("/v1/packages/cargo/floor", Area::Packages, None),
+            ("/v1/projects/sac/bundles", Area::Deploys, Some("sac")),
+            (
+                "/v1/projects/sac/database/connection",
+                Area::Data,
+                Some("sac"),
+            ),
+            ("/v1/projects/sac/claim-codes", Area::Devices, Some("sac")),
+            ("/v1/projects/sac/whatsapp", Area::Messages, Some("sac")),
+            ("/v1/projects/sac", Area::Platform, Some("sac")),
+            ("/v1/projects/sac/roles", Area::Platform, Some("sac")),
+            ("/v1/projects", Area::Platform, None),
+            ("/v1/deployments", Area::Deploys, None),
+            ("/v1/devices/abc/revoke", Area::Devices, None),
+            ("/v1/logs", Area::Watch, None),
+            ("/v1/audit/actors", Area::Watch, None),
+            ("/v1/maps/layers", Area::Maps, None),
+            ("/v1/gateway/routes", Area::Platform, None),
+            ("/v1/users", Area::Platform, None),
+            ("/v1/whatever-comes-next", Area::Platform, None),
+        ];
+        for (path, area, project) in cases {
+            assert_eq!(Area::of_path(path), (area, project), "{path}");
+        }
+    }
+
+    #[test]
+    fn areas_read_and_write_as_json() {
+        let req: CreateAccessToken = serde_json::from_str(
+            r#"{"name":"publish","areas":{"packages":"write","watch":"read"},"projects":["sac"]}"#,
+        )
+        .unwrap();
+        let areas = req.areas.unwrap();
+        assert_eq!(areas[&Area::Packages], Scope::Write);
+        assert_eq!(areas[&Area::Watch], Scope::Read);
+        assert_eq!(req.scope, Scope::Read);
+        assert!(
+            serde_json::from_str::<CreateAccessToken>(r#"{"name":"x","areas":{"nope":"read"}}"#)
+                .is_err()
+        );
+    }
 }

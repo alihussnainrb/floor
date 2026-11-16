@@ -222,6 +222,108 @@ async fn access_tokens_read_write_and_revoke(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn access_tokens_reach_only_their_areas_and_projects(db: PgPool) {
+    let app = app(db);
+    let session = seed(&app).await;
+    for slug in ["cta", "sl"] {
+        let r = call(
+            &app,
+            Method::POST,
+            "/v1/projects",
+            Some(&session),
+            json!({ "slug": slug, "name": slug }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    }
+    let make = |body: Value| {
+        let (app, session) = (app.clone(), session.clone());
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/v1/access-tokens",
+                Some(&session),
+                body,
+            )
+            .await
+        }
+    };
+
+    // Packages only: nothing else in Floor answers it.
+    let r = make(json!({ "name": "publish", "areas": { "packages": "write" } })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    assert_eq!(r.json["token"]["areas"], json!({ "packages": "write" }));
+    assert_eq!(r.json["token"]["scope"], "write");
+    let publish = r.json["secret"].as_str().unwrap().to_owned();
+    for path in ["/v1/users", "/v1/projects", "/v1/projects/cta"] {
+        let r = call(&app, Method::GET, path, Some(&publish), Value::Null).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{path}: {}", r.json);
+        assert!(r.json.to_string().contains("packages"), "{}", r.json);
+    }
+
+    // Platform for one project: its own routes, read or written as the area says.
+    let r = make(json!({
+        "name": "cta settings",
+        "areas": { "platform": "write", "watch": "read" },
+        "projects": ["cta"],
+    }))
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    assert_eq!(r.json["token"]["projects"], json!(["cta"]));
+    let cta = r.json["secret"].as_str().unwrap().to_owned();
+    let r = call(
+        &app,
+        Method::GET,
+        "/v1/projects/cta",
+        Some(&cta),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let rename = json!({ "name": "CTA" });
+    let r = call(
+        &app,
+        Method::PATCH,
+        "/v1/projects/cta",
+        Some(&cta),
+        rename.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    // Another project, and routes that aren't one project's, are out of reach.
+    let r = call(&app, Method::PATCH, "/v1/projects/sl", Some(&cta), rename).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+    let r = call(&app, Method::GET, "/v1/projects", Some(&cta), Value::Null).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+
+    // A read-only area: looking is fine, changing isn't.
+    let r = make(json!({ "name": "look", "areas": { "platform": "read" } })).await;
+    let look = r.json["secret"].as_str().unwrap().to_owned();
+    let r = call(&app, Method::GET, "/v1/projects", Some(&look), Value::Null).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let r = call(
+        &app,
+        Method::PATCH,
+        "/v1/projects/sl",
+        Some(&look),
+        json!({ "name": "SL" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+
+    // No areas at all, an area Floor doesn't have, or a project it doesn't: refused.
+    for body in [
+        json!({ "name": "none", "areas": {} }),
+        json!({ "name": "odd", "areas": { "everything": "write" } }),
+        json!({ "name": "ghost", "areas": { "watch": "read" }, "projects": ["nope"] }),
+    ] {
+        let r = make(body).await;
+        assert!(r.status.is_client_error(), "{}", r.json);
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
     let app = app(db);
     seed(&app).await;

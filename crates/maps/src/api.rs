@@ -222,6 +222,7 @@ async fn guard(State(s): State<MapsState>, mut req: Request, next: Next) -> Resp
             &s.identity,
             Some(&token),
             floor_identity::auth::Access::Read,
+            floor_identity::auth::Reach::area(floor_identity::auth::Area::Maps),
         )
         .await
         {

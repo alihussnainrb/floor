@@ -42,13 +42,36 @@ The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
   linking a WhatsApp number, count as writes.
 - **`write`** tokens may do whatever their operator can, except manage people: users, invites,
   access tokens and sign-in clients need a signed-in operator.
+- **Areas:** a token can be limited to some parts of Floor, each read or write. In the console,
+  pick what it's for (Publish packages, Install packages, Deploy from a script, Look only,
+  Everything) or Custom; from the CLI, `--area`:
+  ```bash
+  floor tokens create "cargo publish on my laptop" --area packages:write --days 90
+  floor tokens create "Codex, looking at sac" --area watch --area deploys --project sac
+  ```
+  | Area | Routes (after `/v1`, or after `/v1/projects/{slug}`) |
+  |---|---|
+  | `packages` | `/packages/…` (Cargo, npm): read installs, write publishes |
+  | `deploys` | deployments, bundles, build-env, repos, deploy-variables, workers, backends |
+  | `data` | database, cache, kv, blobs, queues, jobs, cron, secrets, webhooks, realtime, ingest |
+  | `devices` | devices, claim-codes, releases, signing-keys, media, mqtt |
+  | `messages` | messages, whatsapp, email, templates, ai, ocr |
+  | `maps` | maps |
+  | `watch` | logs, metrics, alerts, audit |
+  | `platform` | everything else: projects, settings, gateway, backups, users |
+
+  Outside its areas a token gets 403 with the areas it has. The MCP server takes any token; each
+  tool call is checked against the token's areas like any other request.
+- **Projects** (`--project sac`, repeatable): a token limited to projects reaches only routes
+  under those projects' `/v1/projects/{slug}`, plus the package registries, which belong to no
+  project. Routes across projects (the device list, logs, maps) are then out of its reach.
 - **A token stops working** when:
   - it expires;
   - it is revoked (`floor tokens revoke <id>`);
   - its operator is disabled or stops being an operator;
   - its operator signs out everywhere or changes their password.
 
-Tokens work across the whole API, so the CLI (`FLOOR_TOKEN`) and scripts can use them too.
+Tokens work across the API (within their areas), so the CLI (`FLOOR_TOKEN`) and scripts can use them too.
 
 - Only a signed-in operator can make tokens: a token can't make tokens, and the admin token
   belongs to no one.
