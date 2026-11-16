@@ -18,12 +18,8 @@ valkey_host = "127.0.0.1:6379"
 [data.backups]
 repository = "This server (/var/lib/pgbackrest), until R2"
 
-# Blob storage (Cloudflare R2): uncomment with the keys in floord.env.
-# [data.blob]
-# provider = "Cloudflare R2"
-# endpoint = "https://<account-id>.r2.cloudflarestorage.com"
-# region = "auto"
-# bucket = "floor"
+# Blob storage: install.sh runs Garage on this server, adds [data.blob] for it at the end of
+# this file, and writes its keys to floord.env.
 
 [mqtt]
 listen = "127.0.0.1:1883"

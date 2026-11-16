@@ -97,10 +97,11 @@ floor kv delete sl config/dim
 
 ## Blob storage
 
-One S3-compatible bucket (Cloudflare R2 in production, Garage when data must stay in Pakistan
-or for development) holds every project's files under `<project>/`. **File bytes never go
-through Floor**: Floor signs short-lived URLs and the client talks to the store directly, so
-uploads don't load the Floor server and R2 serves downloads with no egress fees.
+One S3-compatible bucket holds every project's files under `<project>/`: Garage on the Floor
+server in production (one node, one copy, about 30 MB of memory; `install.sh` sets it up,
+reachable at `files.<Floor's domain>` through the gateway), and in development. Any other S3
+store works the same way (Cloudflare R2, say). **File bytes never go through floord**: Floor
+signs short-lived URLs and the client talks to the store directly.
 
 Keys are relative to the project's prefix (`photos/2026/11/gate-1.jpg` is stored as
 `sl/photos/2026/11/gate-1.jpg`): 1-900 bytes, no leading `/`, no `.` or `..` segments.

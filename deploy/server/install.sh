@@ -109,6 +109,9 @@ if [ -z "$floor_host" ] && [ -f /etc/floor/floord.toml ]; then
     floor_host="$(sed -n -E 's#^public_url = "https?://([^/":]+).*#\1#p' /etc/floor/floord.toml | head -n 1)"
 fi
 [ -n "$floor_host" ] || die "set FLOOR_HOST (floord's public hostname) the first time"
+# Where clients upload and download the projects' files (signed URLs to Garage, through the
+# gateway): files.<floord's domain> unless FLOOR_FILES_HOST says otherwise.
+files_host="${FLOOR_FILES_HOST:-files.${floor_host#*.}}"
 
 say "Packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -206,7 +209,13 @@ if [ ! -f /etc/floor/floord.env ]; then
     umask 022
     echo "wrote /etc/floor/floord.env: fill in blob storage, SMTP and the rest"
 fi
-chmod 0600 /etc/floor/floord.env /etc/floor/openwa.env
+if [ ! -f /etc/floor/garage.env ]; then
+    umask 077
+    printf 'GARAGE_RPC_SECRET=%s\nGARAGE_ADMIN_TOKEN=%s\n' \
+        "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" "$(secret 48)" > /etc/floor/garage.env
+    umask 022
+fi
+chmod 0600 /etc/floor/floord.env /etc/floor/openwa.env /etc/floor/garage.env
 
 say "Configuration"
 if [ ! -f /etc/floor/floord.toml ]; then
@@ -217,6 +226,8 @@ fi
 sed -i -E '/^(metrics_listen|victoriametrics_url|victorialogs_url|grafana_url|journal|journal_units|journal_cursor|ship_logs) *=/d' \
     /etc/floor/floord.toml
 install -m 0644 "$here/config/mediamtx.yml" /etc/floor/mediamtx.yml
+install -m 0644 "$here/config/garage.toml" /etc/floor/garage.toml
+install -d -m 0700 /var/lib/garage
 public_ip="${PUBLIC_IP:-$(curl -fsS -m 5 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)}"
 if [ -n "$public_ip" ]; then
     sed -i "s|^webrtcAdditionalHosts: .*|webrtcAdditionalHosts: [$public_ip]|" /etc/floor/mediamtx.yml
@@ -304,6 +315,7 @@ if [ "$whatsapp" = 1 ]; then
     printf '\n[Install]\nWantedBy=multi-user.target\n' >> /etc/containers/systemd/openwa.container
 fi
 install -m 0644 "$here/quadlets/valhalla.container" /etc/containers/systemd/valhalla.container
+install -m 0644 "$here/quadlets/garage.container" /etc/containers/systemd/garage.container
 
 say "systemd services"
 install -m 0644 "$here/systemd/mediamtx.service" /etc/systemd/system/mediamtx.service
@@ -318,6 +330,60 @@ fi
 # Valhalla needs map data first (floor maps use <version>); it starts once that is there.
 [ -e /var/lib/floor/maps/current ] && systemctl start valhalla || true
 systemctl enable mediamtx
+
+say "Garage: the projects' files"
+systemctl start garage || echo "Garage didn't start yet (its image pull can take a while): systemctl status garage"
+garage() { podman exec -e RUST_LOG=warn garage /garage "$@"; }
+for _ in $(seq 120); do garage status >/dev/null 2>&1 && break; sleep 2; done
+if garage status >/dev/null 2>&1; then
+    # One node, one zone; the capacity only weighs nodes against each other.
+    if garage status 2>/dev/null | grep -q 'NO ROLE ASSIGNED'; then
+        node="$(garage status | awk '/^[0-9a-f]{16}/ {print $1; exit}')"
+        garage layout assign -z floor -c 100G "$node" >/dev/null
+        garage layout apply --version 1 >/dev/null
+        echo "Garage's layout made"
+    fi
+    garage bucket info floor >/dev/null 2>&1 || garage bucket create floor >/dev/null
+    # floord's key, once: written to floord.env, which floord reads.
+    if ! grep -q '^FLOORD_DATA__BLOB__ACCESS_KEY_ID=..' /etc/floor/floord.env; then
+        out="$(garage key create floord)"
+        key_id="$(printf '%s\n' "$out" | sed -n -E 's/^Key ID: *(GK[0-9a-f]+).*/\1/p' | head -n 1)"
+        key_secret="$(printf '%s\n' "$out" | sed -n -E 's/^Secret key: *([0-9a-f]+).*/\1/p' | head -n 1)"
+        [ -n "$key_id" ] && [ -n "$key_secret" ] || die "couldn't read Garage's new key: $out"
+        garage bucket allow --read --write --owner floor --key "$key_id" >/dev/null
+        sed -i -E '/^#? *FLOORD_DATA__BLOB__(ACCESS_KEY_ID|SECRET_ACCESS_KEY)=/d' /etc/floor/floord.env
+        printf 'FLOORD_DATA__BLOB__ACCESS_KEY_ID=%s\nFLOORD_DATA__BLOB__SECRET_ACCESS_KEY=%s\n' \
+            "$key_id" "$key_secret" >> /etc/floor/floord.env
+        echo "Garage's key for floord made"
+    fi
+    # Browsers upload straight to it with URLs floord signs: any origin may, each URL is signed.
+    key_id="$(sed -n 's/^FLOORD_DATA__BLOB__ACCESS_KEY_ID=//p' /etc/floor/floord.env)"
+    key_secret="$(sed -n 's/^FLOORD_DATA__BLOB__SECRET_ACCESS_KEY=//p' /etc/floor/floord.env)"
+    cors='<CORSConfiguration><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>POST</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>'
+    md5="$(printf '%s' "$cors" | openssl dgst -md5 -binary | base64)"
+    curl -fsS -o /dev/null --aws-sigv4 "aws:amz:garage:s3" --user "$key_id:$key_secret" \
+        -X PUT "http://127.0.0.1:3900/floor?cors" -H "content-md5: $md5" \
+        -H 'content-type: application/xml' --data-binary "$cors" ||
+        echo "couldn't set the bucket's CORS rule: browsers can't upload until it's set"
+    # floord's side: a [data.blob] section, once (floord.toml is the server's own after the first run).
+    if ! grep -q '^\[data\.blob\]' /etc/floor/floord.toml; then
+        cat >> /etc/floor/floord.toml <<EOF
+
+# Blob storage: Garage on this server (install.sh). Clients reach it at $files_host.
+[data.blob]
+provider = "Garage (this server)"
+endpoint = "http://127.0.0.1:3900"
+public_endpoint = "https://$files_host"
+region = "garage"
+bucket = "floor"
+path_style = true
+EOF
+        echo "floord.toml: blob storage on Garage, at $files_host"
+    fi
+else
+    echo "Garage isn't answering yet: run install.sh again once it's up (systemctl status garage)"
+fi
+
 if [ -x /usr/local/bin/floord ]; then
     restart_floord
     systemctl restart mediamtx
@@ -331,6 +397,15 @@ if [ -x /usr/local/bin/floord ]; then
         201) echo "gateway route for $floor_host made" ;;
         409) echo "gateway route for $floor_host already there" ;;
         *) echo "couldn't make the gateway route for $floor_host (HTTP $code): floor gateway add $floor_host --kind floor" ;;
+    esac
+    # The files hostname: Garage's S3 API, for signed uploads and downloads.
+    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/gateway/routes \
+        -H "authorization: Bearer $admin_token" -H 'content-type: application/json' \
+        -d "{\"hostname\": \"$files_host\", \"kind\": \"upstream\", \"upstreams\": [\"http://127.0.0.1:3900\"], \"note\": \"Garage: the projects' files\"}" || true)"
+    case "$code" in
+        201) echo "gateway route for $files_host made (point its DNS at this server)" ;;
+        409) echo "gateway route for $files_host already there" ;;
+        *) echo "couldn't make the gateway route for $files_host (HTTP $code)" ;;
     esac
 else
     echo "floord isn't installed yet: run again with FLOORD_BIN=… (then it starts)"

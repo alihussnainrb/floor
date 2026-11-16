@@ -16,13 +16,14 @@ MemoryCurrent`):
 
 | Service | How it runs | Memory |
 |---|---|---|
-| floord (API, gateway, MQTT broker, place search, workers) | `floord.service` | 13–60 MB |
+| floord (API, gateway, MQTT broker, place search, the engine for backends) | `floord.service` | 13–60 MB |
 | Postgres 17 + TimescaleDB + PostGIS + pgvector | Debian package, `postgresql@17-main` | 134 MB |
 | OpenWA (WhatsApp), only with `FLOOR_WHATSAPP=1`, at most half a core | Podman quadlet `openwa.service` | 75 MB |
 | MediaMTX | `mediamtx.service`, pinned binary | 42 MB |
 | Valkey | Debian package | 5 MB |
 | Podman's API | `podman.socket`: started when floord connects, exits when idle | 0–14 MB |
 | Valhalla (routes, once map data is there) | Podman quadlet `valhalla.service` | ≤ 768 MB, about 60 MB in use |
+| Garage (the projects' files, S3, one copy) | Podman quadlet `garage.service` | ≤ 256 MB; tens of MB idle (Garage's own figures, not yet measured here) |
 
 **Gone with Docker:**
 - dockerd (148 MB), containerd (80 MB), and a containerd-shim per container (11 MB each);
@@ -74,10 +75,12 @@ sudo FLOOR_HOST=floor.inlights.ai deploy/server/install.sh
    `server.public_url`, the media URL and OpenWA's callback.
 
 **Fill in what it can't know:**
-- **R2 and SMTP:** in `/etc/floor/floord.env`, R2's keys and the SMTP URL. Uncomment those
-  lines: an empty `FLOORD_…=` line still counts as set, and floord refuses to start.
-- **`floord.toml`:** in `/etc/floor/floord.toml`, `[data.blob]`, and `[maps]` when maps move
-  here.
+- **SMTP:** in `/etc/floor/floord.env`, the SMTP URL (Amazon SES's, [messaging.md](messaging.md)).
+  Uncomment the line: an empty `FLOORD_…=` line still counts as set, and floord refuses to start.
+- **Blob storage** needs nothing filled in: install.sh runs Garage, adds `[data.blob]` to
+  `floord.toml` and writes its keys to `floord.env`. Point the DNS of `files.<Floor's domain>`
+  (or `FLOOR_FILES_HOST`) at the server so the gateway gets its certificate.
+- **`floord.toml`:** in `/etc/floor/floord.toml`, `[maps]` when maps move here.
 - **pgBackRest for R2:** `/etc/pgbackrest/pgbackrest.conf`, with the keys in
   `/etc/pgbackrest/conf.d/secrets.conf`.
 
@@ -136,7 +139,7 @@ asked (floord is in the `systemd-journal` group). Nothing ships logs anywhere. j
 
 Each entry gets the fields the console filters on:
 - **`source`:** the container's name, else the service's (`postgres`, `mediamtx`, `openwa`). For
-  floord's own lines it's the module (`floord.webhooks`), or `worker <name>`;
+  floord's own lines it's the module (`floord.webhooks`);
 - **`level`:** from a JSON line's own level, else the first level word in the line, else the
   journal's priority.
 

@@ -1,0 +1,27 @@
+# /etc/containers/systemd/garage.container: the projects' blob storage (S3), on this server.
+# floord signs upload and download URLs; clients reach Garage through the gateway at the files
+# hostname. The same image as deploy/compose.yml and CI.
+[Unit]
+Description=Garage (Floor blob storage)
+After=network-online.target
+
+[Container]
+ContainerName=garage
+Image=docker.io/dxflrs/garage:v2.1.0
+Volume=/etc/floor/garage.toml:/etc/garage.toml:ro
+Volume=/var/lib/garage:/var/lib/garage
+EnvironmentFile=/etc/floor/garage.env
+# Its ports bind to 127.0.0.1 only (garage.toml); the gateway is the way in from outside.
+Network=host
+NoNewPrivileges=true
+DropCapability=NET_RAW
+PodmanArgs=--memory=256m --pids-limit=256
+
+[Service]
+Restart=always
+RestartSec=5
+# The first start pulls the image.
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
