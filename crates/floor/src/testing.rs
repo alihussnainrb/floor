@@ -113,9 +113,12 @@ pub struct TestApp {
 
 impl TestApp {
     /// Starts `app` with a fresh database (when it has migrations or `FLOOR_TEST_DATABASE_URL`
-    /// is set) and a fake Floor. Panics with what's missing.
+    /// is set; else `DATABASE_URL`, as Floor's own tests use) and a fake Floor. Panics with
+    /// what's missing.
     pub async fn start(app: App) -> Self {
-        let admin = std::env::var("FLOOR_TEST_DATABASE_URL").ok();
+        let admin = std::env::var("FLOOR_TEST_DATABASE_URL")
+            .or_else(|_| std::env::var("DATABASE_URL"))
+            .ok();
         let db = match (&admin, app.migrations.clone()) {
             (None, Some(_)) => panic!(
                 "this backend has migrations: set FLOOR_TEST_DATABASE_URL to a Postgres the tests may create databases on, \

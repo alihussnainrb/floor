@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, Outlet, useNavigate } from 'react-router'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
 import { MobileBar, Sidebar } from '@/components/layout/Sidebar'
@@ -7,6 +7,7 @@ import { useMediaQuery } from '@/lib/media'
 import { floorGroups, projectGroups } from '@/lib/nav'
 import { paths } from '@/lib/paths'
 import { useScopedProject } from '@/lib/scope'
+import { cn } from '@/lib/utils'
 
 /** Keys that belong to what has focus: a field, or a Select/menu/listbox doing typeahead. */
 function typing(e: KeyboardEvent) {
@@ -110,6 +111,9 @@ export function AppShell() {
   useShortcuts(openPalette, slug)
   const wide = useMediaQuery('(min-width: 1024px)')
   const [folded, setFolded] = useFolded()
+  // The live map uses the whole width; other pages keep a readable column.
+  const { pathname } = useLocation()
+  const fullWidth = slug !== undefined && pathname === paths.map(slug)
 
   return (
     <div className="flex min-h-screen bg-background">
@@ -117,7 +121,7 @@ export function AppShell() {
       {wide ? <Sidebar key={slug ?? 'floor'} scope={scope} folded={folded} onFold={setFolded} onSearch={openPalette} /> : null}
       <div className="flex min-w-0 flex-1 flex-col">
         {wide ? null : <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} />}
-        <div className="mx-auto w-full max-w-[1240px] px-4 pt-6 pb-12 sm:px-6 lg:px-8">
+        <div className={cn('mx-auto w-full px-4 pt-6 pb-12 sm:px-6 lg:px-8', fullWidth ? null : 'max-w-[1240px]')}>
           {missing && slug ? (
             <MissingProject slug={slug} />
           ) : (
