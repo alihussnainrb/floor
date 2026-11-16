@@ -8,7 +8,12 @@ rust-version.workspace = true
 license.workspace = true
 publish = ["floor"]
 
+[features]
+# TypeScript handlers in a V8 isolate (deno_core): docs/framework.md, "TypeScript handlers".
+js = ["dep:deno_core"]
+
 [dependencies]
+deno_core = { version = "0.413.0", optional = true }
 floor-link = { workspace = true, features = ["ws"] }
 floor-macros.workspace = true
 

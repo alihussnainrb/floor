@@ -8,6 +8,11 @@ rust-version.workspace = true
 license.workspace = true
 publish = ["floor"]
 
+[features]
+# TypeScript handlers (api/**/*.ts): their types stripped and their routes read (deno_ast).
+ts = ["dep:deno_ast"]
+
 [dependencies]
+deno_ast = { version = "0.53.3", features = ["transpiling"], optional = true }
 proc-macro2.workspace = true
 syn = { workspace = true, features = ["full", "parsing", "printing"] }

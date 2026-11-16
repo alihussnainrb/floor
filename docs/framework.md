@@ -430,6 +430,51 @@ link token, `DATABASE_URL` and variables, waits for its health path, switches th
 the engine's live connection to it, and stops the old one. `floor deployments rollback`
 serves an earlier release again the same way ([deploys.md](deploys.md)).
 
+## TypeScript handlers
+
+A route can be a TypeScript file next to the Rust ones. It runs in a V8 isolate (`deno_core`)
+inside the same backend process, with the same routes table, auth, database pool, Floor link
+and channels:
+
+```ts
+// api/notes/summary.ts: GET /api/notes/summary
+import { HttpError, route, status } from "floor:app";
+
+export const GET = route({ can: "notes:read" }, async (cx) => {
+  const row = await cx.db.one("select count(*)::int as notes from notes where organization = $1", cx.user.org);
+  return { notes: row.notes, mine: await cx.can("notes:write") };
+});
+
+export const POST = route({ can: "notes:write", body: "16kb" }, async (cx, req) => {
+  if (!req.body?.text) throw new HttpError(400, "say something");
+  const [note] = await cx.db.query("insert into notes (organization, text) values ($1, $2) returning id, text",
+    cx.user.org, req.body.text);
+  await cx.publish("notes", note);
+  return status(201, note);
+});
+```
+
+- **Turning it on:** `floor = { …, features = ["js"] }` and `floor-build = { …, features =
+  ["ts"] }` in Cargo.toml. `floor new route notes/summary --ts` writes the file and
+  `floor-app.d.ts`, the types editors use for `floor:app`.
+- **The spec:** `public: true`, `signed_in: true`, `device: true`, `role`/`roles`, or `can`, and
+  optionally `body` and `timeout`, as the Rust attributes say them. The build step reads it, so
+  it's a literal object.
+- **`cx`:** `user`, `db.query` / `db.one` (rows as objects, built by Postgres) and `db.execute`
+  (rows changed), `publish(channel, message)`, `kv.get` / `set` / `delete`, `can(permission)`.
+  Parameters bind by their JSON type: cast where a column isn't text and a value may be null
+  (`$1::int`).
+- **`req`:** `method`, `path`, `query`, `params` (from `[id]` in the file's path), `headers`,
+  `body` (parsed JSON, or text). Return a value for a 200, nothing for a 204, `status(code,
+  body)` for another, or throw an `HttpError`; any other error is a 500 (logged, not shown).
+- **Modules:** files under `api/` and `lib/` import each other by relative path. npm packages and
+  `node:` built-ins aren't there; Web APIs that V8 has are.
+- **Cost (measured on the notes sample):** the isolate adds about 19 MB of idle memory (29.7 MB
+  against 11.0 MB for a backend without it), and V8 about 49 MB to the binary (56 MB against
+  6.7 MB for the gate sample). Only a backend
+  with `.ts` files starts an isolate. Keep hot paths (MQTT handlers, gate decisions) in Rust.
+- **Tests:** the same `TestApp`: a TypeScript route answers `t.get` / `t.post` like a Rust one.
+
 ## Testing
 
 ```rust
@@ -456,4 +501,5 @@ async fn a_known_plate_opens_the_gate() {
 
 ## Not yet
 
-- **F7:** TypeScript handlers.
+- **TypeScript handlers:** npm packages, `node:` built-ins and typed inputs in the dashboard's
+  client (their routes are there, with `unknown` bodies).

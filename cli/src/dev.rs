@@ -56,7 +56,14 @@ pub struct NewRoute {
     /// Callers whose roles permissions.rs allows `resource:action`.
     #[arg(long)]
     can: Option<String>,
+    /// A TypeScript handler (api/<path>.ts) instead of Rust: needs the `js` feature on floor and
+    /// `ts` on floor-build.
+    #[arg(long)]
+    ts: bool,
 }
+
+/// `floor:app`'s types, for editors (written next to Cargo.toml by `floor new route --ts`).
+const FLOOR_APP_TYPES: &str = include_str!("../../crates/floor/src/js/floor_app.d.ts");
 
 #[derive(Args)]
 pub struct NewJob {
@@ -301,6 +308,9 @@ fn new_route(r: NewRoute) -> anyhow::Result<()> {
     if !["get", "post", "put", "patch", "delete"].contains(&method.as_str()) {
         bail!("--method is get, post, put, patch or delete");
     }
+    if r.ts {
+        return new_ts_route(&root, &r, &method);
+    }
     let rel = r
         .path
         .trim_start_matches('/')
@@ -370,6 +380,66 @@ fn new_route(r: NewRoute) -> anyhow::Result<()> {
             &format!("//! {url}\n\nuse floor::prelude::*;\n{handler}"),
         )?;
     }
+    Ok(())
+}
+
+/// `floor new route <path> --ts`: api/<path>.ts, and floor-app.d.ts for the editor.
+fn new_ts_route(root: &Path, r: &NewRoute, method: &str) -> anyhow::Result<()> {
+    let rel = r
+        .path
+        .trim_start_matches('/')
+        .trim_start_matches("api/")
+        .trim_end_matches(".ts");
+    let file = if rel.is_empty() || rel.ends_with('/') {
+        root.join("api").join(rel).join("index.ts")
+    } else {
+        root.join("api").join(format!("{rel}.ts"))
+    };
+    let spec = if r.public {
+        "public: true".to_owned()
+    } else if let Some(role) = &r.role {
+        format!("roles: \"{role}\"")
+    } else if let Some(p) = &r.can {
+        if !p.contains(':') {
+            bail!("--can is resource:action");
+        }
+        format!("can: \"{p}\"")
+    } else {
+        "signed_in: true".to_owned()
+    };
+    let upper = method.to_ascii_uppercase();
+    let export = format!(
+        "export const {upper} = route({{ {spec} }}, async (cx, req) => {{
+  return {{ ok: true }};
+}});
+"
+    );
+    if file.is_file() {
+        let mut text = std::fs::read_to_string(&file)?;
+        if text.contains(&format!("export const {upper} ")) {
+            bail!("{} has a {upper} already", file.display());
+        }
+        text.push('\n');
+        text.push_str(&export);
+        std::fs::write(&file, text)?;
+        println!("  {} (+ {upper})", file.display());
+    } else {
+        write_new(
+            &file,
+            &format!(
+                "import {{ route }} from \"floor:app\";
+
+{export}"
+            ),
+        )?;
+    }
+    let types = root.join("floor-app.d.ts");
+    if !types.exists() {
+        write_new(&types, FLOOR_APP_TYPES)?;
+    }
+    println!(
+        "TypeScript handlers need `features = [\"js\"]` on floor and `[\"ts\"]` on floor-build in Cargo.toml."
+    );
     Ok(())
 }
 

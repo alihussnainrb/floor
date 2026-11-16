@@ -20,7 +20,7 @@ members = [
     "crates/floor",
     "crates/floor-build",
     "crates/floor-macros",
-    "examples/backends/gate",
+    "examples/backends/gate", "examples/backends/notes",
     "crates/media",
     "crates/releases",
     "crates/ai",

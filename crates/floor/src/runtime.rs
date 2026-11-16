@@ -43,6 +43,12 @@ impl Runtime {
         floor: Arc<dyn FloorApi>,
     ) -> Result<Self, String> {
         app.check()?;
+        // TypeScript handlers: their isolate starts with the backend.
+        #[cfg(feature = "js")]
+        if let Some(bundle) = app.js.clone() {
+            let engine = crate::js::JsEngine::start(bundle)?;
+            let _ = app.js_engine.set(engine);
+        }
         let mut router = matchit::Router::new();
         let mut endpoints: Vec<HashMap<Method, usize>> = Vec::new();
         let mut by_path: HashMap<&'static str, usize> = HashMap::new();

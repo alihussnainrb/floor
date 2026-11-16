@@ -19,6 +19,7 @@
 //!   handler that isn't `pub async fn` fail the build.
 
 pub mod attrs;
+pub mod ts;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -94,8 +95,20 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
         }
     }
 
-    // Routes: unique per method and path.
+    // TypeScript handlers (api/**/*.ts), beside the Rust ones.
+    let ts = ts::collect(root)?;
+    watched.push(root.join("lib"));
+
+    // Routes: unique per method and path, Rust and TypeScript together.
     let mut seen = BTreeMap::new();
+    for r in ts.iter().flat_map(|t| &t.routes) {
+        if let Some(other) = seen.insert((r.method.to_lowercase(), r.path.clone()), r.key.clone()) {
+            return Err(format!(
+                "{} {} is served twice: by {other} and {}",
+                r.method, r.path, r.key
+            ));
+        }
+    }
     for f in &found {
         if let (Kind::Route { method, .. }, Some(path)) = (&f.kind, &f.path)
             && let Some(other) = seen.insert((method.clone(), path.clone()), f.handler.clone())
@@ -172,6 +185,35 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
             ),
         };
         let _ = writeln!(code, "    {line}");
+    }
+    if let Some(ts) = &ts {
+        code.push_str(
+            "    app.js_bundle(::floor::js::JsBundle {
+        modules: vec![
+",
+        );
+        for (spec, js) in &ts.modules {
+            let _ = writeln!(code, "            ({spec:?}, {js:?}),");
+        }
+        let _ = writeln!(
+            code,
+            "        ],
+        entry: {:?},
+    }});",
+            ts.entry
+        );
+        for r in &ts.routes {
+            let _ = writeln!(
+                code,
+                "    app.js_route(::floor::Method::{}, {:?}, {}, ::floor::Limits {{ body: {:?}, timeout_ms: {:?} }}, {:?});",
+                r.method,
+                r.path,
+                auth_code(&r.auth),
+                r.limits.body,
+                r.limits.timeout_ms,
+                r.key
+            );
+        }
     }
     let channels = root.join("channels.rs");
     if channels.is_file() {

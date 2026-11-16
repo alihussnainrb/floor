@@ -24,6 +24,8 @@ mod codegen;
 mod cx;
 mod error;
 mod handler;
+#[cfg(feature = "js")]
+pub mod js;
 pub mod migrate;
 mod response;
 mod runtime;

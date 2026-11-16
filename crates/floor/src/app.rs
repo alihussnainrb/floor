@@ -112,6 +112,11 @@ pub struct App {
     pub(crate) version: &'static str,
     pub(crate) routes: Vec<Route>,
     pub(crate) sockets: Vec<WsRoute>,
+    /// The TypeScript handlers' JavaScript, and the isolate once the backend starts.
+    #[cfg(feature = "js")]
+    pub(crate) js: Option<crate::js::JsBundle>,
+    #[cfg(feature = "js")]
+    pub(crate) js_engine: Arc<std::sync::OnceLock<Arc<crate::js::JsEngine>>>,
     pub(crate) mqtt: Vec<(&'static str, TriggerFn)>,
     pub(crate) every: Vec<(String, u64, TickFn)>,
     pub(crate) device: Vec<(Vec<String>, TriggerFn)>,
@@ -131,6 +136,10 @@ impl App {
             version,
             routes: Vec::new(),
             sockets: Vec::new(),
+            #[cfg(feature = "js")]
+            js: None,
+            #[cfg(feature = "js")]
+            js_engine: Arc::default(),
             mqtt: Vec::new(),
             every: Vec::new(),
             device: Vec::new(),
@@ -157,6 +166,45 @@ impl App {
             path,
             auth,
             handler,
+        });
+    }
+
+    /// The TypeScript handlers' JavaScript (the build step embeds it).
+    #[cfg(feature = "js")]
+    pub fn js_bundle(&mut self, bundle: crate::js::JsBundle) {
+        self.js = Some(bundle);
+    }
+
+    /// A TypeScript route: `key` ("GET /api/x") in the bundle.
+    #[cfg(feature = "js")]
+    pub fn js_route(
+        &mut self,
+        method: Method,
+        path: &'static str,
+        auth: Auth,
+        limits: Limits,
+        key: &'static str,
+    ) {
+        let engine = self.js_engine.clone();
+        let handler: HttpFn = Arc::new(move |cx, req| {
+            let engine = engine.clone();
+            Box::pin(async move {
+                match engine.get() {
+                    Some(e) => e.handle(key, cx, req).await,
+                    None => crate::response::IntoResponse::into_response(crate::Error::Internal(
+                        anyhow::anyhow!("the TypeScript isolate isn't running"),
+                    )),
+                }
+            })
+        });
+        self.routes.push(Route {
+            method,
+            path,
+            auth,
+            limits,
+            handler,
+            inputs: vec![],
+            output: crate::handler::Output::Unknown,
         });
     }
 
