@@ -113,6 +113,36 @@ impl TestResponse {
     }
 }
 
+/// The caller's end of a WebSocket in a test.
+pub struct TestSocket(crate::ws::Socket);
+
+impl TestSocket {
+    pub async fn send_text(&mut self, t: &str) {
+        self.0.send_text(t).await.expect("the socket is open");
+    }
+
+    pub async fn send_json(&mut self, v: &impl Serialize) {
+        self.0.send_json(v).await.expect("the socket is open");
+    }
+
+    /// The next text message; None once the backend closed it.
+    pub async fn recv_text(&mut self) -> Option<String> {
+        match self.0.recv().await? {
+            crate::ws::Message::Text(t) => Some(t),
+            crate::ws::Message::Binary(b) => Some(String::from_utf8_lossy(&b).into_owned()),
+        }
+    }
+
+    pub async fn recv_json(&mut self) -> Option<serde_json::Value> {
+        let t = self.recv_text().await?;
+        Some(serde_json::from_str(&t).unwrap_or_else(|e| panic!("not JSON ({e}): {t}")))
+    }
+
+    pub async fn close(self) {
+        self.0.close().await;
+    }
+}
+
 /// A backend under test.
 pub struct TestApp {
     rt: Arc<Runtime>,
@@ -295,6 +325,46 @@ impl TestApp {
         json: serde_json::Value,
     ) -> TestResponse {
         self.send(Method::POST, path, token, Some(json)).await
+    }
+
+    /// Opens one of the backend's WebSockets as `token`'s holder, over an in-memory pipe. A
+    /// refusal (401, 403, 404) comes back as the response the caller would have got.
+    pub async fn ws(&self, path: &str, token: Option<&str>) -> Result<TestSocket, TestResponse> {
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        let mut headers = HeaderMap::new();
+        if let Some(t) = token {
+            headers.insert(
+                http::header::AUTHORIZATION,
+                HeaderValue::from_str(&format!("Bearer {t}")).unwrap(),
+            );
+        }
+        let (handler, cx, params) = match self.rt.ws_open(path, query, &headers).await {
+            Ok(open) => open,
+            Err(r) => {
+                return Err(TestResponse {
+                    status: r.status,
+                    headers: r.headers,
+                    body: r.body,
+                });
+            }
+        };
+        let (server, client) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move {
+            let socket = crate::ws::Socket::new(
+                server,
+                tokio_tungstenite::tungstenite::protocol::Role::Server,
+                params,
+            )
+            .await;
+            let _ = handler(cx, socket).await;
+        });
+        let socket = crate::ws::Socket::new(
+            client,
+            tokio_tungstenite::tungstenite::protocol::Role::Client,
+            vec![],
+        )
+        .await;
+        Ok(TestSocket(socket))
     }
 
     /// An MQTT message on `topic` (inside the project: `dev-1/events`).

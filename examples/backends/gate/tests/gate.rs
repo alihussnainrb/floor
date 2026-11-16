@@ -28,6 +28,52 @@ async fn sql_and_rust_migrations_run_in_version_order() {
 }
 
 #[tokio::test]
+async fn guards_watch_the_gate_over_a_websocket() {
+    let t = app().await;
+    // Checked like a route, before the upgrade.
+    assert_eq!(
+        t.ws("/api/live", None).await.err().map(|r| r.status),
+        Some(401)
+    );
+    let user = t.sign_in(&["user"]);
+    assert_eq!(
+        t.ws("/api/live", Some(&user)).await.err().map(|r| r.status),
+        Some(403)
+    );
+    assert_eq!(
+        t.ws("/api/nothing", Some(&user))
+            .await
+            .err()
+            .map(|r| r.status),
+        Some(404)
+    );
+
+    let guard = t.sign_in(&["guard"]);
+    // A browser's way: the token in the query.
+    let mut ws = t
+        .ws(&format!("/api/live?access_token={guard}"), None)
+        .await
+        .expect("it opens");
+    assert_eq!(ws.recv_json().await, Some(json!({ "inside": 0 })));
+    let admin = t.sign_in(&["admin"]);
+    t.post(
+        "/api/vehicles",
+        Some(&admin),
+        json!({ "plate": "LEB-4821" }),
+    )
+    .await;
+    t.mqtt("dev-1/events", &event("e1", 1, "LEB-4821"))
+        .await
+        .unwrap();
+    ws.send_text("refresh").await;
+    assert_eq!(ws.recv_json().await, Some(json!({ "inside": 1 })));
+    ws.send_text("hello").await;
+    assert_eq!(ws.recv_text().await.as_deref(), Some("send \"refresh\""));
+    ws.close().await;
+    t.close().await;
+}
+
+#[tokio::test]
 async fn routes_keep_their_own_limits() {
     let t = app().await;
     let admin = t.sign_in(&["admin"]);

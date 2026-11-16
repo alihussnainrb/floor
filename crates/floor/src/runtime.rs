@@ -27,6 +27,8 @@ pub(crate) struct Runtime {
     router: matchit::Router<usize>,
     /// Per path, the route index for each method.
     endpoints: Vec<HashMap<Method, usize>>,
+    /// WebSocket paths: the index in `app.sockets`.
+    sockets: matchit::Router<usize>,
     users: UserCache,
 }
 
@@ -65,11 +67,18 @@ impl Runtime {
             floor,
             permissions: app.permissions.clone(),
         });
+        let mut sockets = matchit::Router::new();
+        for (i, w) in app.sockets.iter().enumerate() {
+            sockets
+                .insert(w.path, i)
+                .map_err(|e| format!("websocket {}: {e}", w.path))?;
+        }
         Ok(Self {
             app,
             shared,
             router,
             endpoints,
+            sockets,
             users: Mutex::default(),
         })
     }
@@ -186,26 +195,7 @@ impl Runtime {
             Err(e) if route.auth != Auth::Public => return e.into_response(),
             Err(_) => None,
         };
-        let allowed = match (route.auth, &user) {
-            (Auth::Public, _) => Ok(()),
-            (_, None) => Err(Error::Unauthorized("sign in first".into())),
-            (Auth::Device, Some(u)) if u.kind == "device" => Ok(()),
-            (Auth::Device, Some(_)) => Err(Error::forbidden("only a device may call this")),
-            // A device signs in only where a route says `device`.
-            (_, Some(u)) if u.kind == "device" => {
-                Err(Error::forbidden("a device may not call this"))
-            }
-            (Auth::SignedIn, Some(_)) => Ok(()),
-            (Auth::Roles(roles), Some(u))
-                if u.roles.iter().any(|r| roles.contains(&r.as_str())) =>
-            {
-                Ok(())
-            }
-            (Auth::Roles(_), Some(_)) => Err(Error::forbidden("your role doesn't allow this")),
-            (Auth::Can(p), Some(u)) if self.shared.permissions.allows(&u.roles, p) => Ok(()),
-            (Auth::Can(p), Some(_)) => Err(Error::forbidden(format!("you may not {p}"))),
-        };
-        if let Err(e) = allowed {
+        if let Err(e) = self.authorize(route.auth, &user) {
             return e.into_response();
         }
 
@@ -237,6 +227,74 @@ impl Runtime {
                 )
             }
         }
+    }
+
+    /// Whether `user` may call what `auth` guards.
+    fn authorize(&self, auth: Auth, user: &Option<Arc<User>>) -> Result<(), Error> {
+        match (auth, user) {
+            (Auth::Public, _) => Ok(()),
+            (_, None) => Err(Error::Unauthorized("sign in first".into())),
+            (Auth::Device, Some(u)) if u.kind == "device" => Ok(()),
+            (Auth::Device, Some(_)) => Err(Error::forbidden("only a device may call this")),
+            // A device signs in only where a route says `device`.
+            (_, Some(u)) if u.kind == "device" => {
+                Err(Error::forbidden("a device may not call this"))
+            }
+            (Auth::SignedIn, Some(_)) => Ok(()),
+            (Auth::Roles(roles), Some(u))
+                if u.roles.iter().any(|r| roles.contains(&r.as_str())) =>
+            {
+                Ok(())
+            }
+            (Auth::Roles(_), Some(_)) => Err(Error::forbidden("your role doesn't allow this")),
+            (Auth::Can(p), Some(u)) if self.shared.permissions.allows(&u.roles, p) => Ok(()),
+            (Auth::Can(p), Some(_)) => Err(Error::forbidden(format!("you may not {p}"))),
+        }
+    }
+
+    /// A WebSocket request on `path`: who it is (from the headers or `?access_token=`) and
+    /// whether they may. Its handler, the caller's Cx and the path's parameters; a refusal is
+    /// the response to send instead of upgrading.
+    pub(crate) async fn ws_open(
+        self: &Arc<Self>,
+        path: &str,
+        query: &str,
+        headers: &HeaderMap,
+    ) -> Result<(crate::ws::WsFn, Cx, Vec<(String, String)>), Response> {
+        let Ok(m) = self.sockets.at(path) else {
+            return Err(Error::not_found("no WebSocket here").into_response());
+        };
+        let route = &self.app.sockets[*m.value];
+        let params: Vec<(String, String)> = m
+            .params
+            .iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let mut headers = headers.clone();
+        if !headers.contains_key(http::header::AUTHORIZATION)
+            && let Some(t) = serde_urlencoded::from_str::<Vec<(String, String)>>(query)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|(k, _)| k == "access_token")
+                .map(|(_, v)| v)
+            && let Ok(v) = http::HeaderValue::from_str(&format!("Bearer {t}"))
+        {
+            headers.insert(http::header::AUTHORIZATION, v);
+        }
+        let user = match self.caller(&headers).await {
+            Ok(u) => u,
+            Err(e) if route.auth != Auth::Public => return Err(e.into_response()),
+            Err(_) => None,
+        };
+        self.authorize(route.auth, &user)
+            .map_err(IntoResponse::into_response)?;
+        tracing::info!(target: "floor::request", "WS {path} open");
+        Ok((route.handler.clone(), self.cx(user), params))
+    }
+
+    /// Whether `path` is one of the backend's WebSockets.
+    pub(crate) fn is_socket(&self, path: &str) -> bool {
+        self.sockets.at(path).is_ok()
     }
 
     /// The largest body the route for `method path` takes, before it's read.

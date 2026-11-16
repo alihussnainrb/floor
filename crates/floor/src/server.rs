@@ -444,8 +444,11 @@ async fn serve_http(
     listener: tokio::net::TcpListener,
     mut stop: watch::Receiver<bool>,
 ) {
-    let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+    // Each connection finishes what it's doing when told to stop (WebSockets need upgrades,
+    // which hyper-util's graceful helper doesn't take, so this is the same by hand).
+    let mut conns = tokio::task::JoinSet::new();
     loop {
+        while conns.try_join_next().is_some() {}
         tokio::select! {
             r = listener.accept() => {
                 let Ok((stream, _)) = r else { continue };
@@ -455,21 +458,38 @@ async fn serve_http(
                     let rt = rt.clone();
                     async move { Ok::<_, Infallible>(handle(&rt, req).await) }
                 });
-                let conn = http1::Builder::new().serve_connection(TokioIo::new(stream), svc);
-                let fut = graceful.watch(conn);
-                tokio::spawn(async move { let _ = fut.await; });
+                let mut signal = stop.clone();
+                conns.spawn(async move {
+                    let conn = http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), svc)
+                        .with_upgrades();
+                    tokio::pin!(conn);
+                    tokio::select! {
+                        _ = conn.as_mut() => {}
+                        _ = stopped(&mut signal) => {
+                            conn.as_mut().graceful_shutdown();
+                            let _ = conn.await;
+                        }
+                    }
+                });
             }
             _ = stop.changed() => break,
         }
     }
     drop(listener);
-    let _ = tokio::time::timeout(DRAIN_WITHIN, graceful.shutdown()).await;
+    let _ = tokio::time::timeout(DRAIN_WITHIN, async {
+        while conns.join_next().await.is_some() {}
+    })
+    .await;
 }
 
 async fn handle(
     rt: &Arc<Runtime>,
     req: hyper::Request<hyper::body::Incoming>,
 ) -> hyper::Response<Full<Bytes>> {
+    if crate::ws::is_upgrade(req.headers()) && rt.is_socket(req.uri().path()) {
+        return upgrade(rt, req).await;
+    }
     let (parts, body) = req.into_parts();
     // The route's own limit, before the body is read.
     let max = rt.body_limit(&parts.method, parts.uri.path());
@@ -488,6 +508,53 @@ async fn handle(
         .http(parts.method, &path, &query, parts.headers, body)
         .await;
     to_hyper(r)
+}
+
+/// A `#[ws]` path: check the caller, answer 101, and run the handler on the upgraded connection.
+async fn upgrade(
+    rt: &Arc<Runtime>,
+    mut req: hyper::Request<hyper::body::Incoming>,
+) -> hyper::Response<Full<Bytes>> {
+    let Some(key) = req
+        .headers()
+        .get("sec-websocket-key")
+        .map(|k| k.as_bytes().to_vec())
+    else {
+        return to_hyper(crate::Response::new(400, "no Sec-WebSocket-Key"));
+    };
+    let path = req.uri().path().to_owned();
+    let query = req.uri().query().unwrap_or("").to_owned();
+    let (handler, cx, params) = match rt.ws_open(&path, &query, req.headers()).await {
+        Ok(open) => open,
+        Err(refused) => return to_hyper(refused),
+    };
+    let upgraded = hyper::upgrade::on(&mut req);
+    tokio::spawn(async move {
+        let io = match upgraded.await {
+            Ok(u) => TokioIo::new(u),
+            Err(e) => {
+                tracing::debug!(error = %e, "a WebSocket upgrade failed");
+                return;
+            }
+        };
+        let socket = crate::ws::Socket::new(
+            io,
+            tokio_tungstenite::tungstenite::protocol::Role::Server,
+            params,
+        )
+        .await;
+        if let Err(e) = handler(cx, socket).await {
+            tracing::warn!(path, error = %e, "a WebSocket handler failed");
+        }
+        tracing::info!(target: "floor::request", "WS {path} closed");
+    });
+    hyper::Response::builder()
+        .status(101)
+        .header("connection", "upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-accept", crate::ws::accept_key(&key))
+        .body(Full::new(Bytes::new()))
+        .unwrap_or_else(|_| hyper::Response::new(Full::new(Bytes::new())))
 }
 
 fn to_hyper(r: crate::Response) -> hyper::Response<Full<Bytes>> {

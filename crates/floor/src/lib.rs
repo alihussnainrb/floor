@@ -30,6 +30,7 @@ mod runtime;
 mod server;
 pub mod testing;
 pub mod types;
+pub mod ws;
 
 // So the derive's `::floor::…` paths work inside this crate too.
 extern crate self as floor;
@@ -48,17 +49,20 @@ pub use server::run;
 
 /// What a handler file needs: `use floor::prelude::*;`.
 pub mod prelude {
+    pub use crate::ws::{Message, Socket};
     pub use crate::{
         Body, Channel, Created, Cx, DeviceEvent, Error, Headers, Job, Json, Mqtt, MqttRaw,
         NoContent, OrNotFound, Path, Query, Result, Stop,
     };
     pub use floor_macros::{
-        Type, background, delete, device, every, get, job, mqtt, patch, post, put,
+        Type, background, delete, device, every, get, job, mqtt, patch, post, put, ws,
     };
     pub use serde::{Deserialize, Serialize};
 }
 
-pub use floor_macros::{Type, background, delete, device, every, get, job, mqtt, patch, post, put};
+pub use floor_macros::{
+    Type, background, delete, device, every, get, job, mqtt, patch, post, put, ws,
+};
 pub use handler::{Input, Output};
 pub use types::Type;
 

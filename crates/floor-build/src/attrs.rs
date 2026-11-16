@@ -16,6 +16,7 @@ use syn::{LitInt, LitStr};
 
 /// The attributes the build step looks for.
 pub const NAMES: &[&str] = &[
+    "ws",
     "get",
     "post",
     "put",
@@ -59,6 +60,10 @@ pub enum Kind {
         auth: Auth,
         limits: Limits,
     },
+    /// A WebSocket on the file's path, for whoever `auth` lets in.
+    Ws {
+        auth: Auth,
+    },
     Mqtt(String),
     /// Milliseconds.
     Every(u64),
@@ -85,6 +90,15 @@ pub fn parse(name: &str, tokens: TokenStream) -> syn::Result<Kind> {
         });
     }
     match name {
+        "ws" => {
+            let (auth, limits) = route_spec(tokens)?;
+            if limits != Limits::default() {
+                return Err(err(
+                    "a WebSocket takes no body or timeout: it lasts as long as the caller stays",
+                ));
+            }
+            Ok(Kind::Ws { auth })
+        }
         "mqtt" => {
             let filter: LitStr =
                 syn::parse2(tokens).map_err(|_| err("write #[mqtt(\"+/events\")]"))?;

@@ -84,6 +84,13 @@ impl Limits {
     }
 }
 
+/// A WebSocket path (`#[ws]`).
+pub(crate) struct WsRoute {
+    pub path: &'static str,
+    pub auth: Auth,
+    pub handler: crate::ws::WsFn,
+}
+
 pub(crate) struct Route {
     pub method: Method,
     pub path: &'static str,
@@ -104,6 +111,7 @@ pub struct App {
     pub(crate) name: &'static str,
     pub(crate) version: &'static str,
     pub(crate) routes: Vec<Route>,
+    pub(crate) sockets: Vec<WsRoute>,
     pub(crate) mqtt: Vec<(&'static str, TriggerFn)>,
     pub(crate) every: Vec<(String, u64, TickFn)>,
     pub(crate) device: Vec<(Vec<String>, TriggerFn)>,
@@ -122,6 +130,7 @@ impl App {
             name,
             version,
             routes: Vec::new(),
+            sockets: Vec::new(),
             mqtt: Vec::new(),
             every: Vec::new(),
             device: Vec::new(),
@@ -139,6 +148,16 @@ impl App {
         H: Handler<T>,
     {
         self.route_with(method, path, auth, Limits::default(), h);
+    }
+
+    /// A WebSocket on `path` for whoever `auth` lets in (`#[ws(signed_in)]`).
+    pub fn ws<H: crate::ws::WsHandler>(&mut self, path: &'static str, auth: Auth, h: H) {
+        let handler: crate::ws::WsFn = Arc::new(move |cx, socket| h.clone().call(cx, socket));
+        self.sockets.push(WsRoute {
+            path,
+            auth,
+            handler,
+        });
     }
 
     /// A route with its own body size or time limit.
@@ -319,6 +338,7 @@ impl App {
         json!({
             "name": self.name,
             "version": self.version,
+            "websockets": self.sockets.iter().map(|w| json!({ "path": w.path, "auth": auth(&w.auth) })).collect::<Vec<_>>(),
             "routes": self.routes.iter().map(|r| json!({
                 "method": r.method.as_str(), "path": r.path, "auth": auth(&r.auth), "inputs": r.inputs, "output": r.output,
                 "body_limit": r.limits.body(), "timeout_ms": r.limits.timeout().as_millis() as u64,

@@ -165,6 +165,11 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
             Kind::Device(events) => format!("app.device(&{events:?}, {h});"),
             Kind::Job { queue, concurrency } => format!("app.job({queue:?}, {concurrency}, {h});"),
             Kind::Background => format!("app.background({:?}, {h});", tick_name(h)),
+            Kind::Ws { auth } => format!(
+                "app.ws({:?}, {}, {h});",
+                f.path.as_deref().unwrap_or("/"),
+                auth_code(auth)
+            ),
         };
         let _ = writeln!(code, "    {line}");
     }
@@ -460,10 +465,11 @@ fn scan(
                 if !matches!(f.vis, syn::Visibility::Public(_)) || f.sig.asyncness.is_none() {
                     return Err(format!("{rel}: fn {} must be `pub async fn`", f.sig.ident));
                 }
-                if matches!(kind, Kind::Route { .. }) && top != "api" {
-                    return Err(format!("{rel}: routes live in api/"));
+                let served = matches!(kind, Kind::Route { .. } | Kind::Ws { .. });
+                if served && top != "api" {
+                    return Err(format!("{rel}: routes and WebSockets live in api/"));
                 }
-                if !matches!(kind, Kind::Route { .. }) && top == "api" {
+                if !served && top == "api" {
                     return Err(format!(
                         "{rel}: #[{attr}] belongs in on/ or jobs/, not api/"
                     ));
@@ -633,7 +639,7 @@ mod tests {
             (
                 "on/d.rs",
                 "#[get(public)] pub async fn get() {}",
-                "routes live in api/",
+                "routes and WebSockets live in api/",
             ),
             (
                 "jobs/e.rs",

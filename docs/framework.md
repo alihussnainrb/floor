@@ -131,6 +131,37 @@ permission is a 403.
 
 - **sqlx errors map themselves:** no row is 404, a unique violation is 409.
 
+## WebSockets
+
+A file in `api/` with `#[ws(…)]` serves its path as a WebSocket, for whoever its auth lets in
+(the same as a route's: `public`, `signed_in`, `role`, `can`, `device`):
+
+```rust
+// api/live.rs: /api/live
+#[ws(can = "visits:read")]
+pub async fn live(cx: Cx, mut socket: Socket) -> Result<()> {
+    socket.send_json(&json!({ "inside": inside(&cx).await? })).await?;
+    while let Some(m) = socket.recv().await {
+        if let Message::Text(t) = m && t == "refresh" {
+            socket.send_json(&json!({ "inside": inside(&cx).await? })).await?;
+        }
+    }
+    Ok(())
+}
+```
+
+- **Who:** checked before the upgrade, so a refusal is a plain 401 or 403. The token comes as
+  `Authorization: Bearer …`, or as `?access_token=…` from a browser, which can't set headers on
+  a WebSocket.
+- **The socket:** `recv()` (None once the caller goes), `recv_json()`, `send_text`, `send_json`,
+  `send(Message::Binary(…))`, `close()`; pings are answered for you, and `param("id")` gives
+  `api/rooms/[id]/live.rs`'s path parameter. A socket lasts as long as the caller stays: no
+  body or time limit.
+- **For many listeners,** a realtime channel (`cx.publish`) is usually the better tool; a
+  WebSocket is for a conversation with one caller.
+- **Tests:** `t.ws("/api/live", Some(&token))` opens it over an in-memory pipe, or gives back the
+  refusal; `send_text`, `recv_text`, `recv_json`.
+
 ## Triggers
 
 ```rust
@@ -426,5 +457,3 @@ async fn a_known_plate_opens_the_gate() {
 ## Not yet
 
 - **F7:** TypeScript handlers.
-- **Smaller gaps:**
-  - signed-in WebSockets.
