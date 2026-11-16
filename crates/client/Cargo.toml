@@ -1,8 +1,8 @@
 [package]
 name = "inlights-floor"
 description = "Rust client for InLights Floor: KV, blob storage, jobs, realtime, messages, devices, AI and webhook checks"
-# Released on its own schedule (crates.io), apart from floord.
-version = "0.2.0"
+# Released on its own schedule, to Floor's registry, apart from floord.
+version = "0.3.0"
 edition.workspace = true
 rust-version.workspace = true
 license-file = "LICENSE"
@@ -10,8 +10,8 @@ readme = "README.md"
 documentation = "https://docs.rs/inlights-floor"
 keywords = ["inlights", "floor", "sdk", "client"]
 categories = ["api-bindings", "web-programming::http-client"]
-# On crates.io; the rest of the workspace stays unpublished.
-publish = true
+# Published to Floor's own registry only (docs/packages.md), never crates.io.
+publish = ["floor"]
 
 [lib]
 name = "floor_client"

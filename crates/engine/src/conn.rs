@@ -24,6 +24,12 @@ pub async fn serve(engine: EngineState) -> anyhow::Result<()> {
                 std::fs::create_dir_all(dir)?;
             }
             let listener = tokio::net::UnixListener::bind(path)?;
+            // Deployed backends run as users of their own (floor-app@'s DynamicUser): they may
+            // connect, and a connection still needs a sealed token to get anywhere.
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
+            }
             tracing::info!(%listen, "the engine takes backends");
             loop {
                 let (stream, _) = listener.accept().await?;

@@ -4,6 +4,7 @@ import {
   api,
   mapsApi,
   type CreateMapKey,
+  type PackageRegistry,
   type CreateEnvironment,
   type CreateRoute,
   type UpdateRoute,
@@ -1219,4 +1220,21 @@ export function useMapVersions() {
 
 export function useUseMapVersion() {
   return useDataMutation(['maps'], (version: string) => mapsApi.useVersion(version))
+}
+
+export function usePackages() {
+  return useQuery({ queryKey: ['packages'], queryFn: api.packages })
+}
+
+export function usePackage(registry: PackageRegistry, name: string) {
+  return useQuery({ queryKey: ['packages', registry, name], queryFn: () => api.package(registry, name) })
+}
+
+export function useSetYanked(registry: PackageRegistry, name: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ version, yanked }: { version: string; yanked: boolean }) =>
+      api.setYanked(registry, name, version, yanked),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['packages'] }),
+  })
 }

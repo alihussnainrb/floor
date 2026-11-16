@@ -2,7 +2,7 @@
 //! `preview`, or `all`. Sealed under the master key; secret ones are never shown again.
 //! Previews never get production values.
 
-use floor_api::DeployVariable;
+use floor_api::{BuildVariable, DeployVariable};
 use floor_core::crypto::Sealed;
 use floor_core::{Error, Result, projects};
 use time::OffsetDateTime;
@@ -156,4 +156,43 @@ pub async fn resolve(
         }
     }
     Ok(out.into_iter().collect())
+}
+
+/// What a CI build of `slug` gets: the variables its apps get, each marked secret or not, plus
+/// `FLOOR_PROJECT` and `FLOOR_ENVIRONMENT`. So a repo needs no variable of its own in GitHub.
+pub async fn build_env(s: &DeploysState, slug: &str) -> Result<Vec<BuildVariable>> {
+    let (project_id, environment): (Uuid, String) =
+        sqlx::query_as("SELECT id, environment FROM core.projects WHERE slug = $1")
+            .bind(slug)
+            .fetch_optional(&s.db)
+            .await?
+            .ok_or_else(|| Error::not_found(format!("no project {slug}")))?;
+    let mut out: std::collections::BTreeMap<String, BuildVariable> = Default::default();
+    let all = rows(s, project_id).await?;
+    for pass in ["all", "production"] {
+        for r in all.iter().filter(|r| r.0 == pass) {
+            out.insert(
+                r.1.clone(),
+                BuildVariable {
+                    name: r.1.clone(),
+                    value: open(s, project_id, r)?,
+                    secret: r.4,
+                },
+            );
+        }
+    }
+    for (name, value) in [
+        ("FLOOR_PROJECT", slug.to_owned()),
+        ("FLOOR_ENVIRONMENT", environment),
+    ] {
+        out.insert(
+            name.to_owned(),
+            BuildVariable {
+                name: name.to_owned(),
+                value,
+                secret: false,
+            },
+        );
+    }
+    Ok(out.into_values().collect())
 }

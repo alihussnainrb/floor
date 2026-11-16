@@ -1,46 +1,93 @@
 # Deploys from GitHub
 
-A repo says what it ships in `floor.toml`, and its GitHub Actions run deploys it. Each push
-deploys the environment its branch is linked to: `main` to production, `staging` to a staging
-environment, and so on. Pull requests don't deploy (one server can't run a copy per pull request).
-CI signs in with GitHub's OIDC token, so repos hold no Floor secret.
+A repo says what it ships in `floor.toml`, and its GitHub Actions run builds it into **one
+`.floor` release file** and ships it. Each push deploys the environment its branch is linked
+to: `main` to production, `staging` to a staging environment, and so on. Pull requests don't
+deploy (one server can't run a copy per pull request).
 
-Three kinds of target:
+Nothing is kept in GitHub: CI signs in with GitHub's OIDC token, and its build gets the
+environment's variables and secrets from Floor. Nothing needs Docker or a registry either.
 
-| Kind | What Floor runs | How it's served |
+| Kind | What's in the release | How it runs |
 |---|---|---|
-| `site` | The built files (an SPA, a dashboard), stored in blob storage | floord itself, behind a gateway route for the hostname |
-| `app` | A container image CI built and pushed | Podman on the Floor server (any engine with Docker's API), behind a gateway route to the container |
+| `site` | The built files (an SPA, a dashboard) | floord serves them from blob storage, behind a gateway route |
+| `app` | A built app: a binary, or a bundle with its runtime | A sandboxed systemd service on the Floor server (`floor-app@`), behind a gateway route |
+| `backend` | A backend written with the `floor` framework ([framework.md](framework.md)) | An app, connected to Floor's engine for its triggers and calls |
 | `worker` | A WebAssembly component | The workers runtime; a gateway route if it has a hostname |
 
 ## floor.toml
 
 ```toml
-project = "sl"
+project = "sac"
+version = "1.5.0"                          # optional: else the backend crate's version
 
 [[sites]]
 name = "dashboard"
-build = "bun install --frozen-lockfile && bun run build"   # run by `floor deploy` unless --skip-build
+build = "bun install --frozen-lockfile && bun run build"
 dir = "web/dist"
-hostname = "dashboard.street-lights.inlights.ai"           # one of the project's hostnames
-spa = true                                                 # unknown paths get index.html
+hostname = "access-control.inlights.ai"   # one of the project's hostnames
+spa = true                                 # unknown paths get index.html
 
-[[apps]]
-name = "api"
-image = "ghcr.io/inlights/sl-api:${COMMIT}"                # or --image api=… in CI
-port = 3000
-health = "/health"                                         # must answer below 500 to go live
-hostname = "api.street-lights.inlights.ai"
+# A backend written with the floor framework: the crate next to floor.toml.
+[backend]
+mount = "access-control.inlights.ai/api"  # under the dashboard's hostname: no CORS
 memory_mb = 256
+# build = "cargo build --release --locked" # the default
+# health = "/api/health"                   # must answer below 500 to go live (default /)
+
+# Any other app: its built folder, and how to start it. It listens on $PORT.
+[[apps]]
+name = "edge"
+build = "bun build src/index.ts --compile --outfile dist/edge/edge"
+dir = "dist/edge"
+run = "./edge"
+hostname = "edge.access-control.inlights.ai"
+memory_mb = 128
 
 [[workers]]
 name = "fault-alerts"
 build = "cargo build --release --target wasm32-wasip2"
 wasm = "target/wasm32-wasip2/release/fault_alerts.wasm"
-hostname = "hooks.street-lights.inlights.ai"               # optional
+hostname = "hooks.street-lights.inlights.ai"   # optional
 memory_mb = 64
 timeout = "10s"
 queue = "faults"
+```
+
+- **Addresses:** a hostname (`sac.inlights.ai`), or a hostname and a path for an app or backend
+  mounted under it (`sac.inlights.ai/api`). The app sees the whole path (`/api/visits`). A site
+  serves a whole hostname.
+- **Environments:** floor.toml names production's addresses; staging serves the same targets at
+  `staging.<hostname>`.
+- **Apps on Bun or Node:** compile them to one file (`bun build --compile`) or ship the runtime
+  in `dir`. An app runs as its own user with the system read-only, so it can't use what's
+  installed on the server.
+
+## The release file
+
+`floor build` writes it (`sac-1.5.0+3f2c1ab.floor`), and `floor deploy` builds and ships it, or
+ships one given to it:
+
+```
+sac-1.5.0+3f2c1ab.floor          a tar
+├── floor.json                   the manifest: project, release, commit, branch, each target,
+│                                and each part's size and SHA-256
+├── sites/dashboard.tar.gz
+├── apps/api.tar.gz              the backend's binary
+├── apps/edge.tar.gz
+└── workers/fault-alerts.wasm
+```
+
+Floor checks every part against the manifest before anything deploys, keeps the last 5 files per
+project (`GET /v1/projects/{slug}/bundles`, each downloadable), and deploys each target as a
+deployment of its own. The workflow keeps the file as a run artifact for 14 days too.
+
+```bash
+floor build                                   # the .floor file, here
+floor deploy                                  # build and ship to production
+floor deploy --env staging                    # to the staging environment (sac-staging)
+floor deploy sac-1.5.0+3f2c1ab.floor          # ship a file as it is
+floor build-env                               # Floor's variables for a build step of your own
 ```
 
 ## Setting a repo up
@@ -49,15 +96,18 @@ queue = "faults"
    `floor projects update`.
 2. Link the repo to the project, with the branch that deploys production:
    ```bash
-   floor deployments link sl inlights/street-lights --branch main
+   floor deployments link sac inlights3/smart-access-control --branch main
    ```
 3. **Other environments** (optional): add one, then link its branch. In the console it's one step
    (Settings › Environments); from the CLI:
    ```bash
-   floor projects add-env sl staging                                  # makes sl-staging
-   floor deployments link sl-staging inlights/street-lights --branch staging
+   floor projects add-env sac staging                                  # makes sac-staging
+   floor deployments link sac-staging inlights3/smart-access-control --branch staging
    ```
-4. Call Floor's reusable workflow
+4. **Variables and secrets** for the build and the apps go in Floor (Settings › Variables and
+   secrets, or `floor deployments set-var`), per environment. Build commands get them as
+   environment variables, so `VITE_API_URL` reaches a Vite build.
+5. Call Floor's reusable workflow
    ([deploy/github/floor-deploy.yml](../deploy/github/floor-deploy.yml)) from the repo, on a
    push to any linked branch:
    ```yaml
@@ -66,44 +116,59 @@ queue = "faults"
      workflow_dispatch:
    jobs:
      floor:
-       uses: inlights/workflows/.github/workflows/floor-deploy.yml@main
+       uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
        with:
          floor-url: https://floor.inlights.ai
-         build: bun install --frozen-lockfile && bun run build
+         bun: true
    ```
-5. **Apps:** build and push the image in an earlier job, then pass it with
-   `images: api=ghcr.io/inlights/sl-api:${{ github.sha }}`. If the registry is private, give
-   floord credentials under `[[deploys.registries]]`.
+6. **The floor CLI:** the workflow downloads the released `floor` binary (the newest one;
+   pin it with `floor-version: 0.2.0`). Floor's repo is private, so give the job a token that can
+   read it: a fine-grained token with *Contents: read* on `inlights3/floor` (or a GitHub App's),
+   kept as an org or repo secret and passed as `floor-token`:
+   ```yaml
+       uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
+       with:
+         floor-url: https://floor.inlights.ai
+         bun: true
+       secrets:
+         floor-token: ${{ secrets.FLOOR_CLI_TOKEN }}
+   ```
+   Without it, the download fails with "no floor CLI release". To build the CLI from source
+   instead (minutes slower), set `floor-cli: https://github.com/inlights3/floor`.
 
-From a laptop, the same command deploys with your own sign-in:
-
-```bash
-floor deploy                  # production
-floor deploy --env staging    # the staging environment (sl-staging)
-```
+From a laptop, the same commands deploy with your own sign-in (install `floor` as the
+[README](../README.md#install-the-floor-cli) says; run the installer again to upgrade).
 
 ## How a deploy goes
 
-1. **CI announces a deployment** (`POST /v1/projects/{slug}/deployments`) with its target,
-   environment, commit, branch, message, author and run URL.
-2. **It uploads what it built:**
-   - a site's files as one `.tar.gz` (`PUT …/{id}/site`);
-   - a worker's component (`PUT …/{id}/worker`);
-   - an app's image reference (`POST …/{id}/image`).
-3. **Floor makes it live:**
+1. **CI builds the release:** floor.toml's build commands run with the environment's variables
+   from Floor (secrets masked in the log); a backend is built with cargo.
+2. **It ships the file** (`POST /v1/projects/{slug}/bundles`). Floor checks it, keeps it, and
+   announces a deployment per target.
+3. **Floor makes each one live:**
    - **Sites:** the files go to blob storage under `deploys/<id>/`, and the hostname switches to
      them at once.
    - **Workers:** the component becomes the worker's new version.
-   - **Apps:** Floor pulls the image and starts a new container next to the old one. Once it
-     answers its health path, the route switches to it and the old container stops, so a deploy
-     drops no requests. An app that doesn't answer within 90 s fails, and the deployment's log
-     shows the container's last lines.
-4. **The deployment's log** (`GET …/{id}`) records each step. `floor deploy` prints it as it
-   goes.
+   - **Apps and backends:** the app's files are unpacked for this deployment and it starts as
+     `floor-app@<deployment>.service` next to the old one. Once it answers its health path, the
+     route switches to it and the old one stops, so a deploy drops no requests. One that doesn't
+     answer within 90 s fails, and the deployment's log shows its last lines.
+4. **The deployment's log** (`GET …/{id}`) records each step. `floor deploy` prints it as it goes.
 
-Apps get their environment's variables as environment variables, plus `PORT`,
-`FLOOR_PROJECT` (e.g. `sl-staging`), `FLOOR_ENVIRONMENT` (`production`, `staging`) and
-`FLOOR_DEPLOYMENT`.
+Apps get their environment's variables as environment variables, plus:
+- `PORT`, `FLOOR_PROJECT` (e.g. `sac-staging`), `FLOOR_ENVIRONMENT` (`production`, `staging`) and
+  `FLOOR_DEPLOYMENT`;
+- `DATABASE_URL`, when the project has a database (unless a variable sets it);
+- `FLOOR_LINK` and `FLOOR_LINK_TOKEN`: the engine's link, for framework backends
+  ([engine.md](engine.md));
+- `FLOOR_MIGRATE=1`: a framework backend applies its migrations before it serves. One that fails
+  exits, the health check never passes, and the old version keeps serving.
+
+**The sandbox** (`deploy/server/systemd/floor-app@.service`): a throwaway user of its own, the
+system read-only, the app's files read-only at `/app`, a private `/tmp`, no devices or new
+privileges, and memory (`memory_mb`) and CPU caps. floord may start and stop only `floor-app@`
+units (a polkit rule), so it runs apps without being root. On a laptop without systemd, apps run
+as plain child processes.
 
 ## Environments
 
@@ -212,8 +277,9 @@ floor deployments vars sl
 ```toml
 [deploys]
 scheme = "https"
-docker_network = "floor_default"           # floord in compose: apps on its network, by name
-apps = true                                # run apps on the container engine
+apps = true                                # run apps (systemd, or child processes on a laptop)
+# apps_dir = "apps"                        # each release's app files, under floord's folder
+# releases_dir = "releases"                # the .floor files kept per project
 github_audience = "https://floor.inlights.ai"   # default server.public_url
 
 [deploys.github_app]
@@ -221,25 +287,10 @@ app_id = 123456
 private_key_file = "/etc/floor/github-app.pem"   # or private_key = "-----BEGIN RSA PRIVATE KEY-----…"
 webhook_secret = "…"
 # api_url = "https://api.github.com"
-
-[[deploys.registries]]
-server = "ghcr.io"
-username = "inlights-bot"
-password = "…"                             # a read-only package token
 ```
 
-floord runs apps through a container engine's Docker-compatible API:
-
-```toml
-[containers]
-socket = "unix:///run/podman/podman.sock"   # unset: Podman's socket if there is one, else Docker's
-```
-
-- **On a server** it's Podman ([server.md](server.md#containers)). Its API starts when floord
-  connects, and each app is published on 127.0.0.1.
-- **In development** it's Docker's socket or Docker Desktop's pipe.
-- **floord in compose:** mount the socket and set `docker_network`, so the gateway reaches
-  apps by container name.
+On a server, apps need `floor-app@.service` and its polkit rule, which install.sh puts in place.
+Without them floord leaves apps off (it never runs them unsandboxed on Linux).
 
 ## API
 
@@ -247,8 +298,11 @@ socket = "unix:///run/podman/podman.sock"   # unset: Podman's socket if there is
 |---|---|---|
 | `POST /v1/deploy-tokens/github` | anyone with a GitHub OIDC token | Trade it for a deploy token |
 | `POST /v1/github/webhook` | GitHub (signed with the App's secret) | Installations; pull requests closing (old previews) |
-| `POST /v1/projects/{slug}/deployments` | deployers | Announce a deployment |
-| `PUT …/deployments/{id}/site`, `…/worker`, `POST …/image` | deployers | What it ships |
+| `GET /v1/projects/{slug}/build-env` | deploy runs, operators | The variables a build gets, secrets marked |
+| `POST /v1/projects/{slug}/bundles` | deployers | Ship a `.floor` file: every target in it deploys |
+| `GET /v1/projects/{slug}/bundles[/{release}]` | deployers | The kept `.floor` files; one to download |
+| `POST /v1/projects/{slug}/deployments` | deployers | Announce one deployment (without a `.floor` file) |
+| `PUT …/deployments/{id}/site`, `…/worker` | deployers | What it ships |
 | `GET /v1/projects/{slug}/deployments[/{id}]` | deployers | History, one with its log |
 | `POST …/deployments/{id}/activate` | deployers | Roll back |
 | `DELETE /v1/projects/{slug}/previews/{pr}` | deployers | Remove a pull request's old previews |
@@ -262,4 +316,6 @@ socket = "unix:///run/podman/podman.sock"   # unset: Podman's socket if there is
 ## Not built yet
 
 - **Building inside Floor.** CI builds everything.
-- **A released `floor` binary.** The workflow installs the CLI with cargo for now.
+- **Idle environments:** stopping a staging backend when it's idle, and starting it on its next
+  request or trigger.
+- **Outbound limits** per app (only the hosts it lists), and `cpu` from floor.toml.

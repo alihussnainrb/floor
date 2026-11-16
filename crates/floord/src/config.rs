@@ -43,6 +43,8 @@ pub struct Config {
     #[serde(default)]
     pub webhooks: WebhooksSection,
     #[serde(default)]
+    pub packages: PackagesSection,
+    #[serde(default)]
     pub deploys: DeploysSection,
     /// The container engine floord drives (apps, previews, map daemons).
     #[serde(default)]
@@ -53,13 +55,15 @@ pub struct Config {
     pub log: LogConfig,
 }
 
-/// Inlights Maps: the version 1 maps API on its own hostnames.
+/// Inlights Maps: the version 1 maps API, on Floor's own hostname under `/maps`
+/// (`https://floor.inlights.ai/maps/v1/…`), and on any hostnames of its own.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct MapsSection {
-    /// Answered with the maps API, e.g. `["maps.inlights.ai"]`; empty turns it off.
+    /// Also answered with the maps API, whole, e.g. `["maps.inlights.ai"]`; usually empty.
     pub hostnames: Vec<String>,
-    /// What the style's URLs start with; default `https://<first hostname>`.
+    /// What the style's URLs start with; default `https://<first hostname>`, or with no
+    /// hostnames `<server.public_url>/maps`.
     pub public_url: Option<String>,
     /// The map data: a version directory, or one holding `current` (see floor-maps' data module).
     pub data_dir: Option<PathBuf>,
@@ -105,7 +109,24 @@ pub struct ContainersSection {
     pub socket: Option<String>,
 }
 
-/// Deploys from CI: sites, container apps and workers, with previews per pull request.
+/// Floor's own package registries (Cargo and npm) at /packages/.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct PackagesSection {
+    /// npm scopes published here; everything else installs from npmjs.
+    pub npm_scopes: Vec<String>,
+}
+
+impl Default for PackagesSection {
+    fn default() -> Self {
+        Self {
+            npm_scopes: vec!["@inlights".into()],
+        }
+    }
+}
+
+/// Deploys from CI: `.floor` releases holding sites, apps and workers. Apps run as sandboxed
+/// systemd services (`floor-app@.service`), not containers.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct DeploysSection {
@@ -114,12 +135,12 @@ pub struct DeploysSection {
     pub preview_domain: Option<String>,
     /// `https` when the gateway serves the hostnames with certificates.
     pub scheme: String,
-    /// Run apps on this Docker network (floord in compose); unset publishes them on 127.0.0.1.
-    pub docker_network: Option<String>,
-    /// Ask Docker to run apps at all.
+    /// Run apps at all.
     pub apps: bool,
-    /// Credentials for private images.
-    pub registries: Vec<RegistryAuth>,
+    /// Each app release's files (default `apps`, under floord's working folder).
+    pub apps_dir: PathBuf,
+    /// The `.floor` files kept per project (default `releases`).
+    pub releases_dir: PathBuf,
     /// The audience CI asks GitHub for; default server.public_url.
     pub github_audience: Option<String>,
     /// The Floor GitHub App: check runs, deployments and PR comments, and its webhook.
@@ -141,21 +162,14 @@ fn default_github_api() -> String {
     "https://api.github.com".into()
 }
 
-#[derive(Debug, Deserialize)]
-pub struct RegistryAuth {
-    pub server: String,
-    pub username: String,
-    pub password: Redacted,
-}
-
 impl Default for DeploysSection {
     fn default() -> Self {
         Self {
             preview_domain: None,
             scheme: "https".into(),
-            docker_network: None,
             apps: true,
-            registries: Vec::new(),
+            apps_dir: "apps".into(),
+            releases_dir: "releases".into(),
             github_audience: None,
             github_app: None,
         }

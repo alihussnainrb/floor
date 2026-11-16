@@ -56,6 +56,17 @@ install_floord() {
     fi
     install -m 0644 "$here/systemd/floord.service" /etc/systemd/system/floord.service
     install -m 0755 "$here/floor-deploy" /usr/local/sbin/floor-deploy
+    # Apps: each deployment a sandboxed floor-app@ instance, which floord (as floor) may start
+    # and stop, and no other unit.
+    install -m 0644 "$here/systemd/floor-app@.service" /etc/systemd/system/floor-app@.service
+    install -d -m 0755 /etc/polkit-1/rules.d
+    install -m 0644 "$here/config/floor-apps.rules" /etc/polkit-1/rules.d/50-floor-apps.rules
+    # The engine: framework backends connect to it at /run/floor/link.sock.
+    if [ -f /etc/floor/floord.toml ] && ! grep -q '^\[engine\]' /etc/floor/floord.toml; then
+        printf '\n# Framework backends connect here (docs/engine.md).\n[engine]\nlisten = "unix:/run/floor/link.sock"\n' \
+            >> /etc/floor/floord.toml
+    fi
+    systemctl daemon-reload
 }
 
 # Restart floord and wait for it to answer; put the previous binary back if it doesn't.

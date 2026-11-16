@@ -21,6 +21,7 @@ base64.workspace = true
 clap.workspace = true
 dirs.workspace = true
 flate2 = "1.1.11"
+floor-bundle.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 hmac.workspace = true

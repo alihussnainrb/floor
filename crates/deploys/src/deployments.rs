@@ -203,9 +203,9 @@ fn check_spec(t: &DeployTargetSpec) -> Result<DeployKind> {
             t.name
         ))
     })?;
-    if kind == DeployKind::App && t.port.is_none() {
+    if kind == DeployKind::App && t.run.as_deref().is_none_or(|r| r.trim().is_empty()) {
         return Err(Error::invalid(format!(
-            "app {}: say the port it listens on",
+            "app {}: say how to start it (`run`, e.g. ./sac-api); it listens on $PORT",
             t.name
         )));
     }
@@ -257,15 +257,36 @@ pub async fn create(
         .as_deref()
         .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
         .filter(|h| !h.is_empty());
+    // A mount: `host/api`. The hostname part is the project's; the path goes to the route.
+    let mount = match hostname.as_deref() {
+        Some(h) => {
+            let (host, prefix) = routing::split_mount(h)?;
+            if kind == DeployKind::Site && prefix != "/" {
+                return Err(Error::invalid(format!(
+                    "site {}: a site serves a whole hostname; mount apps under a path",
+                    input.target.name
+                )));
+            }
+            Some((host.to_owned(), prefix))
+        }
+        None => None,
+    };
     // floor.toml names production's address; an environment serves the same target at its own
     // (`staging.sac.example` for `sac.example`), unless floor.toml already names one of its own.
-    if let Some(h) = hostname.as_deref()
-        && project.parent.is_some()
-        && !project.hostnames.iter().any(|x| x == h)
-    {
-        hostname = Some(format!("{}.{h}", project.environment));
+    if let Some((host, prefix)) = &mount {
+        let host = if project.parent.is_some() && !project.hostnames.iter().any(|x| x == host) {
+            format!("{}.{host}", project.environment)
+        } else {
+            host.clone()
+        };
+        hostname = Some(if prefix == "/" {
+            host
+        } else {
+            format!("{host}{prefix}")
+        });
     }
-    if let Some(h) = &hostname {
+    if let Some(addr) = &hostname {
+        let h = routing::split_mount(addr)?.0;
         let owner: Option<Uuid> =
             sqlx::query_scalar("SELECT project_id FROM core.project_hostnames WHERE hostname = $1")
                 .bind(h)
@@ -285,7 +306,7 @@ pub async fn create(
     }
     let settings = json!({
         "spa": input.target.spa,
-        "port": input.target.port,
+        "run": input.target.run,
         "health_path": input.target.health_path,
         "memory_mb": input.target.memory_mb,
     });
@@ -541,7 +562,7 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
     let mut worker = None;
     let previous_container: Option<String> = match p.kind {
         DeployKind::App => sqlx::query_scalar(
-            "SELECT d.artifact->>'container' FROM deploys.active a
+            "SELECT d.artifact->>'unit' FROM deploys.active a
                JOIN deploys.deployments d ON d.id = a.deployment_id
               WHERE a.target_id = $1 AND a.environment = $2 AND a.pr = $3 AND d.id <> $4",
         )
@@ -557,26 +578,20 @@ async fn serve_plan(s: &DeploysState, p: &Plan, new_container: &mut Option<Strin
     match p.kind {
         DeployKind::Site => {}
         DeployKind::App => {
-            let image = p.artifact["image"]
-                .as_str()
-                .ok_or_else(|| Error::invalid("no image yet"))?;
             let started = apps::start(
                 s,
                 p.id,
                 &p.project,
                 p.project_id,
-                &p.target,
                 &p.environment,
-                p.pr,
-                image,
                 &p.settings,
             )
             .await?;
             upstream = Some(started.upstream.clone());
-            *new_container = Some(started.container.clone());
+            *new_container = Some(started.unit.clone());
             sqlx::query("UPDATE deploys.deployments SET artifact = artifact || $2 WHERE id = $1")
                 .bind(p.id)
-                .bind(json!({"container": started.container}))
+                .bind(json!({"unit": started.unit, "port": started.port}))
                 .execute(&s.db)
                 .await?;
         }
@@ -819,31 +834,41 @@ pub async fn upload_worker(
 }
 
 /// Apps: the image CI pushed. Pulling and starting continue in the background.
-pub async fn deploy_image(
+/// Apps: the app's part of a `.floor` release (a `.tar.gz` of its folder). It's unpacked for
+/// this deployment and the answer goes back at once; starting it and going live follow, in the
+/// deployment's log.
+pub async fn deploy_app(
     s: &DeploysState,
     slug: &str,
     id: Uuid,
-    image: &str,
+    part: &std::path::Path,
+    release: &str,
 ) -> Result<Deployment> {
-    let image = image.trim();
-    if image.is_empty() || image.contains(char::is_whitespace) {
-        return Err(Error::invalid(
-            "image is a reference like ghcr.io/inlights/sl-api:3f2c1ab",
+    if !s.has_apps() {
+        return Err(Error::conflict(
+            "apps are off on this Floor (see floord's log)",
         ));
-    }
-    if !s.has_docker() {
-        return Err(Error::conflict("apps are off: floord can't reach Docker"));
     }
     let p = plan(s, slug, id).await?;
     claim(s, &p, DeployKind::App).await?;
+    if let Err(e) = apps::install(s, id, part).await {
+        fail(s, id, &e).await;
+        return Err(e);
+    }
     sqlx::query("UPDATE deploys.deployments SET artifact = $2 WHERE id = $1")
         .bind(id)
-        .bind(json!({"image": image}))
+        .bind(json!({"release": release}))
         .execute(&s.db)
         .await?;
     let (s2, slug2) = (s.clone(), slug.to_owned());
     tokio::spawn(async move {
-        let r = async { go_live(&s2, &plan(&s2, &slug2, id).await?).await }.await;
+        let r = async {
+            let p = plan(&s2, &slug2, id).await?;
+            go_live(&s2, &p).await?;
+            apps::prune(&s2, p.target_id).await;
+            Ok::<_, Error>(())
+        }
+        .await;
         if let Err(e) = r {
             fail(&s2, id, &e).await;
         }
@@ -906,7 +931,8 @@ pub async fn promote(
     let new_id = Uuid::now_v7();
     let mut artifact = p.artifact.clone();
     if let Some(o) = artifact.as_object_mut() {
-        o.remove("container");
+        o.remove("unit");
+        o.remove("port");
         o.remove("worker");
         o.remove("version");
     }
@@ -971,7 +997,7 @@ pub async fn remove_target(s: &DeploysState, slug: &str, name: &str) -> Result<u
         routing::unserve(s, target_id, environment, *pr).await?;
         match kind.as_str() {
             "app" => {
-                if let Some(c) = artifact["container"].as_str() {
+                if let Some(c) = artifact["unit"].as_str() {
                     apps::stop(s, c).await;
                 }
             }
@@ -1027,7 +1053,7 @@ pub async fn remove_previews(
         routing::unserve(s, *target_id, "preview", pr).await?;
         match kind.as_str() {
             "app" => {
-                if let Some(c) = artifact["container"].as_str() {
+                if let Some(c) = artifact["unit"].as_str() {
                     apps::stop(s, c).await;
                 }
             }

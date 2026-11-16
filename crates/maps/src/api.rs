@@ -1,5 +1,5 @@
-//! The version 1 maps API, answered for the maps hostnames before anything else in floord sees
-//! the request. A key comes in the `X-Inlights-Key` header, as `?key=`, or as the path prefix
+//! The version 1 maps API, answered on Floor's own hostname under `/maps` and on the maps
+//! hostnames, before anything else in floord sees the request. A key comes in the `X-Inlights-Key` header, as `?key=`, or as the path prefix
 //! `/v1/k/{key}/…` (what the style's own URLs use, since a map cannot add headers). A Floor
 //! operator's bearer token works too: the console's map sees every layer.
 
@@ -32,10 +32,11 @@ use crate::{MapsState, sprite};
 #[derive(Clone)]
 struct KeyFromPath(String);
 
-/// Answers the maps hostnames with the maps API; everything else goes on to floord.
+/// Answers the maps API: everything on a maps hostname, and `/maps/v1/…` and `/maps/healthz` on
+/// Floor's own hostname (with `/maps` taken off). Everything else goes on to floord.
 pub async fn serve(
     State((s, router)): State<(MapsState, Router)>,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Response {
     let host = req
@@ -50,13 +51,30 @@ pub async fn serve(
         })
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if s.config.hostnames.is_empty() || !s.serves(&host) {
+    if s.serves(&host) {
+        // The whole hostname is the maps API.
+    } else if s.serves_under_prefix(&host)
+        && let Some(uri) = unprefixed(req.uri())
+    {
+        *req.uri_mut() = uri;
+    } else {
         return next.run(req).await;
     }
     match router.oneshot(req).await {
         Ok(r) => r,
         Err(never) => match never {},
     }
+}
+
+/// `/maps/v1/…` and `/maps/healthz` without `/maps`, with the query kept; `None` for anything
+/// else under `/maps`, which is the console's.
+fn unprefixed(uri: &Uri) -> Option<Uri> {
+    let rest = uri.path().strip_prefix(crate::PREFIX)?;
+    if !(rest == "/healthz" || rest.starts_with("/v1/")) {
+        return None;
+    }
+    let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    format!("{rest}{query}").parse().ok()
 }
 
 /// Everything a maps hostname answers.

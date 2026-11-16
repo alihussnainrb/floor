@@ -13,6 +13,8 @@ import { DeploysList } from '@/pages/deploys/DeploysList'
 import { DeviceDetail } from '@/pages/devices/DeviceDetail'
 import { DevicesFleet } from '@/pages/devices/DevicesFleet'
 import { Backups } from '@/pages/floor/Backups'
+import { PackageDetailPage } from '@/pages/floor/PackageDetail'
+import { Packages } from '@/pages/floor/Packages'
 import { FloorHome } from '@/pages/floor/FloorHome'
 import { Gateway } from '@/pages/floor/Gateway'
 import { NewProject } from '@/pages/floor/NewProject'
@@ -101,6 +103,8 @@ export function App() {
         />
         <Route path="people/:id" element={<UserDetail />} />
         <Route path="backups" element={<Backups />} />
+        <Route path="packages" element={<Packages />} />
+        <Route path="packages/view/:registry/:name" element={<PackageDetailPage />} />
         <Route
           path="jobs"
           element={

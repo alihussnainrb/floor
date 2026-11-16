@@ -47,6 +47,45 @@ deploy          dev compose and service configs; deploy/server: the production s
 docs            architecture and runbooks
 ```
 
+## Install the floor CLI
+
+`floor` is built for Linux (x86_64 and aarch64; glibc 2.35+, so Ubuntu 22.04, Debian 12 or
+newer), macOS (Apple silicon) and Windows (x86_64), and published as this repo's GitHub releases
+(tags `cli-v*`). The repo is private, so sign in to GitHub first: `gh auth login`, or set
+`GH_TOKEN` to a token that can read it.
+
+Linux and macOS:
+
+```bash
+gh api repos/inlights3/floor/contents/deploy/install-floor.sh -H "Accept: application/vnd.github.raw" | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+gh api repos/inlights3/floor/contents/deploy/install-floor.ps1 -H "Accept: application/vnd.github.raw" | Out-String | Invoke-Expression
+```
+
+From a checkout it's `sh deploy/install-floor.sh`, or on Windows
+`powershell -ExecutionPolicy Bypass -File deploy\install-floor.ps1`.
+
+The installer downloads the newest release, checks it against the release's `SHA256SUMS`, puts
+`floor` in `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\floor`) and adds that folder to
+your PATH. Open a new terminal and run `floor --version`.
+
+- **Upgrade:** run the same command again.
+- **A given version** (also to go back to one): add `-s -- --version 0.2.0` after `sh`. On
+  Windows, pass `-Version 0.2.0` to the script, or set `$env:FLOOR_VERSION = "0.2.0"` before the
+  `Invoke-Expression` line.
+- **Remove:** delete the `floor` file (`floor.exe` on Windows).
+- **Anything else** (Intel Macs, Alpine and other musl Linux): build it with cargo:
+  `cargo install --locked --git https://github.com/inlights3/floor floor-cli`.
+
+**Releasing a new version:** set `version` under `[workspace.package]` in `Cargo.toml` (floor-cli
+uses it), merge, then push a tag such as `cli-v0.2.0`. The `cli-release` workflow builds the
+four binaries and attaches them, with `SHA256SUMS`, to that tag's release. A version with a dash
+(`cli-v0.2.0-rc.1`) is a prerelease, which installers only take when asked for it by name.
+
 ## Run it locally
 
 You need Rust (stable), Bun (for the console) and Docker.
@@ -81,18 +120,19 @@ You need Rust (stable), Bun (for the console) and Docker.
    ```
 
 4. Log the CLI in with the dev admin token from `deploy/floord.dev.toml`, then create a
-   project.
+   project. These use the installed `floor` (above); to try this checkout's own CLI, put
+   `cargo run -p floor-cli --` where they say `floor`.
 
    ```bash
-   echo floor-dev-admin-token-change-me-0000 | cargo run -p floor-cli -- login
+   echo floor-dev-admin-token-change-me-0000 | floor login
    ```
 
    ```bash
-   cargo run -p floor-cli -- projects create sl --name "Street Lights" --host street-lights.inlights.ai
+   floor projects create sl --name "Street Lights" --host street-lights.inlights.ai
    ```
 
    ```bash
-   echo s3cret | cargo run -p floor-cli -- secrets set sl SMTP_PASSWORD
+   echo s3cret | floor secrets set sl SMTP_PASSWORD
    ```
 
 5. Create your own operator account, so you can stop using the admin token. Either sign in to
@@ -100,13 +140,13 @@ You need Rust (stable), Bun (for the console) and Docker.
    *Platform operator*), or from the CLI (it prompts for a password):
 
    ```bash
-   cargo run -p floor-cli -- users create --email you@inlights.ai --name "Your Name" --org inlights --operator --password
+   floor users create --email you@inlights.ai --name "Your Name" --org inlights --operator --password
    ```
 
    Then sign in to the console with your email, or point the CLI at your account:
 
    ```bash
-   cargo run -p floor-cli -- login --email you@inlights.ai
+   floor login --email you@inlights.ai
    ```
 
 6. Once: create the dev bucket in Garage and import floord's dev key (blob storage).
@@ -152,7 +192,7 @@ variables, with `__` between sections:
 | `ai.*` | `FLOORD_AI__ANTHROPIC_API_KEY`, `…__OPENAI_API_KEY`, `…__OPENAI_BASE_URL`, `…__DEFAULT_MODEL`, `…__OCR_URL`, `…__OCR_TOKEN` | no platform keys (projects bring their own), `claude-opus-5-5`, OCR off; see [docs/ai.md](docs/ai.md) |
 | `observability.metrics_days` | `FLOORD_OBSERVABILITY__METRICS_DAYS` | `7`; see [docs/observability.md](docs/observability.md) |
 | `alerts.*` | `FLOORD_ALERTS__PROJECT`, `…__WHATSAPP_TO`, `…__EMAIL_TO`, `…__EMAIL_CRITICAL_ONLY`, `…__EVERY` | console and webhooks only, critical-only email, `30s` |
-| `deploys.*` | `FLOORD_DEPLOYS__PREVIEW_DOMAIN`, `…__SCHEME`, `…__DOCKER_NETWORK`, `…__APPS`, `…__GITHUB_AUDIENCE`, `…__GITHUB_APP__APP_ID`, `…__GITHUB_APP__PRIVATE_KEY_FILE`, `…__GITHUB_APP__WEBHOOK_SECRET` | `https`, apps on 127.0.0.1, `server.public_url`; see [docs/deploys.md](docs/deploys.md) |
+| `deploys.*` | `FLOORD_DEPLOYS__PREVIEW_DOMAIN`, `…__SCHEME`, `…__APPS`, `…__APPS_DIR`, `…__RELEASES_DIR`, `…__GITHUB_AUDIENCE`, `…__GITHUB_APP__APP_ID`, `…__GITHUB_APP__PRIVATE_KEY_FILE`, `…__GITHUB_APP__WEBHOOK_SECRET` | `https`, apps on 127.0.0.1, `server.public_url`; see [docs/deploys.md](docs/deploys.md) |
 | `data.backups.repository` | `FLOORD_DATA__BACKUPS__REPOSITORY` | none (backups off); shown in the console, see [docs/backups.md](docs/backups.md) |
 | `data.blob.*` | `FLOORD_DATA__BLOB__ENDPOINT`, `…__BUCKET`, `…__ACCESS_KEY_ID`, `…__SECRET_ACCESS_KEY`, `…__REGION`, `…__PUBLIC_ENDPOINT`, `…__PROVIDER` | none (blob storage off); see [docs/data.md](docs/data.md) |
 

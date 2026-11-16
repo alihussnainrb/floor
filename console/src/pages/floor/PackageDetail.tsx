@@ -1,0 +1,137 @@
+import { ArrowLeftIcon } from 'lucide-react'
+import { Link, useParams } from 'react-router'
+
+import { CopyBlock } from '@/components/CopyBlock'
+import { useDocumentTitle } from '@/lib/media'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { errorMessage, type PackageRegistry, type PackageVersion } from '@/lib/api'
+import { paths } from '@/lib/paths'
+import { usePackage, useSetYanked } from '@/lib/queries'
+import { formatBytes, formatWhen } from '@/lib/utils'
+
+function VersionRow({
+  v,
+  tags,
+  latest,
+  onYank,
+  busy,
+}: {
+  v: PackageVersion
+  tags: string[]
+  latest: boolean
+  onYank: (yanked: boolean) => void
+  busy: boolean
+}) {
+  const isLatest = latest || tags.includes('latest')
+  const dot = v.yanked ? 'bg-warning' : isLatest ? 'bg-success' : tags.length ? 'bg-violet-500' : 'bg-border'
+  return (
+    <li className="flex gap-3.5 border-t border-divider px-5 py-3.5">
+      <span aria-hidden="true" className={`mt-1.5 size-2.5 shrink-0 rounded-full ${dot}`} />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3.5 gap-y-1.5">
+        <span className="font-mono text-sm break-all text-ink">{v.version}</span>
+        {tags.map((t) => (
+          <Badge key={t} tone={t === 'latest' ? 'success' : 'info'}>
+            {t}
+          </Badge>
+        ))}
+        {latest && !tags.includes('latest') ? <Badge tone="success">latest</Badge> : null}
+        {v.yanked ? <Badge tone="warning">Yanked</Badge> : null}
+        <span className="min-w-0 flex-[1_1_220px] text-[13px] text-subtle">
+          {formatWhen(v.published_at)} · {v.published_by} · {formatBytes(v.size)}
+        </span>
+        <Button variant="secondary" size="sm" disabled={busy} onClick={() => onYank(!v.yanked)}>
+          {v.yanked ? 'Unyank' : 'Yank'}
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+/** One package (design: "Packages, set-up first"): how to install it, then every version. */
+export function PackageDetailPage() {
+  const params = useParams()
+  const registry = (params.registry === 'npm' ? 'npm' : 'cargo') as PackageRegistry
+  const name = params.name ?? ''
+  const q = usePackage(registry, name)
+  const yank = useSetYanked(registry, name)
+  useDocumentTitle(name)
+  const d = q.data
+  const tagsOf = (version: string) =>
+    Object.entries(d?.tags ?? {})
+      .filter(([, v]) => v === version)
+      .map(([t]) => t)
+  return (
+    <>
+      <Link to={paths.packages} className="inline-flex items-center gap-1.5 self-start text-[13px] font-bold no-underline">
+        <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+        Packages
+      </Link>
+      {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
+      {yank.error ? <Alert tone="danger">{errorMessage(yank.error)}</Alert> : null}
+      {q.isPending ? <p className="m-0 text-muted-foreground">Loading…</p> : null}
+      {d ? (
+        <>
+          <Card className="flex flex-col gap-3.5 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <span className="text-xs font-extrabold tracking-wide text-accent-foreground uppercase">
+                  {registry === 'cargo' ? 'Rust crate' : 'npm package'}
+                </span>
+                <h1 className="m-0 font-mono text-[26px] font-medium break-all text-ink">{d.package.name}</h1>
+                {d.package.description ? <span className="text-[13px] text-subtle">{d.package.description}</span> : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {Object.keys(d.tags).length > 0 ? (
+                  Object.entries(d.tags).map(([t, v]) => (
+                    <Badge key={t} tone={t === 'latest' ? 'success' : 'info'}>
+                      {t} · {v}
+                    </Badge>
+                  ))
+                ) : d.package.latest ? (
+                  <Badge tone="success">latest · {d.package.latest}</Badge>
+                ) : null}
+              </div>
+            </div>
+            <CopyBlock text={d.install} label={`install ${d.package.name}`} />
+            <span className="text-[13px] text-subtle">
+              {registry === 'cargo' ? (
+                <>
+                  Sign in once with <code className="font-mono">cargo login --registry floor</code> and an access token; CI uses its deploy
+                  token.
+                </>
+              ) : (
+                <>
+                  With <code className="font-mono">FLOOR_TOKEN</code> set to your access token, or CI's deploy token.
+                </>
+              )}
+            </span>
+          </Card>
+          <Card>
+            <CardHeader className="items-center justify-between">
+              <CardTitle>Versions</CardTitle>
+              <span className="text-[13px] text-subtle">{d.versions.length}, newest first</span>
+            </CardHeader>
+            <ul className="m-0 list-none p-0">
+              {d.versions.map((v) => (
+                <VersionRow
+                  key={v.version}
+                  v={v}
+                  tags={tagsOf(v.version)}
+                  latest={registry === 'cargo' && d.package.latest === v.version}
+                  busy={yank.isPending}
+                  onYank={(yanked) => yank.mutate({ version: v.version, yanked })}
+                />
+              ))}
+            </ul>
+            <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-subtle">
+              A yanked version still installs for lockfiles that have it, but nothing new picks it.
+            </p>
+          </Card>
+        </>
+      ) : null}
+    </>
+  )
+}

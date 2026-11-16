@@ -1687,6 +1687,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "floor-bundle"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "inlights-floor-api",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+ "tempfile",
+]
+
+[[package]]
 name = "floor-cli"
 version = "0.1.0"
 dependencies = [
@@ -1696,6 +1710,7 @@ dependencies = [
  "clap",
  "dirs",
  "flate2",
+ "floor-bundle",
  "getrandom 0.4.3",
  "hex",
  "hmac",
@@ -1775,8 +1790,8 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "bollard",
  "flate2",
+ "floor-bundle",
  "floor-core",
  "floor-data",
  "floor-gateway",
@@ -2109,6 +2124,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "floor-packages"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "floor-core",
+ "floor-identity",
+ "hex",
+ "http-body-util",
+ "inlights-floor-api",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "floor-realtime"
 version = "0.1.0"
 dependencies = [
@@ -2251,6 +2290,7 @@ dependencies = [
  "floor-mqtt",
  "floor-notify",
  "floor-ops",
+ "floor-packages",
  "floor-realtime",
  "floor-releases",
  "floor-runtime",
@@ -3081,7 +3121,7 @@ dependencies = [
 
 [[package]]
 name = "inlights-floor"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -3102,7 +3142,7 @@ dependencies = [
 
 [[package]]
 name = "inlights-floor-api"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",

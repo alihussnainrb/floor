@@ -320,20 +320,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         floor_deploys::DeploysConfig {
             preview_domain: cfg.deploys.preview_domain.clone(),
             scheme: cfg.deploys.scheme.clone(),
-            docker_network: cfg.deploys.docker_network.clone(),
-            container_socket: cfg.containers.socket.clone(),
-            registries: cfg
-                .deploys
-                .registries
-                .iter()
-                .map(|r| {
-                    (
-                        r.server.clone(),
-                        r.username.clone(),
-                        r.password.expose().to_owned(),
-                    )
-                })
-                .collect(),
+            apps_dir: cfg.deploys.apps_dir.clone(),
+            releases_dir: cfg.deploys.releases_dir.clone(),
             github_audience: cfg
                 .deploys
                 .github_audience
@@ -347,6 +335,19 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         gateway.clone(),
     )?
     .with_runtime(runtime.clone());
+    // Deployed backends get the engine's link and a token for their deployment.
+    let deploys = match cfg.engine.as_ref() {
+        Some(e) => {
+            let issuer = engine.clone();
+            deploys.with_link(floor_deploys::Link {
+                address: e.listen.clone(),
+                issue: std::sync::Arc::new(move |project, project_id, deployment| {
+                    issuer.issue_token(project, project_id, Some(deployment))
+                }),
+            })
+        }
+        None => deploys,
+    };
     let deploys = match &cfg.deploys.github_app {
         Some(g) => {
             let pem = match (&g.private_key, &g.private_key_file) {
@@ -375,14 +376,26 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         db.clone(),
         identity.clone(),
         floor_maps::MapsConfig {
+            // The style's URLs: the maps hostname when there is one, else Floor's own under /maps.
             public_url: cfg.maps.public_url.clone().unwrap_or_else(|| {
                 cfg.maps
                     .hostnames
                     .first()
                     .map(|h| format!("https://{h}"))
-                    .unwrap_or_else(|| cfg.server.public_url.clone())
+                    .unwrap_or_else(|| {
+                        format!(
+                            "{}{}",
+                            cfg.server.public_url.trim_end_matches('/'),
+                            floor_maps::PREFIX
+                        )
+                    })
             }),
             hostnames: cfg.maps.hostnames.clone(),
+            own_hosts: reqwest::Url::parse(&cfg.server.public_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .into_iter()
+                .collect(),
             data_dir: cfg.maps.data_dir.clone(),
             valhalla_url: cfg.maps.valhalla_url.clone(),
             data_project: cfg.maps.data_project.clone(),
@@ -449,6 +462,12 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
 
     let app = server::app(
         server::AppParts {
+            packages: floor_packages::PackagesState {
+                db: db.clone(),
+                identity: identity.clone(),
+                public_url: cfg.server.public_url.clone(),
+                npm_scopes: cfg.packages.npm_scopes.clone(),
+            },
             ops,
             deploys,
             maps: maps.clone(),

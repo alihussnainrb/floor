@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon, PlusIcon } from 'lucide-react'
+import { PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
 
@@ -7,6 +7,7 @@ import { SecretOnce } from '@/components/SecretOnce'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { CopyBlock } from '@/components/CopyBlock'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
@@ -67,34 +68,6 @@ function setup(tool: Tool, url: string): { browser: string; browserNote: React.R
         token: `Authorization: Bearer <token>`,
       }
   }
-}
-
-function CopyBlock({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <div className="relative">
-      <pre className="m-0 rounded-lg bg-navy px-3.5 py-3 pr-20 font-mono text-[12.5px] break-all whitespace-pre-wrap text-white">
-        {text}
-      </pre>
-      <button
-        type="button"
-        aria-label={`Copy: ${label}`}
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(text)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 2000)
-          } catch {
-            // clipboard blocked: the text is selectable
-          }
-        }}
-        className="absolute top-2 right-2 flex cursor-pointer items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-xs font-semibold text-white hover:bg-white/20"
-      >
-        {copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
-        {copied ? 'Copied' : 'Copy'}
-      </button>
-    </div>
-  )
 }
 
 function ConnectCard() {

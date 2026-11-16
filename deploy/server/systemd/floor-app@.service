@@ -1,0 +1,48 @@
+# /etc/systemd/system/floor-app@.service: one deployed app (or framework backend) per instance,
+# floor-app@<deployment id>.service, started and stopped by floord. See docs/deploys.md.
+#
+# The sandbox: a throwaway user of its own, the system read-only, no home, a private /tmp, no
+# devices, no new privileges, and memory and CPU caps (floord sets MemoryMax per app). The app's
+# files are mounted read-only at /app; its variables (PORT, DATABASE_URL, the engine's link
+# token) are in a file only systemd reads.
+[Unit]
+Description=Floor app %i
+After=network-online.target postgresql.service floord.service
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/var/lib/floor/apps/%i.env
+BindReadOnlyPaths=/var/lib/floor/apps/%i:/app
+# The engine's link, for framework backends (absent when floord runs no engine).
+BindPaths=-/run/floor/link.sock
+WorkingDirectory=/app
+ExecStart=/bin/sh /app/.floor-run
+SyslogIdentifier=floor-app-%i
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+
+MemoryMax=256M
+CPUQuota=100%
+TasksMax=256
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077

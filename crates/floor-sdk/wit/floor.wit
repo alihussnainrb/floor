@@ -1,0 +1,79 @@
+/// What a Floor worker can use from its project. Workers are WASI 0.2 components
+/// (`cargo build --target wasm32-wasip2`): they serve HTTP by exporting
+/// `wasi:http/incoming-handler`, handle queue jobs (and cron schedules, which enqueue jobs) by
+/// exporting `jobs`, and call outward over `wasi:http/outgoing-handler`.
+package inlights:floor@0.1.0;
+
+/// Lines in the worker's log (`floor workers logs`, the console).
+interface log {
+    enum level {
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    write: func(level: level, message: string);
+}
+
+/// The project's durable key-value namespace (the same one as `floor kv`).
+interface kv {
+    get: func(key: string) -> result<option<list<u8>>, string>;
+    /// `ttl-secs`: delete the key after this long.
+    set: func(key: string, value: list<u8>, ttl-secs: option<u64>) -> result<_, string>;
+    delete: func(key: string) -> result<_, string>;
+    /// Keys starting with `prefix`, in order, at most `limit` (1-1000).
+    keys: func(prefix: string, limit: u32) -> result<list<string>, string>;
+}
+
+/// Settings: the worker's variables, then the project's secrets.
+interface config {
+    /// A variable set on the worker, else the project secret with that name.
+    get: func(name: string) -> option<string>;
+    /// The project's slug, e.g. `sl`.
+    project: func() -> string;
+    /// This worker's name.
+    worker: func() -> string;
+}
+
+/// The project's realtime hub: dashboards listening on `app:<name>` get the message.
+interface realtime {
+    /// `channel` is `app:<name>`; `json` is the message. Returns how many listeners got it.
+    publish: func(channel: string, json: string) -> result<u32, string>;
+}
+
+/// The project's job queues.
+interface queue {
+    /// Returns the job id.
+    enqueue: func(queue: string, json: string, delay-secs: option<u64>) -> result<string, string>;
+}
+
+/// Exported by workers that take jobs from a queue.
+interface jobs {
+    record job {
+        id: string,
+        queue: string,
+        /// The job's JSON payload.
+        payload: string,
+        /// This attempt's number, from 1.
+        attempt: u32,
+    }
+
+    /// `ok` finishes the job; an error fails this attempt and it is retried with backoff.
+    handle: func(job: job) -> result<_, string>;
+}
+
+/// Everything floord provides to a worker.
+world imports {
+    import log;
+    import kv;
+    import config;
+    import realtime;
+    import queue;
+}
+
+/// A worker with a queue trigger.
+world job-worker {
+    include imports;
+    export jobs;
+}

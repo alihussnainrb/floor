@@ -27,7 +27,7 @@ pub use wit_bindgen;
 pub mod bindings {
     wit_bindgen::generate!({
         world: "imports",
-        path: "../../wit",
+        path: "wit",
         generate_all,
     });
 }
@@ -37,7 +37,7 @@ pub mod bindings {
 pub mod bindings {
     wit_bindgen::generate!({
         world: "job-worker",
-        path: "../../wit",
+        path: "wit",
         generate_all,
         pub_export_macro: true,
         export_macro_name: "export_jobs",

@@ -1,8 +1,10 @@
 # Maps
 
-Inlights Maps runs inside floord. It answers the maps hostnames (`maps.inlights.ai`) with the
-same version 1 API that mapsd had. That contract is `docs/api.md` and `docs/layers.md` in
-`inlights-maps`, so a product changes nothing but, at most, the host.
+Inlights Maps is part of floord. Floor's own hostname answers the same version 1 API that mapsd
+had, under `/maps`: `https://floor.inlights.ai/maps/v1/style.json`. That contract is
+`docs/api.md` and `docs/layers.md` in `inlights-maps`, so a product changes nothing but its maps
+base URL (Smart Traffic's `MAPS_URL`), from `https://maps.inlights.ai` to
+`https://floor.inlights.ai/maps`. Maps need no hostname, DNS record or certificate of their own.
 
 | What | How Floor does it |
 |---|---|
@@ -19,24 +21,28 @@ same version 1 API that mapsd had. That contract is `docs/api.md` and `docs/laye
 
 ```toml
 [maps]
-hostnames = ["maps.inlights.ai"]
-public_url = "https://maps.inlights.ai"   # what the style's URLs start with
 data_dir = "/var/lib/floor/maps"          # see "Map data"
-valhalla_url = "http://valhalla:8002"     # unset: routes answer 503 not_configured
+valhalla_url = "http://127.0.0.1:8002"    # unset: routes answer 503 not_configured
 data_project = "maps"                     # whose blob storage holds map data versions
-restart = ["floor-valhalla-1"]            # restarted after switching map data
+restart = ["valhalla"]                    # restarted after switching map data
+# hostnames = ["maps.inlights.ai"]        # optional: hostnames that are the maps API, whole
+# public_url = "https://…"                # what the style's URLs start with; default
+#                                         # <server.public_url>/maps, or the first hostname
 ```
+
+- **Where it answers.** On Floor's own hostname (`server.public_url`'s), only `/maps/v1/…` and
+  `/maps/healthz` are the maps API, with `/maps` taken off. The rest of `/maps` is the
+  console's Map pages. Any `hostnames` are the maps API whole, as `maps.inlights.ai` was.
 
 - **Valhalla** runs as a Podman quadlet on a server (`valhalla.service`,
   [server.md](server.md)), or under compose's `maps` profile in development, with the 768 MB cap
   mapsd's server had. Martin and Photon are gone: floord reads the basemap itself and runs
   place search.
 
-- **The gateway** routes the hostname to floord. floord answers it before its own API sees the
-  request, since the maps API has its own `/v1`.
-- **In dev**, it's `maps.localhost`: browsers resolve any `*.localhost` to this machine, and floord
-  answers it on port 8080.
-- **`GET /healthz` on the maps host** reports:
+- **The gateway** needs nothing more: Floor's own route already reaches floord, which answers
+  `/maps/v1/…` before its own API sees the request, since the maps API has its own `/v1`.
+- **In dev**, it's `http://localhost:8080/maps`.
+- **`GET /maps/healthz`** reports:
   - whether the database answers;
   - which map data version is current;
   - whether tiles, routes and search answer.
@@ -76,9 +82,9 @@ Four tabs:
 | Keys & usage | Keys with their sites, rates and the last week's requests. You can make, rotate and revoke keys, and a new secret is shown once. A banner warns about old secrets still in their 24 hours. Also: requests a day, and linking owners to projects. |
 | Map data | The basemap, routes, search and live services. Versions can be switched, with progress, or rolled back. The signals can be seeded, and the merged icons are shown. |
 
-- **The console's map runs on the maps hostname.** It fetches the style, tiles and the live
-  stream there with the operator's own token. So in production the console needs to reach that
-  hostname, as browsers do.
+- **The console's map uses the maps API** at `/v1/maps/status`'s `public_url`
+  (`https://floor.inlights.ai/maps`). It fetches the style, tiles and the live stream there with
+  the operator's own token.
 - **The live stream** is read with `fetch` rather than EventSource, since EventSource cannot
   send the token.
 - **Without map data**, things are drawn on a plain ground.
@@ -163,25 +169,27 @@ junction controller, for example, can send the aspects it shows. It publishes to
 
 ## Moving from maps.inlights.ai
 
-1. **Set up Floor's side.**
-   - Set up `[maps]` on the Floor server.
-   - Start the `maps` compose profile.
-   - Upload the current map data version and `floor maps use` it.
-   - Link each owner to its Floor project: `floor maps link traffic stc`.
-2. **Import.** On the Floor server, run `floord maps-import --from <mapsd database URL>`, through
-   an SSH tunnel to the maps server's Postgres. This brings over:
-   - mapsd's products as owners;
-   - its keys, with their hashes, so every product's key keeps working;
-   - its layers and things, the last 30 days of history, and usage.
-3. **Check.** Check a product's map against Floor before the switch: point a test build at
-   floord's maps hostname, or send a request with `Host: maps.inlights.ai` straight to the
-   server.
-4. **Switch.** Add the gateway route for `maps.inlights.ai` to floord, then point its DNS record
-   at the Floor server.
-5. **Import again.** It is safe to run twice: things changed on Floor since are newer, so they
-   stay, and history doesn't double. This catches the writes made on mapsd during the switch.
-6. **Retire the old server.** Once mapsd's logs show no more requests, stop it and retire the
-   Lightsail instance.
+Maps live on Floor's own hostname, so `maps.inlights.ai` is not taken over: products move by
+changing their maps base URL.
+
+1. **Map data** (done 2026-11-16). Version `202610051555` was copied from the maps server into
+   `/var/lib/floor/maps/202610051555`, with `current` pointing at it and `maps.data_dir` set.
+   Without R2 there is no blob storage for `floor maps use`, so a version is copied in by hand:
+   unpack it beside the others, then point `current` at it (floord notices within 30 s).
+   That version predates shipping the place dump, and the dump its `area.json` named is no
+   longer published, so its `photon_dump` was pointed at GraphHopper's current one.
+2. **Owners and keys.** Link each owner to its Floor project (`floor maps link traffic stc`) and
+   make the product's keys in the console (Map, Keys & usage). Not imported for now: only Smart
+   Traffic uses maps (street-lights draws OpenStreetMap's own tiles).
+   - `floord maps-import --from <mapsd database URL>`, through an SSH tunnel to the maps
+     server's Postgres, still brings over mapsd's owners, keys (with their hashes), layers,
+     things, 30 days of history and usage, if a product should keep its old keys. It is safe to
+     run twice.
+3. **Switch a product.** Set its `MAPS_URL` to `https://floor.inlights.ai/maps` and its keys to
+   Floor's. Smart Traffic republishes `traffic.junctions` and `traffic.signals` itself (a full
+   sync at start), so its layers need no import.
+4. **Retire the old server.** Once mapsd's logs show no more requests, stop it and retire the
+   Lightsail instance, and remove the `maps.inlights.ai` DNS record.
 
 Neither part of mapsd's dashboard comes over:
 - **Its users.** Floor's operators and the console replace them.
