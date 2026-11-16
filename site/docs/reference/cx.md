@@ -1,0 +1,645 @@
++++
+title = "Cx"
+description = "Every method of Cx, the handle a handler reaches its caller, its database and Floor's services through, and the types those methods take and return."
++++
+
+`Cx` is the first argument of every handler. It holds the caller, the project's database and
+the connection to Floor. It is cheap to clone.
+
+```rust
+#[derive(Clone)]
+pub struct Cx { /* private */ }
+```
+
+Methods that reach Floor are `async` and return `floor::Result`. When Floor refuses or fails
+the call, the error is `Error::Floor`, which a route answers with 502. A backend that runs
+without `FLOOR_LINK` and `FLOOR_LINK_TOKEN` gets that error from every one of them. See
+[Errors](/docs/reference/errors).
+
+In a trigger handler (MQTT, a tick, a cron run, a job, a device event, a background task) there
+is no caller: `cx.user()` is a 401 error and `cx.can(…)` is `false`.
+
+## The caller
+
+### `cx.user`
+
+```rust
+pub fn user(&self) -> Result<&User>
+```
+
+Who's calling: a signed-in user or a service client. `Error::Unauthorized` (401) when nobody is.
+
+```rust
+pub struct User {
+    /// The user's id, or `client:<id>` for a service client.
+    pub sub: String,
+    /// `user`, `service` or `device`.
+    pub kind: String,
+    /// The organization's slug, when the user belongs to one.
+    pub org: Option<String>,
+    pub roles: Vec<String>,
+    /// The device's hardware id, when a device is calling (`kind` is `device`).
+    pub device: Option<String>,
+    pub email: Option<String>,
+    pub name: Option<String>,
+    /// When the token runs out (Unix seconds).
+    pub expires_at: i64,
+}
+```
+
+```rust
+let by = cx.user()?.sub.clone();
+```
+
+### `cx.org`
+
+```rust
+pub fn org(&self) -> Result<&str>
+```
+
+The caller's organization. 401 when nobody is calling, 403 when the caller isn't in an
+organization. Scope queries by it so one customer never sees another's rows.
+
+```rust
+let visits: Vec<Visit> = sqlx::query_as("select … from visits where organization = $1")
+    .bind(cx.org()?)
+    .fetch_all(cx.db())
+    .await?;
+```
+
+### `cx.device`
+
+```rust
+pub fn device(&self) -> Result<&str>
+```
+
+The calling device's hardware id, on a route marked `device`. 401 when nobody is calling, 403
+for anyone who isn't a device.
+
+### `cx.can`
+
+```rust
+pub fn can(&self, perm: &str) -> bool
+```
+
+Whether the caller's roles allow `resource:action`, as `permissions.rs` defines it. `false`
+when nobody is calling.
+
+```rust
+if cx.can("visits:remark") {
+    // show the remarks too
+}
+```
+
+### `cx.require`
+
+```rust
+pub fn require(&self, perm: &str) -> Result<()>
+```
+
+`Error::Forbidden` (403, "you may not visits:remark") unless the caller's roles allow
+`resource:action`. Use it inside a handler when the check depends on the request; for a whole
+route, `#[post(can = "…")]` does the same before the handler runs.
+
+```rust
+if body.remark.is_some() {
+    cx.require("visits:remark")?;
+}
+```
+
+### `cx.project`
+
+```rust
+pub fn project(&self) -> &str
+```
+
+The project's slug: `sac`, or `sac-staging` in an environment.
+
+## The database
+
+### `cx.db`
+
+```rust
+pub fn db(&self) -> &PgPool
+```
+
+The project's Postgres database as a sqlx `PgPool`, connected as the project's own role.
+Panics when the backend has no `DATABASE_URL`. sqlx errors convert into `floor::Error` with
+`?`: no row is a 404, a unique violation is a 409.
+
+```rust
+let visit: Visit = sqlx::query_as("select … from visits where id = $1 and organization = $2")
+    .bind(id)
+    .bind(cx.org()?)
+    .fetch_optional(cx.db())
+    .await?
+    .or_not_found()?;
+```
+
+See [The database](/docs/build/database).
+
+## Realtime and MQTT
+
+### `cx.publish`
+
+```rust
+pub async fn publish<C: Channel>(&self, _channel: C, message: &C::Message) -> Result<u32>
+```
+
+Publishes on a realtime channel declared with `floor::channel!`, on `app:<name>`. Returns how
+many listeners got it. The message type is checked against the channel's.
+
+```rust
+use crate::channels::Lanes;
+
+cx.publish(Lanes, &LaneCard { lane: 3, plate: "LEB-4821".into(), action: "open".into(), visit: 812 })
+    .await?;
+```
+
+### `cx.publish_to`
+
+```rust
+pub async fn publish_to(&self, name: &str, message: &impl Serialize) -> Result<u32>
+```
+
+Publishes on `app:<name>` without a declared channel. Returns how many listeners got it. The
+dashboard's client has no type for an undeclared channel; prefer `publish`.
+
+### `cx.mqtt_publish`
+
+```rust
+pub async fn mqtt_publish(
+    &self,
+    topic: &str,
+    payload: impl Into<Vec<u8>>,
+    retain: bool,
+) -> Result<()>
+```
+
+Publishes over MQTT inside the project's prefix: `dev-1/config` goes out on
+`<project>/dev-1/config`. With `retain`, the broker keeps the message for devices that connect
+later.
+
+```rust
+cx.mqtt_publish("gate-3/display", r#"{"text":"Welcome"}"#, false).await?;
+```
+
+See [Devices and MQTT](/docs/services/devices-and-mqtt).
+
+## Devices
+
+### `cx.command`
+
+```rust
+pub async fn command(&self, device: &str, name: &str, args: &impl Serialize) -> Result<String>
+```
+
+Sends a device a command; Floor tracks its ack. Returns the command's id. `args` is serialized
+as JSON.
+
+```rust
+let id = cx.command(&device, "open_gate", &json!({ "lane": lane, "by": by })).await?;
+```
+
+### `cx.device_info`
+
+```rust
+pub async fn device_info(&self, hardware_id: &str) -> Result<DeviceInfo>
+```
+
+One of the project's devices by hardware id: whether it's online, its health, its firmware, its
+labels. See [`DeviceInfo`](#deviceinfo).
+
+```rust
+let gate = cx.device_info("gate-3").await?;
+if !gate.online {
+    return Err(Error::conflict("gate 3 is offline"));
+}
+```
+
+### `cx.set_device_config`
+
+```rust
+pub async fn set_device_config(
+    &self,
+    hardware_id: &str,
+    set: serde_json::Map<String, serde_json::Value>,
+    remove: &[&str],
+) -> Result<DeviceConfig>
+```
+
+Changes some of a device's desired config; the keys you don't name stay. Floor publishes the
+config retained on `<device>/config`, so the device gets it now or when it next connects.
+Returns the config after the change.
+
+```rust
+let mut set = serde_json::Map::new();
+set.insert("open_seconds".into(), json!(8));
+cx.set_device_config("gate-3", set, &["night_mode"]).await?;
+```
+
+## KV
+
+The project's durable key-value namespace. Keys are strings; values are bytes, or JSON with the
+`_json` methods.
+
+### `cx.kv_get`
+
+```rust
+pub async fn kv_get(&self, key: &str) -> Result<Option<Vec<u8>>>
+```
+
+The value under `key`, or `None`.
+
+### `cx.kv_get_json`
+
+```rust
+pub async fn kv_get_json<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>>
+```
+
+The value under `key`, parsed as JSON. A value that doesn't parse as `T` is a 500.
+
+### `cx.kv_set`
+
+```rust
+pub async fn kv_set(
+    &self,
+    key: &str,
+    value: impl Into<Vec<u8>>,
+    ttl: Option<Duration>,
+) -> Result<()>
+```
+
+Sets a key. With `ttl`, it goes away after that long (at least a second).
+
+### `cx.kv_set_json`
+
+```rust
+pub async fn kv_set_json(
+    &self,
+    key: &str,
+    value: &impl Serialize,
+    ttl: Option<Duration>,
+) -> Result<()>
+```
+
+Sets a key to `value` as JSON.
+
+```rust
+cx.kv_set_json("lane:3:last-plate", &"LEB-4821", Some(Duration::from_secs(600))).await?;
+let last: Option<String> = cx.kv_get_json("lane:3:last-plate").await?;
+```
+
+### `cx.kv_delete`
+
+```rust
+pub async fn kv_delete(&self, key: &str) -> Result<()>
+```
+
+Removes a key.
+
+## Queues
+
+### `cx.enqueue`
+
+```rust
+pub async fn enqueue(&self, queue: &str, payload: &impl Serialize) -> Result<String>
+```
+
+Adds a job to one of the project's queues; returns its id. A `#[job(queue = "…")]` handler
+takes it. Queue names starting with `floor.` are Floor's own.
+
+```rust
+cx.enqueue("receipts", &Receipt { visit: 812, email: "ali@example.com".into() }).await?;
+```
+
+### `cx.enqueue_after`
+
+```rust
+pub async fn enqueue_after(
+    &self,
+    queue: &str,
+    payload: &impl Serialize,
+    delay: Option<Duration>,
+) -> Result<String>
+```
+
+Adds a job that becomes ready after `delay`; returns its id.
+
+## Secrets
+
+### `cx.secret`
+
+```rust
+pub async fn secret(&self, name: &str) -> Result<Option<String>>
+```
+
+One of the project's secrets, or `None` when it isn't set. Set them with `floor secrets set`.
+
+```rust
+let Some(key) = cx.secret("EXCISE_API_KEY").await? else {
+    return Err(Error::Floor("EXCISE_API_KEY isn't set".into()));
+};
+```
+
+## Messages
+
+### `cx.notify`
+
+```rust
+pub async fn notify(&self, message: Notification) -> Result<Sent>
+```
+
+Sends an email, a WhatsApp message or a push notification through Floor, which queues it and
+retries. Returns the message as Floor took it, usually with status `queued`. See
+[`Notification`](#notification) and [Messages](/docs/services/messages).
+
+```rust
+cx.notify(
+    Notification::email("ali@example.com")
+        .template("visit-approved")
+        .var("plate", "LEB-4821"),
+)
+.await?;
+cx.notify(Notification::whatsapp("+923001234567").text("Gate 3 is open")).await?;
+```
+
+## Files
+
+The project's blob storage, through signed URLs the caller uses directly. The bytes don't pass
+through the backend. See [Files](/docs/services/files).
+
+### `cx.upload_url`
+
+```rust
+pub async fn upload_url(&self, upload: Upload) -> Result<SignedUrl>
+```
+
+A URL the caller uploads one object to, straight to the project's blob storage. See
+[`Upload`](#upload).
+
+```rust
+let url = cx
+    .upload_url(Upload::new(format!("plates/{visit}.jpg"), size).content_type("image/jpeg"))
+    .await?;
+Ok(Json(url))
+```
+
+### `cx.download_url`
+
+```rust
+pub async fn download_url(&self, key: &str, expires: Option<Duration>) -> Result<SignedUrl>
+```
+
+A URL to download `key` from, valid for `expires`. Floor's default is an hour.
+
+### `cx.delete_blob`
+
+```rust
+pub async fn delete_blob(&self, key: &str) -> Result<()>
+```
+
+Deletes the object at `key`.
+
+## AI
+
+See [AI](/docs/services/ai).
+
+### `cx.chat`
+
+```rust
+pub async fn chat(&self, chat: Chat) -> Result<ChatAnswer>
+```
+
+Asks a model through Floor's AI module, with the project's key, limits and usage log. See
+[`Chat`](#chat).
+
+```rust
+let a = cx
+    .chat(Chat::new(format!("Summarise these visits: {list}")).system("Be brief"))
+    .await?;
+```
+
+### `cx.ocr`
+
+```rust
+pub async fn ocr(&self, image: impl Into<Vec<u8>>) -> Result<Ocr>
+```
+
+The text in a JPEG or PNG, through Floor's OCR service.
+
+```rust
+let read = cx.ocr(jpeg).await?;
+let plate = read.lines.iter().max_by(|a, b| a.confidence.total_cmp(&b.confidence));
+```
+
+## Types
+
+These live in `floor::services`. `Notification`, `Upload` and `Chat` are also at the crate root
+and in the prelude. They mirror Floor's own API with only the fields a backend needs; fields
+Floor adds to its answers are ignored.
+
+### `Notification`
+
+```rust
+pub struct Notification {
+    /// `email`, `whatsapp` or `push`.
+    pub channel: Option<String>,
+    /// An address, a phone number (E.164) or a push token, as the channel needs.
+    pub to: String,
+    pub from: Option<String>,
+    pub template: Option<String>,
+    /// `en` or `ur`.
+    pub lang: Option<String>,
+    pub vars: Map<String, Value>,
+    pub subject: Option<String>,
+    pub text: Option<String>,
+    pub html: Option<String>,
+    /// The same key again (within 30 days) sends nothing new and returns the first message.
+    pub idempotency_key: Option<String>,
+    /// Push only: JSON for the app.
+    pub data: Option<Value>,
+}
+```
+
+A message to send. Start with `email`, `whatsapp` or `push`, then give a template or a text.
+Each builder method takes `self` and returns it.
+
+| Method | Sets |
+|---|---|
+| `Notification::email(to: impl Into<String>) -> Self` | an email to an address |
+| `Notification::whatsapp(to: impl Into<String>) -> Self` | a WhatsApp message to a phone number in E.164 |
+| `Notification::push(to: impl Into<String>) -> Self` | a push notification to a push token |
+| `.template(name: impl Into<String>)` | the template to send |
+| `.var(name: impl Into<String>, value: impl Serialize)` | one template variable |
+| `.lang(lang: impl Into<String>)` | the template's language, `en` or `ur` |
+| `.subject(s: impl Into<String>)` | an email's subject, without a template |
+| `.text(s: impl Into<String>)` | the text, without a template |
+| `.html(s: impl Into<String>)` | an email's HTML, without a template |
+| `.idempotency_key(k: impl Into<String>)` | a key that makes sending again a no-op for 30 days |
+| `.data(v: impl Serialize)` | JSON for the app, on a push |
+
+`from` has no builder method; set the field.
+
+```rust
+Notification::email("ali@example.com")
+    .template("visit-approved")
+    .lang("ur")
+    .var("plate", "LEB-4821")
+    .var("gate", 3)
+    .idempotency_key(format!("visit-approved-{visit}"))
+```
+
+### `Sent`
+
+```rust
+pub struct Sent {
+    pub id: String,
+    pub channel: String,
+    /// `queued`, `sent`, `delivered`, … (usually `queued` at first).
+    pub status: String,
+}
+```
+
+A message Floor took: it is queued and sent, with retries, by Floor's messaging service.
+
+### `Upload`
+
+```rust
+pub struct Upload {
+    pub key: String,
+    pub size: Option<u64>,
+    pub content_type: Option<String>,
+    /// Seconds; Floor's default is 900.
+    pub expires_in: Option<u64>,
+}
+```
+
+An upload URL's terms. The upload must be exactly `size` bytes, which count toward the
+project's quota, and, with `content_type`, send that type.
+
+| Method | Sets |
+|---|---|
+| `Upload::new(key: impl Into<String>, size: u64) -> Self` | the key and the exact size |
+| `.content_type(t: impl Into<String>)` | the type the upload must send |
+| `.expires_in(d: std::time::Duration)` | how long the URL works (at least a second) |
+
+### `SignedUrl`
+
+```rust
+pub struct SignedUrl {
+    pub url: String,
+    pub method: String,
+    pub headers: BTreeMap<String, String>,
+    /// RFC 3339.
+    pub expires_at: String,
+}
+```
+
+A presigned request to blob storage: send `method` to `url` with `headers`.
+
+### `DeviceInfo`
+
+```rust
+pub struct DeviceInfo {
+    pub hardware_id: String,
+    pub name: String,
+    pub kind: String,
+    /// `pending`, `approved` or `revoked`.
+    pub status: String,
+    /// Connected to Floor's broker now.
+    pub online: bool,
+    pub last_seen_at: Option<String>,
+    pub firmware_version: Option<String>,
+    /// What it last published on its `health` topic.
+    pub health: Option<Value>,
+    pub labels: Map<String, Value>,
+}
+```
+
+One of the project's devices, as Floor knows it.
+
+### `DeviceConfig`
+
+```rust
+pub struct DeviceConfig {
+    pub device: String,
+    pub version: i32,
+    pub desired: Map<String, Value>,
+    pub reported: Option<Map<String, Value>>,
+}
+```
+
+A device's config after a change: what Floor wants it to have (`desired`, published retained)
+and what the device last reported.
+
+### `Chat`
+
+```rust
+pub struct Chat {
+    /// Floor's default model when `None`.
+    pub model: Option<String>,
+    pub system: Option<String>,
+    pub messages: Vec<ChatMessage>,
+    pub max_tokens: Option<u32>,
+    pub effort: Option<String>,
+}
+```
+
+A model call through Floor.
+
+| Method | Sets |
+|---|---|
+| `Chat::new(prompt: impl Into<String>) -> Self` | a chat with one user message |
+| `.user(content: impl Into<String>)` | adds a user message |
+| `.assistant(content: impl Into<String>)` | adds an assistant message |
+| `.system(s: impl Into<String>)` | the system prompt |
+| `.model(m: impl Into<String>)` | the model; Floor's default without it |
+| `.max_tokens(n: u32)` | the longest answer |
+
+`effort` has no builder method; set the field.
+
+### `ChatMessage`
+
+```rust
+pub struct ChatMessage {
+    /// `user` or `assistant`.
+    pub role: String,
+    pub content: String,
+}
+```
+
+### `ChatAnswer`
+
+```rust
+pub struct ChatAnswer {
+    pub text: String,
+    /// The model that answered.
+    pub model: String,
+    pub stop_reason: Option<String>,
+}
+```
+
+### `Ocr`
+
+```rust
+pub struct Ocr {
+    /// Lines joined with newlines.
+    pub text: String,
+    pub lines: Vec<OcrLine>,
+}
+```
+
+Text found in an image.
+
+### `OcrLine`
+
+```rust
+pub struct OcrLine {
+    pub text: String,
+    pub confidence: f32,
+    /// `[x0, y0, x1, y1]` in pixels.
+    #[serde(rename = "box")]
+    pub bbox: [u32; 4],
+}
+```

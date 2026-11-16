@@ -166,6 +166,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_realtime::mqtt_ws::router(parts.realtime.clone()))
         // Floor's own Cargo and npm registries (they check tokens themselves).
         .merge(floor_packages::http::registries(parts.packages))
+        // The public docs (no sign-in): pages, Markdown, llms.txt.
+        .merge(floor_docs::router())
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz).with_state(db))
         .nest("/v1", v1)

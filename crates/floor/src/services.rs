@@ -166,7 +166,7 @@ pub struct DeviceInfo {
     pub hardware_id: String,
     pub name: String,
     pub kind: String,
-    /// `pending`, `approved` or `revoked`.
+    /// `pending`, `active` or `revoked`.
     pub status: String,
     /// Connected to Floor's broker now.
     pub online: bool,

@@ -83,7 +83,7 @@ it with the binary.
 ## Keys
 
 - **A project's own key.** A project with its own provider account sets a secret:
-  `floor secrets put sac ANTHROPIC_API_KEY …` (or `OPENAI_API_KEY`). Its requests then use and
+  `floor secrets set sac ANTHROPIC_API_KEY …` (or `OPENAI_API_KEY`). Its requests then use and
   bill that key.
 - **floord's key.** Without one, floord's key from the config is used.
 - **No key.** If neither exists, the request is refused before anything is sent.

@@ -138,6 +138,20 @@ pub struct DevicesParam {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct SearchDocsParam {
+    /// Words to look for, e.g. "cron schedule" or "upload a file".
+    pub query: String,
+    /// How many pages (default 8, at most 20).
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReadDocParam {
+    /// The page's path, as search_docs gives it: e.g. "build/triggers" or "reference/cx".
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct IdParam {
     pub id: String,
 }
@@ -282,6 +296,36 @@ impl FloorMcp {
                 "Floor answered {status}: {text}"
             ))]))
         }
+    }
+
+    #[tool(
+        description = "Search Floor's docs (guides and the floor crate's reference): pages that match, with a snippet. Read one with read_doc.",
+        annotations(read_only_hint = true)
+    )]
+    async fn search_docs(
+        &self,
+        Parameters(p): Parameters<SearchDocsParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let hits = floor_docs::search(&p.query, p.limit.unwrap_or(8).clamp(1, 20) as usize);
+        let text = serde_json::to_string_pretty(&hits).unwrap_or_else(|_| "[]".into());
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+    }
+
+    #[tool(
+        description = "One page of Floor's docs as Markdown, by its path from search_docs (\"index\" for the home page).",
+        annotations(read_only_hint = true)
+    )]
+    async fn read_doc(
+        &self,
+        Parameters(p): Parameters<ReadDocParam>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(match floor_docs::page_markdown(&p.path) {
+            Some(md) => CallToolResult::success(vec![ContentBlock::text(md)]),
+            None => CallToolResult::error(vec![ContentBlock::text(format!(
+                "no docs page {:?}: search_docs gives the paths",
+                p.path
+            ))]),
+        })
     }
 
     #[tool(

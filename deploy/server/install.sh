@@ -110,8 +110,10 @@ if [ -z "$floor_host" ] && [ -f /etc/floor/floord.toml ]; then
 fi
 [ -n "$floor_host" ] || die "set FLOOR_HOST (floord's public hostname) the first time"
 # Where clients upload and download the projects' files (signed URLs to Garage, through the
-# gateway): files.<floord's domain> unless FLOOR_FILES_HOST says otherwise.
-files_host="${FLOOR_FILES_HOST:-files.${floor_host#*.}}"
+# gateway): files.<floord's hostname> (files.floor.inlights.ai, covered by a *.floor DNS record)
+# unless FLOOR_FILES_HOST says otherwise. Its own hostname, so a stored file can never act as
+# the console.
+files_host="${FLOOR_FILES_HOST:-files.$floor_host}"
 
 say "Packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -379,6 +381,11 @@ bucket = "floor"
 path_style = true
 EOF
         echo "floord.toml: blob storage on Garage, at $files_host"
+    elif grep -q '^provider = "Garage (this server)"' /etc/floor/floord.toml &&
+        ! grep -q "^public_endpoint = \"https://$files_host\"" /etc/floor/floord.toml; then
+        # The files hostname changed: Garage's section follows it.
+        sed -i -E "/^\[data\.blob\]/,/^\[/ s#^public_endpoint = \"https://[^\"]*\"#public_endpoint = \"https://$files_host\"#" /etc/floor/floord.toml
+        echo "floord.toml: blob storage now at $files_host"
     fi
 else
     echo "Garage isn't answering yet: run install.sh again once it's up (systemctl status garage)"

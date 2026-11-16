@@ -22,6 +22,7 @@ floor-releases.workspace = true
 floor-ai.workspace = true
 floor-ops.workspace = true
 floor-packages.workspace = true
+floor-docs.workspace = true
 floor-deploys.workspace = true
 floor-maps.workspace = true
 floor-mcp.workspace = true

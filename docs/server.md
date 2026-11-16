@@ -78,8 +78,9 @@ sudo FLOOR_HOST=floor.inlights.ai deploy/server/install.sh
 - **SMTP:** in `/etc/floor/floord.env`, the SMTP URL (Amazon SES's, [messaging.md](messaging.md)).
   Uncomment the line: an empty `FLOORD_…=` line still counts as set, and floord refuses to start.
 - **Blob storage** needs nothing filled in: install.sh runs Garage, adds `[data.blob]` to
-  `floord.toml` and writes its keys to `floord.env`. Point the DNS of `files.<Floor's domain>`
-  (or `FLOOR_FILES_HOST`) at the server so the gateway gets its certificate.
+  `floord.toml` and writes its keys to `floord.env`. It's reached at `files.<floord's hostname>`
+  (`files.floor.inlights.ai`; `FLOOR_FILES_HOST` for another): a `*.floor` DNS record pointing
+  at the server covers it, and every other `<name>.floor.inlights.ai` too.
 - **`floord.toml`:** in `/etc/floor/floord.toml`, `[maps]` when maps move here.
 - **pgBackRest for R2:** `/etc/pgbackrest/pgbackrest.conf`, with the keys in
   `/etc/pgbackrest/conf.d/secrets.conf`.

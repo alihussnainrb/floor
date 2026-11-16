@@ -23,6 +23,7 @@ members = [
     "crates/ops",
     "crates/deploys",
     "crates/packages",
+    "crates/docs",
     "crates/maps",
     "crates/mcp",
     "crates/floord",
@@ -57,6 +58,7 @@ floor-ai = { path = "crates/ai" }
 floor-ops = { path = "crates/ops" }
 floor-deploys = { path = "crates/deploys" }
 floor-packages = { path = "crates/packages" }
+floor-docs = { path = "crates/docs" }
 floor-maps = { path = "crates/maps" }
 floor-mcp = { path = "crates/mcp" }
 

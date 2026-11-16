@@ -99,7 +99,7 @@ floor kv delete sl config/dim
 
 One S3-compatible bucket holds every project's files under `<project>/`: Garage on the Floor
 server in production (one node, one copy, about 30 MB of memory; `install.sh` sets it up,
-reachable at `files.<Floor's domain>` through the gateway), and in development. Any other S3
+reachable at `files.<floord's hostname>`, e.g. `files.floor.inlights.ai`, through the gateway), and in development. Any other S3
 store works the same way (Cloudflare R2, say). **File bytes never go through floord**: Floor
 signs short-lived URLs and the client talks to the store directly.
 
@@ -161,8 +161,8 @@ complete (without `parts`, Floor uses every part the store has). In browsers,
 [Uppy](https://uppy.io/)'s S3 multipart plugin speaks this flow; set its `getChunkSize` to
 the `part_size` Floor answered.
 
-Uploading from a browser needs a CORS rule on the bucket for the product's origin (set it in
-R2's dashboard, or with `PutBucketCors` on Garage).
+Uploading from a browser needs a CORS rule on the bucket: install.sh sets one on the server's
+Garage (any origin, each URL being signed). Another store needs its own (R2's dashboard, say).
 
 ### Listing, deleting, lifecycle
 
