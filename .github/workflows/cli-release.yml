@@ -1,0 +1,179 @@
+name: cli-release
+
+# The floor CLI's binaries. On a cli-v* tag (or by hand), build `floor` for Linux (x86_64 and
+# aarch64, glibc 2.35+), macOS (Apple silicon) and Windows (x86_64), and attach the archives and
+# SHA256SUMS to the tag's GitHub release. deploy/install-floor.sh and deploy/install-floor.ps1
+# install from there, and so does deploy/github/floor-deploy.yml.
+#
+# Release: set the version in Cargo.toml ([workspace.package]), merge, then
+#   git tag cli-v0.2.0 && git push origin cli-v0.2.0
+# By hand (Actions › cli-release › Run workflow): give the tag. If it doesn't exist yet, it's
+# made on the commit the run was started from. A version with a dash (cli-v0.2.0-rc.1) is a
+# prerelease, which the installers skip unless asked for it by name.
+
+on:
+  push:
+    tags: ["cli-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. cli-v0.2.0 (must match the floor-cli version)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check the tag against floor-cli's version
+        id: check
+        run: |
+          case "$TAG" in
+            cli-v[0-9]*) ;;
+            *) echo "::error::The tag must look like cli-v1.2.3, not '$TAG'"; exit 1 ;;
+          esac
+          version="${TAG#cli-v}"
+          crate=$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.name == "floor-cli") | .version')
+          if [ "$version" != "$crate" ]; then
+            echo "::error::$TAG says $version, but floor-cli is $crate (Cargo.toml, [workspace.package])"
+            exit 1
+          fi
+          # Build the tag's commit if it exists; otherwise the commit this run started from (the
+          # release step makes the tag there).
+          if sha=$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}"); then :; else sha="$GITHUB_SHA"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "floor $version from $sha"
+
+  build:
+    needs: version
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built in Ubuntu 22.04, so the binaries need glibc 2.35 or newer (Ubuntu 22.04+,
+          # Debian 12+, RHEL 10+), whichever runner image GitHub has then.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            container: ubuntu:22.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            container: ubuntu:22.04
+            cross: true
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+      # aws-lc-sys: use its prebuilt NASM objects on Windows instead of needing NASM.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      # Cross-compiling to aarch64 Linux with Ubuntu's cross gcc (glibc 2.35 too).
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+      CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+      CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
+      AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+    steps:
+      - name: Install build tools (Linux)
+        if: matrix.container
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          CROSS: ${{ matrix.cross && 'gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross' || '' }}
+        run: |
+          apt-get update -q
+          # shellcheck disable=SC2086
+          apt-get install -yq --no-install-recommends ca-certificates curl git build-essential \
+            cmake perl pkg-config $CROSS
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked -p floor-cli --target "$TARGET"
+      - name: Check it runs
+        if: ${{ !matrix.cross }}
+        shell: bash
+        run: |
+          out=$("target/$TARGET/release/floor" --version)
+          echo "$out"
+          [ "$out" = "floor $VERSION" ] || { echo "::error::expected 'floor $VERSION'"; exit 1; }
+      - name: Pack (tar.gz)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -czf "dist/floor-$VERSION-$TARGET.tar.gz" -C "target/$TARGET/release" floor
+      - name: Pack (zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "target/$env:TARGET/release/floor.exe" `
+            -DestinationPath "dist/floor-$env:VERSION-$env:TARGET.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: floor-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      SHA: ${{ needs.version.outputs.sha }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: floor-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum floor-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish the release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A re-run: replace the files, keep the notes.
+            gh release upload "$TAG" dist/* --clobber
+          else
+            pre=()
+            case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+            gh release create "$TAG" dist/* "${pre[@]}" --target "$SHA" \
+              --title "floor CLI $VERSION" \
+              --notes "The floor command-line tool, $VERSION. Install or upgrade it with deploy/install-floor.sh (Linux, macOS) or deploy/install-floor.ps1 (Windows); see the README."
+          fi

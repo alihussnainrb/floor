@@ -116,13 +116,28 @@ floor build-env                               # Floor's variables for a build st
      workflow_dispatch:
    jobs:
      floor:
-       uses: inlights/workflows/.github/workflows/floor-deploy.yml@main
+       uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
        with:
          floor-url: https://floor.inlights.ai
          bun: true
    ```
+6. **The floor CLI:** the workflow downloads the released `floor` binary (the newest one;
+   pin it with `floor-version: 0.2.0`). Floor's repo is private, so give the job a token that can
+   read it: a fine-grained token with *Contents: read* on `inlights3/floor` (or a GitHub App's),
+   kept as an org or repo secret and passed as `floor-token`:
+   ```yaml
+       uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
+       with:
+         floor-url: https://floor.inlights.ai
+         bun: true
+       secrets:
+         floor-token: ${{ secrets.FLOOR_CLI_TOKEN }}
+   ```
+   Without it, the download fails with "no floor CLI release". To build the CLI from source
+   instead (minutes slower), set `floor-cli: https://github.com/inlights3/floor`.
 
-From a laptop, the same commands deploy with your own sign-in.
+From a laptop, the same commands deploy with your own sign-in (install `floor` as the
+[README](../README.md#install-the-floor-cli) says; run the installer again to upgrade).
 
 ## How a deploy goes
 
@@ -301,7 +316,6 @@ Without them floord leaves apps off (it never runs them unsandboxed on Linux).
 ## Not built yet
 
 - **Building inside Floor.** CI builds everything.
-- **A released `floor` binary.** The workflow installs the CLI with cargo for now.
 - **Idle environments:** stopping a staging backend when it's idle, and starting it on its next
   request or trigger.
 - **Outbound limits** per app (only the hosts it lists), and `cpu` from floor.toml.
