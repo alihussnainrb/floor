@@ -1,4 +1,6 @@
 import {
+  ArrowUpRightIcon,
+  BookOpenIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronsUpDownIcon,
@@ -321,6 +323,20 @@ function GroupList({
   )
 }
 
+/** Floor's docs (served by floord at /docs, outside the console), in a new tab. */
+const DOCS = '/docs'
+
+function DocsRow() {
+  return (
+    <a href={DOCS} target="_blank" rel="noopener" className={row}>
+      <BookOpenIcon className="size-[18px] shrink-0" aria-hidden="true" />
+      <span className="flex-1">Docs</span>
+      <ArrowUpRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="sr-only">, opens in a new tab</span>
+    </a>
+  )
+}
+
 function SearchField({ onSearch }: { onSearch: () => void }) {
   return (
     <button
@@ -355,6 +371,7 @@ function OpenMenu({
       <ScopeHeader scope={scope} look={look} close={close} />
       <GroupList scope={scope} look={look} badges={badges} onNavigate={onNavigate} />
       <div className="mt-2 flex shrink-0 flex-col gap-1.5 border-t border-divider pt-2.5">
+        <DocsRow />
         <SearchField onSearch={onSearch} />
         <AccountMenu variant="row" />
       </div>
@@ -461,6 +478,10 @@ function Rail({ scope, look, onUnfold, onSearch }: { scope: Scope; look: Look; o
           )
         })}
       </nav>
+      <a href={DOCS} target="_blank" rel="noopener" title="Docs" className={railButton}>
+        <BookOpenIcon className="size-5" aria-hidden="true" />
+        <span className="sr-only">Docs, opens in a new tab</span>
+      </a>
       <button type="button" onClick={onSearch} title="Search (Ctrl K)" className={railButton}>
         <SearchIcon className="size-5" aria-hidden="true" />
         <span className="sr-only">Search (Ctrl K)</span>

@@ -36,7 +36,9 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-const LOGO: &str = r##"<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1aa8c6" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 20h18M6 16h12M9 12h6"/></svg>"##;
+/// Floor's mark, as the console draws it (`FloorMark` in console/src/components/layout/ScopeSwitcher.tsx),
+/// in its colours for a dark background.
+const LOGO: &str = r##"<svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="#1aa8c6"/><rect x="24" y="4" width="16" height="16" rx="4" fill="#1aa8c6"/><rect x="44" y="4" width="16" height="16" rx="4" fill="#1aa8c6"/><rect x="4" y="24" width="16" height="16" rx="4" fill="#1aa8c6"/><rect x="24" y="24" width="16" height="16" rx="4" fill="#1aa8c6"/><rect x="44" y="24" width="16" height="16" rx="4" fill="rgba(255,255,255,0.1)"/><rect x="4" y="44" width="16" height="16" rx="4" fill="#1aa8c6"/><rect x="24" y="44" width="16" height="16" rx="4" fill="rgba(255,255,255,0.1)"/><rect x="44" y="44" width="16" height="16" rx="4" fill="rgba(255,255,255,0.1)"/></svg>"##;
 
 fn head(title: &str, description: &str, md: &str) -> String {
     format!(
@@ -49,6 +51,7 @@ fn head(title: &str, description: &str, md: &str) -> String {
 <meta name="description" content="{description}">
 <link rel="alternate" type="text/markdown" href="{md}">
 <link rel="alternate" type="text/plain" title="llms.txt" href="/docs/llms.txt">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
