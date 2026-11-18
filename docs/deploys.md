@@ -215,11 +215,14 @@ Reporting is best effort: GitHub being down never fails a deploy.
 2. **Permissions:**
    - Checks: write;
    - Deployments: write;
+   - Contents: read (to see which repos have a `floor.toml`);
    - Metadata: read.
-3. **Events:** Installation, Installation repositories (and Pull request, while old previews
-   remain).
-4. **Key:** generate a private key and give floord the App id, the key and the secret
-   (below).
+3. **Events:** GitHub sends Installation and Installation repositories to every App, so none
+   need ticking (Pull request, while old previews remain).
+4. **Key:** generate a private key (Credentials › Key pairs) and give floord the App id, the
+   key and the secret. On a server they go in `/etc/floor/floord.env`, which only root reads:
+   `FLOORD_DEPLOYS__GITHUB_APP__APP_ID`, `…__PRIVATE_KEY_FILE` (a file root owns, group
+   `floor`, mode 0640) and `…__WEBHOOK_SECRET`.
 5. **Install** it on the product repos.
 
 floord finds each repo's installation on its own and keeps it up to date from the webhook.
