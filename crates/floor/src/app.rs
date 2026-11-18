@@ -170,8 +170,8 @@ impl App {
     }
 
     /// A WebSocket on `path` for whoever `auth` lets in (`#[ws(signed_in)]`).
-    pub fn ws<H: crate::ws::WsHandler>(&mut self, path: &'static str, auth: Auth, h: H) {
-        let handler: crate::ws::WsFn = Arc::new(move |cx, socket| h.clone().call(cx, socket));
+    pub fn ws<H: crate::ws::WsHandler<A>, A>(&mut self, path: &'static str, auth: Auth, h: H) {
+        let handler: crate::ws::WsFn = Arc::new(move |cx, up| h.clone().call(cx, up));
         self.sockets.push(WsRoute {
             path,
             auth,

@@ -60,10 +60,10 @@ build-dependency whose `build` feature runs from `build.rs`:
 
 ```toml
 [dependencies]
-floor = { version = "0.5", registry = "floor" }
+floor = { version = "0.6", registry = "floor" }
 
 [build-dependencies]
-floor = { version = "0.5", registry = "floor", default-features = false, features = ["build"] }
+floor = { version = "0.6", registry = "floor", default-features = false, features = ["build"] }
 ```
 
 A build script, not a macro, because it's what lets Cargo rebuild when a handler file is added
@@ -250,8 +250,9 @@ pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
 | `grant(Access::new(email, role))`, `grant(Access::remove(email))` | a person's role in this project, inviting them when Floor doesn't know them (never an operator) |
 | `permissions()` | what the caller's roles allow (`Permissions::of_role`, `for_roles`) |
 | `register_camera(Camera::new(name, device, stream))`, `remove_camera(name)` | the project's cameras |
-| `claim_device(&claim)`, `device_token(&req, audience)` | a device's claim and token request passed on by a product API that firmware already calls; the project is the backend's own |
+| `claim_device(&claim)`, `device_token(&req, audience)` | a device's claim and token request passed on by a product API that firmware already calls; the project is the backend's own; refusals are `Error::Device(DeviceRefusal::…)` |
 | `person(email)` | a person's status and role in this project |
+| `disable_person(email)`, `enable_person(email)` | for someone whose access is this project's alone (never an operator) |
 | `download_url_as(key, filename, expires)` | a download under a file name (`Content-Disposition`) |
 
 Outbound HTTP is the crate's own client (reqwest, or any): on a Floor server the sandbox only

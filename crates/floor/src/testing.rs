@@ -51,6 +51,8 @@ pub struct FakeFloor {
     cameras: Mutex<Vec<serde_json::Value>>,
     /// People given access, by lower-case email: (role, status).
     access: Mutex<HashMap<String, (Option<String>, String)>>,
+    /// Every call fails as if Floor were down (`t.floor_unreachable`).
+    unreachable: std::sync::atomic::AtomicBool,
     answers: Mutex<std::collections::VecDeque<String>>,
     ocr_text: Mutex<String>,
     next: AtomicU64,
@@ -59,6 +61,9 @@ pub struct FakeFloor {
 impl FloorApi for FakeFloor {
     fn call(&self, call: Call) -> BoxFuture<Result<Reply, String>> {
         let n = self.next.fetch_add(1, Ordering::Relaxed);
+        if self.unreachable.load(Ordering::Relaxed) {
+            return Box::pin(async { Err("Floor is unreachable (the test said so)".to_owned()) });
+        }
         let reply = match &call {
             Call::RealtimePublish { .. } => Ok(Reply::Delivered(1)),
             Call::MqttPublish { .. } => Ok(Reply::Done),
@@ -111,7 +116,9 @@ impl FloorApi for FakeFloor {
             Call::BlobDelete { .. } => Ok(Reply::Done),
             Call::DeviceGet { device } => match self.devices.lock().unwrap().get(device) {
                 Some(d) => Ok(Reply::Json(d.to_string())),
-                None => Err(format!("no device {device:?} in project {PROJECT:?}")),
+                None => Err(format!(
+                    "not_found: no device {device:?} in project {PROJECT:?}"
+                )),
             },
             Call::DeviceConfig { device, json } => {
                 let p: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
@@ -159,14 +166,16 @@ impl FloorApi for FakeFloor {
                 };
                 match self.devices.lock().unwrap().get_mut(device) {
                     Some(d) if to == "active" && d["status"] != "pending" => Err(format!(
-                        "only pending devices can be approved; this one is {}",
+                        "conflict: only pending devices can be approved; this one is {}",
                         d["status"]
                     )),
                     Some(d) => {
                         d["status"] = to.into();
                         Ok(Reply::Json(d.to_string()))
                     }
-                    None => Err(format!("no device {device:?} in project {PROJECT:?}")),
+                    None => Err(format!(
+                        "not_found: no device {device:?} in project {PROJECT:?}"
+                    )),
                 }
             }
             Call::DeviceClaimCodes { json } => {
@@ -196,7 +205,9 @@ impl FloorApi for FakeFloor {
                     }
                 }
                 match missing {
-                    Some(name) => Err(format!("no camera {name:?} in project {PROJECT:?}")),
+                    Some(name) => Err(format!(
+                        "not_found: no camera {name:?} in project {PROJECT:?}"
+                    )),
                     None => Ok(Reply::Json(lease(
                         &format!("lease-{n}"),
                         &r["viewer"],
@@ -211,7 +222,7 @@ impl FloorApi for FakeFloor {
                 Ok(c) => {
                     let mut cams = self.cameras.lock().unwrap();
                     if cams.iter().any(|k| k["name"] == c.name.as_str()) {
-                        Err(format!("camera {:?} already exists", c.name))
+                        Err(format!("conflict: camera {:?} already exists", c.name))
                     } else {
                         let v = serde_json::json!({
                             "name": c.name, "label": c.label, "device": c.device,
@@ -231,45 +242,65 @@ impl FloorApi for FakeFloor {
                 Ok(Reply::Done)
             }
             Call::DeviceClaim { json } => {
+                // Like Floor: a new device is pending (active with a claim code); the same key
+                // again is a no-op; a revoked device that claims with a new key starts over;
+                // another key for an active or pending device is a conflict.
                 let c: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
                 let hw = c["hardware_id"].as_str().unwrap_or_default().to_owned();
-                if hw.is_empty() {
-                    Err("hardware_id is needed".into())
+                let key = c["public_key"].to_string();
+                let fresh = if c["claim_code"].is_string() {
+                    "active"
                 } else {
-                    let status = if c["claim_code"].is_string() {
-                        "active"
-                    } else {
-                        "pending"
-                    };
-                    self.devices
-                        .lock()
-                        .unwrap()
-                        .entry(hw.clone())
-                        .or_insert_with(|| {
-                            serde_json::json!({
-                                "hardware_id": hw, "name": hw, "kind": "test", "status": status,
-                                "online": false, "health": null, "labels": {},
-                                "key_fingerprint": "fp-test",
-                            })
-                        });
-                    let d = self.devices.lock().unwrap()[&hw].clone();
-                    Ok(Reply::Json(
+                    "pending"
+                };
+                let mut devices = self.devices.lock().unwrap();
+                let outcome = if hw.is_empty() {
+                    Err("hardware_id is needed".to_owned())
+                } else {
+                    match devices.get_mut(&hw) {
+                        None => {
+                            devices.insert(
+                                hw.clone(),
+                                serde_json::json!({
+                                    "hardware_id": hw, "name": hw, "kind": "test", "status": fresh,
+                                    "online": false, "health": null, "labels": {},
+                                    "key_fingerprint": fingerprint(&key), "public_key": key,
+                                }),
+                            );
+                            Ok(())
+                        }
+                        Some(d) if d["public_key"] == key.as_str() || d["public_key"].is_null() => {
+                            d["public_key"] = key.clone().into();
+                            Ok(())
+                        }
+                        Some(d) if d["status"] == "revoked" => {
+                            d["status"] = fresh.into();
+                            d["public_key"] = key.clone().into();
+                            d["key_fingerprint"] = fingerprint(&key).into();
+                            Ok(())
+                        }
+                        Some(_) => Err(format!(
+                            "conflict: {hw} is already claimed with another key"
+                        )),
+                    }
+                };
+                outcome.map(|()| {
+                    let d = &devices[&hw];
+                    Reply::Json(
                         serde_json::json!({
                             "device_id": format!("device-{hw}"), "status": d["status"],
-                            "key_fingerprint": "fp-test",
+                            "key_fingerprint": d["key_fingerprint"],
                         })
                         .to_string(),
-                    ))
-                }
+                    )
+                })
             }
             Call::DeviceToken { json, .. } => {
-                // The fake takes the hardware id as the assertion's `iss` (`<project>/<hw>`).
+                // The fake reads the device from the assertion's `iss` (`<project>/<hw>`), from a
+                // real ES256 JWT (not checking its signature) or from the bare `"test/<hw>"`.
                 let r: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-                let hw = r["assertion"]
-                    .as_str()
-                    .and_then(|a| a.rsplit_once('/'))
-                    .map(|(_, hw)| hw.to_owned())
-                    .unwrap_or_default();
+                let assertion = r["assertion"].as_str().unwrap_or_default();
+                let hw = assertion_device(assertion).unwrap_or_default();
                 match self.devices.lock().unwrap().get(&hw) {
                     Some(d) if d["status"] == "active" => Ok(Reply::Json(
                         serde_json::json!({
@@ -280,8 +311,40 @@ impl FloorApi for FakeFloor {
                         })
                         .to_string(),
                     )),
-                    Some(_) => Err("this device is waiting for approval".into()),
-                    None => Err("unauthorized".into()),
+                    Some(d) if d["status"] == "pending" => {
+                        Err("device:pending: this device is waiting for approval".into())
+                    }
+                    Some(_) => {
+                        Err("device:revoked: this device was revoked; it must claim again".into())
+                    }
+                    None => Err(
+                        "device:unauthorized: the assertion isn't valid for a device Floor knows"
+                            .into(),
+                    ),
+                }
+            }
+            Call::UserStatus { email, active } => {
+                let email = email.trim().to_lowercase();
+                let mut access = self.access.lock().unwrap();
+                match access.get_mut(&email) {
+                    None => Err(format!("not_found: Floor doesn't know {email}")),
+                    Some((role, _)) if role.is_none() => {
+                        Err(format!("conflict: {email} has no role in {PROJECT}"))
+                    }
+                    Some((role, status)) if status == "invited" && *active => Err(format!(
+                        "conflict: an invited user becomes active by using their invite link ({})",
+                        role.as_deref().unwrap_or_default()
+                    )),
+                    Some((role, status)) => {
+                        *status = if *active { "active" } else { "disabled" }.into();
+                        Ok(Reply::Json(
+                            serde_json::json!({
+                                "user_id": format!("user-{email}"), "email": email, "name": email,
+                                "status": status, "role": role, "org": null,
+                            })
+                            .to_string(),
+                        ))
+                    }
                 }
             }
             Call::UserGet { email } => {
@@ -335,6 +398,31 @@ impl FloorApi for FakeFloor {
         }
         Box::pin(async move { reply })
     }
+}
+
+/// The hardware id an assertion names: its `iss` is `<project>/<hardware_id>`.
+fn assertion_device(assertion: &str) -> Option<String> {
+    use base64::Engine;
+    let iss = match assertion.split('.').collect::<Vec<_>>()[..] {
+        [_, payload, _] => {
+            let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(payload.trim_end_matches('='))
+                .ok()?;
+            let claims: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+            claims["iss"].as_str()?.to_owned()
+        }
+        _ => assertion.to_owned(),
+    };
+    iss.rsplit_once('/').map(|(_, hw)| hw.to_owned())
+}
+
+fn fingerprint(key: &str) -> String {
+    use sha2::Digest;
+    hex_of(&sha2::Sha256::digest(key.as_bytes())[..8])
+}
+
+fn hex_of(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn lease(id: &str, viewer: &serde_json::Value, cameras: Vec<serde_json::Value>) -> String {
@@ -724,18 +812,19 @@ impl TestApp {
                 });
             }
         };
+        let io_tx = match crate::ws::open(handler, cx, params, query, path.to_owned()).await {
+            crate::ws::Opened::Accepted(io_tx) => io_tx,
+            crate::ws::Opened::Refused(r) => {
+                return Err(TestResponse {
+                    status: r.status,
+                    headers: r.headers,
+                    body: r.body,
+                });
+            }
+        };
         let (server, client) = tokio::io::duplex(64 * 1024);
-        let query = query.to_owned();
-        tokio::spawn(async move {
-            let socket = crate::ws::Socket::new(
-                server,
-                tokio_tungstenite::tungstenite::protocol::Role::Server,
-                params,
-                &query,
-            )
-            .await;
-            let _ = handler(cx, socket).await;
-        });
+        let server: Box<dyn crate::ws::Io> = Box::new(server);
+        let _ = io_tx.send(server);
         let socket = crate::ws::Socket::new(
             client,
             tokio_tungstenite::tungstenite::protocol::Role::Client,
@@ -806,6 +895,33 @@ impl TestApp {
             "name": name, "label": label, "device": "cam-device", "status": "live",
             "on_demand": true, "record": false, "readers": 0,
         }));
+    }
+
+    /// From now on every call to Floor fails as it does when Floor is down (`Error::Floor`, a
+    /// 502); `false` brings it back.
+    pub fn floor_unreachable(&self, down: bool) {
+        self.floor.unreachable.store(down, Ordering::Relaxed);
+    }
+
+    /// A person's Floor status (`invited`, `active`, `disabled`), as `cx.person` reports it:
+    /// `active` once they've used their invite link. They must have been given access first.
+    pub fn set_person_status(&self, email: &str, status: &str) {
+        if let Some((_, s)) = self
+            .floor
+            .access
+            .lock()
+            .unwrap()
+            .get_mut(&email.trim().to_lowercase())
+        {
+            *s = status.to_owned();
+        }
+    }
+
+    /// Revokes a device in the fake Floor, as an operator would.
+    pub fn revoke_device(&self, hardware_id: &str) {
+        if let Some(d) = self.floor.devices.lock().unwrap().get_mut(hardware_id) {
+            d["status"] = "revoked".into();
+        }
     }
 
     /// A person's role in the project after `cx.grant`: `Some(None)` when they were given

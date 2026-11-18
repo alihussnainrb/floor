@@ -18,6 +18,47 @@ pub enum Error {
     Floor(String),
     /// 500: a bug or an outage; logged, and the caller sees only "internal error".
     Internal(anyhow::Error),
+    /// A device's token request refused: 401 or 403, by why.
+    Device(DeviceRefusal),
+}
+
+/// Why Floor gave a device no token (`cx.device_token`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceRefusal {
+    /// A bad, expired or misaddressed assertion, or a device Floor doesn't know: 401.
+    Unauthorized,
+    /// Claimed and waiting for an approval: 403.
+    Pending,
+    /// Revoked; it must claim again: 403.
+    Revoked,
+}
+
+impl DeviceRefusal {
+    pub fn status(self) -> u16 {
+        match self {
+            Self::Unauthorized => 401,
+            Self::Pending | Self::Revoked => 403,
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Unauthorized => "the assertion isn't valid for a device Floor knows",
+            Self::Pending => "this device is waiting for approval",
+            Self::Revoked => "this device was revoked; it must claim again",
+        }
+    }
+
+    /// From floord's `device:<code>: …` answer.
+    pub(crate) fn from_floor(m: &str) -> Option<Self> {
+        let code = m.strip_prefix("device:")?.split(':').next()?;
+        match code {
+            "unauthorized" => Some(Self::Unauthorized),
+            "pending" => Some(Self::Pending),
+            "revoked" => Some(Self::Revoked),
+            _ => None,
+        }
+    }
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -49,6 +90,7 @@ impl Error {
             Self::Conflict(_) => 409,
             Self::Floor(_) => 502,
             Self::Internal(_) => 500,
+            Self::Device(r) => r.status(),
         }
     }
 }
@@ -63,6 +105,7 @@ impl fmt::Display for Error {
             | Self::Conflict(m)
             | Self::Floor(m) => f.write_str(m),
             Self::Internal(e) => write!(f, "{e:#}"),
+            Self::Device(r) => f.write_str(r.message()),
         }
     }
 }

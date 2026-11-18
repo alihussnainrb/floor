@@ -13,9 +13,25 @@
 //!     Ok(())
 //! }
 //! ```
+//!
+//! A handler that takes an [`Upgrade`] instead decides before the upgrade: it reads the query and
+//! the caller, then accepts, or returns an error that is the HTTP answer (a 403, a 400):
+//!
+//! ```ignore
+//! #[ws(signed_in)]
+//! pub async fn ws(cx: Cx, up: Upgrade) -> Result<()> {
+//!     let o: Options = up.query()?;
+//!     if !o.lanes.iter().all(|l| cx.can(&format!("lanes:{l}"))) {
+//!         return Err(Error::forbidden("not your lanes"));
+//!     }
+//!     let mut socket = up.accept().await?;
+//!     …
+//! }
+//! ```
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -26,7 +42,8 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
 use crate::handler::BoxFuture;
-use crate::{Cx, Error, Result};
+use crate::{Cx, Error, IntoResponse, Result};
+use tokio::sync::oneshot;
 
 /// What the socket runs over: the upgraded HTTP connection, or a pipe in tests.
 pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
@@ -139,20 +156,126 @@ fn gone(e: tokio_tungstenite::tungstenite::Error) -> Error {
     Error::Internal(anyhow::anyhow!("the socket is gone: {e}"))
 }
 
-pub(crate) type WsFn = Arc<dyn Fn(Cx, Socket) -> BoxFuture<Result<()>> + Send + Sync>;
-
-/// What `App::ws` takes: `async fn(Cx, Socket) -> Result<()>`.
-pub trait WsHandler: Clone + Send + Sync + 'static {
-    fn call(self, cx: Cx, socket: Socket) -> BoxFuture<Result<()>>;
+/// A WebSocket request not yet upgraded: read its query and the caller, then
+/// [`accept`](Self::accept) it, or return an error, which is the HTTP answer instead.
+pub struct Upgrade {
+    params: Vec<(String, String)>,
+    query: String,
+    role: Role,
+    accept: Option<oneshot::Sender<oneshot::Sender<Box<dyn Io>>>>,
+    accepted: Arc<AtomicBool>,
 }
 
-impl<F, Fut> WsHandler for F
+impl Upgrade {
+    /// A path parameter: `id` for `api/rooms/[id]/live.rs`.
+    pub fn param(&self, name: &str) -> Option<&str> {
+        self.params
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The request's query string, without `access_token`.
+    pub fn query_string(&self) -> &str {
+        &self.query
+    }
+
+    /// The query, parsed the way a route's `Query<T>` is (repeated keys fill a `Vec`).
+    pub fn query<T: DeserializeOwned>(&self) -> Result<T> {
+        crate::handler::parse_query(&self.query)
+    }
+
+    /// Answers 101 and gives the socket.
+    pub async fn accept(mut self) -> Result<Socket> {
+        let ask = self
+            .accept
+            .take()
+            .ok_or_else(|| Error::Internal(anyhow::anyhow!("accepted twice")))?;
+        let (io_tx, io_rx) = oneshot::channel();
+        self.accepted.store(true, Ordering::Relaxed);
+        ask.send(io_tx)
+            .map_err(|_| Error::Internal(anyhow::anyhow!("the request went away")))?;
+        let io = io_rx
+            .await
+            .map_err(|_| Error::Internal(anyhow::anyhow!("the upgrade didn't complete")))?;
+        Ok(Socket::new(io, self.role, self.params, &self.query).await)
+    }
+}
+
+/// How a WebSocket request went: accepted (send the upgraded connection here), or refused with
+/// this response.
+pub(crate) enum Opened {
+    Accepted(oneshot::Sender<Box<dyn Io>>),
+    Refused(crate::Response),
+}
+
+/// Runs `handler` up to its accept or its refusal. After an accept it carries on by itself.
+pub(crate) async fn open(
+    handler: WsFn,
+    cx: Cx,
+    params: Vec<(String, String)>,
+    query: &str,
+    path: String,
+) -> Opened {
+    let (ask_tx, ask_rx) = oneshot::channel();
+    let accepted = Arc::new(AtomicBool::new(false));
+    let up = Upgrade {
+        params,
+        query: without_token(query),
+        role: Role::Server,
+        accept: Some(ask_tx),
+        accepted: accepted.clone(),
+    };
+    let (done_tx, done_rx) = oneshot::channel();
+    tokio::spawn(async move {
+        let r = handler(cx, up).await;
+        if accepted.load(Ordering::Relaxed) {
+            if let Err(e) = &r {
+                tracing::warn!(path, error = %e, "a WebSocket handler failed");
+            }
+            tracing::info!(target: "floor::request", "WS {path} closed");
+        }
+        let _ = done_tx.send(r);
+    });
+    tokio::select! {
+        Ok(io_tx) = ask_rx => Opened::Accepted(io_tx),
+        r = done_rx => Opened::Refused(match r {
+            Ok(Err(e)) => e.into_response(),
+            // Returned without accepting: nothing to upgrade to.
+            Ok(Ok(())) => crate::Response::new(204, ""),
+            Err(_) => Error::Internal(anyhow::anyhow!("the WebSocket handler panicked")).into_response(),
+        }),
+    }
+}
+
+pub(crate) type WsFn = Arc<dyn Fn(Cx, Upgrade) -> BoxFuture<Result<()>> + Send + Sync>;
+
+/// What `App::ws` takes: `async fn(Cx, Socket) -> Result<()>` (accepted at once) or
+/// `async fn(Cx, Upgrade) -> Result<()>` (it decides).
+pub trait WsHandler<A>: Clone + Send + Sync + 'static {
+    fn call(self, cx: Cx, up: Upgrade) -> BoxFuture<Result<()>>;
+}
+
+impl<F, Fut> WsHandler<Socket> for F
 where
     F: Fn(Cx, Socket) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future<Output = Result<()>> + Send + 'static,
 {
-    fn call(self, cx: Cx, socket: Socket) -> BoxFuture<Result<()>> {
-        Box::pin(self(cx, socket))
+    fn call(self, cx: Cx, up: Upgrade) -> BoxFuture<Result<()>> {
+        Box::pin(async move {
+            let socket = up.accept().await?;
+            self(cx, socket).await
+        })
+    }
+}
+
+impl<F, Fut> WsHandler<Upgrade> for F
+where
+    F: Fn(Cx, Upgrade) -> Fut + Clone + Send + Sync + 'static,
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
+    fn call(self, cx: Cx, up: Upgrade) -> BoxFuture<Result<()>> {
+        Box::pin(self(cx, up))
     }
 }
 

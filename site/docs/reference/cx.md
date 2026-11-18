@@ -282,6 +282,17 @@ device's claim (`hardware_id`, `public_key` JWK, `claim_code`, …) and its toke
   (`https://sac.inlights.ai/api/devices/token`); Floor's own token URL is always accepted.
 - **Tokens only for the project's devices:** an assertion from another project's device is
   refused.
+- **Refusals are typed:** `Err(Error::Device(DeviceRefusal::Pending))` (waiting for an
+  approval, 403), `Revoked` (403) or `Unauthorized` (401: a bad or expired assertion, or a
+  device Floor doesn't know). `?` answers the device with that status.
+
+```rust
+match cx.device_token(&body, Some(TOKEN_URL)).await {
+    Ok(t) => Ok(Json(t)),
+    Err(Error::Device(DeviceRefusal::Pending)) => Err(Error::forbidden("waiting for a guard to approve this gate")),
+    Err(e) => Err(e),
+}
+```
 
 New firmware should claim and get tokens from Floor directly ([Devices and MQTT](/docs/services/devices-and-mqtt)).
 
@@ -466,8 +477,20 @@ pub async fn person(&self, email: &str) -> Result<Option<Person>>
 
 What Floor knows of a person: `user_id`, `name`, `status` (`invited` until they set a password,
 `active`, or `disabled` by an operator), `org`, and their `role` in this project. `None` when
-Floor doesn't know the address. To stop someone using the product, take their role away with
-`Access::remove`; disabling an account across all of Floor is an operator's job.
+Floor doesn't know the address.
+
+### `cx.disable_person`, `cx.enable_person`
+
+```rust
+pub async fn disable_person(&self, email: &str) -> Result<Person>
+pub async fn enable_person(&self, email: &str) -> Result<Person>
+```
+
+Disables a person (they can't sign in, and their sessions end) or lets them in again. Only for
+someone whose access is this project's alone. For anyone with a role in another project, or an
+operator, it's a 409: take their role here away with `Access::remove` instead, which leaves their
+other access alone. Enabling someone still `invited` is a 409 too: they become active by using
+their invite link. Someone Floor doesn't know is a 404.
 
 ### `cx.permissions`
 

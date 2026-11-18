@@ -266,6 +266,12 @@ pub enum Call {
     UserGet {
         email: String,
     },
+    /// Disable or enable a person whose access is this project's alone (never an operator).
+    /// Disabling ends their sessions. Replies with the person as JSON.
+    UserStatus {
+        email: String,
+        active: bool,
+    },
 }
 
 /// A caller, as Floor vouches for them.

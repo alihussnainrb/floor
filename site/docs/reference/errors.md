@@ -35,6 +35,14 @@ pub enum Error {
     Floor(String),
     /// 500: a bug or an outage; logged, and the caller sees only "internal error".
     Internal(anyhow::Error),
+    /// A device's token request refused (`cx.device_token`): 401 or 403.
+    Device(DeviceRefusal),
+}
+
+pub enum DeviceRefusal {
+    Unauthorized, // 401: a bad, expired or misaddressed assertion, or a device Floor doesn't know
+    Pending,      // 403: claimed, waiting for an approval
+    Revoked,      // 403: revoked; it must claim again
 }
 ```
 
@@ -50,6 +58,12 @@ implements `IntoResponse`, so a handler may return it directly.
 | `Conflict(m)` | 409 | `m` |
 | `Floor(m)` | 502 | `m` |
 | `Internal(e)` | 500 | `internal error`; the backend logs `e` with its causes |
+| `Device(r)` | 401 or 403 | why the device gets no token |
+
+**What a `Cx` call returns when Floor refuses it:** Floor's own answer, so `?` passes it on with
+the right status. Approving a device that isn't pending is a `Conflict` (409); a device, camera
+or person Floor doesn't know is a `NotFound` (404); a bad request is a `BadRequest` (400); not
+allowed is a `Forbidden` (403). Only Floor failing or being unreachable is a `Floor` (502).
 
 Other statuses come from the framework, not from `Error`:
 
@@ -65,13 +79,13 @@ Other statuses come from the framework, not from `Error`:
 
 ```rust
 pub fn bad_request(m: impl Into<String>) -> Self
+pub fn unauthorized(m: impl Into<String>) -> Self
 pub fn forbidden(m: impl Into<String>) -> Self
 pub fn not_found(m: impl Into<String>) -> Self
 pub fn conflict(m: impl Into<String>) -> Self
 ```
 
-For the others, write the variant: `Error::Unauthorized("sign in first".into())`,
-`Error::Floor(…)`, `Error::Internal(e.into())`.
+For the others, write the variant: `Error::Floor(…)`, `Error::Internal(e.into())`.
 
 ```rust
 if device != msg.device {
@@ -180,7 +194,9 @@ task that should outlive an error handles it inside its loop.
 
 ## In a WebSocket
 
-A `#[ws]` handler returns `Result<()>` too. The caller was let in before the handler ran, so an
-`Err` doesn't reach them as a status: the backend logs it and the socket closes. `socket.recv_json`
+A `#[ws]` handler returns `Result<()>` too. A handler that takes a `Socket` runs after the
+upgrade, so an `Err` doesn't reach the caller as a status: the backend logs it and the socket
+closes. One that takes an `Upgrade` answers with its `Err` as an ordinary HTTP status, if it
+returns before `up.accept()` ([WebSockets](/docs/build/websockets#refusing-before-the-upgrade)). `socket.recv_json`
 gives a `BadRequest` for a message that isn't the type; sending on a socket the caller left
 gives an `Internal`.

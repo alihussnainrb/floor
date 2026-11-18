@@ -227,17 +227,97 @@ pub struct ForBackend<'a> {
     pub audience: Option<&'a str>,
 }
 
+/// Why a device gets no token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// A bad, expired or misaddressed assertion, or a device Floor doesn't know.
+    Unauthorized,
+    /// Claimed, waiting for an approval.
+    Pending,
+    /// Revoked: it must claim again.
+    Revoked,
+}
+
+impl Refusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Unauthorized => "unauthorized",
+            Self::Pending => "pending",
+            Self::Revoked => "revoked",
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Unauthorized => "the assertion isn't valid for a device Floor knows",
+            Self::Pending => "this device is waiting for approval",
+            Self::Revoked => "this device was revoked; it must claim again",
+        }
+    }
+}
+
+enum Fail {
+    Refused(Refusal),
+    Other(Error),
+}
+
+impl From<Error> for Fail {
+    fn from(e: Error) -> Self {
+        Self::Other(e)
+    }
+}
+
+impl From<sqlx::Error> for Fail {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Other(e.into())
+    }
+}
+
+impl From<anyhow::Error> for Fail {
+    fn from(e: anyhow::Error) -> Self {
+        Self::Other(e.into())
+    }
+}
+
+const UNAUTHORIZED: Fail = Fail::Refused(Refusal::Unauthorized);
+
 pub async fn token_for(
     s: &IdentityState,
     input: DeviceTokenRequest,
     backend: Option<ForBackend<'_>>,
 ) -> Result<DeviceToken> {
+    match checked(s, input, backend).await {
+        Ok(t) => Ok(t),
+        Err(Fail::Refused(Refusal::Unauthorized)) => Err(Error::Unauthorized),
+        Err(Fail::Refused(r)) => Err(Error::forbidden(r.message())),
+        Err(Fail::Other(e)) => Err(e),
+    }
+}
+
+/// [`token_for`] with the refusal kept apart from failures.
+pub async fn token_refusable(
+    s: &IdentityState,
+    input: DeviceTokenRequest,
+    backend: Option<ForBackend<'_>>,
+) -> Result<std::result::Result<DeviceToken, Refusal>> {
+    match checked(s, input, backend).await {
+        Ok(t) => Ok(Ok(t)),
+        Err(Fail::Refused(r)) => Ok(Err(r)),
+        Err(Fail::Other(e)) => Err(e),
+    }
+}
+
+async fn checked(
+    s: &IdentityState,
+    input: DeviceTokenRequest,
+    backend: Option<ForBackend<'_>>,
+) -> std::result::Result<DeviceToken, Fail> {
     // `iss` names the device ("<project>/<hardware_id>"); its stored key then proves the claim.
-    let claims = unverified_claims(&input.assertion).ok_or(Error::Unauthorized)?;
-    let iss = claims["iss"].as_str().ok_or(Error::Unauthorized)?;
-    let (slug, hardware_id) = iss.split_once('/').ok_or(Error::Unauthorized)?;
+    let claims = unverified_claims(&input.assertion).ok_or(UNAUTHORIZED)?;
+    let iss = claims["iss"].as_str().ok_or(UNAUTHORIZED)?;
+    let (slug, hardware_id) = iss.split_once('/').ok_or(UNAUTHORIZED)?;
     if backend.as_ref().is_some_and(|b| b.project != slug) {
-        return Err(Error::Unauthorized);
+        return Err(UNAUTHORIZED);
     }
 
     let row: Option<(Uuid, String, Vec<u8>)> = sqlx::query_as(
@@ -250,14 +330,14 @@ pub async fn token_for(
     .fetch_optional(&s.db)
     .await?;
     let Some((device_id, status, public_key)) = row else {
-        return Err(Error::Unauthorized);
+        return Err(UNAUTHORIZED);
     };
     let vk = keys::verifying_key_from_sec1(&public_key)?;
-    let claims = keys::verify_es256(&input.assertion, &vk).map_err(|_| Error::Unauthorized)?;
+    let claims = keys::verify_es256(&input.assertion, &vk).map_err(|_| UNAUTHORIZED)?;
 
     let now = OffsetDateTime::now_utc().unix_timestamp();
     let expected_aud = format!("{}/v1/devices/token", s.issuer);
-    let exp = claims["exp"].as_i64().ok_or(Error::Unauthorized)?;
+    let exp = claims["exp"].as_i64().ok_or(UNAUTHORIZED)?;
     let iat = claims["iat"].as_i64().unwrap_or(now);
     let aud = claims["aud"].as_str().unwrap_or_default();
     let backend_aud = backend.as_ref().and_then(|b| b.audience);
@@ -266,15 +346,13 @@ pub async fn token_for(
         || exp - now > MAX_ASSERTION_LIFETIME + 60
         || iat > now + 60
     {
-        return Err(Error::Unauthorized);
+        return Err(UNAUTHORIZED);
     }
     match status.as_str() {
         "active" => {}
-        "pending" => return Err(Error::forbidden("this device is waiting for approval")),
+        "pending" => return Err(Fail::Refused(Refusal::Pending)),
         _ => {
-            return Err(Error::forbidden(
-                "this device was revoked; it must claim again",
-            ));
+            return Err(Fail::Refused(Refusal::Revoked));
         }
     }
     let firmware = short(input.firmware_version.as_deref(), 64, "firmware_version")?;

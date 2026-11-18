@@ -2,7 +2,7 @@
 name = "floor"
 description = "InLights Floor in one crate: the framework for product backends, the floor CLI, and Floor's API client and types"
 # Published to Floor's registry (docs/packages.md), on its own versions.
-version = "0.5.0"
+version = "0.6.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -25,6 +25,7 @@ app = [
     "dep:serde_json",
     "dep:serde_urlencoded",
     "dep:serde_html_form",
+    "dep:base64",
     "dep:memchr",
     "dep:sha2",
     "dep:sqlx",

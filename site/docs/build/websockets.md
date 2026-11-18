@@ -108,6 +108,27 @@ pub async fn ws(cx: Cx, mut socket: Socket) -> Result<()> {
 }
 ```
 
+## Refusing before the upgrade
+
+A handler that takes an `Upgrade` instead of a `Socket` runs before the 101. It can read the
+query and the caller, and refuse with an ordinary HTTP status:
+
+```rust
+#[ws(signed_in)]
+pub async fn ws(cx: Cx, up: Upgrade) -> Result<()> {
+    let o: Options = up.query()?;                 // a bad query is a 400
+    if !o.lanes.iter().all(|l| cx.can(&format!("lanes:{l}"))) {
+        return Err(Error::forbidden("not your lanes"));   // a 403, no socket
+    }
+    let mut socket = up.accept().await?;          // the 101, then the socket
+    // …
+    Ok(())
+}
+```
+
+`up.param`, `up.query` and `up.query_string` work as they do on a socket. Returning before
+`accept` without an error answers 204. A `Socket` handler is the same as one that accepts first.
+
 ## Test it
 
 `t.ws(path, token)` opens a socket over an in-memory pipe. A refusal comes back as the response the caller would have got:

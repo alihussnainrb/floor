@@ -84,7 +84,7 @@ impl Cx {
     }
 
     async fn call(&self, call: Call) -> Result<Reply> {
-        self.shared.floor.call(call).await.map_err(Error::Floor)
+        self.shared.floor.call(call).await.map_err(from_floor)
     }
 
     /// Publishes on a realtime channel; returns how many listeners got it.
@@ -439,6 +439,26 @@ impl Cx {
         .await
     }
 
+    /// Disables a person: they can't sign in, and their sessions end. Only for someone whose
+    /// access is this project's alone; for anyone else (another project's people, operators)
+    /// it's a 409: take their role here away instead ([`crate::Access::remove`]).
+    pub async fn disable_person(&self, email: &str) -> Result<crate::services::Person> {
+        self.call_json(Call::UserStatus {
+            email: email.to_owned(),
+            active: false,
+        })
+        .await
+    }
+
+    /// Lets a disabled person sign in again (the same rule as [`disable_person`](Self::disable_person)).
+    pub async fn enable_person(&self, email: &str) -> Result<crate::services::Person> {
+        self.call_json(Call::UserStatus {
+            email: email.to_owned(),
+            active: true,
+        })
+        .await
+    }
+
     /// What the caller's roles allow, from the backend's permissions (for a `/me` answer).
     pub fn permissions(&self) -> Vec<&str> {
         self.user
@@ -458,5 +478,25 @@ impl Cx {
             Reply::Text(v) => Ok(v),
             _ => Ok(None),
         }
+    }
+}
+
+/// A call's refusal as its own error (`not_found: …` is a 404, `conflict: …` a 409, …), so
+/// `?` answers the backend's caller with it; anything else is Floor failing (502).
+pub(crate) fn from_floor(m: String) -> Error {
+    if let Some(r) = crate::DeviceRefusal::from_floor(&m) {
+        return Error::Device(r);
+    }
+    let Some((kind, rest)) = m.split_once(": ") else {
+        return Error::Floor(m);
+    };
+    let rest = rest.to_owned();
+    match kind {
+        "invalid" => Error::BadRequest(rest),
+        "not_found" => Error::NotFound(rest),
+        "conflict" => Error::Conflict(rest),
+        "forbidden" => Error::Forbidden(rest),
+        "unauthorized" => Error::Unauthorized(rest),
+        _ => Error::Floor(m),
     }
 }

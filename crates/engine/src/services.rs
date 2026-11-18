@@ -99,12 +99,22 @@ struct AccessInput {
     role: Option<String>,
 }
 
+/// A failed call's answer: `<kind>: <message>` for refusals (`invalid`, `not_found`,
+/// `conflict`, `forbidden`, `unauthorized`, `too_many`), which the backend's crate reads back as
+/// a 400, 404, 409, 403, 401 or 429; anything else is Floor failing.
 fn msg(e: floor_core::Error) -> String {
+    use floor_core::Error as E;
     match e {
-        floor_core::Error::Internal(e) => {
+        E::Internal(e) => {
             tracing::warn!(error = %e, "a backend's call failed");
             "internal error".into()
         }
+        E::Invalid(m) => format!("invalid: {m}"),
+        E::NotFound(m) => format!("not_found: {m}"),
+        E::Conflict(m) => format!("conflict: {m}"),
+        E::Forbidden(m) => format!("forbidden: {m}"),
+        E::Unauthorized => "unauthorized: unauthorized".into(),
+        E::TooManyRequests(m) => format!("too_many: {m}"),
         other => other.to_string(),
     }
 }
@@ -313,8 +323,9 @@ impl FloorServices {
                 .fetch_optional(&self.db)
                 .await
                 .map_err(|e| msg(e.into()))?;
-                let id =
-                    id.ok_or_else(|| format!("no device {device:?} in project {project:?}"))?;
+                let id = id.ok_or_else(|| {
+                    format!("not_found: no device {device:?} in project {project:?}")
+                })?;
                 json_reply(
                     &floor_devices::registry::get(&self.db, id)
                         .await
@@ -463,7 +474,7 @@ impl FloorServices {
                 {
                     return Err("audience is the backend's token URL (http or https)".into());
                 }
-                let t = floor_devices::protocol::token_for(
+                match floor_devices::protocol::token_refusable(
                     &self.realtime.identity,
                     req,
                     Some(floor_devices::protocol::ForBackend {
@@ -472,10 +483,17 @@ impl FloorServices {
                     }),
                 )
                 .await
-                .map_err(msg)?;
-                json_reply(&t)
+                .map_err(msg)?
+                {
+                    Ok(t) => json_reply(&t),
+                    // The backend's crate reads the code back as a typed refusal.
+                    Err(r) => Err(format!("device:{}: {}", r.code(), r.message())),
+                }
             }
             Call::UserGet { email } => json_reply(&self.person(project, &email).await?),
+            Call::UserStatus { email, active } => {
+                json_reply(&self.set_status(who, &email, active).await?)
+            }
         }
     }
 
@@ -489,7 +507,56 @@ impl FloorServices {
         .fetch_optional(&self.db)
         .await
         .map_err(|e| msg(e.into()))?;
-        id.ok_or_else(|| format!("no device {device:?} in project {project:?}"))
+        id.ok_or_else(|| format!("not_found: no device {device:?} in project {project:?}"))
+    }
+
+    /// Disables or enables someone whose only access is the backend's project.
+    async fn set_status(&self, who: &Who, email: &str, active: bool) -> Result<Value, String> {
+        let project = who.project.as_str();
+        let email = email.trim().to_lowercase();
+        let id: Option<uuid::Uuid> =
+            sqlx::query_scalar("SELECT id FROM identity.users WHERE lower(email) = $1")
+                .bind(&email)
+                .fetch_optional(&self.db)
+                .await
+                .map_err(|e| msg(e.into()))?;
+        let id = id.ok_or_else(|| format!("not_found: Floor doesn't know {email}"))?;
+        let u = floor_identity::users::get(&self.db, id)
+            .await
+            .map_err(msg)?;
+        if u.operator {
+            return Err("conflict: an operator's account is managed in Floor".into());
+        }
+        if !u.roles.iter().any(|r| r.project == project) {
+            return Err(format!("conflict: {email} has no role in {project}"));
+        }
+        if u.roles.iter().any(|r| r.project != project) {
+            return Err(format!(
+                "conflict: {email} also has access to other projects; take their role in {project} away instead"
+            ));
+        }
+        let status = if active {
+            floor::api::UserStatus::Active
+        } else {
+            floor::api::UserStatus::Disabled
+        };
+        floor_identity::users::update(
+            &self.db,
+            id,
+            floor::api::UpdateUser {
+                name: None,
+                org: None,
+                operator: None,
+                status: Some(status),
+            },
+            &actor(who),
+        )
+        .await
+        .map_err(|e| match e {
+            floor_core::Error::Invalid(m) => format!("conflict: {m}"),
+            other => msg(other),
+        })?;
+        self.person(project, &email).await
     }
 
     /// A person by email, with their role in `project`; null when Floor doesn't know them.

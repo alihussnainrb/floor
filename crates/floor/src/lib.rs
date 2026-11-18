@@ -76,7 +76,7 @@ pub use app::{App, Auth, Limits, Permissions};
 #[cfg(feature = "app")]
 pub use cx::{Cx, FloorApi};
 #[cfg(feature = "app")]
-pub use error::{Error, OrNotFound, Result};
+pub use error::{DeviceRefusal, Error, OrNotFound, Result};
 #[cfg(feature = "app")]
 pub use handler::{
     Body, DeviceEvent, Event, FromRequest, FromTrigger, Headers, Input, Job, Mqtt, MqttRaw,
@@ -98,7 +98,7 @@ pub use types::Type;
 /// What a handler file needs: `use floor::prelude::*;`.
 #[cfg(feature = "app")]
 pub mod prelude {
-    pub use crate::ws::{Message, Socket};
+    pub use crate::ws::{Message, Socket, Upgrade};
     pub use crate::{Access, Camera, Chat, ClaimCodes, Notification, Upload};
     pub use crate::{
         Body, Channel, Created, Cx, DeviceEvent, Error, Event, Headers, Job, Json, Mqtt, MqttRaw,

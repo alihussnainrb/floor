@@ -529,25 +529,19 @@ async fn upgrade(
         Err(refused) => return to_hyper(refused),
     };
     let upgraded = hyper::upgrade::on(&mut req);
+    // The handler runs up to its accept; refusing before it is an ordinary HTTP answer.
+    let io_tx = match crate::ws::open(handler, cx, params, &query, path).await {
+        crate::ws::Opened::Accepted(io_tx) => io_tx,
+        crate::ws::Opened::Refused(r) => return to_hyper(r),
+    };
     tokio::spawn(async move {
-        let io = match upgraded.await {
-            Ok(u) => TokioIo::new(u),
-            Err(e) => {
-                tracing::debug!(error = %e, "a WebSocket upgrade failed");
-                return;
+        match upgraded.await {
+            Ok(u) => {
+                let io: Box<dyn crate::ws::Io> = Box::new(TokioIo::new(u));
+                let _ = io_tx.send(io);
             }
-        };
-        let socket = crate::ws::Socket::new(
-            io,
-            tokio_tungstenite::tungstenite::protocol::Role::Server,
-            params,
-            &query,
-        )
-        .await;
-        if let Err(e) = handler(cx, socket).await {
-            tracing::warn!(path, error = %e, "a WebSocket handler failed");
+            Err(e) => tracing::debug!(error = %e, "a WebSocket upgrade failed"),
         }
-        tracing::info!(target: "floor::request", "WS {path} closed");
     });
     hyper::Response::builder()
         .status(101)

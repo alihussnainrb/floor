@@ -308,8 +308,9 @@ It answers every call a handler makes through `Cx`:
 | `grant` | remembers the role by email (see `t.access`); a new person gets an `invite_url` on `floor.test` |
 | `person` | what `grant` gave: status `invited` and the role; `None` for anyone else |
 | `register_camera`, `remove_camera` | adds or removes a camera in the list `cameras` gives |
-| `claim_device` | adds the device: `active` with a `claim_code`, else `pending` |
-| `device_token` | a token for an active device; the fake reads the hardware id from the end of `assertion` (`"test/nano-9"`) |
+| `claim_device` | like Floor: a new device is `active` with a `claim_code`, else `pending`; the same key again changes nothing; a revoked device that claims with a new key starts over; another key for a live device is a 409 |
+| `device_token` | a token for an active device, read from the assertion's `iss` (`test/<hardware id>`), in a real ES256 JWT (its signature isn't checked) or as the bare string `"test/nano-9"`; typed refusals (`DeviceRefusal::Pending`, `Revoked`, `Unauthorized`) as Floor gives them |
+| `disable_person`, `enable_person` | changes the status `person` reports; a 409 for someone still `invited` |
 | `download_url`, `download_url_as` | a URL on `blob.test`; `t.calls()` shows the `filename` asked for |
 | `set_device_config` | merges `set`, removes `remove`, returns the config |
 | `chat` | the next `answer_chat` text, from model `fake` |
@@ -338,6 +339,32 @@ pub fn add_pending_device(&self, hardware_id: &str)
 ```
 
 Adds a device waiting for approval, for `cx.devices(Some("pending"))` and `cx.approve_device`.
+
+### `t.revoke_device`
+
+```rust
+pub fn revoke_device(&self, hardware_id: &str)
+```
+
+Revokes a device, as an operator would.
+
+### `t.set_person_status`
+
+```rust
+pub fn set_person_status(&self, email: &str, status: &str)
+```
+
+A person's status (`invited`, `active`, `disabled`) after `cx.grant`, as if they'd used their
+invite link (`"active"`).
+
+### `t.floor_unreachable`
+
+```rust
+pub fn floor_unreachable(&self, down: bool)
+```
+
+From now on every call to Floor fails as it does when Floor is down: `Error::Floor`, a 502.
+`false` brings it back.
 
 ### `t.add_camera`
 
