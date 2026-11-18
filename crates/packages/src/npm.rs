@@ -195,11 +195,8 @@ async fn publish(
     body: Bytes,
 ) -> Response {
     let r = async {
-        let who = caller(&s, &headers, Access::Write).await?;
-        if !who.can_publish {
-            return Err(Error::forbidden("this token may only install"));
-        }
         let name = package_name(&s, &path)?;
+        let who = crate::publisher(&s, &headers, PackageRegistry::Npm, &name).await?;
         let p: Publish = serde_json::from_slice(&body)
             .map_err(|e| Error::invalid(format!("the publish isn't readable: {e}")))?;
         if p.name != name {

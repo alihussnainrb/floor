@@ -20,12 +20,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use floor::api::PackageRegistry;
 use floor_core::{Error, Result};
-use floor_identity::auth::Access;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{PackagesState, caller, sha256_hex};
+use crate::{PackagesState, sha256_hex};
 
 /// A version's files together, as published.
 pub const MAX_RELEASE: usize = 400 * 1024 * 1024;
@@ -265,10 +264,7 @@ async fn publish(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response> {
-    let who = caller(&s, &headers, Access::Write).await?;
-    if !who.can_publish {
-        return Err(Error::forbidden("only operators publish"));
-    }
+    let who = crate::publisher(&s, &headers, PackageRegistry::Binaries, &name).await?;
     if !valid_name(&name) {
         return Err(Error::invalid(
             "a program's name is letters, digits, - and _, starting with a letter",

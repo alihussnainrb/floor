@@ -253,10 +253,7 @@ fn index_line(p: &Publish, cksum: &str) -> Value {
 
 async fn publish(State(s): State<PackagesState>, headers: HeaderMap, body: Bytes) -> Response {
     let r = async {
-        let who = caller(&s, &headers, Access::Write).await?;
-        if !who.can_publish {
-            return Err(Error::forbidden("this token may only install"));
-        }
+        crate::token(&headers).ok_or(Error::Unauthorized)?;
         let (json_bytes, file) = split_publish(&body)?;
         let p: Publish = serde_json::from_slice(json_bytes)
             .map_err(|e| Error::invalid(format!("the publish metadata isn't readable: {e}")))?;
@@ -272,6 +269,7 @@ async fn publish(State(s): State<PackagesState>, headers: HeaderMap, body: Bytes
             return Err(Error::invalid("a .crate file is 1 byte to 50 MB"));
         }
         let name = canonical(&p.name);
+        let who = crate::publisher(&s, &headers, PackageRegistry::Cargo, &name).await?;
         let cksum = crate::sha256_hex(file);
         let id = crate::package_id(
             &s,

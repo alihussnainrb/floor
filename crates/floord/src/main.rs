@@ -463,6 +463,20 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
                 identity: identity.clone(),
                 public_url: cfg.server.public_url.clone(),
                 npm_scopes: cfg.packages.npm_scopes.clone(),
+                // Trusted publishers sign in with GitHub's OIDC token, checked as deploys check it.
+                github: Some(floor_packages::GithubOidc {
+                    issuer: deploys.config.github_issuer.clone(),
+                    verify: {
+                        let deploys = deploys.clone();
+                        std::sync::Arc::new(move |token: String| {
+                            let deploys = deploys.clone();
+                            Box::pin(
+                                async move { floor_deploys::oidc::verify(&deploys, &token).await },
+                            )
+                        })
+                    },
+                }),
+                trusted: cfg.packages.trusted_publishers.clone(),
             },
             ops,
             deploys,

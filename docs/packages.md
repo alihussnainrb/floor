@@ -127,8 +127,20 @@ curl -fsS -X PUT --data-binary @floor.tar -H "Authorization: Bearer $FLOOR_TOKEN
   "https://floor.inlights.ai/packages/binaries/floor/0.2.0?description=The%20floor%20command-line%20tool"
 ```
 
-The floor CLI's `cli-release` workflow does that on every `cli-v*` tag, with the repo's
-`FLOOR_PUBLISH_TOKEN` secret. A version is 400 MB at most, a file 150 MB. Yanking one (the
+The floor CLI's `cli-release` workflow does that on every `cli-v*` tag, with no secret: it
+sends GitHub's own OIDC token (audience: Floor's URL), and Floor takes it because the workflow
+is a **trusted publisher** of `binaries/floor`. GitHub's signature is checked as for deploys, and
+the token's `repository` and `job_workflow_ref` must name the workflow. Trusted publishers are
+set in floord's config, and a publisher may only publish, not yank or delete:
+
+```toml
+[[packages.trusted_publishers]]       # the default
+repository = "inlights3/floor"
+workflow = ".github/workflows/cli-release.yml"
+packages = ["binaries/floor"]         # registry/name; also cargo/<crate>, npm/@inlights/<pkg>
+```
+
+A version is 400 MB at most, a file 150 MB. Yanking one (the
 console's package page) makes `latest` skip it; it still downloads by version.
 
 ## API

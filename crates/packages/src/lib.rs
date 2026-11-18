@@ -9,7 +9,9 @@
 //! they're small, go out with the database's backups, and need no blob storage.
 //!
 //! Who may publish, yank and delete: operators (a session, or an access token that may publish
-//! packages). Installing needs no token at all.
+//! packages). Installing needs no token at all. A GitHub Actions workflow named as a
+//! [`TrustedPublisher`] may publish its packages with GitHub's own OIDC token, so no secret is
+//! kept anywhere (as crates.io and npm's trusted publishing).
 
 pub mod binaries;
 pub mod cargo;
@@ -26,6 +28,38 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+/// Checks a GitHub Actions OIDC token (GitHub's signature, the issuer, that it was minted for
+/// this Floor) and gives back its claims. floord hands in the deploys module's checker.
+pub type VerifyGithub = std::sync::Arc<
+    dyn Fn(
+            String,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// GitHub's OIDC, for trusted publishers.
+#[derive(Clone)]
+pub struct GithubOidc {
+    /// `https://token.actions.githubusercontent.com`.
+    pub issuer: String,
+    pub verify: VerifyGithub,
+}
+
+/// A GitHub Actions workflow that may publish some packages here with GitHub's OIDC token:
+/// `inlights3/floor`'s `.github/workflows/cli-release.yml` may publish `binaries/floor`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct TrustedPublisher {
+    /// `owner/name`.
+    pub repository: String,
+    /// The workflow's file in it: `.github/workflows/cli-release.yml`.
+    pub workflow: String,
+    /// What it may publish, as `registry/name`: `binaries/floor`, `cargo/floor`,
+    /// `npm/@inlights/floor`.
+    pub packages: Vec<String>,
+}
+
 /// The largest file a publish takes (a `.crate` or an npm tarball).
 pub const MAX_FILE: usize = 50 * 1024 * 1024;
 
@@ -37,6 +71,10 @@ pub struct PackagesState {
     pub public_url: String,
     /// npm scopes published here, e.g. `["@inlights"]`.
     pub npm_scopes: Vec<String>,
+    /// GitHub's OIDC, when floord checks GitHub tokens (it does when deploys are on).
+    pub github: Option<GithubOidc>,
+    /// The workflows that may publish with it.
+    pub trusted: Vec<TrustedPublisher>,
 }
 
 impl PackagesState {
@@ -91,6 +129,66 @@ pub async fn caller(s: &PackagesState, headers: &HeaderMap, access: Access) -> R
         });
     }
     Err(Error::Unauthorized)
+}
+
+/// Who may publish `registry/name`: an operator, or a trusted publisher's GitHub Actions run
+/// with GitHub's OIDC token (for its own packages only). Yanking and deleting stay with
+/// operators ([`caller`]).
+pub async fn publisher(
+    s: &PackagesState,
+    headers: &HeaderMap,
+    registry: PackageRegistry,
+    name: &str,
+) -> Result<Caller> {
+    let t = token(headers).ok_or(Error::Unauthorized)?;
+    if let Some(gh) = &s.github
+        && issuer_of(t).as_deref() == Some(gh.issuer.as_str())
+    {
+        let claims = (gh.verify)(t.to_owned()).await?;
+        let repo = claims["repository"].as_str().unwrap_or_default();
+        // `owner/name/.github/workflows/cli-release.yml@refs/tags/cli-v0.5.0`.
+        let workflow = claims["job_workflow_ref"]
+            .as_str()
+            .unwrap_or_default()
+            .split('@')
+            .next()
+            .unwrap_or_default();
+        let want = format!("{}/{name}", registry_str(registry));
+        let trusted = s.trusted.iter().any(|p| {
+            p.repository.eq_ignore_ascii_case(repo)
+                && workflow.eq_ignore_ascii_case(&format!(
+                    "{}/{}",
+                    p.repository,
+                    p.workflow.trim_start_matches("./")
+                ))
+                && p.packages.iter().any(|x| x.eq_ignore_ascii_case(&want))
+        });
+        if !trusted {
+            return Err(Error::forbidden(format!(
+                "{repo}'s workflow isn't a trusted publisher of {want} here"
+            )));
+        }
+        return Ok(Caller {
+            actor: format!("{repo} (GitHub Actions)"),
+            can_publish: true,
+        });
+    }
+    let who = caller(s, headers, Access::Write).await?;
+    if !who.can_publish {
+        return Err(Error::forbidden("this token may only install"));
+    }
+    Ok(who)
+}
+
+/// The `iss` of a JWT, unchecked: only to tell GitHub's tokens from Floor's own.
+fn issuer_of(token: &str) -> Option<String> {
+    use base64::Engine as _;
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    v["iss"].as_str().map(str::to_owned)
 }
 
 fn actor_of(p: &Principal) -> String {

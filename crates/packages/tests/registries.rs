@@ -28,6 +28,8 @@ fn app(db: PgPool) -> Router {
         identity,
         public_url: "http://floor.test".into(),
         npm_scopes: vec!["@inlights".into()],
+        github: None,
+        trusted: vec![],
     };
     floor_packages::http::registries(s.clone())
         .nest("/v1", floor_packages::http::operator_router(s))
@@ -557,6 +559,113 @@ async fn binaries_registry(db: PgPool) {
         &app,
         Method::GET,
         &format!("/packages/binaries/floor/0.2.0/{LINUX}"),
+        None,
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A trusted publisher: GitHub Actions in `inlights3/floor`'s CLI release, signing in with
+/// GitHub's OIDC token. The checker here only reads the claims; the real one is the deploys
+/// module's (GitHub's signature, issuer, audience).
+fn app_trusting(db: PgPool) -> Router {
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        SecretBox::from_base64(KEY).unwrap(),
+        "http://floor.test",
+    );
+    let verify: floor_packages::VerifyGithub = std::sync::Arc::new(|token: String| {
+        Box::pin(async move {
+            let payload = token.split('.').nth(1).unwrap_or_default().to_owned();
+            let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(payload)
+                .map_err(|_| floor_core::Error::Unauthorized)?;
+            serde_json::from_slice(&bytes).map_err(|_| floor_core::Error::Unauthorized)
+        })
+    });
+    let s = PackagesState {
+        db,
+        identity,
+        public_url: "http://floor.test".into(),
+        npm_scopes: vec!["@inlights".into()],
+        github: Some(floor_packages::GithubOidc {
+            issuer: "https://gh.test".into(),
+            verify,
+        }),
+        trusted: vec![floor_packages::TrustedPublisher {
+            repository: "inlights3/floor".into(),
+            workflow: ".github/workflows/cli-release.yml".into(),
+            packages: vec!["binaries/floor".into()],
+        }],
+    };
+    floor_packages::http::registries(s.clone())
+        .nest("/v1", floor_packages::http::operator_router(s))
+}
+
+fn github_token(repository: &str, workflow: &str) -> String {
+    let enc = |v: Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string());
+    format!(
+        "{}.{}.sig",
+        enc(json!({"alg": "RS256", "kid": "k"})),
+        enc(json!({
+            "iss": "https://gh.test",
+            "repository": repository,
+            "job_workflow_ref": format!("{repository}/{workflow}@refs/tags/cli-v1.0.0"),
+        }))
+    )
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn trusted_publishers_publish_with_githubs_token(db: PgPool) {
+    let app = app_trusting(db);
+    const LINUX: &str = "floor-1.0.0-x86_64-unknown-linux-gnu.tar.gz";
+    let sums = format!("{}  {LINUX}\n", hex_sha256(b"linux build"));
+    let release = tar_of(&[(LINUX, b"linux build"), ("SHA256SUMS", sums.as_bytes())]);
+    let put = |path: &'static str, token: String| {
+        let (app, release) = (app.clone(), release.clone());
+        async move {
+            let auth = format!("Bearer {token}");
+            send(&app, Method::PUT, path, Some(auth.as_str()), release)
+                .await
+                .0
+        }
+    };
+    let cli = ".github/workflows/cli-release.yml";
+
+    // The CLI release publishes the floor CLI, with no secret.
+    let status = put(
+        "/packages/binaries/floor/1.0.0",
+        github_token("inlights3/floor", cli),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    // Only what it's trusted with: not another program, not from another workflow or repo.
+    let status = put(
+        "/packages/binaries/other/1.0.0",
+        github_token("inlights3/floor", cli),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let status = put(
+        "/packages/binaries/floor/1.0.1",
+        github_token("inlights3/floor", ".github/workflows/ci.yml"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let status = put(
+        "/packages/binaries/floor/1.0.2",
+        github_token("someone/floor", cli),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Anyone installs what it published.
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        "/packages/binaries/floor/latest",
         None,
         vec![],
     )
