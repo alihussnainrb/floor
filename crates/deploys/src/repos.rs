@@ -34,6 +34,8 @@ pub async fn link(s: &DeploysState, slug: &str, input: LinkRepo) -> Result<Linke
         ));
     }
     let project_id = projects::id_for_slug(&s.db, slug).await?;
+    // Only repositories built for Floor deploy here.
+    crate::github::check_floor_repo(s, &repository, branch).await?;
     let row: Option<(OffsetDateTime,)> = sqlx::query_as(
         "INSERT INTO deploys.repos (project_id, repository, production_branch) VALUES ($1, $2, $3)
          ON CONFLICT (project_id, repository) DO UPDATE SET production_branch = $3

@@ -333,6 +333,22 @@ async fn has_floor_toml(
     {
         return Some(has);
     }
+    let has = fetch_floor_toml(s, app, tok, repo, branch).await?;
+    if let Ok(mut g) = app.floor_toml.lock() {
+        g.insert(key, (pushed_at.map(str::to_owned), branch.to_owned(), has));
+    }
+    Some(has)
+}
+
+/// Asks GitHub, now, whether `repo` has a `floor.toml` on `branch`. `None` when GitHub doesn't
+/// say (an error, or no access to its contents).
+async fn fetch_floor_toml(
+    s: &DeploysState,
+    app: &GithubApp,
+    tok: &str,
+    repo: &str,
+    branch: &str,
+) -> Option<bool> {
     let res = s
         .http
         .get(format!(
@@ -347,15 +363,34 @@ async fn has_floor_toml(
         .send()
         .await
         .ok()?;
-    let has = match res.status().as_u16() {
-        200 => true,
-        404 => false,
-        _ => return None,
-    };
-    if let Ok(mut g) = app.floor_toml.lock() {
-        g.insert(key, (pushed_at.map(str::to_owned), branch.to_owned(), has));
+    match res.status().as_u16() {
+        200 => Some(true),
+        404 => Some(false),
+        _ => None,
     }
-    Some(has)
+}
+
+/// Whether Floor may deploy `repo` from `branch`: only a repository built for Floor, with a
+/// `floor.toml` on that branch, may be linked. Without the GitHub App there's no way to look,
+/// so it's left to the deploy, which needs the file anyway.
+pub async fn check_floor_repo(s: &DeploysState, repo: &str, branch: &str) -> Result<()> {
+    let Some(app) = s.github.as_deref() else {
+        return Ok(());
+    };
+    let tok = token(s, app, repo).await.map_err(|_| {
+        Error::invalid(format!(
+            "Floor's GitHub App can't read {repo}: install it on that repository first"
+        ))
+    })?;
+    match fetch_floor_toml(s, app, &tok, repo, branch).await {
+        Some(true) => Ok(()),
+        Some(false) => Err(Error::invalid(format!(
+            "{repo} has no floor.toml on {branch}, so it isn't built for Floor. Add one              (Floor's docs: Ship › Deploy), push it, and link the repository again"
+        ))),
+        None => Err(Error::Upstream(format!(
+            "GitHub didn't say whether {repo} has a floor.toml on {branch}; try again"
+        ))),
+    }
 }
 
 /// One installation's account and the repositories it may read, newest push first.

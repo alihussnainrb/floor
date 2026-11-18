@@ -51,10 +51,11 @@ async fn github(
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
-) -> axum::Json<Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let path = uri.path().to_owned();
     if path == "/.well-known/jwks" {
-        return axum::Json(f.jwks.lock().unwrap().clone());
+        return axum::Json(f.jwks.lock().unwrap().clone()).into_response();
     }
     let auth = headers
         .get("authorization")
@@ -66,6 +67,14 @@ async fn github(
         .lock()
         .unwrap()
         .push((method.to_string(), path.clone(), auth, v));
+    // A repository that isn't built for Floor: it has no floor.toml.
+    if path == "/repos/inlights/plain/contents/floor.toml" {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(json!({"message": "Not Found"})),
+        )
+            .into_response();
+    }
     let answer = if path.ends_with("/installation") {
         json!({"id": 77})
     } else if path.ends_with("/access_tokens") {
@@ -79,7 +88,7 @@ async fn github(
     } else {
         json!({})
     };
-    axum::Json(answer)
+    axum::Json(answer).into_response()
 }
 
 fn s3_env() -> Option<[String; 5]> {
@@ -268,6 +277,19 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
+    // Only a repository built for Floor (a floor.toml on the branch) may be linked.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/repos"),
+        &admin,
+        Body::from(
+            json!({"repository": "inlights/plain", "production_branch": "main"}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.to_string().contains("no floor.toml on main"), "{body}");
 
     // A push to staging signs in (naming the project in floor.toml) and deploys staging.
     let now = SystemTime::now()

@@ -12,7 +12,7 @@ import { Field, Input } from '@/components/ui/input'
 import { api, errorMessage } from '@/lib/api'
 import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
-import { useCreateProject, useLinkRepo } from '@/lib/queries'
+import { useCreateProject, useGithubRepositories, useLinkRepo } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
@@ -71,12 +71,24 @@ export function NewProject() {
   const [touched, setTouched] = useState(false)
   const qc = useQueryClient()
   const [colorError, setColorError] = useState<unknown>(null)
+  const github = useGithubRepositories()
+  // A repository the GitHub App knows has no floor.toml on that branch isn't built for Floor:
+  // refused here, before the project is made (Floor refuses the link too).
+  const listed = github.data?.accounts
+    .flatMap((a) => a.repositories)
+    .find((r) => r.full_name.toLowerCase() === repo.trim().toLowerCase())
+  const notForFloor = listed?.floor_toml === false && listed.default_branch === branch.trim()
   const shown = slugTouched ? slug : suggestSlug(name)
   const pick = color || projectColor(shown || 'new')
   const problems = {
     name: name.trim() ? null : 'Give it a name.',
     slug: slugError(shown),
-    repo: repo.trim() && !/^[\w.-]+\/[\w.-]+$/.test(repo.trim()) ? 'owner/name, e.g. inlights3/street-lights' : null,
+    repo:
+      repo.trim() && !/^[\w.-]+\/[\w.-]+$/.test(repo.trim())
+        ? 'owner/name, e.g. inlights3/street-lights'
+        : notForFloor
+          ? `It has no floor.toml on ${branch.trim()}, so it isn't built for Floor yet.`
+          : null,
     branch: repo.trim() && !branch.trim() ? 'Which branch goes live?' : null,
   }
   const bad = Object.values(problems).some(Boolean)
