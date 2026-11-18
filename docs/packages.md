@@ -37,8 +37,14 @@ Once per repo, `.cargo/config.toml`:
 index = "sparse+https://floor.inlights.ai/packages/cargo/"
 ```
 
-That's all a build needs. Only where you publish, once per machine, with a Publish packages
-token (in CI, set `CARGO_REGISTRIES_FLOOR_TOKEN` instead):
+That's all a build needs. A machine that fetched the registry while it still asked for a token
+(before 2026-11-18) keeps Cargo's old copy of its `config.json` and fails with "authenticated
+registries require a credential-provider": delete
+`$CARGO_HOME/registry/index/floor.inlights.ai-*/config.json` (`~/.cargo/…` by default) once,
+and Cargo fetches the new one.
+
+Only where you publish, once per machine, with a Publish packages token (in CI, set
+`CARGO_REGISTRIES_FLOOR_TOKEN` instead):
 
 ```bash
 cargo login --registry floor
