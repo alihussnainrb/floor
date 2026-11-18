@@ -56,6 +56,20 @@ impl Permissions {
             .is_some_and(|allowed| roles.iter().any(|r| allowed.contains(r)))
     }
 
+    /// The permissions any of `roles` has, in order.
+    pub fn for_roles(&self, roles: &[String]) -> Vec<&str> {
+        self.map
+            .iter()
+            .filter(|(_, allowed)| roles.iter().any(|r| allowed.contains(r)))
+            .map(|(p, _)| p.as_str())
+            .collect()
+    }
+
+    /// The permissions `role` has, in order.
+    pub fn of_role(&self, role: &str) -> Vec<&str> {
+        self.for_roles(&[role.to_owned()])
+    }
+
     pub fn entries(&self) -> impl Iterator<Item = (&str, &[String])> {
         self.map.iter().map(|(p, r)| (p.as_str(), r.as_slice()))
     }
@@ -117,6 +131,7 @@ pub struct App {
     /// (name, schedule, time zone, handler).
     pub(crate) cron: Vec<(String, String, Option<String>, TickFn)>,
     pub(crate) device: Vec<(Vec<String>, TriggerFn)>,
+    pub(crate) events: Vec<(Vec<String>, TriggerFn)>,
     pub(crate) jobs: Vec<(&'static str, u16, TriggerFn)>,
     pub(crate) background: Vec<(String, BackgroundFn)>,
     pub(crate) permissions: Permissions,
@@ -137,6 +152,7 @@ impl App {
             every: Vec::new(),
             cron: Vec::new(),
             device: Vec::new(),
+            events: Vec::new(),
             jobs: Vec::new(),
             background: Vec::new(),
             permissions: Permissions::default(),
@@ -237,6 +253,17 @@ impl App {
     {
         self.device.push((
             events.iter().map(|e| (*e).to_owned()).collect(),
+            Arc::new(move |cx, project, t| h.clone().call(cx, project, t)),
+        ));
+    }
+
+    /// The project's events (`message.received`, `alert.*`, …); none means all.
+    pub fn event<H, A>(&mut self, patterns: &[&str], h: H)
+    where
+        H: TriggerHandler<A>,
+    {
+        self.events.push((
+            patterns.iter().map(|e| (*e).to_owned()).collect(),
             Arc::new(move |cx, project, t| h.clone().call(cx, project, t)),
         ));
     }
@@ -359,6 +386,9 @@ impl App {
             schedule: s.clone(),
             timezone: tz.clone(),
         }));
+        out.extend(self.events.iter().map(|(p, _)| TriggerSpec::Event {
+            patterns: p.clone(),
+        }));
         out
     }
 
@@ -384,6 +414,7 @@ impl App {
             "mqtt": self.mqtt.iter().map(|(f, _)| f).collect::<Vec<_>>(),
             "every": self.every.iter().map(|(n, ms, _)| json!({ "name": n, "millis": ms })).collect::<Vec<_>>(),
             "device": self.device.iter().map(|(e, _)| e).collect::<Vec<_>>(),
+            "events": self.events.iter().map(|(e, _)| e).collect::<Vec<_>>(),
             "jobs": self.jobs.iter().map(|(q, c, _)| json!({ "queue": q, "concurrency": c })).collect::<Vec<_>>(),
             "cron": self.cron.iter().map(|(n, s, tz, _)| json!({ "name": n, "schedule": s, "timezone": tz })).collect::<Vec<_>>(),
             "background": self.background.iter().map(|(n, _)| n).collect::<Vec<_>>(),

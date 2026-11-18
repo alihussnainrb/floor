@@ -26,6 +26,10 @@ impl Error {
     pub fn bad_request(m: impl Into<String>) -> Self {
         Self::BadRequest(m.into())
     }
+    /// 401: who's calling isn't known (no token, or a bad one).
+    pub fn unauthorized(m: impl Into<String>) -> Self {
+        Self::Unauthorized(m.into())
+    }
     pub fn forbidden(m: impl Into<String>) -> Self {
         Self::Forbidden(m.into())
     }

@@ -1442,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "floor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1662,9 +1662,11 @@ dependencies = [
  "floor-devices",
  "floor-identity",
  "floor-jobs",
+ "floor-media",
  "floor-mqtt",
  "floor-notify",
  "floor-realtime",
+ "floor-webhooks",
  "futures-util",
  "metrics",
  "serde",
@@ -1757,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "floor-macros"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",

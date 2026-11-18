@@ -17,6 +17,9 @@
 //! A 2xx answer within 10 seconds counts as delivered. Anything else is retried with backoff
 //! (30 s, 2 min, 10 min, 30 min, 2 h, 6 h, 15 h: 8 attempts over about 24 hours), then the
 //! delivery is failed and can be redelivered by hand.
+//!
+//! Each event also goes, as it happens, to whoever [`WebhooksState::listen`]s in this process: the
+//! engine hands them to product backends with an `#[event]` trigger.
 
 pub mod deliver;
 pub mod endpoints;
@@ -41,6 +44,16 @@ pub struct WebhooksState {
     /// Allow endpoints on private networks (loopback, LAN, Docker names): only for development,
     /// since anything a project's token registers would otherwise reach floord's own network.
     allow_private: bool,
+    /// Every event as it's emitted, for in-process listeners.
+    live: tokio::sync::broadcast::Sender<Arc<LiveEvent>>,
+}
+
+/// An event as it's emitted: its project, type and data.
+#[derive(Debug, Clone)]
+pub struct LiveEvent {
+    pub project: String,
+    pub kind: String,
+    pub data: serde_json::Value,
 }
 
 impl WebhooksState {
@@ -50,7 +63,16 @@ impl WebhooksState {
 
     /// Endpoints may be on private networks too (development).
     pub fn allowing_private_endpoints(self) -> anyhow::Result<Self> {
-        Self::build(self.db, self.secrets, true)
+        let live = self.live.clone();
+        let mut s = Self::build(self.db, self.secrets, true)?;
+        s.live = live;
+        Ok(s)
+    }
+
+    /// Every event from now on, as it's emitted (for all projects). A slow listener misses
+    /// events rather than holding emitters up.
+    pub fn listen(&self) -> tokio::sync::broadcast::Receiver<Arc<LiveEvent>> {
+        self.live.subscribe()
     }
 
     fn build(db: PgPool, secrets: SecretBox, allow_private: bool) -> anyhow::Result<Self> {
@@ -70,6 +92,7 @@ impl WebhooksState {
             wake: Arc::default(),
             slots: Arc::new(tokio::sync::Semaphore::new(64)),
             allow_private,
+            live: tokio::sync::broadcast::channel(1024).0,
         })
     }
 
@@ -84,6 +107,13 @@ impl WebhooksState {
     /// Record an event for `project` and queue it for every matching endpoint. Returns how many
     /// deliveries were queued. Failures are logged, not returned: the caller's work stands.
     pub async fn emit(&self, project: &str, kind: &str, data: serde_json::Value) -> usize {
+        if self.live.receiver_count() > 0 {
+            let _ = self.live.send(Arc::new(LiveEvent {
+                project: project.to_owned(),
+                kind: kind.to_owned(),
+                data: data.clone(),
+            }));
+        }
         match deliver::emit(self, project, kind, data, None).await {
             Ok(n) => n,
             Err(e) => {

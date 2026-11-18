@@ -69,6 +69,7 @@ fn register(kind: &Kind, f: &syn::Ident) -> proc_macro2::TokenStream {
             quote!(app.cron(at, #schedule, #tz, #f);)
         }
         Kind::Device(events) => quote!(let _ = at; app.device(&[#(#events),*], #f);),
+        Kind::Event(patterns) => quote!(let _ = at; app.event(&[#(#patterns),*], #f);),
         Kind::Job { queue, concurrency } => {
             quote!(let _ = at; app.job(#queue, #concurrency, #f);)
         }
@@ -133,5 +134,5 @@ macro_rules! attribute {
 }
 
 attribute!(
-    get, post, put, patch, delete, ws, mqtt, every, cron, device, job, background
+    get, post, put, patch, delete, ws, mqtt, every, cron, device, event, job, background
 );

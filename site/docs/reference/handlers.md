@@ -12,6 +12,7 @@ A handler is a `pub async fn` with `cx: Cx` first. What comes after depends on i
 | `#[mqtt]` | `async fn(Cx, Mqtt<T>) -> Result<()>` or `async fn(Cx, MqttRaw) -> Result<()>` |
 | `#[job]` | `async fn(Cx, Job<T>) -> Result<()>` |
 | `#[device]` | `async fn(Cx, DeviceEvent) -> Result<()>` |
+| `#[event]` | `async fn(Cx, Event<T>) -> Result<()>` |
 | `#[every]`, `#[cron]` | `async fn(Cx) -> Result<()>` |
 | `#[background]` | `async fn(Cx, Stop) -> Result<()>` |
 
@@ -254,6 +255,30 @@ pub async fn presence(cx: Cx, ev: DeviceEvent) -> Result<()> {
         .bind(ev.event == "online")
         .execute(cx.db())
         .await?;
+    Ok(())
+}
+```
+
+
+### `Event<T>`
+
+```rust
+pub struct Event<T = serde_json::Value> {
+    /// Its type, e.g. `message.received`.
+    pub kind: String,
+    pub body: T,
+}
+```
+
+One of the project's events, for `#[event]`: `body` is the event's data (what a webhook's
+`data` carries) parsed into `T`. Data that doesn't parse is an error ack that says why.
+
+```rust
+#[event("message.status")]
+pub async fn delivery(cx: Cx, e: Event) -> Result<()> {
+    if e.body["status"] == "failed" {
+        floor::tracing::warn!("message {} failed", e.body["id"]);
+    }
     Ok(())
 }
 ```

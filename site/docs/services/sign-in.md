@@ -29,6 +29,8 @@ floor invite --email imran@example.com --name "Imran Ali" --role sac:guard --org
 
 `floor invite` makes the account and prints a link where the person sets a password. People with no role in a project are refused on its sign-in page.
 
+A product's own admin page can do the same from its backend with [`cx.grant`](/docs/reference/cx#cx-grant): it gives a role in its project, invites someone Floor doesn't know yet, or takes the role away.
+
 **Organizations** group the people from one customer. A token carries the person's organization, and a backend keeps each customer's rows apart with it (`cx.org()`, below). In the console: **People** and **People › Organizations** under Floor itself, and the project's **Settings › Sign-in and access**.
 
 ## 3. Register the dashboard as a client

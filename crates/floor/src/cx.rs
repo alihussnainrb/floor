@@ -293,6 +293,91 @@ impl Cx {
         .await
     }
 
+    /// The project's devices; `status` is `pending`, `active` or `revoked`, or `None` for all.
+    pub async fn devices(&self, status: Option<&str>) -> Result<Vec<crate::services::DeviceInfo>> {
+        self.call_json(Call::DeviceList {
+            status: status.map(str::to_owned),
+        })
+        .await
+    }
+
+    /// Approves a pending device. With `fingerprint` (what a person compared with the device),
+    /// only while the device still has that key.
+    pub async fn approve_device(
+        &self,
+        hardware_id: &str,
+        fingerprint: Option<&str>,
+    ) -> Result<crate::services::DeviceInfo> {
+        self.call_json(Call::DeviceApprove {
+            device: hardware_id.to_owned(),
+            fingerprint: fingerprint.map(str::to_owned),
+        })
+        .await
+    }
+
+    /// Rejects a pending device or revokes an active one: it gets no new tokens and is
+    /// disconnected at once.
+    pub async fn revoke_device(&self, hardware_id: &str) -> Result<crate::services::DeviceInfo> {
+        self.call_json(Call::DeviceRevoke {
+            device: hardware_id.to_owned(),
+        })
+        .await
+    }
+
+    /// New claim codes for device labels; see [`crate::ClaimCodes`].
+    pub async fn claim_codes(
+        &self,
+        codes: crate::ClaimCodes,
+    ) -> Result<crate::services::CreatedClaimCodes> {
+        let json = serde_json::to_string(&codes)?;
+        self.call_json(Call::DeviceClaimCodes { json }).await
+    }
+
+    /// The project's cameras.
+    pub async fn cameras(&self) -> Result<Vec<crate::services::CameraInfo>> {
+        self.call_json(Call::CameraList).await
+    }
+
+    /// Opens a viewer lease on some of the project's cameras, for `viewer` (a person's name,
+    /// shown in the console). The cameras push while it's renewed; hand the lease's token and
+    /// WHEP URLs to the player.
+    pub async fn open_lease(
+        &self,
+        cameras: &[&str],
+        viewer: &str,
+    ) -> Result<crate::services::Lease> {
+        let json = serde_json::to_string(&serde_json::json!({
+            "cameras": cameras, "viewer": viewer,
+        }))?;
+        self.call_json(Call::LeaseOpen { json }).await
+    }
+
+    /// Keeps a lease open (before its `expires_at`).
+    pub async fn renew_lease(&self, id: &str) -> Result<crate::services::Lease> {
+        self.call_json(Call::LeaseRenew { id: id.to_owned() }).await
+    }
+
+    pub async fn end_lease(&self, id: &str) -> Result<()> {
+        self.call(Call::LeaseEnd { id: id.to_owned() })
+            .await
+            .map(|_| ())
+    }
+
+    /// Gives a person a role in this project, inviting them when Floor doesn't know them yet,
+    /// or takes it away ([`crate::Access::remove`]). Their roles in other projects stay.
+    pub async fn grant(&self, access: crate::Access) -> Result<crate::services::Granted> {
+        let json = serde_json::to_string(&access)?;
+        self.call_json(Call::UserAccess { json }).await
+    }
+
+    /// What the caller's roles allow, from the backend's permissions (for a `/me` answer).
+    pub fn permissions(&self) -> Vec<&str> {
+        self.user
+            .as_deref()
+            .map(|u| self.shared.permissions.for_roles(&u.roles))
+            .unwrap_or_default()
+    }
+
     /// One of the project's secrets.
     pub async fn secret(&self, name: &str) -> Result<Option<String>> {
         match self

@@ -18,6 +18,8 @@ floor-mqtt.workspace = true
 floor-notify.workspace = true
 floor-ai.workspace = true
 floor-realtime.workspace = true
+floor-media.workspace = true
+floor-webhooks.workspace = true
 
 anyhow.workspace = true
 axum = { workspace = true, features = ["ws"] }

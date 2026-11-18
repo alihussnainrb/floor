@@ -118,6 +118,9 @@ HTTP, for an operator or the project's own backend (service token):
 
 ## Inside floord
 
+- Every emitted event also goes to in-process listeners (`WebhooksState::listen`, a broadcast
+  channel that drops for a listener that falls behind): the engine hands them to backends with
+  an `#[event]` trigger, whether or not the project has endpoints.
 - Events and deliveries live in the `webhooks` schema. Emitting an event stores it with one
   delivery per enabled, matching endpoint, in one transaction, and wakes the worker.
 - The worker claims up to 32 due deliveries at a time (`FOR UPDATE SKIP LOCKED`) and attempts

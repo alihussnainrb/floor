@@ -78,8 +78,48 @@ set.insert("dim".into(), serde_json::json!(40));
 let config = cx.set_device_config("SL-GW-0142", set, &["schedule"]).await?;
 ```
 
-- **`device_info`** gives `hardware_id`, `name`, `kind`, `status` (`pending`, `approved`, `revoked`), `online`, `last_seen_at`, `firmware_version`, `health` (what it last published on its `health` topic) and `labels`.
+- **`device_info`** gives `hardware_id`, `name`, `kind`, `status` (`pending`, `active`, `revoked`), `online`, `last_seen_at`, `firmware_version`, `health` (what it last published on its `health` topic) and `labels`.
 - **`set_device_config`** changes some keys of the device's desired config and removes others; the rest stay. Floor saves it and publishes it retained on `<device>/config`, so the device gets it now or when it next connects. It returns the new `version` and `desired` config.
+
+## Devices joining
+
+A product's own admin pages can let devices in, without the Floor console:
+
+```rust
+let waiting = cx.devices(Some("pending")).await?;
+cx.approve_device(&waiting[0].hardware_id, Some(&waiting[0].key_fingerprint)).await?;
+cx.revoke_device("gate-9").await?;
+let made = cx.claim_codes(ClaimCodes::new(20).label("batch 3").auto_approve()).await?;
+```
+
+Approving with the fingerprint a person compared with the device refuses a key swapped in
+meanwhile. Revoking disconnects the device at once. Claim codes are in the answer only.
+
+## Cameras
+
+```rust
+let lease = cx.open_lease(&["gate-1-entry", "gate-1-exit"], "Ayesha").await?;
+// The player POSTs its SDP offer to each lease.cameras[i].whep_url with lease.token.
+cx.renew_lease(&lease.id).await?;   // every lease.renew_every_secs while someone watches
+cx.end_lease(&lease.id).await?;
+```
+
+`cx.cameras()` lists the project's cameras with their status. An on-demand camera pushes only
+while a lease names it, so end leases when the viewer leaves; one that isn't renewed lapses.
+
+## People and roles
+
+```rust
+let g = cx.grant(Access::new("imran@example.com", "guard").name("Imran Ali").org("gulberg-residency")).await?;
+if let Some(link) = &g.invite_url {
+    cx.notify(Notification::email(&g.email).template("welcome").var("link", link)).await?;
+}
+cx.grant(Access::remove("old.guard@example.com")).await?;
+```
+
+A backend changes roles in its own project only, and never makes an operator. Someone Floor
+doesn't know is invited, and `invite_url` is where they set a password. `cx.permissions()` lists
+what the caller's roles allow.
 
 ## KV
 

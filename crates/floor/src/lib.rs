@@ -79,8 +79,8 @@ pub use cx::{Cx, FloorApi};
 pub use error::{Error, OrNotFound, Result};
 #[cfg(feature = "app")]
 pub use handler::{
-    Body, DeviceEvent, FromRequest, FromTrigger, Headers, Input, Job, Mqtt, MqttRaw, Output, Path,
-    Query, Request, Stop,
+    Body, DeviceEvent, Event, FromRequest, FromTrigger, Headers, Input, Job, Mqtt, MqttRaw, Output,
+    Path, Query, Request, Stop,
 };
 #[cfg(feature = "app")]
 pub use http::Method;
@@ -91,7 +91,7 @@ pub use response::{Created, IntoResponse, Json, NoContent, Response};
 #[cfg(feature = "app")]
 pub use server::run;
 #[cfg(feature = "app")]
-pub use services::{Chat, Notification, Upload};
+pub use services::{Access, Chat, ClaimCodes, Notification, Upload};
 #[cfg(feature = "app")]
 pub use types::Type;
 
@@ -99,13 +99,13 @@ pub use types::Type;
 #[cfg(feature = "app")]
 pub mod prelude {
     pub use crate::ws::{Message, Socket};
+    pub use crate::{Access, Chat, ClaimCodes, Notification, Upload};
     pub use crate::{
-        Body, Channel, Created, Cx, DeviceEvent, Error, Headers, Job, Json, Mqtt, MqttRaw,
+        Body, Channel, Created, Cx, DeviceEvent, Error, Event, Headers, Job, Json, Mqtt, MqttRaw,
         NoContent, OrNotFound, Path, Query, Result, Stop,
     };
-    pub use crate::{Chat, Notification, Upload};
     pub use floor_macros::{
-        Type, background, cron, delete, device, every, get, job, mqtt, patch, post, put, ws,
+        Type, background, cron, delete, device, event, every, get, job, mqtt, patch, post, put, ws,
     };
     pub use serde::{Deserialize, Serialize};
 }
@@ -113,7 +113,7 @@ pub mod prelude {
 /// The handler attributes, as `floor::get` and so on (also in [`prelude`]).
 #[cfg(feature = "app")]
 pub use floor_macros::{
-    Type, background, cron, delete, device, every, get, job, mqtt, patch, post, put, ws,
+    Type, background, cron, delete, device, event, every, get, job, mqtt, patch, post, put, ws,
 };
 
 // For the generated code and handler files.

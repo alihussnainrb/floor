@@ -200,7 +200,12 @@ fn new_backend(
             let p = p.trim_start_matches("//?/").to_owned();
             format!("path = \"{p}/crates/floor\"")
         }
-        None => "version = \"0.3\", registry = \"floor\"".to_owned(),
+        // This CLI's own version, as `0.4`: the crate it was built with.
+        None => {
+            let v = env!("CARGO_PKG_VERSION");
+            let minor = v.rsplit_once('.').map_or(v, |(mm, _)| mm);
+            format!("version = \"{minor}\", registry = \"floor\"")
+        }
     };
     println!("making {name}:");
     write_new(

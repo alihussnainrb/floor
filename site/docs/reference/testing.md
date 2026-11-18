@@ -250,6 +250,18 @@ A device event (`online`, …) with the realtime hub's JSON. `DeviceEvent.device
 t.device("offline", json!({ "device": "gate-3" })).await.unwrap();
 ```
 
+### `t.event`
+
+```rust
+pub async fn event(&self, kind: &str, data: serde_json::Value) -> Result<(), String>
+```
+
+One of the project's events, for `#[event]` handlers.
+
+```rust
+t.event("message.received", json!({ "from": "+923001234567", "text": "open gate-3" })).await.unwrap();
+```
+
 ## The fake Floor
 
 It answers every call a handler makes through `Cx`:
@@ -265,6 +277,10 @@ It answers every call a handler makes through `Cx`:
 | `notify` | returns the message as `queued` |
 | `upload_url`, `download_url` | a URL on `blob.test` |
 | `device_info` | what `add_device` added; an error for any other device |
+| `devices`, `approve_device`, `revoke_device` | the devices `add_device` and `add_pending_device` added; approving changes `pending` to `active` |
+| `claim_codes` | `count` codes, `TEST-<n>-<i>` |
+| `cameras`, `open_lease`, `renew_lease`, `end_lease` | the cameras `add_camera` added; a lease with token `lease-token-<id>` and WHEP URLs on `media.test` |
+| `grant` | remembers the role by email (see `t.access`); a new person gets an `invite_url` on `floor.test` |
 | `set_device_config` | merges `set`, removes `remove`, returns the config |
 | `chat` | the next `answer_chat` text, from model `fake` |
 | `ocr` | the `set_ocr_text` text, with no lines |
@@ -283,7 +299,32 @@ What `cx.secret(name)` returns.
 pub fn add_device(&self, hardware_id: &str, health: serde_json::Value)
 ```
 
-Adds a device for `cx.device_info`: online, approved, with `health`.
+Adds a device for `cx.device_info`: online, active, with `health`.
+
+### `t.add_pending_device`
+
+```rust
+pub fn add_pending_device(&self, hardware_id: &str)
+```
+
+Adds a device waiting for approval, for `cx.devices(Some("pending"))` and `cx.approve_device`.
+
+### `t.add_camera`
+
+```rust
+pub fn add_camera(&self, name: &str, label: &str)
+```
+
+Adds a live camera, for `cx.cameras` and `cx.open_lease`.
+
+### `t.access`
+
+```rust
+pub fn access(&self, email: &str) -> Option<Option<String>>
+```
+
+A person's role in the project after `cx.grant`: `Some(Some(role))`, `Some(None)` once it was
+taken away, `None` if they were never given one.
 
 ### `t.answer_chat`
 

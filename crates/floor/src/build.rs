@@ -41,6 +41,7 @@ const NAMES: &[&str] = &[
     "every",
     "cron",
     "device",
+    "event",
     "job",
     "background",
 ];
@@ -165,7 +166,7 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
         let at = match f.attr.as_str() {
             "every" | "background" => tick_name(&f.handler),
             "cron" => cron_name(&f.handler)?,
-            "mqtt" | "device" | "job" => String::new(),
+            "mqtt" | "device" | "event" | "job" => String::new(),
             _ => f.path.clone().unwrap_or_else(|| "/".into()),
         };
         let _ = writeln!(

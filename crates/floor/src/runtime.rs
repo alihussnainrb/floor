@@ -319,6 +319,7 @@ impl Runtime {
             }
             Trigger::Job { queue, attempt, .. } => format!("job {queue} (attempt {attempt})"),
             Trigger::Device { event, .. } => format!("device {event}"),
+            Trigger::Event { kind, .. } => format!("event {kind}"),
         };
         let r = self.run_trigger(t).await;
         let ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -376,6 +377,21 @@ impl Runtime {
                     .device
                     .iter()
                     .filter(|(evs, _)| evs.is_empty() || evs.iter().any(|e| e == event))
+                    .map(|(_, h)| h(cx.clone(), &project, &t))
+                    .collect();
+                Box::pin(async move {
+                    for h in handlers {
+                        h.await?;
+                    }
+                    Ok(())
+                })
+            }
+            Trigger::Event { kind, .. } => {
+                let handlers: Vec<_> = self
+                    .app
+                    .events
+                    .iter()
+                    .filter(|(ps, _)| crate::link::event_matches(ps, kind))
                     .map(|(_, h)| h(cx.clone(), &project, &t))
                     .collect();
                 Box::pin(async move {

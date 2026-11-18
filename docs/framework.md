@@ -60,10 +60,10 @@ build-dependency whose `build` feature runs from `build.rs`:
 
 ```toml
 [dependencies]
-floor = { version = "0.3", registry = "floor" }
+floor = { version = "0.4", registry = "floor" }
 
 [build-dependencies]
-floor = { version = "0.3", registry = "floor", default-features = false, features = ["build"] }
+floor = { version = "0.4", registry = "floor", default-features = false, features = ["build"] }
 ```
 
 A build script, not a macro, because it's what lets Cargo rebuild when a handler file is added
@@ -201,6 +201,10 @@ pub async fn send(cx: Cx, job: Job<Receipt>) -> Result<()> { … }
 #[device(online, offline)]
 pub async fn presence(cx: Cx, ev: DeviceEvent) -> Result<()> { … }
 
+// on/whatsapp.rs
+#[event("message.received")]                          // the project's events, as its webhooks get them
+pub async fn whatsapp(cx: Cx, e: Event<Incoming>) -> Result<()> { … }
+
 #[background]                                         // in the live version, until it's drained
 pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
 ```
@@ -212,7 +216,10 @@ pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
   - `Mqtt<T>` parses a JSON payload and gives the topic, the device (the level after the
     project) and the body;
   - `MqttRaw` gives the bytes;
-  - `Job<T>` gives the job's id, its attempt and its body.
+  - `Job<T>` gives the job's id, its attempt and its body;
+  - `Event<T>` gives an event's type and its data (`message.received`, `message.status`,
+    `device.*`, `alert.*`). floord hands each event the webhooks module emits to the
+    project's live backend too (`WebhooksState::listen`).
 - **Tick names** are the file and function: `jobs/sweep.rs`'s `sweep` is `sweep.sweep`.
 - **Cron:** a `#[cron]` schedule (five fields, or `@hourly`, `@daily`, `@weekly`, `@monthly`)
   becomes the project's cron entry `floor.<name>` when the version goes live; versions that
@@ -237,6 +244,10 @@ pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
 | `device_info(hw)` | one of the project's devices: online, last seen, health, firmware |
 | `set_device_config(hw, set, &remove)` | its desired config, saved and published retained |
 | `chat(Chat::new(prompt).system(s))`, `ocr(jpeg)` | Floor's AI module: the project's model key, limits and usage log; its OCR service |
+| `devices(status)`, `approve_device(hw, fingerprint)`, `revoke_device(hw)`, `claim_codes(ClaimCodes::new(n))` | the project's device registry, as the console's Fleet pages use it |
+| `cameras()`, `open_lease(&cams, viewer)`, `renew_lease(id)`, `end_lease(id)` | camera viewer leases: a WHEP token and URLs for the player (never pinned) |
+| `grant(Access::new(email, role))`, `grant(Access::remove(email))` | a person's role in this project, inviting them when Floor doesn't know them (never an operator) |
+| `permissions()` | what the caller's roles allow (`Permissions::of_role`, `for_roles`) |
 
 Outbound HTTP is the crate's own client (reqwest, or any): on a Floor server the sandbox only
 lets it reach the hosts in floor.toml's `outbound`.

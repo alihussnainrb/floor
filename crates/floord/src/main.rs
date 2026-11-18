@@ -200,6 +200,32 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             ocr_token: cfg.ai.ocr_token.as_ref().map(|k| k.expose().to_owned()),
         },
     )?;
+    let media_cfg = match &cfg.media {
+        Some(m) => floor_media::MediaConfig {
+            api_url: m.api_url.clone(),
+            whep_base: m.whep_base.clone(),
+            rtsp_url: m.rtsp_url.clone(),
+            ffmpeg: m.ffmpeg.clone(),
+            mtx_recordings_path: m.mtx_recordings_path.clone(),
+            recordings_dir: m.recordings_dir.clone(),
+            segment: m.segment.clone(),
+            weak_kbps: m.weak_kbps,
+            ..floor_media::MediaConfig::dev()
+        },
+        None => floor_media::MediaConfig::dev(),
+    };
+    let media = floor_media::MediaState::new(
+        db.clone(),
+        secrets.clone(),
+        media_cfg,
+        realtime.clone(),
+        &cfg.server.public_url,
+    )?
+    .with_data(data.clone());
+    if cfg.media.is_some() {
+        media.spawn_workers();
+    }
+
     // Product backends: they hear the broker's messages too, so the engine comes first.
     let engine = floor_engine::EngineState::new(
         db.clone(),
@@ -212,6 +238,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             jobs: Some(jobs.clone()),
             notify: Some(notify.clone()),
             ai: Some(ai.clone()),
+            media: Some(media.clone()),
+            webhooks: Some(webhooks.clone()),
         }),
         floor_engine::EngineConfig::new(
             cfg.engine
@@ -253,32 +281,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         });
     }
     realtime.spawn_bridge(broker.clone());
-
-    let media_cfg = match &cfg.media {
-        Some(m) => floor_media::MediaConfig {
-            api_url: m.api_url.clone(),
-            whep_base: m.whep_base.clone(),
-            rtsp_url: m.rtsp_url.clone(),
-            ffmpeg: m.ffmpeg.clone(),
-            mtx_recordings_path: m.mtx_recordings_path.clone(),
-            recordings_dir: m.recordings_dir.clone(),
-            segment: m.segment.clone(),
-            weak_kbps: m.weak_kbps,
-            ..floor_media::MediaConfig::dev()
-        },
-        None => floor_media::MediaConfig::dev(),
-    };
-    let media = floor_media::MediaState::new(
-        db.clone(),
-        secrets.clone(),
-        media_cfg,
-        realtime.clone(),
-        &cfg.server.public_url,
-    )?
-    .with_data(data.clone());
-    if cfg.media.is_some() {
-        media.spawn_workers();
-    }
 
     let releases = floor_releases::ReleasesState::new(
         db.clone(),

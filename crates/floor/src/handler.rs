@@ -271,6 +271,16 @@ pub struct DeviceEvent {
     pub data: serde_json::Value,
 }
 
+/// One of the project's events, the ones its webhooks get: `message.received` (a WhatsApp
+/// message came in), `message.status`, `device.online`, `alert.fired`, … `body` is the event's
+/// data, as a webhook's `data` carries it.
+#[derive(Debug, Clone)]
+pub struct Event<T = serde_json::Value> {
+    /// Its type, e.g. `message.received`.
+    pub kind: String,
+    pub body: T,
+}
+
 /// Something a trigger handler takes from its trigger.
 pub trait FromTrigger: Sized {
     fn from_trigger(project: &str, t: &Trigger) -> Result<Self>;
@@ -357,6 +367,21 @@ impl FromTrigger for DeviceEvent {
             event: event.clone(),
             device,
             data,
+        })
+    }
+}
+
+impl<T: DeserializeOwned> FromTrigger for Event<T> {
+    fn from_trigger(_project: &str, t: &Trigger) -> Result<Self> {
+        let Trigger::Event { kind, json } = t else {
+            return Err(Error::bad_request("not one of the project's events"));
+        };
+        let body = serde_json::from_str(json).map_err(|e| {
+            Error::bad_request(format!("the {kind} event isn't what this takes: {e}"))
+        })?;
+        Ok(Self {
+            kind: kind.clone(),
+            body,
         })
     }
 }

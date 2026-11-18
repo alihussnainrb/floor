@@ -4,8 +4,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use floor::api::{
-    ChatRequest, Claim, DownloadUrlRequest, Enqueue, FailJob, Lease, PatchConfig, PutCron,
-    SendCommand, SendMessage, UploadUrlRequest,
+    ChatRequest, Claim, CreateClaimCodes, CreateInvite, CreateLease, DownloadUrlRequest, Enqueue,
+    FailJob, Lease, PatchConfig, ProjectRole, PutCron, SendCommand, SendMessage, UploadUrlRequest,
 };
 use floor::link::{Call, Reply, User};
 use floor_core::SecretBox;
@@ -34,6 +34,12 @@ pub trait Services: Send + Sync + 'static {
     /// Device events for `project` as they happen: (`online`, the hub's JSON). `None` when
     /// there's no realtime hub.
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>>;
+
+    /// The project's events as they happen: (`message.received`, its data as JSON). `None`
+    /// when nothing emits them.
+    fn project_events(&self, _project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
+        None
+    }
 
     /// Up to `limit` ready jobs from `queue`, waiting a while for one.
     fn claim_jobs<'a>(
@@ -77,6 +83,19 @@ pub struct FloorServices {
     pub jobs: Option<floor_jobs::JobsState>,
     pub notify: Option<floor_notify::NotifyState>,
     pub ai: Option<floor_ai::AiState>,
+    pub media: Option<floor_media::MediaState>,
+    pub webhooks: Option<floor_webhooks::WebhooksState>,
+}
+
+/// A person's access, as a backend gives it (`floor::Access`).
+#[derive(serde::Deserialize)]
+struct AccessInput {
+    email: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    org: Option<String>,
+    role: Option<String>,
 }
 
 fn msg(e: floor_core::Error) -> String {
@@ -104,6 +123,10 @@ fn json_reply(v: &impl serde::Serialize) -> Result<Reply, String> {
 }
 
 /// Who did it, in Floor's logs: the backend's deployment.
+fn lease_id(id: &str) -> Result<uuid::Uuid, String> {
+    id.parse().map_err(|_| format!("{id:?} isn't a lease id"))
+}
+
 fn actor(who: &Who) -> String {
     format!(
         "backend:{}",
@@ -320,7 +343,198 @@ impl FloorServices {
                         .map_err(msg)?,
                 )
             }
+            Call::DeviceList { status } => {
+                if let Some(s) = &status
+                    && !["pending", "active", "revoked"].contains(&s.as_str())
+                {
+                    return Err(format!(
+                        "{s:?} isn't a device status (pending, active, revoked)"
+                    ));
+                }
+                json_reply(
+                    &floor_devices::registry::list(&self.db, Some(project), status.as_deref())
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::DeviceApprove {
+                device,
+                fingerprint,
+            } => {
+                let id = self.device_id(project, &device).await?;
+                json_reply(
+                    &floor_devices::registry::approve(
+                        &self.db,
+                        id,
+                        fingerprint.as_deref(),
+                        &actor(who),
+                    )
+                    .await
+                    .map_err(msg)?,
+                )
+            }
+            Call::DeviceRevoke { device } => {
+                let id = self.device_id(project, &device).await?;
+                json_reply(
+                    &floor_devices::registry::revoke(&self.db, id, &actor(who))
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::DeviceClaimCodes { json } => {
+                let req: CreateClaimCodes = input(&json, "the claim codes")?;
+                let made = floor_devices::codes::create(&self.db, project, req, &actor(who))
+                    .await
+                    .map_err(msg)?;
+                json_reply(&json!({ "codes": made.codes }))
+            }
+            Call::CameraList => {
+                let media = self.media.as_ref().ok_or("cameras aren't available")?;
+                json_reply(
+                    &floor_media::cameras::list(media, Some(project))
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::LeaseOpen { json } => {
+                let media = self.media.as_ref().ok_or("cameras aren't available")?;
+                let mut req: CreateLease = input(&json, "the lease")?;
+                // A lease that never lapses is for operators' walls, not a product's viewers.
+                req.pinned = false;
+                json_reply(
+                    &floor_media::leases::create(media, project, req, &actor(who))
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::LeaseRenew { id } => {
+                let media = self.media.as_ref().ok_or("cameras aren't available")?;
+                let id = lease_id(&id)?;
+                json_reply(
+                    &floor_media::leases::renew(media, project, id)
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::LeaseEnd { id } => {
+                let media = self.media.as_ref().ok_or("cameras aren't available")?;
+                floor_media::leases::end(media, project, lease_id(&id)?)
+                    .await
+                    .map_err(msg)?;
+                Ok(Reply::Done)
+            }
+            Call::UserAccess { json } => {
+                let a: AccessInput = input(&json, "the access")?;
+                json_reply(&self.grant(who, a).await?)
+            }
         }
+    }
+
+    async fn device_id(&self, project: &str, device: &str) -> Result<uuid::Uuid, String> {
+        let id: Option<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT d.id FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+             WHERE p.slug = $1 AND d.hardware_id = $2",
+        )
+        .bind(project)
+        .bind(device)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| msg(e.into()))?;
+        id.ok_or_else(|| format!("no device {device:?} in project {project:?}"))
+    }
+
+    /// Gives a person `role` in the backend's project (or none), keeping their other projects'
+    /// roles; invites them when Floor doesn't know them. Never makes anyone an operator.
+    async fn grant(&self, who: &Who, a: AccessInput) -> Result<Value, String> {
+        let project = who.project.as_str();
+        let email = a.email.trim().to_lowercase();
+        if email.is_empty() || !email.contains('@') {
+            return Err("an email address is needed".into());
+        }
+        if let Some(role) = &a.role {
+            let defined = floor_identity::roles::list(&self.db, project)
+                .await
+                .map_err(msg)?;
+            if !defined.iter().any(|d| &d.role == role) {
+                return Err(format!(
+                    "{role:?} isn't one of the project's roles ({})",
+                    defined
+                        .iter()
+                        .map(|d| d.role.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+        let existing: Option<(uuid::Uuid, bool)> =
+            sqlx::query_as("SELECT id, operator FROM identity.users WHERE lower(email) = $1")
+                .bind(&email)
+                .fetch_optional(&self.db)
+                .await
+                .map_err(|e| msg(e.into()))?;
+        let mine = |r: &Option<String>| {
+            r.as_ref().map(|role| ProjectRole {
+                project: project.to_owned(),
+                role: role.clone(),
+            })
+        };
+        let (user, invite_url) = match existing {
+            None => {
+                let Some(role) = mine(&a.role) else {
+                    return Ok(
+                        json!({ "user_id": "", "email": email, "role": null, "status": "none" }),
+                    );
+                };
+                let name = a
+                    .name
+                    .clone()
+                    .filter(|n| !n.trim().is_empty())
+                    .ok_or("a name is needed to invite someone Floor doesn't know yet")?;
+                let invited = floor_identity::links::invite(
+                    &self.db,
+                    CreateInvite {
+                        email: email.clone(),
+                        name,
+                        org: a.org.clone(),
+                        operator: false,
+                        roles: vec![role],
+                    },
+                    &actor(who),
+                )
+                .await
+                .map_err(msg)?;
+                let base = self.realtime.identity.issuer.trim_end_matches('/');
+                let url = format!("{base}{}", invited.link.path);
+                (invited.user, Some(url))
+            }
+            Some((id, _operator)) => {
+                let current = floor_identity::users::get(&self.db, id)
+                    .await
+                    .map_err(msg)?;
+                let mut roles: Vec<ProjectRole> = current
+                    .roles
+                    .into_iter()
+                    .filter(|r| r.project != project)
+                    .collect();
+                roles.extend(mine(&a.role));
+                let user = floor_identity::users::set_roles(&self.db, id, roles, &actor(who))
+                    .await
+                    .map_err(msg)?;
+                (user, None)
+            }
+        };
+        let role = user
+            .roles
+            .iter()
+            .find(|r| r.project == project)
+            .map(|r| r.role.clone());
+        Ok(json!({
+            "user_id": user.id.to_string(),
+            "email": user.email,
+            "role": role,
+            "status": user.status,
+            "invite_url": invite_url,
+        }))
     }
 
     /// A bearer token, checked the way Floor checks product tokens: signed by Floor, unexpired,
@@ -373,6 +587,29 @@ impl FloorServices {
 impl Services for FloorServices {
     fn call<'a>(&'a self, who: &'a Who, call: Call) -> BoxFut<'a, Result<Reply, String>> {
         Box::pin(self.run(who, call))
+    }
+
+    fn project_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
+        let mut live = self.webhooks.as_ref()?.listen();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let project = project.to_owned();
+        tokio::spawn(async move {
+            loop {
+                match live.recv().await {
+                    Ok(e) if e.project == project => {
+                        if tx.send((e.kind.clone(), e.data.to_string())).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        tracing::warn!(missed = n, "the engine fell behind on project events");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        Some(rx)
     }
 
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {

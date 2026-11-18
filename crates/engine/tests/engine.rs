@@ -17,6 +17,7 @@ use uuid::Uuid;
 struct Fake {
     calls: Mutex<Vec<(String, Call)>>,
     devices: Mutex<HashMap<String, mpsc::UnboundedReceiver<(String, String)>>>,
+    events: Mutex<HashMap<String, mpsc::UnboundedReceiver<(String, String)>>>,
     /// Jobs waiting in the fake queue, and how each finished: (id, error).
     jobs: Mutex<VecDeque<ClaimedJob>>,
     finished: Mutex<Vec<(Uuid, Option<String>)>>,
@@ -39,6 +40,10 @@ impl Services for Fake {
 
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
         self.devices.lock().unwrap().remove(project)
+    }
+
+    fn project_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
+        self.events.lock().unwrap().remove(project)
     }
 
     fn claim_jobs<'a>(
@@ -438,6 +443,44 @@ async fn device_events_arrive_for_the_events_asked_for() {
         Trigger::Device {
             event: "online".into(),
             json: r#"{"type":"device.online","device":"dev-1"}"#.into()
+        }
+    );
+    nothing(&mut rx).await;
+}
+
+#[tokio::test]
+async fn project_events_arrive_for_the_types_asked_for() {
+    let w = world(256);
+    let (tx, rx_ev) = mpsc::unbounded_channel();
+    w.fake.events.lock().unwrap().insert("sac".into(), rx_ev);
+    let (c, mut rx) = w
+        .backend(
+            w.token("sac", None),
+            vec![TriggerSpec::Event {
+                patterns: vec!["message.*".into()],
+            }],
+            "e",
+        )
+        .await
+        .unwrap();
+    c.ready().await.unwrap();
+    settle().await;
+
+    tx.send(("alert.fired".into(), r#"{"rule":"cpu"}"#.into()))
+        .unwrap();
+    tx.send((
+        "message.received".into(),
+        r#"{"channel":"whatsapp","text":"hi"}"#.into(),
+    ))
+    .unwrap();
+    let Incoming::Trigger { trigger, .. } = next(&mut rx).await else {
+        panic!()
+    };
+    assert_eq!(
+        trigger,
+        Trigger::Event {
+            kind: "message.received".into(),
+            json: r#"{"channel":"whatsapp","text":"hi"}"#.into()
         }
     );
     nothing(&mut rx).await;

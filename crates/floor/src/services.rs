@@ -1,4 +1,5 @@
-//! What `Cx`'s Floor services take and give back: messages, blob URLs, devices, AI.
+//! What `Cx`'s Floor services take and give back: messages, blob URLs, devices, cameras, AI
+//! and people's access.
 //!
 //! These mirror Floor's own API (the shapes `/v1/projects/{slug}/…` takes), with only the fields
 //! a backend needs; unknown fields in Floor's answers are ignored.
@@ -13,7 +14,7 @@ use serde_json::{Map, Value};
 /// cx.notify(Notification::email("ali@example.com").template("visit-approved").var("plate", "LEB-4821")).await?;
 /// cx.notify(Notification::whatsapp("+923001234567").text("Gate 3 is open")).await?;
 /// ```
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Notification {
     /// `email`, `whatsapp` or `push`.
     pub channel: Option<String>,
@@ -76,6 +77,13 @@ impl Notification {
         self
     }
 
+    /// The sender: an address on one of the project's email domains, or a WhatsApp number's
+    /// label. Floor's default sender when unset.
+    pub fn from(mut self, from: impl Into<String>) -> Self {
+        self.from = Some(from.into());
+        self
+    }
+
     pub fn lang(mut self, lang: impl Into<String>) -> Self {
         self.lang = Some(lang.into());
         self
@@ -108,7 +116,7 @@ impl Notification {
 }
 
 /// A message Floor took: it is queued and sent (with retries) by Floor's notify module.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sent {
     pub id: String,
     pub channel: String,
@@ -117,7 +125,7 @@ pub struct Sent {
 }
 
 /// A presigned request to blob storage: send `method` to `url` with `headers`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedUrl {
     pub url: String,
     pub method: String,
@@ -129,7 +137,7 @@ pub struct SignedUrl {
 
 /// An upload URL's terms. The upload must be exactly `size` bytes (it counts toward the
 /// project's quota), and, with `content_type`, send that type.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Upload {
     pub key: String,
     pub size: Option<u64>,
@@ -161,13 +169,16 @@ impl Upload {
 }
 
 /// One of the project's devices, as Floor knows it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub hardware_id: String,
     pub name: String,
     pub kind: String,
     /// `pending`, `active` or `revoked`.
     pub status: String,
+    /// Its key's SHA-256, for comparing with the device before approving it.
+    #[serde(default)]
+    pub key_fingerprint: String,
     /// Connected to Floor's broker now.
     pub online: bool,
     #[serde(default)]
@@ -182,7 +193,7 @@ pub struct DeviceInfo {
 }
 
 /// A device's config after a change: what Floor wants it to have (published retained).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceConfig {
     pub device: String,
     pub version: i32,
@@ -196,7 +207,7 @@ pub struct DeviceConfig {
 /// ```ignore
 /// let a = cx.chat(Chat::new("Summarise these visits: …").system("Be brief")).await?;
 /// ```
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Chat {
     /// Floor's default model when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,7 +221,7 @@ pub struct Chat {
     pub effort: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessage {
     /// `user` or `assistant`.
     pub role: String,
@@ -253,9 +264,15 @@ impl Chat {
         self.max_tokens = Some(n);
         self
     }
+
+    /// How hard the model thinks: `low`, `medium` or `high`, for models that take it.
+    pub fn effort(mut self, effort: impl Into<String>) -> Self {
+        self.effort = Some(effort.into());
+        self
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
 pub struct ChatAnswer {
     pub text: String,
     /// The model that answered.
@@ -265,7 +282,7 @@ pub struct ChatAnswer {
 }
 
 /// Text found in an image.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
 pub struct Ocr {
     /// Lines joined with newlines.
     pub text: String,
@@ -273,11 +290,170 @@ pub struct Ocr {
     pub lines: Vec<OcrLine>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
 pub struct OcrLine {
     pub text: String,
     pub confidence: f32,
     /// `[x0, y0, x1, y1]` in pixels.
     #[serde(rename = "box")]
     pub bbox: [u32; 4],
+}
+
+/// New claim codes for devices: printed on their labels, each lets a device join the project.
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct ClaimCodes {
+    /// How many codes to make (1-500).
+    pub count: u32,
+    #[serde(default)]
+    pub label: String,
+    /// Devices that claim with one of these join as active, without an approval.
+    #[serde(default)]
+    pub auto_approve: bool,
+    /// Uses per code; Floor's default is 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_days: Option<u32>,
+}
+
+impl ClaimCodes {
+    pub fn new(count: u32) -> Self {
+        Self {
+            count,
+            label: String::new(),
+            auto_approve: false,
+            max_uses: None,
+            expires_in_days: None,
+        }
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    pub fn auto_approve(mut self) -> Self {
+        self.auto_approve = true;
+        self
+    }
+
+    pub fn max_uses(mut self, n: i32) -> Self {
+        self.max_uses = Some(n);
+        self
+    }
+
+    pub fn expires_in_days(mut self, days: u32) -> Self {
+        self.expires_in_days = Some(days);
+        self
+    }
+}
+
+/// Claim codes just made. `codes` are shown only now: Floor keeps their hashes.
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct CreatedClaimCodes {
+    pub codes: Vec<String>,
+}
+
+/// One of the project's cameras.
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct CameraInfo {
+    /// Unique in the project, e.g. `gate-1-entry`.
+    pub name: String,
+    pub label: String,
+    /// The device that pushes it (its hardware id).
+    pub device: String,
+    /// `live`, `weak`, `starting`, `offline` or `idle`.
+    pub status: String,
+    /// Push only while someone holds a viewer lease.
+    pub on_demand: bool,
+    pub record: bool,
+    /// Viewers watching now.
+    pub readers: i64,
+}
+
+/// A viewer lease: some cameras pushing for a viewer, while it's renewed.
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct Lease {
+    pub id: String,
+    pub viewer: String,
+    pub cameras: Vec<LeaseCamera>,
+    /// Bearer token for the players: read (WHEP) on these cameras only.
+    pub token: String,
+    /// RFC 3339.
+    pub token_expires_at: String,
+    /// Renew before this (RFC 3339).
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    pub renew_every_secs: u64,
+}
+
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct LeaseCamera {
+    pub name: String,
+    pub label: String,
+    /// POST an SDP offer here with `Authorization: Bearer <token>` (WHEP).
+    pub whep_url: String,
+}
+
+/// A person's access to this project: a role, given by the backend.
+///
+/// ```ignore
+/// let a = cx.grant(Access::new("ayesha@example.com", "warden").name("Ayesha Khan").org("stc")).await?;
+/// if let Some(url) = a.invite_url { /* send it: they set a password there */ }
+/// ```
+#[derive(floor_macros::Type, Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Access {
+    pub email: String,
+    /// Their name, for someone Floor doesn't know yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Their organization's slug, for someone Floor doesn't know yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
+    /// One of the project's roles; `None` takes their access to this project away.
+    pub role: Option<String>,
+}
+
+impl Access {
+    pub fn new(email: impl Into<String>, role: impl Into<String>) -> Self {
+        Self {
+            email: email.into(),
+            role: Some(role.into()),
+            ..Self::default()
+        }
+    }
+
+    /// No role in this project any more (their other projects keep theirs).
+    pub fn remove(email: impl Into<String>) -> Self {
+        Self {
+            email: email.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn org(mut self, org: impl Into<String>) -> Self {
+        self.org = Some(org.into());
+        self
+    }
+}
+
+/// What a grant did.
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct Granted {
+    /// Floor's id for the person (a token's `sub`).
+    pub user_id: String,
+    pub email: String,
+    /// Their role in this project now, if any.
+    pub role: Option<String>,
+    /// `invited` until they set a password, then `active`.
+    pub status: String,
+    /// Where they set their password, when this grant invited them. Send it to them; it
+    /// works once.
+    #[serde(default)]
+    pub invite_url: Option<String>,
 }

@@ -233,6 +233,12 @@ It applies what it can and publishes what it now runs on `<device>/state`, retai
 
 Use `cx.set_device_config` rather than publishing on `config` yourself, so Floor keeps the desired config and its version.
 
+## Let devices in from the product
+
+A product's own admin page can do what the console does here: `cx.devices(Some("pending"))`,
+`cx.approve_device`, `cx.revoke_device` and `cx.claim_codes`. See
+[Floor from Cx](/docs/build/floor-from-cx#devices-joining).
+
 ## Look a device up
 
 ```rust

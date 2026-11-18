@@ -7,6 +7,7 @@
 //! #[every("30s")]                    a tick: ms, s, m or h; 100 ms or more
 //! #[cron("0 2 * * *")]               a schedule in Asia/Karachi; tz = "UTC" for another zone
 //! #[device(online, offline)]         device events; no list means all
+//! #[event("message.received")]       the project's events (what its webhooks get); none means all
 //! #[job(queue = "receipts", concurrency = 4)]
 //! #[background]                      a long-running task in the live version
 //! ```
@@ -58,11 +59,24 @@ pub enum Kind {
         tz: Option<String>,
     },
     Device(Vec<String>),
+    /// Event types, `prefix.*` or `*`.
+    Event(Vec<String>),
     Job {
         queue: String,
         concurrency: u16,
     },
     Background,
+}
+
+/// `message.received`, `message.*` or `*`: lowercase words joined by dots.
+fn event_pattern_ok(p: &str) -> bool {
+    p == "*"
+        || p.strip_suffix(".*").unwrap_or(p).split('.').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        })
 }
 
 fn err(msg: impl std::fmt::Display) -> syn::Error {
@@ -148,6 +162,24 @@ pub fn parse(name: &str, tokens: TokenStream) -> syn::Result<Kind> {
             })
             .parse2(tokens)?;
             Ok(Kind::Device(events))
+        }
+        "event" => {
+            let patterns = syn::punctuated::Punctuated::<LitStr, syn::Token![,]>::parse_terminated
+                .parse2(tokens)?;
+            let mut out = Vec::new();
+            for p in patterns {
+                let v = p.value();
+                if !event_pattern_ok(&v) {
+                    return Err(syn::Error::new(
+                        p.span(),
+                        format!(
+                            "{v:?} isn't an event type like \"message.received\", a prefix like \"message.*\", or \"*\""
+                        ),
+                    ));
+                }
+                out.push(v);
+            }
+            Ok(Kind::Event(out))
         }
         "job" => {
             let (mut queue, mut concurrency) = (None, 1u16);
@@ -375,6 +407,12 @@ mod tests {
             }
         );
         assert_eq!(parse("device", ts("")).unwrap(), Kind::Device(vec![]));
+        assert_eq!(
+            parse("event", ts("\"message.received\", \"alert.*\"")).unwrap(),
+            Kind::Event(vec!["message.received".into(), "alert.*".into()])
+        );
+        assert_eq!(parse("event", ts("")).unwrap(), Kind::Event(vec![]));
+        assert!(parse("event", ts("\"Message\"")).is_err());
         assert_eq!(parse("background", ts("")).unwrap(), Kind::Background);
         assert_eq!(
             parse("cron", ts("\"0 2 * * *\"")).unwrap(),

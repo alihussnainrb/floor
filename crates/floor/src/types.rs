@@ -199,6 +199,14 @@ impl<V: Type> Type for BTreeMap<String, V> {
     }
 }
 
+impl Type for serde_json::Map<String, serde_json::Value> {
+    fn shape(_: &mut Registry) -> Shape {
+        Shape::Map {
+            of: Box::new(Shape::Any),
+        }
+    }
+}
+
 macro_rules! tuple {
     ($($t:ident),+) => {
         impl<$($t: Type),+> Type for ($($t,)+) {

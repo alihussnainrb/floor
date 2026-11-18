@@ -48,6 +48,9 @@ pub struct FakeFloor {
     users: Mutex<HashMap<String, User>>,
     devices: Mutex<HashMap<String, serde_json::Value>>,
     configs: Mutex<HashMap<String, serde_json::Map<String, serde_json::Value>>>,
+    cameras: Mutex<Vec<serde_json::Value>>,
+    /// People given access, by lower-case email: (role, status).
+    access: Mutex<HashMap<String, (Option<String>, String)>>,
     answers: Mutex<std::collections::VecDeque<String>>,
     ocr_text: Mutex<String>,
     next: AtomicU64,
@@ -138,12 +141,117 @@ impl FloorApi for FakeFloor {
                     serde_json::json!({ "text": text, "lines": [] }).to_string(),
                 ))
             }
+            Call::DeviceList { status } => {
+                let devices = self.devices.lock().unwrap();
+                let mut list: Vec<_> = devices
+                    .values()
+                    .filter(|d| status.as_deref().is_none_or(|s| d["status"] == s))
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|d| d["hardware_id"].as_str().unwrap_or_default().to_owned());
+                Ok(Reply::Json(serde_json::Value::from(list).to_string()))
+            }
+            Call::DeviceApprove { device, .. } | Call::DeviceRevoke { device } => {
+                let to = if matches!(call, Call::DeviceApprove { .. }) {
+                    "active"
+                } else {
+                    "revoked"
+                };
+                match self.devices.lock().unwrap().get_mut(device) {
+                    Some(d) if to == "active" && d["status"] != "pending" => Err(format!(
+                        "only pending devices can be approved; this one is {}",
+                        d["status"]
+                    )),
+                    Some(d) => {
+                        d["status"] = to.into();
+                        Ok(Reply::Json(d.to_string()))
+                    }
+                    None => Err(format!("no device {device:?} in project {PROJECT:?}")),
+                }
+            }
+            Call::DeviceClaimCodes { json } => {
+                let r: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                let count = r["count"].as_u64().unwrap_or(1);
+                let codes: Vec<String> = (0..count).map(|i| format!("TEST-{n}-{i}")).collect();
+                Ok(Reply::Json(
+                    serde_json::json!({ "codes": codes }).to_string(),
+                ))
+            }
+            Call::CameraList => Ok(Reply::Json(
+                serde_json::Value::from(self.cameras.lock().unwrap().clone()).to_string(),
+            )),
+            Call::LeaseOpen { json } => {
+                let r: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                let known = self.cameras.lock().unwrap().clone();
+                let mut cameras = Vec::new();
+                let mut missing = None;
+                for c in r["cameras"].as_array().into_iter().flatten() {
+                    let name = c.as_str().unwrap_or_default();
+                    match known.iter().find(|k| k["name"] == name) {
+                        Some(cam) => cameras.push(serde_json::json!({
+                            "name": name, "label": cam["label"],
+                            "whep_url": format!("https://media.test/{PROJECT}/{name}/whep"),
+                        })),
+                        None => missing = Some(name.to_owned()),
+                    }
+                }
+                match missing {
+                    Some(name) => Err(format!("no camera {name:?} in project {PROJECT:?}")),
+                    None => Ok(Reply::Json(lease(
+                        &format!("lease-{n}"),
+                        &r["viewer"],
+                        cameras,
+                    ))),
+                }
+            }
+            Call::LeaseRenew { id } => Ok(Reply::Json(lease(id, &"".into(), vec![]))),
+            Call::LeaseEnd { .. } => Ok(Reply::Done),
+            Call::UserAccess { json } => match serde_json::from_str::<crate::Access>(json) {
+                Err(e) => Err(format!("the access: {e}")),
+                Ok(a) => {
+                    let email = a.email.trim().to_lowercase();
+                    let mut access = self.access.lock().unwrap();
+                    let new = !access.contains_key(&email);
+                    if new && a.role.is_none() {
+                        Ok(Reply::Json(
+                            serde_json::json!({
+                                "user_id": "", "email": email, "role": null, "status": "none",
+                            })
+                            .to_string(),
+                        ))
+                    } else {
+                        let status = if new {
+                            "invited".to_owned()
+                        } else {
+                            access[&email].1.clone()
+                        };
+                        access.insert(email.clone(), (a.role.clone(), status.clone()));
+                        Ok(Reply::Json(
+                            serde_json::json!({
+                                "user_id": format!("user-{email}"), "email": email,
+                                "role": a.role, "status": status,
+                                "invite_url": new.then(|| format!("https://floor.test/welcome#invite-{n}")),
+                            })
+                            .to_string(),
+                        ))
+                    }
+                }
+            },
         };
         if !matches!(call, Call::VerifyUser { .. }) {
             self.calls.lock().unwrap().push(call);
         }
         Box::pin(async move { reply })
     }
+}
+
+fn lease(id: &str, viewer: &serde_json::Value, cameras: Vec<serde_json::Value>) -> String {
+    serde_json::json!({
+        "id": id, "viewer": viewer, "cameras": cameras, "token": format!("lease-token-{id}"),
+        "token_expires_at": "2099-01-01T00:00:00Z", "expires_at": "2099-01-01T00:00:00Z",
+        "renew_every_secs": 30,
+    })
+    .to_string()
 }
 
 /// A response in a test.
@@ -466,9 +574,39 @@ impl TestApp {
             hardware_id.to_owned(),
             serde_json::json!({
                 "hardware_id": hardware_id, "name": hardware_id, "kind": "test",
-                "status": "approved", "online": true, "health": health, "labels": {},
+                "status": "active", "online": true, "health": health, "labels": {},
             }),
         );
+    }
+
+    /// Adds a device waiting for approval, for `cx.devices` and `cx.approve_device`.
+    pub fn add_pending_device(&self, hardware_id: &str) {
+        self.floor.devices.lock().unwrap().insert(
+            hardware_id.to_owned(),
+            serde_json::json!({
+                "hardware_id": hardware_id, "name": hardware_id, "kind": "test",
+                "status": "pending", "online": false, "health": null, "labels": {},
+            }),
+        );
+    }
+
+    /// Adds a camera, for `cx.cameras` and `cx.open_lease`.
+    pub fn add_camera(&self, name: &str, label: &str) {
+        self.floor.cameras.lock().unwrap().push(serde_json::json!({
+            "name": name, "label": label, "device": "cam-device", "status": "live",
+            "on_demand": true, "record": false, "readers": 0,
+        }));
+    }
+
+    /// A person's role in the project after `cx.grant`: `Some(None)` when they were given
+    /// access and it was taken away, `None` when they were never given any.
+    pub fn access(&self, email: &str) -> Option<Option<String>> {
+        self.floor
+            .access
+            .lock()
+            .unwrap()
+            .get(&email.trim().to_lowercase())
+            .map(|(role, _)| role.clone())
     }
 
     /// What the next `cx.chat` answers (in order; an empty answer once they run out).
@@ -514,6 +652,16 @@ impl TestApp {
         self.rt
             .trigger(Trigger::Device {
                 event: event.into(),
+                json: data.to_string(),
+            })
+            .await
+    }
+
+    /// One of the project's events (`message.received`, …) with its data.
+    pub async fn event(&self, kind: &str, data: serde_json::Value) -> Result<(), String> {
+        self.rt
+            .trigger(Trigger::Event {
+                kind: kind.into(),
                 json: data.to_string(),
             })
             .await

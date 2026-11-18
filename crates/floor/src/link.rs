@@ -58,11 +58,38 @@ pub enum TriggerSpec {
         schedule: String,
         timezone: Option<String>,
     },
+    /// The project's events, the ones its webhooks get (`message.received`, `alert.fired`, …):
+    /// event types, `prefix.*` or `*`; empty means all.
+    Event { patterns: Vec<String> },
 }
 
 /// The queue a cron trigger's runs arrive on.
 pub fn cron_queue(name: &str) -> String {
     format!("floor.cron.{name}")
+}
+
+/// Whether an event of type `kind` matches `patterns` (`message.received`, `message.*`, `*`);
+/// none matches all.
+pub fn event_matches(patterns: &[String], kind: &str) -> bool {
+    patterns.is_empty()
+        || patterns.iter().any(|p| {
+            p == "*"
+                || p == kind
+                || p.strip_suffix(".*").is_some_and(|prefix| {
+                    kind.starts_with(prefix) && kind[prefix.len()..].starts_with('.')
+                })
+        })
+}
+
+/// An event type, `prefix.*` or `*`: lower-case words joined by dots.
+pub fn valid_event_pattern(p: &str) -> bool {
+    p == "*"
+        || p.strip_suffix(".*").unwrap_or(p).split('.').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        })
 }
 
 /// Something for the backend to handle.
@@ -88,6 +115,12 @@ pub enum Trigger {
         queue: String,
         json: String,
         attempt: u32,
+    },
+    /// One of the project's events; `kind` is its type (`message.received`), `json` its data,
+    /// as a webhook's `data` carries it.
+    Event {
+        kind: String,
+        json: String,
     },
 }
 
@@ -174,6 +207,41 @@ pub enum Call {
     /// Text in an image (a JPEG or PNG), through Floor's OCR service. Replies with JSON.
     AiOcr {
         image: Vec<u8>,
+    },
+    /// The project's devices, as JSON; `status` is `pending`, `active` or `revoked`, or all.
+    DeviceList {
+        status: Option<String>,
+    },
+    /// Approve a pending device. With `fingerprint`, only while its key still has it.
+    DeviceApprove {
+        device: String,
+        fingerprint: Option<String>,
+    },
+    /// Reject a pending device or revoke an active one; it's disconnected at once.
+    DeviceRevoke {
+        device: String,
+    },
+    /// New claim codes; `json` is a claim codes request. Replies with the codes, shown once.
+    DeviceClaimCodes {
+        json: String,
+    },
+    /// The project's cameras, as JSON.
+    CameraList,
+    /// A viewer lease on some cameras; `json` is a lease request. Replies with the lease and
+    /// the token its player uses.
+    LeaseOpen {
+        json: String,
+    },
+    LeaseRenew {
+        id: String,
+    },
+    LeaseEnd {
+        id: String,
+    },
+    /// Give a person a role in this project (inviting them when Floor doesn't know them yet),
+    /// or take it away; `json` is `{ email, name, org, role }`. Replies with the access as JSON.
+    UserAccess {
+        json: String,
     },
 }
 

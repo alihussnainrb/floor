@@ -121,7 +121,7 @@ It answers every `cx` call:
 
 ```rust
 t.set_secret("ANPR_API_KEY", "test-key");
-t.add_device("SL-GW-0142", json!({ "lux": 34 }));   // online, approved, with that health
+t.add_device("SL-GW-0142", json!({ "lux": 34 }));   // online, active, with that health
 t.answer_chat("Two visits, both closed.");          // the next cx.chat answers this
 t.set_ocr_text("LEB-4821");                          // every cx.ocr finds this
 ```

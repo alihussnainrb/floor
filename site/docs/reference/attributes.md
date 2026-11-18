@@ -179,6 +179,22 @@ first error stops the rest.
 |---|---|
 | `#[device(rebooted)]` | "rebooted" isn't a device event (online, offline, health, config, command) |
 
+### `#[event]`
+
+```rust
+#[event("message.received")]
+#[event("message.*", "alert.fired")]
+#[event]
+```
+
+The project's events, the ones its webhooks get: exact types, prefixes ending in `.*`, or `"*"`.
+No list means all of them. The handler takes `Event<T>`. Every handler whose list matches runs,
+in file order; the first error stops the rest.
+
+| You wrote | The error |
+|---|---|
+| `#[event("Message")]` | "Message" isn't an event type like "message.received", a prefix like "message.*", or "*" |
+
 ### `#[job]`
 
 ```rust

@@ -144,3 +144,101 @@ fn floor_queues_are_reserved() {
     a.cron("same", "@hourly", None, nightly);
     assert!(a.check().unwrap_err().contains("two cron handlers"));
 }
+
+/// A WhatsApp message comes in: answer it, and approve the gate it names.
+async fn whatsapp_in(cx: Cx, e: floor::Event<Value>) -> Result<()> {
+    let text = e.body["text"].as_str().unwrap_or_default();
+    if let Some(gate) = text.strip_prefix("approve ") {
+        let d = cx.approve_device(gate, None).await?;
+        cx.notify(
+            Notification::whatsapp(e.body["from"].as_str().unwrap_or_default())
+                .from("support")
+                .text(format!("{} is {}", d.name, d.status)),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The admin pages SAC has: devices, cameras, people and what a role may do.
+async fn admin(cx: Cx) -> Result<Json<Value>> {
+    let pending = cx.devices(Some("pending")).await?;
+    cx.revoke_device(&pending[0].hardware_id).await?;
+    let codes = cx
+        .claim_codes(floor::ClaimCodes::new(2).label("batch 7").auto_approve())
+        .await?;
+    let cameras = cx.cameras().await?;
+    let lease = cx.open_lease(&["gate-1-entry"], "Ayesha").await?;
+    cx.renew_lease(&lease.id).await?;
+    cx.end_lease(&lease.id).await?;
+    let invited = cx
+        .grant(floor::Access::new("Ayesha@Example.com", "warden").name("Ayesha Khan"))
+        .await?;
+    let again = cx
+        .grant(floor::Access::new("ayesha@example.com", "guard"))
+        .await?;
+    Ok(Json(json!({
+        "pending": pending.len(),
+        "codes": codes.codes.len(),
+        "cameras": cameras.iter().map(|c| &c.name).collect::<Vec<_>>(),
+        "whep": lease.cameras[0].whep_url,
+        "invite_url": invited.invite_url,
+        "again": again.invite_url,
+        "role": again.role,
+        "permissions": cx.permissions(),
+    })))
+}
+
+#[tokio::test]
+async fn events_reach_event_handlers_and_admin_calls_reach_floor() {
+    let mut a = App::new("admin", "0.1.0");
+    a.event(&["message.received"], whatsapp_in);
+    a.route(Method::GET, "/api/admin", Auth::SignedIn, admin);
+    a.permissions(floor::Permissions::new(&[
+        ("gates:open", &["guard", "warden"]),
+        ("people:invite", &["warden"]),
+    ]));
+    assert!(a.triggers().contains(&TriggerSpec::Event {
+        patterns: vec!["message.received".into()],
+    }));
+    assert_eq!(a.describe()["events"], json!([["message.received"]]));
+
+    let t = TestApp::start(a).await;
+    t.add_pending_device("gate-7");
+    t.event(
+        "message.received",
+        json!({ "channel": "whatsapp", "from": "+923001234567", "text": "approve gate-7" }),
+    )
+    .await
+    .unwrap();
+    // Another type isn't handled here.
+    t.event("alert.fired", json!({})).await.unwrap();
+    let sent = t.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].text.as_deref(), Some("gate-7 is active"));
+    assert_eq!(sent[0].from.as_deref(), Some("support"));
+
+    t.add_pending_device("gate-8");
+    t.add_camera("gate-1-entry", "Gate 1 entry");
+    let token = t.sign_in(&["guard"]);
+    let r = t.get("/api/admin", Some(&token)).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v: Value = r.json();
+    assert_eq!(v["pending"], json!(1));
+    assert_eq!(v["codes"], json!(2));
+    assert_eq!(v["cameras"], json!(["gate-1-entry"]));
+    assert_eq!(
+        v["whep"],
+        json!("https://media.test/test/gate-1-entry/whep")
+    );
+    assert!(v["invite_url"].as_str().unwrap().contains("/welcome#"));
+    assert_eq!(v["again"], Value::Null);
+    assert_eq!(v["role"], json!("guard"));
+    assert_eq!(v["permissions"], json!(["gates:open"]));
+    assert_eq!(t.access("ayesha@example.com"), Some(Some("guard".into())));
+    assert!(t.calls().iter().any(|c| matches!(
+        c,
+        Call::DeviceClaimCodes { json } if json.contains("\"auto_approve\":true")
+    )));
+    t.close().await;
+}

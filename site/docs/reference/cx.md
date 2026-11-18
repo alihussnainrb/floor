@@ -238,6 +238,81 @@ set.insert("open_seconds".into(), json!(8));
 cx.set_device_config("gate-3", set, &["night_mode"]).await?;
 ```
 
+### `cx.devices`
+
+```rust
+pub async fn devices(&self, status: Option<&str>) -> Result<Vec<DeviceInfo>>
+```
+
+The project's devices, all of them or those with `status`: `pending` (claimed, waiting for an
+approval), `active` or `revoked`.
+
+### `cx.approve_device`
+
+```rust
+pub async fn approve_device(&self, hardware_id: &str, fingerprint: Option<&str>) -> Result<DeviceInfo>
+```
+
+Approves a pending device, so it can get tokens and connect. With `fingerprint` (the
+`key_fingerprint` a person compared with the device), only while the device still has that key:
+a key swapped in meanwhile is refused with 409.
+
+### `cx.revoke_device`
+
+```rust
+pub async fn revoke_device(&self, hardware_id: &str) -> Result<DeviceInfo>
+```
+
+Rejects a pending device or revokes an active one. It gets no new tokens and is disconnected from
+MQTT at once.
+
+### `cx.claim_codes`
+
+```rust
+pub async fn claim_codes(&self, codes: ClaimCodes) -> Result<CreatedClaimCodes>
+```
+
+New claim codes, for device labels. The codes are in the answer only: Floor keeps their hashes.
+See [`ClaimCodes`](#claimcodes).
+
+```rust
+let made = cx.claim_codes(ClaimCodes::new(50).label("batch 7").auto_approve()).await?;
+```
+
+## Cameras
+
+### `cx.cameras`
+
+```rust
+pub async fn cameras(&self) -> Result<Vec<CameraInfo>>
+```
+
+The project's cameras, with their status and how many are watching.
+
+### `cx.open_lease`
+
+```rust
+pub async fn open_lease(&self, cameras: &[&str], viewer: &str) -> Result<Lease>
+```
+
+Opens a viewer lease on some of the project's cameras for `viewer` (a person's name, shown in
+the console). An on-demand camera pushes while a lease names it. Hand the lease's `token` and
+each camera's `whep_url` to the player; renew the lease every `renew_every_secs`, and end it when
+the viewer leaves.
+
+```rust
+let lease = cx.open_lease(&["gate-1-entry"], &cx.user()?.name.clone().unwrap_or_default()).await?;
+```
+
+### `cx.renew_lease`, `cx.end_lease`
+
+```rust
+pub async fn renew_lease(&self, id: &str) -> Result<Lease>
+pub async fn end_lease(&self, id: &str) -> Result<()>
+```
+
+A lease that isn't renewed lapses on its own.
+
 ## KV
 
 The project's durable key-value namespace. Keys are strings; values are bytes, or JSON with the
@@ -325,6 +400,37 @@ pub async fn enqueue_after(
 ```
 
 Adds a job that becomes ready after `delay`; returns its id.
+
+## People
+
+### `cx.grant`
+
+```rust
+pub async fn grant(&self, access: Access) -> Result<Granted>
+```
+
+Gives a person a role in this project, or takes it away. Their roles in other projects stay.
+Someone Floor doesn't know yet is invited: the answer's `invite_url` is where they set their
+password, and it works once, so send it to them. Nobody is made an operator. The role must be one
+of the project's roles. See [`Access`](#access).
+
+```rust
+let g = cx.grant(Access::new("ayesha@example.com", "warden").name("Ayesha Khan").org("stc")).await?;
+if let Some(url) = &g.invite_url {
+    cx.notify(Notification::email(&g.email).template("welcome").var("link", url)).await?;
+}
+cx.grant(Access::remove("old.guard@example.com")).await?;
+```
+
+### `cx.permissions`
+
+```rust
+pub fn permissions(&self) -> Vec<&str>
+```
+
+What the caller's roles allow, from the backend's `permissions.rs`: for a `/api/me` answer the
+dashboard shows or hides things by. `Permissions::of_role` and `for_roles` answer the same for
+any role.
 
 ## Secrets
 
@@ -545,8 +651,10 @@ pub struct DeviceInfo {
     pub hardware_id: String,
     pub name: String,
     pub kind: String,
-    /// `pending`, `approved` or `revoked`.
+    /// `pending`, `active` or `revoked`.
     pub status: String,
+    /// Its key's SHA-256, to compare with the device before approving it.
+    pub key_fingerprint: String,
     /// Connected to Floor's broker now.
     pub online: bool,
     pub last_seen_at: Option<String>,
@@ -558,6 +666,63 @@ pub struct DeviceInfo {
 ```
 
 One of the project's devices, as Floor knows it.
+
+### `ClaimCodes`
+
+```rust
+ClaimCodes::new(count)          // 1-500
+    .label("batch 7")
+    .auto_approve()             // devices that claim with one join as active
+    .max_uses(1)                // uses per code; 1 by default
+    .expires_in_days(30)
+```
+
+The answer, `CreatedClaimCodes`, has `codes: Vec<String>`.
+
+### `CameraInfo`
+
+```rust
+pub struct CameraInfo {
+    pub name: String,
+    pub label: String,
+    /// The device that pushes it.
+    pub device: String,
+    /// `live`, `weak`, `starting`, `offline` or `idle`.
+    pub status: String,
+    pub on_demand: bool,
+    pub record: bool,
+    /// Viewers watching now.
+    pub readers: i64,
+}
+```
+
+### `Lease`
+
+```rust
+pub struct Lease {
+    pub id: String,
+    pub viewer: String,
+    pub cameras: Vec<LeaseCamera>,   // name, label, whep_url
+    /// Bearer token for the players: read (WHEP) on these cameras only.
+    pub token: String,
+    pub token_expires_at: String,
+    pub expires_at: Option<String>,
+    pub renew_every_secs: u64,
+}
+```
+
+### `Access`
+
+```rust
+Access::new(email, role)        // give `role` in this project
+    .name("Ayesha Khan")        // needed to invite someone new
+    .org("stc")                 // their organization, for someone new
+Access::remove(email)           // no role in this project any more
+```
+
+The answer, `Granted`, has `user_id`, `email`, `role` (in this project, now), `status`
+(`invited` until they set a password, then `active`) and `invite_url` (when the grant invited
+them).
 
 ### `DeviceConfig`
 

@@ -75,6 +75,8 @@ pub struct Who {
 pub(crate) enum Spec {
     Mqtt(String),
     Device(Vec<String>),
+    /// The project's events: types, `prefix.*` or `*`; none means all.
+    Event(Vec<String>),
     Every {
         name: String,
         every: Duration,
@@ -151,6 +153,7 @@ struct Slot {
     parked: VecDeque<Pending>,
     ticks: HashMap<String, Tick>,
     devices_listening: bool,
+    events_listening: bool,
     /// Queues whose jobs are being claimed for this project.
     job_loops: HashSet<String>,
     redelivered: u64,
@@ -313,6 +316,30 @@ impl EngineState {
         }
     }
 
+    /// One of the project's events (what its webhooks get).
+    pub(crate) fn on_event(&self, project: &str, kind: &str, json: String) {
+        let mut projects = self.inner.projects.lock().expect("engine lock");
+        let Some(slot) = projects.get_mut(project) else {
+            return;
+        };
+        let wanted = slot
+            .specs
+            .iter()
+            .any(|s| matches!(s, Spec::Event(ps) if floor::link::event_matches(ps, kind)));
+        if wanted {
+            let p = Pending {
+                trigger: Trigger::Event {
+                    kind: kind.to_owned(),
+                    json,
+                },
+                tick: None,
+                job: None,
+                attempts: 0,
+            };
+            self.offer(project, slot, p);
+        }
+    }
+
     /// Sends `p` to the live backend, or keeps it until there's room or a live one. A job that
     /// can't go now comes back, for the caller to hand back to its queue.
     fn offer(&self, project: &str, slot: &mut Slot, p: Pending) -> Option<Pending> {
@@ -423,7 +450,7 @@ impl EngineState {
 
     /// The backend is ready: it becomes the live one, the one before it drains.
     pub(crate) fn ready(&self, project: &str, conn: u64) {
-        let (start_devices, new_queues) = {
+        let (start_devices, start_events, new_queues) = {
             let mut projects = self.inner.projects.lock().expect("engine lock");
             let Some(slot) = projects.get_mut(project) else {
                 return;
@@ -459,6 +486,7 @@ impl EngineState {
             }
             slot.ticks = ticks;
             let wants_devices = specs.iter().any(|s| matches!(s, Spec::Device(_)));
+            let wants_events = specs.iter().any(|s| matches!(s, Spec::Event(_)));
             let mut new_queues = Vec::new();
             for s in &specs {
                 if let Spec::Job { queue, .. } = s
@@ -489,7 +517,11 @@ impl EngineState {
             if start {
                 slot.devices_listening = true;
             }
-            (start, new_queues)
+            let start_events = wants_events && !slot.events_listening;
+            if start_events {
+                slot.events_listening = true;
+            }
+            (start, start_events, new_queues)
         };
         for queue in new_queues {
             tokio::spawn(self.clone().job_loop(project.to_owned(), queue));
@@ -500,6 +532,15 @@ impl EngineState {
             tokio::spawn(async move {
                 while let Some((event, json)) = rx.recv().await {
                     me.on_device(&project, &event, json);
+                }
+            });
+        }
+        if start_events && let Some(mut rx) = self.inner.services.project_events(project) {
+            let me = self.clone();
+            let project = project.to_owned();
+            tokio::spawn(async move {
+                while let Some((kind, json)) = rx.recv().await {
+                    me.on_event(&project, &kind, json);
                 }
             });
         }
@@ -751,6 +792,7 @@ fn kind(t: &Trigger) -> &'static str {
         Trigger::Device { .. } => "device",
         Trigger::Tick { .. } => "tick",
         Trigger::Job { .. } => "job",
+        Trigger::Event { .. } => "event",
     }
 }
 
@@ -764,6 +806,8 @@ fn spec_text(s: &Spec) -> String {
         Spec::Mqtt(f) => format!("mqtt {f}"),
         Spec::Device(e) if e.is_empty() => "device events".into(),
         Spec::Device(e) => format!("device {}", e.join(", ")),
+        Spec::Event(e) if e.is_empty() => "events".into(),
+        Spec::Event(e) => format!("events {}", e.join(", ")),
         Spec::Every { name, every } => format!("every {} ms: {name}", every.as_millis()),
         Spec::Job { queue, concurrency } => format!("jobs on {queue}, {concurrency} at a time"),
         Spec::Cron(c) => format!(
@@ -807,6 +851,20 @@ pub(crate) fn check_specs(project: &str, specs: Vec<TriggerSpec>) -> Result<Vec<
                     }
                 }
                 Spec::Device(events)
+            }
+            TriggerSpec::Event { patterns } => {
+                if patterns.len() > 50 {
+                    return Err("at most 50 event types in one trigger".into());
+                }
+                if let Some(bad) = patterns
+                    .iter()
+                    .find(|p| !floor::link::valid_event_pattern(p))
+                {
+                    return Err(format!(
+                        "{bad:?} isn't an event type like message.received, a prefix like message.*, or *"
+                    ));
+                }
+                Spec::Event(patterns)
             }
             TriggerSpec::Every { name, millis } => {
                 if name.is_empty() || name.len() > 100 {
