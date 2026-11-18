@@ -28,6 +28,8 @@ pub enum Input {
     },
     /// The raw body.
     Bytes,
+    /// A `multipart/form-data` body: fields and files.
+    Form,
     /// Nothing the client sends on purpose (headers).
     Other,
 }
@@ -87,9 +89,26 @@ impl<T: DeserializeOwned + Type> FromRequest for Json<T> {
     }
 }
 
-/// The query string: `Query<Filter>` from `?lane=3&cursor=…`.
+/// The query string: `Query<Filter>` from `?lane=3&cursor=…`. A repeated key fills a `Vec`
+/// field (`?vehicle=1&vehicle=2` is `vehicle: Vec<i64>`), as the generated client sends arrays.
 #[derive(Debug, Clone, Default)]
 pub struct Query<T>(pub T);
+
+/// Parses a query string the way `Query<T>` does.
+pub(crate) fn parse_query<T: DeserializeOwned>(query: &str) -> Result<T> {
+    serde_html_form::from_str(query)
+        .map_err(|e| Error::bad_request(format!("the query isn't what this takes: {e}")))
+}
+
+/// The query string as it came (`lanes=1&lanes=2`), for parsing by hand.
+#[derive(Debug, Clone, Default)]
+pub struct RawQuery(pub String);
+
+impl FromRequest for RawQuery {
+    fn from_request(req: &Request) -> Result<Self> {
+        Ok(RawQuery(req.query.clone()))
+    }
+}
 
 impl<T: DeserializeOwned + Type> FromRequest for Query<T> {
     fn input(reg: &mut Registry) -> Input {
@@ -99,9 +118,7 @@ impl<T: DeserializeOwned + Type> FromRequest for Query<T> {
     }
 
     fn from_request(req: &Request) -> Result<Self> {
-        serde_urlencoded::from_str(&req.query)
-            .map(Query)
-            .map_err(|e| Error::bad_request(format!("the query isn't what this takes: {e}")))
+        parse_query(&req.query).map(Query)
     }
 }
 
@@ -173,6 +190,171 @@ impl FromRequest for Body {
 
     fn from_request(req: &Request) -> Result<Self> {
         Ok(Body(req.body.clone()))
+    }
+}
+
+/// A `multipart/form-data` body: an upload form's fields and files, in order.
+///
+/// ```ignore
+/// #[post(can = "visits:write", body = "10mb")]
+/// pub async fn post(cx: Cx, form: Multipart) -> Result<Created<Json<Doc>>> {
+///     let file = form.file("document").ok_or_else(|| Error::bad_request("a document is needed"))?;
+///     let title = form.text("title").unwrap_or_default();
+///     …
+/// }
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct Multipart {
+    pub parts: Vec<Part>,
+}
+
+/// One field or file of a [`Multipart`] body.
+#[derive(Debug, Clone)]
+pub struct Part {
+    /// The form field's name.
+    pub name: String,
+    /// The file's name, for a file.
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
+    pub data: Bytes,
+}
+
+impl Part {
+    /// The data as text (lossy UTF-8).
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.data).into_owned()
+    }
+}
+
+impl Multipart {
+    /// The first part named `name`.
+    pub fn get(&self, name: &str) -> Option<&Part> {
+        self.parts.iter().find(|p| p.name == name)
+    }
+
+    /// Every part named `name` (`files[]`, repeated fields).
+    pub fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Part> + 'a {
+        self.parts.iter().filter(move |p| p.name == name)
+    }
+
+    /// A text field's value.
+    pub fn text(&self, name: &str) -> Option<String> {
+        self.get(name).map(Part::text)
+    }
+
+    /// A file field: a part named `name` that has a file name.
+    pub fn file(&self, name: &str) -> Option<&Part> {
+        self.parts
+            .iter()
+            .find(|p| p.name == name && p.filename.is_some())
+    }
+
+    /// Parses a `multipart/form-data` body with `boundary`.
+    pub fn parse(boundary: &str, body: &[u8]) -> Result<Self> {
+        let bad = |m: &str| Error::bad_request(format!("the form isn't multipart/form-data: {m}"));
+        let delim = format!("--{boundary}");
+        let next = format!("\r\n--{boundary}");
+        let first =
+            memchr::memmem::find(body, delim.as_bytes()).ok_or_else(|| bad("no boundary"))?;
+        let mut at = first + delim.len();
+        let mut parts = Vec::new();
+        loop {
+            let rest = &body[at..];
+            if rest.starts_with(b"--") {
+                break;
+            }
+            let rest = rest
+                .strip_prefix(b"\r\n")
+                .ok_or_else(|| bad("a boundary isn't followed by a line break"))?;
+            let head_end = memchr::memmem::find(rest, b"\r\n\r\n")
+                .ok_or_else(|| bad("a part has no end to its headers"))?;
+            let head = std::str::from_utf8(&rest[..head_end])
+                .map_err(|_| bad("a part's headers aren't UTF-8"))?;
+            let data_start = head_end + 4;
+            // The part ends at the next boundary line: the boundary followed by a line break or
+            // by `--`. Data may hold lines that only start like it.
+            let data = &rest[data_start..];
+            let mut data_len = None;
+            for i in memchr::memmem::find_iter(data, next.as_bytes()) {
+                let after = &data[i + next.len()..];
+                if after.starts_with(b"\r\n") || after.starts_with(b"--") {
+                    data_len = Some(i);
+                    break;
+                }
+            }
+            let data_len = data_len.ok_or_else(|| bad("a part isn't closed"))?;
+            let (mut name, mut filename, mut content_type) = (None, None, None);
+            for line in head.split("\r\n") {
+                let Some((k, v)) = line.split_once(':') else {
+                    continue;
+                };
+                let v = v.trim();
+                if k.eq_ignore_ascii_case("content-disposition") {
+                    name = disposition_param(v, "name");
+                    filename = disposition_param(v, "filename");
+                } else if k.eq_ignore_ascii_case("content-type") {
+                    content_type = Some(v.to_owned());
+                }
+            }
+            let offset = at + 2 + data_start;
+            parts.push(Part {
+                name: name.ok_or_else(|| bad("a part has no name"))?,
+                filename,
+                content_type,
+                data: Bytes::copy_from_slice(&body[offset..offset + data_len]),
+            });
+            at = offset + data_len + next.len();
+            if parts.len() > 1000 {
+                return Err(bad("more than 1000 parts"));
+            }
+        }
+        Ok(Self { parts })
+    }
+}
+
+/// `name="x"` (or `name=x`) from a Content-Disposition value.
+fn disposition_param(v: &str, key: &str) -> Option<String> {
+    v.split(';').skip(1).find_map(|p| {
+        let (k, val) = p.trim().split_once('=')?;
+        if !k.trim().eq_ignore_ascii_case(key) {
+            return None;
+        }
+        let val = val.trim();
+        let val = val
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(val);
+        Some(val.replace("\\\"", "\""))
+    })
+}
+
+impl FromRequest for Multipart {
+    fn input(_reg: &mut Registry) -> Input {
+        Input::Form
+    }
+
+    fn from_request(req: &Request) -> Result<Self> {
+        let ct = req
+            .headers
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        let (kind, params) = ct.split_once(';').unwrap_or((ct, ""));
+        if !kind.trim().eq_ignore_ascii_case("multipart/form-data") {
+            return Err(Error::bad_request(
+                "send this as multipart/form-data (a FormData body)",
+            ));
+        }
+        let boundary = params
+            .split(';')
+            .find_map(|p| {
+                let (k, v) = p.trim().split_once('=')?;
+                k.eq_ignore_ascii_case("boundary")
+                    .then(|| v.trim().trim_matches('"').to_owned())
+            })
+            .filter(|b| !b.is_empty() && b.len() <= 70)
+            .ok_or_else(|| Error::bad_request("the multipart body has no boundary"))?;
+        Multipart::parse(&boundary, &req.body)
     }
 }
 

@@ -1442,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "floor"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1462,12 +1462,14 @@ dependencies = [
  "hyper",
  "hyper-util",
  "matchit",
+ "memchr",
  "p256",
  "postcard",
  "reqwest",
  "rpassword",
  "rumqttc",
  "serde",
+ "serde_html_form",
  "serde_json",
  "serde_urlencoded",
  "sha2 0.11.1",
@@ -1759,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "floor-macros"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4958,6 +4960,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "serde_html_form"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f0346d7a342ab90f405cfc08f25d15075f944f42fcabbc5eac923829fa6d228"
+dependencies = [
+ "form_urlencoded",
+ "indexmap",
+ "itoa",
+ "serde_core",
+ "zmij",
 ]
 
 [[package]]

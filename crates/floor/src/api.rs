@@ -879,6 +879,9 @@ pub struct DownloadUrlRequest {
     /// Seconds, 1 to 604800 (7 days). Default 3600.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_in: Option<u64>,
+    /// Download it under this name (`Content-Disposition: attachment`), not the key's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
 }
 
 /// A presigned S3 request: send `method` to `url` with `headers`, no Floor credentials needed.

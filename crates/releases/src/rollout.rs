@@ -587,6 +587,7 @@ async fn offer_waiting(s: &ReleasesState, id: Uuid) -> anyhow::Result<()> {
         DownloadUrlRequest {
             key: blob_key,
             expires_in: Some(LINK_SECS),
+            filename: None,
         },
     )
     .await?;

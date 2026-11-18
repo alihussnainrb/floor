@@ -112,7 +112,7 @@ pub async fn whatsapp(cx: Cx, e: Event<Incoming>) -> Result<()> {
 }
 ```
 
-- **Types:** `message.received` (a WhatsApp message came in: `from`, `from_name`, `text`, `type`, `media`, `number`), `message.status` (one of the project's messages was sent, delivered, read or failed), `device.online`, `device.offline`, `device.command`, `alert.fired` and `alert.resolved`.
+- **Types:** `message.received` (a WhatsApp message came in: `from`, `from_name`, `text`, `type`, `media`, `number`, `received_at`), `message.status` (one of the project's messages was sent, delivered, read or failed), `device.online`, `device.offline`, `device.command`, `alert.fired` and `alert.resolved`.
 - **Patterns:** an exact type, a prefix such as `"message.*"`, or `"*"`. `#[event]` with none takes every type.
 - **`Event<T>`** has `kind` (the type) and `body`, the event's data parsed into `T` (`serde_json::Value` by default). It's the same `data` a webhook's body carries.
 - **Every matching handler runs**, in turn. Events arrive while a version is live; one that comes during a swap waits for the next version, like other triggers.

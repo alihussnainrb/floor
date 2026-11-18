@@ -4,8 +4,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use floor::api::{
-    ChatRequest, Claim, CreateClaimCodes, CreateInvite, CreateLease, DownloadUrlRequest, Enqueue,
-    FailJob, Lease, PatchConfig, ProjectRole, PutCron, SendCommand, SendMessage, UploadUrlRequest,
+    ChatRequest, Claim, CreateCamera, CreateClaimCodes, CreateInvite, CreateLease, DeviceClaim,
+    DeviceTokenRequest, DownloadUrlRequest, Enqueue, FailJob, Lease, PatchConfig, ProjectRole,
+    PutCron, SendCommand, SendMessage, UploadUrlRequest,
 };
 use floor::link::{Call, Reply, User};
 use floor_core::SecretBox;
@@ -427,6 +428,54 @@ impl FloorServices {
                 let a: AccessInput = input(&json, "the access")?;
                 json_reply(&self.grant(who, a).await?)
             }
+            Call::CameraRegister { json } => {
+                let media = self.media.as_ref().ok_or("cameras aren't available")?;
+                let cam: CreateCamera = input(&json, "the camera")?;
+                // The device must be this project's; the media module looks it up in `project`.
+                json_reply(
+                    &floor_media::cameras::create(media, project, cam)
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::CameraRemove { name } => {
+                let media = self.media.as_ref().ok_or("cameras aren't available")?;
+                floor_media::cameras::delete(media, project, &name)
+                    .await
+                    .map_err(msg)?;
+                Ok(Reply::Done)
+            }
+            Call::DeviceClaim { json } => {
+                let mut v = json_arg(&json, "the claim")?;
+                // Always for the backend's own project, whatever the device sent.
+                v["project"] = Value::String(project.to_owned());
+                let claim: DeviceClaim =
+                    serde_json::from_value(v).map_err(|e| format!("the claim: {e}"))?;
+                let r = floor_devices::protocol::claim(&self.db, claim)
+                    .await
+                    .map_err(msg)?;
+                json_reply(&r)
+            }
+            Call::DeviceToken { json, audience } => {
+                let req: DeviceTokenRequest = input(&json, "the token request")?;
+                if let Some(a) = &audience
+                    && (a.len() > 500 || !(a.starts_with("https://") || a.starts_with("http://")))
+                {
+                    return Err("audience is the backend's token URL (http or https)".into());
+                }
+                let t = floor_devices::protocol::token_for(
+                    &self.realtime.identity,
+                    req,
+                    Some(floor_devices::protocol::ForBackend {
+                        project,
+                        audience: audience.as_deref(),
+                    }),
+                )
+                .await
+                .map_err(msg)?;
+                json_reply(&t)
+            }
+            Call::UserGet { email } => json_reply(&self.person(project, &email).await?),
         }
     }
 
@@ -441,6 +490,31 @@ impl FloorServices {
         .await
         .map_err(|e| msg(e.into()))?;
         id.ok_or_else(|| format!("no device {device:?} in project {project:?}"))
+    }
+
+    /// A person by email, with their role in `project`; null when Floor doesn't know them.
+    async fn person(&self, project: &str, email: &str) -> Result<Value, String> {
+        let email = email.trim().to_lowercase();
+        let id: Option<uuid::Uuid> =
+            sqlx::query_scalar("SELECT id FROM identity.users WHERE lower(email) = $1")
+                .bind(&email)
+                .fetch_optional(&self.db)
+                .await
+                .map_err(|e| msg(e.into()))?;
+        let Some(id) = id else {
+            return Ok(Value::Null);
+        };
+        let u = floor_identity::users::get(&self.db, id)
+            .await
+            .map_err(msg)?;
+        Ok(json!({
+            "user_id": u.id.to_string(),
+            "email": u.email,
+            "name": u.name,
+            "status": u.status,
+            "role": u.roles.iter().find(|r| r.project == project).map(|r| r.role.clone()),
+            "org": u.org.map(|o| o.slug),
+        }))
     }
 
     /// Gives a person `role` in the backend's project (or none), keeping their other projects'

@@ -43,15 +43,41 @@ pub enum Message {
 pub struct Socket {
     inner: WebSocketStream<Box<dyn Io>>,
     params: Vec<(String, String)>,
+    query: String,
+}
+
+/// The query without `access_token`, so a handler never sees the caller's token.
+pub(crate) fn without_token(query: &str) -> String {
+    query
+        .split('&')
+        .filter(|p| !p.is_empty() && !p.starts_with("access_token=") && *p != "access_token")
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 impl Socket {
-    pub(crate) async fn new(io: impl Io, role: Role, params: Vec<(String, String)>) -> Self {
+    pub(crate) async fn new(
+        io: impl Io,
+        role: Role,
+        params: Vec<(String, String)>,
+        query: &str,
+    ) -> Self {
         let io: Box<dyn Io> = Box::new(io);
         Self {
             inner: WebSocketStream::from_raw_socket(io, role, None).await,
             params,
+            query: without_token(query),
         }
+    }
+
+    /// The request's query string (`lanes=1&lanes=2`), without `access_token`.
+    pub fn query_string(&self) -> &str {
+        &self.query
+    }
+
+    /// The query, parsed the way a route's `Query<T>` is (repeated keys fill a `Vec`).
+    pub fn query<T: DeserializeOwned>(&self) -> Result<T> {
+        crate::handler::parse_query(&self.query)
     }
 
     /// A path parameter: `id` for `api/rooms/[id]/live.rs`.

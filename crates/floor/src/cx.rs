@@ -247,6 +247,22 @@ impl Cx {
         self.call_json(Call::BlobDownloadUrl { json }).await
     }
 
+    /// [`download_url`](Self::download_url) that downloads under `filename` (a
+    /// `Content-Disposition: attachment`), not the key's last part.
+    pub async fn download_url_as(
+        &self,
+        key: &str,
+        filename: &str,
+        expires: Option<Duration>,
+    ) -> Result<crate::services::SignedUrl> {
+        let json = serde_json::to_string(&serde_json::json!({
+            "key": key,
+            "expires_in": expires.map(|d| d.as_secs().max(1)),
+            "filename": filename,
+        }))?;
+        self.call_json(Call::BlobDownloadUrl { json }).await
+    }
+
     pub async fn delete_blob(&self, key: &str) -> Result<()> {
         self.call(Call::BlobDelete {
             key: key.to_owned(),
@@ -368,6 +384,59 @@ impl Cx {
     pub async fn grant(&self, access: crate::Access) -> Result<crate::services::Granted> {
         let json = serde_json::to_string(&access)?;
         self.call_json(Call::UserAccess { json }).await
+    }
+
+    /// Registers a camera that one of the project's devices pushes; see [`crate::Camera`].
+    pub async fn register_camera(
+        &self,
+        camera: crate::Camera,
+    ) -> Result<crate::services::CameraInfo> {
+        let json = serde_json::to_string(&camera)?;
+        self.call_json(Call::CameraRegister { json }).await
+    }
+
+    pub async fn remove_camera(&self, name: &str) -> Result<()> {
+        self.call(Call::CameraRemove {
+            name: name.to_owned(),
+        })
+        .await
+        .map(|_| ())
+    }
+
+    /// Passes on a device's claim (what it POSTed: `hardware_id`, `public_key`, `claim_code`,
+    /// …) for this project, for firmware that claims through the product's own API.
+    pub async fn claim_device(
+        &self,
+        claim: &serde_json::Value,
+    ) -> Result<crate::services::Claimed> {
+        let json = serde_json::to_string(claim)?;
+        self.call_json(Call::DeviceClaim { json }).await
+    }
+
+    /// Passes on a device's token request (`{ assertion, firmware_version }`): one of this
+    /// project's devices proves its key and gets its Floor device token. `audience` is the URL
+    /// the device signed its assertion for when that's the product's own
+    /// (`https://sac.inlights.ai/api/devices/token`).
+    pub async fn device_token(
+        &self,
+        request: &serde_json::Value,
+        audience: Option<&str>,
+    ) -> Result<crate::services::DeviceToken> {
+        let json = serde_json::to_string(request)?;
+        self.call_json(Call::DeviceToken {
+            json,
+            audience: audience.map(str::to_owned),
+        })
+        .await
+    }
+
+    /// What Floor knows of a person: their status (`invited`, `active`, `disabled`) and role
+    /// in this project. `None` when Floor doesn't know the address.
+    pub async fn person(&self, email: &str) -> Result<Option<crate::services::Person>> {
+        self.call_json(Call::UserGet {
+            email: email.to_owned(),
+        })
+        .await
     }
 
     /// What the caller's roles allow, from the backend's permissions (for a `/me` answer).

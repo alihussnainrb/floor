@@ -266,6 +266,25 @@ pub async fn revoke_device(&self, hardware_id: &str) -> Result<DeviceInfo>
 Rejects a pending device or revokes an active one. It gets no new tokens and is disconnected from
 MQTT at once.
 
+### `cx.claim_device`, `cx.device_token`
+
+```rust
+pub async fn claim_device(&self, claim: &serde_json::Value) -> Result<Claimed>
+pub async fn device_token(&self, request: &serde_json::Value, audience: Option<&str>) -> Result<DeviceToken>
+```
+
+For firmware that talks to the product's own API rather than to Floor: the backend passes the
+device's claim (`hardware_id`, `public_key` JWK, `claim_code`, …) and its token request
+(`{ assertion, firmware_version }`) on, unchanged, and hands the answer back.
+
+- **The project is always the backend's own**, whatever the device sent.
+- **`audience`** is the URL the device signs its assertion for when that's the product's
+  (`https://sac.inlights.ai/api/devices/token`); Floor's own token URL is always accepted.
+- **Tokens only for the project's devices:** an assertion from another project's device is
+  refused.
+
+New firmware should claim and get tokens from Floor directly ([Devices and MQTT](/docs/services/devices-and-mqtt)).
+
 ### `cx.claim_codes`
 
 ```rust
@@ -303,6 +322,23 @@ the viewer leaves.
 ```rust
 let lease = cx.open_lease(&["gate-1-entry"], &cx.user()?.name.clone().unwrap_or_default()).await?;
 ```
+
+### `cx.register_camera`, `cx.remove_camera`
+
+```rust
+pub async fn register_camera(&self, camera: Camera) -> Result<CameraInfo>
+pub async fn remove_camera(&self, name: &str) -> Result<()>
+```
+
+Registers a stream one of the project's devices pushes:
+
+```rust
+cx.register_camera(Camera::new("gate-2-entry", "nano-2", "cam1").label("Gate 2 entry").record(14)).await?;
+```
+
+`Camera::new(name, device, stream)` is on demand (it pushes while a lease names it);
+`.always_on()` pushes all the time, `.record(days)` keeps recordings. The device must be one of
+the project's; a name or stream already used is a 409.
 
 ### `cx.renew_lease`, `cx.end_lease`
 
@@ -422,6 +458,17 @@ if let Some(url) = &g.invite_url {
 cx.grant(Access::remove("old.guard@example.com")).await?;
 ```
 
+### `cx.person`
+
+```rust
+pub async fn person(&self, email: &str) -> Result<Option<Person>>
+```
+
+What Floor knows of a person: `user_id`, `name`, `status` (`invited` until they set a password,
+`active`, or `disabled` by an operator), `org`, and their `role` in this project. `None` when
+Floor doesn't know the address. To stop someone using the product, take their role away with
+`Access::remove`; disabling an account across all of Floor is an operator's job.
+
 ### `cx.permissions`
 
 ```rust
@@ -498,6 +545,16 @@ pub async fn download_url(&self, key: &str, expires: Option<Duration>) -> Result
 ```
 
 A URL to download `key` from, valid for `expires`. Floor's default is an hour.
+
+### `cx.download_url_as`
+
+```rust
+pub async fn download_url_as(&self, key: &str, filename: &str, expires: Option<Duration>) -> Result<SignedUrl>
+```
+
+The same, downloading under `filename` (`Content-Disposition: attachment`) rather than the
+key's name: `insurance-LEB-4821.pdf` for `vehicles/42/0193…`. Names outside ASCII are kept for
+browsers that understand them.
 
 ### `cx.delete_blob`
 

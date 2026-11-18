@@ -41,7 +41,7 @@ A message to one of the project's numbers is stored in the message log (`directi
 { "type": "message.received", "data": { "id": "…", "channel": "whatsapp",
   "from": "+923001234567", "from_name": "Imran (crew)", "to": "+923455550977",
   "number": { "id": "…", "label": "SL fault alerts" }, "text": "OK, crew on the way",
-  "type": "chat", "media": null } }
+  "type": "chat", "media": null, "received_at": "2026-11-18T09:30:12Z" } }
 ```
 
 - **Ignored:** group messages, status updates and the number's own messages.

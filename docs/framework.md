@@ -60,10 +60,10 @@ build-dependency whose `build` feature runs from `build.rs`:
 
 ```toml
 [dependencies]
-floor = { version = "0.4", registry = "floor" }
+floor = { version = "0.5", registry = "floor" }
 
 [build-dependencies]
-floor = { version = "0.4", registry = "floor", default-features = false, features = ["build"] }
+floor = { version = "0.5", registry = "floor", default-features = false, features = ["build"] }
 ```
 
 A build script, not a macro, because it's what lets Cargo rebuild when a handler file is added
@@ -126,9 +126,10 @@ permission is a 403.
 | Extractor | |
 |---|---|
 | `Json<T>` | the body; one that doesn't fit is a 400 naming the field |
-| `Query<T>` | the query string |
+| `Query<T>` | the query string; a repeated key fills a `Vec` field (`RawQuery` gives it as it came) |
 | `Path<T>` | path parameters: `Path<i64>`, `Path<(i64, String)>`, or a struct by name |
 | `Body` | the raw body (up to 1 MiB) |
+| `Multipart` | a `multipart/form-data` body: fields and files |
 | `Headers` | the headers |
 
 **What it returns:**
@@ -248,6 +249,10 @@ pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
 | `cameras()`, `open_lease(&cams, viewer)`, `renew_lease(id)`, `end_lease(id)` | camera viewer leases: a WHEP token and URLs for the player (never pinned) |
 | `grant(Access::new(email, role))`, `grant(Access::remove(email))` | a person's role in this project, inviting them when Floor doesn't know them (never an operator) |
 | `permissions()` | what the caller's roles allow (`Permissions::of_role`, `for_roles`) |
+| `register_camera(Camera::new(name, device, stream))`, `remove_camera(name)` | the project's cameras |
+| `claim_device(&claim)`, `device_token(&req, audience)` | a device's claim and token request passed on by a product API that firmware already calls; the project is the backend's own |
+| `person(email)` | a person's status and role in this project |
+| `download_url_as(key, filename, expires)` | a download under a file name (`Content-Disposition`) |
 
 Outbound HTTP is the crate's own client (reqwest, or any): on a Floor server the sandbox only
 lets it reach the hosts in floor.toml's `outbound`.

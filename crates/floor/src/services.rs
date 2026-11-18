@@ -457,3 +457,92 @@ pub struct Granted {
     #[serde(default)]
     pub invite_url: Option<String>,
 }
+
+/// A camera to register: a stream one of the project's devices pushes.
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct Camera {
+    /// Unique in the project, e.g. `gate-1-entry`.
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+    /// The hardware id of the device that pushes it.
+    pub device: String,
+    /// Its path under the device, e.g. `cam1`.
+    pub stream: String,
+    /// Push only while someone holds a viewer lease (the default).
+    pub on_demand: bool,
+    pub record: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_days: Option<i32>,
+}
+
+impl Camera {
+    pub fn new(
+        name: impl Into<String>,
+        device: impl Into<String>,
+        stream: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            label: String::new(),
+            device: device.into(),
+            stream: stream.into(),
+            on_demand: true,
+            record: false,
+            record_days: None,
+        }
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    /// Push all the time, not only while watched.
+    pub fn always_on(mut self) -> Self {
+        self.on_demand = false;
+        self
+    }
+
+    /// Keep recordings for `days`.
+    pub fn record(mut self, days: i32) -> Self {
+        self.record = true;
+        self.record_days = Some(days);
+        self
+    }
+}
+
+/// A device's claim as Floor answered it.
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct Claimed {
+    pub device_id: String,
+    /// `pending` (waiting for an approval) or `active`.
+    pub status: String,
+    pub key_fingerprint: String,
+}
+
+/// A device token: the device's credentials for Floor's MQTT broker and media server.
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceToken {
+    pub access_token: String,
+    pub token_type: String,
+    pub expires_in: i64,
+    /// Use as the MQTT username, with the token as the password.
+    pub mqtt_username: String,
+    pub mqtt_topics: String,
+    pub media_path: String,
+}
+
+/// A person as Floor knows them.
+#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
+pub struct Person {
+    pub user_id: String,
+    pub email: String,
+    pub name: String,
+    /// `invited` (no password yet), `active` or `disabled`.
+    pub status: String,
+    /// Their role in this project, if any.
+    pub role: Option<String>,
+    #[serde(default)]
+    pub org: Option<String>,
+}

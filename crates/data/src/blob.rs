@@ -364,14 +364,47 @@ pub async fn download_url(s: &DataState, slug: &str, req: DownloadUrlRequest) ->
     existing_project(s, slug).await?;
     let key = full_key(slug, &req.key)?;
     let (ttl, expires_at) = expiry(req.expires_in, 3600)?;
+    let mut get = GetObject::new(&st.public, Some(&st.creds), &key);
+    if let Some(name) = &req.filename {
+        get.query_mut()
+            .insert("response-content-disposition", attachment(name)?);
+    }
     Ok(SignedUrl {
-        url: GetObject::new(&st.public, Some(&st.creds), &key)
-            .sign(ttl)
-            .to_string(),
+        url: get.sign(ttl).to_string(),
         method: "GET".into(),
         headers: BTreeMap::new(),
         expires_at,
     })
+}
+
+/// `attachment; filename="…"; filename*=UTF-8''…`: a plain-ASCII name for old clients and the
+/// exact one for the rest.
+fn attachment(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 255 || name.chars().any(char::is_control) {
+        return Err(Error::invalid(
+            "filename must be 1-255 characters, no control characters",
+        ));
+    }
+    let ascii: String = name
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' | '/' => '_',
+            c if c.is_ascii() => c,
+            _ => '_',
+        })
+        .collect();
+    let mut exact = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+            exact.push(b as char);
+        } else {
+            exact.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Ok(format!(
+        "attachment; filename=\"{ascii}\"; filename*=UTF-8''{exact}"
+    ))
 }
 
 pub async fn delete(s: &DataState, slug: &str, key: &str, actor: &str) -> Result<()> {

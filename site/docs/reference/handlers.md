@@ -52,7 +52,9 @@ pub struct Query<T>(pub T);
 
 The query string, for `T: DeserializeOwned + floor::Type`: `Query<Page>` from
 `?before=812&limit=20`. A query that doesn't fit is a 400. Give fields `#[serde(default)]` to make
-them optional.
+them optional. A repeated key fills a `Vec` field (`?vehicle=1&vehicle=2` is
+`vehicle: Vec<i64>`, and one `?vehicle=3` is `[3]`), the way the generated client sends arrays.
+`Query<Vec<(String, String)>>` gives every pair in order.
 
 ```rust
 #[derive(Deserialize, Type)]
@@ -91,6 +93,40 @@ pub struct Body(pub bytes::Bytes);
 ```
 
 The raw request body, up to the route's body limit (1 MiB by default).
+
+### `RawQuery`
+
+```rust
+pub struct RawQuery(pub String);
+```
+
+The query string as it came, without the `?`.
+
+### `Multipart`
+
+```rust
+pub struct Multipart {
+    pub parts: Vec<Part>,
+}
+
+pub struct Part {
+    pub name: String,
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
+    pub data: bytes::Bytes,
+}
+```
+
+A `multipart/form-data` body: a browser's `FormData`, fields and files in order. Anything else is
+a 400 that says to send a form.
+
+| Method | Gives |
+|---|---|
+| `form.text("title")` | A field's value, as text |
+| `form.file("document")` | The part named `document` that has a file name |
+| `form.get("x")` | The first part named `x` |
+| `form.all("tag")` | Every part named `tag` |
+| `part.text()` | A part's data as text |
 
 ### `Headers`
 

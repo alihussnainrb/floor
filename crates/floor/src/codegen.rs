@@ -204,6 +204,10 @@ fn route_fn(r: &Route, reg: &Registry) -> (Vec<String>, String) {
                 args.push("body: Blob | ArrayBuffer | string".into());
                 pass.push("raw: body");
             }
+            Input::Form => {
+                args.push("body: FormData".into());
+                pass.push("raw: body");
+            }
             Input::Path { .. } | Input::Other => {}
         }
     }
@@ -292,7 +296,7 @@ async function call<T>(
   method: string,
   path: string,
   kind: Kind,
-  o: CallOptions & { body?: unknown; raw?: Blob | ArrayBuffer | string; query?: object },
+  o: CallOptions & { body?: unknown; raw?: Blob | ArrayBuffer | string | FormData; query?: object },
 ): Promise<T> {
   let url = (clientOptions.baseUrl ?? '') + path
   if (o.query) {
@@ -483,6 +487,12 @@ pub fn openapi(app: &App) -> Value {
                     op.insert(
                         "requestBody".into(),
                         json!({ "content": { "application/octet-stream": {} } }),
+                    );
+                }
+                Input::Form => {
+                    op.insert(
+                        "requestBody".into(),
+                        json!({ "required": true, "content": { "multipart/form-data": {} } }),
                     );
                 }
                 _ => {}

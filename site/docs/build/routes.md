@@ -71,7 +71,9 @@ Inside the handler, `cx.user()` is the caller (`sub`, `kind`, `org`, `roles`, `e
 | Extractor | Gives |
 |---|---|
 | `Json<T>` | The body as JSON. A body that doesn't fit `T` is a 400 naming the field; an empty body is a 400 |
-| `Query<T>` | The query string, `?before=120&limit=20` |
+| `Query<T>` | The query string, `?before=120&limit=20`. A repeated key fills a `Vec` field: `?vehicle=1&vehicle=2` is `vehicle: Vec<i64>` |
+| `RawQuery` | The query string as it came, for parsing by hand |
+| `Multipart` | A `multipart/form-data` body (a browser's `FormData`): its fields and files |
 | `Path<T>` | Path parameters: `Path<i64>` for one, `Path<(i64, String)>` for two in order, or a struct with fields named after them |
 | `Body` | The raw body as bytes |
 | `Headers` | The request's headers |
@@ -99,6 +101,24 @@ pub async fn get(cx: Cx, Query(page): Query<Page>) -> Result<Json<Visits>> {
 ```
 
 A path parameter is parsed as a number when it looks like one, else as a string. `GET /api/visits/abc` on a `Path<i64>` route is a 400.
+
+An upload form, files and fields together:
+
+```rust
+// api/vehicles/[id]/documents.rs  →  POST /api/vehicles/{id}/documents
+#[post(can = "vehicles:write", body = "20mb")]
+pub async fn post(cx: Cx, Path(id): Path<i64>, form: Multipart) -> Result<Created<Json<Doc>>> {
+    let file = form.file("document").ok_or_else(|| Error::bad_request("attach the document"))?;
+    let title = form.text("title").unwrap_or_default();
+    let key = format!("vehicles/{id}/{}", uuid::Uuid::now_v7());
+    // Small files can go through the backend; large ones are better uploaded straight to
+    // storage with cx.upload_url.
+    // …
+}
+```
+
+The whole body is read before the handler runs, so give the route a `body` limit that fits the
+largest file. The generated client takes a `FormData` for it.
 
 ## What it returns
 

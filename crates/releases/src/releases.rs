@@ -347,6 +347,7 @@ async fn verify_now(s: &ReleasesState, slug: &str, id: Uuid) -> Result<Release> 
         DownloadUrlRequest {
             key: r.blob_key.clone(),
             expires_in: Some(3600),
+            filename: None,
         },
     )
     .await?;

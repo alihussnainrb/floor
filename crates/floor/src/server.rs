@@ -541,6 +541,7 @@ async fn upgrade(
             io,
             tokio_tungstenite::tungstenite::protocol::Role::Server,
             params,
+            &query,
         )
         .await;
         if let Err(e) = handler(cx, socket).await {

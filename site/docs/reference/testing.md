@@ -180,6 +180,31 @@ pub async fn send_with(
 
 `send` with request headers (`If-None-Match`, …).
 
+### `t.send_raw`
+
+```rust
+pub async fn send_raw(&self, method: Method, path_and_query: &str, token: Option<&str>, content_type: &str, body: impl Into<Bytes>) -> TestResponse
+```
+
+A request with any body: an image, a CSV, bytes from a device.
+
+### `t.post_form`
+
+```rust
+pub async fn post_form(&self, path_and_query: &str, token: Option<&str>, parts: &[FormPart]) -> TestResponse
+```
+
+A `multipart/form-data` POST, as a browser's `FormData` sends it:
+
+```rust
+use floor::testing::FormPart;
+
+let r = t.post_form("/api/vehicles/42/documents", Some(&token), &[
+    FormPart::text("title", "Insurance"),
+    FormPart::file("document", "policy.pdf", "application/pdf", b"%PDF-1.7 ..."),
+]).await;
+```
+
 ### `t.ws`
 
 ```rust
@@ -281,6 +306,11 @@ It answers every call a handler makes through `Cx`:
 | `claim_codes` | `count` codes, `TEST-<n>-<i>` |
 | `cameras`, `open_lease`, `renew_lease`, `end_lease` | the cameras `add_camera` added; a lease with token `lease-token-<id>` and WHEP URLs on `media.test` |
 | `grant` | remembers the role by email (see `t.access`); a new person gets an `invite_url` on `floor.test` |
+| `person` | what `grant` gave: status `invited` and the role; `None` for anyone else |
+| `register_camera`, `remove_camera` | adds or removes a camera in the list `cameras` gives |
+| `claim_device` | adds the device: `active` with a `claim_code`, else `pending` |
+| `device_token` | a token for an active device; the fake reads the hardware id from the end of `assertion` (`"test/nano-9"`) |
+| `download_url`, `download_url_as` | a URL on `blob.test`; `t.calls()` shows the `filename` asked for |
 | `set_device_config` | merges `set`, removes `remove`, returns the config |
 | `chat` | the next `answer_chat` text, from model `fake` |
 | `ocr` | the `set_ocr_text` text, with no lines |

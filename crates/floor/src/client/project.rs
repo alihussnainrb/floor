@@ -283,6 +283,7 @@ impl Blobs<'_> {
             .download_url(&DownloadUrlRequest {
                 key: key.to_owned(),
                 expires_in: None,
+                filename: None,
             })
             .await?;
         let res = self

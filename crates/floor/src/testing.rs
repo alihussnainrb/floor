@@ -206,6 +206,98 @@ impl FloorApi for FakeFloor {
             }
             Call::LeaseRenew { id } => Ok(Reply::Json(lease(id, &"".into(), vec![]))),
             Call::LeaseEnd { .. } => Ok(Reply::Done),
+            Call::CameraRegister { json } => match serde_json::from_str::<crate::Camera>(json) {
+                Err(e) => Err(format!("the camera: {e}")),
+                Ok(c) => {
+                    let mut cams = self.cameras.lock().unwrap();
+                    if cams.iter().any(|k| k["name"] == c.name.as_str()) {
+                        Err(format!("camera {:?} already exists", c.name))
+                    } else {
+                        let v = serde_json::json!({
+                            "name": c.name, "label": c.label, "device": c.device,
+                            "status": "idle", "on_demand": c.on_demand, "record": c.record,
+                            "readers": 0,
+                        });
+                        cams.push(v.clone());
+                        Ok(Reply::Json(v.to_string()))
+                    }
+                }
+            },
+            Call::CameraRemove { name } => {
+                self.cameras
+                    .lock()
+                    .unwrap()
+                    .retain(|k| k["name"] != name.as_str());
+                Ok(Reply::Done)
+            }
+            Call::DeviceClaim { json } => {
+                let c: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                let hw = c["hardware_id"].as_str().unwrap_or_default().to_owned();
+                if hw.is_empty() {
+                    Err("hardware_id is needed".into())
+                } else {
+                    let status = if c["claim_code"].is_string() {
+                        "active"
+                    } else {
+                        "pending"
+                    };
+                    self.devices
+                        .lock()
+                        .unwrap()
+                        .entry(hw.clone())
+                        .or_insert_with(|| {
+                            serde_json::json!({
+                                "hardware_id": hw, "name": hw, "kind": "test", "status": status,
+                                "online": false, "health": null, "labels": {},
+                                "key_fingerprint": "fp-test",
+                            })
+                        });
+                    let d = self.devices.lock().unwrap()[&hw].clone();
+                    Ok(Reply::Json(
+                        serde_json::json!({
+                            "device_id": format!("device-{hw}"), "status": d["status"],
+                            "key_fingerprint": "fp-test",
+                        })
+                        .to_string(),
+                    ))
+                }
+            }
+            Call::DeviceToken { json, .. } => {
+                // The fake takes the hardware id as the assertion's `iss` (`<project>/<hw>`).
+                let r: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                let hw = r["assertion"]
+                    .as_str()
+                    .and_then(|a| a.rsplit_once('/'))
+                    .map(|(_, hw)| hw.to_owned())
+                    .unwrap_or_default();
+                match self.devices.lock().unwrap().get(&hw) {
+                    Some(d) if d["status"] == "active" => Ok(Reply::Json(
+                        serde_json::json!({
+                            "access_token": format!("device-token-{hw}"), "token_type": "Bearer",
+                            "expires_in": 3600, "mqtt_username": format!("{PROJECT}:{hw}"),
+                            "mqtt_topics": format!("{PROJECT}/{hw}/#"),
+                            "media_path": format!("{PROJECT}/{hw}"),
+                        })
+                        .to_string(),
+                    )),
+                    Some(_) => Err("this device is waiting for approval".into()),
+                    None => Err("unauthorized".into()),
+                }
+            }
+            Call::UserGet { email } => {
+                let email = email.trim().to_lowercase();
+                let found = self.access.lock().unwrap().get(&email).cloned();
+                Ok(Reply::Json(
+                    match found {
+                        Some((role, status)) => serde_json::json!({
+                            "user_id": format!("user-{email}"), "email": email, "name": email,
+                            "status": status, "role": role, "org": null,
+                        }),
+                        None => serde_json::Value::Null,
+                    }
+                    .to_string(),
+                ))
+            }
             Call::UserAccess { json } => match serde_json::from_str::<crate::Access>(json) {
                 Err(e) => Err(format!("the access: {e}")),
                 Ok(a) => {
@@ -252,6 +344,35 @@ fn lease(id: &str, viewer: &serde_json::Value, cameras: Vec<serde_json::Value>) 
         "renew_every_secs": 30,
     })
     .to_string()
+}
+
+/// One field of [`TestApp::post_form`].
+#[derive(Debug, Clone)]
+pub struct FormPart {
+    pub name: String,
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
+    pub data: Vec<u8>,
+}
+
+impl FormPart {
+    pub fn text(name: &str, value: &str) -> Self {
+        Self {
+            name: name.into(),
+            filename: None,
+            content_type: None,
+            data: value.as_bytes().to_vec(),
+        }
+    }
+
+    pub fn file(name: &str, filename: &str, content_type: &str, data: &[u8]) -> Self {
+        Self {
+            name: name.into(),
+            filename: Some(filename.into()),
+            content_type: Some(content_type.into()),
+            data: data.to_vec(),
+        }
+    }
 }
 
 /// A response in a test.
@@ -445,6 +566,92 @@ impl TestApp {
         extra: &[(&str, &str)],
         json: Option<serde_json::Value>,
     ) -> TestResponse {
+        let body = json.map(|v| {
+            (
+                "application/json",
+                Bytes::from(serde_json::to_vec(&v).unwrap()),
+            )
+        });
+        self.send_body(method, path_and_query, token, extra, body)
+            .await
+    }
+
+    /// A request with any body: `content_type` and its bytes (an image, CSV, …).
+    pub async fn send_raw(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        token: Option<&str>,
+        content_type: &str,
+        body: impl Into<Bytes>,
+    ) -> TestResponse {
+        self.send_body(
+            method,
+            path_and_query,
+            token,
+            &[],
+            Some((content_type, body.into())),
+        )
+        .await
+    }
+
+    /// A `multipart/form-data` POST, as a browser's `FormData` sends it: text fields and files.
+    ///
+    /// ```ignore
+    /// let r = t.post_form("/api/documents", Some(&token), &[
+    ///     FormPart::text("title", "Insurance"),
+    ///     FormPart::file("document", "policy.pdf", "application/pdf", b"%PDF-1.7 ..."),
+    /// ]).await;
+    /// ```
+    pub async fn post_form(
+        &self,
+        path_and_query: &str,
+        token: Option<&str>,
+        parts: &[FormPart],
+    ) -> TestResponse {
+        let boundary = "floor-test-boundary-7MA4YWxkTrZu0gW";
+        let mut body = Vec::new();
+        for p in parts {
+            body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            match &p.filename {
+                Some(f) => body.extend_from_slice(
+                    format!(
+                        "Content-Disposition: form-data; name=\"{}\"; filename=\"{f}\"\r\n",
+                        p.name
+                    )
+                    .as_bytes(),
+                ),
+                None => body.extend_from_slice(
+                    format!("Content-Disposition: form-data; name=\"{}\"\r\n", p.name).as_bytes(),
+                ),
+            }
+            if let Some(ct) = &p.content_type {
+                body.extend_from_slice(format!("Content-Type: {ct}\r\n").as_bytes());
+            }
+            body.extend_from_slice(b"\r\n");
+            body.extend_from_slice(&p.data);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        let ct = format!("multipart/form-data; boundary={boundary}");
+        self.send_body(
+            Method::POST,
+            path_and_query,
+            token,
+            &[],
+            Some((&ct, Bytes::from(body))),
+        )
+        .await
+    }
+
+    async fn send_body(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        token: Option<&str>,
+        extra: &[(&str, &str)],
+        body: Option<(&str, Bytes)>,
+    ) -> TestResponse {
         let (path, query) = path_and_query
             .split_once('?')
             .unwrap_or((path_and_query, ""));
@@ -461,13 +668,13 @@ impl TestApp {
                 HeaderValue::from_str(&format!("Bearer {t}")).unwrap(),
             );
         }
-        let body = match json {
-            Some(v) => {
+        let body = match body {
+            Some((ct, bytes)) => {
                 headers.insert(
                     http::header::CONTENT_TYPE,
-                    HeaderValue::from_static("application/json"),
+                    HeaderValue::from_str(ct).expect("a content type"),
                 );
-                Bytes::from(serde_json::to_vec(&v).unwrap())
+                bytes
             }
             None => Bytes::new(),
         };
@@ -518,11 +725,13 @@ impl TestApp {
             }
         };
         let (server, client) = tokio::io::duplex(64 * 1024);
+        let query = query.to_owned();
         tokio::spawn(async move {
             let socket = crate::ws::Socket::new(
                 server,
                 tokio_tungstenite::tungstenite::protocol::Role::Server,
                 params,
+                &query,
             )
             .await;
             let _ = handler(cx, socket).await;
@@ -531,6 +740,7 @@ impl TestApp {
             client,
             tokio_tungstenite::tungstenite::protocol::Role::Client,
             vec![],
+            "",
         )
         .await;
         Ok(TestSocket(socket))

@@ -169,7 +169,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-floor = { version = "0.4", registry = "floor" }
+floor = { version = "0.5", registry = "floor" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "uuid", "time", "json", "migrate", "macros"] }
@@ -178,7 +178,7 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres", "run
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
-floor = { version = "0.4", registry = "floor", default-features = false, features = ["build"] }
+floor = { version = "0.5", registry = "floor", default-features = false, features = ["build"] }
 ```
 
 ### `build.rs`

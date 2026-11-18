@@ -232,6 +232,62 @@ async fn claim_approve_token_revoke(db: PgPool) {
     let (_, body) = call(&app, Method::POST, "/devices/claim", false, gw.claim(None)).await;
     assert_eq!(body["status"], "active");
 
+    // Passed on by a product backend: the device may sign for the backend's own token URL,
+    // and the backend gets tokens only for its own project's devices.
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap(),
+        ISSUER,
+    );
+    let sac_aud = "https://sac.test/api/devices/token";
+    let req = || floor::api::DeviceTokenRequest {
+        assertion: gw.assertion(sac_aud, 120),
+        firmware_version: None,
+    };
+    use floor_devices::protocol::{ForBackend, token as floor_token, token_for};
+    let t = token_for(
+        &identity,
+        req(),
+        Some(ForBackend {
+            project: "sl",
+            audience: Some(sac_aud),
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(t.mqtt_username, "sl:SL-GW-0231");
+    assert!(
+        token_for(
+            &identity,
+            req(),
+            Some(ForBackend {
+                project: "other",
+                audience: Some(sac_aud)
+            }),
+        )
+        .await
+        .is_err(),
+        "another project's backend"
+    );
+    assert!(
+        floor_token(&identity, req()).await.is_err(),
+        "Floor's own endpoint wants Floor's audience"
+    );
+    assert!(
+        token_for(
+            &identity,
+            req(),
+            Some(ForBackend {
+                project: "sl",
+                audience: None
+            })
+        )
+        .await
+        .is_err(),
+        "an audience the backend didn't name"
+    );
+
     // Revoke: no more tokens.
     call(
         &app,

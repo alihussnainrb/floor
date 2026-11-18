@@ -63,6 +63,8 @@ ws.onopen = () => ws.send('refresh')
 | `send(Message::Binary(bytes)).await` | Sends bytes |
 | `close().await` | Closes it; the caller sees a normal close |
 | `param("id")` | A path parameter: `id` for `api/rooms/[id]/live.rs` |
+| `query::<T>()` | The query string parsed as `T`, like a route's `Query<T>` (repeated keys fill a `Vec`) |
+| `query_string()` | The query string as it came. Neither has `access_token`: the token never reaches the handler |
 
 - **Pings are answered for you.**
 - **A socket has no body or time limit.** `#[ws]` doesn't take `body` or `timeout`; it lasts as long as the caller stays.
@@ -80,6 +82,27 @@ pub async fn watch(cx: Cx, mut socket: Socket) -> Result<()> {
         .param("lane")
         .and_then(|l| l.parse().ok())
         .ok_or_else(|| Error::bad_request("lane is a number"))?;
+    // …
+    Ok(())
+}
+```
+
+## Query parameters
+
+A browser opens a socket with everything in its URL, so options go in the query:
+
+```rust
+// /api/ws?lanes=1&lanes=4&previews=true
+#[derive(Deserialize)]
+pub struct Options {
+    lanes: Vec<i64>,
+    #[serde(default)]
+    previews: bool,
+}
+
+#[ws(can = "visits:read")]
+pub async fn ws(cx: Cx, mut socket: Socket) -> Result<()> {
+    let o: Options = socket.query()?;
     // …
     Ok(())
 }

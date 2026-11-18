@@ -79,8 +79,8 @@ pub use cx::{Cx, FloorApi};
 pub use error::{Error, OrNotFound, Result};
 #[cfg(feature = "app")]
 pub use handler::{
-    Body, DeviceEvent, Event, FromRequest, FromTrigger, Headers, Input, Job, Mqtt, MqttRaw, Output,
-    Path, Query, Request, Stop,
+    Body, DeviceEvent, Event, FromRequest, FromTrigger, Headers, Input, Job, Mqtt, MqttRaw,
+    Multipart, Output, Part, Path, Query, RawQuery, Request, Stop,
 };
 #[cfg(feature = "app")]
 pub use http::Method;
@@ -91,7 +91,7 @@ pub use response::{Created, IntoResponse, Json, NoContent, Response};
 #[cfg(feature = "app")]
 pub use server::run;
 #[cfg(feature = "app")]
-pub use services::{Access, Chat, ClaimCodes, Notification, Upload};
+pub use services::{Access, Camera, Chat, ClaimCodes, Notification, Upload};
 #[cfg(feature = "app")]
 pub use types::Type;
 
@@ -99,10 +99,10 @@ pub use types::Type;
 #[cfg(feature = "app")]
 pub mod prelude {
     pub use crate::ws::{Message, Socket};
-    pub use crate::{Access, Chat, ClaimCodes, Notification, Upload};
+    pub use crate::{Access, Camera, Chat, ClaimCodes, Notification, Upload};
     pub use crate::{
         Body, Channel, Created, Cx, DeviceEvent, Error, Event, Headers, Job, Json, Mqtt, MqttRaw,
-        NoContent, OrNotFound, Path, Query, Result, Stop,
+        Multipart, NoContent, OrNotFound, Path, Query, RawQuery, Result, Stop,
     };
     pub use floor_macros::{
         Type, background, cron, delete, device, event, every, get, job, mqtt, patch, post, put, ws,

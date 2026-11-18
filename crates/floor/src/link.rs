@@ -243,6 +243,29 @@ pub enum Call {
     UserAccess {
         json: String,
     },
+    /// Register one of the project's cameras; `json` is a camera (`name`, `label`, `device`,
+    /// `stream`, `on_demand`, `record`, `record_days`). Replies with it as JSON.
+    CameraRegister {
+        json: String,
+    },
+    CameraRemove {
+        name: String,
+    },
+    /// A device's claim, passed on by the backend: `json` is what the device sent (its
+    /// `hardware_id`, `public_key` JWK, `claim_code`, …), for this project.
+    DeviceClaim {
+        json: String,
+    },
+    /// A device's token request, passed on by the backend: its signed `assertion` may be
+    /// addressed to `audience` (the backend's own token URL) as well as to Floor's.
+    DeviceToken {
+        json: String,
+        audience: Option<String>,
+    },
+    /// What Floor knows of a person, by email, as JSON: their status and role in this project.
+    UserGet {
+        email: String,
+    },
 }
 
 /// A caller, as Floor vouches for them.

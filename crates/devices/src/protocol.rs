@@ -216,10 +216,29 @@ fn unverified_claims(token: &str) -> Option<Value> {
 }
 
 pub async fn token(s: &IdentityState, input: DeviceTokenRequest) -> Result<DeviceToken> {
+    token_for(s, input, None).await
+}
+
+/// A product backend passing its device's request on: the device must be in `project`, and its
+/// assertion may be addressed to `audience` (the backend's own token URL, which the device
+/// signed for) as well as to Floor's.
+pub struct ForBackend<'a> {
+    pub project: &'a str,
+    pub audience: Option<&'a str>,
+}
+
+pub async fn token_for(
+    s: &IdentityState,
+    input: DeviceTokenRequest,
+    backend: Option<ForBackend<'_>>,
+) -> Result<DeviceToken> {
     // `iss` names the device ("<project>/<hardware_id>"); its stored key then proves the claim.
     let claims = unverified_claims(&input.assertion).ok_or(Error::Unauthorized)?;
     let iss = claims["iss"].as_str().ok_or(Error::Unauthorized)?;
     let (slug, hardware_id) = iss.split_once('/').ok_or(Error::Unauthorized)?;
+    if backend.as_ref().is_some_and(|b| b.project != slug) {
+        return Err(Error::Unauthorized);
+    }
 
     let row: Option<(Uuid, String, Vec<u8>)> = sqlx::query_as(
         "SELECT d.id, d.status, d.public_key FROM devices.devices d
@@ -240,7 +259,9 @@ pub async fn token(s: &IdentityState, input: DeviceTokenRequest) -> Result<Devic
     let expected_aud = format!("{}/v1/devices/token", s.issuer);
     let exp = claims["exp"].as_i64().ok_or(Error::Unauthorized)?;
     let iat = claims["iat"].as_i64().unwrap_or(now);
-    if claims["aud"] != expected_aud.as_str()
+    let aud = claims["aud"].as_str().unwrap_or_default();
+    let backend_aud = backend.as_ref().and_then(|b| b.audience);
+    if (aud != expected_aud && Some(aud) != backend_aud)
         || exp <= now
         || exp - now > MAX_ASSERTION_LIFETIME + 60
         || iat > now + 60

@@ -1252,6 +1252,9 @@ async fn received(s: &NotifyState, number: Uuid, d: &Value) -> Result<()> {
                     "id": id, "channel": "whatsapp", "from": from, "from_name": name,
                     "to": n.phone, "number": { "id": n.id, "label": n.label },
                     "text": text, "type": kind, "media": media,
+                    "received_at": time::OffsetDateTime::now_utc()
+                        .format(&time::format_description::well_known::Rfc3339)
+                        .unwrap_or_default(),
                 }),
             )
             .await;

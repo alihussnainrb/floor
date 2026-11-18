@@ -193,6 +193,7 @@ pub async fn list(s: &MediaState, slug: &str, name: &str, limit: i64) -> Result<
                 DownloadUrlRequest {
                     key: key.clone(),
                     expires_in: Some(3600),
+                    filename: None,
                 },
             )
             .await

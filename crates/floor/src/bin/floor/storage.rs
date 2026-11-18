@@ -614,6 +614,7 @@ pub async fn blob(client: &Client, cmd: BlobCmd, json: bool) -> anyhow::Result<(
                     &DownloadUrlRequest {
                         key: key.clone(),
                         expires_in: Some(3600),
+                        filename: None,
                     },
                 )
                 .await?;
@@ -651,6 +652,7 @@ pub async fn blob(client: &Client, cmd: BlobCmd, json: bool) -> anyhow::Result<(
                     &DownloadUrlRequest {
                         key,
                         expires_in: Some(expires_in),
+                        filename: None,
                     },
                 )
                 .await?;
