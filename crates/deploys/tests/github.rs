@@ -67,13 +67,19 @@ async fn github(
         .lock()
         .unwrap()
         .push((method.to_string(), path.clone(), auth, v));
-    // A repository built for Floor only on its staging branch: no floor.toml on main.
-    if path == "/repos/inlights/plain/contents/floor.toml" && uri.query() != Some("ref=staging") {
-        return (
-            StatusCode::NOT_FOUND,
-            axum::Json(json!({"message": "Not Found"})),
-        )
-            .into_response();
+    // Branches' files: inlights/plain is built for Floor only on staging, in a folder
+    // (backend/floor.toml); every other repository has a floor.toml at its root.
+    if path.contains("/git/trees/") {
+        let tree = match path.as_str() {
+            "/repos/inlights/plain/git/trees/staging" => {
+                json!([{"path": "backend", "type": "tree"}, {"path": "backend/floor.toml", "type": "blob"}])
+            }
+            "/repos/inlights/plain/git/trees/main" => {
+                json!([{"path": "README.md", "type": "blob"}])
+            }
+            _ => json!([{"path": "floor.toml", "type": "blob"}]),
+        };
+        return axum::Json(json!({"tree": tree, "truncated": false})).into_response();
     }
     if path == "/repos/inlights/plain" {
         return axum::Json(json!({"full_name": "inlights/plain", "default_branch": "main"}))
@@ -319,6 +325,18 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
             {"name": "staging", "floor_toml": true},
         ])
     );
+    // A floor.toml in a folder (backend/floor.toml) counts: staging links.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/repos"),
+        &admin,
+        Body::from(
+            json!({"repository": "inlights/plain", "production_branch": "staging"}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 
     // A push to staging signs in (naming the project in floor.toml) and deploys staging.
     let now = SystemTime::now()
@@ -536,9 +554,10 @@ async fn listing(
                 repo("InLights3/dash", false, "2026-11-10T10:00:00Z"),
             ]}),
         ),
-        ("GET", "/repos/InLights3/street-lights/contents/floor.toml") => {
-            (StatusCode::OK, json!({"name": "floor.toml"}))
-        }
+        ("GET", "/repos/InLights3/street-lights/git/trees/main") => (
+            StatusCode::OK,
+            json!({"tree": [{"path": "floor.toml", "type": "blob"}], "truncated": false}),
+        ),
         _ => (StatusCode::NOT_FOUND, json!({"message": "Not Found"})),
     };
     (status, axum::Json(answer))
@@ -747,13 +766,11 @@ async fn lists_the_apps_repositories(db: PgPool) {
     assert!(inst.1.contains("per_page=100"));
     let toml = calls
         .iter()
-        .find(|c| {
-            c.1.starts_with("/repos/InLights3/street-lights/contents/floor.toml")
-        })
+        .find(|c| c.1.starts_with("/repos/InLights3/street-lights/git/trees/"))
         .unwrap();
     assert_eq!(
         toml.1,
-        "/repos/InLights3/street-lights/contents/floor.toml?ref=main"
+        "/repos/InLights3/street-lights/git/trees/main?recursive=1"
     );
     assert_eq!(toml.2, "Bearer ghs_77");
     let n = calls.len();

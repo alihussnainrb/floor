@@ -346,8 +346,9 @@ async fn has_floor_toml(
     Some(has)
 }
 
-/// Asks GitHub, now, whether `repo` has a `floor.toml` on `branch`. `None` when GitHub doesn't
-/// say (an error, or no access to its contents).
+/// Asks GitHub, now, whether `repo` has a `floor.toml` anywhere on `branch`: at its root, or in a
+/// folder (`backend/floor.toml`, which CI deploys with `config: backend/floor.toml`). `None`
+/// when GitHub doesn't say (an error, or no access to its contents).
 async fn fetch_floor_toml(
     s: &DeploysState,
     app: &GithubApp,
@@ -355,20 +356,47 @@ async fn fetch_floor_toml(
     repo: &str,
     branch: &str,
 ) -> Option<bool> {
-    let res = s
-        .http
-        .get(format!(
-            "{}/repos/{repo}/contents/floor.toml?ref={}",
-            app.api_url,
-            query_value(branch)
-        ))
-        .bearer_auth(tok)
-        .header("accept", "application/vnd.github+json")
-        .header("x-github-api-version", "2022-11-28")
-        .header("user-agent", "Floor")
-        .send()
-        .await
-        .ok()?;
+    let get = |url: String| {
+        s.http
+            .get(url)
+            .bearer_auth(tok)
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header("user-agent", "Floor")
+            .send()
+    };
+    let branch = query_value(branch);
+    let res = get(format!(
+        "{}/repos/{repo}/git/trees/{branch}?recursive=1",
+        app.api_url
+    ))
+    .await
+    .ok()?;
+    match res.status().as_u16() {
+        200 => {}
+        // No such branch, or a repository with nothing in it.
+        404 | 409 => return Some(false),
+        _ => return None,
+    }
+    let tree: Value = res.json().await.ok()?;
+    let found = tree["tree"].as_array().is_some_and(|entries| {
+        entries.iter().any(|e| {
+            e["type"] == "blob"
+                && e["path"]
+                    .as_str()
+                    .is_some_and(|p| p == "floor.toml" || p.ends_with("/floor.toml"))
+        })
+    });
+    if found || tree["truncated"] != true {
+        return Some(found);
+    }
+    // A tree too big for GitHub to list whole: look at its root at least.
+    let res = get(format!(
+        "{}/repos/{repo}/contents/floor.toml?ref={branch}",
+        app.api_url
+    ))
+    .await
+    .ok()?;
     match res.status().as_u16() {
         200 => Some(true),
         404 => Some(false),
@@ -472,7 +500,9 @@ pub async fn check_floor_repo(s: &DeploysState, repo: &str, branch: &str) -> Res
     match fetch_floor_toml(s, app, &tok, repo, branch).await {
         Some(true) => Ok(()),
         Some(false) => Err(Error::invalid(format!(
-            "{repo} has no floor.toml on {branch}, so it isn't built for Floor. Add one              (Floor's docs: Ship › Deploy), push it, and link the repository again"
+            "{repo} has no floor.toml on {branch} (at its root or in a folder), so it isn't \
+             built for Floor. Add one (Floor's docs: Ship › Deploy), push it, and link the \
+             repository again"
         ))),
         None => Err(Error::Upstream(format!(
             "GitHub didn't say whether {repo} has a floor.toml on {branch}; try again"
