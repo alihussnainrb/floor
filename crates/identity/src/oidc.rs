@@ -52,7 +52,89 @@ pub fn router(state: IdentityState) -> Router {
         .route("/oauth/userinfo", get(userinfo).post(userinfo))
         .route("/oauth/revoke", post(revoke))
         .route("/oauth/logout", get(logout))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            clients_cors,
+        ))
         .with_state(state)
+}
+
+/// The origin of a URL: `https://sac.inlights.ai` of `https://sac.inlights.ai/auth/callback`.
+fn origin_of(url: &str) -> Option<&str> {
+    let after = url.find("://")? + 3;
+    let end = url[after..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| after + i);
+    (end > after).then(|| &url[..end])
+}
+
+/// Whether a browser on `origin` may call Floor's OAuth endpoints: it's the origin of a redirect
+/// URI that a web or native client has registered (a sign-in page on the product's own origin,
+/// which trades its code for tokens with `fetch`).
+async fn client_origin(db: &PgPool, origin: &str) -> bool {
+    let uris: Vec<String> = sqlx::query_scalar(
+        "SELECT u FROM identity.oidc_clients c, unnest(c.redirect_uris) u
+          WHERE c.kind IN ('web', 'native')",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    uris.iter()
+        .filter_map(|u| origin_of(u))
+        .any(|o| o.eq_ignore_ascii_case(origin))
+}
+
+/// CORS for the OAuth endpoints, for the origins of clients' redirect URIs: a preflight is
+/// answered here, and responses carry `Access-Control-Allow-Origin`. Tokens travel in the body
+/// and the Authorization header, never cookies, so credentials aren't allowed. (floord's own
+/// `server.cors_origins` layer, outside this, is for the `/v1` API.)
+async fn clients_cors(
+    State(s): State<IdentityState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    use axum::http::header::{
+        ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
+        ACCESS_CONTROL_MAX_AGE, ORIGIN, VARY,
+    };
+    let origin = req
+        .headers()
+        .get(ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let allowed = match &origin {
+        Some(o) => client_origin(&s.db, o).await,
+        None => false,
+    };
+    let allow = |res: &mut Response, origin: &str| {
+        if let Ok(v) = HeaderValue::from_str(origin) {
+            let h = res.headers_mut();
+            h.insert(ACCESS_CONTROL_ALLOW_ORIGIN, v);
+            h.append(VARY, HeaderValue::from_static("Origin"));
+        }
+    };
+    if req.method() == axum::http::Method::OPTIONS
+        && let (true, Some(o)) = (allowed, origin.as_deref())
+    {
+        let mut res = StatusCode::NO_CONTENT.into_response();
+        allow(&mut res, o);
+        let h = res.headers_mut();
+        h.insert(
+            ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST"),
+        );
+        h.insert(
+            ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("authorization, content-type"),
+        );
+        h.insert(ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("3600"));
+        return res;
+    }
+    let mut res = next.run(req).await;
+    if let (true, Some(o)) = (allowed, origin.as_deref()) {
+        allow(&mut res, o);
+    }
+    res
 }
 
 /// Public `/v1` routes used by the hosted sign-in page.

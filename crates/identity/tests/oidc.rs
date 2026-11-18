@@ -461,3 +461,66 @@ async fn service_client_credentials(db: PgPool) {
     .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.text);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_web_clients_origin_may_call_the_token_endpoint(db: PgPool) {
+    let app = app(db.clone());
+    seed(&db).await;
+    let r = send(
+        &app,
+        json_req(
+            Method::POST,
+            "/v1/projects/sl/clients",
+            Some(ADMIN),
+            json!({ "client_id": "sl-web", "name": "SL", "kind": "web", "redirect_uris": [REDIRECT] }),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text);
+    let preflight = |origin: &'static str| {
+        Request::builder()
+            .method(Method::OPTIONS)
+            .uri("/oauth/token")
+            .header("origin", origin)
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let allowed = |r: &Res| {
+        r.headers
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+
+    // The client's redirect URI is on https://sl.example.pk: its sign-in page may trade the code.
+    let r = send(&app, preflight("https://sl.example.pk")).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(allowed(&r).as_deref(), Some("https://sl.example.pk"));
+    assert!(
+        r.headers["access-control-allow-methods"]
+            .to_str()
+            .unwrap()
+            .contains("POST")
+    );
+    let post = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth/token")
+        .header("origin", "https://sl.example.pk")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(
+            "grant_type=authorization_code&code=nope&client_id=sl-web",
+        ))
+        .unwrap();
+    let r = send(&app, post).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.text);
+    assert_eq!(allowed(&r).as_deref(), Some("https://sl.example.pk"));
+
+    // Any other origin gets nothing (a look-alike host included).
+    for origin in ["https://evil.example", "https://sl.example.pk.evil.example"] {
+        let r = send(&app, preflight(origin)).await;
+        assert_ne!(r.status, StatusCode::NO_CONTENT, "{origin}");
+        assert_eq!(allowed(&r), None, "{origin}");
+    }
+}
