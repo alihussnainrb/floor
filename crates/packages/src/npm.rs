@@ -1,5 +1,5 @@
-//! npm's registry API at `/packages/npm/`, for the scopes Floor owns (`@inlights`), sign-in
-//! required for everything:
+//! npm's registry API at `/packages/npm/`, for the scopes Floor owns (`@inlights`). Anyone may
+//! install; publishing takes an access token that may publish packages:
 //! - `GET /@inlights/sdk` (or `@inlights%2fsdk`): the package's document, every version;
 //! - `GET /@inlights/sdk/-/sdk-1.0.0.tgz`: a version's tarball;
 //! - `PUT /@inlights%2fsdk`: `npm publish` / `bun publish`;
@@ -10,8 +10,9 @@
 //! ```ini
 //! # .npmrc
 //! @inlights:registry=https://floor.inlights.ai/packages/npm/
-//! //floor.inlights.ai/packages/npm/:_authToken=${FLOOR_TOKEN}
 //! ```
+//!
+//! and, only where it publishes, `//floor.inlights.ai/packages/npm/:_authToken=${FLOOR_TOKEN}`.
 //!
 //! Everything outside the scope (React, Vite) still comes from npmjs.
 
@@ -95,9 +96,12 @@ async fn read(
     headers: HeaderMap,
 ) -> Response {
     let r = async {
-        let who = caller(&s, &headers, Access::Read).await?;
+        // Installing needs no token; `npm whoami` says who a token is.
         match path.as_str() {
-            "-/whoami" => return Ok(Json(json!({ "username": who.actor })).into_response()),
+            "-/whoami" => {
+                let who = caller(&s, &headers, Access::Read).await?;
+                return Ok(Json(json!({ "username": who.actor })).into_response());
+            }
             "-/ping" => return Ok(Json(json!({})).into_response()),
             _ => {}
         }

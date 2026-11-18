@@ -15,13 +15,11 @@ command's arguments.
 ```toml
 [registries.floor]
 index = "sparse+https://floor.inlights.ai/packages/cargo/"
-credential-provider = "cargo:token"
 ```
 
-Then:
+Then, with no token:
 
 ```bash
-cargo login --registry floor     # your Floor access token
 cargo install floor --registry floor --features cli
 ```
 

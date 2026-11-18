@@ -57,29 +57,16 @@ rustup toolchain install stable
 
 Each backend `floor new` makes has a `rust-toolchain.toml` that picks `stable`.
 
-## 4. Let Cargo read Floor's registry
+## 4. Point Cargo at Floor's registry
 
-The `floor` crate lives in Floor's own Cargo registry, which needs a token to read. Make an access token in the console under **Settings**, or with the CLI. A token for packages alone is the safest one to keep on a laptop:
-
-```bash
-floor tokens create "cargo on my laptop" --area packages
-```
-
-The secret is shown once. Give it to Cargo, once per machine:
-
-```bash
-cargo login --registry floor
-```
-
-Each backend's `.cargo/config.toml` (written by `floor new`) names the registry:
+The `floor` crate lives in Floor's own Cargo registry. Anyone may install from it, with no token. Each backend's `.cargo/config.toml` (written by `floor new`) names it:
 
 ```toml
 [registries.floor]
 index = "sparse+https://floor.inlights.ai/packages/cargo/"
-credential-provider = "cargo:token"
 ```
 
-In CI, set `CARGO_REGISTRIES_FLOOR_TOKEN` instead of running `cargo login`.
+That's all a build needs, on a laptop or in CI. Only publishing a crate takes a token (see the CLI reference).
 
 ## 5. Run a local Postgres
 

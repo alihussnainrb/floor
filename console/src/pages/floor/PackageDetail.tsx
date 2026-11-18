@@ -123,17 +123,10 @@ export function PackageDetailPage() {
             </div>
             <CopyBlock text={d.install} label={`install ${d.package.name}`} />
             <span className="text-[13px] text-subtle">
-              {registry === 'cargo' ? (
-                <>
-                  Sign in once with <code className="font-mono">cargo login --registry floor</code> and an access token; CI uses its deploy
-                  token.
-                </>
-              ) : registry === 'npm' ? (
-                <>
-                  With <code className="font-mono">FLOOR_TOKEN</code> set to your access token, or CI's deploy token.
-                </>
-              ) : (
+              {registry === 'binaries' ? (
                 <>Anyone can download it, no sign-in needed. Run the same command again to upgrade.</>
+              ) : (
+                <>Anyone can install it, no token needed. Publishing takes a Publish packages token.</>
               )}
             </span>
           </Card>

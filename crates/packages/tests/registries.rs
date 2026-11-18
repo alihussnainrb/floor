@@ -77,7 +77,8 @@ async fn cargo_registry(db: PgPool) {
     // Cargo sends its token bare.
     let auth = Some(ADMIN);
 
-    let (status, _) = send(
+    // Installing needs no token; Cargo sends one only to publish and yank.
+    let (status, body) = send(
         &app,
         Method::GET,
         "/packages/cargo/config.json",
@@ -85,17 +86,17 @@ async fn cargo_registry(db: PgPool) {
         vec![],
     )
     .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "nothing without a token");
-    let (status, body) = send(
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json_of(&body)["auth-required"], false);
+    let (status, _) = send(
         &app,
-        Method::GET,
-        "/packages/cargo/config.json",
-        auth,
-        vec![],
+        Method::PUT,
+        "/packages/cargo/api/v1/crates/new",
+        None,
+        cargo_publish_body("floor-sdk", "0.0.1", b"anon"),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(json_of(&body)["auth-required"], true);
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "publishing takes a token");
 
     let put = |vers: &str, file: &'static [u8]| {
         send(
@@ -128,11 +129,11 @@ async fn cargo_registry(db: PgPool) {
         &app,
         Method::GET,
         "/packages/cargo/fl/oo/floor-sdk",
-        auth,
+        None,
         vec![],
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "anyone reads the index");
     let lines: Vec<Value> = String::from_utf8_lossy(&body)
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -144,11 +145,11 @@ async fn cargo_registry(db: PgPool) {
         &app,
         Method::GET,
         "/packages/cargo/api/v1/crates/floor-sdk/0.1.0/download",
-        auth,
+        None,
         vec![],
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "anyone downloads");
     assert_eq!(file, b"first");
     assert_eq!(
         lines[0]["cksum"],
@@ -311,6 +312,7 @@ async fn npm_registry(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(file, tgz);
+    // Anyone installs: the document and the tarball, no token.
     let (status, _) = send(
         &app,
         Method::GET,
@@ -319,7 +321,16 @@ async fn npm_registry(db: PgPool) {
         vec![],
     )
     .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &app,
+        Method::GET,
+        "/packages/npm/@inlights/sdk/-/sdk-1.0.0.tgz",
+        None,
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 
     let (status, body) = send(
         &app,

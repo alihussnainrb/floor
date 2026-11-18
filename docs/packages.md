@@ -11,14 +11,14 @@ crates.io or npmjs, and our programs' builds (the floor CLI). Everything is unde
 | The floor CLI's installers | `https://floor.inlights.ai/install.sh`, `…/install.ps1` |
 | The console's Packages page | `https://floor.inlights.ai/packages` |
 
-Crates and npm packages aren't readable without a Floor token (programs are; see
-[Programs](#programs-binaries)):
-- **Operators** read and publish, with their access token (`flp_…`, from the console's Settings).
-  A read-only token only installs. A token for packages alone is the safest for a laptop or a
-  publish job: Publish packages in the console, or
-  `floor tokens create "cargo publish" --area packages:write`; it can't touch anything else.
-- **A CI run** installs with the deploy token it already gets from GitHub's sign-in; it can't
-  publish.
+**Anyone may install**, with no token: crates, npm packages and programs alike. Laptops and CI
+need only the registry's address. A published crate is its source, so nothing private goes
+here.
+
+**Publishing, yanking and deleting** take an operator's access token (`flp_…`, from the
+console's Settings). A token for packages alone is the safest for a laptop or a publish job:
+Publish packages in the console, or `floor tokens create "cargo publish" --area
+packages:write`; it can't touch anything else.
 
 Everything is kept in floord's database, the files too: they're small (a crate or a tarball,
 50 MB at most), go out with the database's backups, and a version is never listed without its
@@ -35,16 +35,16 @@ Once per repo, `.cargo/config.toml`:
 ```toml
 [registries.floor]
 index = "sparse+https://floor.inlights.ai/packages/cargo/"
-credential-provider = "cargo:token"
 ```
 
-Once per machine, with your access token:
+That's all a build needs. Only where you publish, once per machine, with a Publish packages
+token (in CI, set `CARGO_REGISTRIES_FLOOR_TOKEN` instead):
 
 ```bash
 cargo login --registry floor
 ```
 
-In CI, set `CARGO_REGISTRIES_FLOOR_TOKEN` instead. Then:
+Then:
 
 ```toml
 # Cargo.toml of a crate we publish: never to crates.io by mistake
@@ -79,13 +79,16 @@ Once per repo, `.npmrc` (Bun and npm both read it):
 
 ```ini
 @inlights:registry=https://floor.inlights.ai/packages/npm/
-//floor.inlights.ai/packages/npm/:_authToken=${FLOOR_TOKEN}
 ```
 
-With `FLOOR_TOKEN` set to your access token (in CI, the deploy token):
+```bash
+bun add @inlights/floor   # no token
+```
+
+Only where you publish, add `//floor.inlights.ai/packages/npm/:_authToken=${FLOOR_TOKEN}` to
+`.npmrc`, with `FLOOR_TOKEN` a Publish packages token:
 
 ```bash
-bun add @inlights/floor
 bun publish          # or npm publish
 npm whoami           # who Floor sees
 ```

@@ -1,5 +1,6 @@
-//! Cargo's sparse registry protocol at `/packages/cargo/`, sign-in required for everything:
-//! - `config.json`: where downloads and the API are, and that every request needs a token;
+//! Cargo's sparse registry protocol at `/packages/cargo/`. Anyone may install; publishing and
+//! yanking take an access token that may publish packages:
+//! - `config.json`: where downloads and the API are (no token needed to read);
 //! - the index: one file per crate (`1/a`, `2/ab`, `3/a/abc`, `fl/oo/floor-sdk`), a JSON line
 //!   per version;
 //! - `api/v1/crates/{name}/{version}/download`: the `.crate` file;
@@ -14,8 +15,8 @@
 //! index = "sparse+https://floor.inlights.ai/packages/cargo/"
 //! ```
 //!
-//! then `cargo login --registry floor` with a Floor access token (`flp_…`), and depends on
-//! `floor-sdk = { version = "0.1", registry = "floor" }`.
+//! and depends on `floor = { version = "0.5", registry = "floor" }`. Only a machine that
+//! publishes runs `cargo login --registry floor` with a Floor access token (`flp_…`).
 
 use std::collections::BTreeMap;
 
@@ -81,26 +82,19 @@ pub fn index_path(name: &str) -> String {
     }
 }
 
-async fn config(State(s): State<PackagesState>, headers: HeaderMap) -> Response {
-    if let Err(e) = caller(&s, &headers, Access::Read).await {
-        return cargo_error(e);
-    }
+async fn config(State(s): State<PackagesState>) -> Response {
     let base = format!("{}/packages/cargo", s.base());
     Json(json!({
         "dl": format!("{base}/api/v1/crates"),
         "api": base,
-        "auth-required": true,
+        // Installing needs no token: Cargo sends one only to publish and yank.
+        "auth-required": false,
     }))
     .into_response()
 }
 
-async fn index(
-    State(s): State<PackagesState>,
-    Path(path): Path<String>,
-    headers: HeaderMap,
-) -> Response {
+async fn index(State(s): State<PackagesState>, Path(path): Path<String>) -> Response {
     let r = async {
-        caller(&s, &headers, Access::Read).await?;
         let name = path.rsplit('/').next().unwrap_or_default();
         if !valid_name(name) || index_path(name) != path.to_ascii_lowercase() {
             return Err(Error::not_found("no such crate"));
@@ -127,10 +121,8 @@ async fn index(
 async fn download(
     State(s): State<PackagesState>,
     Path((name, version)): Path<(String, String)>,
-    headers: HeaderMap,
 ) -> Response {
     let r = async {
-        caller(&s, &headers, Access::Read).await?;
         let name = canonical(&name);
         let id = crate::find(&s, PackageRegistry::Cargo, &name)
             .await?

@@ -1,6 +1,6 @@
-//! Floor's private package registries, so InLights' crates and npm packages stay ours instead
-//! of going to crates.io or npmjs:
-//! - **Cargo** at `/packages/cargo/` (Cargo's sparse registry protocol, sign-in required);
+//! Floor's package registries, so InLights' crates and npm packages are published here instead
+//! of crates.io or npmjs. Anyone may install from them; publishing takes a token:
+//! - **Cargo** at `/packages/cargo/` (Cargo's sparse registry protocol);
 //! - **npm** at `/packages/npm/` (npm's registry API, for the scopes we own, `@inlights`);
 //! - **binaries** at `/packages/binaries/` (programs built for each platform: the floor CLI),
 //!   which anyone may download, with the CLI's installers at `/install.sh` and `/install.ps1`.
@@ -8,8 +8,8 @@
 //! The console's Packages page reads `/v1/packages`. Everything is in Postgres, the files too:
 //! they're small, go out with the database's backups, and need no blob storage.
 //!
-//! Who may do what: operators (a session or an access token) read and publish; a read-only
-//! access token, or a CI run's deploy token, only reads, so builds can install without a secret.
+//! Who may publish, yank and delete: operators (a session, or an access token that may publish
+//! packages). Installing needs no token at all.
 
 pub mod binaries;
 pub mod cargo;
@@ -329,15 +329,14 @@ pub async fn detail(s: &PackagesState, registry: &str, name: &str) -> Result<Pac
     let latest = latest(s, id, registry).await?;
     let install = match registry {
         PackageRegistry::Cargo => format!(
-            "# .cargo/config.toml\n[registries.floor]\nindex = \"sparse+{}/packages/cargo/\"\ncredential-provider = \"cargo:token\"\n\n# Cargo.toml\n{name} = {{ version = \"{}\", registry = \"floor\" }}",
+            "# .cargo/config.toml\n[registries.floor]\nindex = \"sparse+{}/packages/cargo/\"\n\n# Cargo.toml\n{name} = {{ version = \"{}\", registry = \"floor\" }}",
             s.base(),
             latest.as_deref().unwrap_or("*")
         ),
         PackageRegistry::Npm => {
             let scope = name.split('/').next().unwrap_or(name);
-            let host = s.base().split_once("://").map_or(s.base(), |(_, h)| h);
             format!(
-                "# .npmrc\n{scope}:registry={}/packages/npm/\n//{host}/packages/npm/:_authToken=${{FLOOR_TOKEN}}\n\nbun add {name}",
+                "# .npmrc\n{scope}:registry={}/packages/npm/\n\nbun add {name}",
                 s.base()
             )
         }

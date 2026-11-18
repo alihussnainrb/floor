@@ -14,16 +14,9 @@ The registry, once per repo in `.cargo/config.toml` (`floor new` writes this fil
 ```toml
 [registries.floor]
 index = "sparse+https://floor.inlights.ai/packages/cargo/"
-credential-provider = "cargo:token"
 ```
 
-Your access token, once per machine:
-
-```bash
-cargo login --registry floor
-```
-
-In CI, set `CARGO_REGISTRIES_FLOOR_TOKEN` instead.
+Installing needs no token, on a laptop or in CI.
 
 ## Features
 

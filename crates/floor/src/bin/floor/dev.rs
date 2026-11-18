@@ -247,7 +247,7 @@ floor = {{ {source}, default-features = false, features = ["build"] }}
     write_new(
         &root.join(".cargo/config.toml"),
         &format!(
-            "# The framework comes from Floor's Cargo registry (docs/packages.md). Once per machine:\n# cargo login --registry floor   (your Floor access token)\n[registries.floor]\nindex = \"sparse+{endpoint}/packages/cargo/\"\ncredential-provider = \"cargo:token\"\n"
+            "# The framework comes from Floor's Cargo registry (docs/packages.md); installing needs no token.\n[registries.floor]\nindex = \"sparse+{endpoint}/packages/cargo/\"\n"
         ),
     )?;
     write_new(

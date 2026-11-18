@@ -19,29 +19,25 @@ function steps(lang: Lang, base: string) {
     return [
       {
         title: 'Point Cargo at Floor',
-        code: `[registries.floor]\nindex = "sparse+${base}/packages/cargo/"\ncredential-provider = "cargo:token"`,
+        code: `[registries.floor]\nindex = "sparse+${base}/packages/cargo/"`,
         note: (
           <>
-            In <code className="font-mono">.cargo/config.toml</code>, once per repo.
+            In <code className="font-mono">.cargo/config.toml</code>, once per repo. Installing needs no token.
           </>
         ),
       },
       {
-        title: 'Sign in once',
-        code: 'cargo login --registry floor',
-        note: (
-          <>
-            Paste an access token from <Link to={paths.tokens}>Tokens and AI tools</Link>. CI sets{' '}
-            <code className="font-mono">CARGO_REGISTRIES_FLOOR_TOKEN</code> to its deploy token.
-          </>
-        ),
+        title: 'Depend on it',
+        code: 'floor = { version = "0.5", registry = "floor" }',
+        note: <>In Cargo.toml. Laptops and CI install it like any crate.</>,
       },
       {
-        title: 'Depend, or publish',
-        code: 'floor = { version = "0.3", registry = "floor" }\n\ncargo publish --registry floor',
+        title: 'Publish',
+        code: 'cargo login --registry floor\ncargo publish --registry floor',
         note: (
           <>
-            A crate we publish says <code className="font-mono">publish = ["floor"]</code>, so it never goes to crates.io.
+            With a <b>Publish packages</b> token from <Link to={paths.tokens}>Tokens and AI tools</Link>. A crate we publish
+            says <code className="font-mono">publish = ["floor"]</code>, so it never goes to crates.io.
           </>
         ),
       },
@@ -50,7 +46,7 @@ function steps(lang: Lang, base: string) {
   return [
     {
       title: 'Point npm and Bun at Floor',
-      code: `@inlights:registry=${base}/packages/npm/\n//${host}/packages/npm/:_authToken=\${FLOOR_TOKEN}`,
+      code: `@inlights:registry=${base}/packages/npm/`,
       note: (
         <>
           In <code className="font-mono">.npmrc</code>, once per repo. Everything outside <code className="font-mono">@inlights</code>{' '}
@@ -58,16 +54,17 @@ function steps(lang: Lang, base: string) {
         </>
       ),
     },
+    { title: 'Install', code: 'bun add @inlights/floor', note: <>No token needed; npm works the same way.</> },
     {
-      title: 'Set your token',
-      code: 'export FLOOR_TOKEN=flp_…',
+      title: 'Publish',
+      code: `//${host}/packages/npm/:_authToken=\${FLOOR_TOKEN}\n\nbun publish`,
       note: (
         <>
-          An access token from <Link to={paths.tokens}>Tokens and AI tools</Link>. In CI, the run's deploy token.
+          The token line goes in <code className="font-mono">.npmrc</code> where you publish, with a <b>Publish packages</b>{' '}
+          token from <Link to={paths.tokens}>Tokens and AI tools</Link>.
         </>
       ),
     },
-    { title: 'Install, or publish', code: 'bun add @inlights/floor\n\nbun publish', note: <>npm works the same way.</> },
   ]
 }
 

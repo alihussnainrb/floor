@@ -56,10 +56,9 @@ floor clients create sac sac-dashboard --name "SAC dashboard" --kind web \
 
 ```ini
 @inlights:registry=https://floor.inlights.ai/packages/npm/
-//floor.inlights.ai/packages/npm/:_authToken=${FLOOR_TOKEN}
 ```
 
-With `FLOOR_TOKEN` set to a Floor access token that can read packages (`floor tokens create "npm" --area packages`):
+Then, with no token:
 
 ```bash
 bun add @inlights/floor
