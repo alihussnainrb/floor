@@ -4,7 +4,6 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { ProjectDot } from '@/components/layout/ScopeSwitcher'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -17,15 +16,6 @@ import { cn, formatDuration, secondsSince } from '@/lib/utils'
 function pushed(r: GithubRepository) {
   const seen = r.pushed_at ? `pushed ${formatDuration(secondsSince(r.pushed_at))} ago` : 'nothing pushed yet'
   return `${r.private ? 'Private' : 'Public'} · ${seen}`
-}
-
-/** The repositories that can be picked have a floor.toml (or GitHub didn't say: Floor checks on linking). */
-function FloorToml({ has }: { has: boolean | null }) {
-  return has ? (
-    <Badge tone="success" className="font-mono">
-      floor.toml
-    </Badge>
-  ) : null
 }
 
 /**
@@ -69,9 +59,8 @@ function Repos({
   const [search, setSearch] = useState('')
   const q = search.trim().toLowerCase()
   const shown = account.repositories.filter((r) => !q || r.full_name.toLowerCase().includes(q))
-  // Only repositories built for Floor (a floor.toml) can be picked; Floor checks again on linking.
-  const free = shown.filter((r) => r.links.length === 0 && r.floor_toml !== false)
-  const notForFloor = shown.filter((r) => r.links.length === 0 && r.floor_toml === false)
+  // Any repository can be picked; its branch must have a floor.toml (New project's branch choice).
+  const free = shown.filter((r) => r.links.length === 0)
   const taken = shown.filter((r) => r.links.length > 0)
   const picked = account.repositories.find((r) => r.full_name.toLowerCase() === value.trim().toLowerCase())
 
@@ -136,40 +125,9 @@ function Repos({
                   </span>
                   <span className="text-xs text-subtle">{pushed(r)}</span>
                 </span>
-                <FloorToml has={r.floor_toml} />
               </RadioGroup.Item>
             ))}
           </RadioGroup.Root>
-        ) : null}
-        {free.length === 0 && notForFloor.length > 0 ? (
-          <p className="m-0 rounded-[12px] bg-background px-3.5 py-3 text-[13px]">
-            None of these repositories is built for Floor yet. Add a <span className="font-mono">floor.toml</span> to
-            one (see{' '}
-            <a href="/docs/ship/deploy" target="_blank" rel="noreferrer" className="font-bold">
-              Deploy
-            </a>{' '}
-            in the docs), push it, and it shows up here.
-          </p>
-        ) : null}
-        {notForFloor.length ? (
-          <div className="flex flex-col gap-1">
-            <span className="px-3 pt-2 text-xs font-bold tracking-wide text-subtle uppercase">Not built for Floor</span>
-            <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Not built for Floor">
-              {notForFloor.map((r) => (
-                <li key={r.full_name} className="flex min-h-12 items-center gap-3 rounded-[12px] px-3 py-2">
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex items-center gap-1.5 text-sm font-bold text-subtle">
-                      <span className="truncate">{r.full_name.split('/')[1]}</span>
-                      {r.private ? <LockIcon className="size-3 shrink-0" aria-hidden="true" /> : null}
-                    </span>
-                    <span className="text-xs text-subtle">
-                      No <span className="font-mono">floor.toml</span> on {r.default_branch}
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
         ) : null}
         {taken.length ? (
           <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Already in a project">

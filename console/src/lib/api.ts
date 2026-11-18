@@ -1247,6 +1247,10 @@ export const api = {
     request<{ removed: number }>('DELETE', `/v1/projects/${enc(slug)}/previews/${pr}`),
   repos: () => request<LinkedRepo[]>('GET', '/v1/repos'),
   githubRepositories: () => request<GithubRepositories>('GET', '/v1/github/repositories'),
+  githubBranches: (repo: string) => {
+    const [owner, name] = repo.split('/')
+    return request<GithubBranches>('GET', `/v1/github/repositories/${enc(owner ?? '')}/${enc(name ?? '')}/branches`)
+  },
   linkRepo: (slug: string, body: { repository: string; production_branch: string }) =>
     request<LinkedRepo>('POST', `/v1/projects/${enc(slug)}/repos`, body),
   unlinkRepo: (slug: string, repository: string) =>
@@ -1787,6 +1791,15 @@ export interface GithubAccount {
   repositories: GithubRepository[]
   /** Why its repositories couldn't be listed. */
   error: string | null
+}
+
+/** A repository's branches and whether each has a floor.toml: only one built for Floor can be linked. */
+export interface GithubBranches {
+  repository: string
+  default_branch: string
+  /** The default branch first, then the rest by name; at most 100. */
+  branches: { name: string; floor_toml: boolean | null }[]
+  more: boolean
 }
 
 export interface GithubRepository {

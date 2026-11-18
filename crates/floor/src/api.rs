@@ -3002,6 +3002,27 @@ pub struct GithubRepository {
     pub floor_toml: Option<bool>,
 }
 
+/// A repository's branches and whether each has a `floor.toml`
+/// (`GET /v1/github/repositories/{owner}/{name}/branches`): only a branch built for Floor can be
+/// linked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GithubBranches {
+    /// `owner/name`, as GitHub writes it.
+    pub repository: String,
+    pub default_branch: String,
+    /// The default branch first, then the rest by name; at most 100.
+    pub branches: Vec<GithubBranch>,
+    /// There were more than 100 branches; the rest aren't listed.
+    pub more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GithubBranch {
+    pub name: String,
+    /// It has a `floor.toml`; `None` when GitHub didn't say.
+    pub floor_toml: Option<bool>,
+}
+
 /// A branch of a repository and the environment it deploys to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GithubRepoLink {

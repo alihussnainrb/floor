@@ -67,13 +67,24 @@ async fn github(
         .lock()
         .unwrap()
         .push((method.to_string(), path.clone(), auth, v));
-    // A repository that isn't built for Floor: it has no floor.toml.
-    if path == "/repos/inlights/plain/contents/floor.toml" {
+    // A repository built for Floor only on its staging branch: no floor.toml on main.
+    if path == "/repos/inlights/plain/contents/floor.toml" && uri.query() != Some("ref=staging") {
         return (
             StatusCode::NOT_FOUND,
             axum::Json(json!({"message": "Not Found"})),
         )
             .into_response();
+    }
+    if path == "/repos/inlights/plain" {
+        return axum::Json(json!({"full_name": "inlights/plain", "default_branch": "main"}))
+            .into_response();
+    }
+    if path == "/repos/inlights/plain/branches" {
+        return axum::Json(json!([
+            {"name": "staging", "commit": {"sha": "b2"}},
+            {"name": "main", "commit": {"sha": "a1"}},
+        ]))
+        .into_response();
     }
     let answer = if path.ends_with("/installation") {
         json!({"id": 77})
@@ -290,6 +301,24 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert!(body.to_string().contains("no floor.toml on main"), "{body}");
+    // New project offers the branches, the default first, and which are built for Floor.
+    let (status, b) = call(
+        &app,
+        Method::GET,
+        "/v1/github/repositories/inlights/plain/branches",
+        &admin,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["default_branch"], "main");
+    assert_eq!(
+        b["branches"],
+        json!([
+            {"name": "main", "floor_toml": false},
+            {"name": "staging", "floor_toml": true},
+        ])
+    );
 
     // A push to staging signs in (naming the project in floor.toml) and deploys staging.
     let now = SystemTime::now()

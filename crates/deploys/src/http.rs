@@ -52,6 +52,10 @@ pub fn operator_router(state: DeploysState) -> Router {
         .route("/repos", get(all_repos))
         .route("/github/repositories", get(github_repositories))
         .route(
+            "/github/repositories/{owner}/{name}/branches",
+            get(github_branches),
+        )
+        .route(
             "/projects/{slug}/targets/{name}",
             axum::routing::delete(remove_target),
         )
@@ -262,6 +266,15 @@ async fn all_repos(State(s): State<DeploysState>) -> Result<Json<Vec<LinkedRepo>
 /// What the Floor GitHub App can read, for picking a repository to link.
 async fn github_repositories(State(s): State<DeploysState>) -> Result<Json<GithubRepositories>> {
     Ok(Json(crate::github::repositories(&s).await?))
+}
+
+async fn github_branches(
+    State(s): State<DeploysState>,
+    Path((owner, name)): Path<(String, String)>,
+) -> Result<Json<floor::api::GithubBranches>> {
+    Ok(Json(
+        crate::github::branches(&s, &format!("{owner}/{name}")).await?,
+    ))
 }
 
 async fn project_repos(

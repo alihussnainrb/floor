@@ -9,10 +9,11 @@ import { ProjectDot } from '@/components/layout/ScopeSwitcher'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Field, Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { api, errorMessage } from '@/lib/api'
 import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
-import { useCreateProject, useGithubRepositories, useLinkRepo } from '@/lib/queries'
+import { useCreateProject, useGithubBranches, useGithubRepositories, useLinkRepo } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
@@ -72,27 +73,36 @@ export function NewProject() {
   const qc = useQueryClient()
   const [colorError, setColorError] = useState<unknown>(null)
   const github = useGithubRepositories()
-  // A repository the GitHub App knows has no floor.toml on that branch isn't built for Floor:
-  // refused here, before the project is made (Floor refuses the link too).
-  const listed = github.data?.accounts
-    .flatMap((a) => a.repositories)
-    .find((r) => r.full_name.toLowerCase() === repo.trim().toLowerCase())
-  const notForFloor = listed?.floor_toml === false && listed.default_branch === branch.trim()
+  // With the GitHub App, the branch is picked from the repository's branches, and only one with a
+  // floor.toml (built for Floor) can be: Floor refuses linking any other.
+  const repoOk = /^[\w.-]+\/[\w.-]+$/.test(repo.trim())
+  const withApp = github.data?.configured === true
+  const branches = useGithubBranches(repo.trim(), withApp && repoOk)
+  const built = (branches.data?.branches ?? []).filter((b) => b.floor_toml !== false)
+  const auto =
+    built.find((b) => b.name === branches.data?.default_branch)?.name ?? built[0]?.name ?? ''
+  const live = withApp && repoOk ? (built.some((b) => b.name === branch) ? branch : auto) : branch.trim()
   const shown = slugTouched ? slug : suggestSlug(name)
   const pick = color || projectColor(shown || 'new')
   const problems = {
     name: name.trim() ? null : 'Give it a name.',
     slug: slugError(shown),
-    repo:
-      repo.trim() && !/^[\w.-]+\/[\w.-]+$/.test(repo.trim())
-        ? 'owner/name, e.g. inlights3/street-lights'
-        : notForFloor
-          ? `It has no floor.toml on ${branch.trim()}, so it isn't built for Floor yet.`
+    repo: repo.trim() && !repoOk ? 'owner/name, e.g. inlights3/street-lights' : null,
+    branch: !repo.trim()
+      ? null
+      : withApp && repoOk
+        ? branches.error
+          ? errorMessage(branches.error)
+          : branches.data && built.length === 0
+            ? 'No branch of it has a floor.toml, so it isn’t built for Floor yet. Add one, push it, and pick the repository again.'
+            : null
+        : !branch.trim()
+          ? 'Which branch goes live?'
           : null,
-    branch: repo.trim() && !branch.trim() ? 'Which branch goes live?' : null,
   }
   const bad = Object.values(problems).some(Boolean)
-  const busy = create.isPending || link.isPending
+  const looking = withApp && repoOk && branches.isPending
+  const busy = create.isPending || link.isPending || looking
   const error = create.error ?? link.error ?? colorError
 
   async function submit(e: React.FormEvent) {
@@ -108,7 +118,7 @@ export function NewProject() {
     }
     if (repo.trim()) {
       const ok = await link
-        .mutateAsync({ slug: project.slug, repository: repo.trim(), production_branch: branch.trim() })
+        .mutateAsync({ slug: project.slug, repository: repo.trim(), production_branch: live })
         .then(() => true)
         .catch(() => false)
       // The project exists either way; the repository can be linked again from its settings.
@@ -137,7 +147,8 @@ export function NewProject() {
             value={repo}
             onPick={(r) => {
               setRepo(r.full_name)
-              setBranch(r.default_branch)
+              // The branch is then picked from its branches that have a floor.toml.
+              setBranch('')
               if (!nameTouched || !name.trim()) setName(nameFromRepo(r.full_name.split('/')[1] ?? ''))
             }}
           />
@@ -211,9 +222,46 @@ export function NewProject() {
               <Field label="Repository" htmlFor="np-repo" error={show('repo')} hint="Picked from the list, or typed as owner/name.">
                 <Input id="np-repo" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="inlights3/street-lights" className="font-mono" />
               </Field>
-              <Field label="Production branch" htmlFor="np-branch" error={show('branch')}>
-                <Input id="np-branch" value={branch} onChange={(e) => setBranch(e.target.value)} className="font-mono" />
-              </Field>
+              {withApp && repoOk ? (
+                <Field
+                  label="Production branch"
+                  htmlFor="np-branch"
+                  error={problems.branch}
+                  hint={
+                    looking
+                      ? 'Looking at its branches…'
+                      : branches.data?.more
+                        ? 'Only a branch with a floor.toml can go live. The first 100 branches are listed.'
+                        : 'Only a branch with a floor.toml can go live.'
+                  }
+                >
+                  <Select
+                    id="np-branch"
+                    aria-label="Production branch"
+                    value={live}
+                    onValueChange={setBranch}
+                    disabled={looking || built.length === 0}
+                    placeholder={looking ? 'Looking…' : 'No branch has a floor.toml'}
+                    className="font-mono"
+                    options={(branches.data?.branches ?? []).map((b) => ({
+                      value: b.name,
+                      disabled: b.floor_toml === false,
+                      label: (
+                        <span className="flex items-center gap-2">
+                          <span className="font-mono">{b.name}</span>
+                          <span className="text-xs text-subtle">
+                            {b.floor_toml === false ? 'no floor.toml' : b.floor_toml ? 'floor.toml' : 'not checked'}
+                          </span>
+                        </span>
+                      ),
+                    }))}
+                  />
+                </Field>
+              ) : (
+                <Field label="Production branch" htmlFor="np-branch" error={show('branch')}>
+                  <Input id="np-branch" value={branch} onChange={(e) => setBranch(e.target.value)} className="font-mono" />
+                </Field>
+              )}
             </div>
           </div>
           <div className="flex flex-col gap-2 border-t border-divider pt-5">

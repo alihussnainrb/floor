@@ -1048,6 +1048,15 @@ export function useRepos() {
 }
 
 /** The repositories the Floor GitHub App can read, for New project. */
+export function useGithubBranches(repo: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['deploys', 'github', 'branches', repo.toLowerCase()],
+    queryFn: () => api.githubBranches(repo),
+    enabled,
+    retry: false,
+  })
+}
+
 export function useGithubRepositories() {
   return useQuery({ queryKey: ['deploys', 'github', 'repositories'], queryFn: api.githubRepositories })
 }

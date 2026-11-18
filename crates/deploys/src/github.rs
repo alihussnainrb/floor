@@ -15,7 +15,10 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use floor::api::{GithubAccount, GithubRepoLink, GithubRepositories, GithubRepository};
+use floor::api::{
+    GithubAccount, GithubBranch, GithubBranches, GithubRepoLink, GithubRepositories,
+    GithubRepository,
+};
 use floor_core::{Error, Result};
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
@@ -47,6 +50,8 @@ pub struct GithubApp {
     installation_tokens: Mutex<HashMap<i64, (String, Instant)>>,
     /// Repository → whether it has a `floor.toml`, as of a push.
     floor_toml: Mutex<HashMap<String, Checked>>,
+    /// (Repository, branch) → (its commit, whether it has a `floor.toml` there).
+    branch_floor_toml: Mutex<HashMap<(String, String), (String, bool)>>,
     /// The App's page on GitHub (`https://github.com/apps/<slug>`), once asked.
     page: Mutex<Option<String>>,
     /// One report at a time, so two never both create the same check run or comment.
@@ -77,6 +82,7 @@ impl GithubApp {
             tokens: Mutex::new(HashMap::new()),
             installation_tokens: Mutex::new(HashMap::new()),
             floor_toml: Mutex::new(HashMap::new()),
+            branch_floor_toml: Mutex::new(HashMap::new()),
             page: Mutex::new(None),
             reporting: tokio::sync::Mutex::new(()),
         })
@@ -368,6 +374,87 @@ async fn fetch_floor_toml(
         404 => Some(false),
         _ => None,
     }
+}
+
+/// A repository's branches, the default first, and whether each has a `floor.toml`: what New
+/// project offers to link. A branch is asked again only after a new commit on it.
+pub async fn branches(s: &DeploysState, repo: &str) -> Result<GithubBranches> {
+    let Some(app) = s.github.as_deref() else {
+        return Err(Error::not_found(
+            "the GitHub App isn't set up on this Floor",
+        ));
+    };
+    let repo = repo.to_ascii_lowercase();
+    let tok = token(s, app, &repo).await.map_err(|_| {
+        Error::invalid(format!(
+            "Floor's GitHub App can't read {repo}: install it on that repository first"
+        ))
+    })?;
+    let info = send(
+        s,
+        Method::GET,
+        &format!("{}/repos/{repo}", app.api_url),
+        &tok,
+        None,
+    )
+    .await?;
+    let full_name = info["full_name"].as_str().unwrap_or(&repo).to_owned();
+    let default_branch = info["default_branch"].as_str().unwrap_or("main").to_owned();
+    let listed = all_pages(
+        s,
+        &format!("{}/repos/{repo}/branches", app.api_url),
+        &tok,
+        None,
+    )
+    .await?;
+    let mut named: Vec<(String, String)> = listed
+        .iter()
+        .filter_map(|b| {
+            Some((
+                b["name"].as_str()?.to_owned(),
+                b["commit"]["sha"].as_str().unwrap_or_default().to_owned(),
+            ))
+        })
+        .collect();
+    named.sort_by(|a, b| {
+        (a.0 != default_branch, a.0.to_ascii_lowercase())
+            .cmp(&(b.0 != default_branch, b.0.to_ascii_lowercase()))
+    });
+    let more = named.len() > 100;
+    named.truncate(100);
+    let checks = named.iter().map(|(name, sha)| {
+        let (tok, repo) = (&tok, &repo);
+        async move {
+            let key = (repo.clone(), name.clone());
+            let cached = app
+                .branch_floor_toml
+                .lock()
+                .ok()
+                .and_then(|g| g.get(&key).cloned())
+                .filter(|(at, _)| !sha.is_empty() && at == sha)
+                .map(|(_, has)| has);
+            let floor_toml = match cached {
+                Some(has) => Some(has),
+                None => {
+                    let has = fetch_floor_toml(s, app, tok, repo, name).await;
+                    if let (Some(has), Ok(mut g)) = (has, app.branch_floor_toml.lock()) {
+                        g.insert(key, (sha.clone(), has));
+                    }
+                    has
+                }
+            };
+            GithubBranch {
+                name: name.clone(),
+                floor_toml,
+            }
+        }
+    });
+    Ok(GithubBranches {
+        repository: full_name,
+        default_branch,
+        branches: futures_util::future::join_all(checks).await,
+        more,
+    })
 }
 
 /// Whether Floor may deploy `repo` from `branch`: only a repository built for Floor, with a
