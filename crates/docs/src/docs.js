@@ -231,4 +231,30 @@
     if ((e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey)) { e.preventDefault(); open(); }
     else if (e.key === "/" && !typing && overlay.hidden) { e.preventDefault(); open(); }
   });
+
+  // Fetch a docs page when the pointer rests on its link (or a finger touches it), so the click
+  // shows it from the browser's cache at once (pages may be cached for five minutes). Chromium
+  // also prerenders from the page's speculation rules; this covers every browser.
+  {
+    var fetched = {};
+    var timer = null;
+    var prefetch = function (a) {
+      if (!a || a.origin !== location.origin || a.pathname === location.pathname) return;
+      if (!/^\/docs(\/|$)/.test(a.pathname) || /\.(md|txt|json)$|^\/docs\/assets\//.test(a.pathname)) return;
+      if (fetched[a.pathname]) return;
+      fetched[a.pathname] = true;
+      var l = document.createElement("link");
+      l.rel = "prefetch";
+      l.href = a.pathname;
+      document.head.appendChild(l);
+    };
+    document.addEventListener("mouseover", function (e) {
+      var a = e.target.closest && e.target.closest("a[href]");
+      clearTimeout(timer);
+      if (a) timer = setTimeout(function () { prefetch(a); }, 65);
+    });
+    document.addEventListener("touchstart", function (e) {
+      prefetch(e.target.closest && e.target.closest("a[href]"));
+    }, { passive: true });
+  }
 })();

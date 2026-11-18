@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { Alert } from '@/components/ui/alert'
 import { ServiceBadge } from '@/components/maps/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -159,6 +160,11 @@ export function MapDataTab() {
               rollback.
             </p>
           </div>
+          {v?.stored_error ? (
+            <div className="px-5 pb-3">
+              <Alert tone="warning">Only the versions on this server are listed: {v.stored_error}.</Alert>
+            </div>
+          ) : null}
           {v?.switching ? <Switching s={v.switching} current={v.current} /> : null}
           {versions.error ? (
             <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(versions.error)}</p>

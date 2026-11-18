@@ -30,11 +30,11 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/docs/{*path}", get(page))
 }
 
-/// The docs' pages may run only their own script, take fonts from Google Fonts, and can't be
-/// framed.
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
-    font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; \
-    base-uri 'none'; form-action 'none'";
+/// The docs' pages may run only their own script and load only their own styles and fonts, and
+/// can't be framed.
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; \
+    img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
+    form-action 'none'";
 
 fn respond(content_type: &'static str, body: impl Into<String>, cache: &'static str) -> Response {
     let mut res = (StatusCode::OK, body.into()).into_response();
@@ -47,6 +47,11 @@ fn respond(content_type: &'static str, body: impl Into<String>, cache: &'static 
             HeaderValue::from_static(CSP),
         );
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        // Fetch a docs page before its link is clicked (html::SPECULATION).
+        h.insert(
+            "speculation-rules",
+            HeaderValue::from_static("\"/docs/assets/speculation.json\""),
+        );
     }
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -85,6 +90,13 @@ async fn page(Path(path): Path<String>) -> Response {
                 "public, max-age=31536000, immutable",
             );
         }
+        "assets/speculation.json" => {
+            return respond(
+                "application/speculationrules+json",
+                html::SPECULATION,
+                "public, max-age=3600",
+            );
+        }
         "assets/docs.js" => {
             return respond(
                 "text/javascript; charset=utf-8",
@@ -93,6 +105,18 @@ async fn page(Path(path): Path<String>) -> Response {
             );
         }
         _ => {}
+    }
+    if let Some(name) = path.strip_prefix("assets/fonts/")
+        && let Some((_, bytes)) = html::FONTS.iter().find(|(n, _)| *n == name)
+    {
+        let mut res = (StatusCode::OK, *bytes).into_response();
+        let h = res.headers_mut();
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("font/woff2"));
+        h.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+        return res;
     }
     let trimmed = path.trim_end_matches('/');
     if let Some(md) = trimmed.strip_suffix(".md") {
@@ -170,6 +194,43 @@ mod tests {
         assert!(home.contains("llms.txt"));
         assert_eq!(get("/docs/no/such/page").await.0, StatusCode::NOT_FOUND);
         assert_eq!(get("/docs/no-such.md").await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn pages_load_only_from_floor_and_fetch_ahead() {
+        // Fonts come from floord, never another host a page would wait on.
+        let (_, _, home) = get("/docs").await;
+        assert!(!home.contains("googleapis") && !home.contains("gstatic"));
+        for (name, bytes) in html::FONTS {
+            let (status, ct, _) = get(&format!("/docs/assets/fonts/{name}")).await;
+            assert_eq!(status, StatusCode::OK, "{name}");
+            assert_eq!(ct, "font/woff2");
+            assert!(bytes.starts_with(b"wOF2"), "{name} is a woff2 file");
+            assert!(html::CSS.contains(&format!("/docs/assets/fonts/{name}")));
+        }
+        assert_eq!(
+            get("/docs/assets/fonts/nope.woff2").await.0,
+            StatusCode::NOT_FOUND
+        );
+        // Pages name their speculation rules, which are valid JSON.
+        let app: Router = router();
+        let res = app
+            .oneshot(
+                axum::http::Request::get("/docs")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.headers()["speculation-rules"],
+            "\"/docs/assets/speculation.json\""
+        );
+        let (status, ct, rules) = get("/docs/assets/speculation.json").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(ct, "application/speculationrules+json");
+        let rules: serde_json::Value = serde_json::from_str(&rules).unwrap();
+        assert!(rules["prefetch"].is_array() && rules["prerender"].is_array());
     }
 
     #[tokio::test]

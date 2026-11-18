@@ -47,6 +47,9 @@ pub struct Listing {
     pub stored: Vec<Stored>,
     pub switching: Option<Switching>,
     pub data_project: Option<String>,
+    /// Why the versions in blob storage couldn't be listed (the data project is gone, or blob
+    /// storage doesn't answer). The ones on this server are still listed.
+    pub stored_error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -206,10 +209,11 @@ impl MapsState {
     pub async fn versions(&self) -> Result<Listing, MapsError> {
         let dir = self.data_dir()?;
         let mut stored = Vec::new();
+        let mut stored_error = None;
         if let Ok((blob, project)) = self.data_project() {
             let mut after: Option<String> = None;
             loop {
-                let page = floor_data::blob::list(
+                let page = match floor_data::blob::list(
                     blob,
                     project,
                     Some(PREFIX),
@@ -217,7 +221,22 @@ impl MapsState {
                     Some(1000),
                 )
                 .await
-                .map_err(|e| MapsError::new(502, "blob", e.to_string()))?;
+                {
+                    Ok(page) => page,
+                    Err(floor_core::Error::NotFound(_)) => {
+                        stored_error = Some(format!(
+                            "maps.data_project is {project}, but Floor has no project {project};                              create it, or change maps.data_project"
+                        ));
+                        stored.clear();
+                        break;
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "listing map data in blob storage");
+                        stored_error = Some(format!("blob storage didn't answer: {e}"));
+                        stored.clear();
+                        break;
+                    }
+                };
                 for o in page.objects {
                     if let Some(version) = version_of(&o.key) {
                         stored.push(Stored {
@@ -241,6 +260,7 @@ impl MapsState {
             stored,
             switching: self.switching.lock().expect("switching lock").clone(),
             data_project: self.config.data_project.clone(),
+            stored_error,
         })
     }
 

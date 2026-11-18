@@ -8,6 +8,24 @@ use crate::pages::{Docs, Page};
 pub const CSS: &str = include_str!("docs.css");
 pub const JS: &str = include_str!("docs.js");
 
+/// The docs' fonts, the same files the console bundles (SIL Open Font License, beside them in
+/// `fonts/`): served from floord, so a page never waits on another host.
+pub const FONTS: [(&str, &[u8]); 3] = [
+    ("manrope.woff2", include_bytes!("fonts/manrope.woff2")),
+    (
+        "jetbrains-mono-400.woff2",
+        include_bytes!("fonts/jetbrains-mono-400.woff2"),
+    ),
+    (
+        "jetbrains-mono-500.woff2",
+        include_bytes!("fonts/jetbrains-mono-500.woff2"),
+    ),
+];
+
+/// Speculation rules: Chromium fetches a docs page when the pointer rests on its link, and
+/// renders it ahead when the click starts, so the click shows it at once.
+pub const SPECULATION: &str = r#"{"prefetch":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*.md"}},{"not":{"href_matches":"/docs/*.txt"}},{"not":{"href_matches":"/docs/*.json"}},{"not":{"href_matches":"/docs/assets/*"}}]},"eagerness":"moderate"}],"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*.md"}},{"not":{"href_matches":"/docs/*.txt"}},{"not":{"href_matches":"/docs/*.json"}},{"not":{"href_matches":"/docs/assets/*"}}]},"eagerness":"conservative"}]}"#;
+
 /// A hash of the stylesheet and script, in their links: a change is never served stale from a
 /// cache.
 fn asset_version() -> &'static str {
@@ -52,9 +70,7 @@ fn head(title: &str, description: &str, md: &str) -> String {
 <link rel="alternate" type="text/markdown" href="{md}">
 <link rel="alternate" type="text/plain" title="llms.txt" href="/docs/llms.txt">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<link rel="preload" href="/docs/assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/docs/assets/docs.css?v={v}">
 <script src="/docs/assets/docs.js?v={v}" defer></script>
 </head>

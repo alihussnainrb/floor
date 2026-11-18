@@ -1970,6 +1970,8 @@ export interface MapVersions {
   stored: { version: string; key: string; size: number; last_modified: string | null }[]
   switching: MapSwitching | null
   data_project: string | null
+  /** Why the versions in blob storage couldn't be listed; the ones on the server still are. */
+  stored_error: string | null
 }
 
 export interface SeedResult {
