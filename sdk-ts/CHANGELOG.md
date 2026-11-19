@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 (2026-11-19)
+
+- **New:** `createAuth` / `FloorAuth`, a product's own sign-in on Floor Auth: `settings`,
+  `signUp`, `signInWithPassword` (email or username), `sendCode` and `verifyCode` (email or
+  phone), `handleLink` for magic, confirm, reset and invite links, `resetPassword`,
+  `setPassword`, `acceptInvite`, `user`, `updateUser`, `signOut`, and `accessToken()` for the
+  product's API. The session is kept in `localStorage` and refreshed before it runs out (one
+  refresh for calls at the same time); other tabs follow sign-ins and sign-outs.
+
 ## 0.3.0 (2026-11-16)
 
 Published to Floor's own registry (`https://floor.inlights.ai/packages/npm/`) from now on,

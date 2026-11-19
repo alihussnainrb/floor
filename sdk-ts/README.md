@@ -75,6 +75,37 @@ const event = await verifyWebhook(process.env.FLOOR_WEBHOOK_SECRET!, req.headers
 if (event.type === 'device.offline') { /* … */ }
 ```
 
+## A product's own sign-in (Floor Auth)
+
+Each product has its own users and draws its own sign-in pages; `createAuth` does the calls,
+keeps the session (in `localStorage`) and refreshes it. Only the methods the project turned
+on in the console (Auth › Sign-in methods) work: ask `settings()` and draw those.
+
+```ts
+import { createAuth } from '@inlights/floor'
+
+const auth = createAuth({ url: 'https://floor.inlights.ai', project: 'sac', key: 'pk_sac_…' })
+const { methods } = await auth.settings()
+
+await auth.signInWithPassword({ email, password })        // or { username, password }
+await auth.sendCode({ email })                             // or { phone }: a code by WhatsApp
+await auth.verifyCode({ email, code })
+await auth.resetPassword({ email })                        // emails a reset link
+
+// On the page links open (#type=…&token=…): a magic or confirm link signs in; for a reset or
+// an invite, ask for a password.
+const { link } = await auth.handleLink()
+if (link?.type === 'reset') await auth.setPassword({ token: link.token, password })
+if (link?.type === 'invite') await auth.acceptInvite({ token: link.token, password, name })
+
+auth.onChange((session) => render(session?.user ?? null))
+const api = createClient({ token: () => auth.accessToken() })  // the backend's own client
+await auth.signOut()
+```
+
+The publishable key only names the project, so it's safe in an app. The backend reads the
+person with `cx.user()` and `cx.can()`, as before.
+
 ## A dashboard or app (browser)
 
 ```ts

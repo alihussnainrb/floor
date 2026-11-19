@@ -9,5 +9,17 @@ export {
   type Tokens,
   verifyToken,
 } from './auth.js'
+export {
+  type AuthChange,
+  type AuthLink,
+  type AuthMethods,
+  type AuthSession,
+  type AuthUser,
+  createAuth,
+  FloorAuth,
+  type FloorAuthOptions,
+  type PublicAuthSettings,
+  type SignedUp,
+} from './project-auth.js'
 export { signWebhook, verifyWebhook, WebhookError } from './webhooks.js'
 export type * from './types.js'
