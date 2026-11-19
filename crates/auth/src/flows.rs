@@ -74,9 +74,12 @@ async fn redirect(s: &AuthState, project: &Project, wanted: Option<&str>) -> Res
                 )))
             }
         }
+        // The first exact URL, else the first prefix without its `*`.
         None => allowed
-            .into_iter()
+            .iter()
             .find(|a| !a.ends_with('*'))
+            .or_else(|| allowed.first())
+            .map(|a| a.trim_end_matches('*').to_owned())
             .ok_or_else(|| {
                 Error::invalid("the project has no redirect URL for links yet: add one in Auth › Keys and URLs")
             }),
@@ -803,6 +806,12 @@ pub async fn create(
         None => None,
     };
     let invited = password_hash.is_none();
+    // Where the invite link goes, before anything is made (no account left behind by a refusal).
+    let base = if invited {
+        Some(redirect(s, project, r.redirect_to.as_deref()).await?)
+    } else {
+        None
+    };
     let user = users::insert(
         &s.db,
         project.id,
@@ -836,7 +845,7 @@ pub async fn create(
             invite_url: None,
         });
     }
-    let base = redirect(s, project, r.redirect_to.as_deref()).await?;
+    let base = base.unwrap_or_default();
     let token = tokens::generate(LINK_PREFIX).map_err(Error::Internal)?;
     let (channel, destination) = match (&email, &phone) {
         (Some(e), _) => ("email", e.clone()),

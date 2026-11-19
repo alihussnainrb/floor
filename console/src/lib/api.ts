@@ -2061,3 +2061,121 @@ export interface PackageDetail {
   tags: Record<string, string>
   install: string
 }
+
+// Auth: a project's own users (crates/auth, floor::api "auth") ----------------------------------
+
+export interface AuthMethods {
+  email_password: { on: boolean; confirm_email: boolean; min_length: number }
+  username_password: { on: boolean }
+  email_code: { on: boolean; send: 'code' | 'link' | 'both' }
+  phone_code: { on: boolean; channel: 'whatsapp' | 'sms' }
+}
+
+export type SignupMode = 'invite' | 'open' | 'domains'
+
+export interface AuthSettings {
+  methods: AuthMethods
+  signup: SignupMode
+  signup_domains: string[]
+  signup_role: string | null
+  session_days: number
+  idle_minutes: number | null
+  access_minutes: number
+  single_session: boolean
+  invite_days: number
+}
+
+export type AuthUserStatus = 'invited' | 'active' | 'disabled'
+
+export interface AuthUser {
+  id: string
+  email?: string | null
+  username?: string | null
+  phone?: string | null
+  name: string
+  org?: string | null
+  role?: string | null
+  status: AuthUserStatus
+  email_confirmed: boolean
+  has_password: boolean
+  created_at: string
+  last_sign_in_at?: string | null
+  last_method?: string | null
+}
+
+export interface AuthUsers {
+  users: AuthUser[]
+  next?: string | null
+}
+
+export interface AuthStats {
+  users: number
+  signed_in_week: number
+  invited: number
+  failed_today: number
+}
+
+export interface CreateAuthUser {
+  email?: string
+  username?: string
+  phone?: string
+  name: string
+  org?: string
+  role?: string
+  password?: string
+  send_invite?: boolean
+}
+
+export interface CreatedAuthUser {
+  user: AuthUser
+  invite_url?: string | null
+}
+
+export interface UpdateAuthUser {
+  name?: string
+  role?: string | null
+  org?: string | null
+  status?: 'active' | 'disabled'
+  password?: string
+}
+
+export interface RedirectUrl {
+  url: string
+  note: string
+}
+
+export interface AuthKeys {
+  auth_url: string
+  publishable_key: string
+  redirect_urls: RedirectUrl[]
+}
+
+export interface AuthEvent {
+  id: string
+  user_id?: string | null
+  kind: string
+  detail: string
+  ip?: string | null
+  at: string
+}
+
+const authBase = (slug: string) => `/v1/projects/${enc(slug)}/auth`
+
+export const authApi = {
+  settings: (slug: string) => request<AuthSettings>('GET', `${authBase(slug)}/settings`),
+  putSettings: (slug: string, body: AuthSettings) => request<AuthSettings>('PUT', `${authBase(slug)}/settings`, body),
+  users: (slug: string, o: { status?: string; q?: string; before?: string } = {}) =>
+    request<AuthUsers>('GET', `${authBase(slug)}/users${qs({ status: o.status, q: o.q, before: o.before })}`),
+  createUser: (slug: string, body: CreateAuthUser) => request<CreatedAuthUser>('POST', `${authBase(slug)}/users`, body),
+  updateUser: (slug: string, id: string, body: UpdateAuthUser) =>
+    request<AuthUser>('PATCH', `${authBase(slug)}/users/${enc(id)}`, body),
+  deleteUser: (slug: string, id: string) => request<void>('DELETE', `${authBase(slug)}/users/${enc(id)}`),
+  endSessions: (slug: string, id: string) => request<void>('POST', `${authBase(slug)}/users/${enc(id)}/sessions/end`),
+  sendReset: (slug: string, id: string) => request<void>('POST', `${authBase(slug)}/users/${enc(id)}/reset`),
+  stats: (slug: string) => request<AuthStats>('GET', `${authBase(slug)}/stats`),
+  keys: (slug: string) => request<AuthKeys>('GET', `${authBase(slug)}/keys`),
+  rollKey: (slug: string) => request<AuthKeys>('POST', `${authBase(slug)}/keys/roll`),
+  setRedirectUrls: (slug: string, urls: RedirectUrl[]) =>
+    request<AuthKeys>('PUT', `${authBase(slug)}/redirect-urls`, { urls }),
+  events: (slug: string, user?: string) => request<AuthEvent[]>('GET', `${authBase(slug)}/events${qs({ user })}`),
+}

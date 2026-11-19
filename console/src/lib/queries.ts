@@ -1,6 +1,11 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
+  authApi,
+  type AuthSettings,
+  type CreateAuthUser,
+  type RedirectUrl,
+  type UpdateAuthUser,
   api,
   mapsApi,
   type CreateMapKey,
@@ -1203,4 +1208,66 @@ export function useSetYanked(registry: PackageRegistry, name: string) {
       api.setYanked(registry, name, version, yanked),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['packages'] }),
   })
+}
+
+// Auth: a project's own users -------------------------------------------------------------------
+
+const authKey = (slug: string) => ['auth', slug] as const
+
+export function useAuthSettings(slug: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'settings'], queryFn: () => authApi.settings(slug), enabled: !!slug })
+}
+
+export function usePutAuthSettings(slug: string) {
+  return useDataMutation(authKey(slug), (body: AuthSettings) => authApi.putSettings(slug, body))
+}
+
+export function useAuthUsers(slug: string, o: { status?: string; q?: string }) {
+  return useQuery({
+    queryKey: [...authKey(slug), 'users', o.status ?? '', o.q ?? ''],
+    queryFn: () => authApi.users(slug, o),
+    enabled: !!slug,
+    placeholderData: (prev) => prev,
+  })
+}
+
+export function useAuthStats(slug: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'stats'], queryFn: () => authApi.stats(slug), enabled: !!slug, refetchInterval: 30_000 })
+}
+
+export function useCreateAuthUser(slug: string) {
+  return useDataMutation(authKey(slug), (body: CreateAuthUser) => authApi.createUser(slug, body))
+}
+
+export function useUpdateAuthUser(slug: string) {
+  return useDataMutation(authKey(slug), (v: { id: string; body: UpdateAuthUser }) => authApi.updateUser(slug, v.id, v.body))
+}
+
+export function useDeleteAuthUser(slug: string) {
+  return useDataMutation(authKey(slug), (id: string) => authApi.deleteUser(slug, id))
+}
+
+export function useEndAuthSessions(slug: string) {
+  return useDataMutation(authKey(slug), (id: string) => authApi.endSessions(slug, id))
+}
+
+export function useSendAuthReset(slug: string) {
+  return useDataMutation(authKey(slug), (id: string) => authApi.sendReset(slug, id))
+}
+
+export function useAuthKeys(slug: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'keys'], queryFn: () => authApi.keys(slug), enabled: !!slug })
+}
+
+export function useRollAuthKey(slug: string) {
+  return useDataMutation(authKey(slug), () => authApi.rollKey(slug))
+}
+
+export function useSetRedirectUrls(slug: string) {
+  return useDataMutation(authKey(slug), (urls: RedirectUrl[]) => authApi.setRedirectUrls(slug, urls))
+}
+
+/** One project's roles. */
+export function useProjectRoles(slug: string) {
+  return useQuery({ queryKey: keys.roleDefs(slug), queryFn: () => api.listRoleDefs(slug), enabled: !!slug })
 }

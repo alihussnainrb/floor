@@ -11,6 +11,7 @@ import {
   DatabaseIcon,
   GlobeIcon,
   HouseIcon,
+  KeyRoundIcon,
   type LucideIcon,
   MapIcon,
   MessageSquareIcon,
@@ -67,6 +68,18 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
         { label: 'Database and key-value', to: paths.database(slug), end: true },
         { label: 'Files', to: paths.files(slug) },
         { label: 'Queues and schedules', to: paths.queues(slug) },
+      ],
+    },
+    {
+      id: 'auth',
+      label: 'Auth',
+      icon: KeyRoundIcon,
+      items: [
+        { label: 'Users', to: paths.authUsers(slug), end: true },
+        { label: 'Sign-in methods', to: paths.authMethods(slug) },
+        { label: 'Sign-ups and sessions', to: paths.authSignups(slug) },
+        { label: 'Messages', to: paths.authMessages(slug) },
+        { label: 'Keys and URLs', to: paths.authKeys(slug) },
       ],
     },
     {
