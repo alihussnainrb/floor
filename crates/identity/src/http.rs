@@ -3,6 +3,7 @@
 use axum::extract::{Path, State};
 use axum::http::header::USER_AGENT;
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use floor::api::{
@@ -10,7 +11,7 @@ use floor::api::{
     LinkInfo, LoginRequest, LoginResponse, Me, OidcClient, Org, RoleDef, SessionInfo, SetPassword,
     SetRoleDefs, SetRoles, UpdateOrg, UpdateUser, UseLink, User, UserEvent, UserStatus,
 };
-use floor_core::{Error, Result};
+use floor_core::{AuditNote, Error, Result};
 use uuid::Uuid;
 
 use crate::auth::Principal;
@@ -267,10 +268,33 @@ pub(crate) async fn check_password(
     Ok((email, creds))
 }
 
+/// The response, with the email that signed in (or tried to) as the audit log's actor: no
+/// token exists yet for the auth layer to name.
+pub(crate) fn signed_in_as(mut res: Response, email: &str) -> Response {
+    let email: String = email.trim().to_lowercase().chars().take(100).collect();
+    res.extensions_mut().insert(AuditNote {
+        actor: Some(email),
+        ..AuditNote::default()
+    });
+    res
+}
+
 async fn login(
     State(s): State<IdentityState>,
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
+) -> Response {
+    let email = body.email.clone();
+    signed_in_as(
+        console_login(s, headers, body).await.into_response(),
+        &email,
+    )
+}
+
+async fn console_login(
+    s: IdentityState,
+    headers: HeaderMap,
+    body: LoginRequest,
 ) -> Result<Json<LoginResponse>> {
     let (email, creds) = check_password(&s, &headers, &body.email, body.password).await?;
     if !creds.operator {

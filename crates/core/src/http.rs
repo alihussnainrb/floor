@@ -1,14 +1,13 @@
 //! Admin API routes for projects and secrets, mounted by floord under `/v1`.
 
-use axum::Json;
-use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
+use axum::{Extension, Json, Router};
 use floor::api::{CreateEnvironment, CreateProject, Project, PutSecret, SecretInfo, UpdateProject};
 
 use crate::error::Result;
-use crate::{CoreState, projects, secrets};
+use crate::{AuditNote, CoreState, projects, secrets};
 
 pub fn router(state: CoreState) -> Router {
     Router::new()
@@ -38,18 +37,20 @@ async fn list_projects(State(s): State<CoreState>) -> Result<Json<Vec<Project>>>
 async fn create_project(
     State(s): State<CoreState>,
     Json(body): Json<CreateProject>,
-) -> Result<(StatusCode, Json<Project>)> {
+) -> Result<(StatusCode, Extension<AuditNote>, Json<Project>)> {
     let project = projects::create(&s.db, body).await?;
-    Ok((StatusCode::CREATED, Json(project)))
+    let note = AuditNote::project(&project.slug);
+    Ok((StatusCode::CREATED, Extension(note), Json(project)))
 }
 
 async fn create_environment(
     State(s): State<CoreState>,
     Path(slug): Path<String>,
     Json(input): Json<CreateEnvironment>,
-) -> Result<(StatusCode, Json<Project>)> {
+) -> Result<(StatusCode, Extension<AuditNote>, Json<Project>)> {
     let p = projects::create_environment(&s.db, &slug, input).await?;
-    Ok((StatusCode::CREATED, Json(p)))
+    let note = AuditNote::target(&p.slug);
+    Ok((StatusCode::CREATED, Extension(note), Json(p)))
 }
 
 async fn get_project(

@@ -576,6 +576,17 @@ async fn request_login(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
     Json(body): Json<OidcLogin>,
+) -> Response {
+    let email = body.email.clone();
+    let res = sign_in_request(s, id, headers, body).await.into_response();
+    crate::http::signed_in_as(res, &email)
+}
+
+async fn sign_in_request(
+    s: IdentityState,
+    id: Uuid,
+    headers: HeaderMap,
+    body: OidcLogin,
 ) -> Result<Response> {
     let r = pending(&s.db, id).await?;
     let (email, creds) = check_password(&s, &headers, &body.email, body.password).await?;

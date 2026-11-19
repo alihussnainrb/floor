@@ -276,3 +276,87 @@ async fn audit_and_alerts(db: PgPool) {
     let (_, actors) = call(&app, Method::GET, "/v1/audit/actors", None).await;
     assert_eq!(actors, json!(["admin token"]));
 }
+
+/// What a handler notes overrides what the route says, and root routers (the registries)
+/// keep their own paths.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn handlers_notes_and_root_routes(db: PgPool) {
+    use axum::Extension;
+    use axum::routing::{post, put};
+    use floor_core::AuditNote;
+
+    let v1 = Router::new()
+        .route(
+            "/projects",
+            post(|| async {
+                (
+                    StatusCode::CREATED,
+                    Extension(AuditNote::project("maps")),
+                    "{}",
+                )
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            db.clone(),
+            floor_ops::audit::record,
+        ));
+    let root = Router::new()
+        .route(
+            "/packages/npm/{*path}",
+            put(|| async {
+                (
+                    Extension(AuditNote {
+                        actor: Some("inlights3/floor (GitHub Actions)".into()),
+                        action: Some("packages.publish".into()),
+                        project: None,
+                        target: Some("npm · @inlights/floor 0.4.0".into()),
+                    }),
+                    "{}",
+                )
+            }),
+        )
+        .route("/oauth/token", post(|| async { "{}" }))
+        .layer(axum::middleware::from_fn_with_state(
+            db.clone(),
+            floor_ops::audit::record_root,
+        ));
+    let app = Router::new().nest("/v1", v1).merge(root);
+    for (method, path) in [
+        (Method::POST, "/v1/projects"),
+        (Method::PUT, "/packages/npm/@inlights%2ffloor"),
+        (Method::POST, "/oauth/token"),
+    ] {
+        let (status, _) = call(&app, method, path, Some(json!({}))).await;
+        assert!(status.is_success(), "{path}: {status}");
+    }
+
+    // Writes land in the background.
+    for _ in 0..50 {
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.audit")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        if n >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let rows: Vec<_> = sqlx::query_as::<_, (String, String, Option<String>, String, String)>(
+        "SELECT actor, action, project, route, target FROM ops.audit ORDER BY id",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2, "token exchanges aren't audited: {rows:#?}");
+    let created = rows.iter().find(|r| r.3 == "/v1/projects").unwrap();
+    assert_eq!(created.1, "projects.create");
+    assert_eq!(created.2.as_deref(), Some("maps"));
+    let published = rows
+        .iter()
+        .find(|r| r.3 == "/packages/npm/{*path}")
+        .unwrap();
+    assert_eq!(published.0, "inlights3/floor (GitHub Actions)");
+    assert_eq!(published.1, "packages.publish");
+    assert_eq!(published.4, "npm · @inlights/floor 0.4.0");
+}

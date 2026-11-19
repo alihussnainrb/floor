@@ -21,7 +21,7 @@ pub mod npm;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use floor::api::{Package, PackageDetail, PackageRegistry, PackageVersion};
-use floor_core::{Error, Result};
+use floor_core::{AuditNote, Error, Result};
 use floor_identity::auth::Access;
 use floor_identity::{IdentityState, Principal};
 use sqlx::PgPool;
@@ -189,6 +189,17 @@ fn issuer_of(token: &str) -> Option<String> {
         .ok()?;
     let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     v["iss"].as_str().map(str::to_owned)
+}
+
+/// The response, with what the audit log records for it: who published or yanked what.
+pub(crate) fn noted(mut res: Response, action: &str, actor: &str, target: String) -> Response {
+    res.extensions_mut().insert(AuditNote {
+        actor: Some(actor.to_owned()),
+        action: Some(format!("packages.{action}")),
+        project: None,
+        target: Some(target),
+    });
+    res
 }
 
 fn actor_of(p: &Principal) -> String {

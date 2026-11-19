@@ -329,11 +329,17 @@ async fn publish(
     }
     tx.commit().await?;
     tracing::info!(%name, %version, files = files.len(), by = %who.actor, "binaries published");
-    Ok((
+    let res = (
         StatusCode::CREATED,
         axum::Json(json!({ "name": name, "version": version, "files": meta["files"] })),
     )
-        .into_response())
+        .into_response();
+    Ok(crate::noted(
+        res,
+        "publish",
+        &who.actor,
+        format!("binaries · {name} {version}"),
+    ))
 }
 
 #[cfg(test)]

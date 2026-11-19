@@ -266,7 +266,12 @@ async fn publish(
             .await?;
         }
         tracing::info!(target: "floor_packages", %name, %version, by = %who.actor, "npm package published");
-        Ok(Json(json!({ "ok": true, "id": name, "rev": version })).into_response())
+        Ok(crate::noted(
+            Json(json!({ "ok": true, "id": name, "rev": version })).into_response(),
+            "publish",
+            &who.actor,
+            format!("npm · {name} {version}"),
+        ))
     }
     .await;
     r.unwrap_or_else(npm_error)

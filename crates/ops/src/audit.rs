@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::Response;
 use floor::api::AuditEvent;
-use floor_core::Result;
+use floor_core::{AuditNote, Result};
 use floor_identity::Principal;
 use http_body_util::BodyExt;
 use sqlx::PgPool;
@@ -43,6 +43,9 @@ fn skip(route: &str) -> bool {
         || route.contains("/blobs/multipart")
         || route.ends_with("/realtime/publish")
         || route.contains("openwa")
+        // Products' code exchanges and refreshes; sign-ins are audited where they happen.
+        || route == "/oauth/token"
+        || route == "/oauth/userinfo"
 }
 
 /// GETs that hand out credentials or start something: audited like changes.
@@ -206,6 +209,16 @@ fn decode(s: &str) -> String {
 
 /// The layer: wraps the whole API, reads the caller from the response (auth puts it there).
 pub async fn record(State(db): State<PgPool>, req: Request, next: Next) -> Response {
+    audit(db, req, next, true).await
+}
+
+/// The same layer for routers at the root, outside `/v1` (the package registries): their
+/// routes are recorded as they are.
+pub async fn record_root(State(db): State<PgPool>, req: Request, next: Next) -> Response {
+    audit(db, req, next, false).await
+}
+
+async fn audit(db: PgPool, req: Request, next: Next, under_v1: bool) -> Response {
     let method = req.method().clone();
     if matches!(method, Method::GET | Method::HEAD | Method::OPTIONS)
         && !(method == Method::GET && sensitive_get(req.uri().path()))
@@ -220,7 +233,7 @@ pub async fn record(State(db): State<PgPool>, req: Request, next: Next) -> Respo
         return next.run(req).await;
     };
     // Mounted under /v1, the matched path may or may not carry the prefix.
-    let route = if route.starts_with("/v1") {
+    let route = if !under_v1 || route.starts_with("/v1") {
         route
     } else {
         format!("/v1{route}")
@@ -233,10 +246,17 @@ pub async fn record(State(db): State<PgPool>, req: Request, next: Next) -> Respo
     let res = next.run(req).await;
 
     let status = res.status().as_u16();
-    let actor = match res.extensions().get::<Principal>() {
-        Some(p) => p.actor(),
-        None if route.starts_with("/v1/devices/") => "device".into(),
-        None => "unknown".into(),
+    let note = res
+        .extensions()
+        .get::<AuditNote>()
+        .cloned()
+        .unwrap_or_default();
+    let actor = match (note.actor, res.extensions().get::<Principal>()) {
+        (Some(a), _) => a,
+        (None, Some(p)) => p.actor(),
+        (None, None) if route.starts_with("/v1/devices/") => "device".into(),
+        (None, None) if route == "/v1/github/webhook" => "github".into(),
+        (None, None) => "unknown".into(),
     };
     let (res, error) = if status >= 400 {
         error_message(res).await
@@ -246,11 +266,11 @@ pub async fn record(State(db): State<PgPool>, req: Request, next: Next) -> Respo
     let (project, target) = target(&route, &path);
     let row = AuditRow {
         actor,
-        action: action(&method, &route),
+        action: note.action.unwrap_or_else(|| action(&method, &route)),
         method: method.to_string(),
         route,
-        target,
-        project,
+        target: note.target.unwrap_or(target),
+        project: note.project.or(project),
         client: client(&headers),
         ip: ip(&headers),
         status: i32::from(status),

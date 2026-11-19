@@ -158,16 +158,20 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             .collect(),
     );
 
+    // Root routers that change things (registering clients, revoking tokens, publishing
+    // packages) are audited like the API.
+    let audited = || middleware::from_fn_with_state(db.clone(), floor_ops::audit::record_root);
     let router = Router::new()
         // OIDC discovery, JWKS and /oauth/* live at the root, where products expect them.
-        .merge(floor_identity::oidc::router(identity_root.clone()))
+        .merge(floor_identity::oidc::router(identity_root.clone()).layer(audited()))
         // OAuth metadata and registration for AI tools, and the MCP server they sign in to.
-        .merge(floor_identity::oauth::router(identity_root))
+        .merge(floor_identity::oauth::router(identity_root).layer(audited()))
         .merge(mcp)
         // MQTT over WebSocket, where EMQX served it (devices behind HTTPS-only proxies).
         .merge(floor_realtime::mqtt_ws::router(parts.realtime.clone()))
-        // Floor's own Cargo and npm registries (they check tokens themselves).
-        .merge(floor_packages::http::registries(parts.packages))
+        // Floor's own Cargo and npm registries (they check tokens themselves); publishes and
+        // yanks go in the audit log like the API's changes.
+        .merge(floor_packages::http::registries(parts.packages).layer(audited()))
         // Each project's auth API, for its own apps (the publishable key names the project).
         .merge(floor_auth::http::router(parts.auth.clone()))
         // The public docs (no sign-in): pages, Markdown, llms.txt.

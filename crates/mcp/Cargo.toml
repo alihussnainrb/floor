@@ -19,6 +19,7 @@ rmcp = { version = "3.10.0", features = ["server", "macros", "transport-streamab
 schemars = "1"
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
 tokio.workspace = true
 tower.workspace = true
 tracing.workspace = true

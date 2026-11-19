@@ -291,14 +291,19 @@ async fn publish(State(s): State<PackagesState>, headers: HeaderMap, body: Bytes
         crate::add_version(&s, id, &version.to_string(), &line, file, &who.actor)
             .await?;
         tracing::info!(target: "floor_packages", %name, %version, by = %who.actor, "crate published");
-        Ok(())
+        Ok((who.actor, format!("cargo · {name} {version}")))
     }
     .await;
     match r {
-        Ok(()) => Json(json!({
-            "warnings": { "invalid_categories": [], "invalid_badges": [], "other": [] }
-        }))
-        .into_response(),
+        Ok((actor, target)) => crate::noted(
+            Json(json!({
+                "warnings": { "invalid_categories": [], "invalid_badges": [], "other": [] }
+            }))
+            .into_response(),
+            "publish",
+            &actor,
+            target,
+        ),
         Err(e) => cargo_error(e),
     }
 }
@@ -322,11 +327,17 @@ async fn set(
             &version,
             yanked,
         )
-        .await
+        .await?;
+        Ok(who.actor)
     }
     .await;
     match r {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Ok(actor) => crate::noted(
+            Json(json!({ "ok": true })).into_response(),
+            if yanked { "yank" } else { "unyank" },
+            &actor,
+            format!("cargo · {} {version}", canonical(&name)),
+        ),
         Err(e) => cargo_error(e),
     }
 }

@@ -288,9 +288,15 @@ async fn register_inner(
         "token_endpoint_auth_method": "none",
         "scope": format!("{READ_SCOPE} {WRITE_SCOPE}"),
     });
+    let note = floor_core::AuditNote {
+        action: Some("oauth.clients.register".into()),
+        target: Some(format!("{name} · {client_id}")),
+        ..floor_core::AuditNote::default()
+    };
     Ok((
         StatusCode::CREATED,
         [(CACHE_CONTROL, "no-store")],
+        axum::Extension(note),
         Json(body),
     )
         .into_response())

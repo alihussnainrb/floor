@@ -22,7 +22,11 @@ through the API. The parts:
   ([what's supported](#promql)). So no VictoriaMetrics, Prometheus or node exporter runs.
 - **Alerts** are rules over those metrics, evaluated every 30 s. They are sent through Floor's
   own messaging and webhooks.
-- **The audit log** records every change made in the console, the CLI or the API, for two years.
+- **The audit log** records every change made in the console, the CLI, the API or an AI tool over
+  MCP, for two years. It also records package publishes and yanks (with the GitHub repository for
+  trusted publishers), sign-ins with the email used, and AI tools registering themselves. Token
+  refreshes and the data plane (KV, queues, blob URLs, realtime) aren't in it; product users'
+  sign-ins are in each project's Auth events.
 
 ## Logs
 

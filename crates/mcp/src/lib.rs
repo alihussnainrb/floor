@@ -183,6 +183,12 @@ pub struct AuditParam {
     pub project: Option<String>,
     /// Who: an operator's email, `admin token`, `service …`, `github …`.
     pub actor: Option<String>,
+    /// From when, RFC 3339 (e.g. `2026-11-01T00:00:00Z`); default 30 days ago.
+    pub since: Option<String>,
+    /// Until when, RFC 3339; default now.
+    pub until: Option<String>,
+    /// `ok` or `refused` (status 400 and up); default both.
+    pub result: Option<String>,
     pub limit: Option<u32>,
 }
 
@@ -451,7 +457,8 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "The audit log: who changed what, through the console, CLI, API or MCP.",
+        description = "The audit log: who changed what, through the console, CLI, API or MCP, \
+                       and package publishes. Newest first; the last 30 days unless `since` says.",
         annotations(read_only_hint = true)
     )]
     async fn audit_log(
@@ -459,12 +466,20 @@ impl FloorMcp {
         Extension(parts): Extension<http::request::Parts>,
         Parameters(p): Parameters<AuditParam>,
     ) -> Result<CallToolResult, ErrorData> {
+        let since = p.since.or_else(|| {
+            (time::OffsetDateTime::now_utc() - time::Duration::days(30))
+                .format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        });
         let path = format!(
             "/v1/audit{}",
             qs(&[
                 ("q", p.q),
                 ("project", p.project),
                 ("actor", p.actor),
+                ("since", since),
+                ("until", p.until),
+                ("result", p.result),
                 ("limit", Some(p.limit.unwrap_or(50).to_string())),
             ])
         );
