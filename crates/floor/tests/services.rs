@@ -231,7 +231,12 @@ async fn events_reach_event_handlers_and_admin_calls_reach_floor() {
         v["whep"],
         json!("https://media.test/test/gate-1-entry/whep")
     );
-    assert!(v["invite_url"].as_str().unwrap().contains("#type=invite&token="));
+    assert!(
+        v["invite_url"]
+            .as_str()
+            .unwrap()
+            .contains("#type=invite&token=")
+    );
     assert_eq!(v["again"], Value::Null);
     assert_eq!(v["role"], json!("guard"));
     assert_eq!(v["permissions"], json!(["gates:open"]));
