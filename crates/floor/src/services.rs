@@ -423,7 +423,7 @@ impl Access {
         }
     }
 
-    /// No role in this project any more (their other projects keep theirs).
+    /// No role in this project any more (their sessions end; the account stays).
     pub fn remove(email: impl Into<String>) -> Self {
         Self {
             email: email.into(),
@@ -445,15 +445,15 @@ impl Access {
 /// What a grant did.
 #[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
 pub struct Granted {
-    /// Floor's id for the person (a token's `sub`).
+    /// The user's id in this project (a token's `sub`).
     pub user_id: String,
     pub email: String,
     /// Their role in this project now, if any.
     pub role: Option<String>,
     /// `invited` until they set a password, then `active`.
     pub status: String,
-    /// Where they set their password, when this grant invited them. Send it to them; it
-    /// works once.
+    /// The invite link, when this grant made the account: the project's own page (its first
+    /// redirect URL) with `#type=invite&token=…`. Send it to them; it works once.
     #[serde(default)]
     pub invite_url: Option<String>,
 }

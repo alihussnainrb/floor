@@ -456,10 +456,12 @@ Adds a job that becomes ready after `delay`; returns its id.
 pub async fn grant(&self, access: Access) -> Result<Granted>
 ```
 
-Gives a person a role in this project, or takes it away. Their roles in other projects stay.
-Someone Floor doesn't know yet is invited: the answer's `invite_url` is where they set their
-password, and it works once, so send it to them. Nobody is made an operator. The role must be one
-of the project's roles. See [`Access`](#access).
+Gives one of the project's own users a role, or takes it away (their account stays and their
+sessions end). Someone the project doesn't have yet gets an account and an invite: the answer's
+`invite_url` opens the product's own page (its first redirect URL) with `#type=invite&token=…`,
+where they set a password with `auth.acceptInvite`. It works once, so send it to them. It only
+ever touches this project's users; other projects' users and Floor's operators are apart. The role
+must be one of the project's roles. See [`Access`](#access) and [Sign-in](/docs/services/sign-in).
 
 ```rust
 let g = cx.grant(Access::new("ayesha@example.com", "warden").name("Ayesha Khan").org("stc")).await?;
@@ -475,9 +477,9 @@ cx.grant(Access::remove("old.guard@example.com")).await?;
 pub async fn person(&self, email: &str) -> Result<Option<Person>>
 ```
 
-What Floor knows of a person: `user_id`, `name`, `status` (`invited` until they set a password,
-`active`, or `disabled` by an operator), `org`, and their `role` in this project. `None` when
-Floor doesn't know the address.
+One of the project's users by email: `user_id` (their tokens' `sub`), `name`, `status`
+(`invited` until they set a password, `active`, or `disabled`), `org` and `role`. `None` when the
+project has no user with that address.
 
 ### `cx.disable_person`, `cx.enable_person`
 
@@ -486,11 +488,9 @@ pub async fn disable_person(&self, email: &str) -> Result<Person>
 pub async fn enable_person(&self, email: &str) -> Result<Person>
 ```
 
-Disables a person (they can't sign in, and their sessions end) or lets them in again. Only for
-someone whose access is this project's alone. For anyone with a role in another project, or an
-operator, it's a 409: take their role here away with `Access::remove` instead, which leaves their
-other access alone. Enabling someone still `invited` is a 409 too: they become active by using
-their invite link. Someone Floor doesn't know is a 404.
+Disables one of the project's users (they can't sign in, and their sessions end) or lets them in
+again. Enabling someone still `invited` is a 409: they become active by using their invite link.
+An address the project has no user for is a 404.
 
 ### `cx.permissions`
 
@@ -795,9 +795,9 @@ pub struct Lease {
 
 ```rust
 Access::new(email, role)        // give `role` in this project
-    .name("Ayesha Khan")        // needed to invite someone new
+    .name("Ayesha Khan")        // their name, for someone new
     .org("stc")                 // their organization, for someone new
-Access::remove(email)           // no role in this project any more
+Access::remove(email)           // no role in this project any more (their sessions end)
 ```
 
 The answer, `Granted`, has `user_id`, `email`, `role` (in this project, now), `status`

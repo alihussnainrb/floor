@@ -379,8 +379,10 @@ impl Cx {
             .map(|_| ())
     }
 
-    /// Gives a person a role in this project, inviting them when Floor doesn't know them yet,
-    /// or takes it away ([`crate::Access::remove`]). Their roles in other projects stay.
+    /// Gives one of this project's users a role, making their account (and an invite link,
+    /// `invite_url`, for you to send) when the project doesn't have them yet, or takes it away
+    /// ([`crate::Access::remove`]), which also ends their sessions. Only this project's users:
+    /// other projects' and Floor's operators are apart.
     pub async fn grant(&self, access: crate::Access) -> Result<crate::services::Granted> {
         let json = serde_json::to_string(&access)?;
         self.call_json(Call::UserAccess { json }).await
@@ -430,8 +432,8 @@ impl Cx {
         .await
     }
 
-    /// What Floor knows of a person: their status (`invited`, `active`, `disabled`) and role
-    /// in this project. `None` when Floor doesn't know the address.
+    /// One of this project's users by email: their status (`invited`, `active`, `disabled`)
+    /// and role. `None` when the project has no user with that address.
     pub async fn person(&self, email: &str) -> Result<Option<crate::services::Person>> {
         self.call_json(Call::UserGet {
             email: email.to_owned(),
@@ -439,9 +441,8 @@ impl Cx {
         .await
     }
 
-    /// Disables a person: they can't sign in, and their sessions end. Only for someone whose
-    /// access is this project's alone; for anyone else (another project's people, operators)
-    /// it's a 409: take their role here away instead ([`crate::Access::remove`]).
+    /// Disables one of this project's users: they can't sign in, and their sessions end. A 404
+    /// when the project has no user with that address.
     pub async fn disable_person(&self, email: &str) -> Result<crate::services::Person> {
         self.call_json(Call::UserStatus {
             email: email.to_owned(),

@@ -327,10 +327,7 @@ impl FloorApi for FakeFloor {
                 let email = email.trim().to_lowercase();
                 let mut access = self.access.lock().unwrap();
                 match access.get_mut(&email) {
-                    None => Err(format!("not_found: Floor doesn't know {email}")),
-                    Some((role, _)) if role.is_none() => {
-                        Err(format!("conflict: {email} has no role in {PROJECT}"))
-                    }
+                    None => Err(format!("not_found: {PROJECT} has no user {email}")),
                     Some((role, status)) if status == "invited" && *active => Err(format!(
                         "conflict: an invited user becomes active by using their invite link ({})",
                         role.as_deref().unwrap_or_default()
@@ -385,7 +382,7 @@ impl FloorApi for FakeFloor {
                             serde_json::json!({
                                 "user_id": format!("user-{email}"), "email": email,
                                 "role": a.role, "status": status,
-                                "invite_url": new.then(|| format!("https://floor.test/welcome#invite-{n}")),
+                                "invite_url": new.then(|| format!("https://app.test/#type=invite&token=fal_{n}")),
                             })
                             .to_string(),
                         ))

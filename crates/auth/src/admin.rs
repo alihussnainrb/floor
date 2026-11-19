@@ -217,7 +217,8 @@ pub async fn update(
     .bind(hash.as_ref())
     .execute(&s.db)
     .await?;
-    if status == Some("disabled") || hash.is_some() {
+    // Taking the role away ends their sessions too: their access tokens carry it.
+    if status == Some("disabled") || hash.is_some() || matches!(body.role, Some(None)) {
         users::end_sessions(&s.db, id, None).await?;
     }
     if let Some(role) = &body.role {

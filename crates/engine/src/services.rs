@@ -4,9 +4,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use floor::api::{
-    ChatRequest, Claim, CreateCamera, CreateClaimCodes, CreateInvite, CreateLease, DeviceClaim,
-    DeviceTokenRequest, DownloadUrlRequest, Enqueue, FailJob, Lease, PatchConfig, ProjectRole,
-    PutCron, SendCommand, SendMessage, UploadUrlRequest,
+    ChatRequest, Claim, CreateCamera, CreateClaimCodes, CreateLease, DeviceClaim,
+    DeviceTokenRequest, DownloadUrlRequest, Enqueue, FailJob, Lease, PatchConfig, PutCron,
+    SendCommand, SendMessage, UploadUrlRequest,
 };
 use floor::link::{Call, Reply, User};
 use floor_core::SecretBox;
@@ -86,6 +86,8 @@ pub struct FloorServices {
     pub ai: Option<floor_ai::AiState>,
     pub media: Option<floor_media::MediaState>,
     pub webhooks: Option<floor_webhooks::WebhooksState>,
+    /// Each project's own users (`cx.grant`, `cx.person`, `cx.disable_person`).
+    pub auth: Option<floor_auth::AuthState>,
 }
 
 /// A person's access, as a backend gives it (`floor::Access`).
@@ -510,172 +512,61 @@ impl FloorServices {
         id.ok_or_else(|| format!("not_found: no device {device:?} in project {project:?}"))
     }
 
-    /// Disables or enables someone whose only access is the backend's project.
+    fn auth(&self) -> Result<&floor_auth::AuthState, String> {
+        self.auth
+            .as_ref()
+            .ok_or_else(|| "Auth isn't available".to_string())
+    }
+
+    /// Disables or enables one of the project's own users (Auth).
     async fn set_status(&self, who: &Who, email: &str, active: bool) -> Result<Value, String> {
-        let project = who.project.as_str();
-        let email = email.trim().to_lowercase();
-        let id: Option<uuid::Uuid> =
-            sqlx::query_scalar("SELECT id FROM identity.users WHERE lower(email) = $1")
-                .bind(&email)
-                .fetch_optional(&self.db)
-                .await
-                .map_err(|e| msg(e.into()))?;
-        let id = id.ok_or_else(|| format!("not_found: Floor doesn't know {email}"))?;
-        let u = floor_identity::users::get(&self.db, id)
+        let u = floor_auth::backend::set_status(
+            self.auth()?,
+            who.project.as_str(),
+            email,
+            active,
+            &actor(who),
+        )
+        .await
+        .map_err(msg)?;
+        Ok(person_json(&u))
+    }
+
+    /// One of the project's own users by email; null when the project has no such user.
+    async fn person(&self, project: &str, email: &str) -> Result<Value, String> {
+        Ok(floor_auth::backend::person(self.auth()?, project, email)
             .await
-            .map_err(msg)?;
-        if u.operator {
-            return Err("conflict: an operator's account is managed in Floor".into());
-        }
-        if !u.roles.iter().any(|r| r.project == project) {
-            return Err(format!("conflict: {email} has no role in {project}"));
-        }
-        if u.roles.iter().any(|r| r.project != project) {
-            return Err(format!(
-                "conflict: {email} also has access to other projects; take their role in {project} away instead"
-            ));
-        }
-        let status = if active {
-            floor::api::UserStatus::Active
-        } else {
-            floor::api::UserStatus::Disabled
-        };
-        floor_identity::users::update(
-            &self.db,
-            id,
-            floor::api::UpdateUser {
-                name: None,
-                org: None,
-                operator: None,
-                status: Some(status),
+            .map_err(msg)?
+            .map_or(Value::Null, |u| person_json(&u)))
+    }
+
+    /// Gives one of the project's users `role` (or none); makes the account, with an invite
+    /// link the backend sends, when the project doesn't have them yet.
+    async fn grant(&self, who: &Who, a: AccessInput) -> Result<Value, String> {
+        let email = a.email.trim().to_lowercase();
+        let g = floor_auth::backend::grant(
+            self.auth()?,
+            who.project.as_str(),
+            floor_auth::backend::Grant {
+                email: email.clone(),
+                name: a.name,
+                org: a.org,
+                role: a.role,
             },
             &actor(who),
         )
         .await
-        .map_err(|e| match e {
-            floor_core::Error::Invalid(m) => format!("conflict: {m}"),
-            other => msg(other),
-        })?;
-        self.person(project, &email).await
-    }
-
-    /// A person by email, with their role in `project`; null when Floor doesn't know them.
-    async fn person(&self, project: &str, email: &str) -> Result<Value, String> {
-        let email = email.trim().to_lowercase();
-        let id: Option<uuid::Uuid> =
-            sqlx::query_scalar("SELECT id FROM identity.users WHERE lower(email) = $1")
-                .bind(&email)
-                .fetch_optional(&self.db)
-                .await
-                .map_err(|e| msg(e.into()))?;
-        let Some(id) = id else {
-            return Ok(Value::Null);
-        };
-        let u = floor_identity::users::get(&self.db, id)
-            .await
-            .map_err(msg)?;
-        Ok(json!({
-            "user_id": u.id.to_string(),
-            "email": u.email,
-            "name": u.name,
-            "status": u.status,
-            "role": u.roles.iter().find(|r| r.project == project).map(|r| r.role.clone()),
-            "org": u.org.map(|o| o.slug),
-        }))
-    }
-
-    /// Gives a person `role` in the backend's project (or none), keeping their other projects'
-    /// roles; invites them when Floor doesn't know them. Never makes anyone an operator.
-    async fn grant(&self, who: &Who, a: AccessInput) -> Result<Value, String> {
-        let project = who.project.as_str();
-        let email = a.email.trim().to_lowercase();
-        if email.is_empty() || !email.contains('@') {
-            return Err("an email address is needed".into());
-        }
-        if let Some(role) = &a.role {
-            let defined = floor_identity::roles::list(&self.db, project)
-                .await
-                .map_err(msg)?;
-            if !defined.iter().any(|d| &d.role == role) {
-                return Err(format!(
-                    "{role:?} isn't one of the project's roles ({})",
-                    defined
-                        .iter()
-                        .map(|d| d.role.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-        }
-        let existing: Option<(uuid::Uuid, bool)> =
-            sqlx::query_as("SELECT id, operator FROM identity.users WHERE lower(email) = $1")
-                .bind(&email)
-                .fetch_optional(&self.db)
-                .await
-                .map_err(|e| msg(e.into()))?;
-        let mine = |r: &Option<String>| {
-            r.as_ref().map(|role| ProjectRole {
-                project: project.to_owned(),
-                role: role.clone(),
-            })
-        };
-        let (user, invite_url) = match existing {
-            None => {
-                let Some(role) = mine(&a.role) else {
-                    return Ok(
-                        json!({ "user_id": "", "email": email, "role": null, "status": "none" }),
-                    );
-                };
-                let name = a
-                    .name
-                    .clone()
-                    .filter(|n| !n.trim().is_empty())
-                    .ok_or("a name is needed to invite someone Floor doesn't know yet")?;
-                let invited = floor_identity::links::invite(
-                    &self.db,
-                    CreateInvite {
-                        email: email.clone(),
-                        name,
-                        org: a.org.clone(),
-                        operator: false,
-                        roles: vec![role],
-                    },
-                    &actor(who),
-                )
-                .await
-                .map_err(msg)?;
-                let base = self.realtime.identity.issuer.trim_end_matches('/');
-                let url = format!("{base}{}", invited.link.path);
-                (invited.user, Some(url))
-            }
-            Some((id, _operator)) => {
-                let current = floor_identity::users::get(&self.db, id)
-                    .await
-                    .map_err(msg)?;
-                let mut roles: Vec<ProjectRole> = current
-                    .roles
-                    .into_iter()
-                    .filter(|r| r.project != project)
-                    .collect();
-                roles.extend(mine(&a.role));
-                let user = floor_identity::users::set_roles(&self.db, id, roles, &actor(who))
-                    .await
-                    .map_err(msg)?;
-                (user, None)
-            }
-        };
-        let role = user
-            .roles
-            .iter()
-            .find(|r| r.project == project)
-            .map(|r| r.role.clone());
-        Ok(json!({
-            "user_id": user.id.to_string(),
-            "email": user.email,
-            "role": role,
-            "status": user.status,
-            "invite_url": invite_url,
-        }))
+        .map_err(msg)?;
+        Ok(match g.user {
+            None => json!({ "user_id": "", "email": email, "role": null, "status": "none" }),
+            Some(u) => json!({
+                "user_id": u.id.to_string(),
+                "email": u.email,
+                "role": u.role,
+                "status": u.status,
+                "invite_url": g.invite_url,
+            }),
+        })
     }
 
     /// A bearer token, checked the way Floor checks product tokens: signed by Floor, unexpired,
@@ -901,4 +792,16 @@ impl Services for FloorServices {
             }
         })
     }
+}
+
+/// A project's user as a backend sees it (`floor::services::Person`).
+fn person_json(u: &floor::api::AuthUser) -> Value {
+    json!({
+        "user_id": u.id.to_string(),
+        "email": u.email,
+        "name": u.name,
+        "status": u.status,
+        "role": u.role,
+        "org": u.org,
+    })
 }

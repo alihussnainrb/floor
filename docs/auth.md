@@ -80,10 +80,29 @@ Under `/v1/projects/{slug}/auth/…`, for operators:
 | `GET keys`, `POST keys/roll`, `PUT redirect-urls` | The publishable key and where people may be sent back |
 | `GET events` | What happened, by user (kept 90 days) |
 
+## A product's backend
+
+`cx.grant`, `cx.person`, `cx.disable_person` and `cx.enable_person` work on the project's own
+users (`floor_auth::backend`). A grant to an address the project lacks makes the account and an
+invite link to the project's first redirect URL, which the backend sends; Floor sends nothing.
+Taking a role away keeps the account and ends its sessions.
+
+## Moving over
+
+Migration `20261119000002_auth_move.sql` made everyone who had a project role through Floor's
+own sign-in a user of that project: email, name, organization (its slug), role, status and
+password hash kept, and their Floor id kept in the first of their projects (by slug), so a
+backend's stored `sub` still names them. Those projects got email and password turned on and their
+hostnames as redirect URLs. Invited people who hadn't set a password need a new invite. Their
+Floor accounts stay as they were.
+
+## On the product's own hostname
+
+A deployed site's hostname passes `/auth/v1/<its project>/…` to the auth API, so an app on
+`sac.inlights.ai` signs in on its own origin. Another project's auth paths there are a 404.
+
 ## Not yet
 
-- The client's `floor.auth.*` and the console's Auth screens (designed on the "Floor Auth" canvas).
-- Moving people who have InLights accounts with a project role into that project's own users, and `cx.grant` and the other people calls onto them.
 - SMS, Google, Microsoft, Apple and other OpenID Connect providers.
-- The API on a product's own address (`sac.inlights.ai/auth`), through the gateway.
+- Taking away the old product sign-in through Floor's OpenID Connect pages, once products have moved.
 - `@inlights/floor-ui`, a drop-in sign-in form, comes later. Each product draws its own pages.

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 floor = { workspace = true, features = ["api", "link"] }
+floor-auth.workspace = true
 floor-core.workspace = true
 floor-data.workspace = true
 floor-devices.workspace = true

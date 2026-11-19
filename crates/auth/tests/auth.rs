@@ -22,6 +22,7 @@ const ISSUER: &str = "http://floor.test";
 
 struct T {
     app: Router,
+    state: AuthState,
     outbox: Outbox,
     key: String,
 }
@@ -125,10 +126,12 @@ async fn setup(db: PgPool) -> T {
     }
     let outbox: Outbox = Arc::new(Mutex::new(Vec::new()));
     let s = AuthState::new(db, secrets, ISSUER, None).with_outbox(outbox.clone());
-    let app = floor_auth::http::router(s.clone())
-        .merge(floor_auth::admin::operator_router(s).layer(Extension(Principal::AdminToken)));
+    let app = floor_auth::http::router(s.clone()).merge(
+        floor_auth::admin::operator_router(s.clone()).layer(Extension(Principal::AdminToken)),
+    );
     let mut t = T {
         app,
+        state: s,
         outbox,
         key: String::new(),
     };
@@ -462,4 +465,218 @@ async fn passwords_codes_resets_and_invites(db: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_backend_manages_only_its_own_users(db: PgPool) {
+    use floor_auth::backend::{self, Grant};
+    let t = setup(db.clone()).await;
+    let (status, _) = t
+        .admin(
+            Method::PUT,
+            "/settings",
+            json!({
+                "methods": { "email_password": { "on": true, "confirm_email": true, "min_length": 10 } },
+                "signup": "invite", "session_days": 30, "access_minutes": 60, "invite_days": 7,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let grant = |email: &str, role: Option<&str>| Grant {
+        email: email.into(),
+        name: Some("Ayesha Khan".into()),
+        org: None,
+        role: role.map(Into::into),
+    };
+
+    // No redirect URL yet: the invite can't be made, and no account is left behind.
+    let refused = backend::grant(
+        &t.state,
+        "sac",
+        grant("ayesha@example.com", Some("admin")),
+        "backend:sac",
+    )
+    .await;
+    assert!(refused.is_err());
+    assert!(
+        backend::person(&t.state, "sac", "ayesha@example.com")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    t.admin(
+        Method::PUT,
+        "/redirect-urls",
+        json!({ "urls": [{ "url": "https://sac.test/*" }] }),
+    )
+    .await;
+
+    // Not a role of the project: refused. Taking a role from a stranger: nothing happens.
+    assert!(
+        backend::grant(
+            &t.state,
+            "sac",
+            grant("ayesha@example.com", Some("warden")),
+            "b"
+        )
+        .await
+        .is_err()
+    );
+    let none = backend::grant(&t.state, "sac", grant("nobody@example.com", None), "b")
+        .await
+        .unwrap();
+    assert!(none.user.is_none());
+
+    // A grant makes the account and an invite link to the product's own page; Floor sends nothing.
+    let g = backend::grant(
+        &t.state,
+        "sac",
+        grant("Ayesha@Example.com", Some("admin")),
+        "b",
+    )
+    .await
+    .unwrap();
+    let link = g.invite_url.expect("an invite link");
+    assert!(
+        link.starts_with("https://sac.test/#type=invite&token=fal_"),
+        "{link}"
+    );
+    assert!(t.outbox.lock().unwrap().is_empty());
+    let u = g.user.unwrap();
+    assert_eq!(u.role.as_deref(), Some("admin"));
+    assert_eq!(serde_json::to_value(u.status).unwrap(), json!("invited"));
+    let (status, s) = t
+        .post(
+            "/invite/accept",
+            json!({ "token": token_of(&link), "password": "ayesha-password-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    let refresh = s["refresh_token"].as_str().unwrap().to_owned();
+
+    // Another role: the account stays, no new link.
+    let g = backend::grant(
+        &t.state,
+        "sac",
+        grant("ayesha@example.com", Some("guard")),
+        "b",
+    )
+    .await
+    .unwrap();
+    assert!(g.invite_url.is_none());
+    assert_eq!(g.user.unwrap().role.as_deref(), Some("guard"));
+
+    // The role taken away: the account stays, its sessions end.
+    let g = backend::grant(&t.state, "sac", grant("ayesha@example.com", None), "b")
+        .await
+        .unwrap();
+    assert_eq!(g.user.unwrap().role, None);
+    let (status, _) = t
+        .post(
+            "/token",
+            json!({ "grant_type": "refresh_token", "refresh_token": refresh }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Disabled: can't sign in; enabled: can again. Someone the project lacks: not found.
+    let u = backend::set_status(&t.state, "sac", "ayesha@example.com", false, "b")
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(u.status).unwrap(), json!("disabled"));
+    let sign_in = json!({ "grant_type": "password", "email": "ayesha@example.com", "password": "ayesha-password-1" });
+    assert_ne!(t.post("/token", sign_in.clone()).await.0, StatusCode::OK);
+    backend::set_status(&t.state, "sac", "ayesha@example.com", true, "b")
+        .await
+        .unwrap();
+    assert_eq!(t.post("/token", sign_in).await.0, StatusCode::OK);
+    let missing = backend::set_status(&t.state, "sac", "nobody@example.com", false, "b").await;
+    assert!(matches!(missing, Err(floor_core::Error::NotFound(_))));
+
+    // Another project's backend sees none of them.
+    sqlx::query("INSERT INTO core.projects (id, slug, name) VALUES ($1, 'other', 'Other')")
+        .bind(Uuid::now_v7())
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(
+        backend::person(&t.state, "other", "ayesha@example.com")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn people_with_a_project_role_move_to_its_auth(db: PgPool) {
+    let t = setup(db.clone()).await;
+    let project: Uuid = sqlx::query_scalar("SELECT id FROM core.projects WHERE slug = 'sac'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let hash = floor_identity::password::hash_blocking("old-password-1".into())
+        .await
+        .unwrap();
+    let (ayesha, bilal) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO identity.users (id, email, name, org_id, status, password_hash) VALUES
+            ($1, 'ayesha@example.com', 'Ayesha Khan', '01930000-0000-7000-8000-000000000001', 'active', $3),
+            ($2, 'bilal@example.com', 'Bilal Ahmed', NULL, 'invited', NULL)",
+    )
+    .bind(ayesha)
+    .bind(bilal)
+    .bind(&hash)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO identity.user_roles (user_id, project_id, role, granted_by) VALUES
+            ($1, $3, 'admin', 'test'), ($2, $3, 'resident', 'test')",
+    )
+    .bind(ayesha)
+    .bind(bilal)
+    .bind(project)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO core.project_hostnames (hostname, project_id) VALUES ('sac.test', $1)",
+    )
+    .bind(project)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../migrations/20261119000002_auth_move.sql"
+    ))
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // Email and password is on, and Ayesha signs in with her old password as the same `sub`.
+    let (status, s) = t
+        .post(
+            "/token",
+            json!({ "grant_type": "password", "email": "ayesha@example.com", "password": "old-password-1" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    let c = claims(s["access_token"].as_str().unwrap());
+    assert_eq!(c["sub"], json!(ayesha.to_string()));
+    assert_eq!(c["roles"], json!(["admin"]));
+    let (_, users) = t.admin(Method::GET, "/users", Value::Null).await;
+    let users = users["users"].as_array().unwrap();
+    let find = |e: &str| users.iter().find(|u| u["email"] == json!(e)).unwrap();
+    assert_eq!(find("ayesha@example.com")["org"], json!("inlights"));
+    assert_eq!(find("ayesha@example.com")["email_confirmed"], json!(true));
+    assert_eq!(find("bilal@example.com")["status"], json!("invited"));
+    assert_eq!(find("bilal@example.com")["role"], json!("resident"));
+    // Their links go back to the project's hostname.
+    let (_, keys) = t.admin(Method::GET, "/keys", Value::Null).await;
+    assert_eq!(
+        keys["redirect_urls"][0]["url"],
+        json!("https://sac.test/*"),
+        "{keys}"
+    );
 }

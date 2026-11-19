@@ -238,6 +238,12 @@ fn cache_control(path: &str) -> &'static str {
     }
 }
 
+/// The project an Auth API path names: `/auth/v1/sac/token` → `sac`.
+fn auth_project(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/auth/v1/")?;
+    Some(rest.split('/').next().unwrap_or(rest))
+}
+
 fn host_of(req: &Request) -> Option<String> {
     let raw = req
         .headers()
@@ -299,6 +305,14 @@ pub async fn serve(State(s): State<DeploysState>, req: Request, next: Next) -> R
     let Some(site) = site else {
         return next.run(req).await;
     };
+    // The project's own Auth API on its own hostname (`/auth/v1/<project>/…`): its app signs
+    // people in on its own origin. Another project's Auth isn't reachable here.
+    if let Some(auth) = auth_project(req.uri().path()) {
+        if auth == site.project {
+            return next.run(req).await;
+        }
+        return StatusCode::NOT_FOUND.into_response();
+    }
     if req.method() != Method::GET && req.method() != Method::HEAD {
         return (
             StatusCode::METHOD_NOT_ALLOWED,
@@ -407,6 +421,15 @@ mod tests {
             "public, max-age=31536000, immutable"
         );
         assert_eq!(cache_control("favicon.ico"), "public, max-age=300");
+    }
+
+    #[test]
+    fn auth_paths_name_their_project() {
+        assert_eq!(auth_project("/auth/v1/sac/token"), Some("sac"));
+        assert_eq!(auth_project("/auth/v1/sac"), Some("sac"));
+        assert_eq!(auth_project("/auth/v2/sac/token"), None);
+        assert_eq!(auth_project("/authors/v1/x"), None);
+        assert_eq!(auth_project("/assets/auth/v1/x"), None);
     }
 
     #[test]

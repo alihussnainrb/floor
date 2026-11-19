@@ -49,7 +49,7 @@ The binary writes the files and exits; it doesn't start the backend. If a check 
 ```ts
 import { api, configure } from './floor.gen'
 
-configure({ token: () => signIn.accessToken() })   // @inlights/floor's FloorSignIn, say
+configure({ token: () => auth.accessToken() })   // createAuth from @inlights/floor (Sign-in)
 
 const page = await api.visits.get({ limit: 20 })   // Visits
 const visit = await api.visits.$id.get(42)         // Visit

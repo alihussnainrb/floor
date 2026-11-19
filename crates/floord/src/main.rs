@@ -227,6 +227,14 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         media.spawn_workers();
     }
 
+    // Each project's own users: its public API, its console pages and its backend's cx.grant.
+    let auth = floor_auth::AuthState::new(
+        db.clone(),
+        secrets.clone(),
+        &cfg.server.public_url,
+        Some(notify.clone()),
+    );
+
     // Product backends: they hear the broker's messages too, so the engine comes first.
     let engine = floor_engine::EngineState::new(
         db.clone(),
@@ -241,6 +249,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             ai: Some(ai.clone()),
             media: Some(media.clone()),
             webhooks: Some(webhooks.clone()),
+            auth: Some(auth.clone()),
         }),
         floor_engine::EngineConfig::new(
             cfg.engine
@@ -492,12 +501,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             jobs,
             realtime,
             webhooks,
-            auth: floor_auth::AuthState::new(
-                db.clone(),
-                secrets.clone(),
-                &cfg.server.public_url,
-                Some(notify.clone()),
-            ),
+            auth,
             notify,
             identity,
             core: CoreState { db, secrets },

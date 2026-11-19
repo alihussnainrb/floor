@@ -1,56 +1,43 @@
 +++
 title = "Sign-in"
-description = "Sign people in to a product's dashboard and apps with their InLights account, and check who's calling in the backend."
+description = "Give a product its own users and its own sign-in pages on Floor Auth, and check who's calling in the backend."
 +++
 
-This page sets up sign-in for SAC's dashboard and shows how the backend sees the person calling it. You'll define roles, invite a guard, register the dashboard, sign in with `@inlights/floor`, and guard routes by role. You need a backend and a dashboard (see [The dashboard's client](/docs/build/dashboard-client)).
+This page gives SAC its own users and sign-in, then shows how the backend sees the person calling it. You'll define roles, turn on the sign-in methods SAC wants, sign people in from SAC's own pages with `@inlights/floor`, give people access, and guard routes by role. You need a backend and a dashboard (see [The dashboard's client](/docs/build/dashboard-client)).
 
-Floor is a standard OpenID Connect provider, so products store no passwords. People have one InLights account across products, and a role in each project they may use.
-
-- **Issuer:** `https://floor.inlights.ai`
-- **Discovery:** `https://floor.inlights.ai/.well-known/openid-configuration`
-- **Keys:** `https://floor.inlights.ai/.well-known/jwks.json` (ES256)
+**Each project has its own users.** A SAC user is SAC's alone: another product's users, and Floor's operators, are apart. The product draws its own sign-in pages in its own design; Floor Auth keeps the accounts, passwords, codes and sessions, and signs the tokens the backend checks.
 
 ## 1. Define the project's roles
 
 ```bash
-floor roles set sac "admin=Runs the site and its lanes" "guard=Works the gates"
+floor roles set sac "admin=Runs the site and its lanes" "guard=Works the gates" "resident=Lives there"
 floor roles list sac
 ```
 
-`roles set` replaces the whole list; removing a role removes it from everyone who holds it. A person holds one role per project.
+`roles set` replaces the whole list; removing a role removes it from everyone who holds it. A user holds one role in the project, or none.
 
-## 2. Give people access
+## 2. Turn on the ways people sign in
 
-```bash
-floor orgs create gulberg-residency --name "Gulberg Residency"
-floor invite --email imran@example.com --name "Imran Ali" --role sac:guard --org gulberg-residency
-```
+Every method is off until the project turns it on, in the console under the project's **Auth › Sign-in methods**:
 
-`floor invite` makes the account and prints a link where the person sets a password. People with no role in a project are refused on its sign-in page.
+| Method | People sign in with |
+|---|---|
+| Email and password | an email and a password; "Forgot password" emails a reset link. Optionally the email is confirmed first |
+| Username and password | a name unique in the project, no email: good for staff on a shared device. An admin resets the password |
+| Email code | a 6-digit code, a link to tap, or both, sent to their email |
+| Phone code | a 6-digit code sent to their phone by WhatsApp |
 
-A product's own admin page can do the same from its backend with [`cx.grant`](/docs/reference/cx#cx-grant): it gives a role in its project, invites someone Floor doesn't know yet, or takes the role away.
+**Auth › Sign-ups and sessions** says who may make an account (only invited people, anyone, or anyone at given email domains), the role a new account gets, how long people stay signed in, and whether signing in on a new device signs them out elsewhere. **Auth › Messages** holds the wording of the emails and WhatsApp messages, in English and Urdu, sent in the product's name from its own address or number.
 
-**Organizations** group the people from one customer. A token carries the person's organization, and a backend keeps each customer's rows apart with it (`cx.org()`, below). In the console: **People** and **People › Organizations** under Floor itself, and the project's **Settings › Sign-in and access**.
+## 3. Get the key and the redirect URLs
 
-## 3. Register the dashboard as a client
+**Auth › Keys and URLs** shows what the app needs:
 
-```bash
-floor clients create sac sac-dashboard --name "SAC dashboard" --kind web \
-  --redirect https://access-control.inlights.ai/auth/callback \
-  --logout-redirect https://access-control.inlights.ai/
-```
+- **The Auth URL,** `https://floor.inlights.ai/auth/v1/sac`. A product's own hostname answers the same paths too (`https://sac.inlights.ai/auth/v1/sac/…`), so a dashboard deployed on Floor signs in on its own origin.
+- **The publishable key,** `pk_sac_…`. It is safe in a browser or a phone app: it names the project and opens nothing by itself. Rolling it stops the old one at once.
+- **Redirect URLs:** where links in emails (confirm, reset, invite, magic link) may send people back to. A URL ending in `*` allows anything under it. Anything else is refused. They must be https, except `http://localhost` and `127.0.0.1` for development, or an app's own scheme (`inlights-sac://`).
 
-| Kind | For | Flow |
-|---|---|---|
-| `web` | browser dashboards | authorization code with PKCE, no secret |
-| `native` | Expo and mobile apps | the same, and custom-scheme redirects (`inlights-sac://…`) |
-| `service` | programs calling with their own identity | client credentials with a secret |
-
-- **Redirects** match exactly. They must be https, except `http://localhost` and `127.0.0.1` for development.
-- **Client ids are global.** Each environment is a project of its own, so the staging dashboard needs its own client (`sac-dashboard-staging`).
-
-## 4. Sign in from the dashboard
+## 4. Sign in from the product's own pages
 
 `@inlights/floor` is on Floor's npm registry. Add an `.npmrc` to the repository once:
 
@@ -64,40 +51,63 @@ Then, with no token:
 bun add @inlights/floor
 ```
 
-Then sign in with `FloorSignIn`:
+Make one `auth` for the app:
 
 ```ts
-import { FloorSignIn, type Tokens } from '@inlights/floor'
+import { createAuth } from '@inlights/floor'
 import { configure } from './floor.gen'
 
-const auth = new FloorSignIn({
-  issuer: 'https://floor.inlights.ai',
-  clientId: 'sac-dashboard',
-  redirectUri: `${location.origin}/auth/callback`,
-})
+export const auth = createAuth({ url: location.origin, project: 'sac', key: 'pk_sac_…' })
 
-// The sign-in button:
-await auth.signIn()
-
-// On /auth/callback:
-const tokens = await auth.handleRedirect()
-localStorage.setItem('floor-tokens', JSON.stringify(tokens))
-
-// Wherever the app starts: every API call gets a fresh access token.
-const stored = (): Tokens | null => JSON.parse(localStorage.getItem('floor-tokens') ?? 'null')
-configure({
-  token: auth.tokenSource(stored()!, (t) => localStorage.setItem('floor-tokens', JSON.stringify(t)), {
-    load: stored,
-  }),
-})
+// Every call to the backend carries a fresh access token.
+configure({ token: () => auth.accessToken() })
 ```
 
-- **`signIn()`** sends the browser to Floor's sign-in page, or straight back if the person is already signed in to InLights in this browser. `signIn({ prompt: 'login' })` asks for the password anyway.
-- **`handleRedirect()`** checks the answer and swaps the code for tokens: an access token and an ID token (15 minutes) and a refresh token (30 days).
-- **`tokenSource()`** refreshes the access token a minute before it expires. Each refresh returns a new refresh token, and a refresh token used twice ends the sign-in, which is why it saves every new set and, with `load`, coordinates between tabs.
-- **Signing out:** clear what you stored, then send the browser to `auth.logoutUrl({ returnTo: location.origin })` to end the InLights session too.
+Draw only the methods that are on, then sign in by whichever the person picks:
 
-For a mobile app, register a `native` client and use any OIDC library (`expo-auth-session`) pointed at the discovery URL.
+```ts
+const { methods, signup } = await auth.settings()
+
+await auth.signInWithPassword({ email, password })          // or { username, password }
+
+await auth.sendCode({ email })                               // or { phone: '+923001234567' }
+await auth.verifyCode({ email, code })
+
+await auth.signUp({ email, password, name })                 // when sign-ups are open
+await auth.resetPassword({ email })                          // "Forgot password"
+```
+
+**Links from emails** come back to a redirect URL with `#type=…&token=…` in the fragment. On that page:
+
+```ts
+const { link, session } = await auth.handleLink()
+if (link?.type === 'reset') await auth.setPassword({ token: link.token, password })
+if (link?.type === 'invite') await auth.acceptInvite({ token: link.token, password })
+// A magic link or a confirm link has signed them in already: `session`.
+```
+
+- **The session** is kept in `localStorage` (pass `storage` for something else, such as a phone app's store) and followed across tabs. `auth.accessToken()` refreshes it a minute before it runs out.
+- **Refresh tokens rotate.** Each refresh returns a new one, and using an old one again ends the session.
+- **`auth.onChange(session => …)`** hears every sign-in, refresh and sign-out; `auth.user()` and `auth.updateUser({ name, password, currentPassword })` read and change the signed-in person.
+- **Signing out:** `auth.signOut()` ends this session; `auth.signOut({ scope: 'all' })` ends every one of theirs.
+- **Refusals** are `FloorError`s: a wrong password is a 401, too many tries a 429, a method that's off a 403.
+
+## 5. Give people access
+
+In the console, **Auth › Users** lists the project's users: invite someone, change their role, disable them, end their sessions, or send them a password reset.
+
+A product's own admin page does the same from its backend:
+
+```rust
+let a = cx.grant(Access::new("imran@example.com", "guard").name("Imran Ali").org("gulberg-residency")).await?;
+if let Some(url) = a.invite_url {
+    // Send it to them: it opens the product's own page with #type=invite, where they set a password.
+}
+cx.grant(Access::remove("imran@example.com")).await?;   // no role; their sessions end
+cx.disable_person("imran@example.com").await?;          // can't sign in at all
+```
+
+See [`cx.grant`](/docs/reference/cx#cx-grant). **Organizations** group the users from one customer: a user's `org` is a slug the product chooses (a residency, a company). A token carries it, and a backend keeps each customer's rows apart with it (`cx.org()`, below).
 
 ## 5. Decide who may call each route
 
@@ -199,6 +209,7 @@ It checks the signature, issuer, expiry and project, and accepts only people's a
 
 ## Security notes
 
-- PKCE (S256) is required for every sign-in.
-- Disabling a person, or "Sign out all", ends their sessions and revokes every refresh token. Access tokens already issued expire within 15 minutes.
+- Passwords are stored as Argon2id hashes. Five wrong passwords lock the account for 15 minutes, and each address can be sent at most three codes or resets an hour.
+- Codes are 6 digits, last 10 minutes and allow 5 tries. Links work once.
+- Disabling a user, taking their role away, or "End sessions" ends their sessions and revokes every refresh token. Access tokens already issued expire within the project's access-token time (an hour unless it's changed).
 - The product still decides what each role may do with its data; Floor tells it who is calling and in which role.

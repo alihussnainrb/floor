@@ -26,6 +26,7 @@
 //! module.
 
 pub mod admin;
+pub mod backend;
 pub mod flows;
 pub mod http;
 mod limits;

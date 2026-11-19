@@ -1685,6 +1685,7 @@ dependencies = [
  "bytes",
  "floor",
  "floor-ai",
+ "floor-auth",
  "floor-core",
  "floor-data",
  "floor-devices",
