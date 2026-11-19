@@ -3173,3 +3173,432 @@ pub struct PackageDetail {
 pub struct SetYanked {
     pub yanked: bool,
 }
+
+// --- auth: a project's own users and how they sign in ---------------------------------------
+
+/// Email and password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailPasswordMethod {
+    #[serde(default)]
+    pub on: bool,
+    /// A new account confirms its email (with a link) before it can sign in.
+    #[serde(default)]
+    pub confirm_email: bool,
+    #[serde(default = "ten")]
+    pub min_length: u32,
+}
+
+impl Default for EmailPasswordMethod {
+    fn default() -> Self {
+        Self {
+            on: false,
+            confirm_email: true,
+            min_length: 10,
+        }
+    }
+}
+
+fn ten() -> u32 {
+    10
+}
+
+/// A username unique in the project, and a password; no email.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsernamePasswordMethod {
+    #[serde(default)]
+    pub on: bool,
+}
+
+/// What an email code sends: a 6-digit code, a link to tap, or both in one email.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeSend {
+    #[default]
+    Code,
+    Link,
+    Both,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailCodeMethod {
+    #[serde(default)]
+    pub on: bool,
+    #[serde(default)]
+    pub send: CodeSend,
+}
+
+/// How a phone code goes out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneChannel {
+    #[default]
+    Whatsapp,
+    Sms,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneCodeMethod {
+    #[serde(default)]
+    pub on: bool,
+    #[serde(default)]
+    pub channel: PhoneChannel,
+}
+
+/// A project's sign-in methods; each is off until the product turns it on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthMethods {
+    #[serde(default)]
+    pub email_password: EmailPasswordMethod,
+    #[serde(default)]
+    pub username_password: UsernamePasswordMethod,
+    #[serde(default)]
+    pub email_code: EmailCodeMethod,
+    #[serde(default)]
+    pub phone_code: PhoneCodeMethod,
+}
+
+/// Who may make an account.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignupMode {
+    /// Only people an admin (or the backend) invites.
+    #[default]
+    Invite,
+    /// Anyone.
+    Open,
+    /// Anyone with an email at one of `signup_domains`.
+    Domains,
+}
+
+/// A project's Auth settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthSettings {
+    pub methods: AuthMethods,
+    pub signup: SignupMode,
+    #[serde(default)]
+    pub signup_domains: Vec<String>,
+    /// The role a sign-up gets; none until the product gives one.
+    #[serde(default)]
+    pub signup_role: Option<String>,
+    pub session_days: i32,
+    /// Sign out after this long without use; `None`: never.
+    #[serde(default)]
+    pub idle_minutes: Option<i32>,
+    pub access_minutes: i32,
+    #[serde(default)]
+    pub single_session: bool,
+    pub invite_days: i32,
+}
+
+impl Default for AuthSettings {
+    fn default() -> Self {
+        Self {
+            methods: AuthMethods::default(),
+            signup: SignupMode::Invite,
+            signup_domains: Vec::new(),
+            signup_role: None,
+            session_days: 30,
+            idle_minutes: None,
+            access_minutes: 60,
+            single_session: false,
+            invite_days: 7,
+        }
+    }
+}
+
+/// What a product's sign-in page may know about its Auth (no secrets): the methods that are on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicAuthSettings {
+    pub methods: AuthMethods,
+    pub signup: SignupMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthUserStatus {
+    Invited,
+    Active,
+    Disabled,
+}
+
+/// One of a project's users.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthUser {
+    pub id: Uuid,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub org: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+    pub status: AuthUserStatus,
+    pub email_confirmed: bool,
+    pub has_password: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_sign_in_at: Option<OffsetDateTime>,
+    /// `email_password`, `username_password`, `email_code` or `phone_code`.
+    #[serde(default)]
+    pub last_method: Option<String>,
+}
+
+/// A signed-in session: an access token for the product's API and a refresh token for the next.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthSession {
+    pub access_token: String,
+    pub token_type: String,
+    /// Seconds.
+    pub expires_in: i64,
+    /// Unix seconds.
+    pub expires_at: i64,
+    pub refresh_token: String,
+    pub user: AuthUser,
+}
+
+/// `POST /auth/v1/{project}/signup`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SignUp {
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Where a confirm link returns to; one of the project's redirect URLs.
+    #[serde(default)]
+    pub redirect_to: Option<String>,
+}
+
+/// What a sign-up did: signed them in, or sent a confirm link or a code first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignedUp {
+    pub user: AuthUser,
+    #[serde(default)]
+    pub session: Option<AuthSession>,
+    /// `email` when a confirm link was sent, `code` when a code was sent.
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+/// `POST /auth/v1/{project}/token`: a password, or a refresh token.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "grant_type", rename_all = "snake_case")]
+pub enum TokenRequest {
+    Password {
+        #[serde(default)]
+        email: Option<String>,
+        #[serde(default)]
+        username: Option<String>,
+        password: String,
+    },
+    RefreshToken {
+        refresh_token: String,
+    },
+}
+
+/// `POST /auth/v1/{project}/code`: send a sign-in code (or link) to an email or a phone.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SendCode {
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    /// Make the account if there's none (when the project's sign-ups allow it).
+    #[serde(default)]
+    pub create_user: bool,
+    /// Where an emailed link returns to.
+    #[serde(default)]
+    pub redirect_to: Option<String>,
+}
+
+/// `POST /auth/v1/{project}/verify`: a code with its email or phone, or a link's token.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VerifyCode {
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+    /// From a link (`#token=…`): a magic link, or a confirm link.
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+/// `POST /auth/v1/{project}/recover`: email a reset link.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Recover {
+    pub email: String,
+    #[serde(default)]
+    pub redirect_to: Option<String>,
+}
+
+/// `POST /auth/v1/{project}/reset`: a reset link's token and the new password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResetPassword {
+    pub token: String,
+    pub password: String,
+}
+
+/// `POST /auth/v1/{project}/invite/accept`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AcceptInvite {
+    pub token: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// `PATCH /auth/v1/{project}/user`: the signed-in person changes their own name or password.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateMe {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Needed to change a password that's set.
+    #[serde(default)]
+    pub current_password: Option<String>,
+}
+
+/// `POST /auth/v1/{project}/logout`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogoutScope {
+    /// This session.
+    #[default]
+    This,
+    /// Every session of this person.
+    All,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Logout {
+    #[serde(default)]
+    pub scope: LogoutScope,
+}
+
+/// The console's: make a user, or invite one (an email goes to them).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateAuthUser {
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub org: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Set now (a username account on a shared device); otherwise they're invited.
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Send the invite (email or WhatsApp). Off: the answer's `invite_url` is for the caller.
+    #[serde(default = "yes")]
+    pub send_invite: bool,
+    #[serde(default)]
+    pub redirect_to: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A user just made: the invite link when one was made.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatedAuthUser {
+    pub user: AuthUser,
+    #[serde(default)]
+    pub invite_url: Option<String>,
+}
+
+/// The console's: change a user.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateAuthUser {
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `Some(None)` takes the role away.
+    #[serde(
+        default,
+        with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub role: Option<Option<String>>,
+    #[serde(
+        default,
+        with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub org: Option<Option<String>>,
+    /// `active` or `disabled`; disabling ends their sessions.
+    #[serde(default)]
+    pub status: Option<AuthUserStatus>,
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+/// A page of a project's users.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthUsers {
+    pub users: Vec<AuthUser>,
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+/// The Users page's numbers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AuthStats {
+    pub users: i64,
+    pub signed_in_week: i64,
+    pub invited: i64,
+    pub failed_today: i64,
+}
+
+/// A project's publishable key and where people may be sent back to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthKeys {
+    pub auth_url: String,
+    pub publishable_key: String,
+    pub redirect_urls: Vec<RedirectUrl>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RedirectUrl {
+    pub url: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// Replaces a project's redirect URLs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetRedirectUrls {
+    pub urls: Vec<RedirectUrl>,
+}
+
+/// Something that happened to a project's user.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthEvent {
+    pub id: Uuid,
+    #[serde(default)]
+    pub user_id: Option<Uuid>,
+    pub kind: String,
+    pub detail: String,
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+}

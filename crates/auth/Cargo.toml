@@ -1,0 +1,37 @@
+[package]
+name = "floor-auth"
+description = "Floor auth module: each project's own users, the sign-in methods it turns on, and the auth API its apps call"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+floor = { workspace = true, features = ["api"] }
+floor-core.workspace = true
+floor-identity.workspace = true
+floor-notify.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+tower-http = { workspace = true, features = ["cors"] }
+base64.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower.workspace = true
+
+[lints]
+workspace = true

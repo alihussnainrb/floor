@@ -29,6 +29,7 @@ floor-mcp.workspace = true
 floor-realtime.workspace = true
 floor-mqtt.workspace = true
 floor-identity.workspace = true
+floor-auth.workspace = true
 
 anyhow.workspace = true
 axum.workspace = true

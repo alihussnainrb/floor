@@ -4,6 +4,7 @@ resolver = "3"
 members = [
     "crates/core",
     "crates/identity",
+    "crates/auth",
     "crates/devices",
     "crates/data",
     "crates/jobs",
@@ -40,6 +41,7 @@ repository = "https://github.com/inlights/floor"
 [workspace.dependencies]
 floor-core = { path = "crates/core" }
 floor-identity = { path = "crates/identity" }
+floor-auth = { path = "crates/auth" }
 floor-devices = { path = "crates/devices" }
 floor-data = { path = "crates/data" }
 floor-jobs = { path = "crates/jobs" }

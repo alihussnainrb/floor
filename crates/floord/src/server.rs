@@ -53,6 +53,7 @@ pub struct AppParts {
     pub realtime: RealtimeState,
     pub webhooks: WebhooksState,
     pub notify: NotifyState,
+    pub auth: floor_auth::AuthState,
     pub gateway: GatewayState,
     pub engine: floor_engine::EngineState,
     pub media: MediaState,
@@ -89,6 +90,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         ));
     let v1 = floor_core::http::router(parts.core)
         .merge(floor_identity::http::operator_router(identity.clone()))
+        .merge(floor_auth::admin::operator_router(parts.auth.clone()))
         .merge(floor_devices::http::operator_router(identity.clone()))
         .merge(floor_data::http::operator_router(parts.data))
         .merge(floor_jobs::http::operator_router(parts.jobs))
@@ -166,6 +168,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_realtime::mqtt_ws::router(parts.realtime.clone()))
         // Floor's own Cargo and npm registries (they check tokens themselves).
         .merge(floor_packages::http::registries(parts.packages))
+        // Each project's auth API, for its own apps (the publishable key names the project).
+        .merge(floor_auth::http::router(parts.auth.clone()))
         // The public docs (no sign-in): pages, Markdown, llms.txt.
         .merge(floor_docs::router())
         .route("/healthz", get(healthz))

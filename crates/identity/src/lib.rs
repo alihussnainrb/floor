@@ -13,10 +13,10 @@ pub mod links;
 pub mod oauth;
 pub mod oidc;
 pub mod orgs;
-mod password;
+pub mod password;
 pub mod roles;
 pub mod sessions;
-mod tokens;
+pub mod tokens;
 pub mod users;
 pub mod validate;
 
