@@ -1027,3 +1027,120 @@ async fn ingest_writes_rows_into_the_project_database(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+/// What floord does around a restart: rules load before the broker takes connections, so the
+/// first message counts; the last flush at shutdown writes what was waiting; and while the
+/// project's database refuses connections the rows wait instead of being dropped.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ingest_keeps_rows_across_restarts_and_database_outages(db: PgPool) {
+    use floor_data::ingest;
+
+    let app = app(db.clone());
+    let slug = project(&db).await;
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{slug}/database"),
+        Some(ADMIN),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, r) = call(
+        &app,
+        Method::PUT,
+        &format!("/v1/projects/{slug}/ingest/telemetry"),
+        Some(ADMIN),
+        json!({ "topic": format!("{slug}/+/telemetry"), "table": "readings",
+                "columns": [{ "name": "lux", "type": "double" }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    let role: String = sqlx::query_scalar(
+        "SELECT d.role_name FROM data.databases d JOIN core.projects p ON p.id = d.project_id
+         WHERE p.slug = $1",
+    )
+    .bind(&slug)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+
+    // A fresh floord: rules loaded up front, a message straight away, then shutdown.
+    let s = test_state(&db);
+    let now = time::OffsetDateTime::now_utc();
+    let topic = format!("{slug}/GW-1/telemetry");
+    ingest::load(&s).await.unwrap();
+    ingest::offer(&s, &slug, &topic, br#"{"lux": 1}"#, now);
+    ingest::shutdown(&s).await;
+
+    // The project's database refuses its role (as while Postgres restarts): rows wait.
+    let s = test_state(&db);
+    ingest::load(&s).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "ALTER ROLE \"{role}\" CONNECTION LIMIT 0"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1")
+        .bind(&role)
+        .execute(&db)
+        .await
+        .unwrap();
+    ingest::offer(&s, &slug, &topic, br#"{"lux": 2}"#, now);
+    ingest::offer(&s, &slug, &topic, br#"{"lux": 3}"#, now);
+    assert_eq!(ingest::flush(&s).await.unwrap(), 0);
+    let (_, r) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/ingest/telemetry"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(r["rejected"], 0, "{r}");
+    assert!(
+        r["last_error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("waiting for the database")),
+        "{r}"
+    );
+
+    // Back again: the waiting rows and one that arrived meanwhile are written.
+    ingest::offer(&s, &slug, &topic, br#"{"lux": 4}"#, now);
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "ALTER ROLE \"{role}\" CONNECTION LIMIT -1"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(ingest::flush(&s).await.unwrap(), 3);
+
+    let (_, conn) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/database/connection"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    let mut c = PgConnection::connect(conn["url"].as_str().unwrap())
+        .await
+        .unwrap();
+    let lux: Vec<f64> = sqlx::query_scalar("SELECT lux FROM readings ORDER BY lux")
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(lux, [1.0, 2.0, 3.0, 4.0]);
+    c.close().await.unwrap();
+
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("/v1/projects/{slug}/database?confirm={slug}"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}

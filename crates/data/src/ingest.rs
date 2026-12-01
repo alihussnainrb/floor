@@ -8,6 +8,11 @@
 //!
 //! floord's MQTT bridge offers each message here; matching rows wait in memory and are written
 //! once a second in one `INSERT … SELECT FROM jsonb_to_recordset(…)` per rule.
+//!
+//! Across a restart nothing floord has taken is lost: the rules are loaded ([`load`]) before the
+//! broker takes connections, and [`shutdown`] writes what's waiting after the broker has closed
+//! them. While the project's database is unreachable rows keep waiting (within the same limits)
+//! instead of being dropped, and are written once it's back.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
@@ -71,12 +76,55 @@ struct Pending {
     last_error: Option<String>,
 }
 
+impl Pending {
+    /// Keep a row, or drop it (counted) when the rule already holds as much as it may.
+    fn push(&mut self, row: Value) {
+        let size = row.to_string().len();
+        if self.rows.len() < MAX_BUFFERED && self.bytes + size <= MAX_BUFFERED_BYTES {
+            self.bytes += size;
+            self.rows.push(row);
+        } else {
+            self.rejected += 1;
+            self.last_error = Some("dropped: the database is falling behind".into());
+        }
+    }
+}
+
+/// A failure worth trying again: the database is restarting, unreachable or full of
+/// connections, not a row or table that will never fit.
+fn transient(e: &Error) -> bool {
+    let Error::Internal(err) = e else {
+        return false;
+    };
+    match err.downcast_ref::<sqlx::Error>() {
+        Some(
+            sqlx::Error::Io(_)
+            | sqlx::Error::Tls(_)
+            | sqlx::Error::PoolTimedOut
+            | sqlx::Error::PoolClosed
+            | sqlx::Error::WorkerCrashed,
+        ) => true,
+        // 08: connection exception; 53: insufficient resources (too many connections);
+        // 57P: the server is shutting down or starting; 40001/40P01: serialization, deadlock.
+        Some(sqlx::Error::Database(d)) => d.code().is_some_and(|c| {
+            c.starts_with("08")
+                || c.starts_with("53")
+                || c.starts_with("57P")
+                || c == "40001"
+                || c == "40P01"
+        }),
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 pub struct Ingest {
     /// Enabled rules by project.
     rules: RwLock<HashMap<String, Vec<Compiled>>>,
     loaded: Mutex<Option<Instant>>,
     pending: Mutex<HashMap<(String, String), Pending>>,
+    /// One flush at a time, so the last one at shutdown waits for a write already under way.
+    flushing: tokio::sync::Mutex<()>,
     /// One small pool per project database, logged in as the project's role. Keyed with the
     /// sealed password too, so a rotated password gets a new pool.
     pools: Mutex<HashMap<String, (Vec<u8>, PgPool)>>,
@@ -541,6 +589,18 @@ impl Ingest {
         *self.loaded.lock().expect("ingest lock") = None;
     }
 
+    /// Put rows the database couldn't take back in front of those that arrived since, within
+    /// the same limits (the newest are dropped, and counted, past them).
+    fn requeue(&self, key: &(String, String), rows: Vec<Value>) {
+        let mut p = self.pending.lock().expect("ingest lock");
+        let e = p.entry(key.clone()).or_default();
+        let newer = std::mem::take(&mut e.rows);
+        e.bytes = 0;
+        for row in rows.into_iter().chain(newer) {
+            e.push(row);
+        }
+    }
+
     fn reject(&self, rule: &Compiled, why: String) {
         let mut p = self.pending.lock().expect("ingest lock");
         let e = p
@@ -567,17 +627,9 @@ pub fn offer(s: &DataState, project: &str, topic: &str, payload: &[u8], received
         match value.and_then(|v| build_row(rule, topic, &v, received)) {
             Ok(row) => {
                 let mut p = s.ingest.pending.lock().expect("ingest lock");
-                let e = p
-                    .entry((rule.project.clone(), rule.name.clone()))
-                    .or_default();
-                let size = row.to_string().len();
-                if e.rows.len() < MAX_BUFFERED && e.bytes + size <= MAX_BUFFERED_BYTES {
-                    e.bytes += size;
-                    e.rows.push(row);
-                } else {
-                    e.rejected += 1;
-                    e.last_error = Some("dropped: the database is falling behind".into());
-                }
+                p.entry((rule.project.clone(), rule.name.clone()))
+                    .or_default()
+                    .push(row);
             }
             Err(why) => s.ingest.reject(rule, why),
         }
@@ -593,6 +645,12 @@ struct ActiveRule {
     columns: Json<Vec<IngestColumn>>,
     time_field: Option<String>,
     database: String,
+}
+
+/// Load the enabled rules now. floord calls this before its broker takes connections, so the
+/// first messages after a restart (devices resending what wasn't acknowledged) aren't missed.
+pub async fn load(s: &DataState) -> Result<()> {
+    reload(s).await
 }
 
 async fn reload(s: &DataState) -> Result<()> {
@@ -679,8 +737,10 @@ async fn write(s: &DataState, rule: &Compiled, rows: &[Value]) -> Result<()> {
     Ok(())
 }
 
-/// Write everything buffered, and record counts and errors on the rules.
+/// Write everything buffered, and record counts and errors on the rules. Rows the database
+/// couldn't take for a passing reason (it's restarting, unreachable) wait for the next flush.
 pub async fn flush(s: &DataState) -> Result<usize> {
+    let _turn = s.ingest.flushing.lock().await;
     let due = s
         .ingest
         .loaded
@@ -719,12 +779,19 @@ pub async fn flush(s: &DataState) -> Result<usize> {
                     written += p.rows.len();
                 }
                 Err(e) => {
-                    tracing::warn!(project = %rule.project, rule = %rule.name, error = %e, "ingest write failed");
-                    p.rejected += p.rows.len() as u64;
-                    p.last_error = Some(match e {
+                    let message = match &e {
                         Error::Internal(err) => format!("{err:#}"),
                         other => other.to_string(),
-                    });
+                    };
+                    if transient(&e) {
+                        tracing::warn!(project = %rule.project, rule = %rule.name, rows = p.rows.len(), error = %message, "ingest: the database is unreachable; the rows wait");
+                        s.ingest.requeue(&key, std::mem::take(&mut p.rows));
+                        p.last_error = Some(format!("waiting for the database: {message}"));
+                    } else {
+                        tracing::warn!(project = %rule.project, rule = %rule.name, error = %message, "ingest write failed");
+                        p.rejected += p.rows.len() as u64;
+                        p.last_error = Some(message);
+                    }
                 }
             }
         }
@@ -755,6 +822,30 @@ pub async fn flush(s: &DataState) -> Result<usize> {
         }
     }
     Ok(written)
+}
+
+/// The last flush, once floord's broker has closed its connections and nothing more arrives.
+/// Rows still waiting afterwards (the database is down) are lost, and logged.
+pub async fn shutdown(s: &DataState) {
+    match flush(s).await {
+        Ok(n) if n > 0 => tracing::info!(rows = n, "ingest: wrote the rows waiting at shutdown"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "ingest: the last flush failed"),
+    }
+    let left: usize = s
+        .ingest
+        .pending
+        .lock()
+        .expect("ingest lock")
+        .values()
+        .map(|p| p.rows.len())
+        .sum();
+    if left > 0 {
+        tracing::warn!(
+            rows = left,
+            "ingest: rows not written before shutdown (the database is unreachable)"
+        );
+    }
 }
 
 pub fn spawn_writer(s: DataState) {

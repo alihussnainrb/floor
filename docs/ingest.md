@@ -58,7 +58,29 @@ Matching rows wait in memory and are written once a second, one statement per ru
 counts the rows written and the messages it **rejected** (not JSON, not an object, or a failed
 insert), with the last error, shown by `floor ingest list` and in the console.
 
-Up to 20,000 rows per rule wait in memory; beyond that new rows are dropped and counted as
-rejected, so a slow database can't exhaust floord's memory. Messages that arrive while floord is
-restarting are not written (MQTT doesn't keep them for floord); devices that must never lose a
-reading should buffer and resend, or publish with QoS 1 to a persistent session (a later phase).
+Up to 20,000 rows (16 MiB) per rule wait in memory; beyond that new rows are dropped and counted
+as rejected, so a slow database can't exhaust floord's memory.
+
+**When the database is away.** If the project's database can't be reached (it's restarting, it
+refuses connections, the network dropped), the rows keep waiting within that limit and are
+written once it's back; the rule's last error reads `waiting for the database: …` meanwhile, and
+nothing is counted as rejected. A row the table won't take (a column of the wrong type, a table
+that's gone) is rejected straight away, as before.
+
+**When floord restarts.** Nothing floord has already taken is lost:
+- on a normal stop (`systemctl restart floord`, a deploy), floord closes the broker's
+  connections first and then writes every row still waiting, before it exits;
+- on start, it loads the rules before the broker takes a connection, so the messages devices send
+  the moment they reconnect are written too.
+
+What floord can't save:
+- **readings sent while it's down.** The broker runs inside floord, so for those seconds there's
+  nobody to receive them. Devices that must never lose one should keep it and send it again once
+  connected: a QoS 1 publish that wasn't acknowledged is resent on reconnect by MQTT clients that
+  use a persistent session (`clean_session = false`), and a reading kept in the device's own
+  queue covers QoS 0;
+- **the last second after a crash.** Rows wait up to a second before they're written, and QoS 1
+  publishes are acknowledged when floord receives them, so a crash (not a normal stop) can lose
+  about the last second's rows;
+- **rows still waiting at a stop while the database is unreachable.** They're logged as not
+  written.

@@ -272,6 +272,12 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         engine.wrap_hooks(floor_realtime::hooks(&realtime)),
         Some(db.clone()),
     );
+    // Ingest rules first: devices reconnecting after a restart resend at once, and a message
+    // that arrives before the rules are known would not be written.
+    floor_data::ingest::load(&data)
+        .await
+        .context("loading the telemetry ingest rules")?;
+    let ingest = data.clone();
     broker.start().await.context("starting the MQTT broker")?;
     if let Some(addr) = cfg.mqtt.listen {
         let listener = tokio::net::TcpListener::bind(addr)
@@ -513,6 +519,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let served = server::serve(&cfg.server, app, gateway).await;
     // Devices are told to go, and retained changes still queued reach Postgres.
     broker.shutdown(std::time::Duration::from_secs(5)).await;
+    // Nothing more arrives now: write the telemetry rows still waiting in memory.
+    floor_data::ingest::shutdown(&ingest).await;
     // Map usage is written once a minute; what the last minute counted goes now.
     if let Err(e) = maps.usage.flush(&maps.db).await {
         tracing::warn!(error = %e, "maps usage: the last flush failed");
