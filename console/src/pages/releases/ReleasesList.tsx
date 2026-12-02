@@ -38,7 +38,7 @@ function TabButton({
       onClick={() => onSelect(id)}
       className={cn(
         '-mb-px cursor-pointer border-0 border-b-2 bg-transparent px-0 py-2.5 font-[inherit]',
-        active ? 'border-brand font-bold text-accent-foreground' : 'border-transparent font-medium text-subtle hover:text-heading',
+        active ? 'border-brand font-medium text-accent-foreground' : 'border-transparent font-medium text-subtle hover:text-heading',
       )}
     >
       {children}
@@ -48,7 +48,7 @@ function TabButton({
 
 function ReleasesTable({ rows }: { rows: Release[] }) {
   return (
-    <Table stackBelow={1000} className="text-[13px]">
+    <Table stackBelow={1000} className="text-[14px]">
       <TableHeader>
         <tr>
           <TableHead>Release</TableHead>
@@ -63,7 +63,7 @@ function ReleasesTable({ rows }: { rows: Release[] }) {
         {rows.map((r) => (
           <TableRow key={r.id} className="hover:bg-[#FBFCFC]">
             <TableCell className="py-3">
-              <Link to={paths.release(r.project, r.id)} className="font-bold no-underline">
+              <Link to={paths.release(r.project, r.id)} className="font-medium no-underline">
                 {releaseName(r)}
               </Link>
               <div className="text-muted-foreground">
@@ -109,7 +109,7 @@ function SigningKeys() {
     <>
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         {scoped ? (
-          <p className="m-0 text-[13px] text-subtle">Releases must be signed with one of these keys.</p>
+          <p className="m-0 text-[14px] text-subtle">Releases must be signed with one of these keys.</p>
         ) : (
           <Select
             aria-label="Project"
@@ -132,11 +132,11 @@ function SigningKeys() {
         ) : loading ? (
           <p className="m-0 p-5 text-muted-foreground">Loading keys…</p>
         ) : keys.length === 0 ? (
-          <p className="m-0 p-5 text-[13px] text-subtle">
+          <p className="m-0 p-5 text-[14px] text-subtle">
             No signing keys yet. Releases can't be verified until this project has one.
           </p>
         ) : (
-          <Table stackBelow={760} className="text-[13px]">
+          <Table stackBelow={760} className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Key</TableHead>
@@ -235,7 +235,7 @@ export function ReleasesList() {
           ) : releases.isPending ? (
             <p className="m-0 p-5 text-muted-foreground">Loading releases…</p>
           ) : rows.length === 0 ? (
-            <p className="m-0 p-5 text-[13px] text-subtle">
+            <p className="m-0 p-5 text-[14px] text-subtle">
               No releases {tab === 'all' ? 'yet' : 'of this kind'}. Add a signing key, then upload from CI.
             </p>
           ) : (
@@ -246,7 +246,7 @@ export function ReleasesList() {
 
       <Card aria-labelledby="rl-cli" className="flex-row flex-wrap items-center gap-4 px-5 py-4.5">
         <div className="flex-[1_1_300px]">
-          <h2 id="rl-cli" className="m-0 text-base font-bold text-heading">
+          <h2 id="rl-cli" className="m-0 text-base font-medium text-heading">
             Uploading from CI
           </h2>
           <p className="m-0 mt-0.5 text-subtle">
@@ -254,7 +254,7 @@ export function ReleasesList() {
             registered public key.
           </p>
         </div>
-        <code className="min-w-0 flex-[1_1_460px] rounded-lg bg-navy px-3.5 py-3 font-mono text-[13px] leading-[1.7] break-all text-[#E5EAEE]">
+        <code className="min-w-0 flex-[1_1_460px] rounded-lg bg-navy px-3.5 py-3 font-mono text-[13px] leading-[1.7] break-all text-[#E4E8E4]">
           floor releases upload {scoped ?? '<project>'} sl-gateway 3.0.12 build/gw.bin --sig build/gw.bin.sig --channel beta
         </code>
       </Card>

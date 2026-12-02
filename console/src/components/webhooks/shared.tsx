@@ -118,7 +118,7 @@ export function EventPicker({
 
   return (
     <fieldset className="m-0 flex flex-col gap-2 border-0 p-0" disabled={disabled}>
-      <legend className="mb-1 text-[13px] font-semibold text-heading">Events</legend>
+      <legend className="mb-1 text-[14px] font-medium text-heading">Events</legend>
       {/* Labels sit beside the checkbox (a button): wrapping it would toggle twice per click. */}
       <div className="flex items-center gap-2">
         <Checkbox
@@ -149,14 +149,14 @@ export function EventPicker({
             >
               {e.type}
             </label>
-            <span id={`${idPrefix}-${e.type}-about`} className="block text-[12px] text-muted-foreground">
+            <span id={`${idPrefix}-${e.type}-about`} className="block text-[13px] text-muted-foreground">
               {e.about}
             </span>
           </div>
         </div>
       ))}
       {others.length ? (
-        <p className="m-0 text-[12px] text-muted-foreground">
+        <p className="m-0 text-[13px] text-muted-foreground">
           Also: <span className="font-mono">{others.join(', ')}</span>
         </p>
       ) : null}

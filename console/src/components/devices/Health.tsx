@@ -45,7 +45,7 @@ function tiles(health: Record<string, unknown>): Tile[] {
 export function HealthTiles({ device }: { device: Device }) {
   if (!device.health) {
     return (
-      <p className="m-0 text-[13px] text-subtle">
+      <p className="m-0 text-[14px] text-subtle">
         No health reports yet. The device publishes JSON on{' '}
         <span className="font-mono">
           {device.project}/{device.hardware_id}/health
@@ -59,9 +59,9 @@ export function HealthTiles({ device }: { device: Device }) {
     <section aria-label="Health" className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
       {list.map((t) => (
         <Card key={t.label} className="px-4 py-3.5">
-          <div className="text-[13px] capitalize text-subtle">{t.label}</div>
-          <div className="truncate text-[22px] font-extrabold text-heading">{t.value}</div>
-          {t.note ? <div className="text-[12px] text-muted-foreground">{t.note}</div> : null}
+          <div className="text-[14px] capitalize text-subtle">{t.label}</div>
+          <div className="truncate text-[22px] font-medium text-heading">{t.value}</div>
+          {t.note ? <div className="text-[13px] text-muted-foreground">{t.note}</div> : null}
         </Card>
       ))}
     </section>
@@ -84,12 +84,12 @@ export function ConnectionBar({ history }: { history: ConnectionHistory }) {
             <div
               key={i}
               title={`${s.online ? 'Connected' : 'Offline'} ${formatTime(s.from)}–${formatTime(s.to)}${s.reason ? ` (${s.reason})` : ''}`}
-              style={{ flex: Math.max(share, 0.004), background: s.online ? '#0E92AE' : '#F79009' }}
+              style={{ flex: Math.max(share, 0.004), background: s.online ? '#2B6A3F' : '#F79009' }}
             />
           )
         })}
       </div>
-      <div className="flex justify-between text-[12px] text-muted-foreground">
+      <div className="flex justify-between text-[13px] text-muted-foreground">
         <span>{formatWhen(history.from)}</span>
         {drops.length ? (
           <span>

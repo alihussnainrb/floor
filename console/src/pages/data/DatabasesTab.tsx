@@ -87,7 +87,7 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
         <CardTitle id="db-list">{scoped ? 'Database' : 'Databases'}</CardTitle>
         <div className="flex flex-wrap items-center gap-3">
           {s?.reachable && !scoped ? (
-            <span className="text-[13px] text-subtle">
+            <span className="text-[14px] text-subtle">
               {formatBytes(used)} used · {s.connections} of {s.max_connections} connections
             </span>
           ) : null}
@@ -114,12 +114,12 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
             </div>
           ) : null}
           {scoped && databases.length === 0 ? (
-            <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+            <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
               This project has no database yet. Create one when the product is ready to move to
               Floor.
             </p>
           ) : (
-            <Table stackBelow={860} className="text-[13px]">
+            <Table stackBelow={860} className="text-[14px]">
               <TableHeader>
                 <tr>
                   <TableHead>Database</TableHead>
@@ -136,7 +136,7 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
                 {databases.map((d) => (
                   <TableRow key={d.name} className={d.present === false ? 'bg-[#FFFBFA]' : ''}>
                     <TableCell>
-                      <span className="font-mono font-semibold" style={{ color: projectColor(d.project) }}>
+                      <span className="font-mono font-medium" style={{ color: projectColor(d.project) }}>
                         {d.name}
                       </span>{' '}
                       <span className="text-muted-foreground">· role {d.role}</span>
@@ -198,12 +198,12 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
             </Table>
           )}
           {scoped && databases.length > 0 ? (
-            <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-subtle">
+            <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-subtle">
               Backed up with the rest of Floor. See <Link to={paths.backups}>Backups</Link>.
             </p>
           ) : null}
           {!scoped && databases.length === 0 ? (
-            <p className="m-0 border-t border-divider px-5 py-4 text-[13px] text-subtle">
+            <p className="m-0 border-t border-divider px-5 py-4 text-[14px] text-subtle">
               No project databases yet. Products keep their current databases until they move to
               Floor; create one here when a product is ready.
             </p>
@@ -251,7 +251,7 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
         <CardTitle id="db-kv">{scoped ? 'Key-value and cache' : 'KV namespaces'}</CardTitle>
         <div className="flex flex-wrap items-center gap-3">
           {s?.reachable && s.used_memory_bytes !== null && !scoped ? (
-            <span className="text-[13px] text-subtle">
+            <span className="text-[14px] text-subtle">
               Valkey {s.version} · {formatBytes(s.used_memory_bytes)}
               {s.max_memory_bytes ? ` of ${formatBytes(s.max_memory_bytes)}` : ''}
             </span>
@@ -277,7 +277,7 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
       ) : namespaces.isPending ? (
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading namespaces…</p>
       ) : (
-        <Table stackBelow={600} className="text-[13px]">
+        <Table stackBelow={600} className="text-[14px]">
           <TableHeader>
             <tr>
               <TableHead>Namespace</TableHead>
@@ -295,7 +295,7 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
               const cache = caches.get(n.project)
               return (
                 <TableRow key={n.project}>
-                  <TableCell className="font-mono font-semibold" style={{ color: projectColor(n.project) }}>
+                  <TableCell className="font-mono font-medium" style={{ color: projectColor(n.project) }}>
                     {n.project}
                   </TableCell>
                   <TableCell>
@@ -342,7 +342,7 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
         </Table>
       )}
       {s && !s.configured ? (
-        <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-subtle">
+        <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-subtle">
           Project caches are off: set <span className="font-mono">data.valkey_url</span> in
           floord&apos;s config.
         </p>

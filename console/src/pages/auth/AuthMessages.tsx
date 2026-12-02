@@ -93,7 +93,7 @@ function Editor({ slug, kind, saved }: { slug: string; kind: Kind; saved: Messag
         {saved ? <Badge tone="brand">The product&apos;s own</Badge> : <Badge tone="neutral">Floor&apos;s wording</Badge>}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <p className="m-0 text-[13px] text-subtle">
+        <p className="m-0 text-[14px] text-subtle">
           {email ? 'An email from the project’s own address' : 'A WhatsApp message from the project’s number'}, in English, and
           in Urdu for people who chose it.
         </p>
@@ -119,7 +119,7 @@ function Editor({ slug, kind, saved }: { slug: string; kind: Kind; saved: Messag
           </Field>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-divider pt-4">
-          <span className="text-[13px] font-bold text-heading">Fills in</span>
+          <span className="text-[14px] font-medium text-heading">Fills in</span>
           {VARS.map((v) => (
             <code key={v} className="rounded-md bg-muted px-2 py-1 font-mono text-xs text-heading">
               {`{{${v}}}`}
@@ -204,14 +204,14 @@ export function AuthMessages() {
                 k.name === current?.name ? 'border-accent-border bg-accent' : 'border-border bg-white hover:bg-muted',
               )}
             >
-              <span className="text-sm font-extrabold text-heading">{k.title}</span>
-              <span className="text-xs text-subtle">
+              <span className="text-[15px] font-medium text-heading">{k.title}</span>
+              <span className="text-[13px] text-subtle">
                 {k.when}
                 {mine.some((t) => t.name === k.name) ? ' · its own' : ''}
               </span>
             </button>
           ))}
-          <p className="m-0 mt-1 text-xs text-subtle">Only the messages of methods that are on appear.</p>
+          <p className="m-0 mt-1 text-[13px] text-subtle">Only the messages of methods that are on appear.</p>
         </nav>
         {current ? (
           <Editor key={current.name} slug={slug} kind={current} saved={mine.find((t) => t.name === current.name)} />

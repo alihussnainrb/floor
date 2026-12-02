@@ -112,7 +112,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
           ) : rows.length === 0 ? (
             <p className="m-0 p-5 text-subtle">No users match these filters.</p>
           ) : (
-            <Table stackBelow={720} className="text-[13px]">
+            <Table stackBelow={720} className="text-[14px]">
               <TableHeader>
                 <tr>
                   <TableHead>User</TableHead>
@@ -129,8 +129,8 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
                         to={paths.person(u.id)}
                         className={
                           u.status === 'disabled'
-                            ? 'text-sm font-bold text-subtle no-underline hover:text-primary'
-                            : 'text-sm font-bold text-heading no-underline hover:text-primary'
+                            ? 'text-[15px] font-medium text-subtle no-underline hover:text-primary'
+                            : 'text-[15px] font-medium text-heading no-underline hover:text-primary'
                         }
                       >
                         {u.name}
@@ -164,7 +164,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
           )}
         </Card>
         {all.length > 0 ? (
-          <div className="text-[13px] text-muted-foreground">
+          <div className="text-[14px] text-muted-foreground">
             Showing {rows.length} of {all.length} users
           </div>
         ) : null}
@@ -172,7 +172,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
 
       <Card aria-labelledby="iu-orgs" className="flex-[1_1_300px] gap-3 px-5 py-[18px]">
         <div className="flex items-center justify-between">
-          <h2 id="iu-orgs" className="m-0 text-base font-bold">
+          <h2 id="iu-orgs" className="m-0 text-base font-medium">
             Organizations
           </h2>
           <Button variant="secondary" size="sm" onClick={() => setNewOrg(true)}>
@@ -192,8 +192,8 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
                     : '-mx-2 w-[calc(100%+1rem)] cursor-pointer rounded-md px-2 py-1 text-left hover:bg-muted'
                 }
               >
-                <div className="font-bold text-heading">{o.name}</div>
-                <div className="text-[13px] text-muted-foreground">
+                <div className="font-medium text-heading">{o.name}</div>
+                <div className="text-[14px] text-muted-foreground">
                   {o.users} user{o.users === 1 ? '' : 's'}
                   {o.projects.length ? ` · ${o.projects.join(', ')}` : ''}
                 </div>
@@ -201,7 +201,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
             </li>
           ))}
         </ul>
-        <Link to={paths.orgs} className="text-[13px] font-semibold text-primary">
+        <Link to={paths.orgs} className="text-[14px] font-medium text-primary">
           Manage organizations
         </Link>
       </Card>

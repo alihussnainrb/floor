@@ -74,16 +74,16 @@ function EndpointDetail({
 
   const subtitle =
     e.failed > 0 ? (
-      <div className="text-[13px] font-semibold text-destructive">
+      <div className="text-[14px] font-medium text-destructive">
         {e.failed} {e.failed === 1 ? 'delivery' : 'deliveries'} failed after 8 attempts; redeliver
         them from the delivery log
       </div>
     ) : e.retrying > 0 ? (
-      <div className="text-[13px] font-semibold text-warning">
+      <div className="text-[14px] font-medium text-warning">
         {e.retrying} {e.retrying === 1 ? 'delivery' : 'deliveries'} retrying
       </div>
     ) : (
-      <div className="text-[13px] text-subtle">
+      <div className="text-[14px] text-subtle">
         {e.description || 'No description'} · added by {e.created_by}
       </div>
     )
@@ -95,7 +95,7 @@ function EndpointDetail({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 id="we-detail" className="m-0 text-base font-bold break-all text-heading">
+          <h2 id="we-detail" className="m-0 text-base font-medium break-all text-heading">
             {shortUrl(e.url)}
           </h2>
           {subtitle}
@@ -117,7 +117,7 @@ function EndpointDetail({
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <span className="text-[13px] font-semibold text-heading">Signing secret</span>
+        <span className="text-[14px] font-medium text-heading">Signing secret</span>
         <div className="flex gap-2">
           <code className="flex-1 rounded-md border border-border bg-background px-2.5 py-2 font-mono text-[13px]">
             whsec_••••••••{e.secret_hint}
@@ -126,7 +126,7 @@ function EndpointDetail({
             Rotate
           </Button>
         </div>
-        <span className="text-[12px] text-muted-foreground">
+        <span className="text-[13px] text-muted-foreground">
           Verify the <span className="font-mono">Floor-Signature</span> header with HMAC-SHA256.
         </span>
       </div>
@@ -141,7 +141,7 @@ function EndpointDetail({
         <SaveState m={events} />
       </div>
 
-      <div className="rounded-lg bg-background px-3 py-2.5 text-[13px] text-subtle">
+      <div className="rounded-lg bg-background px-3 py-2.5 text-[14px] text-subtle">
         Retries with backoff for 24 hours (8 attempts). After that the delivery is marked failed and
         can be redelivered by hand.
       </div>
@@ -187,11 +187,11 @@ function EndpointDetail({
         </Button>
       </div>
       {e.enabled ? null : (
-        <p id={`we-why-${e.id}`} className="-mt-2 m-0 text-[12px] text-muted-foreground">
+        <p id={`we-why-${e.id}`} className="-mt-2 m-0 text-[13px] text-muted-foreground">
           Enable the endpoint to send a test event.
         </p>
       )}
-      <p className="m-0 text-[12px] text-muted-foreground">
+      <p className="m-0 text-[13px] text-muted-foreground">
         Status: {health.label}. Created {formatWhen(e.created_at)}.
       </p>
 
@@ -270,7 +270,7 @@ export function EndpointsTab() {
 
       {endpoints.isSuccess && list.length === 0 ? (
         <Card className="flex flex-col items-start gap-3 px-6 py-8">
-          <h2 className="m-0 text-base font-bold">No endpoints yet</h2>
+          <h2 className="m-0 text-base font-medium">No endpoints yet</h2>
           <p className="m-0 max-w-[560px] text-subtle">
             Add {scoped ? 'the backend' : 'a product backend'}&apos;s URL and Floor will post device events to it, signed and
             retried. Use <span className="font-mono">floor webhooks receive</span> to try it locally.
@@ -339,7 +339,7 @@ export function EndpointsTab() {
                       </TableCell>
                       <TableCell
                         className={cn(
-                          rate !== null && rate < 95 ? 'font-semibold text-destructive' : '',
+                          rate !== null && rate < 95 ? 'font-medium text-destructive' : '',
                           rate === null ? 'text-muted-foreground' : '',
                         )}
                       >

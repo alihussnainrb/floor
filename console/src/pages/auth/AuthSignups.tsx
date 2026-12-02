@@ -83,10 +83,10 @@ export function AuthSignups() {
                   s.signup === m.value ? 'border-2 border-primary bg-accent' : 'border border-input bg-white hover:bg-muted',
                 )}
               >
-                <span className={cn('text-[15px] font-extrabold', s.signup === m.value ? 'text-accent-foreground' : 'text-heading')}>
+                <span className={cn('text-[15px] font-medium', s.signup === m.value ? 'text-accent-foreground' : 'text-heading')}>
                   {m.title}
                 </span>
-                <span className="text-[13px] text-subtle">{m.body}</span>
+                <span className="text-[14px] text-subtle">{m.body}</span>
               </button>
             ))}
           </div>
@@ -106,7 +106,7 @@ export function AuthSignups() {
           ) : null}
           <div className="flex flex-wrap gap-6 border-t border-divider pt-4">
             <div className="flex min-w-[260px] flex-col gap-1.5">
-              <label htmlFor="as-role" className="font-semibold text-heading">
+              <label htmlFor="as-role" className="font-medium text-heading">
                 A new account&apos;s role
               </label>
               <Select
@@ -120,7 +120,7 @@ export function AuthSignups() {
               />
             </div>
             <div className="flex min-w-[200px] flex-col gap-1.5">
-              <label htmlFor="as-invite" className="font-semibold text-heading">
+              <label htmlFor="as-invite" className="font-medium text-heading">
                 Invites last
               </label>
               <Select
@@ -141,7 +141,7 @@ export function AuthSignups() {
         <CardContent className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="as-days" className="font-semibold text-heading">
+              <label htmlFor="as-days" className="font-medium text-heading">
                 Stay signed in for
               </label>
               <Select
@@ -150,10 +150,10 @@ export function AuthSignups() {
                 onValueChange={(v) => d.change((x) => ((x.session_days = Number(v)), x))}
                 options={[1, 7, 14, 30, 90, 365].map((n) => ({ value: String(n), label: n === 1 ? '1 day' : `${n} days` }))}
               />
-              <span className="text-xs text-subtle">Refreshed while they use it</span>
+              <span className="text-[13px] text-subtle">Refreshed while they use it</span>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="as-idle" className="font-semibold text-heading">
+              <label htmlFor="as-idle" className="font-medium text-heading">
                 Sign out when idle for
               </label>
               <Select
@@ -168,10 +168,10 @@ export function AuthSignups() {
                   { value: '1440', label: '1 day' },
                 ]}
               />
-              <span className="text-xs text-subtle">8 hours suits a shared gate tablet</span>
+              <span className="text-[13px] text-subtle">8 hours suits a shared gate tablet</span>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="as-access" className="font-semibold text-heading">
+              <label htmlFor="as-access" className="font-medium text-heading">
                 Access tokens last
               </label>
               <Select
@@ -180,15 +180,15 @@ export function AuthSignups() {
                 onValueChange={(v) => d.change((x) => ((x.access_minutes = Number(v)), x))}
                 options={[15, 30, 60, 240].map((n) => ({ value: String(n), label: n < 60 ? `${n} minutes` : n === 60 ? '1 hour' : `${n / 60} hours` }))}
               />
-              <span className="text-xs text-subtle">What the backend checks</span>
+              <span className="text-[13px] text-subtle">What the backend checks</span>
             </div>
           </div>
           <div className="flex items-center gap-4 border-t border-divider pt-4">
             <div className="flex flex-1 flex-col gap-0.5">
-              <span id="as-single" className="text-sm font-extrabold text-heading">
+              <span id="as-single" className="text-[15px] font-medium text-heading">
                 One device at a time
               </span>
-              <span className="text-[13px] text-subtle">Signing in somewhere new signs them out elsewhere.</span>
+              <span className="text-[14px] text-subtle">Signing in somewhere new signs them out elsewhere.</span>
             </div>
             <Switch
               checked={s.single_session}
@@ -203,17 +203,17 @@ export function AuthSignups() {
         <CardHeader>
           <CardTitle id="as-guard">Guard against guessing</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-4 text-sm sm:grid-cols-3">
+        <CardContent className="grid gap-4 text-[15px] sm:grid-cols-3">
           <div className="flex flex-col gap-1">
-            <span className="font-extrabold text-heading">5 wrong passwords</span>
+            <span className="font-medium text-heading">5 wrong passwords</span>
             <span className="text-subtle">lock that account for 15 minutes</span>
           </div>
           <div className="flex flex-col gap-1">
-            <span className="font-extrabold text-heading">3 codes an hour</span>
+            <span className="font-medium text-heading">3 codes an hour</span>
             <span className="text-subtle">per email or phone number</span>
           </div>
           <div className="flex flex-col gap-1">
-            <span className="font-extrabold text-heading">30 sign-ins a minute</span>
+            <span className="font-medium text-heading">30 sign-ins a minute</span>
             <span className="text-subtle">from one address</span>
           </div>
         </CardContent>

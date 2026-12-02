@@ -176,13 +176,13 @@ function AddClientDialog({
                 </Field>
               </>
             ) : (
-              <p className="m-0 text-[13px] text-subtle">
+              <p className="m-0 text-[14px] text-subtle">
                 Floor generates a secret and shows it once. The backend exchanges it for short-lived
                 access tokens with the client credentials grant.
               </p>
             )}
             {create.error ? (
-              <p className="m-0 text-[13px] text-destructive" role="alert">
+              <p className="m-0 text-[14px] text-destructive" role="alert">
                 {errorMessage(create.error)}
               </p>
             ) : null}
@@ -222,7 +222,7 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
         {clients.error ? (
           <p className="m-0 text-destructive">{errorMessage(clients.error)}</p>
         ) : list.length === 0 && !clients.isPending ? (
-          <p className="m-0 text-[13px] text-subtle">
+          <p className="m-0 text-[14px] text-subtle">
             No clients yet. Add the product's dashboard so its users sign in with InLights accounts.
           </p>
         ) : (
@@ -230,7 +230,7 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
             {list.map((c) => (
               <li key={c.id} className="border-b border-divider py-2.5 last:border-b-0">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-heading">{c.client_id}</span>
+                  <span className="font-medium text-heading">{c.client_id}</span>
                   <div className="flex items-center gap-1">
                     <Badge tone="neutral" className="border-transparent font-normal">
                       {kindLabel[c.kind]}
@@ -242,7 +242,7 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
                           const res = await rotate.mutateAsync(c.client_id).catch(() => null)
                           if (res) setRotated({ client: c.client_id, secret: res.secret })
                         }}
-                        className="cursor-pointer rounded-sm px-2 py-1 text-[13px] font-semibold text-primary hover:bg-accent"
+                        className="cursor-pointer rounded-sm px-2 py-1 text-[14px] font-medium text-primary hover:bg-accent"
                       >
                         New secret
                       </button>
@@ -250,7 +250,7 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
                     <button
                       type="button"
                       onClick={() => setDeleting(c)}
-                      className="cursor-pointer rounded-sm px-2 py-1 text-[13px] font-semibold text-destructive hover:bg-destructive-bg"
+                      className="cursor-pointer rounded-sm px-2 py-1 text-[14px] font-medium text-destructive hover:bg-destructive-bg"
                     >
                       Delete
                     </button>
@@ -263,7 +263,7 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
             ))}
           </ul>
         )}
-        <p className="m-0 text-[13px] text-muted-foreground">
+        <p className="m-0 text-[14px] text-muted-foreground">
           Issuer <span className="font-mono">{window.location.origin}</span> · discovery at{' '}
           <span className="font-mono">/.well-known/openid-configuration</span>
         </p>

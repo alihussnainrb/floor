@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
-import { MobileBar, Sidebar } from '@/components/layout/Sidebar'
+import { FolderTabs } from '@/components/layout/FolderTabs'
+import { CapsuleRail, MobileBar, ScopeCrumb } from '@/components/layout/Sidebar'
 import { useMediaQuery } from '@/lib/media'
-import { floorGroups, projectGroups } from '@/lib/nav'
+import { type NavItem, activeGroup, floorGroups, projectGroups, under } from '@/lib/nav'
 import { paths } from '@/lib/paths'
 import { useScopedProject } from '@/lib/scope'
 import { cn } from '@/lib/utils'
@@ -70,36 +71,22 @@ function useShortcuts(openPalette: () => void, slug: string | undefined) {
 function MissingProject({ slug }: { slug: string }) {
   return (
     <div className="flex flex-col items-start gap-3 py-10">
-      <h1 className="m-0 text-2xl font-extrabold text-ink">There's no project “{slug}”</h1>
+      <h1 className="m-0 text-2xl font-medium text-ink">There's no project “{slug}”</h1>
       <p className="m-0 text-subtle">It may have been deleted, or the link has a typo.</p>
-      <Link to={paths.home} className="font-bold no-underline">
+      <Link to={paths.home} className="font-medium no-underline">
         Back to Floor
       </Link>
     </div>
   )
 }
 
-const FOLDED_KEY = 'floor.sidebar.folded'
-
-/** Whether the wide-screen sidebar is folded to icons, remembered in this browser. */
-function useFolded(): [boolean, (folded: boolean) => void] {
-  const [folded, setFolded] = useState(() => {
-    try {
-      return localStorage.getItem(FOLDED_KEY) === '1'
-    } catch {
-      return false
-    }
+/** The page you're on within its group: the longest page path above it, or -1. */
+function currentTab(items: NavItem[], pathname: string) {
+  let best = -1
+  items.forEach((it, i) => {
+    if (under(pathname, { ...it, end: false }) && (best < 0 || it.to.length > items[best].to.length)) best = i
   })
-  const set = (f: boolean) => {
-    setFolded(f)
-    try {
-      if (f) localStorage.setItem(FOLDED_KEY, '1')
-      else localStorage.removeItem(FOLDED_KEY)
-    } catch {
-      // Private window or blocked storage: it just isn't remembered.
-    }
-  }
-  return [folded, set]
+  return best
 }
 
 export function AppShell() {
@@ -110,32 +97,52 @@ export function AppShell() {
   const openPalette = useCallback(() => setPaletteOpen(true), [])
   useShortcuts(openPalette, slug)
   const wide = useMediaQuery('(min-width: 1024px)')
-  const [folded, setFolded] = useFolded()
   // The live map uses the whole width; other pages keep a readable column.
   const { pathname } = useLocation()
   const fullWidth = slug !== undefined && pathname === paths.map(slug)
+  const group = missing ? undefined : activeGroup(groups, pathname)
+  const tab = group ? currentTab(group.items, pathname) : -1
+
+  const page: ReactNode =
+    missing && slug ? (
+      <MissingProject slug={slug} />
+    ) : (
+      <main className="flex min-w-0 flex-col gap-6">
+        {project?.parent ? (
+          <p className="m-0 rounded-[16px] border border-warning-border bg-warning-bg px-[18px] py-3.5 text-[15px] text-warning-ink">
+            <b className="font-medium">This is {project.environment}.</b> It has its own database, devices, files and secrets.
+            Nothing here touches production.
+          </p>
+        ) : null}
+        {/* A new project starts its pages afresh: filters and open panels don't carry over. */}
+        <Outlet key={slug ?? 'floor'} />
+      </main>
+    )
+
+  if (!wide) {
+    return (
+      <div className="flex min-h-screen flex-col">
+        <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} />
+        <div className="m-2 flex-1 rounded-[22px] bg-card px-4 pt-5 pb-10 sm:px-6">{page}</div>
+        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      </div>
+    )
+  }
 
   return (
-    <div className="flex min-h-screen bg-background">
-      {/* A new scope starts its menu afresh: which groups are open doesn't carry over. */}
-      {wide ? <Sidebar key={slug ?? 'floor'} scope={scope} folded={folded} onFold={setFolded} onSearch={openPalette} /> : null}
+    <div className="flex min-h-screen gap-3 p-3">
+      <CapsuleRail key={slug ?? 'floor'} scope={scope} onSearch={openPalette} />
       <div className="flex min-w-0 flex-1 flex-col">
-        {wide ? null : <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} />}
-        <div className={cn('mx-auto w-full px-4 pt-6 pb-12 sm:px-6 lg:px-8', fullWidth ? null : 'max-w-[1240px]')}>
-          {missing && slug ? (
-            <MissingProject slug={slug} />
-          ) : (
-            <main className="flex min-w-0 flex-col gap-6">
-              {project?.parent ? (
-                <p className="m-0 rounded-[14px] border border-warning-border bg-warning-bg px-[18px] py-3.5 text-sm text-warning-ink">
-                  <b>This is {project.environment}.</b> It has its own database, devices, files and secrets. Nothing here
-                  touches production.
-                </p>
-              ) : null}
-              {/* A new project starts its pages afresh: filters and open panels don't carry over. */}
-              <Outlet key={slug ?? 'floor'} />
-            </main>
-          )}
+        {group ? (
+          <FolderTabs label={group.label} items={group.items} current={tab} after={<ScopeCrumb scope={scope} />} />
+        ) : (
+          <div className="flex">
+            <ScopeCrumb scope={scope} />
+          </div>
+        )}
+        {/* The panel: borderless and white, so the current tab runs into it. */}
+        <div className={cn('flex-1 rounded-[22px] bg-card px-8 pt-7 pb-12', group && tab === 0 && 'rounded-tl-none')}>
+          <div className={cn('mx-auto w-full', fullWidth ? null : 'max-w-[1240px]')}>{page}</div>
         </div>
       </div>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

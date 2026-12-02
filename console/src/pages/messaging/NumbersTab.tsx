@@ -115,7 +115,7 @@ export function NumbersTab() {
       ) : null}
       {numbers.isSuccess && all.length === 0 ? (
         <Card className="flex flex-col items-start gap-3 px-6 py-8">
-          <h2 className="m-0 text-base font-bold">No WhatsApp numbers yet</h2>
+          <h2 className="m-0 text-base font-medium">No WhatsApp numbers yet</h2>
           <p className="m-0 max-w-[600px] text-subtle">
             Link a phone with a dedicated SIM by scanning a QR code or typing a pairing code. Floor warms it
             up over 14 days, then {scoped ? 'this project sends' : 'products send'} through it with the
@@ -163,7 +163,7 @@ export function NumbersTab() {
                       <div className={`font-mono text-[13px] font-medium ${n.phone ? 'text-heading' : 'text-subtle'}`}>
                         {formatPhone(n.phone) ?? 'Not linked yet'}
                       </div>
-                      <div className="text-[13px] text-muted-foreground">
+                      <div className="text-[14px] text-muted-foreground">
                         {n.label}
                         {scoped && n.role === 'backup' ? ' · backup' : null}
                       </div>

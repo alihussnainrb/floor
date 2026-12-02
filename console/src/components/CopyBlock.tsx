@@ -21,7 +21,7 @@ export function CopyBlock({ text, label }: { text: string; label: string }) {
             // clipboard blocked: the text is selectable
           }
         }}
-        className="absolute top-2 right-2 flex cursor-pointer items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-xs font-semibold text-white hover:bg-white/20"
+        className="absolute top-2 right-2 flex cursor-pointer items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[13px] font-medium text-white hover:bg-white/20"
       >
         {copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
         {copied ? 'Copied' : 'Copy'}

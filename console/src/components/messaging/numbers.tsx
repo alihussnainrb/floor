@@ -108,7 +108,7 @@ export function NumberBadge({ n, withNote = false }: { n: WhatsappNumber; withNo
           />
         </div>
       ) : null}
-      {note ? <div className="mt-1 text-[13px] text-muted-foreground">{note}</div> : null}
+      {note ? <div className="mt-1 text-[14px] text-muted-foreground">{note}</div> : null}
     </div>
   )
 }
@@ -129,11 +129,11 @@ export function formatPhone(phone?: string | null) {
 function Steps({ current }: { current: 0 | 1 | 2 }) {
   const steps = ['Details', 'Link phone', 'Warm-up']
   return (
-    <ol className="m-0 grid list-none grid-cols-3 gap-2 p-0 text-[13px]">
+    <ol className="m-0 grid list-none grid-cols-3 gap-2 p-0 text-[14px]">
       {steps.map((s, i) => (
         <li key={s} className="flex flex-col gap-1.5" aria-current={i === current ? 'step' : undefined}>
           <div className={cn('h-1 rounded-sm', i <= current ? 'bg-brand' : 'bg-border')} />
-          <span className={i === current ? 'font-bold text-heading' : 'text-subtle'}>{s}</span>
+          <span className={i === current ? 'font-medium text-heading' : 'text-subtle'}>{s}</span>
         </li>
       ))}
     </ol>
@@ -162,7 +162,7 @@ function SegmentTabs<T extends string>({
           onClick={() => onChange(o.value)}
           className={cn(
             'min-h-10 cursor-pointer rounded-md border-0 font-[inherit]',
-            value === o.value ? 'bg-white font-bold text-heading shadow-sm' : 'bg-transparent text-subtle',
+            value === o.value ? 'bg-white font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'bg-transparent text-subtle',
           )}
         >
           {o.label}
@@ -202,11 +202,11 @@ function LinkStep({ n, onLinked }: { n: WhatsappNumber; onLinked: () => void }) 
             {link.data?.qr ? (
               <img src={link.data.qr} alt="QR code to link the phone" className="size-[200px] [image-rendering:pixelated]" />
             ) : (
-              <div className="flex size-[200px] items-center justify-center rounded-lg bg-background text-center text-[13px] text-subtle">
+              <div className="flex size-[200px] items-center justify-center rounded-lg bg-background text-center text-[14px] text-subtle">
                 {link.error ? errorMessage(link.error) : 'Getting a code from OpenWA…'}
               </div>
             )}
-            <div className="flex items-center gap-2 text-[13px] text-subtle">
+            <div className="flex items-center gap-2 text-[14px] text-subtle">
               <span className="size-2 rounded-full bg-brand" aria-hidden="true" />
               {link.data?.link_status === 'authenticating' ? 'Linking…' : 'Waiting for scan · the code refreshes on its own'}
             </div>
@@ -238,23 +238,23 @@ function LinkStep({ n, onLinked }: { n: WhatsappNumber; onLinked: () => void }) 
           {pairing.error ? <Alert tone="danger">{errorMessage(pairing.error)}</Alert> : null}
           {code ? (
             <div className="flex flex-col items-center gap-2.5 rounded-xl border border-accent-border bg-[#F3FAFC] px-3 py-5">
-              <span className="text-[13px] text-subtle">Type this code on the phone</span>
+              <span className="text-[14px] text-subtle">Type this code on the phone</span>
               <div className="flex gap-1.5 font-mono text-[26px] font-medium text-navy" aria-label={`Pairing code ${code}`}>
                 <span className="rounded-md border border-accent-border bg-white px-1.5">{code.slice(0, 4)}</span>
                 <span className="self-center text-muted-foreground">–</span>
                 <span className="rounded-md border border-accent-border bg-white px-1.5">{code.slice(4)}</span>
               </div>
-              <span className="text-[13px] font-semibold text-accent-foreground">Waiting for the phone</span>
+              <span className="text-[14px] font-medium text-accent-foreground">Waiting for the phone</span>
             </div>
           ) : null}
-          <ol className="m-0 flex flex-col gap-1.5 pl-5 text-[13px] text-foreground">
+          <ol className="m-0 flex flex-col gap-1.5 pl-5 text-[14px] text-foreground">
             <li>Open WhatsApp on that phone.</li>
             <li>Settings, then Linked devices, then Link a device.</li>
             <li>Tap &ldquo;Link with phone number instead&rdquo; and type the code.</li>
           </ol>
         </>
       )}
-      <p className="m-0 text-[13px] text-subtle">
+      <p className="m-0 text-[14px] text-subtle">
         After linking, the number warms up for 14 days: 20 messages on day 1, rising to its full cap,
         so WhatsApp is less likely to flag it.
       </p>
@@ -275,7 +275,7 @@ function WarmupChart({ day }: { day?: number | null }) {
           />
         ))}
       </div>
-      <div className="flex justify-between text-[12px] text-muted-foreground">
+      <div className="flex justify-between text-[13px] text-muted-foreground">
         <span>Day 1 · {WARMUP[0]}</span>
         <span>Day 7 · {WARMUP[6]}</span>
         <span>Day 14 · {max} a day</span>
@@ -434,7 +434,7 @@ export function AddNumberSheet({
 
         {n && step === 'link' ? (
           <>
-            <div className="rounded-[10px] border border-divider bg-background px-3.5 py-3 text-[13px] leading-relaxed">
+            <div className="rounded-[10px] border border-divider bg-background px-3.5 py-3 text-[14px] leading-relaxed">
               <div><span className="text-muted-foreground">Label</span> {n.label}</div>
               {scoped ? null : (
                 <div><span className="text-muted-foreground">Project</span> {projectName(n.project) ?? 'Not assigned yet'}</div>
@@ -451,20 +451,20 @@ export function AddNumberSheet({
               <span className="flex size-16 items-center justify-center rounded-full bg-accent">
                 <CheckIcon className="size-8 text-primary" strokeWidth={2.4} aria-hidden="true" />
               </span>
-              <h3 className="m-0 text-xl font-extrabold">Phone linked</h3>
+              <h3 className="m-0 text-xl font-medium">Phone linked</h3>
               <p className="m-0 text-subtle">
                 <span className="font-mono text-heading">{formatPhone(n.phone)}</span> is connected to Floor
                 {n.project && !scoped ? <> and assigned to {projectName(n.project)}</> : null}.
               </p>
             </div>
-            <dl className="m-0 grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 rounded-[10px] bg-background p-3.5 text-[13px]">
+            <dl className="m-0 grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 rounded-[10px] bg-background p-3.5 text-[14px]">
               <dt className="text-muted-foreground">Label</dt><dd className="m-0">{n.label}</dd>
               {n.push_name ? (<><dt className="text-muted-foreground">WhatsApp name</dt><dd className="m-0">{n.push_name}</dd></>) : null}
               <dt className="text-muted-foreground">Session</dt><dd className="m-0 font-mono">{n.session}</dd>
               <dt className="text-muted-foreground">Engine</dt><dd className="m-0">OpenWA · Baileys</dd>
               {n.linked_at ? (<><dt className="text-muted-foreground">Linked at</dt><dd className="m-0">{formatWhen(n.linked_at)} PKT</dd></>) : null}
             </dl>
-            <p className="m-0 text-[13px] text-subtle">
+            <p className="m-0 text-[14px] text-subtle">
               Keep the phone charged and online. If it stays offline for 14 days WhatsApp unlinks Floor,
               and you&apos;ll need to link it again.
             </p>
@@ -483,8 +483,8 @@ export function AddNumberSheet({
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-[10px] bg-background p-2.5">
-      <div className="text-[12px] text-muted-foreground">{label}</div>
-      <div className="text-xl font-extrabold text-heading">{value}</div>
+      <div className="text-[13px] text-muted-foreground">{label}</div>
+      <div className="text-xl font-medium text-heading">{value}</div>
     </div>
   )
 }
@@ -589,8 +589,8 @@ export function NumberSheet({ n, open, onOpenChange }: { n: WhatsappNumber | und
 
         {['connected', 'warming', 'active', 'paused'].includes(n.status) ? (
           <div>
-            <div className="flex justify-between text-[13px]">
-              <span className="font-semibold text-heading">Sent today</span>
+            <div className="flex justify-between text-[14px]">
+              <span className="font-medium text-heading">Sent today</span>
               <span>
                 <strong className="text-heading">{n.sent_today}</strong> of {n.cap_today.toLocaleString('en-US')}
               </span>
@@ -598,7 +598,7 @@ export function NumberSheet({ n, open, onOpenChange }: { n: WhatsappNumber | und
             <div className="mt-1.5 h-2 rounded bg-divider">
               <div className={cn('h-full rounded', n.status === 'warming' ? 'bg-[#F79009]' : 'bg-brand')} style={{ width: `${used}%` }} />
             </div>
-            <div className="mt-1 text-[12px] text-muted-foreground">
+            <div className="mt-1 text-[13px] text-muted-foreground">
               {n.status === 'warming' && n.warmup_day && n.warmup_day < WARMUP.length
                 ? `Extra sends wait in the queue until tomorrow (cap ${WARMUP[n.warmup_day].toLocaleString('en-US')})`
                 : 'Extra sends wait in the queue until midnight'}
@@ -612,7 +612,7 @@ export function NumberSheet({ n, open, onOpenChange }: { n: WhatsappNumber | und
           <Stat label="Replies, 7 days" value={pct(n.replies_7d, n.sent_7d)} />
           <Stat label="Failed, 7 days" value={String(n.failed_7d)} />
         </div>
-        <div className="rounded-[10px] border border-accent-border bg-[#F3FAFC] p-3 text-[13px] text-subtle">
+        <div className="rounded-[10px] border border-accent-border bg-[#F3FAFC] p-3 text-[14px] text-subtle">
           Replies help: people answering the number&apos;s messages tells WhatsApp it is wanted.
         </div>
         {n.last_error && ['reconnecting', 'disconnected', 'logged_out', 'banned'].includes(n.status) ? (

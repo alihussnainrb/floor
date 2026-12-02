@@ -30,7 +30,7 @@ function ExtensionList({
 }) {
   return (
     <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-      <legend className="mb-1.5 text-[13px] font-semibold text-heading">Extensions</legend>
+      <legend className="mb-1.5 text-[14px] font-medium text-heading">Extensions</legend>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">
         {extensions.map((e) => {
           const has = installed.includes(e.name)
@@ -54,9 +54,9 @@ function ExtensionList({
                 htmlFor={id}
                 className={unavailable || has ? 'text-muted-foreground' : 'cursor-pointer'}
               >
-                <span className="font-semibold text-heading">{e.label}</span>
+                <span className="font-medium text-heading">{e.label}</span>
                 <br />
-                <span className="text-[12px]">
+                <span className="text-[13px]">
                   {has ? 'Installed' : unavailable ? 'Not on this server' : `${e.name} ${e.version}`}
                 </span>
               </label>
@@ -159,14 +159,14 @@ export function CreateDatabaseDialog({
             </Field>
           </div>
           {project ? (
-            <p className="m-0 text-[13px] text-subtle">
+            <p className="m-0 text-[14px] text-subtle">
               Database <span className="font-mono text-heading">{project}</span>, role{' '}
               <span className="font-mono text-heading">{project}_app</span>
             </p>
           ) : null}
           <ExtensionList extensions={extensions} chosen={chosen} onChange={setChosen} />
           {create.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(create.error)}
             </p>
           ) : null}
@@ -251,7 +251,7 @@ export function EditDatabaseDialog({
             onChange={setChosen}
           />
           {update.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(update.error)}
             </p>
           ) : null}

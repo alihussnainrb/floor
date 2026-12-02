@@ -4,8 +4,8 @@ import { cn } from '@/lib/utils'
 export { projectColor } from '@/lib/colors'
 
 const sizes = {
-  sm: 'size-[22px] rounded-[6px] text-[10px]',
-  md: 'size-[34px] rounded-md text-xs',
+  sm: 'size-[22px] rounded-[6px] text-[11px]',
+  md: 'size-[34px] rounded-md text-[13px]',
   lg: 'size-12 rounded-xl text-[15px]',
 }
 

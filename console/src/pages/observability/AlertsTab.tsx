@@ -47,8 +47,8 @@ function ActiveAlert({ alert }: { alert: Alert }) {
         <Badge tone={critical ? 'danger' : 'warning'}>{critical ? 'Critical' : 'Warning'}</Badge>
       )}
       <div className="min-w-0 flex-[1_1_360px]">
-        <div className="font-bold text-heading">{alert.summary}</div>
-        <div className="text-[13px] text-muted-foreground">
+        <div className="font-medium text-heading">{alert.summary}</div>
+        <div className="text-[14px] text-muted-foreground">
           {[
             alert.rule,
             labelLine(alert),
@@ -59,7 +59,7 @@ function ActiveAlert({ alert }: { alert: Alert }) {
             .filter(Boolean)
             .join(' · ')}
         </div>
-        {act.error ? <div className="text-[13px] text-destructive">{errorMessage(act.error)}</div> : null}
+        {act.error ? <div className="text-[14px] text-destructive">{errorMessage(act.error)}</div> : null}
       </div>
       <div className="flex gap-2">
         {!silenced ? (
@@ -193,7 +193,7 @@ function RuleDialog({
           <Field label="Description" htmlFor="ar-desc">
             <Input id="ar-desc" value={f.description} onChange={(e) => set('description', e.target.value)} />
           </Field>
-          <div className="flex flex-col gap-3 text-[13px]">
+          <div className="flex flex-col gap-3 text-[14px]">
             {(
               [
                 ['notify_ops', 'Message ops', 'WhatsApp and email to the recipients in floord’s [alerts] config.'],
@@ -204,14 +204,14 @@ function RuleDialog({
               <label key={k} className="flex items-center gap-3">
                 <Switch checked={f[k]} onCheckedChange={(v) => set(k, v)} />
                 <span>
-                  <span className="font-semibold text-heading">{label}</span>
+                  <span className="font-medium text-heading">{label}</span>
                   <span className="block text-muted-foreground">{hint}</span>
                 </span>
               </label>
             ))}
           </div>
           {put.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(put.error)}
             </p>
           ) : null}
@@ -270,13 +270,13 @@ export function AlertsTab() {
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         {slug ? (
-          <p className="m-0 max-w-[640px] text-[13px] text-subtle">
+          <p className="m-0 max-w-[640px] text-[14px] text-subtle">
             Alerts about {slug}: the ones whose series have project {slug}. They go to the ops recipients and to this
             project's webhooks.
           </p>
         ) : (
           <>
-            <p className="m-0 max-w-[640px] text-[13px] text-subtle">
+            <p className="m-0 max-w-[640px] text-[14px] text-subtle">
               Alerts go to the ops recipients through Floor's own messaging, and to each product's webhooks.
             </p>
             <Button onClick={() => setCreating(true)}>New alert rule</Button>
@@ -289,11 +289,11 @@ export function AlertsTab() {
       ) : null}
 
       <section aria-labelledby="oa-firing" className="flex flex-col gap-2.5">
-        <h2 id="oa-firing" className="m-0 text-base font-bold text-heading">
+        <h2 id="oa-firing" className="m-0 text-base font-medium text-heading">
           Firing now
         </h2>
         {active.length === 0 ? (
-          <Card className="px-4 py-3.5 text-[13px] text-subtle">Nothing is firing.</Card>
+          <Card className="px-4 py-3.5 text-[14px] text-subtle">Nothing is firing.</Card>
         ) : (
           active.map((a) => <ActiveAlert key={a.id} alert={a} />)
         )}
@@ -305,9 +305,9 @@ export function AlertsTab() {
             <div>
               <CardTitle id="oa-rules">Rules</CardTitle>
               {slug ? (
-                <p className="m-0 mt-0.5 text-[13px] text-muted-foreground">
+                <p className="m-0 mt-0.5 text-[14px] text-muted-foreground">
                   Shared across Floor: each rule watches every project. Change them in{' '}
-                  <Link to={paths.watchAlerts} className="font-semibold text-primary">
+                  <Link to={paths.watchAlerts} className="font-medium text-primary">
                     Floor's alerts
                   </Link>
                   .
@@ -315,8 +315,8 @@ export function AlertsTab() {
               ) : null}
             </div>
           </CardHeader>
-          {put.error ? <p className="m-0 px-5 text-[13px] text-destructive">{errorMessage(put.error)}</p> : null}
-          <Table stackBelow={760} className="text-[13px]">
+          {put.error ? <p className="m-0 px-5 text-[14px] text-destructive">{errorMessage(put.error)}</p> : null}
+          <Table stackBelow={760} className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Rule</TableHead>
@@ -335,7 +335,7 @@ export function AlertsTab() {
               {o.rules.map((r) => (
                 <TableRow key={r.id}>
                   <TableCell>
-                    <div className="font-semibold text-heading">{r.name}</div>
+                    <div className="font-medium text-heading">{r.name}</div>
                     {r.problem ? <div className="text-destructive">{r.problem}</div> : null}
                   </TableCell>
                   <TableCell className="font-mono break-all">
@@ -381,37 +381,37 @@ export function AlertsTab() {
         </Card>
 
         <Card aria-labelledby="oa-channels" className="flex flex-[1_1_300px] flex-col gap-2.5 px-5 py-4">
-          <h2 id="oa-channels" className="m-0 text-base font-bold text-heading">
+          <h2 id="oa-channels" className="m-0 text-base font-medium text-heading">
             Where alerts go
           </h2>
           {o.recipients.length && o.notify_project ? (
             o.recipients.map((r) => (
-              <div key={r} className="rounded-[10px] border border-divider px-3 py-2.5 text-[13px]">
-                <div className="font-bold text-heading">{r}</div>
+              <div key={r} className="rounded-[10px] border border-divider px-3 py-2.5 text-[14px]">
+                <div className="font-medium text-heading">{r}</div>
                 <div className="text-muted-foreground">sent by the {o.notify_project} project's senders</div>
               </div>
             ))
           ) : (
-            <div className="rounded-[10px] border border-warning-border bg-warning-bg px-3 py-2.5 text-[13px] text-warning-ink">
+            <div className="rounded-[10px] border border-warning-border bg-warning-bg px-3 py-2.5 text-[14px] text-warning-ink">
               No ops recipients yet: set <span className="font-mono">[alerts]</span> project, whatsapp_to and email_to in
               floord's config.
             </div>
           )}
-          <div className="rounded-[10px] border border-divider px-3 py-2.5 text-[13px]">
+          <div className="rounded-[10px] border border-divider px-3 py-2.5 text-[14px]">
             {slug ? (
-              <Link to={paths.webhooks(slug)} className="font-bold text-heading no-underline hover:text-primary">
+              <Link to={paths.webhooks(slug)} className="font-medium text-heading no-underline hover:text-primary">
                 This project's webhooks
               </Link>
             ) : (
-              <div className="font-bold text-heading">Project webhooks</div>
+              <div className="font-medium text-heading">Project webhooks</div>
             )}
             <div className="text-muted-foreground">
               alert.fired / alert.resolved {slug ? 'for rules that notify the project webhook' : 'to each product'}
             </div>
           </div>
           {recent.length ? (
-            <div className="flex flex-col gap-1 border-t border-divider pt-2.5 text-[13px]">
-              <div className="font-semibold text-heading">Resolved today</div>
+            <div className="flex flex-col gap-1 border-t border-divider pt-2.5 text-[14px]">
+              <div className="font-medium text-heading">Resolved today</div>
               {recent.slice(0, 6).map((a) => (
                 <div key={a.id} className="text-subtle">
                   {a.summary} <span className="text-muted-foreground">· {formatWhen(a.resolved_at!)}</span>

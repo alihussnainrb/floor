@@ -136,15 +136,15 @@ export function ClaimCodesDialog({
                 className="mt-0.5"
               />
               <label htmlFor="cc-auto" className="cursor-pointer">
-                <span className="font-semibold text-heading">Let in automatically</span>
+                <span className="font-medium text-heading">Let in automatically</span>
                 <br />
-                <span className="text-[13px] text-muted-foreground">
+                <span className="text-[14px] text-muted-foreground">
                   Each code works once. Leave off to check every device by its key fingerprint.
                 </span>
               </label>
             </div>
             {create.error ? (
-              <p className="m-0 text-[13px] text-destructive" role="alert">
+              <p className="m-0 text-[14px] text-destructive" role="alert">
                 {errorMessage(create.error)}
               </p>
             ) : null}

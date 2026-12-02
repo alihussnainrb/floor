@@ -28,8 +28,8 @@ export function Server() {
           {(ready.data?.checks ?? []).map((c) => (
             <li key={c.name} className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-5 py-2.5">
               <span className="flex flex-col">
-                <span className="font-bold text-heading capitalize">{c.name}</span>
-                {c.detail ? <span className="text-[13px] text-muted-foreground">{c.detail}</span> : null}
+                <span className="font-medium text-heading capitalize">{c.name}</span>
+                {c.detail ? <span className="text-[14px] text-muted-foreground">{c.detail}</span> : null}
               </span>
               <Badge tone={c.ok ? 'success' : 'danger'}>{c.ok ? 'Running' : 'Down'}</Badge>
             </li>
@@ -37,9 +37,9 @@ export function Server() {
           {(s?.services ?? []).map((svc) => (
             <li key={svc.name} className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-5 py-2.5">
               <span className="flex flex-col">
-                <span className="font-bold text-heading">{svc.name}</span>
-                {svc.detail ? <span className="text-[13px] text-muted-foreground">{svc.detail}</span> : null}
-                {svc.note ? <span className="text-[13px] text-subtle">{svc.note}</span> : null}
+                <span className="font-medium text-heading">{svc.name}</span>
+                {svc.detail ? <span className="text-[14px] text-muted-foreground">{svc.detail}</span> : null}
+                {svc.note ? <span className="text-[14px] text-subtle">{svc.note}</span> : null}
               </span>
               <Badge tone={TONE[svc.status]}>{LABEL[svc.status]}</Badge>
             </li>

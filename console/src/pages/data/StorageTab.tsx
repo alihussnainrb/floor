@@ -66,16 +66,16 @@ function BlobCard() {
     <Card aria-labelledby="ds-blob" className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-1.5">
         <div>
-          <h2 id="ds-blob" className="m-0 text-base font-bold text-heading">
+          <h2 id="ds-blob" className="m-0 text-base font-medium text-heading">
             {scoped ? 'Storage' : 'Blob storage'}
           </h2>
           {s?.configured && mine ? (
-            <div className="text-[13px] text-muted-foreground">
+            <div className="text-[14px] text-muted-foreground">
               <span className="font-mono">{mine.project}/</span> in {s.provider}
               {mine.bytes !== null ? ` · ${formatBytes(mine.bytes)} in ${(mine.objects ?? 0).toLocaleString()} files` : ''}
             </div>
           ) : s?.configured ? (
-            <div className="text-[13px] text-muted-foreground">
+            <div className="text-[14px] text-muted-foreground">
               {s.provider} · bucket <span className="font-mono">{s.bucket}</span>
               {s.total_bytes !== null ? ` · ${formatBytes(s.total_bytes)} in ${s.total_objects} files` : ''}
               {s.total_bytes !== null && s.provider.toLowerCase().includes('r2')
@@ -87,7 +87,7 @@ function BlobCard() {
         {s?.configured ? (
           <div className="flex items-center gap-3">
             {s.scanned_at ? (
-              <span className="text-[12px] text-muted-foreground">Counted {formatWhen(s.scanned_at)}</span>
+              <span className="text-[13px] text-muted-foreground">Counted {formatWhen(s.scanned_at)}</span>
             ) : null}
             <Button size="sm" variant="secondary" disabled={scan.isPending || !s.reachable} onClick={() => scan.mutate()}>
               <RefreshCwIcon className={`size-4 ${scan.isPending ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -101,7 +101,7 @@ function BlobCard() {
       ) : !s ? (
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading storage…</p>
       ) : !s.configured ? (
-        <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+        <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
           {scoped ? 'Floor has no file storage yet, so this project has nowhere to keep files. ' : ''}
           Blob storage is off: add a <span className="font-mono">[data.blob]</span> section to
           floord&apos;s config (R2, Garage or any S3-compatible store).
@@ -130,7 +130,7 @@ function BlobCard() {
               </div>
             </div>
           ) : null}
-          <Table stackBelow={640} className="text-[13px]">
+          <Table stackBelow={640} className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Prefix</TableHead>
@@ -145,7 +145,7 @@ function BlobCard() {
             <TableBody>
               {prefixes.map((p) => (
                 <TableRow key={p.project}>
-                  <TableCell className="font-mono font-semibold" style={{ color: projectColor(p.project) }}>
+                  <TableCell className="font-mono font-medium" style={{ color: projectColor(p.project) }}>
                     {p.project}/
                   </TableCell>
                   <TableCell>{p.bytes === null ? '—' : formatBytes(p.bytes)}</TableCell>
@@ -169,7 +169,7 @@ function BlobCard() {
             </TableBody>
           </Table>
           {s.total_bytes === null ? (
-            <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-subtle">
+            <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-subtle">
               Floor counts usage every 15 minutes; it hasn&apos;t counted yet.
             </p>
           ) : null}
@@ -190,7 +190,7 @@ function QueuesCard() {
   return (
     <Card aria-labelledby="ds-queues" className="min-w-0 overflow-hidden">
       <div className="px-5 pt-4 pb-1.5">
-        <h2 id="ds-queues" className="m-0 text-base font-bold text-heading">
+        <h2 id="ds-queues" className="m-0 text-base font-medium text-heading">
           Queues
         </h2>
       </div>
@@ -199,13 +199,13 @@ function QueuesCard() {
       ) : queues.isPending ? (
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading queues…</p>
       ) : list.length === 0 ? (
-        <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+        <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
           No jobs yet. Products add them with{' '}
           <span className="font-mono break-all">POST /v1/projects/{scoped ?? '<project>'}/queues/&lt;queue&gt;/jobs</span>{' '}
           and their workers claim them; schedules below add them on time.
         </p>
       ) : (
-        <Table stackBelow={460} className="text-[13px]">
+        <Table stackBelow={460} className="text-[14px]">
           <TableHeader>
             <tr>
               <TableHead>Queue</TableHead>
@@ -237,7 +237,7 @@ function QueuesCard() {
                   </span>
                 </TableCell>
                 <TableCell>{q.done_24h.toLocaleString()}</TableCell>
-                <TableCell className={q.failed > 0 ? 'font-semibold text-destructive' : ''}>{q.failed}</TableCell>
+                <TableCell className={q.failed > 0 ? 'font-medium text-destructive' : ''}>{q.failed}</TableCell>
                 <TableCell data-actions className="w-12 py-1.5 text-right">
                   <Button variant="ghost" size="sm" onClick={() => setOpen(q)}>
                     Jobs
@@ -293,7 +293,7 @@ function CronCard() {
   return (
     <Card aria-labelledby="ds-cron" className="min-w-0 overflow-hidden">
       <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-1.5">
-        <h2 id="ds-cron" className="m-0 text-base font-bold text-heading">
+        <h2 id="ds-cron" className="m-0 text-base font-medium text-heading">
           {scoped ? 'Schedules' : "Floor's own jobs"}
         </h2>
         {scoped ? (
@@ -304,7 +304,7 @@ function CronCard() {
         ) : null}
       </div>
       {error ? (
-        <p className="m-0 px-5 pb-2 text-[13px] text-destructive" role="alert">
+        <p className="m-0 px-5 pb-2 text-[14px] text-destructive" role="alert">
           {errorMessage(error)}
         </p>
       ) : null}
@@ -313,11 +313,11 @@ function CronCard() {
       ) : !data ? (
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading schedules…</p>
       ) : scoped && entries.length === 0 ? (
-        <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+        <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
           No schedules yet. A schedule puts a job on one of this project&apos;s queues at set times.
         </p>
       ) : (
-        <Table stackBelow={460} className="text-[13px]">
+        <Table stackBelow={460} className="text-[14px]">
           <TableHeader>
             <tr>
               <TableHead>Job</TableHead>
@@ -344,7 +344,7 @@ function CronCard() {
                 <TableCell>
                   {c.last_run_at ? (
                     <>
-                      <span className={`font-semibold ${lastRunTone(c.last_job_state)}`}>
+                      <span className={`font-medium ${lastRunTone(c.last_job_state)}`}>
                         {formatWhen(c.last_run_at)}
                       </span>
                       {c.last_job_state ? <span className="text-muted-foreground"> · {c.last_job_state}</span> : null}
@@ -384,7 +384,7 @@ function CronCard() {
                 <TableCell>
                   {t.last_finished_at ? (
                     <>
-                      <span className={`font-semibold ${t.ok === false ? 'text-destructive' : 'text-success'}`}>
+                      <span className={`font-medium ${t.ok === false ? 'text-destructive' : 'text-success'}`}>
                         {formatWhen(t.last_finished_at)}
                       </span>
                       {t.last_duration_ms !== null ? (

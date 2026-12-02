@@ -36,15 +36,15 @@ function Tile({
       to={to}
       className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-white p-[18px] text-foreground no-underline hover:border-accent-border"
     >
-      <span className="text-[13px] font-extrabold text-subtle">{label}</span>
-      <span className="text-[22px] font-extrabold text-ink">{children}</span>
-      {foot ? <span className="text-[13px] text-subtle">{foot}</span> : null}
+      <span className="text-[14px] font-medium text-subtle">{label}</span>
+      <span className="text-[22px] font-medium text-ink">{children}</span>
+      {foot ? <span className="text-[14px] text-subtle">{foot}</span> : null}
     </Link>
   )
 }
 
 const Small = ({ children }: { children: React.ReactNode }) => (
-  <span className="text-sm font-semibold text-muted-foreground">{children}</span>
+  <span className="text-[15px] font-medium text-muted-foreground">{children}</span>
 )
 
 /** A square per device: green online, grey offline, amber waiting to join. */
@@ -213,7 +213,7 @@ export function ProjectHome() {
         description={
           <span className="flex flex-wrap gap-x-2">
             {project?.hostnames[0] ? (
-              <a href={`https://${project.hostnames[0]}`} target="_blank" rel="noreferrer" className="font-semibold no-underline">
+              <a href={`https://${project.hostnames[0]}`} target="_blank" rel="noreferrer" className="font-medium no-underline">
                 {project.hostnames[0]}
               </a>
             ) : null}
@@ -250,15 +250,15 @@ export function ProjectHome() {
       <div className="flex flex-wrap items-start gap-5">
         <Card aria-labelledby="ph-happening" className="min-w-0 flex-[999_1_520px] px-[22px] pt-2 pb-3">
           <div className="flex items-center justify-between pt-3 pb-1.5">
-            <h2 id="ph-happening" className="m-0 text-base font-extrabold text-heading">
+            <h2 id="ph-happening" className="m-0 text-base font-medium text-heading">
               What&apos;s happening
             </h2>
-            <Link to={paths.logs(slug)} className="text-[13px] font-bold no-underline">
+            <Link to={paths.logs(slug)} className="text-[14px] font-medium no-underline">
               Logs
             </Link>
           </div>
           {happenings.length === 0 ? (
-            <p className="m-0 py-3 text-[13px] text-subtle">Quiet so far. Deploys, devices and messages show up here.</p>
+            <p className="m-0 py-3 text-[14px] text-subtle">Quiet so far. Deploys, devices and messages show up here.</p>
           ) : (
             <ul className="m-0 flex list-none flex-col p-0">
               {happenings.map((h, i) => (
@@ -270,7 +270,7 @@ export function ProjectHome() {
                       className="mt-[5px] size-2.5 shrink-0 rounded-full"
                       style={{ background: h.tone === 'project' ? color : toneColor[h.tone] }}
                     />
-                    <span className="flex min-w-0 flex-col gap-0.5 text-sm text-heading">
+                    <span className="flex min-w-0 flex-col gap-0.5 text-[15px] text-heading">
                       <span>{h.text}</span>
                       {h.sub ? <span className="truncate font-mono text-xs text-subtle">{h.sub}</span> : null}
                     </span>
@@ -282,11 +282,11 @@ export function ProjectHome() {
         </Card>
 
         <Card aria-labelledby="ph-needs" className="flex flex-[1_1_320px] flex-col gap-3.5 px-[22px] py-5">
-          <h2 id="ph-needs" className="m-0 text-base font-extrabold text-heading">
+          <h2 id="ph-needs" className="m-0 text-base font-medium text-heading">
             Needs you
           </h2>
           {needs.length === 0 ? (
-            <p className="m-0 text-[13px] text-subtle">Nothing right now.</p>
+            <p className="m-0 text-[14px] text-subtle">Nothing right now.</p>
           ) : (
             needs.map((n) => (
               <div
@@ -297,10 +297,10 @@ export function ProjectHome() {
                 )}
               >
                 <span className="flex min-w-0 flex-[1_1_180px] flex-col gap-0.5">
-                  <span className={cn('text-sm font-bold', n.urgent ? 'text-warning-ink' : 'text-heading')}>{n.text}</span>
-                  {n.sub ? <span className={cn('text-[13px]', n.urgent ? 'text-warning-ink' : 'text-muted-foreground')}>{n.sub}</span> : null}
+                  <span className={cn('text-[15px] font-medium', n.urgent ? 'text-warning-ink' : 'text-heading')}>{n.text}</span>
+                  {n.sub ? <span className={cn('text-[14px]', n.urgent ? 'text-warning-ink' : 'text-muted-foreground')}>{n.sub}</span> : null}
                 </span>
-                <Link to={n.to} className="text-[13px] font-bold no-underline">
+                <Link to={n.to} className="text-[14px] font-medium no-underline">
                   {n.action}
                 </Link>
               </div>

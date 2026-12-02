@@ -43,14 +43,14 @@ function VersionRow({
         ))}
         {latest && !tags.includes('latest') ? <Badge tone="success">latest</Badge> : null}
         {v.yanked ? <Badge tone="warning">Yanked</Badge> : null}
-        <span className="min-w-0 flex-[1_1_220px] text-[13px] text-subtle">
+        <span className="min-w-0 flex-[1_1_220px] text-[14px] text-subtle">
           {formatWhen(v.published_at)} · {v.published_by} · {formatBytes(v.size)}
         </span>
         <Button variant="secondary" size="sm" disabled={busy} onClick={() => onYank(!v.yanked)}>
           {v.yanked ? 'Unyank' : 'Yank'}
         </Button>
         {download && v.files?.length ? (
-          <ul className="m-0 flex basis-full list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[13px]">
+          <ul className="m-0 flex basis-full list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[14px]">
             {v.files.map((f) => (
               <li key={f.name} className="min-w-0 break-all">
                 <a href={`${download}/${encodeURIComponent(v.version)}/${encodeURIComponent(f.name)}`} className="font-mono">
@@ -91,7 +91,7 @@ export function PackageDetailPage() {
       .map(([t]) => t)
   return (
     <>
-      <Link to={paths.packages} className="inline-flex items-center gap-1.5 self-start text-[13px] font-bold no-underline">
+      <Link to={paths.packages} className="inline-flex items-center gap-1.5 self-start text-[14px] font-medium no-underline">
         <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
         Packages
       </Link>
@@ -103,11 +103,11 @@ export function PackageDetailPage() {
           <Card className="flex flex-col gap-3.5 p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 flex-col gap-1.5">
-                <span className="text-xs font-extrabold tracking-wide text-accent-foreground uppercase">
+                <span className="text-[13px] font-medium tracking-wide text-accent-foreground uppercase">
                   {registry === 'cargo' ? 'Rust crate' : registry === 'npm' ? 'npm package' : 'Program'}
                 </span>
                 <h1 className="m-0 font-mono text-[26px] font-medium break-all text-ink">{d.package.name}</h1>
-                {d.package.description ? <span className="text-[13px] text-subtle">{d.package.description}</span> : null}
+                {d.package.description ? <span className="text-[14px] text-subtle">{d.package.description}</span> : null}
               </div>
               <div className="flex flex-wrap gap-2">
                 {Object.keys(d.tags).length > 0 ? (
@@ -122,7 +122,7 @@ export function PackageDetailPage() {
               </div>
             </div>
             <CopyBlock text={d.install} label={`install ${d.package.name}`} />
-            <span className="text-[13px] text-subtle">
+            <span className="text-[14px] text-subtle">
               {registry === 'binaries' ? (
                 <>Anyone can download it, no sign-in needed. Run the same command again to upgrade.</>
               ) : (
@@ -133,7 +133,7 @@ export function PackageDetailPage() {
           <Card>
             <CardHeader className="items-center justify-between">
               <CardTitle>Versions</CardTitle>
-              <span className="text-[13px] text-subtle">{d.versions.length}, newest first</span>
+              <span className="text-[14px] text-subtle">{d.versions.length}, newest first</span>
             </CardHeader>
             <ul className="m-0 list-none p-0">
               {d.versions.map((v) => (
@@ -148,13 +148,13 @@ export function PackageDetailPage() {
                 />
               ))}
             </ul>
-            <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-subtle">
+            <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-subtle">
               A yanked version still installs for lockfiles that have it, but nothing new picks it.
             </p>
           </Card>
           <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
             <div className="min-w-0 flex-[1_1_300px]">
-              <h2 className="m-0 text-base font-bold">Delete this package</h2>
+              <h2 className="m-0 text-base font-medium">Delete this package</h2>
               <p className="m-0 mt-0.5 text-subtle">
                 Every version and file goes. Anything that still names it stops building; yank a version instead to keep those
                 working.

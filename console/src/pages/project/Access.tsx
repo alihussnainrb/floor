@@ -30,13 +30,13 @@ function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) 
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
         {users.isPending ? (
-          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
         ) : users.error ? (
           <p className="m-0 text-destructive" role="alert">
             {errorMessage(users.error)}
           </p>
         ) : mine.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">Nobody has a role here yet. Invite someone, and pick their role.</p>
+          <p className="m-0 text-[14px] text-subtle">Nobody has a role here yet. Invite someone, and pick their role.</p>
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">
             {mine.map((u) => (
@@ -45,12 +45,12 @@ function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) 
                   to={paths.person(u.id)}
                   className="flex flex-wrap items-center gap-3 py-2.5 text-foreground no-underline hover:text-ink"
                 >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-divider text-xs font-extrabold text-foreground">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-divider text-[13px] font-medium text-foreground">
                     {initials(u.name)}
                   </span>
                   <span className="flex min-w-0 flex-[2_1_200px] flex-col">
-                    <span className="font-bold text-ink">{u.name}</span>
-                    <span className="truncate text-[13px] text-muted-foreground">
+                    <span className="font-medium text-ink">{u.name}</span>
+                    <span className="truncate text-[14px] text-muted-foreground">
                       {u.email}
                       {u.org ? ` · ${u.org.name}` : ''}
                     </span>
@@ -64,7 +64,7 @@ function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) 
                         </Badge>
                       ))}
                   </span>
-                  <span className="flex-[1_1_120px] text-right text-[13px] text-muted-foreground">
+                  <span className="flex-[1_1_120px] text-right text-[14px] text-muted-foreground">
                     {u.status === 'disabled'
                       ? 'Turned off'
                       : u.last_sign_in_at
@@ -78,9 +78,9 @@ function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) 
             ))}
           </ul>
         )}
-        <p className="m-0 text-[13px] text-muted-foreground">
+        <p className="m-0 text-[14px] text-muted-foreground">
           Floor&apos;s operators can open every project. They&apos;re under{' '}
-          <Link to={paths.people} className="font-semibold no-underline">
+          <Link to={paths.people} className="font-medium no-underline">
             Floor itself › People
           </Link>
           .

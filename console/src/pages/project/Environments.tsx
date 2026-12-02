@@ -31,7 +31,7 @@ const NAME = /^[a-z][a-z0-9-]{0,19}$/
 function ErrorLine({ error }: { error: unknown }) {
   if (!error) return null
   return (
-    <p className="m-0 text-[13px] text-destructive" role="alert">
+    <p className="m-0 text-[14px] text-destructive" role="alert">
       {errorMessage(error)}
     </p>
   )
@@ -130,13 +130,13 @@ function AddDialog({
             ) : null}
           </div>
           {!repo ? (
-            <p className="m-0 text-[13px] text-subtle">
+            <p className="m-0 text-[14px] text-subtle">
               {root.name} has no repository yet, so this environment won&apos;t deploy from a branch until you link one in its
               settings.
             </p>
           ) : null}
           <div className="flex flex-col gap-2">
-            <span className="text-[13px] font-semibold text-heading">What it gets of its own</span>
+            <span className="text-[14px] font-medium text-heading">What it gets of its own</span>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2">
               {[
                 ['Addresses', root.hostnames.length ? root.hostnames.map((h) => `${n || 'staging'}.${h}`).join(', ') : 'Add them in its settings'],
@@ -145,7 +145,7 @@ function AddDialog({
                 ['Files, key-value, queues, secrets, sign-in', 'Set up separately'],
               ].map(([what, how]) => (
                 <div key={what} className="flex flex-col gap-0.5 rounded-[10px] bg-background px-3 py-2.5">
-                  <span className="text-[13px] font-bold text-heading">{what}</span>
+                  <span className="text-[14px] font-medium text-heading">{what}</span>
                   <span className="font-mono text-xs break-all text-subtle">{how}</span>
                 </div>
               ))}
@@ -154,8 +154,8 @@ function AddDialog({
           <div className="flex items-start gap-2.5">
             <Checkbox id="ae-copy" checked={copy} onCheckedChange={(c) => setCopy(c === true)} className="mt-0.5" />
             <label htmlFor="ae-copy" className="flex cursor-pointer flex-col gap-0.5">
-              <span className="text-sm font-semibold text-heading">Copy production&apos;s variables</span>
-              <span className="text-[13px] text-muted-foreground">Not its secrets: set this one&apos;s own, so a test never uses a real key.</span>
+              <span className="text-[15px] font-medium text-heading">Copy production&apos;s variables</span>
+              <span className="text-[14px] text-muted-foreground">Not its secrets: set this one&apos;s own, so a test never uses a real key.</span>
             </label>
           </div>
           <ErrorLine error={error} />
@@ -223,7 +223,7 @@ function BranchDialog({
             </DialogFooter>
           </form>
         ) : (
-          <p className="m-0 text-[13px] text-subtle">
+          <p className="m-0 text-[14px] text-subtle">
             Link a repository to the project first, in its <Link to={paths.projectSettings(env.parent ?? env.slug)}>settings</Link>.
           </p>
         )}
@@ -254,7 +254,7 @@ function EnvCard({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="flex flex-wrap items-center gap-2.5">
           <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: prod ? '#12b76a' : '#f79009' }} />
-          <h2 id={`env-${env.slug}`} className="m-0 text-[17px] font-extrabold text-ink">
+          <h2 id={`env-${env.slug}`} className="m-0 text-[17px] font-medium text-ink">
             {envName(env.environment)}
           </h2>
           {live ? (
@@ -283,17 +283,17 @@ function EnvCard({
           ) : null}
         </span>
       </div>
-      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-3 text-[13px]">
+      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-3 text-[14px]">
         <div className="flex flex-col gap-0.5">
-          <dt className="font-bold text-muted-foreground">Deploys from</dt>
+          <dt className="font-medium text-muted-foreground">Deploys from</dt>
           <dd className="m-0 font-mono text-heading">{repo ? repo.production_branch : 'No branch linked'}</dd>
         </div>
         <div className="flex flex-col gap-0.5">
-          <dt className="font-bold text-muted-foreground">Address</dt>
+          <dt className="font-medium text-muted-foreground">Address</dt>
           <dd className="m-0 break-all text-heading">{env.hostnames[0] ?? 'None yet'}</dd>
         </div>
         <div className="flex flex-col gap-0.5">
-          <dt className="font-bold text-muted-foreground">Its data</dt>
+          <dt className="font-medium text-muted-foreground">Its data</dt>
           <dd className="m-0 text-heading">
             Devices <span className="font-mono text-xs">{env.slug}/…</span> · files <span className="font-mono text-xs">{env.slug}/</span>
           </dd>
@@ -342,7 +342,7 @@ export function Environments() {
           onDelete={e.parent ? () => setDeleting(e) : undefined}
         />
       ))}
-      <p className="m-0 text-[13px] text-muted-foreground">
+      <p className="m-0 text-[14px] text-muted-foreground">
         An environment uses the server&apos;s memory only for what it runs: its apps. Delete
         one you don&apos;t need.
       </p>

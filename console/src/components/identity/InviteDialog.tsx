@@ -126,9 +126,9 @@ export function InviteDialog({
             </Field>
 
             <fieldset className="m-0 rounded-lg border border-border px-3.5 pt-1 pb-3">
-              <legend className="px-1.5 font-semibold text-heading">Project access</legend>
+              <legend className="px-1.5 font-medium text-heading">Project access</legend>
               {projects.length === 0 ? (
-                <p className="m-0 pt-2 text-[13px] text-muted-foreground">No projects yet.</p>
+                <p className="m-0 pt-2 text-[14px] text-muted-foreground">No projects yet.</p>
               ) : (
                 <div className="grid grid-cols-[1fr_180px] items-center gap-x-3 gap-y-2.5 pt-1.5">
                   {projects.map((p) => {
@@ -164,16 +164,16 @@ export function InviteDialog({
                 className="mt-0.5"
               />
               <label htmlFor="inv-operator" className="cursor-pointer">
-                <span className="font-semibold text-heading">Platform operator</span>
+                <span className="font-medium text-heading">Platform operator</span>
                 <br />
-                <span className="text-[13px] text-muted-foreground">
+                <span className="text-[14px] text-muted-foreground">
                   InLights staff: can sign in to this console and manage every project.
                 </span>
               </label>
             </div>
 
             {invite.error ? (
-              <p className="m-0 text-[13px] text-destructive" role="alert">
+              <p className="m-0 text-[14px] text-destructive" role="alert">
                 {errorMessage(invite.error)}
               </p>
             ) : null}

@@ -78,13 +78,13 @@ export function CreateCacheDialog({
             </Field>
           )}
           {project ? (
-            <p className="m-0 text-[13px] text-subtle">
+            <p className="m-0 text-[14px] text-subtle">
               User <span className="font-mono text-heading">{project}</span>, keys{' '}
               <span className="font-mono text-heading">{project}:*</span>
             </p>
           ) : null}
           {create.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(create.error)}
             </p>
           ) : null}

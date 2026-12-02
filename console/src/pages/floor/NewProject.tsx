@@ -32,7 +32,7 @@ function suggestSlug(name: string) {
 function Sets({ slug, repo }: { slug: string; repo: string }) {
   const s = slug || '<short name>'
   return (
-    <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2 p-0 text-[13px]">
+    <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2 p-0 text-[14px]">
       {[
         ['Device sign-in and topics', `${s}:<hardware id> on ${s}/…`],
         ['A home for its files', `${s}/`],
@@ -40,7 +40,7 @@ function Sets({ slug, repo }: { slug: string; repo: string }) {
         ['Deploys', repo ? `pushes to ${repo} deploy here` : 'from a repository, or floor deploy'],
       ].map(([what, how]) => (
         <li key={what} className="flex flex-col gap-0.5 rounded-[10px] bg-background px-3 py-2.5">
-          <span className="font-bold text-heading">{what}</span>
+          <span className="font-medium text-heading">{what}</span>
           <span className="font-mono text-xs break-all text-subtle">{how}</span>
         </li>
       ))}
@@ -140,8 +140,8 @@ export function NewProject() {
       <form onSubmit={submit} noValidate className="flex flex-wrap items-start gap-5">
         <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-5">
           <div className="flex flex-col gap-0.5">
-            <h2 className="m-0 text-[15px] font-extrabold text-heading">Pick a repository</h2>
-            <span className="text-[13px] text-subtle">Or leave it for later: a project can link one from its settings.</span>
+            <h2 className="m-0 text-[15px] font-medium text-heading">Pick a repository</h2>
+            <span className="text-[14px] text-subtle">Or leave it for later: a project can link one from its settings.</span>
           </div>
           <RepoPicker
             value={repo}
@@ -157,7 +157,7 @@ export function NewProject() {
           <div className="flex items-center gap-3.5">
             <ProjectDot slug={shown || 'new'} color={pick} size={44} />
             <div className="flex min-w-0 flex-col">
-              <h2 className="m-0 truncate text-xl font-extrabold text-ink">{name.trim() || 'Your project'}</h2>
+              <h2 className="m-0 truncate text-xl font-medium text-ink">{name.trim() || 'Your project'}</h2>
               <span className="font-mono text-[13px] text-subtle">{shown || 'short-name'}</span>
             </div>
           </div>
@@ -187,7 +187,7 @@ export function NewProject() {
             </Field>
           </div>
           <div className="flex flex-col gap-2">
-            <span id="np-color" className="text-[13px] font-semibold text-heading">
+            <span id="np-color" className="text-[14px] font-medium text-heading">
               Colour
             </span>
             <div role="radiogroup" aria-labelledby="np-color" className="flex flex-wrap gap-2.5">
@@ -212,8 +212,8 @@ export function NewProject() {
           </div>
           <div className="flex flex-col gap-3 border-t border-divider pt-5">
             <div className="flex flex-col gap-0.5">
-              <span className="text-[15px] font-extrabold text-heading">Repository</span>
-              <span className="text-[13px] text-subtle">
+              <span className="text-[15px] font-medium text-heading">Repository</span>
+              <span className="text-[14px] text-subtle">
                 Its pushes to the production branch go live; add environments such as staging, each with its own branch, later. It builds on GitHub
                 Actions, which signs in to Floor with GitHub&apos;s own token, so there&apos;s no secret to copy.
               </span>
@@ -249,7 +249,7 @@ export function NewProject() {
                       label: (
                         <span className="flex items-center gap-2">
                           <span className="font-mono">{b.name}</span>
-                          <span className="text-xs text-subtle">
+                          <span className="text-[13px] text-subtle">
                             {b.floor_toml === false ? 'no floor.toml' : b.floor_toml ? 'floor.toml' : 'not checked'}
                           </span>
                         </span>
@@ -265,14 +265,14 @@ export function NewProject() {
             </div>
           </div>
           <div className="flex flex-col gap-2 border-t border-divider pt-5">
-            <span className="text-[15px] font-extrabold text-heading">What Floor sets up for it</span>
+            <span className="text-[15px] font-medium text-heading">What Floor sets up for it</span>
             <Sets slug={shown} repo={repo.trim()} />
-            <span className="text-[13px] text-muted-foreground">
+            <span className="text-[14px] text-muted-foreground">
               Its database and cache are made when it needs them, from its Data page.
             </span>
           </div>
           {error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(error)}
             </p>
           ) : null}

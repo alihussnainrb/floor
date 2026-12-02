@@ -17,7 +17,7 @@ import { formatClock, formatDateTime, formatDuration, formatWhen } from '@/lib/u
 
 function Facts({ rows }: { rows: [string, React.ReactNode][] }) {
   return (
-    <dl className="m-0 grid grid-cols-[minmax(100px,auto)_1fr] gap-x-3 gap-y-2 text-[13px]">
+    <dl className="m-0 grid grid-cols-[minmax(100px,auto)_1fr] gap-x-3 gap-y-2 text-[14px]">
       {rows.map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="text-muted-foreground">{k}</dt>
@@ -53,7 +53,7 @@ export function DeploymentDetail() {
 
   const d = detail.data
   const crumb = (
-    <div className="text-[13px] text-muted-foreground">
+    <div className="text-[14px] text-muted-foreground">
       <Link to={paths.deploys(slug)} className="text-subtle no-underline">
         Deploys
       </Link>{' '}
@@ -91,7 +91,7 @@ export function DeploymentDetail() {
       <div className="-mt-2 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0 font-mono text-[28px] font-extrabold text-heading">{d.target}</h1>
+            <h1 className="m-0 font-mono text-[28px] font-medium text-heading">{d.target}</h1>
             {status ? <Badge tone="success">{status}</Badge> : <StatusBadge d={d} />}
           </div>
           <div className="mt-0.5 text-subtle">
@@ -195,9 +195,9 @@ export function DeploymentDetail() {
           </CardHeader>
           <CardContent>
             {history.length === 0 ? (
-              <p className="m-0 text-[13px] text-subtle">Not deployed to production yet.</p>
+              <p className="m-0 text-[14px] text-subtle">Not deployed to production yet.</p>
             ) : (
-              <ol className="m-0 list-none p-0 text-[13px]">
+              <ol className="m-0 list-none p-0 text-[14px]">
                 {history.slice(0, 8).map((x) => (
                   <li key={x.id} className="flex items-center justify-between gap-3 border-b border-divider py-2 last:border-b-0">
                     <div className="min-w-0">
@@ -207,9 +207,9 @@ export function DeploymentDetail() {
                       {x.message}
                     </div>
                     {x.active ? (
-                      <span className="font-semibold whitespace-nowrap text-success">Live · {formatWhen(x.ready_at ?? x.created_at)}</span>
+                      <span className="font-medium whitespace-nowrap text-success">Live · {formatWhen(x.ready_at ?? x.created_at)}</span>
                     ) : x.status === 'failed' ? (
-                      <span className="font-semibold whitespace-nowrap text-destructive">Failed · {formatWhen(x.created_at)}</span>
+                      <span className="font-medium whitespace-nowrap text-destructive">Failed · {formatWhen(x.created_at)}</span>
                     ) : x.status === 'ready' ? (
                       <span className="flex items-center gap-2.5 whitespace-nowrap">
                         <span className="text-subtle">{formatWhen(x.created_at)}</span>
@@ -233,7 +233,7 @@ export function DeploymentDetail() {
           <CardTitle id="dd-log">Deploy log</CardTitle>
         </CardHeader>
         <CardContent>
-          <pre className="m-0 max-h-[420px] overflow-y-auto rounded-lg bg-navy px-3.5 py-3 font-mono text-xs leading-[1.8] break-words whitespace-pre-wrap text-[#E5EAEE]">
+          <pre className="m-0 max-h-[420px] overflow-y-auto rounded-lg bg-navy px-3.5 py-3 font-mono text-xs leading-[1.8] break-words whitespace-pre-wrap text-[#E4E8E4]">
             {d.events.map((e, i) => (
               <div key={`${e.at}${i}`}>
                 <span className="text-[#8FA0AC]">{formatClock(e.at)}</span>{' '}

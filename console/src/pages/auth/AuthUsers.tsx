@@ -45,8 +45,8 @@ function Stat({ label, value, warn }: { label: string; value: number | undefined
   return (
     <Card>
       <CardContent className="flex flex-col gap-1">
-        <span className="text-[13px] font-bold text-muted-foreground">{label}</span>
-        <span className={cn('text-[26px] font-extrabold', warn && value ? 'text-warning' : 'text-heading')}>{value ?? '—'}</span>
+        <span className="text-[14px] font-medium text-muted-foreground">{label}</span>
+        <span className={cn('text-[26px] font-medium', warn && value ? 'text-warning' : 'text-heading')}>{value ?? '—'}</span>
       </CardContent>
     </Card>
   )
@@ -140,7 +140,7 @@ function InviteDialog({ slug, open, onOpenChange }: { slug: string; open: boolea
               </Field>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="au-role" className="font-semibold text-heading">
+              <label htmlFor="au-role" className="font-medium text-heading">
                 Role
               </label>
               <Select
@@ -154,13 +154,13 @@ function InviteDialog({ slug, open, onOpenChange }: { slug: string; open: boolea
               <Input id="au-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
             </Field>
             {!password ? (
-              <label className="flex items-center gap-2 text-sm">
+              <label className="flex items-center gap-2 text-[15px]">
                 <Checkbox checked={send} onCheckedChange={(v) => setSend(v === true)} />
                 Send the invite to their email or WhatsApp
               </label>
             ) : null}
             {create.error ? (
-              <p className="m-0 text-[13px] text-destructive" role="alert">
+              <p className="m-0 text-[14px] text-destructive" role="alert">
                 {errorMessage(create.error)}
               </p>
             ) : null}
@@ -206,7 +206,7 @@ function RoleDialog({ slug, user, onClose }: { slug: string; user: AuthUser | nu
           onValueChange={setRole}
           options={[{ value: '', label: 'No role' }, ...(roles.data ?? []).map((r) => ({ value: r.role, label: r.role }))]}
         />
-        {update.error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(update.error)}</p> : null}
+        {update.error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(update.error)}</p> : null}
         <DialogFooter>
           <Button variant="secondary" onClick={onClose}>
             Cancel
@@ -296,10 +296,10 @@ export function AuthUsers() {
               aria-pressed={status === v}
               onClick={() => setStatus(v)}
               className={cn(
-                'h-[38px] cursor-pointer rounded-full border px-3.5 text-[13px]',
+                'h-[38px] cursor-pointer rounded-full border px-3.5 text-[14px]',
                 status === v
-                  ? 'border-accent-border bg-accent font-extrabold text-accent-foreground'
-                  : 'border-input bg-white font-semibold text-foreground hover:bg-muted',
+                  ? 'border-accent-border bg-accent font-medium text-accent-foreground'
+                  : 'border-input bg-white font-medium text-foreground hover:bg-muted',
               )}
             >
               {l}
@@ -344,13 +344,13 @@ export function AuthUsers() {
                   <TableRow key={u.id}>
                     <TableCell>
                       <div className="flex flex-col">
-                        <span className="font-extrabold text-ink">{who}</span>
-                        <span className="text-[13px] text-muted-foreground">
+                        <span className="font-medium text-ink">{who}</span>
+                        <span className="text-[14px] text-muted-foreground">
                           {[u.email, u.username ? `username: ${u.username}` : null, u.phone].filter(Boolean).join(' · ')}
                         </span>
                       </div>
                     </TableCell>
-                    <TableCell className="font-semibold">{u.role ?? <span className="text-muted-foreground">None</span>}</TableCell>
+                    <TableCell className="font-medium">{u.role ?? <span className="text-muted-foreground">None</span>}</TableCell>
                     <TableCell>{u.last_method ? (METHOD[u.last_method] ?? u.last_method) : '—'}</TableCell>
                     <TableCell>{statusBadge(u)}</TableCell>
                     <TableCell className="text-subtle">{u.last_sign_in_at ? formatWhen(u.last_sign_in_at) : 'Never'}</TableCell>
@@ -398,7 +398,7 @@ export function AuthUsers() {
           </Table>
         )}
       </Card>
-      <p className="m-0 text-[13px] text-subtle">Disabling someone, or setting a password, ends their sessions. Each change is in the audit log.</p>
+      <p className="m-0 text-[14px] text-subtle">Disabling someone, or setting a password, ends their sessions. Each change is in the audit log.</p>
 
       <InviteDialog slug={slug} open={inviting} onOpenChange={setInviting} />
       {roleFor ? <RoleDialog slug={slug} user={roleFor} onClose={() => setRoleFor(null)} /> : null}

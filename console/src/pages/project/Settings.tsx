@@ -33,7 +33,7 @@ function Mono({ children }: { children: React.ReactNode }) {
 function ErrorLine({ error }: { error: unknown }) {
   if (!error) return null
   return (
-    <p className="m-0 text-[13px] text-destructive" role="alert">
+    <p className="m-0 text-[14px] text-destructive" role="alert">
       {errorMessage(error)}
     </p>
   )
@@ -75,7 +75,7 @@ function ProjectCard({ project }: { project: Project }) {
           </Button>
         </form>
         <div className="flex flex-col gap-2">
-          <span id="ps-color" className="text-[13px] font-semibold text-heading">
+          <span id="ps-color" className="text-[14px] font-medium text-heading">
             Colour
           </span>
           <div role="radiogroup" aria-labelledby="ps-color" className="flex flex-wrap items-center gap-2.5">
@@ -101,7 +101,7 @@ function ProjectCard({ project }: { project: Project }) {
               )
             })}
           </div>
-          <span className="text-[13px] text-muted-foreground">
+          <span className="text-[14px] text-muted-foreground">
             The strip across the top of this project&apos;s pages, and its button in the switcher.
           </span>
         </div>
@@ -200,7 +200,7 @@ function AddressesCard({ project }: { project: Project }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {project.hostnames.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">No addresses yet. Add the domain this project is served on.</p>
+          <p className="m-0 text-[14px] text-subtle">No addresses yet. Add the domain this project is served on.</p>
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">
             {project.hostnames.map((h, i) => (
@@ -209,14 +209,14 @@ function AddressesCard({ project }: { project: Project }) {
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-divider py-2.5 last:border-b-0"
               >
                 <span className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold break-all text-heading">{h}</span>
+                  <span className="font-medium break-all text-heading">{h}</span>
                   {i === 0 ? <Badge tone="brand">Main</Badge> : null}
                 </span>
                 <button
                   type="button"
                   onClick={() => setRemoving(h)}
                   aria-label={`Remove ${h}`}
-                  className="cursor-pointer rounded-sm px-2 py-1 text-[13px] font-semibold text-destructive hover:bg-destructive-bg"
+                  className="cursor-pointer rounded-sm px-2 py-1 text-[14px] font-medium text-destructive hover:bg-destructive-bg"
                 >
                   Remove
                 </button>
@@ -225,7 +225,7 @@ function AddressesCard({ project }: { project: Project }) {
           </ul>
         )}
         {primary ? (
-          <p className="m-0 text-[13px] text-muted-foreground">
+          <p className="m-0 text-[14px] text-muted-foreground">
             Devices connect to <span className="font-mono">mqtts://{primary}:8883</span>. Keep this address when
             moving servers.
           </p>
@@ -265,7 +265,7 @@ function DataLink({ slug, kind }: { slug: string; kind: 'database' | 'cache' }) 
       </Link>
     )
   return (
-    <Link to={to} className="text-[13px] font-semibold no-underline">
+    <Link to={to} className="text-[14px] font-medium no-underline">
       None yet · make one in Data
     </Link>
   )
@@ -279,7 +279,7 @@ function SetAsideCard({ project: p }: { project: Project }) {
         <CardDescription>Its short name is the prefix everywhere.</CardDescription>
       </CardHeader>
       <CardContent>
-        <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-3 text-[13px]">
+        <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-3 text-[14px]">
           {[
             ['Device topics', <Mono key="t">{p.slug}/#</Mono>],
             ['Camera paths', <Mono key="m">{p.slug}/*</Mono>],
@@ -334,7 +334,7 @@ export function Settings() {
 
       <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
         <div className="flex-[1_1_300px]">
-          <h2 className="m-0 text-base font-bold">Delete this project</h2>
+          <h2 className="m-0 text-base font-medium">Delete this project</h2>
           <p className="m-0 mt-0.5 text-subtle">
             Its devices stop signing in, and its addresses and secrets go. Delete its database and cache
             first. This can&apos;t be undone.

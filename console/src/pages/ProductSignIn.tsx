@@ -87,7 +87,7 @@ export function ProductSignIn() {
       <div className="flex w-full max-w-[400px] flex-col gap-[18px]">
         {!requestId || info.error ? (
           <div className="flex flex-col gap-3">
-            <h1 className="m-0 text-[28px] font-extrabold tracking-[-0.01em]">
+            <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">
               This sign-in link expired
             </h1>
             <p className="m-0 text-subtle">
@@ -101,7 +101,7 @@ export function ProductSignIn() {
         ) : (
           <form onSubmit={submit} className="flex flex-col gap-[18px]" noValidate>
             <div className="flex flex-col gap-1.5">
-              <h1 className="m-0 text-[28px] font-extrabold tracking-[-0.01em]">
+              <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">
                 {agent ? `Sign in to Floor for ${info.data.client_name}` : `Sign in to ${info.data.project_name}`}
               </h1>
               <p className="m-0 text-subtle">
@@ -110,7 +110,7 @@ export function ProductSignIn() {
                   : `Use your InLights account. You'll go back to ${info.data.return_host} after signing in.`}
               </p>
               {agent ? (
-                <div className="mt-1 rounded-lg border border-warning-border bg-warning-bg px-3 py-2.5 text-[13px] text-warning-ink">
+                <div className="mt-1 rounded-lg border border-warning-border bg-warning-bg px-3 py-2.5 text-[14px] text-warning-ink">
                   <strong>Only continue if you started this</strong> from Claude Code, Codex or
                   another tool on your machine. Your sign-in goes back to{' '}
                   <span className="font-mono break-all">{info.data.return_to || info.data.return_host}</span>.
@@ -133,7 +133,7 @@ export function ProductSignIn() {
             <div className="flex flex-col gap-1.5">
               <div className="flex items-baseline justify-between">
                 <Label htmlFor="ps-password">Password</Label>
-                <span className="text-[13px] text-muted-foreground">
+                <span className="text-[14px] text-muted-foreground">
                   Forgot it? Ask your administrator.
                 </span>
               </div>
@@ -146,7 +146,7 @@ export function ProductSignIn() {
               />
             </div>
             {error ? (
-              <p className="m-0 text-[13px] text-destructive" role="alert">
+              <p className="m-0 text-[14px] text-destructive" role="alert">
                 {error}
               </p>
             ) : null}
@@ -161,7 +161,7 @@ export function ProductSignIn() {
             <Button type="submit" size="lg" disabled={busy}>
               {busy ? 'Signing in…' : 'Sign in'}
             </Button>
-            <p className="m-0 border-t border-divider pt-4 text-[13px] text-muted-foreground">
+            <p className="m-0 border-t border-divider pt-4 text-[14px] text-muted-foreground">
               {agent
                 ? `${info.data.client_name} never sees your password, only the access token.`
                 : `${info.data.project_name} never sees your password.`}

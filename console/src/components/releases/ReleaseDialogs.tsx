@@ -19,7 +19,7 @@ import { useProjectSlug } from '@/lib/scope'
 function ErrorLine({ error }: { error: unknown }) {
   if (!error) return null
   return (
-    <p className="m-0 text-[13px] text-destructive" role="alert">
+    <p className="m-0 text-[14px] text-destructive" role="alert">
       {errorMessage(error)}
     </p>
   )
@@ -27,7 +27,7 @@ function ErrorLine({ error }: { error: unknown }) {
 
 function Code({ children }: { children: React.ReactNode }) {
   return (
-    <code className="block rounded-lg bg-navy px-3.5 py-3 font-mono text-[13px] leading-[1.7] break-all whitespace-pre-wrap text-[#E5EAEE]">
+    <code className="block rounded-lg bg-navy px-3.5 py-3 font-mono text-[13px] leading-[1.7] break-all whitespace-pre-wrap text-[#E4E8E4]">
       {children}
     </code>
   )
@@ -101,10 +101,10 @@ export function UploadReleaseDialog({ open, onOpenChange }: { open: boolean; onO
             />
           </Field>
         </div>
-        <div className="flex flex-col gap-2 text-[13px]">
-          <div className="font-semibold text-heading">1. Sign it</div>
+        <div className="flex flex-col gap-2 text-[14px]">
+          <div className="font-medium text-heading">1. Sign it</div>
           <Code>openssl dgst -sha256 -sign key.pem -out build/app.bin.sig build/app.bin</Code>
-          <div className="font-semibold text-heading">2. Upload it</div>
+          <div className="font-medium text-heading">2. Upload it</div>
           <Code>
             floor releases upload {p} {t} {v} build/app.bin --sig build/app.bin.sig
             {kind === 'model' ? ' --kind model' : ''}

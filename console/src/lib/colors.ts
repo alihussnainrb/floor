@@ -36,8 +36,8 @@ export function projectColor(slug: string, color?: string | null) {
   return PROJECT_COLORS[h % PROJECT_COLORS.length].value
 }
 
-/** Navy: Floor itself, everywhere a project would show its colour. */
-export const FLOOR_COLOR = '#06121b'
+/** Floor green: Floor itself, everywhere a project would show its colour. */
+export const FLOOR_COLOR = '#2b6a3f'
 
 function rgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '')

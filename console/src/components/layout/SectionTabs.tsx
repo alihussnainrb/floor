@@ -14,15 +14,12 @@ export interface SectionTab {
 }
 
 /**
- * The tabs under a section's header, each a page of its own. Underlined in a row on wider
- * screens; on a phone they wrap as pills, so no underline ends up between two rows.
+ * The tabs under a section's header, each a page of its own: a segmented pill on the panel (the
+ * folder tabs above the panel are the group's pages). It wraps on a phone.
  */
 export function SectionTabs({ label, tabs }: { label: string; tabs: SectionTab[] }) {
   return (
-    <nav
-      aria-label={label}
-      className="-mt-1 flex flex-wrap gap-2 sm:gap-x-6 sm:gap-y-0 sm:border-b sm:border-border"
-    >
+    <nav aria-label={label} className="flex flex-wrap gap-1 self-start rounded-[18px] bg-muted p-1">
       {tabs.map((t) => (
         <NavLink
           key={t.to}
@@ -30,14 +27,10 @@ export function SectionTabs({ label, tabs }: { label: string; tabs: SectionTab[]
           end={t.end}
           className={({ isActive }) =>
             cn(
-              'flex items-center gap-1.5 no-underline',
-              // Phone: pills.
-              'rounded-full border px-3 py-1.5',
-              // Wider: underline tabs.
-              'sm:-mb-px sm:rounded-none sm:border-0 sm:border-b-2 sm:px-0 sm:py-2.5',
+              'flex min-h-8 items-center gap-1.5 rounded-full px-3.5 font-medium no-underline transition-colors',
               isActive
-                ? 'border-accent-border bg-accent font-bold text-accent-foreground sm:border-brand sm:bg-transparent'
-                : 'border-border bg-white font-medium text-subtle hover:text-heading sm:border-transparent sm:bg-transparent',
+                ? 'bg-white text-foreground shadow-[0_0_0_1px_var(--border)]'
+                : 'text-muted-foreground hover:text-ink',
             )
           }
         >
@@ -46,8 +39,8 @@ export function SectionTabs({ label, tabs }: { label: string; tabs: SectionTab[]
             <span
               className={cn(
                 t.countTone === 'danger'
-                  ? 'rounded-full bg-destructive-bg px-1.5 text-xs font-bold text-destructive'
-                  : 'font-medium text-subtle',
+                  ? 'rounded-full bg-destructive-bg px-1.5 text-[12px] font-medium text-destructive'
+                  : 'font-medium text-muted-foreground',
               )}
             >
               {t.count}

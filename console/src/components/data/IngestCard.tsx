@@ -163,7 +163,7 @@ function RuleDialog({
             </Field>
           </div>
           <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-            <legend className="mb-1 text-[13px] font-semibold text-heading">Columns</legend>
+            <legend className="mb-1 text-[14px] font-medium text-heading">Columns</legend>
             {cols.map((c, i) => (
               <div key={i} className="flex items-center gap-2">
                 <Input
@@ -205,7 +205,7 @@ function RuleDialog({
               </Button>
             </div>
             {!colsOk && cols.some((c) => c.name) ? (
-              <p className="m-0 text-[12px] text-destructive">
+              <p className="m-0 text-[13px] text-destructive">
                 Column names are lowercase letters, digits and _ (time and device are added for you).
               </p>
             ) : null}
@@ -225,7 +225,7 @@ function RuleDialog({
             </Field>
           </div>
           {put.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(put.error)}
             </p>
           ) : null}
@@ -261,7 +261,7 @@ export function IngestCard() {
       <CardHeader className="flex-wrap pb-1.5">
         <div>
           <CardTitle id="db-ingest">Telemetry ingest</CardTitle>
-          <p className="m-0 text-[13px] text-muted-foreground">
+          <p className="m-0 text-[14px] text-muted-foreground">
             {scoped
               ? "Device messages written into this project's database, in batches every second."
               : 'Device messages written into project databases, in batches every second.'}
@@ -277,16 +277,16 @@ export function IngestCard() {
       ) : rules.isPending ? (
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading rules…</p>
       ) : list.length === 0 && noDatabase ? (
-        <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+        <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
           Rules write into this project&apos;s database: create it first.
         </p>
       ) : list.length === 0 ? (
-        <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+        <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
           No rules yet. A rule like <span className="font-mono">sl/+/telemetry → readings</span> replaces a
           product&apos;s own MQTT-to-database worker.
         </p>
       ) : (
-        <Table stackBelow={760} className="text-[13px]">
+        <Table stackBelow={760} className="text-[14px]">
           <TableHeader>
             <tr>
               <TableHead>Rule</TableHead>
@@ -303,7 +303,7 @@ export function IngestCard() {
               <TableRow key={`${r.project}/${r.name}`} className={r.enabled ? '' : 'opacity-60'}>
                 <TableCell>
                   {scoped ? null : (
-                    <span className="font-mono font-semibold" style={{ color: projectColor(r.project) }}>
+                    <span className="font-mono font-medium" style={{ color: projectColor(r.project) }}>
                       {r.project}/
                     </span>
                   )}
@@ -326,7 +326,7 @@ export function IngestCard() {
                   ) : r.rejected > 0 && r.last_error ? (
                     <>
                       <Badge tone="warning">{r.rejected.toLocaleString()} rejected</Badge>
-                      <div className="mt-0.5 max-w-64 truncate text-[12px] text-subtle" title={r.last_error}>
+                      <div className="mt-0.5 max-w-64 truncate text-[13px] text-subtle" title={r.last_error}>
                         {r.last_error}
                       </div>
                     </>

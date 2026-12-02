@@ -12,10 +12,10 @@ function GridArt() {
       aria-hidden="true"
       className="absolute inset-0 size-full"
     >
-      <g fill="none" stroke="#14202E" strokeWidth="1">
+      <g fill="none" stroke="#2A3038" strokeWidth="1">
         <path d="M0 150H720M0 300H720M0 450H720M0 600H720M0 750H720M120 0V900M240 0V900M360 0V900M480 0V900M600 0V900" />
       </g>
-      <g fill="#0B1424">
+      <g fill="#23282F">
         <rect x="132" y="162" width="96" height="126" rx="8" />
         <rect x="252" y="312" width="96" height="126" rx="8" />
         <rect x="372" y="162" width="96" height="126" rx="8" />
@@ -23,11 +23,11 @@ function GridArt() {
         <rect x="132" y="612" width="96" height="126" rx="8" />
         <rect x="372" y="612" width="96" height="126" rx="8" />
       </g>
-      <g fill="none" stroke="#0E92AE" strokeWidth="2" strokeLinecap="round" opacity="0.7">
+      <g fill="none" stroke="#4CC38A" strokeWidth="2" strokeLinecap="round" opacity="0.7">
         <path d="M0 450H360V300H720" />
         <path d="M240 900V600H480V150" />
       </g>
-      <g fill="#1AA8C6">
+      <g fill="#4CC38A">
         <circle cx="360" cy="450" r="5" />
         <circle cx="360" cy="300" r="5" />
         <circle cx="240" cy="600" r="5" />
@@ -66,23 +66,23 @@ export function AuthLayout({
     <div className="flex min-h-screen bg-white">
       <section
         aria-label="Floor"
-        className="relative hidden w-1/2 flex-col justify-between gap-8 overflow-hidden bg-navy px-14 py-12 text-[#E5EAEE] lg:flex"
+        className="relative hidden w-1/2 flex-col justify-between gap-8 overflow-hidden bg-attention px-14 py-12 text-[#E8ECE9] lg:flex"
       >
         <GridArt />
         <div className="relative">
-          <span className="text-xl font-extrabold tracking-[0.18em]">
-            <span className="text-brand-light">IN</span>
+          <span className="text-xl font-medium tracking-[0.18em]">
+            <span className="text-[#4CC38A]">IN</span>
             <span className="text-white">LIGHTS</span>
           </span>
         </div>
         <div className="relative flex max-w-[440px] flex-col gap-4">
-          <span className="inline-flex items-center gap-2 self-start rounded-full border border-white/16 bg-white/8 px-3 py-1 text-[13px] font-semibold">
+          <span className="inline-flex items-center gap-2 self-start rounded-full border border-white/16 bg-white/8 px-3 py-1 text-[14px] font-medium">
             {badge}
           </span>
-          <p className="m-0 text-[32px] leading-[1.2] font-extrabold text-white">{headline}</p>
-          <p className="m-0 text-[#A7B0B7]">{body}</p>
+          <p className="m-0 text-[32px] leading-[1.2] font-medium text-white">{headline}</p>
+          <p className="m-0 text-white/70">{body}</p>
         </div>
-        <div className="relative text-[13px] text-[#A7B0B7]">{footer}</div>
+        <div className="relative text-[14px] text-white/70">{footer}</div>
       </section>
       <section className="flex flex-1 items-center justify-center px-6 py-12 sm:px-14">
         {logo ? (
@@ -126,7 +126,7 @@ export function PasswordInput({
       <button
         type="button"
         onClick={() => setShow((s) => !s)}
-        className="min-w-16 cursor-pointer border-0 border-l border-border bg-background font-semibold text-foreground"
+        className="min-w-16 cursor-pointer border-0 border-l border-border bg-muted font-medium text-foreground"
       >
         {show ? 'Hide' : 'Show'}
       </button>

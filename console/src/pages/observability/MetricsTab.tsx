@@ -56,15 +56,15 @@ function Panel({
   return (
     <Card aria-labelledby={id} className="px-[18px] py-4">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 id={id} className="m-0 text-sm font-bold text-heading">
+        <h2 id={id} className="m-0 text-[15px] font-medium text-heading">
           {title}
         </h2>
-        <span className="text-xl font-extrabold text-heading">
+        <span className="text-xl font-medium text-heading">
           {value}
-          {unit ? <span className="text-xs font-semibold text-muted-foreground"> {unit}</span> : null}
+          {unit ? <span className="text-[13px] font-medium text-muted-foreground"> {unit}</span> : null}
         </span>
       </div>
-      {error ? <p className="m-0 mt-2 text-[13px] text-destructive">{errorMessage(error)}</p> : children}
+      {error ? <p className="m-0 mt-2 text-[14px] text-destructive">{errorMessage(error)}</p> : children}
     </Card>
   )
 }
@@ -106,7 +106,7 @@ function MemoryPanel() {
   if (total === null || avail === null) {
     return (
       <Panel id="om-mem" title="Server memory" value="—">
-        <p className="m-0 mt-3 text-[13px] text-muted-foreground">
+        <p className="m-0 mt-3 text-[14px] text-muted-foreground">
           No machine metrics yet. floord reads them from /proc on a Linux server, every 30 s.
         </p>
       </Panel>
@@ -114,12 +114,12 @@ function MemoryPanel() {
   }
   const used = total - avail
   const parts = [
-    { label: 'Used', bytes: used, color: '#0B7C94' },
-    { label: 'Free', bytes: avail, color: '#EEF2F4' },
+    { label: 'Used', bytes: used, color: '#2B6A3F' },
+    { label: 'Free', bytes: avail, color: '#EDF0ED' },
   ]
   return (
     <Panel id="om-mem" title="Server memory" value={formatBytes(used).replace(' GB', '')} unit={`of ${formatBytes(total)}`}>
-      <div className="mt-3.5 flex flex-col gap-1.5 text-[13px]">
+      <div className="mt-3.5 flex flex-col gap-1.5 text-[14px]">
         <div
           className="flex h-3.5 gap-0.5 overflow-hidden rounded-[7px]"
           role="img"
@@ -147,7 +147,7 @@ function BandwidthPanel({ minutes }: { minutes: number }) {
   const outP = points(tx.data)
   const series: Series[] = [
     { label: 'In', points: inP, area: false },
-    { label: 'Out', points: outP, color: '#272D37', dashed: true },
+    { label: 'Out', points: outP, color: '#1E2621', dashed: true },
   ]
   return (
     <Panel
@@ -155,9 +155,9 @@ function BandwidthPanel({ minutes }: { minutes: number }) {
       title="Bandwidth"
       error={rx.error ?? tx.error}
       value={
-        <span className="text-[13px] font-normal text-subtle">
-          <span className="font-bold text-primary">in {num(last(inP), 1)}</span> ·{' '}
-          <span className="font-bold text-heading">out {num(last(outP), 1)}</span> Mbps
+        <span className="text-[14px] font-normal text-subtle">
+          <span className="font-medium text-primary">in {num(last(inP), 1)}</span> ·{' '}
+          <span className="font-medium text-heading">out {num(last(outP), 1)}</span> Mbps
         </span>
       }
     >
@@ -177,7 +177,7 @@ export function MetricsTab() {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <p className="m-0 text-[13px] text-subtle">Sampled by floord every 30 s, kept 7 days.</p>
+        <p className="m-0 text-[14px] text-subtle">Sampled by floord every 30 s, kept 7 days.</p>
         <Select aria-label="Time range" value={minutes} onValueChange={setMinutes} options={RANGES} className="min-w-40" />
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-4">

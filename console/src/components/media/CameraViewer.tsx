@@ -176,13 +176,13 @@ function ViewerBody({ camera, onClose }: { camera: Camera; onClose: () => void }
         {state !== 'playing' ? (
           <div
             role="status"
-            className={`absolute inset-0 flex items-center justify-center px-6 text-center text-[13px] ${state === 'error' ? 'text-[#FCA5A5]' : 'text-[#CBD5DC]'}`}
+            className={`absolute inset-0 flex items-center justify-center px-6 text-center text-[14px] ${state === 'error' ? 'text-[#FCA5A5]' : 'text-[#CBD5DC]'}`}
           >
             {message}
           </div>
         ) : null}
       </div>
-      <div className="flex flex-wrap gap-x-8 gap-y-3 text-[13px]">
+      <div className="flex flex-wrap gap-x-8 gap-y-3 text-[14px]">
         <label className="flex items-center gap-3">
           <Switch
             checked={camera.on_demand}
@@ -192,7 +192,7 @@ function ViewerBody({ camera, onClose }: { camera: Camera; onClose: () => void }
             }
           />
           <span>
-            <span className="font-semibold text-heading">Push only while watched</span>
+            <span className="font-medium text-heading">Push only while watched</span>
             <span className="block text-muted-foreground">Saves the site's uplink.</span>
           </span>
         </label>
@@ -205,7 +205,7 @@ function ViewerBody({ camera, onClose }: { camera: Camera; onClose: () => void }
             }
           />
           <span>
-            <span className="font-semibold text-heading">Record</span>
+            <span className="font-medium text-heading">Record</span>
             <span className="block text-muted-foreground">
               Keeps {camera.record_days} days in storage; the camera then pushes all the time.
             </span>
@@ -213,7 +213,7 @@ function ViewerBody({ camera, onClose }: { camera: Camera; onClose: () => void }
         </label>
       </div>
       {update.error ? (
-        <p className="m-0 text-[13px] text-destructive" role="alert">
+        <p className="m-0 text-[14px] text-destructive" role="alert">
           {errorMessage(update.error)}
         </p>
       ) : null}

@@ -130,7 +130,7 @@ function RolesCard({ user }: { user: User }) {
       <CardHeader className="flex-wrap">
         <div>
           <CardTitle id="ud-roles">Project roles</CardTitle>
-          <p className="m-0 mt-0.5 text-[13px] text-muted-foreground">
+          <p className="m-0 mt-0.5 text-[14px] text-muted-foreground">
             Floor signs these into their token; each product decides what the role can do.
           </p>
         </div>
@@ -147,9 +147,9 @@ function RolesCard({ user }: { user: User }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {projects.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">No projects yet.</p>
+          <p className="m-0 text-[14px] text-subtle">No projects yet.</p>
         ) : (
-          <Table stackBelow={520} className="text-[13px]">
+          <Table stackBelow={520} className="text-[14px]">
             <TableHeader>
               <TableRow>
                 <TableHead>Project</TableHead>
@@ -171,8 +171,8 @@ function RolesCard({ user }: { user: User }) {
                           to={paths.access(p.slug)}
                           className={
                             role
-                              ? 'font-bold text-heading no-underline hover:text-primary'
-                              : 'font-semibold text-subtle no-underline hover:text-primary'
+                              ? 'font-medium text-heading no-underline hover:text-primary'
+                              : 'font-medium text-subtle no-underline hover:text-primary'
                           }
                         >
                           {p.name}
@@ -205,11 +205,11 @@ function RolesCard({ user }: { user: User }) {
             </TableBody>
           </Table>
         )}
-        <p className="m-0 text-[13px] text-muted-foreground">
+        <p className="m-0 text-[14px] text-muted-foreground">
           Each project sets up its roles on its access page. Open a project's name to go there.
         </p>
         {setRoles.error ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
+          <p className="m-0 text-[14px] text-destructive" role="alert">
             {errorMessage(setRoles.error)}
           </p>
         ) : null}
@@ -229,7 +229,7 @@ function ProfileCard({ user, isSelf }: { user: User; isSelf: boolean }) {
         <CardTitle id="ud-profile">Profile</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <dl className="m-0 grid grid-cols-[110px_1fr] items-center gap-x-3 gap-y-2.5 text-[13px]">
+        <dl className="m-0 grid grid-cols-[110px_1fr] items-center gap-x-3 gap-y-2.5 text-[14px]">
           <dt className="text-muted-foreground">Organization</dt>
           <dd className="m-0">
             <label htmlFor="ud-org" className="sr-only">
@@ -288,7 +288,7 @@ function ProfileCard({ user, isSelf }: { user: User; isSelf: boolean }) {
           </dd>
         </dl>
         {isSelf ? (
-          <p className="m-0 text-[13px] text-muted-foreground">
+          <p className="m-0 text-[14px] text-muted-foreground">
             You can't remove your own operator access.
           </p>
         ) : null}
@@ -310,7 +310,7 @@ function SessionsCard({ user }: { user: User }) {
           <button
             type="button"
             onClick={() => setConfirming(true)}
-            className="cursor-pointer rounded-sm px-2 py-1 text-[13px] font-semibold text-destructive hover:bg-destructive-bg"
+            className="cursor-pointer rounded-sm px-2 py-1 text-[14px] font-medium text-destructive hover:bg-destructive-bg"
           >
             Sign out all
           </button>
@@ -318,17 +318,17 @@ function SessionsCard({ user }: { user: User }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-2.5">
         {sessions.isPending ? (
-          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
         ) : sessions.error ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
+          <p className="m-0 text-[14px] text-destructive" role="alert">
             {errorMessage(sessions.error)}
           </p>
         ) : list.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">No active sessions.</p>
+          <p className="m-0 text-[14px] text-subtle">No active sessions.</p>
         ) : (
           list.map((s) => (
-            <div key={s.id} className="rounded-lg border border-divider px-3 py-2.5 text-[13px]">
-              <div className="font-bold text-heading">{describeAgent(s.user_agent)}</div>
+            <div key={s.id} className="rounded-lg border border-divider px-3 py-2.5 text-[14px]">
+              <div className="font-medium text-heading">{describeAgent(s.user_agent)}</div>
               <div className="text-muted-foreground">
                 {s.kind === 'sso' ? 'InLights sign-in (products)' : 'Floor console'} · last active{' '}
                 {formatWhen(s.last_seen_at)} · ends{' '}
@@ -359,15 +359,15 @@ function ActivityCard({ user }: { user: User }) {
       </CardHeader>
       <CardContent>
         {events.isPending ? (
-          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
         ) : events.error ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
+          <p className="m-0 text-[14px] text-destructive" role="alert">
             {errorMessage(events.error)}
           </p>
         ) : events.data.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">Nothing yet.</p>
+          <p className="m-0 text-[14px] text-subtle">Nothing yet.</p>
         ) : (
-          <ol className="m-0 list-none p-0 text-[13px]">
+          <ol className="m-0 list-none p-0 text-[14px]">
             {(events.data ?? []).map((e, i) => (
               <li
                 key={`${e.at}-${i}`}
@@ -411,7 +411,7 @@ export function UserDetail() {
 
   return (
     <>
-      <div className="text-[13px] text-muted-foreground">
+      <div className="text-[14px] text-muted-foreground">
         <Link to={paths.people} className="text-subtle no-underline hover:text-primary">
           People
         </Link>{' '}
@@ -419,11 +419,11 @@ export function UserDetail() {
       </div>
       <div className="-mt-2 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <span className="flex size-[52px] items-center justify-center rounded-full bg-accent text-lg font-extrabold text-accent-foreground">
+          <span className="flex size-[52px] items-center justify-center rounded-full bg-accent text-lg font-medium text-accent-foreground">
             {initials(u.name)}
           </span>
           <div>
-            <h1 className="m-0 text-[28px] font-extrabold tracking-[-0.01em]">{u.name}</h1>
+            <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">{u.name}</h1>
             <div className="flex flex-wrap items-center gap-2 text-subtle">
               {u.email}
               {u.org ? ` · ${u.org.name}` : ''}
@@ -455,7 +455,7 @@ export function UserDetail() {
         </div>
       </div>
       {issueLink.error || update.error ? (
-        <p className="m-0 text-[13px] text-destructive" role="alert">
+        <p className="m-0 text-[14px] text-destructive" role="alert">
           {errorMessage(issueLink.error ?? update.error)}
         </p>
       ) : null}
@@ -470,8 +470,8 @@ export function UserDetail() {
           <SessionsCard user={u} />
           {!isSelf ? (
             <Card className="border-destructive-border px-5 py-[18px]">
-              <h2 className="m-0 text-base font-bold">Delete account</h2>
-              <p className="m-0 mt-0.5 mb-3 text-[13px] text-subtle">
+              <h2 className="m-0 text-base font-medium">Delete account</h2>
+              <p className="m-0 mt-0.5 mb-3 text-[14px] text-subtle">
                 Removes the account, its roles and sessions. Disable instead if they might come
                 back.
               </p>

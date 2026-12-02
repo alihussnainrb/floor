@@ -37,27 +37,27 @@ function UpdatesCard({ device }: { device: Device }) {
     <Card aria-labelledby="dd-updates">
       <CardHeader>
         <CardTitle id="dd-updates">Update history</CardTitle>
-        <Link to={paths.releases(device.project)} className="text-[13px] font-semibold">
+        <Link to={paths.releases(device.project)} className="text-[14px] font-medium">
           Releases
         </Link>
       </CardHeader>
       <CardContent>
         {releases.isPending ? (
-          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
         ) : releases.error ? (
-          <p role="alert" className="m-0 text-[13px] text-destructive">
+          <p role="alert" className="m-0 text-[14px] text-destructive">
             {errorMessage(releases.error)}
           </p>
         ) : mine.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">
+          <p className="m-0 text-[14px] text-subtle">
             No releases for {device.kind || 'this kind of device'} yet.
           </p>
         ) : (
-          <ul className="m-0 flex list-none flex-col p-0 text-[13px]">
+          <ul className="m-0 flex list-none flex-col p-0 text-[14px]">
             {mine.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-3 border-t border-divider py-2 first:border-t-0">
                 <div className="min-w-0">
-                  <Link to={paths.release(r.project, r.id)} className="font-mono font-semibold">
+                  <Link to={paths.release(r.project, r.id)} className="font-mono font-medium">
                     {r.version}
                   </Link>{' '}
                   <span className="text-muted-foreground">
@@ -122,7 +122,7 @@ function DetailsCard({ device }: { device: Device }) {
           <Input id="dd-site" value={siteValue} onChange={(e) => setSiteValue(e.target.value)} />
         </Field>
         {update.error ? (
-          <p className="m-0 text-[13px] text-destructive">{errorMessage(update.error)}</p>
+          <p className="m-0 text-[14px] text-destructive">{errorMessage(update.error)}</p>
         ) : null}
       </CardContent>
     </Card>
@@ -134,17 +134,17 @@ function ConnectionCard({ id }: { id: string }) {
   return (
     <Card aria-labelledby="dd-uptime" className="gap-2 px-5 py-4">
       <div className="flex flex-wrap justify-between gap-2">
-        <h2 id="dd-uptime" className="m-0 text-base font-bold text-heading">
+        <h2 id="dd-uptime" className="m-0 text-base font-medium text-heading">
           Connection, last 24 h
         </h2>
-        {history.data ? <span className="text-[13px] text-subtle">{connectionSummary(history.data)}</span> : null}
+        {history.data ? <span className="text-[14px] text-subtle">{connectionSummary(history.data)}</span> : null}
       </div>
       {history.error ? (
-        <p className="m-0 text-[13px] text-destructive">{errorMessage(history.error)}</p>
+        <p className="m-0 text-[14px] text-destructive">{errorMessage(history.error)}</p>
       ) : history.data ? (
         <ConnectionBar history={history.data} />
       ) : (
-        <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+        <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
       )}
     </Card>
   )
@@ -171,7 +171,7 @@ export function DeviceDetail() {
     const notFound = elsewhere || (device.error instanceof ApiError && device.error.status === 404)
     return (
       <div className="flex flex-col items-start gap-3">
-        <h1 className="m-0 text-[28px] font-extrabold">{notFound ? 'Device not found' : "Couldn't load device"}</h1>
+        <h1 className="m-0 text-[28px] font-medium">{notFound ? 'Device not found' : "Couldn't load device"}</h1>
         <p className="m-0 text-subtle">{notFound ? 'It may have been deleted, or it belongs to another project.' : errorMessage(device.error)}</p>
         <Button variant="secondary" asChild>
           <Link to={paths.devices(slug)}>Back to devices</Link>
@@ -186,7 +186,7 @@ export function DeviceDetail() {
 
   return (
     <>
-      <div className="text-[13px] text-muted-foreground">
+      <div className="text-[14px] text-muted-foreground">
         <Link to={paths.devices(d.project)} className="text-subtle no-underline hover:text-primary">
           Devices
         </Link>{' '}
@@ -195,7 +195,7 @@ export function DeviceDetail() {
       <div className="-mt-2 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0 font-mono text-[28px] font-extrabold tracking-[-0.01em]">{d.hardware_id}</h1>
+            <h1 className="m-0 font-mono text-[28px] font-medium tracking-[-0.01em]">{d.hardware_id}</h1>
             <DeviceStatusBadge device={d} detail />
           </div>
           <div className="mt-0.5 text-subtle">
@@ -235,7 +235,7 @@ export function DeviceDetail() {
         </div>
       </div>
       {d.status === 'active' && !d.online ? (
-        <p id="dd-offline" className="-mt-3 m-0 text-right text-[13px] text-muted-foreground">
+        <p id="dd-offline" className="-mt-3 m-0 text-right text-[14px] text-muted-foreground">
           The device is offline{d.last_seen_at ? ` (last seen ${formatWhen(d.last_seen_at)})` : ''}; commands need it connected.
         </p>
       ) : null}
@@ -248,13 +248,13 @@ export function DeviceDetail() {
           </p>
         </Alert>
       ) : null}
-      {error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(error)}</p> : null}
+      {error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(error)}</p> : null}
 
       {d.status === 'active' ? (
         <>
           <div className="-mb-2 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="m-0 text-base font-bold text-heading">Health</h2>
-            <span className="text-[13px] text-subtle">{reportedAgo(d)}</span>
+            <h2 className="m-0 text-base font-medium text-heading">Health</h2>
+            <span className="text-[14px] text-subtle">{reportedAgo(d)}</span>
           </div>
           <HealthTiles device={d} />
           <ConnectionCard id={d.id} />
@@ -267,7 +267,7 @@ export function DeviceDetail() {
             <CardTitle id="dd-ident">Identity</CardTitle>
           </CardHeader>
           <CardContent>
-            <dl className="m-0 grid grid-cols-[140px_1fr] gap-x-3 gap-y-2 text-[13px]">
+            <dl className="m-0 grid grid-cols-[140px_1fr] gap-x-3 gap-y-2 text-[14px]">
               <dt className="text-muted-foreground">Device ID</dt>
               <dd className="m-0 font-mono break-all">{d.id}</dd>
               <dt className="text-muted-foreground">Key fingerprint</dt>
@@ -313,7 +313,7 @@ export function DeviceDetail() {
 
       <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
         <div className="flex-[1_1_300px]">
-          <h2 className="m-0 text-base font-bold">Delete this device</h2>
+          <h2 className="m-0 text-base font-medium">Delete this device</h2>
           <p className="m-0 mt-0.5 text-subtle">
             Removes it from Floor. If it still has its key it can claim again and land in the
             approval queue.

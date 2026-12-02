@@ -90,14 +90,14 @@ function EmailPreview({ c, lang, vars }: { c: TemplateContent; lang: string; var
       lang={ur ? 'ur' : undefined}
       dir={ur ? 'rtl' : undefined}
       className={cn(
-        'rounded-lg border border-border bg-background px-3 py-2.5 text-[13px] break-words text-heading',
+        'rounded-lg border border-border bg-background px-3 py-2.5 text-[14px] break-words text-heading',
         ur ? 'font-urdu leading-[2.1]' : '',
       )}
     >
-      <div className="font-bold">{fill(c.subject ?? '', vars) || '(no subject)'}</div>
+      <div className="font-medium">{fill(c.subject ?? '', vars) || '(no subject)'}</div>
       <div className="whitespace-pre-wrap">{fill(c.text, vars)}</div>
       {c.html ? (
-        <div dir="ltr" className="mt-1 font-sans text-[11px] text-muted-foreground">
+        <div dir="ltr" className="mt-1 font-sans text-[12px] text-muted-foreground">
           + HTML version
         </div>
       ) : null}
@@ -113,15 +113,15 @@ function PushPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars
       lang={ur ? 'ur' : undefined}
       dir={ur ? 'rtl' : undefined}
       className={cn(
-        'rounded-2xl border border-border bg-white px-3.5 py-2.5 text-[13px] break-words text-heading shadow-sm',
+        'rounded-2xl border border-border bg-white px-3.5 py-2.5 text-[14px] break-words text-heading shadow-sm',
         ur ? 'font-urdu leading-[2.1]' : '',
       )}
     >
-      <div dir="ltr" className="mb-0.5 flex justify-between font-sans text-[11px] text-muted-foreground">
+      <div dir="ltr" className="mb-0.5 flex justify-between font-sans text-[12px] text-muted-foreground">
         <span>The product&apos;s app</span>
         <span>now</span>
       </div>
-      {c.subject ? <div className="font-bold">{fill(c.subject, vars)}</div> : null}
+      {c.subject ? <div className="font-medium">{fill(c.subject, vars)}</div> : null}
       <div className="whitespace-pre-wrap">{fill(c.text, vars) || '(empty)'}</div>
     </div>
   )
@@ -139,13 +139,13 @@ function WhatsappPreview({ c, lang, vars }: { c: TemplateContent; lang: string; 
       lang={ur ? 'ur' : undefined}
       dir={ur ? 'rtl' : undefined}
       className={cn(
-        'max-w-[92%] self-end px-2.5 py-2 text-[13px] break-words whitespace-pre-wrap text-[#111B21]',
+        'max-w-[92%] self-end px-2.5 py-2 text-[14px] break-words whitespace-pre-wrap text-[#111B21]',
         'bg-[#D9FDD3]',
         ur ? 'rounded-[10px_10px_10px_2px] font-urdu text-[14px] leading-[2.1]' : 'rounded-[10px_10px_2px_10px]',
       )}
     >
       {fill(c.text, vars) || '(empty)'}
-      <div dir="ltr" className="text-right font-sans text-[11px] text-subtle">
+      <div dir="ltr" className="text-right font-sans text-[12px] text-subtle">
         {time} ✓✓
       </div>
     </div>
@@ -180,7 +180,7 @@ function LanguageEditor({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-semibold text-heading">
+        <span className="font-medium text-heading">
           {label}{' '}
           {ur ? (
             <span lang="ur" className="font-urdu font-normal">
@@ -228,7 +228,7 @@ function LanguageEditor({
         <button
           type="button"
           onClick={() => setHtml(true)}
-          className="cursor-pointer self-start border-0 bg-transparent p-0 text-[13px] font-semibold text-primary hover:text-primary-hover"
+          className="cursor-pointer self-start border-0 bg-transparent p-0 text-[14px] font-medium text-primary hover:text-primary-hover"
         >
           Add an HTML version
         </button>
@@ -258,7 +258,7 @@ function VariablesEditor({
     onChange(value.map((v, j) => (j === i ? { ...v, ...patch } : v)))
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="m-0 text-[14px] font-bold">Variables</h3>
+      <h3 className="m-0 text-[14px] font-medium">Variables</h3>
       {value.length ? (
         <div className="flex flex-col gap-2">
           {value.map((v, i) => (
@@ -287,7 +287,7 @@ function VariablesEditor({
                     checked={v.required}
                     onCheckedChange={(on) => set(i, { required: on === true })}
                   />
-                  <label htmlFor={`var-${i}-required`} className="cursor-pointer text-[13px]">
+                  <label htmlFor={`var-${i}-required`} className="cursor-pointer text-[14px]">
                     Required
                   </label>
                 </div>
@@ -304,7 +304,7 @@ function VariablesEditor({
           ))}
         </div>
       ) : (
-        <p className="m-0 text-[13px] text-subtle">No variables. Mark them in the text as {'{{name}}'}.</p>
+        <p className="m-0 text-[14px] text-subtle">No variables. Mark them in the text as {'{{name}}'}.</p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -316,12 +316,12 @@ function VariablesEditor({
           Add variable
         </Button>
         {missing.length ? (
-          <span className="text-[13px] text-warning">
+          <span className="text-[14px] text-warning">
             Used in the text but not listed: <span className="font-mono">{missing.join(', ')}</span>{' '}
             <button
               type="button"
               onClick={() => onChange([...value, ...missing.map((name) => ({ name, required: true, sample: '' }))])}
-              className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-primary hover:text-primary-hover"
+              className="cursor-pointer border-0 bg-transparent p-0 font-medium text-primary hover:text-primary-hover"
             >
               Add them
             </button>
@@ -433,10 +433,10 @@ function TemplateEditor({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 id="mt-title" className="m-0 font-mono text-lg font-extrabold break-all">
+          <h2 id="mt-title" className="m-0 font-mono text-lg font-medium break-all">
             {t.name}
           </h2>
-          <div className="text-[13px] text-muted-foreground">
+          <div className="text-[14px] text-muted-foreground">
             {scoped ? channelName(t.channel) : `${t.project} · ${channelName(t.channel).toLowerCase()}`} · sent {t.sent_today} today · v{t.version}, edited {formatDate(t.updated_at)} by {t.updated_by}
           </div>
         </div>
@@ -497,7 +497,7 @@ function TemplateEditor({
       </div>
 
       {changed ? (
-        <p id="mt-test-why" className="-mt-2 m-0 text-right text-[13px] text-muted-foreground">
+        <p id="mt-test-why" className="-mt-2 m-0 text-right text-[14px] text-muted-foreground">
           Save first: a test sends the saved version.
         </p>
       ) : null}
@@ -570,7 +570,7 @@ function TemplateEditor({
 
       {put.error ? <Alert tone="danger">{errorMessage(put.error)}</Alert> : null}
 
-      <code className="rounded-lg bg-[#06121B] px-3.5 py-3 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E5EAEE]">
+      <code className="rounded-lg bg-[#1E2621] px-3.5 py-3 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E4E8E4]">
         {`POST /v1/projects/${t.project}/messages  ${JSON.stringify(example)}`}
       </code>
 
@@ -749,7 +749,7 @@ export function TemplatesTab() {
       {templates.error ? <Alert tone="danger">{errorMessage(templates.error)}</Alert> : null}
       {templates.isSuccess && list.length === 0 ? (
         <Card className="flex flex-col items-start gap-3 px-6 py-8">
-          <h2 className="m-0 text-base font-bold">No templates yet</h2>
+          <h2 className="m-0 text-base font-medium">No templates yet</h2>
           <p className="m-0 max-w-[560px] text-subtle">
             A template keeps a message&apos;s wording in Floor, in English and Urdu, so products only send
             its name and the values.
@@ -781,7 +781,7 @@ export function TemplatesTab() {
                       <div className={cn('font-mono font-medium break-all', on ? 'text-accent-foreground' : 'text-heading')}>
                         {t.name}
                       </div>
-                      <div className="text-[12px] text-subtle">
+                      <div className="text-[13px] text-subtle">
                         {scoped ? null : (
                           <>
                             <span style={{ color: projectColor(t.project) }}>{t.project}</span> ·{' '}

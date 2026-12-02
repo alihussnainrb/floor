@@ -17,7 +17,7 @@ function Chip({ tone, children }: { tone: 'plain' | 'success' | 'warning' | 'neu
     neutral: 'border-border bg-muted text-foreground',
     danger: 'border-destructive-border bg-destructive-bg text-destructive',
   }
-  return <span className={`rounded-full border px-3 py-1 text-[13px] font-semibold ${styles[tone]}`}>{children}</span>
+  return <span className={`rounded-full border px-3 py-1 text-[14px] font-medium ${styles[tone]}`}>{children}</span>
 }
 
 function viewers(n: number) {
@@ -45,28 +45,28 @@ function CameraTile({ camera, onOpen }: { camera: Camera; onOpen: () => void }) 
       className={`relative flex aspect-video cursor-pointer items-center justify-center overflow-hidden rounded-[10px] border-0 p-0 text-left font-[inherit] ${pushing ? 'bg-[#1B2430]' : 'bg-[#2A3440]'} ${weak ? 'outline-2 -outline-offset-2 outline-[#F79009]' : ''} ${offline ? 'outline-2 -outline-offset-2 outline-[#F04438]' : ''} focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`}
     >
       {pushing ? <TileArt /> : null}
-      <span className="absolute top-2 left-2 max-w-[calc(100%-5.5rem)] truncate rounded-md bg-[rgba(5,9,25,0.6)] px-2 py-0.5 text-xs font-semibold text-white">
+      <span className="absolute top-2 left-2 max-w-[calc(100%-5.5rem)] truncate rounded-md bg-[rgba(5,9,25,0.6)] px-2 py-0.5 text-[13px] font-medium text-white">
         {camera.label || camera.name}
       </span>
       {camera.status === 'live' ? (
-        <span className="absolute top-2 right-2 flex items-center gap-1.5 rounded-md bg-[rgba(5,9,25,0.6)] px-1.5 py-0.5 text-[11px] font-bold text-white">
+        <span className="absolute top-2 right-2 flex items-center gap-1.5 rounded-md bg-[rgba(5,9,25,0.6)] px-1.5 py-0.5 text-[12px] font-medium text-white">
           <span className="size-[7px] rounded-full bg-[#32D583]" />
           LIVE
         </span>
       ) : weak ? (
-        <span className="absolute top-2 right-2 rounded-md bg-[#FDB022] px-1.5 py-0.5 text-[11px] font-bold text-[#1F1300]">WEAK</span>
+        <span className="absolute top-2 right-2 rounded-md bg-[#FDB022] px-1.5 py-0.5 text-[12px] font-medium text-[#1F1300]">WEAK</span>
       ) : offline ? (
-        <span className="absolute top-2 right-2 rounded-md bg-[#F04438] px-1.5 py-0.5 text-[11px] font-bold text-white">OFFLINE</span>
+        <span className="absolute top-2 right-2 rounded-md bg-[#F04438] px-1.5 py-0.5 text-[12px] font-medium text-white">OFFLINE</span>
       ) : camera.status === 'starting' ? (
-        <span className="absolute top-2 right-2 rounded-md bg-[rgba(5,9,25,0.6)] px-1.5 py-0.5 text-[11px] font-bold text-white">STARTING</span>
+        <span className="absolute top-2 right-2 rounded-md bg-[rgba(5,9,25,0.6)] px-1.5 py-0.5 text-[12px] font-medium text-white">STARTING</span>
       ) : null}
       {pushing ? (
-        <span className={`absolute bottom-2 left-2 font-mono text-[11px] ${weak ? 'text-[#FEC84B]' : 'text-[#E5EAEE]'}`}>
+        <span className={`absolute bottom-2 left-2 font-mono text-[11px] ${weak ? 'text-[#FEC84B]' : 'text-[#E4E8E4]'}`}>
           {camera.bitrate_kbps !== null ? `${formatKbps(camera.bitrate_kbps)} · ` : ''}
           {viewers(camera.readers)}
         </span>
       ) : (
-        <span className="px-4 text-center text-xs text-[#CBD5DC]">
+        <span className="px-4 text-center text-[13px] text-[#CBD5DC]">
           {offline
             ? 'Asked to push for over 30 s and not publishing: the device or its uplink is down'
             : camera.status === 'starting'
@@ -94,10 +94,10 @@ function LeaseRow({ lease, labels }: { lease: ViewerLease; labels: Map<string, s
   const now = useNow(1000)
   const left = lease.expires_at ? Math.max(0, Math.round((new Date(lease.expires_at).getTime() - now) / 1000)) : null
   return (
-    <div className="rounded-[10px] border border-divider px-3 py-2.5 text-[13px]">
+    <div className="rounded-[10px] border border-divider px-3 py-2.5 text-[14px]">
       <div className="flex justify-between gap-2">
-        <span className="font-bold text-heading">{lease.viewer || lease.held_by}</span>
-        <span className={`font-semibold whitespace-nowrap ${lease.pinned ? 'text-foreground' : 'text-accent-foreground'}`}>
+        <span className="font-medium text-heading">{lease.viewer || lease.held_by}</span>
+        <span className={`font-medium whitespace-nowrap ${lease.pinned ? 'text-foreground' : 'text-accent-foreground'}`}>
           {lease.pinned ? 'Pinned' : `${left} s left`}
         </span>
       </div>
@@ -150,7 +150,7 @@ export function MediaCameras() {
           {(project ? count('offline') : o.offline) ? (
             <Chip tone="danger">{project ? count('offline') : o.offline} offline</Chip>
           ) : null}
-          <span className="p-1 text-[13px] text-subtle">
+          <span className="p-1 text-[14px] text-subtle">
             {project ? '' : `In ${formatKbps(o.in_kbps)} · `}
             {viewers(project ? shown.reduce((n, c) => n + c.readers, 0) : o.readers)}
             {(project ? shown.filter((c) => c.record).length : o.recording)
@@ -167,7 +167,7 @@ export function MediaCameras() {
           ) : cameras.isPending ? (
             <p className="m-0 text-muted-foreground">Loading cameras…</p>
           ) : shown.length === 0 ? (
-            <Card className="p-5 text-[13px] text-subtle">
+            <Card className="p-5 text-[14px] text-subtle">
               {all.length === 0 ? (
                 <>
                   No cameras yet. Add one with{' '}
@@ -190,17 +190,17 @@ export function MediaCameras() {
 
         <Card aria-labelledby="mc-leases" className="flex flex-[1_1_320px] flex-col gap-3 px-5 py-4.5">
           <div>
-            <h2 id="mc-leases" className="m-0 text-base font-bold text-heading">
+            <h2 id="mc-leases" className="m-0 text-base font-medium text-heading">
               Viewer leases
             </h2>
-            <p className="m-0 mt-0.5 text-[13px] text-muted-foreground">
+            <p className="m-0 mt-0.5 text-[14px] text-muted-foreground">
               Viewers renew every 30 s. A camera stops pushing 30 s after its last lease ends, which saves site uplink.
             </p>
           </div>
           {leases.error ? (
-            <p className="m-0 text-[13px] text-destructive">{errorMessage(leases.error)}</p>
+            <p className="m-0 text-[14px] text-destructive">{errorMessage(leases.error)}</p>
           ) : shownLeases.length === 0 ? (
-            <p className="m-0 text-[13px] text-subtle">Nobody is watching right now.</p>
+            <p className="m-0 text-[14px] text-subtle">Nobody is watching right now.</p>
           ) : (
             shownLeases.map((l) => <LeaseRow key={l.id} lease={l} labels={labels} />)
           )}

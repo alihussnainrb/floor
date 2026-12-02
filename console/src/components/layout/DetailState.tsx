@@ -34,7 +34,7 @@ export function DetailState({
     <>
       {crumb}
       <div className="flex flex-col items-start gap-3">
-        <h1 className="m-0 text-[28px] font-extrabold">{title}</h1>
+        <h1 className="m-0 text-[28px] font-medium">{title}</h1>
         <p className="m-0 text-subtle" role={notFound ? undefined : 'alert'}>
           {notFound ? 'It may have been deleted, or the link is wrong.' : errorMessage(error)}
         </p>

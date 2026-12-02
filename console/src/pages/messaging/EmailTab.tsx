@@ -57,7 +57,7 @@ function DmarcBadge({ policy }: { policy?: string | null }) {
 function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="rounded-xl border border-border bg-white px-4 py-3.5">
-      <div className="text-[13px] text-subtle">{label}</div>
+      <div className="text-[14px] text-subtle">{label}</div>
       {children}
     </div>
   )
@@ -88,9 +88,9 @@ function CopyButton({ text }: { text: string }) {
 
 function RecordBox({ r }: { r: DnsRecord }) {
   return (
-    <div className="rounded-lg border border-border px-3 py-2.5 text-[13px]">
+    <div className="rounded-lg border border-border px-3 py-2.5 text-[14px]">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-semibold text-heading">
+        <span className="font-medium text-heading">
           {r.purpose} · {r.kind}{' '}
           {r.ok ? <CheckIcon className="inline size-4 text-success" aria-label="in place" /> : null}
         </span>
@@ -115,14 +115,14 @@ function RecordsPanel({ d, enforce }: { d: EmailDomain; enforce: boolean }) {
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h2 id="em-fix" className="m-0 text-base font-bold break-all">
+        <h2 id="em-fix" className="m-0 text-base font-medium break-all">
           {missing.length ? `Add these records for ${d.domain}` : `${d.domain} is set up`}
         </h2>
         <Button variant="secondary" size="sm" disabled={check.isPending} onClick={() => check.mutate(d.id)}>
           {check.isPending ? 'Checking…' : 'Check now'}
         </Button>
       </div>
-      <p className="m-0 text-[13px] text-subtle">
+      <p className="m-0 text-[14px] text-subtle">
         {missing.length
           ? 'Add them in Cloudflare DNS. Floor checks every 10 minutes and sends from this domain once SPF and DKIM pass.'
           : 'SPF, DKIM and DMARC are in place.'}
@@ -275,7 +275,7 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         {add.error || remove.error ? <Alert tone="danger">{errorMessage(add.error ?? remove.error)}</Alert> : null}
         <div className="max-h-[320px] overflow-y-auto">
           {list.data?.length ? (
-            <ul className="m-0 list-none p-0 text-[13px]">
+            <ul className="m-0 list-none p-0 text-[14px]">
               {list.data.map((s) => (
                 <li key={s.address} className="flex items-center justify-between gap-3 border-b border-divider py-2 last:border-b-0">
                   <div className="min-w-0">
@@ -293,7 +293,7 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               ))}
             </ul>
           ) : (
-            <p className="m-0 text-[13px] text-subtle">{list.isLoading ? 'Loading…' : 'No suppressed addresses.'}</p>
+            <p className="m-0 text-[14px] text-subtle">{list.isLoading ? 'Loading…' : 'No suppressed addresses.'}</p>
           )}
         </div>
       </DialogContent>
@@ -351,13 +351,13 @@ export function EmailTab() {
 
       {/* The relay and its counts are Floor's, shared by every project. */}
       {o && scoped ? (
-        <p className="m-0 text-[13px] text-subtle">
+        <p className="m-0 text-[14px] text-subtle">
           Floor doesn&apos;t send to {o.suppressed.toLocaleString('en-US')} suppressed address
           {o.suppressed === 1 ? '' : 'es'}, for any project.{' '}
           <button
             type="button"
             onClick={() => setSuppressions(true)}
-            className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-primary hover:text-primary-hover"
+            className="cursor-pointer border-0 bg-transparent p-0 font-medium text-primary hover:text-primary-hover"
           >
             View list
           </button>
@@ -366,21 +366,21 @@ export function EmailTab() {
       {o && !scoped ? (
         <section aria-label="Relay" className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
           <Stat label="SMTP relay">
-            <div className="font-bold break-words text-heading">{o.relay}</div>
-            <div className="text-[12px] text-muted-foreground">set in floord&apos;s config; any SMTP works</div>
+            <div className="font-medium break-words text-heading">{o.relay}</div>
+            <div className="text-[13px] text-muted-foreground">set in floord&apos;s config; any SMTP works</div>
           </Stat>
           <Stat label="Sent today">
-            <div className="text-[22px] font-extrabold text-heading">{o.sent_today.toLocaleString('en-US')}</div>
+            <div className="text-[22px] font-medium text-heading">{o.sent_today.toLocaleString('en-US')}</div>
           </Stat>
           <Stat label="Failed, 30 days">
-            <div className="text-[22px] font-extrabold text-heading">{o.bounce_rate_30d.toFixed(1)}%</div>
+            <div className="text-[22px] font-medium text-heading">{o.bounce_rate_30d.toFixed(1)}%</div>
           </Stat>
           <Stat label="Suppressed addresses">
-            <div className="text-[22px] font-extrabold text-heading">{o.suppressed}</div>
+            <div className="text-[22px] font-medium text-heading">{o.suppressed}</div>
             <button
               type="button"
               onClick={() => setSuppressions(true)}
-              className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold text-primary hover:text-primary-hover"
+              className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-primary hover:text-primary-hover"
             >
               View list
             </button>
@@ -390,7 +390,7 @@ export function EmailTab() {
 
       {o && domains.length === 0 ? (
         <Card className="flex flex-col items-start gap-3 px-6 py-8">
-          <h2 className="m-0 text-base font-bold">No sending domains yet</h2>
+          <h2 className="m-0 text-base font-medium">No sending domains yet</h2>
           <p className="m-0 max-w-[560px] text-subtle">
             {scoped
               ? 'Add the domain this project sends from, like street-lights.inlights.ai.'
@@ -407,9 +407,9 @@ export function EmailTab() {
       {domains.length ? (
         <Card aria-labelledby="em-domains" className="overflow-hidden">
           <div className="px-5 pt-4 pb-1.5">
-            <h2 id="em-domains" className="m-0 text-base font-bold">Domains</h2>
+            <h2 id="em-domains" className="m-0 text-base font-medium">Domains</h2>
           </div>
-          <Table stackBelow={700} className="text-[13px]">
+          <Table stackBelow={700} className="text-[14px]">
             <TableHeader className="bg-white">
               <TableRow>
                 <TableHead>Domain</TableHead>
@@ -433,7 +433,7 @@ export function EmailTab() {
                     selected?.id === d.id ? 'bg-[#F3FAFC]' : !d.can_send ? 'bg-[#FFFBFA]' : '',
                   )}
                 >
-                  <TableCell className="font-semibold break-all text-heading">{d.domain}</TableCell>
+                  <TableCell className="font-medium break-all text-heading">{d.domain}</TableCell>
                   <TableCell><DnsBadge state={d.spf} /></TableCell>
                   <TableCell><DnsBadge state={d.dkim} /></TableCell>
                   <TableCell><DmarcBadge policy={d.dmarc} /></TableCell>
@@ -477,18 +477,18 @@ export function EmailTab() {
             className="flex min-w-0 flex-[1_1_340px] flex-col gap-2 rounded-xl border border-border bg-white px-5 py-4"
           >
             <div className="flex items-center justify-between gap-2">
-              <h2 id="em-senders" className="m-0 text-base font-bold">Senders</h2>
+              <h2 id="em-senders" className="m-0 text-base font-medium">Senders</h2>
               <Button variant="secondary" size="sm" onClick={() => setAdding('sender')}>
                 <PlusIcon className="size-4" />
                 Add sender
               </Button>
             </div>
             {senders.length ? (
-              <ul className="m-0 list-none p-0 text-[13px]">
+              <ul className="m-0 list-none p-0 text-[14px]">
                 {senders.map((s) => (
                   <li key={s.id} className="flex items-start justify-between gap-2 border-b border-divider py-2 last:border-b-0">
                     <div className="min-w-0">
-                      <div className="font-semibold break-all text-heading">{s.address}</div>
+                      <div className="font-medium break-all text-heading">{s.address}</div>
                       <div className={s.can_send ? 'text-muted-foreground' : 'text-destructive'}>
                         &ldquo;{s.name}&rdquo;{scoped ? '' : ` · ${s.project ?? 'platform'}`}
                         {s.can_send ? '' : ' · paused until DKIM and SPF pass'}
@@ -501,7 +501,7 @@ export function EmailTab() {
                 ))}
               </ul>
             ) : (
-              <p className="m-0 text-[13px] text-subtle">
+              <p className="m-0 text-[14px] text-subtle">
                 No senders yet. Add the From address {scoped ? 'this project sends' : 'products send'} as, like
                 alerts@{domains[0].domain}.
               </p>

@@ -85,7 +85,7 @@ export function BlobBrowserDialog({
           className="font-mono"
         />
         {error ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
+          <p className="m-0 text-[14px] text-destructive" role="alert">
             {error}
           </p>
         ) : null}
@@ -95,7 +95,7 @@ export function BlobBrowserDialog({
           ) : objects.isPending ? (
             <p className="m-0 p-3 text-muted-foreground">Loading files…</p>
           ) : list.length === 0 ? (
-            <p className="m-0 p-3 text-[13px] text-subtle">
+            <p className="m-0 p-3 text-[14px] text-subtle">
               {prefix ? 'No files under this path.' : 'No files yet.'}
             </p>
           ) : (
@@ -107,7 +107,7 @@ export function BlobBrowserDialog({
                 >
                   <FileIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-heading">{o.key}</span>
-                  <span className="shrink-0 text-[12px] text-muted-foreground">
+                  <span className="shrink-0 text-[13px] text-muted-foreground">
                     {formatBytes(o.size)}
                     {o.last_modified ? ` · ${formatWhen(o.last_modified)}` : ''}
                   </span>
@@ -133,7 +133,7 @@ export function BlobBrowserDialog({
                 </li>
               ))}
               {objects.data?.next ? (
-                <li className="px-2.5 py-2 text-[12px] text-muted-foreground">
+                <li className="px-2.5 py-2 text-[13px] text-muted-foreground">
                   Showing the first 200; narrow with a path.
                 </li>
               ) : null}
@@ -203,7 +203,7 @@ export function LifecycleDialog({
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
           {current.length === 0 ? (
-            <p className="m-0 text-[13px] text-subtle">No rules: everything is kept.</p>
+            <p className="m-0 text-[14px] text-subtle">No rules: everything is kept.</p>
           ) : null}
           {current.map((r, i) => (
             <div key={i} className="flex flex-col gap-1">
@@ -216,7 +216,7 @@ export function LifecycleDialog({
                   placeholder="photos/"
                   className="min-w-0 flex-1 font-mono"
                 />
-                <span className="text-[13px] text-subtle">after</span>
+                <span className="text-[14px] text-subtle">after</span>
                 <Input
                   aria-label="Days"
                   inputMode="numeric"
@@ -224,7 +224,7 @@ export function LifecycleDialog({
                   onChange={(e) => update(i, { days: e.target.value.replace(/\D/g, '') })}
                   className="w-20"
                 />
-                <span className="text-[13px] text-subtle">days</span>
+                <span className="text-[14px] text-subtle">days</span>
                 <Button
                   size="icon"
                   variant="ghost"
@@ -234,7 +234,7 @@ export function LifecycleDialog({
                   <XIcon className="size-4" />
                 </Button>
               </div>
-              {problems[i] ? <p className="m-0 text-[12px] text-destructive">{problems[i]}</p> : null}
+              {problems[i] ? <p className="m-0 text-[13px] text-destructive">{problems[i]}</p> : null}
             </div>
           ))}
           <div>
@@ -248,13 +248,13 @@ export function LifecycleDialog({
             </Button>
           </div>
           {current.some((r) => r.prefix === '') ? (
-            <p className="m-0 text-[12px] text-warning">
+            <p className="m-0 text-[13px] text-warning">
               A rule with an empty path covers every file in the project.
             </p>
           ) : null}
-          {dupes ? <p className="m-0 text-[12px] text-destructive">Each path may have one rule.</p> : null}
+          {dupes ? <p className="m-0 text-[13px] text-destructive">Each path may have one rule.</p> : null}
           {save.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(save.error)}
             </p>
           ) : null}

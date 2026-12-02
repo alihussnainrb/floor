@@ -88,7 +88,7 @@ export function ConfirmDialog({
             </Field>
           ) : null}
           {error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {error}
             </p>
           ) : null}

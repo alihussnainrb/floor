@@ -92,9 +92,9 @@ function ToastItem({ t }: { t: Toast }) {
         />
       )}
       <div className="min-w-0 flex-1">
-        <div className="font-bold text-heading">{t.title}</div>
+        <div className="font-medium text-heading">{t.title}</div>
         {t.body || t.link ? (
-          <div className="text-[13px] break-words text-subtle">
+          <div className="text-[14px] break-words text-subtle">
             {t.body}
             {t.link ? (
               <>

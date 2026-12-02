@@ -89,8 +89,8 @@ function SetUp() {
               aria-pressed={lang === id}
               onClick={() => setLang(id)}
               className={cn(
-                'min-h-[34px] cursor-pointer rounded-md px-3.5 font-semibold',
-                lang === id ? 'bg-white font-bold text-heading shadow-sm' : 'text-subtle hover:text-heading',
+                'min-h-[34px] cursor-pointer rounded-md px-3.5 font-medium',
+                lang === id ? 'bg-white font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
               )}
             >
               {label}
@@ -103,14 +103,14 @@ function SetUp() {
           <li key={s.title} className="flex min-w-0 gap-3">
             <span
               aria-hidden="true"
-              className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-accent text-[13px] font-extrabold text-accent-foreground"
+              className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-accent text-[14px] font-medium text-accent-foreground"
             >
               {i + 1}
             </span>
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <span className="font-bold text-heading">{s.title}</span>
+              <span className="font-medium text-heading">{s.title}</span>
               <CopyBlock text={s.code} label={s.title} />
-              <span className="text-[13px] text-subtle">{s.note}</span>
+              <span className="text-[14px] text-subtle">{s.note}</span>
             </div>
           </li>
         ))}
@@ -124,10 +124,10 @@ function Column({ title, aside, items, empty }: { title: string; aside: string; 
     <Card className="min-w-0 flex-[1_1_340px]">
       <CardHeader className="items-center justify-between">
         <CardTitle>{title}</CardTitle>
-        <span className="text-[13px] text-subtle">{aside}</span>
+        <span className="text-[14px] text-subtle">{aside}</span>
       </CardHeader>
       {items.length === 0 ? (
-        <p className="m-0 border-t border-divider px-5 py-4 text-[13px] text-subtle">{empty}</p>
+        <p className="m-0 border-t border-divider px-5 py-4 text-[14px] text-subtle">{empty}</p>
       ) : (
         <ul className="m-0 list-none p-0">
           {items.map((p) => (
@@ -140,7 +140,7 @@ function Column({ title, aside, items, empty }: { title: string; aside: string; 
                 {p.latest ? (
                   <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[12.5px] text-ink">{p.latest}</span>
                 ) : null}
-                <span className="basis-full text-[13px] text-subtle">
+                <span className="basis-full text-[14px] text-subtle">
                   {p.description ? `${p.description} · ` : ''}
                   {p.versions === 1 ? '1 version' : `${p.versions} versions`} · {formatWhen(p.updated_at)}
                 </span>

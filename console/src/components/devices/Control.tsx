@@ -85,7 +85,7 @@ function EditConfigDialog({
             />
           </Field>
           {patch.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(patch.error)}
             </p>
           ) : null}
@@ -130,11 +130,11 @@ export function ConfigCard({ device }: { device: Device }) {
         ) : !c ? (
           <p className="m-0 text-muted-foreground">Loading…</p>
         ) : c.settings.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">
+          <p className="m-0 text-[14px] text-subtle">
             No settings yet. Edit to send the device its first config.
           </p>
         ) : (
-          <Table stackBelow={520} className="text-[13px]">
+          <Table stackBelow={520} className="text-[14px]">
             <TableHeader>
               <TableRow>
                 <TableHead>Setting</TableHead>
@@ -156,7 +156,7 @@ export function ConfigCard({ device }: { device: Device }) {
                   <TableCell className="max-w-64 break-all" title={show(s.reported)}>
                     {show(s.reported)}
                   </TableCell>
-                  <TableCell className={`font-sans font-semibold ${s.in_sync ? 'text-success' : 'text-warning'}`}>
+                  <TableCell className={`font-sans font-medium ${s.in_sync ? 'text-success' : 'text-warning'}`}>
                     {s.desired === undefined || s.desired === null ? 'Reported only' : s.in_sync ? 'In sync' : 'Pending'}
                   </TableCell>
                 </TableRow>
@@ -164,7 +164,7 @@ export function ConfigCard({ device }: { device: Device }) {
             </TableBody>
           </Table>
         )}
-        <p className="m-0 text-[13px] text-muted-foreground">
+        <p className="m-0 text-[14px] text-muted-foreground">
           Desired config is published retained on{' '}
           <span className="font-mono">
             {device.project}/{device.hardware_id}/config
@@ -211,7 +211,7 @@ export function CommandsCard({ device }: { device: Device }) {
         ) : commands.error ? (
           <p className="m-0 text-destructive">{errorMessage(commands.error)}</p>
         ) : list.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">
+          <p className="m-0 text-[14px] text-subtle">
             No commands yet. Commands go out on{' '}
             <span className="font-mono">
               {device.project}/{device.hardware_id}/cmd
@@ -219,7 +219,7 @@ export function CommandsCard({ device }: { device: Device }) {
             and the device answers on <span className="font-mono">cmd/ack</span>.
           </p>
         ) : (
-          <Table stackBelow={480} className="text-[13px]">
+          <Table stackBelow={480} className="text-[14px]">
             <TableHeader>
               <TableRow>
                 <TableHead>Command</TableHead>
@@ -346,7 +346,7 @@ export function SendCommandDialog({
             />
           </Field>
           {send.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(send.error)}
             </p>
           ) : null}

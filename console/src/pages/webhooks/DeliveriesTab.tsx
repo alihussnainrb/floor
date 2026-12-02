@@ -59,7 +59,7 @@ function Result({ d }: { d: WebhookDelivery }) {
           : 'retrying'
   return (
     <>
-      <span className={cn('font-semibold', codeTone(d))}>{what}</span>
+      <span className={cn('font-medium', codeTone(d))}>{what}</span>
       {after ? ` · ${after}` : null}
     </>
   )
@@ -88,10 +88,10 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 id="wd-detail" className="m-0 font-mono text-base font-bold break-all text-heading">
+          <h2 id="wd-detail" className="m-0 font-mono text-base font-medium break-all text-heading">
             {d.event}
           </h2>
-          <div className="text-[13px] break-all text-muted-foreground">
+          <div className="text-[14px] break-all text-muted-foreground">
             {d.event_id} · {formatClock(d.created_at)}
           </div>
         </div>
@@ -99,21 +99,21 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
       </div>
 
       <div>
-        <div className="mb-1 text-[13px] font-semibold text-heading">Request headers</div>
+        <div className="mb-1 text-[14px] font-medium text-heading">Request headers</div>
         <pre className="m-0 rounded-lg border border-border bg-background px-3 py-2.5 font-mono text-[12px] break-all whitespace-pre-wrap text-heading">
           {`POST ${path}\nHost: ${new URL(d.url).host}\nFloor-Event: ${d.event}\nFloor-Delivery: ${d.id}\nFloor-Signature: t=<sent at>,v1=<HMAC-SHA256, signed per attempt>`}
         </pre>
       </div>
 
       <div>
-        <div className="mb-1 text-[13px] font-semibold text-heading">Payload</div>
-        <pre className="m-0 max-h-[320px] overflow-auto rounded-lg bg-[#06121B] px-3 py-2.5 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E5EAEE]">
+        <div className="mb-1 text-[14px] font-medium text-heading">Payload</div>
+        <pre className="m-0 max-h-[320px] overflow-auto rounded-lg bg-[#1E2621] px-3 py-2.5 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E4E8E4]">
           {full ? JSON.stringify(full.body, null, 2) : detail.error ? errorMessage(detail.error) : 'Loading…'}
         </pre>
       </div>
 
       <div>
-        <div className="mb-1 text-[13px] font-semibold text-heading">
+        <div className="mb-1 text-[14px] font-medium text-heading">
           {answered ? `Last response · attempt ${d.attempts} of ${MAX_ATTEMPTS}` : 'Last response'}
         </div>
         {answered ? (
@@ -140,10 +140,10 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
               .join('\n')}
           </pre>
         ) : (
-          <p className="m-0 text-[13px] text-muted-foreground">Not sent yet.</p>
+          <p className="m-0 text-[14px] text-muted-foreground">Not sent yet.</p>
         )}
         {d.status === 'retrying' && d.next_attempt_at ? (
-          <p className="m-0 mt-1 text-[12px] text-muted-foreground">
+          <p className="m-0 mt-1 text-[13px] text-muted-foreground">
             Next attempt at {formatClock(d.next_attempt_at)}.
           </p>
         ) : null}
@@ -243,7 +243,7 @@ export function DeliveriesTab() {
               className={cn(
                 'min-h-9 cursor-pointer rounded-full border px-3.5 font-[inherit]',
                 on
-                  ? 'border-accent-border bg-accent font-bold text-accent-foreground'
+                  ? 'border-accent-border bg-accent font-medium text-accent-foreground'
                   : 'border-input bg-white text-foreground hover:bg-muted',
               )}
             >

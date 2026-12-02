@@ -34,7 +34,7 @@ function Segmented<T extends string>({
 }) {
   return (
     <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-      <legend className="pb-1.5 font-semibold text-heading">{label}</legend>
+      <legend className="pb-1.5 font-medium text-heading">{label}</legend>
       <div
         className="grid overflow-hidden rounded-md border border-input"
         style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
@@ -49,7 +49,7 @@ function Segmented<T extends string>({
             className={cn(
               'min-h-10 cursor-pointer border-0 px-2 font-[inherit] disabled:cursor-not-allowed disabled:opacity-50',
               i > 0 && 'border-l border-input',
-              value === o.value ? 'bg-accent font-bold text-accent-foreground' : 'bg-white font-medium text-foreground',
+              value === o.value ? 'bg-accent font-medium text-accent-foreground' : 'bg-white font-medium text-foreground',
             )}
           >
             {o.label}
@@ -65,11 +65,11 @@ function StatusBar({ l }: { l: MapLayer }) {
   if (!l.things) return <span className="text-muted-foreground">none yet</span>
   return (
     <>
-      <div className="font-bold text-heading">{l.things.toLocaleString('en-US')}</div>
+      <div className="font-medium text-heading">{l.things.toLocaleString('en-US')}</div>
       <div
         role="img"
         aria-label={parts.map(([s, n]) => `${n} ${statusLook(l, s).word}`).join(', ')}
-        className="my-1 flex h-1.5 overflow-hidden rounded-[3px] bg-[#EEF2F4]"
+        className="my-1 flex h-1.5 overflow-hidden rounded-[3px] bg-[#EDF0ED]"
       >
         {parts.map(([s, n]) => (
           <span key={s} style={{ width: `${(n / l.things) * 100}%`, background: statusLook(l, s).colour }} />
@@ -132,7 +132,7 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
     {
       value: '',
       label: (
-        <span className="flex flex-col items-center gap-1 py-2 text-[13px]">
+        <span className="flex flex-col items-center gap-1 py-2 text-[14px]">
           <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="9" fill="#12805C" stroke="#fff" strokeWidth="2" />
           </svg>
@@ -144,7 +144,7 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
       value: 'pie',
       disabled: !points,
       label: (
-        <span className="flex flex-col items-center gap-1 py-2 text-[13px]">
+        <span className="flex flex-col items-center gap-1 py-2 text-[14px]">
           <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 12L12 2A10 10 0 0 1 22 12Z" fill={LAMP.red} />
             <path d="M12 12L22 12A10 10 0 0 1 12 22Z" fill={LAMP.green} />
@@ -159,11 +159,11 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
       value: 'head',
       disabled: !points,
       label: (
-        <span className="flex flex-col items-center gap-1 py-2 text-[13px]">
+        <span className="flex flex-col items-center gap-1 py-2 text-[14px]">
           <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="8" y="2" width="8" height="20" rx="2" fill="#272D37" />
-            <circle cx="12" cy="7" r="2.2" fill="#3F4A53" />
-            <circle cx="12" cy="12" r="2.2" fill="#3F4A53" />
+            <rect x="8" y="2" width="8" height="20" rx="2" fill="#1E2621" />
+            <circle cx="12" cy="7" r="2.2" fill="#28322C" />
+            <circle cx="12" cy="12" r="2.2" fill="#28322C" />
             <circle cx="12" cy="17" r="2.2" fill={LAMP.green} />
           </svg>
           Signal head
@@ -176,7 +176,7 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
     <Card aria-label={`${layer.name}: style and visibility`} className="flex flex-col gap-4 p-5">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h2 className="m-0 text-lg font-extrabold text-heading">{layer.name}</h2>
+          <h2 className="m-0 text-lg font-medium text-heading">{layer.name}</h2>
           <div className="font-mono text-xs text-muted-foreground">
             {layer.id} · {layer.geometry_type}s
           </div>
@@ -196,7 +196,7 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
             onChange={setVisibility}
             options={(['private', 'shared', 'public'] as const).map((v) => ({ value: v, label: visibilityLabel[v] }))}
           />
-          <p className="m-0 text-xs text-muted-foreground">
+          <p className="m-0 text-[13px] text-muted-foreground">
             {visibility === 'private'
               ? `Only the keys of ${layer.owner_name}.`
               : visibility === 'shared'
@@ -229,12 +229,12 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
           </div>
         </div>
         <div className="flex flex-wrap gap-6">
-          <label htmlFor="layer-label" className="flex items-center gap-2.5 font-semibold text-heading">
+          <label htmlFor="layer-label" className="flex items-center gap-2.5 font-medium text-heading">
             <Switch id="layer-label" checked={style.label} onCheckedChange={(label) => setStyle((s) => ({ ...s, label }))} />
             Labels
           </label>
           {points ? (
-            <label htmlFor="layer-rotate" className="flex items-center gap-2.5 font-semibold text-heading">
+            <label htmlFor="layer-rotate" className="flex items-center gap-2.5 font-medium text-heading">
               <Switch
                 id="layer-rotate"
                 checked={!!style.rotate}
@@ -246,7 +246,7 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
         </div>
 
         <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-          <legend className="pb-1.5 font-semibold text-heading">Status colours and words</legend>
+          <legend className="pb-1.5 font-medium text-heading">Status colours and words</legend>
           {statuses.map((s, i) => (
             <div key={i} className="flex items-center gap-2">
               <span
@@ -292,7 +292,7 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
             <PlusIcon className="size-4" /> Add a status
           </Button>
           {badStatus ? (
-            <p className="m-0 text-[13px] text-destructive">
+            <p className="m-0 text-[14px] text-destructive">
               Each status is one lower-case word, with a colour like #12805C.
             </p>
           ) : null}
@@ -305,7 +305,7 @@ function LayerEditor({ layer, onClose }: { layer: MapLayer; onClose: () => void 
         >
           <Input id="layer-public" value={publicFields} onChange={(e) => setPublicFields(e.target.value)} className="font-mono" />
         </Field>
-        {update.error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(update.error)}</p> : null}
+        {update.error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(update.error)}</p> : null}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             Cancel
@@ -346,11 +346,11 @@ export function MapLayersTab() {
           ) : !ready ? (
             <p className="m-0 p-5 text-muted-foreground">Loading layers…</p>
           ) : rows.length === 0 ? (
-            <p className="m-0 p-5 text-[13px] text-subtle">
+            <p className="m-0 p-5 text-[14px] text-subtle">
               {slug ? 'No layers yet. The project makes them with its server key.' : 'No layers yet.'}
             </p>
           ) : (
-            <Table stackBelow={900} className="text-[13px]">
+            <Table stackBelow={900} className="text-[14px]">
               <TableHeader>
                 <tr>
                   <TableHead>Layer</TableHead>
@@ -368,18 +368,18 @@ export function MapLayersTab() {
                         <button
                           type="button"
                           onClick={() => setEditing(l.id)}
-                          className="cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] font-bold text-primary hover:underline"
+                          className="cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] font-medium text-primary hover:underline"
                         >
                           {l.name}
                         </button>
                       ) : (
-                        <span className="font-bold text-heading">{l.name}</span>
+                        <span className="font-medium text-heading">{l.name}</span>
                       )}
                       <div className="font-mono text-muted-foreground">{l.id}</div>
                       <div className="text-muted-foreground">{drawnAs(l)}</div>
                     </TableCell>
                     <TableCell>
-                      <span className="font-semibold text-heading">{l.owner_name}</span>
+                      <span className="font-medium text-heading">{l.owner_name}</span>
                       <div>
                         {l.owner === 'maps' ? (
                           <span className="text-muted-foreground">platform</span>

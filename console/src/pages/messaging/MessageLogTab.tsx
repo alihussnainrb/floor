@@ -66,7 +66,7 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 id="ml-detail" className="m-0 text-base font-bold break-words text-heading">
+          <h2 id="ml-detail" className="m-0 text-base font-medium break-words text-heading">
             {m.template ?? m.subject ?? channelLabel(m)}
           </h2>
           <div className="font-mono text-[13px] break-all text-muted-foreground">{m.id}</div>
@@ -74,7 +74,7 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
         <MessageBadge status={m.status} />
       </div>
 
-      <dl className="m-0 grid grid-cols-[80px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
+      <dl className="m-0 grid grid-cols-[80px_1fr] gap-x-3 gap-y-1.5 text-[14px]">
         <dt className="text-muted-foreground">To</dt>
         <dd className="m-0 font-mono break-all">{m.to}</dd>
         <dt className="text-muted-foreground">From</dt>
@@ -102,12 +102,12 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
         ) : null}
       </dl>
 
-      <ol className="m-0 flex list-none flex-col gap-2.5 border-l-2 border-border py-0 pr-0 pl-3.5 text-[13px]">
+      <ol className="m-0 flex list-none flex-col gap-2.5 border-l-2 border-border py-0 pr-0 pl-3.5 text-[14px]">
         {m.events.map((e, i) => (
           <li key={i}>
             <div
               className={cn(
-                'font-semibold',
+                'font-medium',
                 e.status === 'failed' ? 'text-destructive' : 'text-heading',
               )}
             >
@@ -121,7 +121,7 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
         ))}
         {m.status === 'queued' && m.error ? (
           <li>
-            <div className="font-semibold text-warning">Waiting</div>
+            <div className="font-medium text-warning">Waiting</div>
             <div className="break-words text-muted-foreground">
               {m.error}
               {m.next_attempt_at ? ` · next try ${formatClock(m.next_attempt_at)}` : ''}
@@ -131,16 +131,16 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
       </ol>
 
       <div>
-        <div className="mb-1 text-[13px] font-semibold text-heading">Text</div>
-        <div className="max-h-[220px] overflow-y-auto rounded-lg border border-border bg-background px-3 py-2.5 text-[13px] whitespace-pre-wrap break-words text-heading">
+        <div className="mb-1 text-[14px] font-medium text-heading">Text</div>
+        <div className="max-h-[220px] overflow-y-auto rounded-lg border border-border bg-background px-3 py-2.5 text-[14px] whitespace-pre-wrap break-words text-heading">
           {full ? <LangText lang={m.lang}>{full.text}</LangText> : 'Loading…'}
         </div>
       </div>
 
       {full?.devices?.length ? (
         <div>
-          <div className="mb-1 text-[13px] font-semibold text-heading">Devices</div>
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
+          <div className="mb-1 text-[14px] font-medium text-heading">Devices</div>
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[14px]">
             {full.devices.map((d) => (
               <li key={d.token} className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -159,7 +159,7 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
         </div>
       ) : null}
 
-      <div className="rounded-lg bg-background px-3 py-2.5 text-[13px] text-subtle">
+      <div className="rounded-lg bg-background px-3 py-2.5 text-[14px] text-subtle">
         {m.project ? (
           <>
             The {m.project} backend gets every change as a{' '}
@@ -250,7 +250,7 @@ export function MessageLogTab() {
               className={cn(
                 'min-h-9 cursor-pointer rounded-full border px-3.5 font-[inherit]',
                 on
-                  ? 'border-accent-border bg-accent font-bold text-accent-foreground'
+                  ? 'border-accent-border bg-accent font-medium text-accent-foreground'
                   : 'border-input bg-white text-foreground hover:bg-muted',
               )}
             >
@@ -281,7 +281,7 @@ export function MessageLogTab() {
           }
           list={
           <Card aria-label="Messages" className="min-w-0 flex-[999_1_580px] overflow-hidden">
-            <Table stackBelow={600} className="text-[13px]">
+            <Table stackBelow={600} className="text-[14px]">
               <TableHeader>
                 <TableRow>
                   <TableHead>Time</TableHead>

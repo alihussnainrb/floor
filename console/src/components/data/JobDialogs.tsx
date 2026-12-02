@@ -81,12 +81,12 @@ export function QueueJobsDialog({
             className="min-w-36"
             options={STATES}
           />
-          <span className="text-[13px] text-subtle">
+          <span className="text-[14px] text-subtle">
             {jobs.isPending ? 'Loading…' : `${list.length}${list.length === 100 ? '+' : ''} jobs`}
           </span>
         </div>
         {error ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
+          <p className="m-0 text-[14px] text-destructive" role="alert">
             {errorMessage(error)}
           </p>
         ) : null}
@@ -94,13 +94,13 @@ export function QueueJobsDialog({
           {jobs.error ? (
             <p className="m-0 p-3 text-destructive">{errorMessage(jobs.error)}</p>
           ) : list.length === 0 && !jobs.isPending ? (
-            <p className="m-0 p-3 text-[13px] text-subtle">No {state} jobs.</p>
+            <p className="m-0 p-3 text-[14px] text-subtle">No {state} jobs.</p>
           ) : (
             <ul className="m-0 list-none divide-y divide-divider p-0">
               {list.map((j) => (
                 <li key={j.id} className="flex items-start gap-3 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+                    <div className="flex flex-wrap items-baseline gap-x-2 text-[14px]">
                       <span className="font-mono text-heading">{j.id.slice(-12)}</span>
                       <span className="text-muted-foreground">
                         attempt {j.attempts} of {j.max_attempts} · {j.source} ·{' '}
@@ -108,7 +108,7 @@ export function QueueJobsDialog({
                       </span>
                     </div>
                     {j.last_error ? (
-                      <div className="text-[13px] text-destructive">{j.last_error}</div>
+                      <div className="text-[14px] text-destructive">{j.last_error}</div>
                     ) : null}
                     <code className="block truncate font-mono text-[12px] text-subtle">
                       {JSON.stringify(j.payload)}
@@ -116,7 +116,7 @@ export function QueueJobsDialog({
                   </div>
                   {j.state === 'failed' && confirmingDelete === j.id ? (
                     <div className="flex shrink-0 items-center gap-2" role="group" aria-label={`Delete job ${j.id.slice(-12)}?`}>
-                      <span className="text-[13px] font-semibold text-destructive">Delete for good?</span>
+                      <span className="text-[14px] font-medium text-destructive">Delete for good?</span>
                       <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => act('delete', j.id)}>
                         Delete
                       </Button>
@@ -276,7 +276,7 @@ export function NewCronDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             />
           </Field>
           {put.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(put.error)}
             </p>
           ) : null}

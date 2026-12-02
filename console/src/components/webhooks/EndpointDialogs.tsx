@@ -55,7 +55,7 @@ export function SecretDialog({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {result ? <SecretOnce secret={result.secret} note={SEALED_NOTE} /> : null}
-        <p className="m-0 text-[13px] text-subtle">
+        <p className="m-0 text-[14px] text-subtle">
           Check each request: HMAC-SHA256 of <span className="font-mono">{'<t>.<body>'}</span> with
           this secret must equal the <span className="font-mono">v1</span> value in the{' '}
           <span className="font-mono">Floor-Signature</span> header. Reject timestamps older than

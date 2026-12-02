@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 
 /** Status pill. Each tone pairs a text colour with its own light tint, as in the design. */
 const badgeVariants = cva(
-  'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold',
+  'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[12px] font-medium',
   {
     variants: {
       tone: {

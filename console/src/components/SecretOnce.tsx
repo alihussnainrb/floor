@@ -29,7 +29,7 @@ export function SecretOnce({ secret, note }: { secret: string; note: string }) {
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      <p className="m-0 text-[13px] text-warning-ink">{note}</p>
+      <p className="m-0 text-[14px] text-warning-ink">{note}</p>
     </div>
   )
 }

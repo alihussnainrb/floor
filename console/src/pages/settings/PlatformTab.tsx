@@ -20,7 +20,7 @@ const statusText: Record<ServiceStatus['status'], { label: string; className: st
 
 function Facts({ rows }: { rows: [string, React.ReactNode][] }) {
   return (
-    <dl className="m-0 grid grid-cols-[minmax(110px,auto)_1fr] gap-x-3 gap-y-2 text-[13px]">
+    <dl className="m-0 grid grid-cols-[minmax(110px,auto)_1fr] gap-x-3 gap-y-2 text-[14px]">
       {rows.map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="text-muted-foreground">{k}</dt>
@@ -59,7 +59,7 @@ export function PlatformTab() {
         </div>
       ) : null}
       {setToken.error ? (
-        <p className="m-0 text-[13px] text-destructive" role="alert">
+        <p className="m-0 text-[14px] text-destructive" role="alert">
           {errorMessage(setToken.error)}
         </p>
       ) : null}
@@ -79,7 +79,7 @@ export function PlatformTab() {
                 ['Database', `${s.database} on the same server`],
               ]}
             />
-            <p className="m-0 mt-3 text-xs text-muted-foreground">
+            <p className="m-0 mt-3 text-[13px] text-muted-foreground">
               Change these in floord.toml (server.public_url) and restart floord.
             </p>
           </CardContent>
@@ -90,16 +90,16 @@ export function PlatformTab() {
             <CardTitle id="sp-services">Connected services</CardTitle>
           </CardHeader>
           <CardContent>
-            <ul className="m-0 list-none p-0 text-[13px]">
+            <ul className="m-0 list-none p-0 text-[14px]">
               {s.services.map((svc) => {
                 const st = statusText[svc.status]
                 return (
                   <li key={svc.name} className="flex justify-between gap-3 border-b border-divider py-2 last:border-b-0">
                     <div className="min-w-0">
-                      <div className="font-semibold text-heading">{svc.name}</div>
+                      <div className="font-medium text-heading">{svc.name}</div>
                       <div className="break-words text-muted-foreground">{svc.detail}</div>
                     </div>
-                    <span className={`self-center text-right font-semibold whitespace-nowrap ${st.className}`}>
+                    <span className={`self-center text-right font-medium whitespace-nowrap ${st.className}`}>
                       {svc.note ?? st.label}
                     </span>
                   </li>
@@ -137,10 +137,10 @@ export function PlatformTab() {
               </Link>
             </Button>
           </CardHeader>
-          <CardContent className="flex flex-col gap-3 text-[13px]">
+          <CardContent className="flex flex-col gap-3 text-[14px]">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider pb-3">
               <div>
-                <div className="font-semibold text-heading">
+                <div className="font-medium text-heading">
                   Bootstrap admin token{' '}
                   {s.admin_token_enabled ? <Badge tone="warning">On</Badge> : <Badge tone="neutral">Off</Badge>}
                 </div>
@@ -155,7 +155,7 @@ export function PlatformTab() {
                 </Button>
               ) : null}
             </div>
-            <div className="font-semibold text-heading">Operators</div>
+            <div className="font-medium text-heading">Operators</div>
             {s.operators.length === 0 ? (
               <p className="m-0 text-subtle">No operator accounts yet; invite one before turning the admin token off.</p>
             ) : (
@@ -163,7 +163,7 @@ export function PlatformTab() {
                 {s.operators.map((o) => (
                   <li key={o.email} className="flex flex-wrap justify-between gap-2">
                     <span>
-                      <span className="font-semibold text-heading">{o.name}</span>{' '}
+                      <span className="font-medium text-heading">{o.name}</span>{' '}
                       <span className="text-muted-foreground">{o.email}</span>
                     </span>
                     <span className="text-subtle">

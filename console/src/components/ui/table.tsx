@@ -69,7 +69,7 @@ function Table({
 }
 
 function TableHeader({ className, ...props }: React.ComponentProps<'thead'>) {
-  return <thead className={cn('bg-background text-[13px] text-subtle', className)} {...props} />
+  return <thead className={cn('bg-inner text-[13px] text-muted-foreground', className)} {...props} />
 }
 
 function TableBody(props: React.ComponentProps<'tbody'>) {
@@ -84,7 +84,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
   return (
     <th
       scope="col"
-      className={cn('px-3 py-3 text-left font-semibold first:pl-5 last:pr-5', className)}
+      className={cn('px-3 py-3 text-left font-medium first:pl-5 last:pr-5', className)}
       {...props}
     />
   )

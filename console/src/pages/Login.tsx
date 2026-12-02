@@ -62,7 +62,7 @@ export function Login() {
     <AuthLayout logo>
       <form onSubmit={submit} className="flex w-full max-w-[400px] flex-col gap-[18px]" noValidate>
         <div className="flex flex-col gap-1.5">
-          <h1 className="m-0 text-[28px] font-extrabold tracking-[-0.01em]">Sign in to Floor</h1>
+          <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">Sign in to Floor</h1>
           <p className="m-0 text-subtle">
             {mode === 'account'
               ? 'Use your InLights operator account.'
@@ -110,7 +110,7 @@ export function Login() {
         )}
 
         {error ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
+          <p className="m-0 text-[14px] text-destructive" role="alert">
             {error}
           </p>
         ) : null}
@@ -126,7 +126,7 @@ export function Login() {
           {busy ? 'Signing in…' : 'Sign in'}
         </Button>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider pt-4 text-[13px]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider pt-4 text-[14px]">
           <span className="text-muted-foreground">
             {mode === 'account' ? 'No account yet? Ask an operator for an invite.' : ''}
           </span>
@@ -136,7 +136,7 @@ export function Login() {
               setMode(mode === 'account' ? 'token' : 'account')
               setError(null)
             }}
-            className="cursor-pointer font-semibold text-primary hover:text-primary-hover"
+            className="cursor-pointer font-medium text-primary hover:text-primary-hover"
           >
             {mode === 'account' ? 'Use the admin token' : 'Use an account'}
           </button>

@@ -90,7 +90,7 @@ export function AuditTab() {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <p className="m-0 text-[13px] text-subtle">
+        <p className="m-0 text-[14px] text-subtle">
           Every change made in the console, the CLI or the API, kept two years. Reads aren't recorded, and neither are
           passwords or secrets.
         </p>
@@ -179,9 +179,9 @@ export function AuditTab() {
         ) : audit.isPending ? (
           <p className="m-0 p-5 text-muted-foreground">Loading the audit log…</p>
         ) : rows.length === 0 ? (
-          <p className="m-0 p-5 text-[13px] text-subtle">No changes match in this range.</p>
+          <p className="m-0 p-5 text-[14px] text-subtle">No changes match in this range.</p>
         ) : (
-          <Table stackBelow={960} className="text-[13px]">
+          <Table stackBelow={960} className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Time</TableHead>
@@ -196,7 +196,7 @@ export function AuditTab() {
               {rows.map((e) => (
                 <TableRow key={e.id} className={e.status >= 400 ? 'bg-[#FFFBFA]' : undefined}>
                   <TableCell className="font-mono whitespace-nowrap text-subtle">{formatClock(e.at)}</TableCell>
-                  <TableCell className="font-semibold break-all text-heading">{e.actor}</TableCell>
+                  <TableCell className="font-medium break-all text-heading">{e.actor}</TableCell>
                   <TableCell className="font-mono break-all" title={`${e.method} ${e.route}`}>
                     {e.action}
                   </TableCell>
@@ -227,9 +227,9 @@ export function AuditTab() {
                   </TableCell>
                   <TableCell>
                     {e.status < 400 ? (
-                      <span className="font-semibold text-success">OK</span>
+                      <span className="font-medium text-success">OK</span>
                     ) : (
-                      <span className="font-semibold text-destructive">Refused{e.error ? `: ${e.error}` : ` (${e.status})`}</span>
+                      <span className="font-medium text-destructive">Refused{e.error ? `: ${e.error}` : ` (${e.status})`}</span>
                     )}
                   </TableCell>
                 </TableRow>
@@ -238,7 +238,7 @@ export function AuditTab() {
           </Table>
         )}
         {rows.length ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-5 py-3 text-[13px] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
             <span>
               Showing {rows.length.toLocaleString('en-US')} event{rows.length === 1 ? '' : 's'}
               {moreError ? <span className="text-destructive"> · {moreError}</span> : null}

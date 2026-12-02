@@ -25,8 +25,8 @@ const levelStyle: Record<string, { color: string; text: string; label: string }>
   error: { color: '#D92D20', text: 'text-destructive', label: 'ERROR' },
   warn: { color: '#F79009', text: 'text-warning', label: 'WARN' },
   info: { color: '#7FC9D9', text: 'text-accent-foreground', label: 'INFO' },
-  debug: { color: '#A7B0B7', text: 'text-muted-foreground', label: 'DEBUG' },
-  '': { color: '#D5DCE1', text: 'text-muted-foreground', label: '—' },
+  debug: { color: '#A9B2AC', text: 'text-muted-foreground', label: 'DEBUG' },
+  '': { color: '#D7DCD7', text: 'text-muted-foreground', label: '—' },
 }
 
 function Volume({ hits }: { hits: LogHits }) {
@@ -42,8 +42,8 @@ function Volume({ hits }: { hits: LogHits }) {
   const label = (t: number | undefined) => (t ? formatTime(new Date(t * 1000).toISOString()) : '')
   return (
     <Card aria-label="Log volume" className="px-5 py-3.5">
-      <div className="mb-2 flex flex-wrap justify-between gap-2 text-[13px]">
-        <span className="font-semibold text-heading">
+      <div className="mb-2 flex flex-wrap justify-between gap-2 text-[14px]">
+        <span className="font-medium text-heading">
           {hits.total.toLocaleString('en-US')} match{hits.total === 1 ? '' : 'es'}
         </span>
         <span className="flex flex-wrap gap-3 text-muted-foreground">
@@ -71,7 +71,7 @@ function Volume({ hits }: { hits: LogHits }) {
           </div>
         ))}
       </div>
-      <div className="mt-1 flex justify-between text-xs text-muted-foreground">
+      <div className="mt-1 flex justify-between text-[13px] text-muted-foreground">
         <span>{label(first)}</span>
         <span>{label(mid)}</span>
         <span>{label(last)}</span>
@@ -97,7 +97,7 @@ function FilterList({
 }) {
   return (
     <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-      <legend className="mb-1 font-bold text-heading">{legend}</legend>
+      <legend className="mb-1 font-medium text-heading">{legend}</legend>
       {counts.length === 0 ? <p className="m-0 text-muted-foreground">Nothing in this range.</p> : null}
       {counts.map(([key, n], i) => (
         <div key={key} className="flex items-center gap-2">
@@ -142,7 +142,7 @@ function Line({ line }: { line: LogLine }) {
         className="flex w-full cursor-pointer flex-wrap gap-x-2.5 gap-y-0.5 border-0 bg-transparent px-4 py-2 text-left font-mono text-xs disabled:cursor-default"
       >
         <span className="w-[86px] shrink-0 text-muted-foreground">{formatClock(line.time)}</span>
-        <span className={cn('w-12 shrink-0 font-semibold', style.text)}>{style.label}</span>
+        <span className={cn('w-12 shrink-0 font-medium', style.text)}>{style.label}</span>
         <span className="w-[150px] shrink-0 truncate text-subtle" title={line.source}>
           {line.source || '—'}
         </span>
@@ -250,7 +250,7 @@ export function LogsTab() {
           {live ? 'Pause' : 'Resume live'}
         </Button>
       </form>
-      <p role="status" className="-mt-2 m-0 text-[13px] text-muted-foreground">
+      <p role="status" className="-mt-2 m-0 text-[14px] text-muted-foreground">
         {live ? 'Live: new lines every 15 s.' : 'Paused: the list stays as it is while you read. Resume to see new lines.'}
       </p>
 
@@ -261,7 +261,7 @@ export function LogsTab() {
       {shownHits ? <Volume hits={shownHits} /> : null}
 
       <div className="flex flex-wrap items-start gap-4">
-        <Card aria-label="Filters" className="flex flex-[1_1_220px] flex-col gap-3.5 px-4 py-3.5 text-[13px]">
+        <Card aria-label="Filters" className="flex flex-[1_1_220px] flex-col gap-3.5 px-4 py-3.5 text-[14px]">
           <FilterList
             legend="Source"
             emptyLabel="(no source)"
@@ -279,9 +279,9 @@ export function LogsTab() {
             onToggle={toggle(hiddenLevels, setHiddenLevels)}
           />
           {hiddenLevels.size ? (
-            <p className="m-0 text-xs text-muted-foreground">Lines without a level show only when every level is ticked.</p>
+            <p className="m-0 text-[13px] text-muted-foreground">Lines without a level show only when every level is ticked.</p>
           ) : null}
-          <p className="m-0 border-t border-divider pt-3 text-xs text-muted-foreground">
+          <p className="m-0 border-t border-divider pt-3 text-[13px] text-muted-foreground">
             Words and <span className="font-mono">"phrases"</span> match the message;{' '}
             <span className="font-mono">field:value</span> matches a field (<span className="font-mono">value*</span>{' '}
             its start); <span className="font-mono">-term</span> leaves lines out. Every term must match.
@@ -293,7 +293,7 @@ export function LogsTab() {
           {lines.isPending ? (
             <p className="m-0 p-5 text-muted-foreground">Loading logs…</p>
           ) : (lines.data ?? []).length === 0 ? (
-            <p className="m-0 p-5 text-[13px] text-subtle">No lines match in this range.</p>
+            <p className="m-0 p-5 text-[14px] text-subtle">No lines match in this range.</p>
           ) : (
             <ol className="m-0 list-none p-0">
               {(lines.data ?? []).map((l, i) => (

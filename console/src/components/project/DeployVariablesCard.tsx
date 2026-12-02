@@ -87,15 +87,15 @@ function VariableDialog({
               autoFocus={!!editing}
             />
           </Field>
-          <label className="flex items-center gap-3 text-[13px]">
+          <label className="flex items-center gap-3 text-[14px]">
             <Switch checked={secret} onCheckedChange={setSecret} />
             <span>
-              <span className="font-semibold text-heading">Secret</span>
+              <span className="font-medium text-heading">Secret</span>
               <span className="block text-muted-foreground">Can&apos;t be shown again after saving.</span>
             </span>
           </label>
           {put.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(put.error)}
             </p>
           ) : null}
@@ -127,7 +127,7 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
       <CardHeader className="flex-wrap">
         <div className="flex flex-col gap-0.5">
           <CardTitle id="pv-vars">For deploys</CardTitle>
-          <span className="text-[13px] text-subtle">Apps and sites get these when they deploy.</span>
+          <span className="text-[14px] text-subtle">Apps and sites get these when they deploy.</span>
         </div>
         <Button size="sm" onClick={() => setAdding(true)}>
           Add a variable
@@ -136,11 +136,11 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
       {vars.error ? (
         <p className="m-0 px-5 pb-4 text-destructive">{errorMessage(vars.error)}</p>
       ) : vars.isPending ? (
-        <p className="m-0 px-5 pb-4 text-[13px] text-muted-foreground">Loading…</p>
+        <p className="m-0 px-5 pb-4 text-[14px] text-muted-foreground">Loading…</p>
       ) : list.length === 0 ? (
-        <p className="m-0 px-5 pb-4 text-[13px] text-subtle">No variables yet.</p>
+        <p className="m-0 px-5 pb-4 text-[14px] text-subtle">No variables yet.</p>
       ) : (
-        <Table stackBelow={700} className="text-[13px]">
+        <Table stackBelow={700} className="text-[14px]">
           <TableHeader>
             <tr>
               <TableHead>Name</TableHead>
@@ -174,7 +174,7 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
           </TableBody>
         </Table>
       )}
-      <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-muted-foreground">
+      <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
         Each environment has its own. A change reaches apps on their next deploy.
       </p>
       {adding ? <VariableDialog slug={slug} editing={null} open onOpenChange={setAdding} /> : null}

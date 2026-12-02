@@ -55,7 +55,7 @@ export function OrgsTab() {
               {orgs.data.map((o) => (
                 <TableRow key={o.slug}>
                   <TableCell>
-                    <div className="font-bold text-heading">{o.name}</div>
+                    <div className="font-medium text-heading">{o.name}</div>
                     <div className="font-mono text-xs text-muted-foreground">{o.slug}</div>
                   </TableCell>
                   <TableCell>{o.users}</TableCell>
@@ -69,7 +69,7 @@ export function OrgsTab() {
                         type="button"
                         onClick={() => setDeleting(o)}
                         aria-label={`Delete ${o.name}`}
-                        className="cursor-pointer rounded-sm px-2 py-1 text-[13px] font-semibold text-destructive hover:bg-destructive-bg"
+                        className="cursor-pointer rounded-sm px-2 py-1 text-[14px] font-medium text-destructive hover:bg-destructive-bg"
                       >
                         Delete
                       </button>

@@ -152,7 +152,7 @@ function Results({
         return (
           <div key={it.id}>
             {head ? (
-              <div className="px-2.5 pt-2 pb-1 text-xs font-bold tracking-[0.06em] text-muted-foreground uppercase">
+              <div className="px-2.5 pt-2 pb-1 text-[13px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
                 {it.group}
               </div>
             ) : null}
@@ -168,13 +168,13 @@ function Results({
               )}
             >
               <span className="min-w-0 truncate">
-                <span className="font-semibold text-heading">{it.label}</span>
+                <span className="font-medium text-heading">{it.label}</span>
                 {it.hint ? <span className="text-subtle"> · {it.hint}</span> : null}
               </span>
               {it.keys ? (
                 <kbd className="shrink-0 font-mono text-xs text-muted-foreground">{it.keys}</kbd>
               ) : i === active ? (
-                <span className="shrink-0 font-semibold text-accent-foreground" aria-hidden="true">
+                <span className="shrink-0 font-medium text-accent-foreground" aria-hidden="true">
                   ↵
                 </span>
               ) : null}
@@ -210,7 +210,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             e.preventDefault()
             input.current?.focus()
           }}
-          className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-[640px] -translate-x-1/2 overflow-hidden rounded-xl bg-white shadow-2xl"
+          className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-[640px] -translate-x-1/2 overflow-hidden rounded-2xl bg-white shadow-2xl"
         >
           <DialogTitle className="sr-only">Go to anything</DialogTitle>
           <div className="flex items-center gap-2.5 border-b border-divider px-4 py-3">
@@ -243,7 +243,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               }}
             />
           ) : null}
-          <div className="flex flex-wrap gap-3.5 border-t border-divider px-4 py-2.5 text-xs text-subtle">
+          <div className="flex flex-wrap gap-3.5 border-t border-divider px-4 py-2.5 text-[13px] text-subtle">
             <span>↑↓ move</span>
             <span>↵ open</span>
             <span>Ctrl K anywhere</span>

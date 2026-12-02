@@ -108,7 +108,7 @@ export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; o
             ) : keys.isPending ? (
               <p className="m-0 p-3 text-muted-foreground">Loading keys…</p>
             ) : list.length === 0 ? (
-              <p className="m-0 p-3 text-[13px] text-subtle">
+              <p className="m-0 p-3 text-[14px] text-subtle">
                 {prefix ? 'No keys with this prefix.' : 'No keys yet.'}
               </p>
             ) : (
@@ -127,12 +127,12 @@ export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; o
                       )}
                     >
                       <span className="truncate font-mono text-[13px]">{k.key}</span>
-                      <span className="shrink-0 text-[12px] text-muted-foreground">{formatBytes(k.size)}</span>
+                      <span className="shrink-0 text-[13px] text-muted-foreground">{formatBytes(k.size)}</span>
                     </button>
                   </li>
                 ))}
                 {keys.data?.next ? (
-                  <li className="px-2.5 py-2 text-[12px] text-muted-foreground">
+                  <li className="px-2.5 py-2 text-[13px] text-muted-foreground">
                     Showing the first 200; narrow with a prefix.
                   </li>
                 ) : null}
@@ -145,7 +145,7 @@ export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; o
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="font-mono text-[13px] break-all text-heading">{selected.key}</div>
-                    <div className="text-[12px] text-muted-foreground">
+                    <div className="text-[13px] text-muted-foreground">
                       {selected.content_type} · {formatBytes(selected.size)} · updated{' '}
                       {formatWhen(selected.updated_at)}
                       {selected.expires_at ? ` · expires ${formatWhen(selected.expires_at)}` : ''}
@@ -173,13 +173,13 @@ export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; o
                 </div>
                 <ValuePreview slug={slug} entry={selected} />
                 {remove.error ? (
-                  <p className="m-0 text-[13px] text-destructive" role="alert">
+                  <p className="m-0 text-[14px] text-destructive" role="alert">
                     {errorMessage(remove.error)}
                   </p>
                 ) : null}
               </>
             ) : (
-              <p className="m-0 text-[13px] text-subtle">Choose a key to see its value.</p>
+              <p className="m-0 text-[14px] text-subtle">Choose a key to see its value.</p>
             )}
           </div>
         </div>

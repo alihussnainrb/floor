@@ -9,16 +9,16 @@ export const kindLabel = { firmware: 'Firmware', model: 'Edge model' } as const
 
 export function SignatureCell({ release }: { release: Release }) {
   if (release.status === 'verified') {
-    return <span className="font-semibold text-success">Verified</span>
+    return <span className="font-medium text-success">Verified</span>
   }
   if (release.status === 'rejected') {
     return (
-      <span className="font-semibold text-destructive" title={release.problem ?? undefined}>
+      <span className="font-medium text-destructive" title={release.problem ?? undefined}>
         Rejected
       </span>
     )
   }
-  return <span className="font-semibold text-warning">Waiting for upload</span>
+  return <span className="font-medium text-warning">Waiting for upload</span>
 }
 
 /** One line for a rollout: where it is and how far it got. */
@@ -44,7 +44,7 @@ export function RolloutSummary({ release }: { release: Release }) {
   const pct = r.total ? Math.round((r.installed / r.total) * 100) : 0
   return (
     <div>
-      <div className="font-semibold text-accent-foreground">
+      <div className="font-medium text-accent-foreground">
         Ring {r.ring} · {ring?.percent ?? 0}%
       </div>
       <div

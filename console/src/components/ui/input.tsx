@@ -4,7 +4,7 @@ import type * as React from 'react'
 import { cn } from '@/lib/utils'
 
 const fieldBase =
-  'w-full min-w-0 rounded-sm border border-input bg-white px-3 py-[9px] text-heading placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-destructive'
+  'w-full min-w-0 rounded-md border border-input bg-white px-3 py-[9px] text-heading placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-destructive'
 
 function Input({ className, ...props }: React.ComponentProps<'input'>) {
   return <input data-slot="input" className={cn(fieldBase, className)} {...props} />
@@ -24,7 +24,7 @@ function Label({ className, ...props }: React.ComponentProps<typeof LabelPrimiti
   return (
     <LabelPrimitive.Root
       data-slot="label"
-      className={cn('font-semibold text-heading', className)}
+      className={cn('font-medium text-heading', className)}
       {...props}
     />
   )
@@ -49,11 +49,11 @@ function Field({
       <Label htmlFor={htmlFor}>{label}</Label>
       {children}
       {error ? (
-        <p className="m-0 text-[13px] text-destructive" role="alert">
+        <p className="m-0 text-[14px] text-destructive" role="alert">
           {error}
         </p>
       ) : hint ? (
-        <p className="m-0 text-[13px] text-muted-foreground">{hint}</p>
+        <p className="m-0 text-[14px] text-muted-foreground">{hint}</p>
       ) : null}
     </div>
   )

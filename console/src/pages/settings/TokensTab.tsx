@@ -100,8 +100,8 @@ function ConnectCard() {
               aria-pressed={tool === t.id}
               onClick={() => setTool(t.id)}
               className={cn(
-                'min-h-[34px] cursor-pointer rounded-md px-3.5 font-semibold',
-                tool === t.id ? 'bg-white font-bold text-heading shadow-sm' : 'text-subtle hover:text-heading',
+                'min-h-[34px] cursor-pointer rounded-md px-3.5 font-medium',
+                tool === t.id ? 'bg-white font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
               )}
             >
               {t.label}
@@ -110,19 +110,19 @@ function ConnectCard() {
         </div>
         <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))]">
           <div className="flex flex-col gap-2">
-            <div className="font-bold text-heading">
+            <div className="font-medium text-heading">
               Sign in with your browser <Badge tone="success">Recommended</Badge>
             </div>
             <CopyBlock text={s.browser} label="browser sign-in setup" />
-            <p className="m-0 text-[13px] text-muted-foreground">
+            <p className="m-0 text-[14px] text-muted-foreground">
               {s.browserNote} Only operators can finish Floor's sign-in; the token it gets shows up
               below.
             </p>
           </div>
           <div className="flex flex-col gap-2">
-            <div className="font-bold text-heading">Or with a token</div>
+            <div className="font-medium text-heading">Or with a token</div>
             <CopyBlock text={s.token} label="token setup" />
-            <p className="m-0 text-[13px] text-muted-foreground">
+            <p className="m-0 text-[14px] text-muted-foreground">
               Make a Look only token unless the agent should change things.{' '}
               <code className="font-mono">floor mcp config</code> prints this too.
             </p>
@@ -190,9 +190,9 @@ function Segmented<T extends string>({
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            'cursor-pointer rounded-md px-2.5 font-semibold',
-            size === 'sm' ? 'min-h-7 text-[13px]' : 'min-h-8',
-            value === o.value ? 'bg-white text-heading shadow-sm' : 'text-subtle hover:text-heading',
+            'cursor-pointer rounded-md px-2.5 font-medium',
+            size === 'sm' ? 'min-h-7 text-[14px]' : 'min-h-8',
+            value === o.value ? 'bg-white text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
           )}
         >
           {o.label}
@@ -345,8 +345,8 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                     kind === k.id ? 'border-2 border-brand bg-accent/50' : 'border border-input bg-white hover:border-subtle',
                   )}
                 >
-                  <span className="font-bold text-heading">{k.name}</span>
-                  <span className="text-[13px] text-subtle">{k.what}</span>
+                  <span className="font-medium text-heading">{k.name}</span>
+                  <span className="text-[14px] text-subtle">{k.what}</span>
                 </button>
               ))}
             </div>
@@ -359,8 +359,8 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                     className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5', i > 0 && 'border-t border-border')}
                   >
                     <div className="min-w-0 flex-[1_1_220px]">
-                      <div className="font-semibold text-heading">{a.name}</div>
-                      <div className="text-[13px] text-subtle">{a.what}</div>
+                      <div className="font-medium text-heading">{a.name}</div>
+                      <div className="text-[14px] text-subtle">{a.what}</div>
                     </div>
                     <Segmented
                       size="sm"
@@ -378,11 +378,11 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
               </div>
             ) : (
               <div className="flex flex-col gap-2 rounded-lg border border-border px-3.5 py-3">
-                <span className="font-semibold text-heading">It can</span>
+                <span className="font-medium text-heading">It can</span>
                 <div className="flex flex-wrap gap-1.5">
                   <ReachChips scope={everything ?? 'read'} areas={areas} />
                 </div>
-                <p className="m-0 text-[13px] text-subtle">
+                <p className="m-0 text-[14px] text-subtle">
                   {everything
                     ? 'Every area. Like every token, it can’t change people, sign-in or tokens: that takes the console.'
                     : 'Nothing else. '}
@@ -393,7 +393,7 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                         setCustom(areas ?? {})
                         setKind('custom')
                       }}
-                      className="cursor-pointer font-semibold text-brand underline-offset-2 hover:underline"
+                      className="cursor-pointer font-medium text-brand underline-offset-2 hover:underline"
                     >
                       Change areas
                     </button>
@@ -404,9 +404,9 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
 
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="font-semibold text-heading">Projects</span>
+                <span className="font-medium text-heading">Projects</span>
                 {onlyPackages ? (
-                  <span className="text-[13px] text-subtle">None to pick: packages are Floor’s, not a project’s.</span>
+                  <span className="text-[14px] text-subtle">None to pick: packages are Floor’s, not a project’s.</span>
                 ) : (
                   <Segmented
                     label="Projects"
@@ -430,7 +430,7 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                         aria-pressed={on}
                         onClick={() => setPicked((x) => (on ? x.filter((s) => s !== p.slug) : [...x, p.slug]))}
                         className={cn(
-                          'min-h-8 cursor-pointer rounded-full border px-3 text-[13px] font-semibold',
+                          'min-h-8 cursor-pointer rounded-full border px-3 text-[14px] font-medium',
                           on ? 'border-brand bg-accent text-accent-foreground' : 'border-input bg-white text-subtle hover:text-heading',
                         )}
                       >
@@ -438,11 +438,11 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                       </button>
                     )
                   })}
-                  {projects.data?.length === 0 ? <span className="text-[13px] text-subtle">No projects yet.</span> : null}
+                  {projects.data?.length === 0 ? <span className="text-[14px] text-subtle">No projects yet.</span> : null}
                 </div>
               ) : null}
               {onlySome && !onlyPackages ? (
-                <p className="m-0 text-[13px] text-subtle">
+                <p className="m-0 text-[14px] text-subtle">
                   Routes that aren’t one project’s (Maps, Watch, the device list) are then out of its reach.
                 </p>
               ) : null}
@@ -459,7 +459,7 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                 />
               </Field>
               <div className="flex flex-col gap-1.5">
-                <span id="tok-exp-label" className="font-semibold text-heading">
+                <span id="tok-exp-label" className="font-medium text-heading">
                   Expires
                 </span>
                 <Select aria-label="Expires" value={days} onValueChange={setDays} options={EXPIRY} />
@@ -492,14 +492,14 @@ function TokenRow({ t, showOwner, now }: { t: AccessToken; showOwner: boolean; n
           <span
             aria-hidden="true"
             className={cn(
-              'flex size-[26px] shrink-0 items-center justify-center rounded-md text-xs font-extrabold',
+              'flex size-[26px] shrink-0 items-center justify-center rounded-md text-[13px] font-medium',
               fromSignIn ? 'bg-[#F4EBFF] text-[#6941C6]' : 'bg-accent text-accent-foreground',
             )}
           >
             {fromSignIn ? 'AI' : 'T'}
           </span>
           <div className="min-w-0">
-            <div className={cn('font-semibold break-words', gone ? '' : 'text-heading')}>{t.name}</div>
+            <div className={cn('font-medium break-words', gone ? '' : 'text-heading')}>{t.name}</div>
             <div className="font-mono text-xs text-muted-foreground">
               {t.prefix} · {fromSignIn ? 'from a browser sign-in' : 'made by hand'}
               {showOwner ? ` · ${t.email}` : ''}
@@ -511,15 +511,15 @@ function TokenRow({ t, showOwner, now }: { t: AccessToken; showOwner: boolean; n
         <div className="flex flex-wrap gap-1.5">
           <ReachChips scope={t.scope} areas={t.areas} />
         </div>
-        {t.projects ? <div className="mt-1 text-xs text-subtle">Only {t.projects.join(', ')}</div> : null}
+        {t.projects ? <div className="mt-1 text-[13px] text-subtle">Only {t.projects.join(', ')}</div> : null}
       </TableCell>
       <TableCell className="text-subtle">{t.last_used_at ? formatWhen(t.last_used_at) : 'never'}</TableCell>
       <TableCell className="text-subtle">{t.expires_at ? formatDate(t.expires_at) : 'never'}</TableCell>
       <TableCell data-actions className="text-right">
         {t.revoked_at ? (
-          <span className="font-semibold">Revoked {formatDate(t.revoked_at)}</span>
+          <span className="font-medium">Revoked {formatDate(t.revoked_at)}</span>
         ) : gone ? (
-          <span className="font-semibold">Expired</span>
+          <span className="font-medium">Expired</span>
         ) : (
           <Button
             size="sm"
@@ -574,8 +574,8 @@ export function TokensTab() {
                     aria-pressed={mine === v}
                     onClick={() => setMine(v as boolean)}
                     className={cn(
-                      'min-h-8 cursor-pointer rounded-md px-3 font-semibold',
-                      mine === v ? 'bg-white font-bold text-heading shadow-sm' : 'text-subtle hover:text-heading',
+                      'min-h-8 cursor-pointer rounded-md px-3 font-medium',
+                      mine === v ? 'bg-white font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
                     )}
                   >
                     {label as string}
@@ -590,7 +590,7 @@ export function TokensTab() {
           </div>
         </CardHeader>
         {!isUser && me.data ? (
-          <p id="tok-why" className="m-0 px-5 pb-3 text-[13px] text-muted-foreground">
+          <p id="tok-why" className="m-0 px-5 pb-3 text-[14px] text-muted-foreground">
             Tokens act as an operator: sign in with your own account to make one. The admin token belongs to no one.
           </p>
         ) : null}

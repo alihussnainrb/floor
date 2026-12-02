@@ -95,7 +95,7 @@ function SecretDialog({
             />
           </Field>
           {put.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(put.error)}
             </p>
           ) : null}
@@ -125,7 +125,7 @@ export function SecretsCard({ slug }: { slug: string }) {
       <CardHeader>
         <div className="flex flex-col gap-0.5">
           <CardTitle id="pd-secrets">For apps</CardTitle>
-          <span className="text-[13px] text-subtle">Secrets that apps and Floor services read while they run.</span>
+          <span className="text-[14px] text-subtle">Secrets that apps and Floor services read while they run.</span>
         </div>
         <Button size="sm" onClick={() => setEditing({ name: null })}>
           Add a secret
@@ -133,15 +133,15 @@ export function SecretsCard({ slug }: { slug: string }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-2.5">
         {secrets.isPending ? (
-          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
         ) : secrets.error ? (
           <p className="m-0 text-destructive" role="alert">
             {errorMessage(secrets.error)}
           </p>
         ) : secrets.data.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">No secrets yet.</p>
+          <p className="m-0 text-[14px] text-subtle">No secrets yet.</p>
         ) : (
-          <Table stackBelow={440} className="text-[13px]">
+          <Table stackBelow={440} className="text-[14px]">
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
@@ -163,7 +163,7 @@ export function SecretsCard({ slug }: { slug: string }) {
                       type="button"
                       onClick={() => setEditing({ name: s.name })}
                       aria-label={`Replace ${s.name}`}
-                      className="cursor-pointer rounded-sm px-2 py-1 font-semibold text-primary hover:bg-accent"
+                      className="cursor-pointer rounded-sm px-2 py-1 font-medium text-primary hover:bg-accent"
                     >
                       Replace
                     </button>
@@ -171,7 +171,7 @@ export function SecretsCard({ slug }: { slug: string }) {
                       type="button"
                       onClick={() => setDeleting(s.name)}
                       aria-label={`Delete ${s.name}`}
-                      className="cursor-pointer rounded-sm px-2 py-1 font-semibold text-destructive hover:bg-destructive-bg"
+                      className="cursor-pointer rounded-sm px-2 py-1 font-medium text-destructive hover:bg-destructive-bg"
                     >
                       Delete
                     </button>
@@ -181,7 +181,7 @@ export function SecretsCard({ slug }: { slug: string }) {
             </TableBody>
           </Table>
         )}
-        <p className="m-0 text-[13px] text-muted-foreground">
+        <p className="m-0 text-[14px] text-muted-foreground">
           Values are encrypted, and nobody can read them back here. A change reaches apps the
           next time they read the secret.
         </p>

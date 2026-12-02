@@ -97,7 +97,7 @@ export function NewOrgDialog({
             />
           </Field>
           {create.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(create.error)}
             </p>
           ) : null}

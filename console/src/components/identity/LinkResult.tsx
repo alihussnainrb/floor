@@ -44,7 +44,7 @@ export function LinkResult({ link, email }: { link: Link; email: string }) {
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      <p className="m-0 text-[13px] text-muted-foreground">
+      <p className="m-0 text-[14px] text-muted-foreground">
         Works once, until {formatDateTime(link.expires_at)}. Floor will email links itself once
         Messaging ships (Phase 4).
       </p>

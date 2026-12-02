@@ -6,8 +6,6 @@ import {
   ChevronsUpDownIcon,
   LogOutIcon,
   MenuIcon,
-  PanelLeftCloseIcon,
-  PanelLeftOpenIcon,
   SearchIcon,
   UserIcon,
   XIcon,
@@ -22,15 +20,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import type { Project } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colors'
-import { type NavGroup, activeGroup, under } from '@/lib/nav'
+import { type NavGroup, activeGroup } from '@/lib/nav'
 import { paths } from '@/lib/paths'
 import { useAlerts, useMe, usePendingDevices } from '@/lib/queries'
 import { cn, initials } from '@/lib/utils'
 
-// The console's navigation down the left (design: "Sidebar", direction 2). The top of the
-// sidebar is filled with the project's colour (striped in one of its environments, navy for
-// Floor itself) and holds the switchers; below it the groups open to list their pages. On a
-// wide screen it folds to icons; below lg it is a bar in the project's colour and a drawer.
+// The console's navigation. On a wide screen: a rail of floating capsules down the left (calm
+// pass, 2 Dec) and, above the panel, folder tabs for the current group's pages (FolderTabs.tsx).
+// Below lg: a bar across the top and a drawer whose header is filled with the project's colour
+// (striped in one of its environments) and holds the switchers; its groups open to list pages.
 
 /** What the shell is showing: Floor itself, or a project (or one of its environments). */
 export interface Scope {
@@ -57,7 +55,7 @@ function useLook({ project, root }: Scope): Look {
   const striped = !!project?.parent
   return {
     band: bandBackground(color, striped),
-    active: { background: `${deep}1a`, color: deep, fontWeight: 800 },
+    active: { background: `${deep}1a`, color: deep, fontWeight: 500 },
     striped,
   }
 }
@@ -86,7 +84,7 @@ function useBadges(project?: Project): Badges {
 
 function Badge({ badge }: { badge: { n: number; label: string } }) {
   return (
-    <span className="rounded-full bg-warning-bg px-[7px] text-[11px] font-extrabold text-warning-ink">
+    <span className="rounded-full bg-warning-bg px-[7px] text-[12px] font-medium text-warning-ink">
       {badge.n}
       <span className="sr-only">, {badge.label}</span>
     </span>
@@ -106,7 +104,7 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
   const avatar = (
     <span
       aria-hidden="true"
-      className="flex size-[34px] shrink-0 items-center justify-center rounded-full border border-accent-border bg-accent text-xs font-extrabold text-accent-foreground"
+      className="flex size-[34px] shrink-0 items-center justify-center rounded-full border border-accent-border bg-accent text-[13px] font-medium text-accent-foreground"
     >
       {who.short || <UserIcon className="size-4" />}
     </span>
@@ -121,8 +119,8 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
           >
             {avatar}
             <span className="flex min-w-0 flex-col leading-tight">
-              <span className="truncate text-[13px] font-extrabold text-heading">{who.name}</span>
-              <span className="truncate text-xs text-muted-foreground">
+              <span className="truncate text-[14px] font-medium text-heading">{who.name}</span>
+              <span className="truncate text-[13px] text-muted-foreground">
                 {who.role}
                 {who.role ? ' · ' : ''}
                 {env}
@@ -139,8 +137,8 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent side={variant === 'row' ? 'top' : 'right'} align={variant === 'row' ? 'start' : 'end'} className="min-w-60">
         <div className="flex flex-col gap-0.5 px-2.5 py-2">
-          <span className="text-sm font-bold text-heading">{who.name}</span>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-[15px] font-medium text-heading">{who.name}</span>
+          <span className="text-[13px] text-muted-foreground">
             {who.role}
             {who.role ? ' · ' : ''}
             {env}
@@ -169,12 +167,11 @@ function ScopeHeader({
 }: {
   scope: Scope
   look: Look
-  close: { label: string; icon: 'fold' | 'x'; onClick: () => void }
+  close: { label: string; onClick: () => void }
 }) {
   const { project, root, environments } = scope
   const top = root ?? project
   const prod = !project || project.environment === 'production'
-  const CloseIcon = close.icon === 'fold' ? PanelLeftCloseIcon : XIcon
   return (
     <div className="flex shrink-0 flex-col gap-2.5 rounded-2xl p-3 text-white" style={{ background: look.band }}>
       <div className="flex items-center gap-2">
@@ -187,7 +184,7 @@ function ScopeHeader({
           onClick={close.onClick}
           className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-white/15 text-white hover:bg-white/25"
         >
-          <CloseIcon className="size-4" aria-hidden="true" />
+          <XIcon className="size-4" aria-hidden="true" />
           <span className="sr-only">{close.label}</span>
         </button>
       </div>
@@ -199,8 +196,8 @@ function ScopeHeader({
             className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent p-0.5 text-left text-white"
           >
             <span className="flex min-w-0 flex-1 flex-col leading-tight">
-              <span className="text-[11px] font-bold text-white/85">{top ? 'Project' : "You're in"}</span>
-              <span className="truncate text-[17px] font-extrabold">{top ? top.name : 'Floor itself'}</span>
+              <span className="text-[12px] font-medium text-white/85">{top ? 'Project' : "You're in"}</span>
+              <span className="truncate text-[17px] font-medium">{top ? top.name : 'Floor itself'}</span>
             </span>
             <ChevronsUpDownIcon className="size-4 shrink-0" aria-hidden="true" />
             <span className="sr-only">, switch</span>
@@ -216,7 +213,7 @@ function ScopeHeader({
             <button
               type="button"
               className={cn(
-                'flex h-[30px] cursor-pointer items-center gap-[7px] self-start rounded-full border-0 px-2.5 text-xs font-extrabold',
+                'flex h-[30px] cursor-pointer items-center gap-[7px] self-start rounded-full border-0 px-2.5 text-[13px] font-medium',
                 prod ? 'bg-white/20 text-white' : 'bg-warning-bg text-warning-ink',
               )}
             >
@@ -234,7 +231,7 @@ function ScopeHeader({
 }
 
 const row =
-  'flex min-h-[34px] items-center gap-2.5 rounded-[9px] px-2.5 text-sm font-semibold text-foreground no-underline hover:bg-muted hover:text-ink'
+  'flex min-h-[34px] items-center gap-2.5 rounded-[9px] px-2.5 text-[15px] font-medium text-foreground no-underline hover:bg-muted hover:text-ink'
 
 /** The groups, each opening to list its pages; the one you're in starts open. */
 function GroupList({
@@ -290,7 +287,7 @@ function GroupList({
               type="button"
               aria-expanded={open}
               onClick={() => setOpened((o) => ({ ...o, [g.id]: !open }))}
-              className={cn(row, 'w-full cursor-pointer border-0 bg-transparent text-left', on && 'font-extrabold text-ink')}
+              className={cn(row, 'w-full cursor-pointer border-0 bg-transparent text-left', on && 'font-medium text-ink')}
             >
               <Icon className="size-[18px] shrink-0" aria-hidden="true" />
               <span className="flex-1">{g.label}</span>
@@ -308,7 +305,7 @@ function GroupList({
                     to={it.to}
                     end={it.end}
                     onClick={onNavigate}
-                    className="flex min-h-8 items-center rounded-[9px] px-2.5 text-[13.5px] font-semibold text-foreground no-underline hover:bg-muted hover:text-ink"
+                    className="flex min-h-8 items-center rounded-[9px] px-2.5 text-[14.5px] font-medium text-foreground no-underline hover:bg-muted hover:text-ink"
                     style={({ isActive }) => (isActive ? look.active : undefined)}
                   >
                     {it.label}
@@ -342,11 +339,11 @@ function SearchField({ onSearch }: { onSearch: () => void }) {
     <button
       type="button"
       onClick={onSearch}
-      className="flex h-10 cursor-pointer items-center gap-2.5 rounded-[10px] border border-border bg-background pr-2.5 pl-3 text-[13px] font-semibold text-muted-foreground hover:border-input hover:text-ink"
+      className="flex h-10 cursor-pointer items-center gap-2.5 rounded-[10px] border border-border bg-background pr-2.5 pl-3 text-[14px] font-medium text-muted-foreground hover:border-input hover:text-ink"
     >
       <SearchIcon className="size-4 shrink-0" aria-hidden="true" />
       <span className="flex-1 text-left">Search</span>
-      <kbd className="rounded-md border border-border bg-white px-1.5 font-sans text-[11px] font-bold text-subtle">Ctrl K</kbd>
+      <kbd className="rounded-md border border-border bg-white px-1.5 font-sans text-[12px] font-medium text-subtle">Ctrl K</kbd>
     </button>
   )
 }
@@ -361,7 +358,7 @@ function OpenMenu({
 }: {
   scope: Scope
   look: Look
-  close: { label: string; icon: 'fold' | 'x'; onClick: () => void }
+  close: { label: string; onClick: () => void }
   onSearch: () => void
   onNavigate?: () => void
 }) {
@@ -379,148 +376,144 @@ function OpenMenu({
   )
 }
 
+/** A 40px circle in a rail capsule: the current one gets the active tint. */
 const railButton =
-  'relative flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border-0 bg-transparent p-0 text-subtle no-underline hover:bg-muted hover:text-ink'
+  'relative flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-muted-foreground no-underline transition-colors hover:bg-active hover:text-ink'
 
-/** The folded sidebar: the scope as a coloured square, then each group as an icon. */
-function Rail({ scope, look, onUnfold, onSearch }: { scope: Scope; look: Look; onUnfold: () => void; onSearch: () => void }) {
+/** A floating capsule of rail buttons: white at 80%, a hairline, fully round. */
+const capsule = 'flex flex-col items-center gap-1 rounded-full border border-border bg-capsule p-[5px] backdrop-blur-sm'
+
+/**
+ * The rail on a wide screen (calm pass, after the reference): no column, three floating capsules.
+ * The top one is Floor's mark (home) and the project, which switches; the middle one the groups,
+ * each opening its first page (its other pages are the folder tabs above the panel); the bottom
+ * one docs, search and your account.
+ */
+export function CapsuleRail({ scope, onSearch }: { scope: Scope; onSearch: () => void }) {
+  const look = useLook(scope)
   const { pathname } = useLocation()
   const { project, root, environments, groups } = scope
   const top = root ?? project
   const current = activeGroup(groups, pathname)
   const badges = useBadges(project)
-  const pip = look.striped ? (
-    <span aria-hidden="true" className="absolute -top-[3px] -right-[3px] size-[11px] rounded-full border-2 border-white bg-[#f79009]" />
-  ) : null
+  const color = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
   return (
-    <>
-      <ScopeSwitcher
-        project={top}
-        side="right"
-        trigger={
-          <button
-            type="button"
-            title={top ? top.name : 'Floor itself'}
-            className="relative flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-[14px] border-0 p-0 text-sm font-extrabold text-white uppercase"
-            style={{ background: look.band }}
-          >
-            {top ? top.slug.slice(0, 2) : <FloorMark size={26} tone="dark" />}
-            {pip}
-            <span className="sr-only">{top ? top.name : 'Floor itself'}, switch</span>
-          </button>
-        }
-      />
+    <aside className="sticky top-3 z-30 flex h-[calc(100vh-1.5rem)] w-14 shrink-0 flex-col gap-3 overflow-y-auto [scrollbar-width:none]">
+      <div className={capsule}>
+        <Link to={paths.home} title="Floor" className={railButton}>
+          <FloorMark size={22} tone="ink" light={color} />
+          <span className="sr-only">Floor, all projects</span>
+        </Link>
+        <ScopeSwitcher
+          project={top}
+          side="right"
+          trigger={
+            <button
+              type="button"
+              title={top ? `${top.name}: switch` : 'Switch to a project'}
+              className={cn(railButton, top ? 'text-[13px] font-medium text-white uppercase hover:text-white' : 'bg-active text-ink')}
+              style={top ? { background: look.band } : undefined}
+            >
+              {top ? top.slug.slice(0, 2) : <ChevronsUpDownIcon className="size-[18px]" aria-hidden="true" />}
+              {look.striped ? (
+                <span aria-hidden="true" className="absolute -top-px -right-px size-[11px] rounded-full border-2 border-white bg-[#f79009]" />
+              ) : null}
+              <span className="sr-only">{top ? `${top.name}, switch project` : 'Floor itself, switch to a project'}</span>
+            </button>
+          }
+        />
+        {project && root ? (
+          <EnvSwitcher
+            project={project}
+            root={root}
+            environments={environments}
+            side="right"
+            trigger={
+              <button type="button" title={envName(project.environment)} className={railButton}>
+                <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: envDot(project.environment) }} />
+                <span className="sr-only">Environment: {envName(project.environment)}, switch</span>
+              </button>
+            }
+          />
+        ) : null}
+      </div>
+      <nav aria-label={project ? project.name : 'Floor itself'} className={capsule}>
+        {groups.map((g) => {
+          const Icon = g.icon
+          const on = g === current
+          const badge = badges[g.id]
+          return (
+            <Link
+              key={g.id}
+              to={g.items[0].to}
+              title={g.label}
+              aria-current={on ? 'page' : undefined}
+              className={cn(railButton, on && 'bg-active text-ink')}
+            >
+              <Icon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
+              {badge ? (
+                <span aria-hidden="true" className="absolute top-[7px] right-[7px] size-2 rounded-full border-[1.5px] border-white bg-[#f79009]" />
+              ) : null}
+              <span className="sr-only">{`${g.label}${badge ? `, ${badge.label}` : ''}`}</span>
+            </Link>
+          )
+        })}
+      </nav>
+      <div className={cn(capsule, 'mt-auto')}>
+        <a href={DOCS} target="_blank" rel="noopener" title="Docs" className={railButton}>
+          <BookOpenIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
+          <span className="sr-only">Docs, opens in a new tab</span>
+        </a>
+        <button type="button" onClick={onSearch} title="Search (Ctrl K)" className={railButton}>
+          <SearchIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
+          <span className="sr-only">Search (Ctrl K)</span>
+        </button>
+        <AccountMenu variant="icon" />
+      </div>
+    </aside>
+  )
+}
+
+/**
+ * Where you are, at the right of the folder tabs: Floor / the project, and the environment as a
+ * pill that switches.
+ */
+export function ScopeCrumb({ scope }: { scope: Scope }) {
+  const { project, root, environments } = scope
+  const top = root ?? project
+  const prod = !project || project.environment === 'production'
+  return (
+    <div className="ml-auto flex min-w-0 items-center gap-2.5 py-2 pl-3 text-[13px] text-muted-foreground">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <Link to={paths.home} className="text-muted-foreground no-underline hover:text-ink">
+          Floor
+        </Link>
+        <span aria-hidden="true">/</span>
+        <span className="truncate font-medium text-foreground">{top ? top.name : 'Floor itself'}</span>
+      </span>
       {project && root ? (
         <EnvSwitcher
           project={project}
           root={root}
           environments={environments}
-          side="right"
           trigger={
-            <button type="button" title={envName(project.environment)} className={railButton}>
-              <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: envDot(project.environment) }} />
-              <span className="sr-only">Environment: {envName(project.environment)}, switch</span>
+            <button
+              type="button"
+              className={cn(
+                'flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[13px] font-medium',
+                prod ? 'border-border bg-white/70 text-foreground hover:bg-white' : 'border-warning-border bg-warning-bg text-warning-ink',
+              )}
+            >
+              <span aria-hidden="true" className="size-2 rounded-full" style={{ background: envDot(project.environment) }} />
+              <span className="sr-only">Environment: </span>
+              {envName(project.environment)}
+              <ChevronDownIcon className="size-3.5" aria-hidden="true" />
+              <span className="sr-only">, switch</span>
             </button>
           }
         />
       ) : null}
-      <span aria-hidden="true" className="my-1.5 h-px w-8 shrink-0 bg-divider" />
-      <nav aria-label={project ? project.name : 'Floor itself'} className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
-        {groups.map((g) => {
-          const Icon = g.icon
-          const on = g === current
-          const badge = badges[g.id]
-          const dot = badge ? (
-            <span aria-hidden="true" className="absolute top-1 right-1 size-[9px] rounded-full border-2 border-white bg-[#f79009]" />
-          ) : null
-          const label = `${g.label}${badge ? `, ${badge.label}` : ''}`
-          if (g.items.length === 1) {
-            return (
-              <Link
-                key={g.id}
-                to={g.items[0].to}
-                title={g.label}
-                aria-current={on ? 'page' : undefined}
-                className={railButton}
-                style={on ? look.active : undefined}
-              >
-                <Icon className="size-5" aria-hidden="true" />
-                {dot}
-                <span className="sr-only">{label}</span>
-              </Link>
-            )
-          }
-          return (
-            <DropdownMenu key={g.id}>
-              <DropdownMenuTrigger asChild>
-                <button type="button" title={g.label} className={railButton} style={on ? look.active : undefined}>
-                  <Icon className="size-5" aria-hidden="true" />
-                  {dot}
-                  <span className="sr-only">{label}</span>
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="right" align="start" sideOffset={18} className="w-56 rounded-[14px] p-2">
-                <span className="block px-2.5 pt-1 pb-1.5 text-[11px] font-extrabold tracking-[0.06em] text-muted-foreground uppercase">
-                  {g.label}
-                </span>
-                {g.items.map((it) => {
-                  const here = under(pathname, it)
-                  return (
-                    <DropdownMenuItem key={it.to} asChild>
-                      <Link to={it.to} aria-current={here ? 'page' : undefined} className="no-underline" style={here ? look.active : undefined}>
-                        {it.label}
-                      </Link>
-                    </DropdownMenuItem>
-                  )
-                })}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )
-        })}
-      </nav>
-      <a href={DOCS} target="_blank" rel="noopener" title="Docs" className={railButton}>
-        <BookOpenIcon className="size-5" aria-hidden="true" />
-        <span className="sr-only">Docs, opens in a new tab</span>
-      </a>
-      <button type="button" onClick={onSearch} title="Search (Ctrl K)" className={railButton}>
-        <SearchIcon className="size-5" aria-hidden="true" />
-        <span className="sr-only">Search (Ctrl K)</span>
-      </button>
-      <AccountMenu variant="icon" />
-      <button type="button" onClick={onUnfold} title="Open the menu" className={railButton}>
-        <PanelLeftOpenIcon className="size-[18px]" aria-hidden="true" />
-        <span className="sr-only">Open the menu</span>
-      </button>
-    </>
-  )
-}
-
-/** The sidebar on a wide screen: open, or folded to icons. */
-export function Sidebar({
-  scope,
-  folded,
-  onFold,
-  onSearch,
-}: {
-  scope: Scope
-  folded: boolean
-  onFold: (folded: boolean) => void
-  onSearch: () => void
-}) {
-  const look = useLook(scope)
-  return (
-    <aside
-      className={cn(
-        'sticky top-0 z-30 flex h-screen shrink-0 flex-col border-r border-border bg-white',
-        folded ? 'w-[72px] items-center gap-1 px-0 py-3' : 'w-[264px] px-2.5 pt-2.5 pb-3',
-      )}
-    >
-      {folded ? (
-        <Rail scope={scope} look={look} onUnfold={() => onFold(false)} onSearch={onSearch} />
-      ) : (
-        <OpenMenu scope={scope} look={look} close={{ label: 'Fold the menu', icon: 'fold', onClick: () => onFold(true) }} onSearch={onSearch} />
-      )}
-    </aside>
+    </div>
   )
 }
 
@@ -540,13 +533,13 @@ export function MobileBar({ scope, onSearch }: { scope: Scope; onSearch: () => v
   }
   const where = [project ? envName(project.environment) : null, current?.label].filter(Boolean).join(' · ')
   return (
-    <header className="sticky top-0 z-30 flex min-h-16 items-center gap-2.5 px-3 py-2.5 text-white" style={{ background: look.band }}>
+    <header className="sticky top-0 z-30 flex min-h-16 items-center gap-2.5 border-b border-border bg-capsule px-3 py-2.5 backdrop-blur-md">
       <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
         <DialogPrimitive.Trigger asChild>
           <button
             ref={button}
             type="button"
-            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-white/15 text-white hover:bg-white/25"
+            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
           >
             <MenuIcon className="size-[18px]" aria-hidden="true" />
             <span className="sr-only">Menu</span>
@@ -567,7 +560,7 @@ export function MobileBar({ scope, onSearch }: { scope: Scope; onSearch: () => v
             <OpenMenu
               scope={scope}
               look={look}
-              close={{ label: 'Close the menu', icon: 'x', onClick: () => setOpen(false) }}
+              close={{ label: 'Close the menu', onClick: () => setOpen(false) }}
               onSearch={() => {
                 setOpen(false)
                 onSearch()
@@ -577,14 +570,23 @@ export function MobileBar({ scope, onSearch }: { scope: Scope; onSearch: () => v
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
+      {root ?? project ? (
+        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full text-[13px] font-medium text-white uppercase" style={{ background: look.band }}>
+          {(root ?? project)?.slug.slice(0, 2)}
+        </span>
+      ) : (
+        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-white">
+          <FloorMark size={22} tone="ink" />
+        </span>
+      )}
       <div className="flex min-w-0 flex-1 flex-col leading-tight">
-        <span className="truncate text-[15px] font-extrabold">{(root ?? project)?.name ?? 'Floor itself'}</span>
-        {where ? <span className="truncate text-xs font-semibold text-white/85">{where}</span> : null}
+        <span className="truncate text-[15px] font-medium text-heading">{(root ?? project)?.name ?? 'Floor itself'}</span>
+        {where ? <span className="truncate text-[13px] text-muted-foreground">{where}</span> : null}
       </div>
       <button
         type="button"
         onClick={onSearch}
-        className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-white/15 text-white hover:bg-white/25"
+        className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
       >
         <SearchIcon className="size-[18px]" aria-hidden="true" />
         <span className="sr-only">Search (Ctrl K)</span>

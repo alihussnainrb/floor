@@ -38,7 +38,7 @@ function Chip({
     neutral: 'border-border bg-muted text-foreground',
   }
   return (
-    <span className={`rounded-full border px-3 py-1 text-[13px] font-semibold ${styles[tone]}`}>
+    <span className={`rounded-full border px-3 py-1 text-[14px] font-medium ${styles[tone]}`}>
       {children}
     </span>
   )
@@ -69,9 +69,9 @@ function QueueRow({ d }: { d: Device }) {
       <TableCell>
         {d.claim_code_hint ? <span className="font-mono">{d.claim_code_hint}</span> : '—'}{' '}
         {d.claim_code_registered ? (
-          <span className="font-semibold text-success">pre-registered</span>
+          <span className="font-medium text-success">pre-registered</span>
         ) : (
-          <span className="font-semibold text-warning">not registered</span>
+          <span className="font-medium text-warning">not registered</span>
         )}
       </TableCell>
       <TableCell className="font-mono">{shortFingerprint(d.key_fingerprint)}</TableCell>
@@ -127,10 +127,10 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
     <Card aria-labelledby="df-claims" className="overflow-hidden border-accent-border">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-accent-border bg-[#F3FAFC] px-5 py-4">
         <div className="flex-[1_1_360px]">
-          <h2 id="df-claims" className="m-0 text-base font-bold">
+          <h2 id="df-claims" className="m-0 text-base font-medium">
             Waiting to join
           </h2>
-          <p className="m-0 text-[13px] text-subtle">
+          <p className="m-0 text-[14px] text-subtle">
             These devices made their own key and asked to join. Pre-registered codes match a label
             you printed; check the rest by their fingerprint before letting them in.
           </p>
@@ -162,7 +162,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
           </Button>
         ) : null}
       </div>
-      <Table stackBelow={860} className="text-[13px]">
+      <Table stackBelow={860} className="text-[14px]">
         <TableHeader className="bg-white">
           <tr>
             <TableHead>Device</TableHead>
@@ -281,7 +281,7 @@ export function DevicesFleet() {
         ) : rows.length === 0 ? (
           <p className="m-0 p-5 text-subtle">No approved devices match these filters.</p>
         ) : (
-          <Table stackBelow={900} className="text-[13px]">
+          <Table stackBelow={900} className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Device</TableHead>

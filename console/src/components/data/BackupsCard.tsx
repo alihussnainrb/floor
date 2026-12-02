@@ -63,12 +63,12 @@ function RestoreDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
         <ol className="m-0 flex list-none flex-col gap-3.5 p-0">
           {STEPS.map((s, i) => (
             <li key={s.title} className="flex gap-3">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-[12px] font-bold text-accent-foreground">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-[13px] font-medium text-accent-foreground">
                 {i + 1}
               </span>
               <div className="min-w-0 flex-1">
-                <div className="font-semibold text-heading">{s.title}</div>
-                {s.body ? <p className="m-0 text-[13px] text-subtle">{s.body}</p> : null}
+                <div className="font-medium text-heading">{s.title}</div>
+                {s.body ? <p className="m-0 text-[14px] text-subtle">{s.body}</p> : null}
                 {s.code ? (
                   <pre className="m-0 mt-1.5 rounded-md whitespace-pre-wrap break-all border border-border bg-background px-3 py-2 font-mono text-[12px] text-heading">
                     {s.code}
@@ -99,7 +99,7 @@ export function BackupsCard() {
 
   return (
     <Card aria-labelledby="db-backup" className="flex-[1_1_360px] gap-2.5 px-5 py-4">
-      <h2 id="db-backup" className="m-0 text-base font-bold text-heading">
+      <h2 id="db-backup" className="m-0 text-base font-medium text-heading">
         Backups
       </h2>
       {status.error ? (
@@ -107,16 +107,16 @@ export function BackupsCard() {
       ) : !s ? (
         <p className="m-0 text-muted-foreground">Loading backups…</p>
       ) : !s.configured ? (
-        <p className="m-0 text-[13px] text-subtle">
+        <p className="m-0 text-[14px] text-subtle">
           Backups are off: add a <span className="font-mono">[data.backups]</span> section to
           floord&apos;s config and start Postgres with WAL archiving (docs/backups.md).
         </p>
       ) : (
         <>
           {s.error && !(s.ok && s.error === 'no backups yet') ? (
-            <p className="m-0 rounded-md bg-destructive-bg px-3 py-2 text-[13px] text-destructive">{s.error}</p>
+            <p className="m-0 rounded-md bg-destructive-bg px-3 py-2 text-[14px] text-destructive">{s.error}</p>
           ) : null}
-          <dl className="m-0 grid grid-cols-[150px_1fr] gap-x-3 gap-y-2 text-[13px]">
+          <dl className="m-0 grid grid-cols-[150px_1fr] gap-x-3 gap-y-2 text-[14px]">
             <Row label="Last full backup">
               {lastFull ? (
                 <>
@@ -133,9 +133,9 @@ export function BackupsCard() {
             ) : null}
             <Row label="Change log (WAL)">
               {!wal || !wal.enabled ? (
-                <span className="font-semibold text-destructive">Not archiving</span>
+                <span className="font-medium text-destructive">Not archiving</span>
               ) : wal.failed_count > 0 && wal.last_failed_at && (!wal.last_archived_at || wal.last_failed_at > wal.last_archived_at) ? (
-                <span className="font-semibold text-destructive">
+                <span className="font-medium text-destructive">
                   Failing since {formatWhen(wal.last_failed_at)}
                 </span>
               ) : (
@@ -160,7 +160,7 @@ export function BackupsCard() {
             <Row label="Last restore drill">
               {drill ? (
                 <>
-                  <span className={`font-semibold ${drill.ok ? 'text-success' : 'text-destructive'}`}>
+                  <span className={`font-medium ${drill.ok ? 'text-success' : 'text-destructive'}`}>
                     {drill.ok ? 'Passed' : 'Failed'} {formatWhen(drill.at)}
                   </span>{' '}
                   ·{' '}
@@ -175,7 +175,7 @@ export function BackupsCard() {
             </Row>
             <Row label="Next backup">
               {s.running ? (
-                <span className="font-semibold text-accent-foreground">
+                <span className="font-medium text-accent-foreground">
                   {s.running.kind} backup running since {formatWhen(s.running.started_at)}
                 </span>
               ) : s.next_run_at ? (
@@ -186,10 +186,10 @@ export function BackupsCard() {
             </Row>
           </dl>
           {s.last_run && s.last_run.ok === false ? (
-            <p className="m-0 text-[13px] text-destructive">Last backup failed: {s.last_run.message}</p>
+            <p className="m-0 text-[14px] text-destructive">Last backup failed: {s.last_run.message}</p>
           ) : null}
           {start.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(start.error)}
             </p>
           ) : null}

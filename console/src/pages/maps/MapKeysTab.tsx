@@ -45,7 +45,7 @@ const DEFAULT_RPM: Record<MapKeyKind, number> = { server: 6000, browser: 3000, p
 
 /** Usage classes in three groups, as the chart shows them. */
 const GROUPS = [
-  { name: 'Basemap, style, fonts', colour: '#0E92AE', classes: ['tiles', 'style', 'fonts', 'data'] },
+  { name: 'Basemap, style, fonts', colour: '#2B6A3F', classes: ['tiles', 'style', 'fonts', 'data'] },
   { name: 'Things and live', colour: '#7CC7D8', classes: ['things', 'features', 'live'] },
   { name: 'Search, routes, writes', colour: '#F2A100', classes: ['search', 'route', 'write'] },
 ]
@@ -176,7 +176,7 @@ function NewKeyDialog({
             </div>
           </div>
           {owners.length === 0 ? (
-            <p className="m-0 text-[13px] text-subtle">
+            <p className="m-0 text-[14px] text-subtle">
               No map owner is linked to this project yet. Link one under Owners first.
             </p>
           ) : null}
@@ -192,7 +192,7 @@ function NewKeyDialog({
               >
                 <Textarea id="mk-origins" value={origins} onChange={(e) => setOrigins(e.target.value)} />
               </Field>
-              <label htmlFor="mk-noorigin" className="flex items-center gap-2.5 font-semibold text-heading">
+              <label htmlFor="mk-noorigin" className="flex items-center gap-2.5 font-medium text-heading">
                 <Switch id="mk-noorigin" checked={noOrigin} onCheckedChange={setNoOrigin} />
                 Also from apps and scripts that name no site
               </label>
@@ -201,7 +201,7 @@ function NewKeyDialog({
           <Field label="Requests a minute" htmlFor="mk-rpm" hint={`Default ${DEFAULT_RPM[kind].toLocaleString('en-US')}`}>
             <Input id="mk-rpm" inputMode="numeric" value={rpm} onChange={(e) => setRpm(e.target.value)} placeholder={String(DEFAULT_RPM[kind])} />
           </Field>
-          {create.error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(create.error)}</p> : null}
+          {create.error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(create.error)}</p> : null}
           <DialogFooter>
             <Button variant="secondary" onClick={() => onOpenChange(false)}>
               Cancel
@@ -236,8 +236,8 @@ function UsageChart({ rows, scoped }: { rows: MapUsageRow[]; scoped: boolean }) 
   return (
     <Card aria-label="Requests a day" className="flex min-w-0 flex-[999_1_520px] flex-col gap-3 px-5 py-[18px]">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="m-0 text-base font-extrabold text-heading">Requests a day</h2>
-        <span className="text-[13px] text-subtle">Last 14 days · {scoped ? "this project's keys" : 'all keys'} · {short(sum)}</span>
+        <h2 className="m-0 text-base font-medium text-heading">Requests a day</h2>
+        <span className="text-[14px] text-subtle">Last 14 days · {scoped ? "this project's keys" : 'all keys'} · {short(sum)}</span>
       </div>
       <svg
         viewBox="0 0 700 170"
@@ -245,10 +245,10 @@ function UsageChart({ rows, scoped }: { rows: MapUsageRow[]; scoped: boolean }) 
         role="img"
         aria-label={`Requests a day for the last 14 days, ${short(sum)} in all`}
       >
-        <g stroke="#EEF2F4">
+        <g stroke="#EDF0ED">
           <path d={`M44 ${140 - H}H700M44 ${140 - H / 2}H700M44 140H700`} />
         </g>
-        <g fontFamily="inherit" fontSize="11" fill="#616B75">
+        <g fontFamily="inherit" fontSize="11" fill="#636D67">
           <text x="0" y={144 - H}>
             {short(max)}
           </text>
@@ -266,14 +266,14 @@ function UsageChart({ rows, scoped }: { rows: MapUsageRow[]; scoped: boolean }) 
                 y -= h
                 return <rect key={g} x={x} y={y} width="34" height={h} fill={GROUPS[g]!.colour} />
               })}
-              <text x={x + 17} y="160" textAnchor="middle" fontSize="11" fill="#616B75">
+              <text x={x + 17} y="160" textAnchor="middle" fontSize="11" fill="#636D67">
                 {Number(day.slice(8))}
               </text>
             </g>
           )
         })}
       </svg>
-      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-foreground">
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[13px] text-foreground">
         {GROUPS.map((g) => (
           <span key={g.name} className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="size-2.5" style={{ background: g.colour }} />
@@ -292,19 +292,19 @@ function ProjectOwners({ slug }: { slug: string }) {
   const list = (owners.data ?? []).filter((o) => o.project === slug || (!o.project && o.id !== 'maps'))
   return (
     <Card aria-label="Owners" className="flex max-w-[380px] flex-[1_1_300px] flex-col gap-2.5 px-5 py-[18px]">
-      <h2 className="m-0 text-base font-extrabold text-heading">Owners</h2>
-      <p className="m-0 text-[13px] text-subtle">
+      <h2 className="m-0 text-base font-medium text-heading">Owners</h2>
+      <p className="m-0 text-[14px] text-subtle">
         A layer's id starts with its owner. Once an owner is linked to this project, its keys and layers show here and
         the project's devices may send it live values.
       </p>
       {owners.isSuccess && list.length === 0 ? (
-        <p className="m-0 text-[13px] text-muted-foreground">No owner is linked, and none is free to link.</p>
+        <p className="m-0 text-[14px] text-muted-foreground">No owner is linked, and none is free to link.</p>
       ) : null}
       <ul className="m-0 flex list-none flex-col p-0">
         {list.map((o) => (
           <li key={o.id} className="flex items-center gap-2.5 border-t border-divider py-2">
             <span className="min-w-0 flex-1">
-              <span className="block font-semibold text-heading">{o.name}</span>
+              <span className="block font-medium text-heading">{o.name}</span>
               <span className="block font-mono text-xs text-muted-foreground">
                 {o.id}.*{o.project ? ' · linked' : ''}
               </span>
@@ -320,7 +320,7 @@ function ProjectOwners({ slug }: { slug: string }) {
           </li>
         ))}
       </ul>
-      {link.error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(link.error)}</p> : null}
+      {link.error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(link.error)}</p> : null}
     </Card>
   )
 }
@@ -331,8 +331,8 @@ function Owners() {
   const link = useLinkMapOwner()
   return (
     <Card aria-label="Owners" className="flex max-w-[380px] flex-[1_1_300px] flex-col gap-2.5 px-5 py-[18px]">
-      <h2 className="m-0 text-base font-extrabold text-heading">Owners</h2>
-      <p className="m-0 text-[13px] text-subtle">
+      <h2 className="m-0 text-base font-medium text-heading">Owners</h2>
+      <p className="m-0 text-[14px] text-subtle">
         A layer's id starts with its owner. Linked to a Floor project, the owner's changes reach that project's realtime
         hub, and its devices may send live values.
       </p>
@@ -340,11 +340,11 @@ function Owners() {
         {(owners.data ?? []).map((o) => (
           <li key={o.id} className="flex items-center gap-2.5 border-t border-divider py-2">
             <span className="min-w-0 flex-1">
-              <span className="block font-semibold text-heading">{o.name}</span>
+              <span className="block font-medium text-heading">{o.name}</span>
               <span className="block font-mono text-xs text-muted-foreground">{o.id}.*</span>
             </span>
             {o.id === 'maps' ? (
-              <span className="text-[13px] text-muted-foreground">Platform</span>
+              <span className="text-[14px] text-muted-foreground">Platform</span>
             ) : (
               <Select
                 aria-label={`Project for ${o.name}`}
@@ -360,7 +360,7 @@ function Owners() {
           </li>
         ))}
       </ul>
-      {link.error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(link.error)}</p> : null}
+      {link.error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(link.error)}</p> : null}
     </Card>
   )
 }
@@ -439,13 +439,13 @@ export function MapKeysTab() {
         ) : !keys.data ? (
           <p className="m-0 p-5 text-muted-foreground">Loading keys…</p>
         ) : keys.data.length === 0 ? (
-          <p className="m-0 p-5 text-[13px] text-subtle">
+          <p className="m-0 p-5 text-[14px] text-subtle">
             {slug
               ? "No map keys yet. Make one for the project's backend and one for its map."
               : "No map keys yet. Make one for each product's backend and map."}
           </p>
         ) : (
-          <Table stackBelow={1000} className="text-[13px]">
+          <Table stackBelow={1000} className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Key</TableHead>
@@ -467,7 +467,7 @@ export function MapKeysTab() {
                 return (
                   <TableRow key={k.id} className={stopped ? 'bg-[#FBFCFC]' : undefined}>
                     <TableCell className="py-3">
-                      <span className="font-bold text-heading">{k.name}</span>
+                      <span className="font-medium text-heading">{k.name}</span>
                       {stopping ? <span className="text-muted-foreground"> (old secret)</span> : null}
                       <div className="text-muted-foreground">
                         {k.owner_name} · <span className="font-mono">{k.prefix}</span>

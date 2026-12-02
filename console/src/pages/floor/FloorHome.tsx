@@ -33,14 +33,14 @@ const DISKS = 'fstype!~"tmpfs|overlay|squashfs|devtmpfs",mountpoint="/"'
 function Vital({ label, value, note, bar, warn }: { label: string; value: React.ReactNode; note?: React.ReactNode; bar?: number | null; warn?: boolean }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <span className="text-[13px] font-bold text-[#9aa6b0]">{label}</span>
-      <span className={warn ? 'text-xl font-extrabold text-[#fec84b]' : 'text-xl font-extrabold text-white'}>{value}</span>
+      <span className="text-[14px] font-medium text-[#9aa6b0]">{label}</span>
+      <span className={warn ? 'text-xl font-medium text-[#fec84b]' : 'text-xl font-medium text-white'}>{value}</span>
       {bar != null ? (
         <span className="flex h-1.5 overflow-hidden rounded-full bg-[#1b2731]">
-          <span style={{ width: `${Math.min(100, Math.max(2, bar))}%`, background: bar > 80 ? '#f79009' : '#1aa8c6' }} />
+          <span style={{ width: `${Math.min(100, Math.max(2, bar))}%`, background: bar > 80 ? '#f79009' : '#3c8a55' }} />
         </span>
       ) : null}
-      {note ? <span className="text-[13px] text-[#9aa6b0]">{note}</span> : null}
+      {note ? <span className="text-[14px] text-[#9aa6b0]">{note}</span> : null}
     </div>
   )
 }
@@ -100,7 +100,7 @@ function ServerPanel() {
         {checks.map((c) => (
           <li
             key={c.name}
-            className="inline-flex h-[30px] items-center gap-2 rounded-full bg-[#1b2731] px-3 text-[13px] text-[#e5eaee] capitalize"
+            className="inline-flex h-[30px] items-center gap-2 rounded-full bg-[#1b2731] px-3 text-[14px] text-[#e4e8e4] capitalize"
             title={c.detail ?? undefined}
           >
             <span aria-hidden="true" className="size-2 rounded-full" style={{ background: c.ok ? '#12b76a' : '#f04438' }} />
@@ -111,13 +111,13 @@ function ServerPanel() {
         {services.map((s) => (
           <li
             key={s.name}
-            className="inline-flex h-[30px] items-center gap-2 rounded-full bg-[#1b2731] px-3 text-[13px] text-[#e5eaee]"
+            className="inline-flex h-[30px] items-center gap-2 rounded-full bg-[#1b2731] px-3 text-[14px] text-[#e4e8e4]"
             title={s.detail ?? undefined}
           >
             <span
               aria-hidden="true"
               className="size-2 rounded-full"
-              style={{ background: s.status === 'ok' ? '#12b76a' : s.status === 'off' ? '#52616d' : s.status === 'degraded' ? '#f79009' : '#f04438' }}
+              style={{ background: s.status === 'ok' ? '#12b76a' : s.status === 'off' ? '#414b44' : s.status === 'degraded' ? '#f79009' : '#f04438' }}
             />
             {s.name}
             <span className="sr-only">: {s.status}</span>
@@ -141,7 +141,7 @@ function ProjectsCard() {
   return (
     <Card aria-labelledby="fh-projects" className="min-w-0 flex-[999_1_560px] overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-        <h2 id="fh-projects" className="m-0 text-base font-extrabold text-heading">
+        <h2 id="fh-projects" className="m-0 text-base font-medium text-heading">
           Projects on this Floor
         </h2>
         <Button size="sm" asChild>
@@ -181,21 +181,21 @@ function ProjectsCard() {
                 >
                   <ProjectDot slug={p.slug} color={p.color} size={36} />
                   <span className="flex min-w-0 flex-[2_1_200px] flex-col gap-0.5">
-                    <span className="text-[15px] font-extrabold text-ink">{p.name}</span>
-                    <span className="truncate text-[13px] text-subtle">{repo?.repository ?? p.hostnames[0] ?? 'No repository linked'}</span>
+                    <span className="text-[15px] font-medium text-ink">{p.name}</span>
+                    <span className="truncate text-[14px] text-subtle">{repo?.repository ?? p.hostnames[0] ?? 'No repository linked'}</span>
                     {all.some((e) => e.parent === p.slug) ? (
                       <span className="flex flex-wrap gap-1 pt-0.5">
                         {all
                           .filter((e) => e.parent === p.slug)
                           .map((e) => (
-                            <span key={e.slug} className="rounded-full bg-warning-bg px-2 text-[11px] font-bold text-warning-ink">
+                            <span key={e.slug} className="rounded-full bg-warning-bg px-2 text-[12px] font-medium text-warning-ink">
                               {e.environment}
                             </span>
                           ))}
                       </span>
                     ) : null}
                   </span>
-                  <span className="flex-[1_1_150px] text-[13px] text-heading">
+                  <span className="flex-[1_1_150px] text-[14px] text-heading">
                     {active.length ? (
                       <>
                         <b>
@@ -207,7 +207,7 @@ function ProjectsCard() {
                       'No devices yet'
                     )}
                   </span>
-                  <span className="flex-[1_1_130px] text-[13px] text-subtle">
+                  <span className="flex-[1_1_130px] text-[14px] text-subtle">
                     {!last
                       ? 'No deploys'
                       : last.status === 'failed'
@@ -233,22 +233,22 @@ function SetupCard() {
   const off = (settings.data?.services ?? []).filter((s) => s.status === 'off')
   return (
     <Card aria-labelledby="fh-setup" className="flex flex-[1_1_300px] flex-col gap-3.5 px-[22px] py-5">
-      <h2 id="fh-setup" className="m-0 text-base font-extrabold text-heading">
+      <h2 id="fh-setup" className="m-0 text-base font-medium text-heading">
         Still to set up
       </h2>
       {!settings.data ? (
-        <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+        <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
       ) : off.length === 0 && !settings.data.admin_token_enabled ? (
-        <p className="m-0 text-[13px] text-subtle">Nothing. Every service Floor knows about is set up.</p>
+        <p className="m-0 text-[14px] text-subtle">Nothing. Every service Floor knows about is set up.</p>
       ) : (
         <>
           {settings.data.admin_token_enabled ? (
             <div className="flex items-center justify-between gap-3">
               <span className="flex flex-col gap-0.5">
-                <span className="text-sm font-bold text-heading">The admin token still works</span>
-                <span className="text-[13px] text-muted-foreground">Turn it off once operators sign in</span>
+                <span className="text-[15px] font-medium text-heading">The admin token still works</span>
+                <span className="text-[14px] text-muted-foreground">Turn it off once operators sign in</span>
               </span>
-              <Link to={paths.settings} className="text-[13px] font-bold no-underline">
+              <Link to={paths.settings} className="text-[14px] font-medium no-underline">
                 Look
               </Link>
             </div>
@@ -256,10 +256,10 @@ function SetupCard() {
           {off.map((s) => (
             <div key={s.name} className="flex items-center justify-between gap-3">
               <span className="flex flex-col gap-0.5">
-                <span className="text-sm font-bold text-heading">{s.name}</span>
-                {s.detail ? <span className="text-[13px] text-muted-foreground">{s.detail}</span> : null}
+                <span className="text-[15px] font-medium text-heading">{s.name}</span>
+                {s.detail ? <span className="text-[14px] text-muted-foreground">{s.detail}</span> : null}
               </span>
-              <Link to={paths.settings} className="text-[13px] font-bold no-underline">
+              <Link to={paths.settings} className="text-[14px] font-medium no-underline">
                 Set up
               </Link>
             </div>
@@ -284,7 +284,7 @@ export function FloorHome() {
       {failing.length > 0 ? (
         <Alert tone="danger">
           <p className="m-0">
-            <strong className="font-bold">{failing.map((c) => c.name).join(', ')} unavailable.</strong>{' '}
+            <strong className="font-medium">{failing.map((c) => c.name).join(', ')} unavailable.</strong>{' '}
             {failing[0].detail ?? 'floord reports this as down.'} Projects and secrets can&apos;t change until it&apos;s back.
           </p>
         </Alert>

@@ -33,10 +33,10 @@ function Method({
       <CardContent className="flex flex-col gap-4">
         <div className="flex items-start gap-4">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h2 id={`${id}-title`} className="m-0 text-[17px] font-extrabold text-heading">
+            <h2 id={`${id}-title`} className="m-0 text-[17px] font-medium text-heading">
               {title}
             </h2>
-            <p className="m-0 text-sm text-subtle">{description}</p>
+            <p className="m-0 text-[15px] text-subtle">{description}</p>
           </div>
           <Switch checked={on} onCheckedChange={onChange} aria-labelledby={`${id}-title`} />
         </div>
@@ -60,7 +60,7 @@ function Pills<T extends string>({
 }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-2">
-      <span className="mr-1 text-[13px] font-bold text-heading">{label}</span>
+      <span className="mr-1 text-[14px] font-medium text-heading">{label}</span>
       {options.map((o) => (
         <button
           key={o.value}
@@ -71,10 +71,10 @@ function Pills<T extends string>({
           title={o.disabled}
           onClick={() => onChange(o.value)}
           className={cn(
-            'h-[34px] cursor-pointer rounded-full border px-3.5 text-[13px] disabled:cursor-not-allowed disabled:opacity-60',
+            'h-[34px] cursor-pointer rounded-full border px-3.5 text-[14px] disabled:cursor-not-allowed disabled:opacity-60',
             value === o.value
-              ? 'border-accent-border bg-accent font-extrabold text-accent-foreground'
-              : 'border-input bg-white font-semibold text-foreground hover:bg-muted',
+              ? 'border-accent-border bg-accent font-medium text-accent-foreground'
+              : 'border-input bg-white font-medium text-foreground hover:bg-muted',
           )}
         >
           {o.label}
@@ -87,7 +87,7 @@ function Pills<T extends string>({
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-3">
-      <span className="text-xs font-extrabold tracking-[0.06em] text-muted-foreground uppercase">{title}</span>
+      <span className="text-[13px] font-medium tracking-[0.06em] text-muted-foreground uppercase">{title}</span>
       {children}
     </div>
   )
@@ -185,7 +185,7 @@ export function AuthMethods() {
               { value: 'both', label: 'Both' },
             ]}
           />
-          <span className="ml-auto self-center text-[13px] text-subtle">Codes last 10 minutes; 5 tries</span>
+          <span className="ml-auto self-center text-[14px] text-subtle">Codes last 10 minutes; 5 tries</span>
         </Method>
         <Method
           id="am-phone-code"
@@ -203,7 +203,7 @@ export function AuthMethods() {
               { value: 'sms', label: 'SMS', disabled: 'Floor has no SMS provider yet' },
             ]}
           />
-          <span className="ml-auto self-center text-[13px] text-subtle">From the project&apos;s numbers in Messages</span>
+          <span className="ml-auto self-center text-[14px] text-subtle">From the project&apos;s numbers in Messages</span>
         </Method>
       </Group>
 
@@ -212,7 +212,7 @@ export function AuthMethods() {
           <CardContent className="flex flex-col divide-y divide-divider p-0">
             {['Google', 'Microsoft', 'Apple', 'Any OpenID Connect provider'].map((p) => (
               <div key={p} className="flex items-center gap-3 px-5 py-4">
-                <span className="flex-1 text-[15px] font-extrabold text-heading">{p}</span>
+                <span className="flex-1 text-[15px] font-medium text-heading">{p}</span>
                 <Badge tone="neutral">Coming later</Badge>
               </div>
             ))}
@@ -220,7 +220,7 @@ export function AuthMethods() {
         </Card>
       </Group>
 
-      <p className="m-0 rounded-lg border border-info-bg bg-info-bg px-4 py-3 text-sm text-info">
+      <p className="m-0 rounded-lg border border-info-bg bg-info-bg px-4 py-3 text-[15px] text-info">
         <strong>On for {project.name}: {on.length ? on.join(', ') : 'nothing yet'}.</strong> Turning a method off ends no
         one&apos;s session; they choose another method the next time they sign in.
       </p>

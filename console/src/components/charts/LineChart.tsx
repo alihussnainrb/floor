@@ -35,7 +35,7 @@ export function LineChart({
   const all = series.flatMap((s) => s.points)
   if (all.length === 0) {
     return (
-      <div className="flex items-center justify-center text-[13px] text-muted-foreground" style={{ height }}>
+      <div className="flex items-center justify-center text-[14px] text-muted-foreground" style={{ height }}>
         {loading ? 'Loading…' : 'No data in this range'}
       </div>
     )
@@ -58,18 +58,18 @@ export function LineChart({
         className="mt-2 w-full"
         style={{ height }}
       >
-        <path d={`M0 ${H / 3}H${W}M0 ${(2 * H) / 3}H${W}`} stroke="#EEF2F4" vectorEffect="non-scaling-stroke" />
+        <path d={`M0 ${H / 3}H${W}M0 ${(2 * H) / 3}H${W}`} stroke="#EDF0ED" vectorEffect="non-scaling-stroke" />
         {series.map((s, i) => {
           const pts = s.points.filter((p) => Number.isFinite(p[1]))
           if (!pts.length) return null
           const line = pts.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ')
-          const color = s.color ?? '#0E92AE'
+          const color = s.color ?? '#2B6A3F'
           return (
             <g key={s.label}>
               {i === 0 && s.area !== false ? (
                 <path
                   d={`M${x(pts[0]![0])} ${H} L${line.replaceAll(' ', ' L')} L${x(pts[pts.length - 1]![0])} ${H} Z`}
-                  fill="#E7F5F8"
+                  fill="#E8F1EA"
                 />
               ) : null}
               <polyline
@@ -92,7 +92,7 @@ export function LineChart({
           />
         ) : null}
       </svg>
-      <div className="flex justify-between text-xs text-muted-foreground">
+      <div className="flex justify-between text-[13px] text-muted-foreground">
         <span>{formatTime(new Date(t0 * 1000).toISOString())}</span>
         {reference && reference.value <= max ? (
           <span style={{ color: '#B54708' }}>{reference.label}</span>

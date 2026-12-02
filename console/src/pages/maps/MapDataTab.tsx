@@ -23,7 +23,7 @@ const STAGE: Record<MapSwitching['stage'], string> = {
 function Switching({ s, current }: { s: MapSwitching; current: string | null }) {
   if (s.stage === 'done') {
     return (
-      <div role="status" className="mx-5 mb-4 rounded-[10px] border border-success-border bg-success-bg px-3.5 py-3 text-[13px] text-success">
+      <div role="status" className="mx-5 mb-4 rounded-[10px] border border-success-border bg-success-bg px-3.5 py-3 text-[14px] text-success">
         Switched to <span className="font-mono">{s.version}</span>
         {s.finished_at ? ` ${formatWhen(s.finished_at)}` : ''}.
       </div>
@@ -31,7 +31,7 @@ function Switching({ s, current }: { s: MapSwitching; current: string | null }) 
   }
   if (s.stage === 'failed') {
     return (
-      <div role="alert" className="mx-5 mb-4 rounded-[10px] border border-destructive-border bg-destructive-bg px-3.5 py-3 text-[13px] text-destructive">
+      <div role="alert" className="mx-5 mb-4 rounded-[10px] border border-destructive-border bg-destructive-bg px-3.5 py-3 text-[14px] text-destructive">
         Switching to <span className="font-mono">{s.version}</span> failed: {s.error}. Maps keep serving{' '}
         {current ?? 'what they had'}.
       </div>
@@ -41,11 +41,11 @@ function Switching({ s, current }: { s: MapSwitching; current: string | null }) 
   return (
     <div role="status" className="mx-5 mb-4 flex flex-col gap-2 rounded-[10px] border border-[#B2DDFF] bg-info-bg px-3.5 py-3 text-info">
       <div className="flex flex-wrap justify-between gap-2">
-        <span className="font-bold">
+        <span className="font-medium">
           Switching to {s.version}: {STAGE[s.stage]}
         </span>
         {s.stage === 'downloading' && s.total ? (
-          <span className="text-[13px]">
+          <span className="text-[14px]">
             {formatBytes(s.bytes)} of {formatBytes(s.total)}
           </span>
         ) : null}
@@ -55,7 +55,7 @@ function Switching({ s, current }: { s: MapSwitching; current: string | null }) 
           <div className="h-full bg-[#2E90FA]" style={{ width: `${pct}%` }} />
         </div>
       ) : null}
-      <span className="text-xs">Maps keep serving {current ?? 'what they have'} until the switch.</span>
+      <span className="text-[13px]">Maps keep serving {current ?? 'what they have'} until the switch.</span>
     </div>
   )
 }
@@ -99,10 +99,10 @@ export function MapDataTab() {
         <section aria-label="Services" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
           <Card className="px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-heading">Basemap tiles</span>
+              <span className="font-medium text-heading">Basemap tiles</span>
               <ServiceBadge state={s.services.tiles} />
             </div>
-            <div className="text-[13px] text-subtle">
+            <div className="text-[14px] text-subtle">
               {data?.ok ? (
                 data.tiles ? (
                   'area.pmtiles, read by floord'
@@ -116,24 +116,24 @@ export function MapDataTab() {
           </Card>
           <Card className="px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-heading">Routes</span>
+              <span className="font-medium text-heading">Routes</span>
               <ServiceBadge state={s.services.routing} />
             </div>
-            <div className="text-[13px] text-subtle">Valhalla, behind floord</div>
+            <div className="text-[14px] text-subtle">Valhalla, behind floord</div>
           </Card>
           <Card className="px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-heading">Search</span>
+              <span className="font-medium text-heading">Search</span>
               <ServiceBadge state={s.services.search} />
             </div>
-            <div className="text-[13px] text-subtle">Photon, behind floord</div>
+            <div className="text-[14px] text-subtle">Photon, behind floord</div>
           </Card>
           <Card className="px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-heading">Live</span>
+              <span className="font-medium text-heading">Live</span>
               <Badge tone="success">Up</Badge>
             </div>
-            <div className="text-[13px] text-subtle">
+            <div className="text-[14px] text-subtle">
               {s.live_listeners} {s.live_listeners === 1 ? 'map' : 'maps'} following · {s.things.toLocaleString('en-US')}{' '}
               things
             </div>
@@ -146,8 +146,8 @@ export function MapDataTab() {
       <div className="flex flex-wrap items-start gap-4">
         <Card aria-label="Versions" className="min-w-0 flex-[999_1_520px] overflow-hidden">
           <div className="px-5 pt-4">
-            <h2 className="m-0 text-base font-extrabold text-heading">Versions</h2>
-            <p className="mt-0.5 mb-3 text-[13px] text-subtle">
+            <h2 className="m-0 text-base font-medium text-heading">Versions</h2>
+            <p className="mt-0.5 mb-3 text-[14px] text-subtle">
               {v?.data_project ? (
                 <>
                   From <span className="font-mono">maps-data/</span> in the{' '}
@@ -171,12 +171,12 @@ export function MapDataTab() {
           ) : !v ? (
             <p className="m-0 px-5 pb-5 text-muted-foreground">Loading…</p>
           ) : rows.length === 0 ? (
-            <p className="m-0 px-5 pb-5 text-[13px] text-subtle">
+            <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
               No map data versions yet. The monthly build uploads each as{' '}
               <span className="font-mono">maps-data/&lt;version&gt;.tar</span>.
             </p>
           ) : (
-            <Table stackBelow={700} className="text-[13px]">
+            <Table stackBelow={700} className="text-[14px]">
               <TableHeader>
                 <tr>
                   <TableHead>Version</TableHead>
@@ -191,7 +191,7 @@ export function MapDataTab() {
                 {rows.map((r) => (
                   <TableRow key={r.name} className={r.current ? 'bg-[#FBFCFC]' : undefined}>
                     <TableCell className="py-3">
-                      <span className="font-mono font-semibold text-heading">{r.name}</span>
+                      <span className="font-mono font-medium text-heading">{r.name}</span>
                       {r.stored?.last_modified ? (
                         <div className="text-muted-foreground">uploaded {formatWhen(r.stored.last_modified)}</div>
                       ) : null}
@@ -225,13 +225,13 @@ export function MapDataTab() {
 
         <div className="flex max-w-[400px] flex-[1_1_320px] flex-col gap-4">
           <Card aria-label="Signalised junctions" className="flex flex-col gap-2.5 px-5 py-[18px]">
-            <h2 className="m-0 text-base font-extrabold text-heading">Signalised junctions</h2>
-            <p className="m-0 text-[13px] text-subtle">
+            <h2 className="m-0 text-base font-medium text-heading">Signalised junctions</h2>
+            <p className="m-0 text-[14px] text-subtle">
               Every traffic signal in OpenStreetMap, grouped into junctions (lights within 60 m are one). A junction is
               linked while a product's thing names it as its <span className="font-mono">signal_id</span>.
             </p>
             {signals ? (
-              <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
+              <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[14px]">
                 <dt className="text-muted-foreground">Junctions</dt>
                 <dd className="m-0 text-heading">{signals.things.toLocaleString('en-US')}</dd>
                 <dt className="text-muted-foreground">Linked</dt>
@@ -249,22 +249,22 @@ export function MapDataTab() {
               {seed.isPending ? 'Seeding…' : signals?.things ? 'Seed again from this version' : 'Seed from this version'}
             </Button>
             {seed.data ? (
-              <p role="status" className="m-0 text-[13px] text-success">
+              <p role="status" className="m-0 text-[14px] text-success">
                 {seed.data.lights.toLocaleString('en-US')} lights make {seed.data.junctions.toLocaleString('en-US')}{' '}
                 junctions: {seed.data.result.added} added, {seed.data.result.changed} changed, {seed.data.result.removed}{' '}
                 removed.
               </p>
             ) : null}
-            {seed.error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(seed.error)}</p> : null}
-            <p className="m-0 text-xs text-muted-foreground">
+            {seed.error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(seed.error)}</p> : null}
+            <p className="m-0 text-[13px] text-muted-foreground">
               Seeding replaces only the platform's layer. Junctions OpenStreetMap no longer has are removed; links follow
               at once.
             </p>
           </Card>
 
           <Card aria-label="Icons" className="flex flex-col gap-2 px-5 py-[18px]">
-            <h2 className="m-0 text-base font-extrabold text-heading">Icons</h2>
-            <p className="m-0 text-[13px] text-subtle">
+            <h2 className="m-0 text-base font-medium text-heading">Icons</h2>
+            <p className="m-0 text-[14px] text-subtle">
               {data?.ok && data.sprite ? (
                 <>
                   Our icons are merged into this version's sprite, served as{' '}

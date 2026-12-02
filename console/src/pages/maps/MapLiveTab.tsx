@@ -20,7 +20,7 @@ import { useProjectSlug } from '@/lib/scope'
 import { formatWhen } from '@/lib/utils'
 import { useQuery } from '@tanstack/react-query'
 
-const SECTION = 'text-xs font-bold tracking-[0.04em] text-muted-foreground'
+const SECTION = 'text-[13px] font-medium tracking-[0.04em] text-muted-foreground'
 
 function LivePill({ state, perMinute, listeners }: { state: LiveState; perMinute: number; listeners: number }) {
   if (state !== 'live')
@@ -56,7 +56,7 @@ function Search({ layers, onFound }: { layers?: string; onFound: (f: MapFeature)
         onChange={(e) => setQ(e.target.value)}
       />
       {term.length >= 2 ? (
-        <ul className="m-0 flex list-none flex-col p-0 text-[13px]">
+        <ul className="m-0 flex list-none flex-col p-0 text-[14px]">
           {found.data?.length ? (
             found.data.map((f) => (
               <li key={f.id}>
@@ -65,7 +65,7 @@ function Search({ layers, onFound }: { layers?: string; onFound: (f: MapFeature)
                   onClick={() => onFound(f)}
                   className="flex min-h-11 w-full cursor-pointer flex-col items-start rounded-md border-0 bg-transparent px-2 py-1.5 text-left font-[inherit] hover:bg-muted"
                 >
-                  <span className="font-semibold text-heading">{f.properties.name || f.properties.id}</span>
+                  <span className="font-medium text-heading">{f.properties.name || f.properties.id}</span>
                   <span className="font-mono text-xs text-muted-foreground">{f.id}</span>
                 </button>
               </li>
@@ -97,7 +97,7 @@ function ThingPanel({ fid, layers, onClose }: { fid: string; layers: MapLayer[];
     <Card aria-label={f?.properties.name || fid} className="flex flex-col gap-3.5 p-[18px]">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="m-0 text-lg font-extrabold text-heading">{f?.properties.name || f?.properties.id || '…'}</h2>
+          <h2 className="m-0 text-lg font-medium text-heading">{f?.properties.name || f?.properties.id || '…'}</h2>
           <div className="font-mono text-xs break-all text-muted-foreground">{fid}</div>
         </div>
         <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
@@ -109,7 +109,7 @@ function ThingPanel({ fid, layers, onClose }: { fid: string; layers: MapLayer[];
         <>
           <div className="flex flex-wrap gap-1.5">
             <span
-              className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-xs font-semibold text-heading"
+              className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-[13px] font-medium text-heading"
             >
               <span aria-hidden="true" className="size-2 rounded-full" style={{ background: look.colour }} />
               {look.word}
@@ -119,13 +119,13 @@ function ThingPanel({ fid, layers, onClose }: { fid: string; layers: MapLayer[];
               {project ? ` · ${project}` : ''}
             </Badge>
           </div>
-          {f.properties.status_detail ? <p className="m-0 text-[13px] text-subtle">{f.properties.status_detail}</p> : null}
+          {f.properties.status_detail ? <p className="m-0 text-[14px] text-subtle">{f.properties.status_detail}</p> : null}
           {live ? (
             <div className="rounded-lg bg-muted p-3">
               <div className={SECTION}>SHOWING NOW</div>
               <div className="mt-1.5 flex items-center gap-2.5">
                 {phases > 0 ? <Pie n={phases} slice={live.slice} aspect={live.aspect} /> : null}
-                <div className="font-bold text-heading">
+                <div className="font-medium text-heading">
                   {live.aspect === 'grey' || !live.aspect
                     ? 'Dark'
                     : phases > 0 && live.slice !== undefined && live.slice >= 0
@@ -137,7 +137,7 @@ function ThingPanel({ fid, layers, onClose }: { fid: string; layers: MapLayer[];
               </div>
             </div>
           ) : null}
-          <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[13px]">
+          <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[14px]">
             {f.properties.kind ? (
               <>
                 <dt className="text-muted-foreground">Kind</dt>
@@ -165,7 +165,7 @@ function ThingPanel({ fid, layers, onClose }: { fid: string; layers: MapLayer[];
           {thing.data?.history.length ? (
             <div>
               <div className={`${SECTION} pb-1.5`}>HISTORY</div>
-              <ol className="m-0 flex list-none flex-col gap-2 p-0 text-[13px]">
+              <ol className="m-0 flex list-none flex-col gap-2 p-0 text-[14px]">
                 {thing.data.history.map((h, i) => (
                   <li key={i} className="flex justify-between gap-2">
                     <span className="text-heading">{h.text}</span>
@@ -193,7 +193,7 @@ function ThingPanel({ fid, layers, onClose }: { fid: string; layers: MapLayer[];
               />
             </>
           ) : (
-            <p className="m-0 text-xs text-muted-foreground">
+            <p className="m-0 text-[13px] text-muted-foreground">
               The server key of {layer?.owner_name ?? 'its product'} changes this thing. Operators change only the
               platform's own layers, such as the signalised junctions.
             </p>
@@ -278,7 +278,7 @@ export function MapLiveTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-end gap-2 text-[13px] text-subtle">
+      <div className="flex flex-wrap items-center justify-end gap-2 text-[14px] text-subtle">
         {data?.ok ? (
           <span>
             Map data <span className="font-mono text-heading">{data.version || 'unnamed'}</span>
@@ -287,7 +287,7 @@ export function MapLiveTab() {
         <LivePill state={live.state} perMinute={live.perMinute} listeners={status.data.live_listeners} />
       </div>
       {basemap && !basemap.ok ? (
-        <div role="status" className="rounded-[10px] border border-warning-border bg-warning-bg px-4 py-3 text-[13px] text-warning-ink">
+        <div role="status" className="rounded-[10px] border border-warning-border bg-warning-bg px-4 py-3 text-[14px] text-warning-ink">
           No basemap: {basemap.why}. Things are drawn on a plain ground until map data is on the server (
           <Link to={paths.maps}>Maps</Link>).
         </div>
@@ -304,7 +304,7 @@ export function MapLiveTab() {
           />
           <div className={`${SECTION} pt-3 pb-1`}>LAYERS</div>
           {slug && shown.length === 0 ? (
-            <p className="m-0 px-2 text-[13px] text-subtle">
+            <p className="m-0 px-2 text-[14px] text-subtle">
               No layers yet. The project's server key makes them, and other products can share theirs.
             </p>
           ) : null}
@@ -316,15 +316,15 @@ export function MapLiveTab() {
             >
               <Checkbox id={`layer-${l.id}`} checked={!hidden.has(l.id)} onCheckedChange={() => toggle(l.id)} />
               <span className="min-w-0 flex-1">
-                <span className="block font-semibold text-heading">{l.name}</span>
+                <span className="block font-medium text-heading">{l.name}</span>
                 <span className="block font-mono text-xs text-muted-foreground">{l.id}</span>
-                {!own ? <span className="block text-xs text-muted-foreground">Shared by {l.owner_name}</span> : null}
+                {!own ? <span className="block text-[13px] text-muted-foreground">Shared by {l.owner_name}</span> : null}
               </span>
-              <span className="text-xs text-subtle">{l.things.toLocaleString('en-US')}</span>
+              <span className="text-[13px] text-subtle">{l.things.toLocaleString('en-US')}</span>
             </label>
           ))}
           {!slug ? (
-            <p className="m-0 pt-3 text-xs text-muted-foreground">
+            <p className="m-0 pt-3 text-[13px] text-muted-foreground">
               Signalised junctions show only here: a product's map draws the ones it runs through its own layer.
             </p>
           ) : null}
@@ -358,7 +358,7 @@ export function MapLiveTab() {
             return (
               <div
                 role="status"
-                className="absolute top-3 left-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-white px-3 py-2 text-[13px] text-heading shadow-sm"
+                className="absolute top-3 left-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-white px-3 py-2 text-[14px] text-heading shadow-sm"
               >
                 {list} {away.length > 1 ? 'show' : 'shows'} from zoom {from}.
                 <Button

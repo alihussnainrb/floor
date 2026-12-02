@@ -35,7 +35,7 @@ function LiveCard({ live, newest, failed }: ReturnType<typeof liveTargets>[numbe
   return (
     <div className={cn('rounded-xl border bg-white px-4 py-3.5', failed ? 'border-warning-border' : 'border-border')}>
       <div className="flex items-center justify-between gap-2">
-        <Link to={href} className="truncate font-mono font-semibold text-heading no-underline">
+        <Link to={href} className="truncate font-mono font-medium text-heading no-underline">
           {d.target}
         </Link>
         {failed ? (
@@ -46,7 +46,7 @@ function LiveCard({ live, newest, failed }: ReturnType<typeof liveTargets>[numbe
           <StatusBadge d={d} />
         )}
       </div>
-      <div className="text-[13px] text-muted-foreground">
+      <div className="text-[14px] text-muted-foreground">
         {d.kind}
         {live ? (
           <>
@@ -57,7 +57,7 @@ function LiveCard({ live, newest, failed }: ReturnType<typeof liveTargets>[numbe
           </>
         ) : null}
       </div>
-      <div className="mt-1.5 truncate text-[13px]">
+      <div className="mt-1.5 truncate text-[14px]">
         {failed ? (
           <Link to={href}>See why {shortSha(failed.commit) || 'it'} failed</Link>
         ) : live?.url ? (
@@ -117,7 +117,7 @@ export function DeploysList() {
         ) : deployments.isPending ? (
           <p className="m-0 p-5 text-muted-foreground">Loading deployments…</p>
         ) : rows.length === 0 ? (
-          <p className="m-0 p-5 text-[13px] text-subtle">
+          <p className="m-0 p-5 text-[14px] text-subtle">
             {all.length === 0 ? (
               <>
                 No deployments yet.{' '}
@@ -130,7 +130,7 @@ export function DeploysList() {
             )}
           </p>
         ) : (
-          <Table stackBelow={960} className="text-[13px]">
+          <Table stackBelow={960} className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Target</TableHead>
@@ -147,14 +147,14 @@ export function DeploysList() {
                 return (
                   <TableRow key={d.id} className={d.status === 'failed' ? 'bg-[#FFFBFA]' : d.active ? 'bg-[#FBFCFC]' : undefined}>
                     <TableCell className="py-3">
-                      <Link to={paths.deploy(d.project, d.id)} className="font-mono font-semibold no-underline">
+                      <Link to={paths.deploy(d.project, d.id)} className="font-mono font-medium no-underline">
                         {d.target}
                       </Link>
                       <div className="text-muted-foreground">{d.kind}</div>
                     </TableCell>
                     <TableCell>
                       {d.environment === 'production' ? (
-                        <span className="font-semibold text-heading">Production</span>
+                        <span className="font-medium text-heading">Production</span>
                       ) : pr ? (
                         <>
                           Preview{' '}

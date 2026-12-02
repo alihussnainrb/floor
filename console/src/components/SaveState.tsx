@@ -21,7 +21,7 @@ export function SaveState({
   }, [m.isSuccess, m.submittedAt])
 
   return (
-    <span role="status" className="text-[13px] font-semibold">
+    <span role="status" className="text-[14px] font-medium">
       {m.isPending ? (
         <span className="text-muted-foreground">Saving…</span>
       ) : m.error ? (

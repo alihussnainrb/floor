@@ -93,7 +93,7 @@ export function ConnectionDialog({
           </DialogDescription>
         </DialogHeader>
         {fetched.error && !connection ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
+          <p className="m-0 text-[14px] text-destructive" role="alert">
             {errorMessage(fetched.error)}
           </p>
         ) : !c ? (
@@ -101,7 +101,7 @@ export function ConnectionDialog({
         ) : (
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <span className="text-[13px] font-semibold text-heading">Connection URL</span>
+              <span className="text-[14px] font-medium text-heading">Connection URL</span>
               <div className="flex items-start gap-2">
                 <code className="min-w-0 flex-1 rounded-md border border-border bg-background px-3 py-2 font-mono text-[13px] break-all text-heading select-all">
                   {shown ? c.url : masked}
@@ -117,7 +117,7 @@ export function ConnectionDialog({
                 <CopyButton text={c.url} label="connection URL" />
               </div>
             </div>
-            <dl className="m-0 grid grid-cols-[130px_1fr] gap-x-3 gap-y-2 text-[13px]">
+            <dl className="m-0 grid grid-cols-[130px_1fr] gap-x-3 gap-y-2 text-[14px]">
               <dt className="text-muted-foreground">Host</dt>
               <dd className="m-0 font-mono">{c.host}</dd>
               <dt className="text-muted-foreground">User</dt>
@@ -127,7 +127,7 @@ export function ConnectionDialog({
               </dt>
               <dd className="m-0 font-mono">{c.namespace}</dd>
             </dl>
-            <p className="m-0 rounded-md bg-accent px-3 py-2.5 text-[13px] text-accent-foreground">
+            <p className="m-0 rounded-md bg-accent px-3 py-2.5 text-[14px] text-accent-foreground">
               A backend with one of this project&apos;s service clients can fetch these at startup
               instead of keeping them in its env: <span className="font-mono">{service}</span>{' '}
               with its service token.

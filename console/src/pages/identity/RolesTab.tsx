@@ -82,7 +82,7 @@ export function ProjectRoles({ project, saved, titled }: { project: Project; sav
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {roles.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">
+          <p className="m-0 text-[14px] text-subtle">
             No roles yet. Add the roles this product understands, e.g. admin, operator, viewer.
           </p>
         ) : (
@@ -103,7 +103,7 @@ export function ProjectRoles({ project, saved, titled }: { project: Project; sav
                   onChange={(e) =>
                     edit(roles.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))
                   }
-                  className="py-1.5 text-[13px]"
+                  className="py-1.5 text-[14px]"
                 />
                 <button
                   type="button"
@@ -133,19 +133,19 @@ export function ProjectRoles({ project, saved, titled }: { project: Project; sav
             Add role
           </Button>
           {newError ? (
-            <p className="m-0 w-full text-[13px] text-destructive" role="alert">
+            <p className="m-0 w-full text-[14px] text-destructive" role="alert">
               {newError}
             </p>
           ) : null}
         </form>
         {removed.length > 0 ? (
-          <p className="m-0 rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-[13px] text-warning-ink">
+          <p className="m-0 rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-[14px] text-warning-ink">
             Saving removes {removed.map((r) => r.role).join(', ')} from everyone who holds{' '}
             {removed.length === 1 ? 'it' : 'them'}.
           </p>
         ) : null}
         {set.error ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
+          <p className="m-0 text-[14px] text-destructive" role="alert">
             {errorMessage(set.error)}
           </p>
         ) : null}

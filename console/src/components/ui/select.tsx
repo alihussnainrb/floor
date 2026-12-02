@@ -47,7 +47,7 @@ function Select({
         aria-label={ariaLabel}
         data-slot="select-trigger"
         className={cn(
-          'inline-flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-sm border border-input bg-white px-3 py-2 text-left whitespace-nowrap text-heading data-[placeholder]:text-muted-foreground hover:border-[#A7B0B7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 data-[state=open]:border-brand [&>span]:truncate',
+          'inline-flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-white px-3 py-2 text-left whitespace-nowrap text-heading data-[placeholder]:text-muted-foreground hover:border-[#A9B2AC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 data-[state=open]:border-brand [&>span]:truncate',
           className,
         )}
       >
@@ -60,7 +60,7 @@ function Select({
         <SelectPrimitive.Content
           position="popper"
           sideOffset={4}
-          className="z-[60] max-h-[min(320px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-md border border-border bg-white p-1 shadow-lg data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-1"
+          className="z-[60] max-h-[min(320px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-border bg-white p-1 shadow-[0_16px_40px_-16px_rgba(30,38,33,0.22)] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-1"
         >
           <SelectPrimitive.Viewport>
             {options.map((o) => (
@@ -68,7 +68,7 @@ function Select({
                 key={o.value}
                 value={o.value === '' ? EMPTY : o.value}
                 disabled={o.disabled}
-                className="relative flex cursor-pointer items-center rounded-sm py-2 pr-8 pl-2.5 text-heading outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[state=checked]:font-semibold"
+                className="relative flex cursor-pointer items-center rounded-sm py-2 pr-8 pl-2.5 text-heading outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[state=checked]:font-medium"
               >
                 <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
                 <SelectPrimitive.ItemIndicator className="absolute right-2.5 inline-flex">

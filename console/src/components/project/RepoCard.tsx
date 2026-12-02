@@ -78,7 +78,7 @@ export function LinkRepoDialog({
             <Input id="lr-branch" value={branch} onChange={(e) => setBranch(e.target.value)} className="font-mono" />
           </Field>
           {link.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(link.error)}
             </p>
           ) : null}
@@ -114,13 +114,13 @@ export function RepoCard({ slug }: { slug: string }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
         {repos.isPending ? (
-          <p className="m-0 text-[13px] text-muted-foreground">Loading…</p>
+          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
         ) : repos.error ? (
           <p className="m-0 text-destructive" role="alert">
             {errorMessage(repos.error)}
           </p>
         ) : mine.length === 0 ? (
-          <p className="m-0 text-[13px] text-subtle">
+          <p className="m-0 text-[14px] text-subtle">
             No repository yet. Link one and its pushes deploy here: sites and apps from its
             floor.toml.
           </p>
@@ -135,11 +135,11 @@ export function RepoCard({ slug }: { slug: string }) {
                 >
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <span className="font-mono text-[13px] break-all text-heading">{r.repository}</span>
-                    <span className="text-[13px] text-muted-foreground">
+                    <span className="text-[14px] text-muted-foreground">
                       Deploys from <span className="font-mono text-heading">{r.production_branch}</span>
                     </span>
-                    <span className={`text-[13px] font-semibold ${app.tone}`}>{app.text}</span>
-                    {app.note ? <span className="text-[13px] text-muted-foreground">{app.note}</span> : null}
+                    <span className={`text-[14px] font-medium ${app.tone}`}>{app.text}</span>
+                    {app.note ? <span className="text-[14px] text-muted-foreground">{app.note}</span> : null}
                   </div>
                   <Button size="sm" variant="danger-outline" onClick={() => setUnlinking(r)}>
                     Unlink

@@ -27,11 +27,11 @@ function RedirectUrls({ slug, saved }: { slug: string; saved: RedirectUrl[] }) {
         </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <p className="m-0 text-[13px] text-subtle">
+        <p className="m-0 text-[14px] text-subtle">
           Links in emails (confirm, reset, invite, magic link) only return to these. A URL ending in * allows anything under it.
           Anything else is refused.
         </p>
-        {list.length === 0 ? <p className="m-0 text-sm text-subtle">None yet: links can&apos;t be sent until there&apos;s one.</p> : null}
+        {list.length === 0 ? <p className="m-0 text-[15px] text-subtle">None yet: links can&apos;t be sent until there&apos;s one.</p> : null}
         {list.map((r, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2">
             <label htmlFor={`ak-url-${i}`} className="sr-only">
@@ -60,7 +60,7 @@ function RedirectUrls({ slug, saved }: { slug: string; saved: RedirectUrl[] }) {
           </div>
         ))}
         {set.error ? (
-          <p className="m-0 text-[13px] text-destructive" role="alert">
+          <p className="m-0 text-[14px] text-destructive" role="alert">
             {errorMessage(set.error)}
           </p>
         ) : null}
@@ -113,18 +113,18 @@ export function AuthKeys() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <span className="text-[13px] font-bold text-heading">Auth URL</span>
+            <span className="text-[14px] font-medium text-heading">Auth URL</span>
             <CopyBlock text={k.auth_url} label="the auth URL" />
           </div>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2">
-              <span className="flex-1 text-[13px] font-bold text-heading">Publishable key</span>
+              <span className="flex-1 text-[14px] font-medium text-heading">Publishable key</span>
               <Button variant="secondary" size="sm" onClick={() => setRolling(true)}>
                 Roll
               </Button>
             </div>
             <CopyBlock text={k.publishable_key} label="the publishable key" />
-            <span className="text-xs text-subtle">Safe in a browser or a phone app: it names the project and opens nothing by itself.</span>
+            <span className="text-[13px] text-subtle">Safe in a browser or a phone app: it names the project and opens nothing by itself.</span>
           </div>
           <CopyBlock
             label="the client setup"
@@ -140,7 +140,7 @@ export function AuthKeys() {
           <CardTitle id="ak-servers">For servers</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="m-0 text-sm text-foreground">
+          <p className="m-0 text-[15px] text-foreground">
             {project.name}&apos;s backend needs no key: cx.user() checks every token itself. Anything else that must check one can
             use the signing keys at <code className="font-mono text-[13px] break-all">{k.auth_url}/.well-known/jwks.json</code>.
           </p>

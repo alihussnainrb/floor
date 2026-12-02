@@ -30,12 +30,12 @@ function Taken({ repo }: { repo: GithubRepository }) {
     <li className="flex min-h-14 items-center gap-3 rounded-[12px] px-3 py-2.5">
       <ProjectDot slug={root} color={named(root)?.color} size={22} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-sm font-bold text-subtle">{repo.full_name.split('/')[1]}</span>
-        <span className="flex flex-col gap-0.5 text-xs text-subtle">
+        <span className="truncate text-[15px] font-medium text-subtle">{repo.full_name.split('/')[1]}</span>
+        <span className="flex flex-col gap-0.5 text-[13px] text-subtle">
           {repo.links.map((l) => (
             <span key={l.branch} className="break-words">
               <span className="font-mono">{l.branch}</span> deploys to{' '}
-              <Link to={paths.project(l.project)} className="font-bold">
+              <Link to={paths.project(l.project)} className="font-medium">
                 {named(l.root)?.name ?? l.root}
                 {l.environment === 'production' ? '' : ` · ${l.environment}`}
               </Link>
@@ -66,14 +66,14 @@ function Repos({
 
   if (account.error) {
     return (
-      <p className="m-0 rounded-[12px] bg-background px-3.5 py-3 text-[13px] text-destructive" role="alert">
+      <p className="m-0 rounded-[12px] bg-background px-3.5 py-3 text-[14px] text-destructive" role="alert">
         GitHub didn&apos;t list {account.login}&apos;s repositories: {account.error}
       </p>
     )
   }
   if (account.repositories.length === 0) {
     return (
-      <p className="m-0 rounded-[12px] bg-background px-3.5 py-3 text-[13px]">
+      <p className="m-0 rounded-[12px] bg-background px-3.5 py-3 text-[14px]">
         The App can&apos;t read any of {account.login}&apos;s repositories yet.
       </p>
     )
@@ -119,11 +119,11 @@ function Repos({
                   <RadioGroup.Indicator className="size-2 rounded-full bg-brand" />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="flex items-center gap-1.5 text-sm font-bold text-ink">
+                  <span className="flex items-center gap-1.5 text-[15px] font-medium text-ink">
                     <span className="truncate">{r.full_name.split('/')[1]}</span>
                     {r.private ? <LockIcon className="size-3 shrink-0 text-subtle" aria-hidden="true" /> : null}
                   </span>
-                  <span className="text-xs text-subtle">{pushed(r)}</span>
+                  <span className="text-[13px] text-subtle">{pushed(r)}</span>
                 </span>
               </RadioGroup.Item>
             ))}
@@ -137,7 +137,7 @@ function Repos({
           </ul>
         ) : null}
         {shown.length === 0 ? (
-          <p className="m-0 px-3 py-2.5 text-[13px] text-subtle">No repository matches “{search.trim()}”.</p>
+          <p className="m-0 px-3 py-2.5 text-[14px] text-subtle">No repository matches “{search.trim()}”.</p>
         ) : null}
       </div>
     </>
@@ -148,12 +148,12 @@ function Repos({
 function NotSetUp() {
   return (
     <div className="flex flex-col gap-2.5 rounded-[12px] border border-dashed border-input bg-background p-4">
-      <span className="text-[15px] font-extrabold text-heading">Floor isn&apos;t connected to GitHub yet</span>
-      <span className="text-[13px]">
+      <span className="text-[15px] font-medium text-heading">Floor isn&apos;t connected to GitHub yet</span>
+      <span className="text-[14px]">
         With the Floor GitHub App, this list shows the repositories it may read, and deploys report back to GitHub
         as checks and pull request comments.
       </span>
-      <ol className="m-0 flex list-decimal flex-col gap-1 pl-5 text-[13px]">
+      <ol className="m-0 flex list-decimal flex-col gap-1 pl-5 text-[14px]">
         <li>Make a GitHub App in your organization&apos;s settings, as docs/deploys.md describes.</li>
         <li>
           Give floord its id, private key and webhook secret under{' '}
@@ -161,7 +161,7 @@ function NotSetUp() {
         </li>
         <li>Install the App on the repositories Floor should deploy.</li>
       </ol>
-      <span className="text-[13px] text-subtle">Until then, type the repository in.</span>
+      <span className="text-[14px] text-subtle">Until then, type the repository in.</span>
     </div>
   )
 }
@@ -178,15 +178,15 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (r: Githu
   const account = accounts.find((a) => a.login === login)
 
   if (q.isPending) {
-    return <p className="m-0 text-[13px] text-subtle">Asking GitHub for your repositories…</p>
+    return <p className="m-0 text-[14px] text-subtle">Asking GitHub for your repositories…</p>
   }
   if (q.error) {
     return (
       <div className="flex flex-col gap-2">
-        <p className="m-0 text-[13px] text-destructive" role="alert">
+        <p className="m-0 text-[14px] text-destructive" role="alert">
           {errorMessage(q.error)}
         </p>
-        <span className="text-[13px] text-subtle">You can still type the repository in.</span>
+        <span className="text-[14px] text-subtle">You can still type the repository in.</span>
         <Button type="button" variant="secondary" className="self-start" onClick={() => void q.refetch()}>
           Ask again
         </Button>
@@ -197,8 +197,8 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (r: Githu
   if (!account) {
     return (
       <div className="flex flex-col gap-2.5 rounded-[12px] border border-dashed border-input bg-background p-4">
-        <span className="text-[15px] font-extrabold text-heading">Floor can&apos;t see GitHub yet</span>
-        <span className="text-[13px]">
+        <span className="text-[15px] font-medium text-heading">Floor can&apos;t see GitHub yet</span>
+        <span className="text-[14px]">
           Add the Floor app to your GitHub organization and choose the repositories it may read. Then come back to
           this page.
         </span>
@@ -223,20 +223,20 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (r: Githu
           value: a.login,
           label: `${a.login}${a.kind === 'User' ? ' (personal)' : ''}`,
         }))}
-        className="font-bold"
+        className="font-medium"
       />
       <Repos key={account.login} account={account} value={value} onPick={onPick} />
-      <span className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-subtle">
+      <span className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-subtle">
         {account.settings_url ? (
           <span>
             Not listed?{' '}
-            <a href={account.settings_url} target="_blank" rel="noreferrer" className="font-bold">
+            <a href={account.settings_url} target="_blank" rel="noreferrer" className="font-medium">
               Let Floor see more repositories
             </a>
           </span>
         ) : null}
         {q.data.install_url ? (
-          <a href={q.data.install_url} target="_blank" rel="noreferrer" className="font-bold">
+          <a href={q.data.install_url} target="_blank" rel="noreferrer" className="font-medium">
             Add another GitHub account
           </a>
         ) : null}

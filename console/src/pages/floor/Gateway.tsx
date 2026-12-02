@@ -184,7 +184,7 @@ function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             </Field>
           ) : null}
           {create.error ? (
-            <p className="m-0 text-[13px] text-destructive" role="alert">
+            <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(create.error)}
             </p>
           ) : null}
@@ -218,22 +218,22 @@ function HostRow({ h, selfSigned, onRemove }: { h: Host; selfSigned: boolean; on
         <span className="flex min-w-0 flex-[2_1_240px] items-center gap-3">
           {owner ? <ProjectDot slug={owner} size={26} /> : isFloor ? <FloorMark size={26} /> : null}
           <span className="flex min-w-0 flex-col">
-            <span className="text-[15px] font-extrabold break-all text-ink">{h.hostname}</span>
-            <span className="text-[13px] text-subtle">{owner ?? (isFloor ? 'Floor itself' : 'No project')}</span>
+            <span className="text-[15px] font-medium break-all text-ink">{h.hostname}</span>
+            <span className="text-[14px] text-subtle">{owner ?? (isFloor ? 'Floor itself' : 'No project')}</span>
           </span>
         </span>
         <span className="flex flex-[1_1_200px] flex-col items-start gap-0.5">
           {certBadge(h.cert, selfSigned)}
           {h.cert?.status === 'active' && h.cert.not_after ? (
-            <span className="text-[13px] text-muted-foreground">until {formatDate(h.cert.not_after)}</span>
+            <span className="text-[14px] text-muted-foreground">until {formatDate(h.cert.not_after)}</span>
           ) : h.cert?.last_error ? (
-            <span className="text-[13px] text-destructive">{h.cert.last_error}</span>
+            <span className="text-[14px] text-destructive">{h.cert.last_error}</span>
           ) : null}
         </span>
       </div>
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0 pl-0 sm:pl-[38px]">
         {h.routes.map((r) => (
-          <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[10px] bg-background px-3 py-2 text-[13px]">
+          <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[10px] bg-background px-3 py-2 text-[14px]">
             <span className="font-mono text-heading">{r.path_prefix}</span>
             <span className="min-w-0 flex-[1_1_200px] break-all text-foreground">{target(r)}</span>
             {r.problem ? <Badge tone="danger">{r.problem}</Badge> : null}
@@ -261,7 +261,7 @@ function HostRow({ h, selfSigned, onRemove }: { h: Host; selfSigned: boolean; on
         ))}
       </ul>
       {update.error ? (
-        <p className="m-0 text-[13px] text-destructive" role="alert">
+        <p className="m-0 text-[14px] text-destructive" role="alert">
           {errorMessage(update.error)}
         </p>
       ) : null}
@@ -321,7 +321,7 @@ export function Gateway() {
           ) : routes.isPending ? (
             <p className="m-0 px-5 py-4 text-muted-foreground">Loading…</p>
           ) : hosts.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-[13px] text-subtle">No addresses yet. Add Floor&apos;s own first, so the console has a certificate.</p>
+            <p className="m-0 px-5 py-4 text-[14px] text-subtle">No addresses yet. Add Floor&apos;s own first, so the console has a certificate.</p>
           ) : (
             <ul className="m-0 flex list-none flex-col p-0">
               {hosts.map((h) => (
@@ -337,7 +337,7 @@ export function Gateway() {
               <CardTitle id="gw-certs">Certificates</CardTitle>
             </CardHeader>
             {o ? (
-              <dl className="m-0 flex flex-col gap-2 text-[13px]">
+              <dl className="m-0 flex flex-col gap-2 text-[14px]">
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted-foreground">From</dt>
                   <dd className="m-0 text-heading">{selfSigned ? 'Self-signed (development)' : "Let's Encrypt"}</dd>
@@ -357,7 +357,7 @@ export function Gateway() {
             {(certs.data ?? [])
               .filter((c) => c.status === 'failed' || c.status === 'expired')
               .map((c) => (
-                <div key={c.hostname} className="flex flex-wrap items-center justify-between gap-2 border-t border-divider pt-2.5 text-[13px]">
+                <div key={c.hostname} className="flex flex-wrap items-center justify-between gap-2 border-t border-divider pt-2.5 text-[14px]">
                   <span className="min-w-0 break-all">
                     <b className="text-heading">{c.hostname}</b>
                     {c.next_attempt_at ? <span className="text-muted-foreground"> · tries again {formatWhen(c.next_attempt_at)}</span> : null}
@@ -368,18 +368,18 @@ export function Gateway() {
                 </div>
               ))}
             {orphans.length ? (
-              <p className="m-0 text-[13px] text-muted-foreground">
+              <p className="m-0 text-[14px] text-muted-foreground">
                 {orphans.length} certificate{orphans.length === 1 ? '' : 's'} no longer used by any address.
               </p>
             ) : null}
             {renew.error ? (
-              <p className="m-0 text-[13px] text-destructive" role="alert">
+              <p className="m-0 text-[14px] text-destructive" role="alert">
                 {errorMessage(renew.error)}
               </p>
             ) : null}
           </Card>
-          <Card aria-labelledby="gw-ports" className="flex flex-col gap-2 px-5 py-[18px] text-[13px]">
-            <h2 id="gw-ports" className="m-0 text-base font-bold text-heading">
+          <Card aria-labelledby="gw-ports" className="flex flex-col gap-2 px-5 py-[18px] text-[14px]">
+            <h2 id="gw-ports" className="m-0 text-base font-medium text-heading">
               Listening on
             </h2>
             {[

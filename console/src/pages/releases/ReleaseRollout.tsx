@@ -45,21 +45,21 @@ function ringNote(r: Rollout, ring: RolloutRing, index: number) {
 function deviceState(d: RolloutDevice) {
   switch (d.state) {
     case 'installed':
-      return <span className="font-semibold text-success">Installed {formatTime(d.updated_at)}</span>
+      return <span className="font-medium text-success">Installed {formatTime(d.updated_at)}</span>
     case 'failed':
       return (
-        <span className="font-semibold text-destructive" title={d.error ?? undefined}>
+        <span className="font-medium text-destructive" title={d.error ?? undefined}>
           Failed{d.error ? `: ${d.error}` : ''}
         </span>
       )
     case 'downloading':
       return (
-        <span className="font-semibold text-accent-foreground">
+        <span className="font-medium text-accent-foreground">
           Downloading{d.progress !== null ? ` ${d.progress}%` : ''}
         </span>
       )
     case 'installing':
-      return <span className="font-semibold text-accent-foreground">Installing</span>
+      return <span className="font-medium text-accent-foreground">Installing</span>
     case 'offered':
       return <span className="text-subtle">Offered {formatTime(d.updated_at)}</span>
     default:
@@ -79,16 +79,16 @@ function Rings({ rollout }: { rollout: Rollout }) {
             className={`rounded-xl border bg-white px-4 py-3.5 ${current ? 'border-accent-border bg-[#F3FAFC]' : 'border-border'}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold text-heading">
+              <span className="text-[14px] font-medium text-heading">
                 Ring {ring.ring} · {i === 0 && rollout.rings.length > 1 ? 'canary ' : ''}
                 {ring.percent}%
               </span>
               <Badge tone={s.tone}>{s.label}</Badge>
             </div>
-            <div className="mt-1 text-[22px] font-extrabold text-heading">
-              {ring.installed} <span className="text-[13px] font-semibold text-muted-foreground">of {ring.devices}</span>
+            <div className="mt-1 text-[22px] font-medium text-heading">
+              {ring.installed} <span className="text-[14px] font-medium text-muted-foreground">of {ring.devices}</span>
             </div>
-            <div className="text-xs text-muted-foreground">{ringNote(rollout, ring, i) || ' '}</div>
+            <div className="text-[13px] text-muted-foreground">{ringNote(rollout, ring, i) || ' '}</div>
           </div>
         )
       })}
@@ -105,8 +105,8 @@ function FailureCard({ rollout }: { rollout: Rollout }) {
       <CardHeader>
         <CardTitle id="ro-fail">Failure rate</CardTitle>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2 text-[13px]">
-        <div className="text-[28px] font-extrabold text-heading">{rate.toFixed(1)}%</div>
+      <CardContent className="flex flex-col gap-2 text-[14px]">
+        <div className="text-[28px] font-medium text-heading">{rate.toFixed(1)}%</div>
         <div className="text-subtle">
           {rollout.failed} failed of {rollout.attempted} attempted
         </div>
@@ -120,7 +120,7 @@ function FailureCard({ rollout }: { rollout: Rollout }) {
             style={{ left: `${(rollout.fail_percent / scale) * 100}%` }}
           />
         </div>
-        <div className="flex justify-between text-xs text-muted-foreground">
+        <div className="flex justify-between text-[13px] text-muted-foreground">
           <span>0%</span>
           <span>auto-pause at {rollout.fail_percent}%</span>
           <span>{scale}%</span>
@@ -149,10 +149,10 @@ function ArtifactCard({ release }: { release: ReleaseDetail }) {
       release.signed_by ? (
         <span key="sig">
           <span className="font-mono">{release.signed_by}</span> (P-256){' '}
-          <span className="font-semibold text-success">verified</span>
+          <span className="font-medium text-success">verified</span>
         </span>
       ) : release.status === 'rejected' ? (
-        <span key="sig" className="font-semibold text-destructive">
+        <span key="sig" className="font-medium text-destructive">
           not verified
         </span>
       ) : (
@@ -170,7 +170,7 @@ function ArtifactCard({ release }: { release: ReleaseDetail }) {
         <CardTitle id="ro-artifact">Artifact</CardTitle>
       </CardHeader>
       <CardContent>
-        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
+        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[14px]">
           {rows.map(([k, v]) => (
             <div key={k} className="contents">
               <dt className="text-subtle">{k}</dt>
@@ -178,7 +178,7 @@ function ArtifactCard({ release }: { release: ReleaseDetail }) {
             </div>
           ))}
         </dl>
-        {release.notes ? <p className="m-0 mt-3 text-[13px] text-foreground">{release.notes}</p> : null}
+        {release.notes ? <p className="m-0 mt-3 text-[14px] text-foreground">{release.notes}</p> : null}
       </CardContent>
     </Card>
   )
@@ -200,7 +200,7 @@ export function ReleaseRollout() {
 
   const name = release.data ? releaseName(release.data) : '…'
   const crumb = (
-    <div className="text-[13px] text-muted-foreground">
+    <div className="text-[14px] text-muted-foreground">
       <Link to={paths.releases(slug)} className="text-subtle no-underline">
         Releases
       </Link>{' '}
@@ -229,7 +229,7 @@ export function ReleaseRollout() {
       <div className="-mt-2 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0 text-[28px] font-extrabold text-heading">{name}</h1>
+            <h1 className="m-0 text-[28px] font-medium text-heading">{name}</h1>
             <Badge tone={head.tone}>{head.label}</Badge>
           </div>
           <div className="mt-0.5 text-subtle">
@@ -309,11 +309,11 @@ export function ReleaseRollout() {
           </CardHeader>
           {devices.length === 0 ? (
             <CardContent>
-              <p className="m-0 text-[13px] text-subtle">No devices of this type on the {r.channel} channel.</p>
+              <p className="m-0 text-[14px] text-subtle">No devices of this type on the {r.channel} channel.</p>
             </CardContent>
           ) : (
             <>
-              <Table stackBelow={700} className="text-[13px]">
+              <Table stackBelow={700} className="text-[14px]">
                 <TableHeader>
                   <tr>
                     <TableHead>Device</TableHead>
@@ -354,7 +354,7 @@ export function ReleaseRollout() {
             <CardTitle id="ro-timeline">Timeline</CardTitle>
           </CardHeader>
           <CardContent>
-            <ol className="m-0 list-none p-0 text-[13px]">
+            <ol className="m-0 list-none p-0 text-[14px]">
               {r.timeline.map((e, i) => (
                 <li key={`${e.at}${i}`} className="flex gap-4 border-b border-divider py-2 last:border-b-0">
                   <span className="w-24 shrink-0 font-mono text-subtle">{formatWhen(e.at)}</span>
