@@ -1,9 +1,13 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
+import { AssistantPanel } from '@/components/assistant/AssistantPanel'
+import { useAssistant } from '@/components/assistant/useAssistant'
 import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
 import { FolderTabs } from '@/components/layout/FolderTabs'
 import { CapsuleRail, MobileBar, ScopeCrumb } from '@/components/layout/Sidebar'
+import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
+import { FLOOR_COLOR, projectColor } from '@/lib/colors'
 import { useMediaQuery } from '@/lib/media'
 import { type NavItem, activeGroup, floorGroups, projectGroups, under } from '@/lib/nav'
 import { paths } from '@/lib/paths'
@@ -80,6 +84,28 @@ function MissingProject({ slug }: { slug: string }) {
   )
 }
 
+const FOLDED = 'floor.assistant.folded'
+
+/** Whether the assistant's column is folded away (wide screens), remembered in this browser. */
+function useFolded(): [boolean, (v: boolean) => void] {
+  const [folded, setFolded] = useState(() => {
+    try {
+      return localStorage.getItem(FOLDED) === '1'
+    } catch {
+      return false
+    }
+  })
+  const set = useCallback((v: boolean) => {
+    setFolded(v)
+    try {
+      localStorage.setItem(FOLDED, v ? '1' : '0')
+    } catch {
+      // private window: for this visit only
+    }
+  }, [])
+  return [folded, set]
+}
+
 /** The page you're on within its group: the longest page path above it, or -1. */
 function currentTab(items: NavItem[], pathname: string) {
   let best = -1
@@ -103,6 +129,31 @@ export function AppShell() {
   const group = missing ? undefined : activeGroup(groups, pathname)
   const tab = group ? currentTab(group.items, pathname) : -1
 
+  // The assistant: a column of its own from xl, a sheet below that.
+  const xl = useMediaQuery('(min-width: 1280px)')
+  const [folded, setFolded] = useFolded()
+  const [sheet, setSheet] = useState(false)
+  const top = root ?? project
+  const assistant = useAssistant(missing ? null : (slug ?? null), {
+    path: pathname,
+    title: group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined,
+  })
+  const name = project?.name ?? 'Floor'
+  const accent = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
+  const column = xl && !folded
+  const toggleAssistant = useCallback(() => {
+    if (xl) setFolded(!folded)
+    else setSheet((o) => !o)
+  }, [xl, folded, setFolded])
+  const assistantSheet = (
+    <Dialog open={!xl && sheet} onOpenChange={setSheet}>
+      <SheetContent aria-describedby={undefined} className="max-w-[420px] gap-0 p-[18px]">
+        <DialogTitle className="sr-only">Assistant</DialogTitle>
+        <AssistantPanel state={assistant} name={name} accent={accent} path={pathname} sheet />
+      </SheetContent>
+    </Dialog>
+  )
+
   const page: ReactNode =
     missing && slug ? (
       <MissingProject slug={slug} />
@@ -122,16 +173,22 @@ export function AppShell() {
   if (!wide) {
     return (
       <div className="flex min-h-screen flex-col">
-        <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} />
+        <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} onAssistant={toggleAssistant} />
         <div className="m-2 flex-1 rounded-[22px] bg-card px-4 pt-5 pb-10 sm:px-6">{page}</div>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+        {assistantSheet}
       </div>
     )
   }
 
   return (
     <div className="flex min-h-screen gap-3 p-3">
-      <CapsuleRail key={slug ?? 'floor'} scope={scope} onSearch={openPalette} />
+      <CapsuleRail
+        key={slug ?? 'floor'}
+        scope={scope}
+        onSearch={openPalette}
+        assistant={{ open: xl ? column : sheet, toggle: toggleAssistant }}
+      />
       <div className="flex min-w-0 flex-1 flex-col">
         {group ? (
           <FolderTabs label={group.label} items={group.items} current={tab} after={<ScopeCrumb scope={scope} />} />
@@ -145,6 +202,15 @@ export function AppShell() {
           <div className={cn('mx-auto w-full', fullWidth ? null : 'max-w-[1240px]')}>{page}</div>
         </div>
       </div>
+      {column ? (
+        <aside
+          aria-label="Floor assistant"
+          className="sticky top-3 flex h-[calc(100vh-1.5rem)] w-[340px] shrink-0 flex-col rounded-[22px] border border-border bg-card p-[18px]"
+        >
+          <AssistantPanel state={assistant} name={name} accent={accent} path={pathname} onFold={() => setFolded(true)} />
+        </aside>
+      ) : null}
+      {assistantSheet}
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>
   )

@@ -73,6 +73,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     let db = parts.core.db.clone();
     let identity = parts.identity;
     let identity_root = identity.clone();
+    let ai = parts.ai.config.clone();
     // Everything under /v1 needs a platform operator (or the admin token), except routes a
     // project's own service clients may call, and sign-in, one-time links and device calls,
     // which are merged in after the auth layer.
@@ -158,6 +159,19 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             .collect(),
     );
 
+    // The console's assistant asks Claude, whose reads (and the changes the operator approves)
+    // are calls to the same API with the operator's token.
+    let assistant = floor_mcp::assistant::router(
+        identity_root.clone(),
+        Router::new().nest("/v1", v1.clone()),
+        floor_mcp::assistant::AssistantConfig {
+            api_key: ai.anthropic.api_key.clone(),
+            base_url: ai.anthropic.base_url.clone(),
+            model: ai.default_model.clone(),
+            fallbacks: ai.fallbacks,
+        },
+    );
+
     // Root routers that change things (registering clients, revoking tokens, publishing
     // packages) are audited like the API.
     let audited = || middleware::from_fn_with_state(db.clone(), floor_ops::audit::record_root);
@@ -167,6 +181,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         // OAuth metadata and registration for AI tools, and the MCP server they sign in to.
         .merge(floor_identity::oauth::router(identity_root).layer(audited()))
         .merge(mcp)
+        .merge(assistant)
         // MQTT over WebSocket, where EMQX served it (devices behind HTTPS-only proxies).
         .merge(floor_realtime::mqtt_ws::router(parts.realtime.clone()))
         // Floor's own Cargo and npm registries (they check tokens themselves); publishes and

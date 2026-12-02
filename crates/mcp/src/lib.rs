@@ -9,6 +9,8 @@
 //! working token gets 401 with a pointer to the protected-resource metadata, which is how MCP
 //! clients find the sign-in.
 
+pub mod assistant;
+
 use std::sync::Arc;
 
 use axum::Router;
@@ -227,6 +229,80 @@ fn enc(s: &str) -> String {
     out
 }
 
+/// What Floor's API answered a call made in-process.
+pub(crate) struct Answer {
+    pub ok: bool,
+    /// The body (JSON pretty-printed), cut at the limit; `Floor answered …` when it failed.
+    pub text: String,
+}
+
+/// Call Floor's API in-process with the caller's own token and address (from `headers`), so
+/// the API checks and records them as usual. `agent` is the user agent the audit log shows.
+pub(crate) async fn forward(
+    api: &Router,
+    headers: &http::HeaderMap,
+    agent: &str,
+    method: Method,
+    path: &str,
+    body: Option<&Value>,
+    max: usize,
+) -> Result<Answer, String> {
+    let mut req = Request::builder().method(method).uri(path);
+    for name in [
+        AUTHORIZATION.as_str(),
+        "x-real-ip",
+        "x-forwarded-for",
+        "x-request-id",
+    ] {
+        if let Some(v) = headers.get(name) {
+            req = req.header(name, v);
+        }
+    }
+    req = req.header(USER_AGENT, agent);
+    let req = match body {
+        Some(b) => req
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(b.to_string())),
+        None => req.body(Body::empty()),
+    }
+    .map_err(|e| format!("bad request: {e}"))?;
+    let res = api
+        .clone()
+        .oneshot(req)
+        .await
+        .unwrap_or_else(|e| match e {});
+    let status = res.status();
+    let bytes = res
+        .into_body()
+        .collect()
+        .await
+        .map(|b| b.to_bytes())
+        .unwrap_or_default();
+    let mut text = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(v) => serde_json::to_string_pretty(&v).unwrap_or_default(),
+        Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
+    };
+    if text.len() > max {
+        let mut cut = max;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push_str("\n… (cut: ask for less, e.g. with a limit)");
+    }
+    if status.is_success() {
+        if text.is_empty() {
+            text = format!("Done ({status}).");
+        }
+        Ok(Answer { ok: true, text })
+    } else {
+        Ok(Answer {
+            ok: false,
+            text: format!("Floor answered {status}: {text}"),
+        })
+    }
+}
+
 // --- tools -----------------------------------------------------------------------------------
 
 #[tool_router]
@@ -243,65 +319,27 @@ impl FloorMcp {
         path: &str,
         body: Option<&Value>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mut req = Request::builder().method(method).uri(path);
-        // The caller's own token and address: the API checks and records them as usual.
-        for name in [
-            AUTHORIZATION.as_str(),
-            "x-real-ip",
-            "x-forwarded-for",
-            "x-request-id",
-        ] {
-            if let Some(v) = parts.headers.get(name) {
-                req = req.header(name, v);
-            }
-        }
         let agent = parts
             .headers
             .get(USER_AGENT)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("unknown");
-        req = req.header(USER_AGENT, format!("floor-mcp ({agent})"));
-        let req = match body {
-            Some(b) => req
-                .header(CONTENT_TYPE, "application/json")
-                .body(Body::from(b.to_string())),
-            None => req.body(Body::empty()),
-        }
-        .map_err(|e| ErrorData::invalid_params(format!("bad request: {e}"), None))?;
-        let res = (*self.api)
-            .clone()
-            .oneshot(req)
-            .await
-            .unwrap_or_else(|e| match e {});
-        let status = res.status();
-        let bytes = res
-            .into_body()
-            .collect()
-            .await
-            .map(|b| b.to_bytes())
-            .unwrap_or_default();
-        let mut text = match serde_json::from_slice::<Value>(&bytes) {
-            Ok(v) => serde_json::to_string_pretty(&v).unwrap_or_default(),
-            Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
-        };
-        if text.len() > MAX_ANSWER {
-            let mut cut = MAX_ANSWER;
-            while !text.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            text.truncate(cut);
-            text.push_str("\n… (cut: ask for less, e.g. with a limit)");
-        }
-        if status.is_success() {
-            if text.is_empty() {
-                text = format!("Done ({status}).");
-            }
-            Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+        let answer = forward(
+            &self.api,
+            &parts.headers,
+            &format!("floor-mcp ({agent})"),
+            method,
+            path,
+            body,
+            MAX_ANSWER,
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(if answer.ok {
+            CallToolResult::success(vec![ContentBlock::text(answer.text)])
         } else {
-            Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-                "Floor answered {status}: {text}"
-            ))]))
-        }
+            CallToolResult::error(vec![ContentBlock::text(answer.text)])
+        })
     }
 
     #[tool(

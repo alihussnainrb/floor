@@ -1840,18 +1840,24 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "floor-core",
  "floor-docs",
  "floor-identity",
+ "futures-util",
  "http",
  "http-body-util",
+ "reqwest",
+ "rig-core",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
+ "sqlx",
  "time",
  "tokio",
  "tower",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ import { Link, NavLink, useLocation } from 'react-router'
 
 import { FloorLogo, FloorMark } from '@/components/brand/FloorLogo'
 import { EnvSwitcher, ScopeSwitcher, envDot, envName } from '@/components/layout/ScopeSwitcher'
+import { Sparkle } from '@/components/assistant/Sparkle'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Project } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -389,7 +390,16 @@ const capsule = 'flex flex-col items-center gap-1 rounded-full border border-bor
  * each opening its first page (its other pages are the folder tabs above the panel); the bottom
  * one docs, search and your account.
  */
-export function CapsuleRail({ scope, onSearch }: { scope: Scope; onSearch: () => void }) {
+export function CapsuleRail({
+  scope,
+  onSearch,
+  assistant,
+}: {
+  scope: Scope
+  onSearch: () => void
+  /** The assistant's column (or sheet): whether it shows, and the button that shows or folds it. */
+  assistant: { open: boolean; toggle: () => void }
+}) {
   const look = useLook(scope)
   const { pathname } = useLocation()
   const { project, root, environments, groups } = scope
@@ -468,6 +478,16 @@ export function CapsuleRail({ scope, onSearch }: { scope: Scope; onSearch: () =>
           <SearchIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
           <span className="sr-only">Search (Ctrl K)</span>
         </button>
+        <button
+          type="button"
+          onClick={assistant.toggle}
+          aria-pressed={assistant.open}
+          title={assistant.open ? 'Fold the assistant' : 'Assistant'}
+          className={cn(railButton, assistant.open && 'bg-active text-ink')}
+        >
+          <Sparkle className="size-[19px]" />
+          <span className="sr-only">Assistant</span>
+        </button>
         <AccountMenu variant="icon" />
       </div>
     </aside>
@@ -522,7 +542,15 @@ export function ScopeCrumb({ scope }: { scope: Scope }) {
 }
 
 /** Below lg: a bar in the project's colour, and the sidebar as a drawer from the left. */
-export function MobileBar({ scope, onSearch }: { scope: Scope; onSearch: () => void }) {
+export function MobileBar({
+  scope,
+  onSearch,
+  onAssistant,
+}: {
+  scope: Scope
+  onSearch: () => void
+  onAssistant: () => void
+}) {
   const look = useLook(scope)
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
@@ -587,6 +615,14 @@ export function MobileBar({ scope, onSearch }: { scope: Scope; onSearch: () => v
         <span className="truncate text-[15px] font-medium text-heading">{(root ?? project)?.name ?? 'Floor itself'}</span>
         {where ? <span className="truncate text-[13px] text-muted-foreground">{where}</span> : null}
       </div>
+      <button
+        type="button"
+        onClick={onAssistant}
+        className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
+      >
+        <Sparkle className="size-[18px]" />
+        <span className="sr-only">Assistant</span>
+      </button>
       <button
         type="button"
         onClick={onSearch}
