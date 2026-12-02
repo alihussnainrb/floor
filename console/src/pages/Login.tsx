@@ -59,7 +59,7 @@ export function Login() {
   }
 
   return (
-    <AuthLayout>
+    <AuthLayout logo>
       <form onSubmit={submit} className="flex w-full max-w-[400px] flex-col gap-[18px]" noValidate>
         <div className="flex flex-col gap-1.5">
           <h1 className="m-0 text-[28px] font-extrabold tracking-[-0.01em]">Sign in to Floor</h1>

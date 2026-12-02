@@ -54,7 +54,7 @@ export function Welcome() {
 
   if (done) {
     return (
-      <AuthLayout>
+      <AuthLayout logo>
         <div className="flex w-full max-w-[400px] flex-col items-start gap-4">
           <CheckCircle2Icon className="size-10 text-success" aria-hidden="true" />
           <h1 className="m-0 text-[28px] font-extrabold tracking-[-0.01em]">
@@ -76,7 +76,7 @@ export function Welcome() {
   }
 
   return (
-    <AuthLayout>
+    <AuthLayout logo>
       <div className="flex w-full max-w-[400px] flex-col gap-[18px]">
         {info.isPending ? (
           <p className="m-0 text-muted-foreground">Checking your link…</p>

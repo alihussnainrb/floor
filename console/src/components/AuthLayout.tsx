@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type * as React from 'react'
 
+import { FloorLogo, FloorMark } from '@/components/brand/FloorLogo'
+
 /** City-grid illustration from the approved sign-in design. */
 function GridArt() {
   return (
@@ -36,15 +38,25 @@ function GridArt() {
   )
 }
 
-/** Navy brand panel + form panel, shared by sign-in and the invite / reset page. */
+/**
+ * Navy brand panel + form panel, shared by sign-in and the invite / reset page. `logo` puts
+ * Floor's logo above the form, for Floor's own pages (a product's sign-in page leaves it off).
+ */
 export function AuthLayout({
   children,
-  badge = 'Floor console',
+  logo = false,
+  badge = (
+    <>
+      <FloorMark size={16} tone="dark" />
+      Floor console
+    </>
+  ),
   headline = 'One platform under every InLights product.',
   body = 'Projects, devices, messaging, video and data for Smart Access Control, Smart Traffic, Street Lights and what comes next.',
   footer = 'Floor · the InLights platform',
 }: {
   children: React.ReactNode
+  logo?: boolean
   badge?: React.ReactNode
   headline?: string
   body?: string
@@ -73,7 +85,14 @@ export function AuthLayout({
         <div className="relative text-[13px] text-[#A7B0B7]">{footer}</div>
       </section>
       <section className="flex flex-1 items-center justify-center px-6 py-12 sm:px-14">
-        {children}
+        {logo ? (
+          <div className="flex w-full max-w-[400px] flex-col gap-10">
+            <FloorLogo height={28} />
+            {children}
+          </div>
+        ) : (
+          children
+        )}
       </section>
     </div>
   )

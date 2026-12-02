@@ -3,6 +3,7 @@ import { Popover } from 'radix-ui'
 import { type ReactElement, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 
+import { FloorMark } from '@/components/brand/FloorLogo'
 import type { Project } from '@/lib/api'
 import { projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
@@ -19,32 +20,6 @@ export function ProjectDot({ slug, color, size = 34 }: { slug: string; color?: s
     >
       {label}
     </span>
-  )
-}
-
-// Floor's mark: an F laid in floor tiles, on a 3×3 grid (design: "F logo › Floor tiles").
-const TILES: [number, number, boolean][] = [
-  [4, 4, true], [24, 4, true], [44, 4, true],
-  [4, 24, true], [24, 24, true], [44, 24, false],
-  [4, 44, true], [24, 44, false], [44, 44, false],
-]
-
-/**
- * Floor's mark. `tile` sets it on a navy square, for small sizes and dark-on-light contrast;
- * `white` draws it in white, on a coloured fill.
- */
-export function FloorMark({ size = 34, tile = false, white = false }: { size?: number; tile?: boolean; white?: boolean }) {
-  const fill = white ? '#ffffff' : tile ? '#1aa8c6' : '#0e92ae'
-  const empty = white ? 'rgba(255,255,255,0.28)' : tile ? 'rgba(255,255,255,0.1)' : 'rgba(14,146,174,0.14)'
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
-      {tile ? <rect width="64" height="64" rx="15" fill="#06121b" /> : null}
-      <g transform={tile ? 'translate(12 12) scale(0.625)' : undefined}>
-        {TILES.map(([x, y, on]) => (
-          <rect key={`${x}-${y}`} x={x} y={y} width="16" height="16" rx="4" fill={on ? fill : empty} />
-        ))}
-      </g>
-    </svg>
   )
 }
 

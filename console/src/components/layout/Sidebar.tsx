@@ -16,7 +16,8 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import { type CSSProperties, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 
-import { EnvSwitcher, FloorMark, ScopeSwitcher, envDot, envName } from '@/components/layout/ScopeSwitcher'
+import { FloorLogo, FloorMark } from '@/components/brand/FloorLogo'
+import { EnvSwitcher, ScopeSwitcher, envDot, envName } from '@/components/layout/ScopeSwitcher'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Project } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -177,9 +178,8 @@ function ScopeHeader({
   return (
     <div className="flex shrink-0 flex-col gap-2.5 rounded-2xl p-3 text-white" style={{ background: look.band }}>
       <div className="flex items-center gap-2">
-        <Link to={paths.home} className="flex items-center gap-2 text-[13px] font-extrabold text-white no-underline hover:text-white">
-          <FloorMark size={22} white />
-          Floor
+        <Link to={paths.home} className="flex items-center rounded-md py-1 no-underline">
+          <FloorLogo height={20} tone={top ? 'white' : 'dark'} />
         </Link>
         <span className="flex-1" />
         <button
@@ -404,7 +404,7 @@ function Rail({ scope, look, onUnfold, onSearch }: { scope: Scope; look: Look; o
             className="relative flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-[14px] border-0 p-0 text-sm font-extrabold text-white uppercase"
             style={{ background: look.band }}
           >
-            {top ? top.slug.slice(0, 2) : <FloorMark size={26} white />}
+            {top ? top.slug.slice(0, 2) : <FloorMark size={26} tone="dark" />}
             {pip}
             <span className="sr-only">{top ? top.name : 'Floor itself'}, switch</span>
           </button>
