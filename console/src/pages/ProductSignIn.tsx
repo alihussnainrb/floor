@@ -60,6 +60,7 @@ export function ProductSignIn() {
   const can = project?.scope === 'floor:read' ? 'read' : 'read and change'
   return (
     <AuthLayout
+      features={agent}
       badge={
         agent ? (
           'Floor'
@@ -87,7 +88,7 @@ export function ProductSignIn() {
       <div className="flex w-full max-w-[400px] flex-col gap-[18px]">
         {!requestId || info.error ? (
           <div className="flex flex-col gap-3">
-            <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">
+            <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">
               This sign-in link expired
             </h1>
             <p className="m-0 text-subtle">
@@ -101,7 +102,7 @@ export function ProductSignIn() {
         ) : (
           <form onSubmit={submit} className="flex flex-col gap-[18px]" noValidate>
             <div className="flex flex-col gap-1.5">
-              <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">
+              <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">
                 {agent ? `Sign in to Floor for ${info.data.client_name}` : `Sign in to ${info.data.project_name}`}
               </h1>
               <p className="m-0 text-subtle">

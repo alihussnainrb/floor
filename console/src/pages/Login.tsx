@@ -62,7 +62,7 @@ export function Login() {
     <AuthLayout logo>
       <form onSubmit={submit} className="flex w-full max-w-[400px] flex-col gap-[18px]" noValidate>
         <div className="flex flex-col gap-1.5">
-          <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">Sign in to Floor</h1>
+          <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">Sign in to Floor</h1>
           <p className="m-0 text-subtle">
             {mode === 'account'
               ? 'Use your InLights operator account.'

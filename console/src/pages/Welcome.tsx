@@ -57,7 +57,7 @@ export function Welcome() {
       <AuthLayout logo>
         <div className="flex w-full max-w-[400px] flex-col items-start gap-4">
           <CheckCircle2Icon className="size-10 text-success" aria-hidden="true" />
-          <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">
+          <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">
             You're all set, {done.name.split(' ')[0]}
           </h1>
           <p className="m-0 text-subtle">
@@ -82,7 +82,7 @@ export function Welcome() {
           <p className="m-0 text-muted-foreground">Checking your link…</p>
         ) : info.error ? (
           <div className="flex flex-col gap-3">
-            <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">
+            <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">
               This link doesn't work
             </h1>
             <p className="m-0 text-subtle">{errorMessage(info.error)}</p>
@@ -93,7 +93,7 @@ export function Welcome() {
         ) : (
           <form onSubmit={submit} className="flex flex-col gap-[18px]" noValidate>
             <div className="flex flex-col gap-1.5">
-              <h1 className="m-0 text-[28px] font-medium tracking-[-0.01em]">
+              <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">
                 {info.data.kind === 'invite' ? 'Welcome to InLights' : 'Choose a new password'}
               </h1>
               <p className="m-0 text-subtle">
