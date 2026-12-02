@@ -516,11 +516,13 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         },
         cfg.server.request_timeout,
     );
-    let served = server::serve(&cfg.server, app, gateway).await;
-    // Devices are told to go, and retained changes still queued reach Postgres.
-    broker.shutdown(std::time::Duration::from_secs(5)).await;
-    // Nothing more arrives now: write the telemetry rows still waiting in memory.
-    floor_data::ingest::shutdown(&ingest).await;
+    // Once the listeners stop: devices are told to go, retained changes still queued reach
+    // Postgres, and (nothing more arriving) the telemetry rows waiting in memory are written.
+    let stopping = async move {
+        broker.shutdown(std::time::Duration::from_secs(5)).await;
+        floor_data::ingest::shutdown(&ingest).await;
+    };
+    let served = server::serve(&cfg.server, app, gateway, stopping).await;
     // Map usage is written once a minute; what the last minute counted goes now.
     if let Err(e) = maps.usage.flush(&maps.db).await {
         tracing::warn!(error = %e, "maps usage: the last flush failed");

@@ -386,8 +386,17 @@ async fn readyz(State(db): State<PgPool>) -> impl IntoResponse {
     (status, Json(body))
 }
 
-/// Serve the API until SIGTERM / Ctrl-C, then drain for up to `shutdown_grace`.
-pub async fn serve(cfg: &ServerConfig, app: Router, gateway: GatewayState) -> anyhow::Result<()> {
+/// Serve the API until SIGTERM / Ctrl-C (or a listener fails). Then the listeners stop taking
+/// connections, `stopping` runs (floord closes the MQTT broker's connections and writes what's
+/// waiting), and open requests drain for what's left of `shutdown_grace`. The broker goes
+/// first so devices on MQTT over WebSocket don't hold the drain open until the grace runs out
+/// and systemd's stop timeout cuts the last writes short.
+pub async fn serve(
+    cfg: &ServerConfig,
+    app: Router,
+    gateway: GatewayState,
+    stopping: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
     let (stop_tx, stop_rx) = watch::channel(false);
 
     let api_listener = TcpListener::bind(cfg.listen).await?;
@@ -397,15 +406,23 @@ pub async fn serve(cfg: &ServerConfig, app: Router, gateway: GatewayState) -> an
     // The gateway binds its own listeners (80/443/8883) and stops with the rest.
     tasks.spawn(gateway.serve(stop_rx.clone()));
 
-    tokio::select! {
-        _ = shutdown_signal() => tracing::info!("shutdown signal received, draining"),
+    let outcome = tokio::select! {
+        () = shutdown_signal() => {
+            tracing::info!("shutdown signal received, draining");
+            Ok(())
+        }
         Some(res) = tasks.join_next() => {
             // A listener exited on its own: that is a failure, take the process down.
-            res??;
-            anyhow::bail!("a listener stopped unexpectedly");
+            Err(match res {
+                Ok(Ok(())) => anyhow::anyhow!("a listener stopped unexpectedly"),
+                Ok(Err(e)) => e,
+                Err(e) => e.into(),
+            })
         }
-    }
+    };
     let _ = stop_tx.send(true);
+    let started = tokio::time::Instant::now();
+    stopping.await;
 
     let drain = async {
         while let Some(res) = tasks.join_next().await {
@@ -413,10 +430,12 @@ pub async fn serve(cfg: &ServerConfig, app: Router, gateway: GatewayState) -> an
         }
         anyhow::Ok(())
     };
-    match tokio::time::timeout(cfg.shutdown_grace, drain).await {
+    let left = cfg.shutdown_grace.saturating_sub(started.elapsed());
+    match tokio::time::timeout(left, drain).await {
         Ok(res) => res?,
         Err(_) => tracing::warn!(grace = ?cfg.shutdown_grace, "drain timed out, exiting"),
     }
+    outcome?;
     tracing::info!("stopped");
     Ok(())
 }
