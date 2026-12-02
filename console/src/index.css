@@ -217,24 +217,33 @@
 
 /*
  * Cards. A card with a header is a tinted shell (card.tsx); whatever follows the header sits on a
- * white inset with a hairline. Several pieces after one header join into one inset. In the
- * components layer, so a child's own utilities (rounded-none, border-0) still win.
+ * white inset with a hairline, 16px below its top unless it sets its own padding. Several pieces
+ * after one header join into one inset. In the components layer, so a child's own utilities
+ * (p-0, rounded-none, border-0) still win.
  */
 @layer components {
-  [data-slot='card']:has(> [data-slot='card-header']) > :not([data-slot='card-header']) {
+  [data-slot='card'][data-shell]:has(> [data-slot='card-header']) > :not([data-slot='card-header']) {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 18px;
+    padding-top: 16px;
   }
-  [data-slot='card']:has(> [data-slot='card-header'])
+  /* A table runs to the inset's edges, its header row clipped to the corners. */
+  [data-slot='card'][data-shell]:has(> [data-slot='card-header']) > .ftable {
+    padding-top: 0;
+    overflow: hidden;
+  }
+  [data-slot='card'][data-shell]:has(> [data-slot='card-header'])
     > :not([data-slot='card-header'])
     + :not([data-slot='card-header']) {
+    padding-top: 0;
     border-top-width: 0;
     border-top-left-radius: 0;
     border-top-right-radius: 0;
   }
-  [data-slot='card']:has(> [data-slot='card-header'])
+  [data-slot='card'][data-shell]:has(> [data-slot='card-header'])
     > :not([data-slot='card-header']):has(+ :not([data-slot='card-header'])) {
+    border-bottom-width: 0;
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
   }

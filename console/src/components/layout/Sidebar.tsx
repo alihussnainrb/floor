@@ -411,7 +411,7 @@ export function CapsuleRail({ scope, onSearch }: { scope: Scope; onSearch: () =>
             <button
               type="button"
               title={top ? `${top.name}: switch` : 'Switch to a project'}
-              className={cn(railButton, top ? 'text-[13px] font-medium text-white uppercase hover:text-white' : 'bg-active text-ink')}
+              className={cn(railButton, 'transition-none', top ? 'text-[13px] font-medium text-white uppercase hover:text-white' : 'bg-active text-ink')}
               style={top ? { background: look.band } : undefined}
             >
               {top ? top.slug.slice(0, 2) : <ChevronsUpDownIcon className="size-[18px]" aria-hidden="true" />}
@@ -485,10 +485,14 @@ export function ScopeCrumb({ scope }: { scope: Scope }) {
   return (
     <div className="ml-auto flex min-w-0 items-center gap-2.5 py-2 pl-3 text-[13px] text-muted-foreground">
       <span className="flex min-w-0 items-center gap-1.5">
-        <Link to={paths.home} className="text-muted-foreground no-underline hover:text-ink">
-          Floor
-        </Link>
-        <span aria-hidden="true">/</span>
+        {top ? (
+          <>
+            <Link to={paths.home} className="text-muted-foreground no-underline hover:text-ink">
+              Floor
+            </Link>
+            <span aria-hidden="true">/</span>
+          </>
+        ) : null}
         <span className="truncate font-medium text-foreground">{top ? top.name : 'Floor itself'}</span>
       </span>
       {project && root ? (
