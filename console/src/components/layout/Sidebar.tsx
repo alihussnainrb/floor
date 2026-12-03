@@ -147,6 +147,11 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
+          <Link to={paths.signIn} className="no-underline">
+            Passkeys and sign-in
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
           <Link to={paths.tokens} className="no-underline">
             Tokens and AI tools
           </Link>

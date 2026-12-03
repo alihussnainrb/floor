@@ -132,6 +132,19 @@ metrics_days = 7
 # whatsapp_to = ["+923335550188"]
 # email_to = ["ops@inlights.ai"]
 
+# Operators' other ways into the console. Browsers refuse passkeys on an IP address, so they
+# work on localhost: open the console at http://localhost:5173 (bun run dev) or :8080.
+# "Email me a link" needs a Floor-wide email sender (Messaging -> Email senders); Mailpit shows
+# the email at http://127.0.0.1:8025.
+[sign_in]
+passkey_rp_id = "localhost"
+console_origins = ["http://localhost:5173", "http://localhost:8080"]
+# "Continue with GitHub": a GitHub OAuth app whose callback URL is
+# http://127.0.0.1:8080/v1/auth/github/callback. The secret goes in
+# FLOORD_SIGN_IN__GITHUB__CLIENT_SECRET.
+# [sign_in.github]
+# client_id = "Ov23li..."
+
 [security]
 master_key = "Zmxvb3ItZGV2LW1hc3Rlci1rZXktMzItYnl0ZXMhISE="
 admin_token = "floor-dev-admin-token-change-me-0000"

@@ -132,13 +132,13 @@ async fn find_valid(conn: &mut PgConnection, token: &str, lock: bool) -> Result<
         "SELECT l.id, l.user_id, l.kind, l.expires_at FROM identity.links l
          JOIN identity.users u ON u.id = l.user_id
          WHERE l.token_hash = $1 AND l.used_at IS NULL AND l.expires_at > now()
-           AND u.status <> 'disabled'
+           AND l.kind IN ('invite', 'reset') AND u.status <> 'disabled'
          FOR UPDATE OF l, u"
     } else {
         "SELECT l.id, l.user_id, l.kind, l.expires_at FROM identity.links l
          JOIN identity.users u ON u.id = l.user_id
          WHERE l.token_hash = $1 AND l.used_at IS NULL AND l.expires_at > now()
-           AND u.status <> 'disabled'"
+           AND l.kind IN ('invite', 'reset') AND u.status <> 'disabled'"
     };
     let row: Option<(Uuid, Uuid, String, OffsetDateTime)> = sqlx::query_as(sql)
         .bind(tokens::hash(token))

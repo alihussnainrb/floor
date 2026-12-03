@@ -161,6 +161,7 @@ export const floorGroups: NavGroup[] = [
     items: [
       { label: 'Platform', to: paths.settings, end: true },
       { label: 'Tokens and AI tools', to: paths.tokens },
+      { label: 'Sign-in', to: paths.signIn },
     ],
   },
 ]

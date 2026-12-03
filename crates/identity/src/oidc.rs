@@ -148,7 +148,7 @@ pub fn signin_router(state: IdentityState) -> Router {
 // --- helpers ---------------------------------------------------------------------------------
 
 /// RFC 3986 percent-encoding for query values.
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -160,7 +160,7 @@ fn enc(s: &str) -> String {
     out
 }
 
-fn with_query(base: &str, params: &[(&str, Option<&str>)]) -> String {
+pub(crate) fn with_query(base: &str, params: &[(&str, Option<&str>)]) -> String {
     let mut url = base.to_owned();
     let mut sep = if base.contains('?') { '&' } else { '?' };
     for (k, v) in params {

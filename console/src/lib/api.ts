@@ -127,6 +127,58 @@ export interface LinkInfo {
   expires_at: string
 }
 
+export interface SignInMethods {
+  password: boolean
+  passkey: boolean
+  email_link: boolean
+  github: boolean
+}
+
+/** A passkey on the signed-in operator's account. */
+export interface Passkey {
+  id: string
+  name: string
+  /** Synced across their devices (iCloud Keychain, Google Password Manager, …). */
+  synced: boolean
+  created_at: string
+  last_used_at: string | null
+}
+
+/** `PublicKeyCredentialRequestOptions` as floord sends it: binary fields in base64url. */
+export interface PasskeyRequestOptions {
+  challenge: string
+  rpId: string
+  timeout: number
+  userVerification: UserVerificationRequirement
+  allowCredentials: { type: 'public-key'; id: string }[]
+}
+
+/** `PublicKeyCredentialCreationOptions` as floord sends it: binary fields in base64url. */
+export interface PasskeyCreationOptions {
+  challenge: string
+  rp: { id: string; name: string }
+  user: { id: string; name: string; displayName: string }
+  pubKeyCredParams: { type: 'public-key'; alg: number }[]
+  timeout: number
+  attestation: AttestationConveyancePreference
+  authenticatorSelection: AuthenticatorSelectionCriteria
+  excludeCredentials: { type: 'public-key'; id: string; transports?: string[] }[]
+}
+
+export interface PasskeyAssertion {
+  id: string
+  client_data_json: string
+  authenticator_data: string
+  signature: string
+  user_handle: string | null
+}
+
+export interface PasskeyAttestation {
+  client_data_json: string
+  attestation_object: string
+  transports: string[]
+}
+
 export interface LoginResponse {
   token: string
   expires_at: string
@@ -944,6 +996,21 @@ export const api = {
     request<LinkInfo>('POST', '/v1/auth/links/info', { token: linkToken }, { anonymous: true }),
   redeemLink: (linkToken: string, password: string, name?: string) =>
     request<User>('POST', '/v1/auth/links/redeem', { token: linkToken, password, name }, { anonymous: true }),
+  /** Which ways in this floord offers on the sign-in page. */
+  signInMethods: () => request<SignInMethods>('GET', '/v1/auth/methods', undefined, { anonymous: true }),
+  emailSignInLink: (email: string) =>
+    request<{ sent: boolean }>('POST', '/v1/auth/email-link', { email }, { anonymous: true }),
+  redeemSignInLink: (linkToken: string, remember: boolean) =>
+    request<LoginResponse>('POST', '/v1/auth/email-link/redeem', { token: linkToken, remember }, { anonymous: true }),
+  finishGithub: (code: string) =>
+    request<LoginResponse>('POST', '/v1/auth/github/finish', { code }, { anonymous: true }),
+  passkeyOptions: () => request<PasskeyRequestOptions>('POST', '/v1/auth/passkey/options', undefined, { anonymous: true }),
+  passkeyLogin: (body: PasskeyAssertion & { remember: boolean }) =>
+    request<LoginResponse>('POST', '/v1/auth/passkey/login', body, { anonymous: true }),
+  passkeys: () => request<Passkey[]>('GET', '/v1/auth/passkeys'),
+  passkeyCreationOptions: () => request<PasskeyCreationOptions>('POST', '/v1/auth/passkeys/options'),
+  addPasskey: (body: PasskeyAttestation & { name: string }) => request<Passkey>('POST', '/v1/auth/passkeys', body),
+  removePasskey: (id: string) => request<void>('DELETE', `/v1/auth/passkeys/${enc(id)}`),
 
   listProjects: () =>
     request<Project[]>('GET', '/v1/projects').then((ps) => {

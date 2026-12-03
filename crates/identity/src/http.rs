@@ -38,7 +38,9 @@ async fn sessions_only(
         || path.contains("/clients")
         // What roles grant, and the organisations accounts belong to.
         || path.ends_with("/roles")
-        || path.starts_with("/orgs");
+        || path.starts_with("/orgs")
+        // A passkey would be a way in that outlives the token.
+        || path.starts_with("/auth/passkeys");
     if from_token
         && guarded
         && !matches!(
@@ -98,6 +100,7 @@ pub fn operator_router(state: IdentityState) -> Router {
             "/projects/{slug}/clients/{client_id}/secret",
             post(rotate_client_secret),
         )
+        .merge(crate::signin::operator_routes())
         .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state)
 }
@@ -171,6 +174,7 @@ pub fn public_router(state: IdentityState) -> Router {
         .route("/auth/links/info", post(link_info))
         .route("/auth/links/redeem", post(redeem_link))
         .with_state(state.clone())
+        .merge(crate::signin::public_router(state.clone()))
         .merge(crate::oidc::signin_router(state))
 }
 
@@ -303,28 +307,51 @@ async fn console_login(
         ));
     }
 
+    Ok(Json(
+        open_session(
+            &s,
+            &headers,
+            creds.id,
+            &email,
+            "Floor console",
+            body.remember,
+        )
+        .await?,
+    ))
+}
+
+/// A console session for an operator who just proved who they are (a password, a passkey, an
+/// emailed link, GitHub; `how` says which, in their activity log).
+pub(crate) async fn open_session(
+    s: &IdentityState,
+    headers: &HeaderMap,
+    user_id: Uuid,
+    email: &str,
+    how: &str,
+    remember: bool,
+) -> Result<LoginResponse> {
     let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok());
     let mut tx = s.db.begin().await?;
     let session = sessions::create(
         &mut tx,
-        creds.id,
+        user_id,
         sessions::Kind::Console,
-        body.remember,
+        remember,
         user_agent,
     )
     .await?;
     sqlx::query("UPDATE identity.users SET last_sign_in_at = now() WHERE id = $1")
-        .bind(creds.id)
+        .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    events::record(&mut tx, creds.id, "signed_in", "Floor console", &email).await?;
+    events::record(&mut tx, user_id, "signed_in", how, email).await?;
     tx.commit().await?;
 
-    Ok(Json(LoginResponse {
+    Ok(LoginResponse {
         token: session.token,
         expires_at: session.expires_at,
-        user: users::get(&s.db, creds.id).await?,
-    }))
+        user: users::get(&s.db, user_id).await?,
+    })
 }
 
 async fn me(

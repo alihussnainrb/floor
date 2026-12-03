@@ -268,6 +268,114 @@ pub async fn send(
     Ok((message, true))
 }
 
+/// Whether Floor itself can send email: SMTP is set, and Floor has a sender of its own (one
+/// that belongs to no project).
+pub async fn platform_email_ready(s: &NotifyState) -> Result<()> {
+    if s.mailer.is_none() {
+        return Err(Error::invalid(
+            "email is off on this Floor (notify.smtp_url isn't set)",
+        ));
+    }
+    let sender: Option<String> = sqlx::query_scalar(
+        "SELECT address FROM notify.email_senders WHERE project_id IS NULL LIMIT 1",
+    )
+    .fetch_optional(&s.db)
+    .await?;
+    sender.map(|_| ()).ok_or_else(|| {
+        Error::invalid(
+            "Floor has no email sender of its own yet: add one for all projects under \
+             Messaging → Email senders",
+        )
+    })
+}
+
+/// Send an email from Floor itself to someone who isn't a project's user (an operator's
+/// sign-in link), now rather than from the queue: the sender learns at once whether it went.
+/// Messaging keeps `kept_text` as its body, so a secret in `text` (the link) isn't stored.
+pub async fn send_platform_email(
+    s: &NotifyState,
+    to: &str,
+    subject: &str,
+    text: &str,
+    kept_text: &str,
+    actor: &str,
+) -> Result<()> {
+    let Some(mailer) = &s.mailer else {
+        return Err(Error::invalid(
+            "email is off on this Floor (notify.smtp_url isn't set)",
+        ));
+    };
+    let (to, _) = email::parse_address(to)?;
+    let (from, from_name) = email::pick_sender(s, None, None).await?;
+    if let Some(reason) = email::suppressed(s, &to).await? {
+        return Err(Error::invalid(format!(
+            "{to} is on the suppression list ({reason}), so email to it isn't sent"
+        )));
+    }
+    let signer = email::signer(s, &from).await?;
+    if !signer.can_send {
+        return Err(Error::invalid(format!(
+            "Floor's email is paused until SPF and DKIM pass for {}",
+            signer.domain
+        )));
+    }
+    let id = Uuid::now_v7();
+    let message = email::compose(
+        &Outgoing {
+            id,
+            from: &from,
+            from_name: &from_name,
+            to: &to,
+            subject,
+            text,
+            html: None,
+        },
+        &signer,
+    )?;
+    let sent = mailer.send(message).await;
+    let (status, note, err) = match &sent {
+        Ok(r) => (
+            MessageStatus::Sent,
+            format!(
+                "accepted by the relay: {} {}",
+                r.code(),
+                r.message().collect::<Vec<_>>().join(" ")
+            ),
+            None,
+        ),
+        Err(e) => (MessageStatus::Failed, describe(e), Some(describe(e))),
+    };
+    let mut events = event(MessageStatus::Queued, None);
+    if let (Value::Array(a), Value::Array(b)) = (&mut events, event(status, Some(note))) {
+        a.extend(b);
+    }
+    sqlx::query(
+        "INSERT INTO notify.messages
+            (id, project_id, channel, status, to_addr, from_addr, from_name, lang, subject,
+             body_text, sent_by, attempts, error, events)
+         VALUES ($1, NULL, 'email', $2, $3, $4, $5, 'en', $6, $7, $8, 1, $9, $10)",
+    )
+    .bind(id)
+    .bind(status_str(status))
+    .bind(&to)
+    .bind(&from)
+    .bind(&from_name)
+    .bind(subject)
+    .bind(kept_text)
+    .bind(actor)
+    .bind(&err)
+    .bind(Json(&events))
+    .execute(&s.db)
+    .await?;
+    match sent {
+        Ok(_) => Ok(()),
+        Err(e) => Err(Error::Upstream(format!(
+            "the email didn't go out: {}",
+            describe(&e)
+        ))),
+    }
+}
+
 /// Queue a push notification for a person's devices (`user:<id>`) or one Expo token.
 async fn send_push(
     s: &NotifyState,

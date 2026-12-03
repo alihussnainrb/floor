@@ -41,17 +41,17 @@ export function AuthLayout({
   return (
     <div className="flex min-h-screen flex-wrap gap-4 p-4">
       <section className="flex min-w-0 flex-[3_1_520px] flex-col items-center justify-center gap-[18px] px-1 py-10">
-        <div className="flex w-full max-w-[456px] flex-col gap-7 rounded-2xl border border-border bg-card p-7">
+        <div className="flex w-full max-w-[400px] flex-col gap-5 rounded-[22px] border border-border bg-card p-7">
           {logo ? <FloorLogo height={28} /> : null}
           {children}
         </div>
-        <div className="flex w-full max-w-[456px] flex-col gap-1 text-center text-[13px] text-muted-foreground">
+        <div className="flex w-full max-w-[400px] flex-col gap-1 text-center text-[13px] text-muted-foreground">
           {footer ?? (
             <>
               <span>
                 Self-hosted at <span className="font-mono text-foreground">{window.location.host}</span>
               </span>
-              <span>For InLights operators and invited members only</span>
+              <span>For Floor staff and invited members only</span>
             </>
           )}
         </div>

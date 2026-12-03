@@ -49,6 +49,7 @@ import { ReleaseRollout } from '@/pages/releases/ReleaseRollout'
 import { ReleasesList } from '@/pages/releases/ReleasesList'
 import { AuditTab } from '@/pages/settings/AuditTab'
 import { PlatformTab } from '@/pages/settings/PlatformTab'
+import { SignInTab } from '@/pages/settings/SignInTab'
 import { TokensTab } from '@/pages/settings/TokensTab'
 import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
 import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
@@ -153,6 +154,14 @@ export function App() {
           element={
             <Titled title="Settings">
               <PlatformTab />
+            </Titled>
+          }
+        />
+        <Route
+          path="settings/sign-in"
+          element={
+            <Titled title="Sign-in" description="Your passkeys, and the other ways into this Floor.">
+              <SignInTab />
             </Titled>
           }
         />

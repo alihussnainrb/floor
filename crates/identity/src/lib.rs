@@ -16,9 +16,11 @@ pub mod orgs;
 pub mod password;
 pub mod roles;
 pub mod sessions;
+pub mod signin;
 pub mod tokens;
 pub mod users;
 pub mod validate;
+pub mod webauthn;
 
 use std::sync::Arc;
 
@@ -33,6 +35,8 @@ pub fn spawn_pruner(db: PgPool) {
                 ("identity.oidc_requests", "expires_at < now() - interval '1 day'"),
                 ("identity.oidc_codes", "expires_at < now() - interval '1 day'"),
                 ("identity.sessions", "expires_at < now() - interval '1 day'"),
+                ("identity.sign_in_states", "expires_at < now() - interval '1 day'"),
+                ("identity.links", "kind = 'sign_in' AND expires_at < now() - interval '1 day'"),
                 (
                     "identity.refresh_tokens",
                     "expires_at < now() - interval '1 day' OR revoked_at < now() - interval '30 days'",
@@ -71,16 +75,33 @@ pub struct IdentityState {
     /// Public base URL of floord, e.g. `https://floor.inlights.ai`; the OIDC issuer.
     pub issuer: String,
     limiter: Arc<LoginLimiter>,
+    /// Passkeys, the console's origins and GitHub (`signin`).
+    pub sign_in: Arc<signin::SignInConfig>,
+    /// Sends sign-in links; none, and "Email me a link" is off.
+    mailer: Option<Arc<dyn signin::Mailer>>,
 }
 
 impl IdentityState {
     pub fn new(db: PgPool, admin: AdminToken, secrets: SecretBox, issuer: &str) -> Self {
+        let issuer = issuer.trim_end_matches('/').to_owned();
         Self {
             db,
             admin,
             secrets,
-            issuer: issuer.trim_end_matches('/').to_owned(),
+            sign_in: Arc::new(signin::SignInConfig::for_issuer(&issuer)),
+            issuer,
             limiter: Arc::default(),
+            mailer: None,
         }
+    }
+
+    pub fn with_sign_in(mut self, config: signin::SignInConfig) -> Self {
+        self.sign_in = Arc::new(config);
+        self
+    }
+
+    pub fn with_mailer(mut self, mailer: Arc<dyn signin::Mailer>) -> Self {
+        self.mailer = Some(mailer);
+        self
     }
 }

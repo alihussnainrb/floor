@@ -1,4 +1,5 @@
 mod config;
+mod mailer;
 mod sampler;
 mod server;
 mod settings;
@@ -172,6 +173,10 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         None => notify,
     };
     notify.spawn_workers();
+    // Operators' other ways in: passkeys, links by email (sent through notify), GitHub.
+    let identity = identity
+        .with_sign_in(sign_in_config(&cfg))
+        .with_mailer(std::sync::Arc::new(mailer::NotifyMailer(notify.clone())));
     let realtime = floor_realtime::RealtimeState::new(identity.clone())
         .with_ingest(data.clone())
         .with_webhooks(webhooks.clone());
@@ -606,4 +611,29 @@ fn keygen() -> anyhow::Result<()> {
     getrandom::fill(&mut key).map_err(|e| anyhow::anyhow!("os rng: {e}"))?;
     println!("{}", base64::engine::general_purpose::STANDARD.encode(key));
     Ok(())
+}
+
+/// Passkeys on the console's hostname, emailed links and GitHub back to the console.
+fn sign_in_config(cfg: &Config) -> floor_identity::signin::SignInConfig {
+    let mut c = floor_identity::signin::SignInConfig::for_issuer(&cfg.server.public_url);
+    for o in &cfg.sign_in.console_origins {
+        let o = floor_identity::signin::origin_of(o);
+        if !c.origins.contains(&o) {
+            c.origins.push(o);
+        }
+    }
+    if let Some(rp) = &cfg.sign_in.passkey_rp_id {
+        c.rp_id = rp.clone();
+    }
+    c.github = cfg
+        .sign_in
+        .github
+        .as_ref()
+        .map(|g| floor_identity::signin::GithubSignIn {
+            client_id: g.client_id.clone(),
+            client_secret: g.client_secret.expose().to_owned(),
+            web_url: g.web_url.clone(),
+            api_url: g.api_url.clone(),
+        });
+    c
 }

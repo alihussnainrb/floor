@@ -130,6 +130,25 @@ A restart takes about a second; devices reconnect on their own, and migrations r
 the snapshot, and move the static IP to it. Then run `install.sh` again, which sizes Postgres
 for the new memory.
 
+## Signing in to the console
+
+Operators sign in with a passkey, a link by email, GitHub, or their email and password. The
+admin token still works for the first sign-in.
+
+- **Passkeys** need nothing set up. They're made for `server.public_url`'s hostname, so moving
+  Floor to a new hostname means everyone adds theirs again. Each operator adds passkeys under
+  **Settings → Sign-in**, from a session (not an access token or the admin token).
+- **A link by email** works once, for 15 minutes. It needs `[notify] smtp_url` and an email
+  sender for all projects (**Messaging → Email senders**). Floor sends it straight away and
+  keeps a copy without the link.
+- **GitHub** needs a GitHub OAuth app with the callback URL
+  `https://<your Floor>/v1/auth/github/callback`. Set the app in `[sign_in.github]`
+  (`client_id`, and `client_secret` in `FLOORD_SIGN_IN__GITHUB__CLIENT_SECRET`). The first
+  time, a GitHub account is linked to the operator whose email matches one of its verified
+  emails. After that the link holds, even if the emails change.
+
+When the console runs somewhere else too, add that origin to `[sign_in] console_origins`.
+
 ## Logs
 
 Everything logs to the journal (`journalctl -u floord`, `journalctl -u openwa`).

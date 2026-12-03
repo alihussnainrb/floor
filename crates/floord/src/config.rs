@@ -49,8 +49,42 @@ pub struct Config {
     pub containers: ContainersSection,
     #[serde(default)]
     pub maps: MapsSection,
+    /// How operators sign in to the console besides a password: passkeys, a link by email,
+    /// GitHub.
+    #[serde(default)]
+    pub sign_in: SignInSection,
     #[serde(default)]
     pub log: LogConfig,
+}
+
+/// Passkeys need nothing set when the console runs at `server.public_url`. A link by email
+/// needs `[notify] smtp_url` and a Floor-wide email sender.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SignInSection {
+    /// The passkeys' hostname. Default: `server.public_url`'s. Changing it means everyone adds
+    /// their passkeys again.
+    pub passkey_rp_id: Option<String>,
+    /// Where the console runs. Default: `server.public_url`. Add the console dev server here
+    /// (`http://localhost:5173`); passkeys work from these pages only.
+    pub console_origins: Vec<String>,
+    /// "Continue with GitHub": a GitHub OAuth app whose callback URL is
+    /// `<public_url>/v1/auth/github/callback`.
+    pub github: Option<GithubSignInConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GithubSignInConfig {
+    pub client_id: String,
+    pub client_secret: Redacted,
+    #[serde(default = "default_github_web")]
+    pub web_url: String,
+    #[serde(default = "default_github_api")]
+    pub api_url: String,
+}
+
+fn default_github_web() -> String {
+    "https://github.com".into()
 }
 
 /// Inlights Maps: the version 1 maps API, on Floor's own hostname under `/maps`

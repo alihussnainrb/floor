@@ -69,6 +69,13 @@ segment = "5m"
 relay = "Amazon SES"
 # smtp_url: FLOORD_NOTIFY__SMTP_URL
 
+# Passkeys and "Email me a link" need nothing here (the link needs a Floor-wide email
+# sender). "Continue with GitHub": a GitHub OAuth app with the callback URL
+# https://FLOOR_HOST/v1/auth/github/callback.
+# [sign_in.github]
+# client_id = "..."
+# client_secret: FLOORD_SIGN_IN__GITHUB__CLIENT_SECRET
+
 [notify.whatsapp]
 openwa_url = "http://127.0.0.1:2785"
 # Through the gateway: OpenWA's container maps this hostname to this machine.

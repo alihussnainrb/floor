@@ -25,6 +25,7 @@ export const paths = {
   audit: '/audit',
   settings: '/settings',
   tokens: '/settings/tokens',
+  signIn: '/settings/sign-in',
 
   // A project
   project: (slug: string) => p(slug),
