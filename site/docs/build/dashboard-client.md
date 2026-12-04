@@ -1,7 +1,7 @@
-+++
-title = "The dashboard client"
-description = "Generate a typed TypeScript client, zod schemas and an OpenAPI document from the backend, so the dashboard and backend can't drift."
-+++
+---
+title: "The dashboard client"
+description: "Generate a typed TypeScript client, zod schemas and an OpenAPI document from the backend, so the dashboard and backend can't drift."
+---
 
 The backend writes its dashboard's client from what it registered: every route with its parameters, body and answer, every realtime channel with its message type, and every permission. At the end of this guide your dashboard calls the backend through `floor.gen.ts`, and renaming a field in Rust makes `tsc` fail at each place the dashboard reads it. You need a backend whose route types derive `floor::Type`, and a dashboard in TypeScript (the gate keeps it in `web/`).
 

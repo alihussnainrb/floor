@@ -1,7 +1,7 @@
-+++
-title = "Sandbox and limits"
-description = "How Floor runs a deployed backend: its systemd sandbox, memory and CPU caps, outbound allow list, idle stop and wake, migrations and logs."
-+++
+---
+title: "Sandbox and limits"
+description: "How Floor runs a deployed backend: its systemd sandbox, memory and CPU caps, outbound allow list, idle stop and wake, migrations and logs."
+---
 
 This page explains what a deployed backend can and can't do on Floor's server, and the `floor.toml` keys that set its limits. Read it before you write code that touches the filesystem, calls other services, or needs more than the default memory.
 

@@ -1,7 +1,7 @@
-+++
-title = "Routes"
-description = "How files in api/ become HTTP routes, who may call them, what handlers take and return, and their limits."
-+++
+---
+title: "Routes"
+description: "How files in api/ become HTTP routes, who may call them, what handlers take and return, and their limits."
+---
 
 A route is a `pub async fn` in a file under `api/`, with an attribute that names its HTTP method and who may call it. The file's path is the URL path. This page covers paths, auth, what a handler takes and returns, errors and limits. For WebSockets, see [WebSockets](/docs/build/websockets).
 

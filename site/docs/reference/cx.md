@@ -1,7 +1,7 @@
-+++
-title = "Cx"
-description = "Every method of Cx, the handle a handler reaches its caller, its database and Floor's services through, and the types those methods take and return."
-+++
+---
+title: "Cx"
+description: "Every method of Cx, the handle a handler reaches its caller, its database and Floor's services through, and the types those methods take and return."
+---
 
 `Cx` is the first argument of every handler. It holds the caller, the project's database and
 the connection to Floor. It is cheap to clone.

@@ -1,7 +1,7 @@
-+++
-title = "The dev loop"
-description = "Make a backend and its handlers with floor new, and run it against Floor with floor dev while you edit."
-+++
+---
+title: "The dev loop"
+description: "Make a backend and its handlers with floor new, and run it against Floor with floor dev while you edit."
+---
 
 This page covers the commands you use while writing a backend: `floor new` to make one and add handlers, and `floor dev` to run it against Floor and rebuild it on every save. At the end you know what each does, which flags it takes, and how the running backend reaches Floor. You need the CLI signed in and a local Postgres, as in [Install](/docs/start/install).
 

@@ -1,7 +1,7 @@
-+++
-title = "Errors"
-description = "floor::Error and floor::Result: each variant and its HTTP status, OrNotFound, how sqlx and serde errors convert, and what an error does in a trigger."
-+++
+---
+title: "Errors"
+description: "floor::Error and floor::Result: each variant and its HTTP status, OrNotFound, how sqlx and serde errors convert, and what an error does in a trigger."
+---
 
 Handlers return `floor::Result`. Each error is a status code and a message. A route answers with
 the status and a JSON body:

@@ -1,7 +1,7 @@
-+++
-title = "Sign-in"
-description = "Give a product its own users and its own sign-in pages on Floor Auth, and check who's calling in the backend."
-+++
+---
+title: "Sign-in"
+description: "Give a product its own users and its own sign-in pages on Floor Auth, and check who's calling in the backend."
+---
 
 This page gives SAC its own users and sign-in, then shows how the backend sees the person calling it. You'll define roles, turn on the sign-in methods SAC wants, sign people in from SAC's own pages with `@inlights/floor`, give people access, and guard routes by role. You need a backend and a dashboard (see [The dashboard's client](/docs/build/dashboard-client)).
 
@@ -107,7 +107,7 @@ cx.grant(Access::remove("imran@example.com")).await?;   // no role; their sessio
 cx.disable_person("imran@example.com").await?;          // can't sign in at all
 ```
 
-See [`cx.grant`](/docs/reference/cx#cx-grant). **Organizations** group the users from one customer: a user's `org` is a slug the product chooses (a residency, a company). A token carries it, and a backend keeps each customer's rows apart with it (`cx.org()`, below).
+See [`cx.grant`](/docs/reference/cx#cxgrant). **Organizations** group the users from one customer: a user's `org` is a slug the product chooses (a residency, a company). A token carries it, and a backend keeps each customer's rows apart with it (`cx.org()`, below).
 
 ## 5. Decide who may call each route
 

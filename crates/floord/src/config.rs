@@ -401,6 +401,9 @@ pub struct ServerConfig {
     pub shutdown_grace: Duration,
     /// Built console (`console/dist`) to serve at `/`. `None` serves the API only.
     pub console_dir: Option<PathBuf>,
+    /// Built docs site (`site/app/out`) to serve at `/docs`. `None`: the docs' Markdown and
+    /// llms.txt still answer; pages say how to build it.
+    pub docs_dir: Option<PathBuf>,
     /// The URL people and products reach floord at, e.g. `https://floor.inlights.ai`. It is the
     /// OIDC issuer, so changing it invalidates tokens already issued.
     pub public_url: String,
@@ -416,6 +419,7 @@ impl Default for ServerConfig {
             request_timeout: Duration::from_secs(30),
             shutdown_grace: Duration::from_secs(20),
             console_dir: None,
+            docs_dir: None,
             public_url: "http://127.0.0.1:8080".into(),
             cors_origins: Vec::new(),
         }

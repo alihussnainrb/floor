@@ -1,7 +1,7 @@
-+++
-title = "Deploy a backend"
-description = "Ship a backend (and its dashboard) to Floor from your machine, then from GitHub on every push."
-+++
+---
+title: "Deploy a backend"
+description: "Ship a backend (and its dashboard) to Floor from your machine, then from GitHub on every push."
+---
 
 By the end of this page your backend runs on Floor's server at its own address, and every push to `main` deploys it again. You need a backend that builds (see [Your first backend](/docs/start/first-backend)), the `floor` CLI signed in (see [Install](/docs/start/install)), and a project on Floor with the hostname you want to serve.
 

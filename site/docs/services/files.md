@@ -1,7 +1,7 @@
-+++
-title = "Files"
-description = "Store photos, clips and firmware in Floor's blob storage, with signed URLs that browsers and devices use directly."
-+++
+---
+title: "Files"
+description: "Store photos, clips and firmware in Floor's blob storage, with signed URLs that browsers and devices use directly."
+---
 
 This page shows how a backend lets a dashboard or a device upload a file and fetch it back, without the bytes passing through the backend. You need a backend (see [Your first backend](/docs/start/first-backend)).
 

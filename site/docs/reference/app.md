@@ -1,7 +1,7 @@
-+++
-title = "App"
-description = "floor::App, what the build step generates from a backend's files, its methods, Auth, Limits, Permissions, and floor::run with its flags and environment variables."
-+++
+---
+title: "App"
+description: "floor::App, what the build step generates from a backend's files, its methods, Auth, Limits, Permissions, and floor::run with its flags and environment variables."
+---
 
 `floor::App` is a backend: its routes, WebSockets, triggers, permissions, channels and
 migrations. You rarely build one by hand. The build step writes it from the crate's files, and

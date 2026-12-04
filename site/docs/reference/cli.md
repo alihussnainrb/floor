@@ -1,7 +1,7 @@
-+++
-title = "The floor CLI"
-description = "Installing the floor command, signing in, and every command it has, grouped by what it's for."
-+++
+---
+title: "The floor CLI"
+description: "Installing the floor command, signing in, and every command it has, grouped by what it's for."
+---
 
 `floor` is the command-line tool for Floor: it makes and runs backends, builds and ships
 releases, and manages a project's data, devices and messages. `floor <command> --help` lists a

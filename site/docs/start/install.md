@@ -1,7 +1,7 @@
-+++
-title = "Install"
-description = "Install the floor CLI, sign in, and set up Cargo and Postgres to build backends."
-+++
+---
+title: "Install"
+description: "Install the floor CLI, sign in, and set up Cargo and Postgres to build backends."
+---
 
 At the end of this page you have the `floor` CLI signed in to Floor, Cargo able to fetch the `floor` crate from Floor's registry, and a local Postgres for `floor dev` and `floor test`. You need a Floor account and a terminal on Linux, macOS or Windows.
 

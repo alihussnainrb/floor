@@ -1,4 +1,4 @@
-//! Embeds site/docs (the Markdown pages and nav.toml) in the crate: `FILES` holds each file's
+//! Embeds site/docs (the Markdown and MDX pages and meta.json) in the crate: `FILES` holds each file's
 //! path under site/docs and its text.
 
 use std::fmt::Write as _;
@@ -13,7 +13,10 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) {
     for p in entries {
         if p.is_dir() {
             walk(&p, root, out);
-        } else if p.extension().is_some_and(|x| x == "md" || x == "toml") {
+        } else if p
+            .extension()
+            .is_some_and(|x| x == "md" || x == "mdx" || x == "json")
+        {
             let rel = p
                 .strip_prefix(root)
                 .unwrap_or(&p)

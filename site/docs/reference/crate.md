@@ -1,7 +1,7 @@
-+++
-title = "The floor crate"
-description = "One crate for the framework, its build step, Floor's API client and the floor CLI: its features, prelude, macros and the files a backend needs."
-+++
+---
+title: "The floor crate"
+description: "One crate for the framework, its build step, Floor's API client and the floor CLI: its features, prelude, macros and the files a backend needs."
+---
 
 Floor in Rust is one crate, `floor`, at version 0.3. It is published on Floor's own Cargo
 registry, not on crates.io. Its features pick the part you need: a product backend takes the
@@ -57,8 +57,8 @@ Beyond the prelude, the crate root has:
 | Item | What it is |
 |---|---|
 | `floor::App`, `floor::Auth`, `floor::Limits`, `floor::Permissions` | The app the build step generates, and who may call a route. See [App](/docs/reference/app). |
-| `floor::run` | Runs a backend. See [App](/docs/reference/app#floor-run). |
-| `floor::User` | The caller, as Floor vouches for them. See [Cx](/docs/reference/cx#cx-user). |
+| `floor::run` | Runs a backend. See [App](/docs/reference/app#floorrun). |
+| `floor::User` | The caller, as Floor vouches for them. See [Cx](/docs/reference/cx#cxuser). |
 | `floor::Request`, `floor::Response`, `floor::IntoResponse` | A request as extractors read it, and what a route returns. See [Handlers](/docs/reference/handlers). |
 | `floor::FromRequest`, `floor::FromTrigger`, `floor::Input`, `floor::Output` | The traits behind extractors and trigger inputs, and how a route is described to the client. |
 | `floor::FloorApi` | Floor as a backend reaches it. Tests use a fake one. |
@@ -208,4 +208,4 @@ fn main() -> std::process::ExitCode {
 ```
 
 `floor::run` serves HTTP, connects to Floor, and runs triggers until Floor drains the backend
-or it is told to stop. See [App](/docs/reference/app#floor-run).
+or it is told to stop. See [App](/docs/reference/app#floorrun).

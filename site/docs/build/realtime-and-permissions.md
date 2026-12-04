@@ -1,7 +1,7 @@
-+++
-title = "Realtime and permissions"
-description = "Declare who may do what once in permissions.rs, check it on routes and in code, and publish typed realtime channels."
-+++
+---
+title: "Realtime and permissions"
+description: "Declare who may do what once in permissions.rs, check it on routes and in code, and publish typed realtime channels."
+---
 
 Two small files at the crate's root describe a backend to the outside: `permissions.rs` says which roles may do what, and `channels.rs` names the realtime channels it publishes on. Both reach the dashboard's TypeScript client too, so a typo in a permission or a channel's message type is a type error there.
 

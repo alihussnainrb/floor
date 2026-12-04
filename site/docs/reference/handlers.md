@@ -1,7 +1,7 @@
-+++
-title = "Handlers"
-description = "What a handler takes and returns: the extractors, the trigger inputs, the outputs, and #[derive(floor::Type)] with its options."
-+++
+---
+title: "Handlers"
+description: "What a handler takes and returns: the extractors, the trigger inputs, the outputs, and #[derive(floor::Type)] with its options."
+---
 
 A handler is a `pub async fn` with `cx: Cx` first. What comes after depends on its attribute:
 
@@ -42,7 +42,7 @@ pub struct NewVehicle {
 pub async fn post(cx: Cx, Json(v): Json<NewVehicle>) -> Result<Created<Vehicle>> { … }
 ```
 
-`Json` is also an output; see [below](#json-2).
+`Json` is also an output; see [below](#json-1).
 
 ### `Query`
 

@@ -1,7 +1,7 @@
-+++
-title = "floor.toml"
-description = "Every key of floor.toml: the project, the [backend], [[sites]] and [[apps]], their defaults and limits, and how environments use the file."
-+++
+---
+title: "floor.toml"
+description: "Every key of floor.toml: the project, the [backend], [[sites]] and [[apps]], their defaults and limits, and how environments use the file."
+---
 
 `floor.toml` sits at the top of a repo, next to the backend's `Cargo.toml`. It says what
 `floor build` and `floor deploy` build and ship to the project: a backend written with the

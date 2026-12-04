@@ -1,7 +1,7 @@
 name: deploy
 
 # floor.inlights.ai: after CI passes on main (or by hand), build floord and the console and send
-# them to the server, where floor-deploy installs them, restarts floord and checks it (putting
+# them to the server (with the docs site), where floor-deploy installs them, restarts floord and checks it (putting
 # the previous one back if it doesn't come up). docs/server.md.
 #
 # Secrets: FLOOR_DEPLOY_HOST (the server's address), FLOOR_DEPLOY_KEY (the floordeploy user's
@@ -48,11 +48,15 @@ jobs:
       - name: Build the console
         working-directory: console
         run: bun install --frozen-lockfile && bun run build
+      - name: Build the docs site
+        working-directory: site/app
+        run: bun install --frozen-lockfile && bun run build
       - name: Pack the release
         run: |
           mkdir -p out/deploy
           cp target/release/floord out/floord
           cp -r console/dist out/console
+          cp -r site/app/out out/docs
           cp -r deploy/server out/deploy/server
           echo "$REVISION" > out/REVISION
           tar -czf floor-release.tgz -C out .

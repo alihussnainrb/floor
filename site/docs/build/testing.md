@@ -1,7 +1,7 @@
-+++
-title = "Testing"
-description = "Test a backend's routes, triggers and sockets against a real Postgres and a fake Floor with floor test and TestApp."
-+++
+---
+title: "Testing"
+description: "Test a backend's routes, triggers and sockets against a real Postgres and a fake Floor with floor test and TestApp."
+---
 
 A backend's tests run its real handlers against a real Postgres, with a fake Floor standing in for floord. The fake answers every `cx` call and records it, so a test can send a plate event and then check that the gate was told to open. At the end of this page you can write and run such tests. You need a local Postgres, as in [Install](/docs/start/install).
 

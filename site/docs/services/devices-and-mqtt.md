@@ -1,7 +1,7 @@
-+++
-title = "Devices and MQTT"
-description = "Enrol a device with a claim code, connect it to Floor's MQTT broker, and hear it, command it and configure it from a backend."
-+++
+---
+title: "Devices and MQTT"
+description: "Enrol a device with a claim code, connect it to Floor's MQTT broker, and hear it, command it and configure it from a backend."
+---
 
 This page takes a gate controller from first boot to a backend that opens its barrier. You'll make claim codes, approve a device, see the protocol its firmware speaks, and handle its messages, commands and config in Rust. You need a project and a backend (see [Your first backend](/docs/start/first-backend)).
 

@@ -8,3 +8,7 @@ deploy/.data
 .env
 console/node_modules
 console/dist
+site/app/node_modules
+site/app/.next
+site/app/.source
+site/app/out

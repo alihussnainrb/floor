@@ -12,6 +12,8 @@ Group=floor
 # Reads the journal for the console's log explorer.
 SupplementaryGroups=systemd-journal
 EnvironmentFile=/etc/floor/floord.env
+# The built docs site, which install.sh keeps next to the console.
+Environment=FLOORD_SERVER__DOCS_DIR=/usr/share/floor/docs
 ExecStart=/usr/local/bin/floord --config /etc/floor/floord.toml serve
 WorkingDirectory=/var/lib/floor
 StateDirectory=floor

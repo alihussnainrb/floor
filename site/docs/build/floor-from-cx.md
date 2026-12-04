@@ -1,7 +1,7 @@
-+++
-title = "Floor from Cx"
-description = "A tour of what a handler reaches through Cx: the caller, realtime, MQTT, devices, KV, queues, secrets, messages, files and AI."
-+++
+---
+title: "Floor from Cx"
+description: "A tour of what a handler reaches through Cx: the caller, realtime, MQTT, devices, KV, queues, secrets, messages, files and AI."
+---
 
 Every handler gets `cx: Cx` first. It's the handle to the caller, the project's database and Floor's services. Every call goes over the Floor link to floord, which does it for this project only: a backend can't publish on another project's channels or read its keys. This page shows one short example of each. The full signatures are in [Cx](/docs/reference/cx).
 

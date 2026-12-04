@@ -1,7 +1,7 @@
-+++
-title = "Environments, rollback and promote"
-description = "Run a staging copy of a product from its own branch, serve an earlier release again, and move a release to production."
-+++
+---
+title: "Environments, rollback and promote"
+description: "Run a staging copy of a product from its own branch, serve an earlier release again, and move a release to production."
+---
 
 This page sets up a staging environment that deploys from a `staging` branch, then shows how to roll a target back and how a release reaches production. You need a project that already deploys from GitHub (see [Deploy a backend](/docs/ship/deploy)).
 

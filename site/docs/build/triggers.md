@@ -1,7 +1,7 @@
-+++
-title = "Triggers"
-description = "Handle MQTT messages, device events, ticks, cron schedules, queue jobs and long-running tasks."
-+++
+---
+title: "Triggers"
+description: "Handle MQTT messages, device events, ticks, cron schedules, queue jobs and long-running tasks."
+---
 
 A trigger is anything that runs a handler other than an HTTP request: a message from a device, a device going offline, a tick, a nightly schedule, a job on a queue. Trigger handlers live in `on/` and `jobs/`. floord delivers each trigger over the Floor link, and the handler's result acks it.
 

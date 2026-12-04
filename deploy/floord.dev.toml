@@ -8,6 +8,9 @@ public_url = "http://127.0.0.1:8080"
 # Serve the built console at http://127.0.0.1:8080 (cd console && bun run build).
 # For console development use `bun run dev` instead (http://127.0.0.1:5173).
 console_dir = "console/dist"
+# Serve the built docs at http://127.0.0.1:8080/docs (cd site/app && bun run build).
+# For writing docs use `bun run dev` there instead (http://127.0.0.1:3000/docs).
+docs_dir = "site/app/out"
 # Browser origins allowed to call the API from elsewhere (a product dashboard on its own
 # domain). Empty: same-origin only.
 # cors_origins = ["http://127.0.0.1:5174"]

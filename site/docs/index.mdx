@@ -1,0 +1,30 @@
+---
+title: "Introduction"
+description: "Floor runs a product's backend, its devices, files, messages and sign-in, so a product team writes only its own logic."
+---
+
+<Callout title="For AI agents">
+Every page is also Markdown: add `.md` to its URL. Start from [/docs/llms.txt](/docs/llms.txt) for the list, or add Floor's MCP server to your editor with `floor mcp` and search these docs from there.
+</Callout>
+
+A product's backend is a Rust crate: its files are its routes, its MQTT handlers and its jobs. Floor builds it, runs it in a sandbox next to the product's database, hands it requests and device events, and swaps versions without dropping any. Start with a backend; ship it with one command.
+
+## Start here
+
+<Cards>
+<Card icon={<BookOpen />} title="What Floor is" href="/docs/start/what-floor-is">What Floor gives a product, what you write, and what Floor runs for you.</Card>
+<Card icon={<Download />} title="Install" href="/docs/start/install">The floor CLI signed in, with Cargo and Postgres ready to build backends.</Card>
+<Card icon={<Hammer />} title="Build your first backend" href="/docs/start/first-backend">A table, two routes and a test, running against Floor, then deployed.</Card>
+<Card icon={<Rocket />} title="Deploy" href="/docs/ship/deploy">Ship a backend from your machine, then from GitHub on every push.</Card>
+</Cards>
+
+## Floor's services
+
+<Cards>
+<Card icon={<Cpu />} title="Devices and MQTT" href="/docs/services/devices-and-mqtt">Enrol a device with a claim code, connect it to Floor's broker, command and configure it.</Card>
+<Card icon={<MessageSquare />} title="Messages" href="/docs/services/messages">Email, WhatsApp and push from a backend with one call, with templates.</Card>
+<Card icon={<KeyRound />} title="Sign-in" href="/docs/services/sign-in">A product's own users and sign-in pages on Floor Auth.</Card>
+<Card icon={<FileText />} title="Files" href="/docs/services/files">Photos, clips and firmware in Floor's storage, with signed URLs.</Card>
+<Card icon={<Sparkles />} title="AI" href="/docs/services/ai">Ask a hosted language model with the project's key and limits.</Card>
+<Card icon={<Terminal />} title="The floor CLI" href="/docs/reference/cli">Every command, grouped by what it's for.</Card>
+</Cards>

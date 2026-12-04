@@ -1,7 +1,7 @@
-+++
-title = "Attributes"
-description = "Every handler attribute and what it takes, where each may live, how file paths become routes and trigger names, and the errors mistakes give."
-+++
+---
+title: "Attributes"
+description: "Every handler attribute and what it takes, where each may live, how file paths become routes and trigger names, and the errors mistakes give."
+---
 
 An attribute goes on a `pub async fn` in a file under `api/`, `on/` or `jobs/`. It checks its
 settings when the crate compiles and registers the function with them. The build step says where

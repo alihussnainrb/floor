@@ -1,7 +1,7 @@
-+++
-title = "The database"
-description = "Use the project's Postgres from handlers, write SQL and Rust migrations, and check queries at build time."
-+++
+---
+title: "The database"
+description: "Use the project's Postgres from handlers, write SQL and Rust migrations, and check queries at build time."
+---
 
 Each project can have its own Postgres database on Floor. A backend reaches it through `cx.db()`, keeps its schema in `db/migrations/`, and can have its SQL checked against that schema when it builds. This page covers all three.
 

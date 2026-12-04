@@ -66,6 +66,8 @@ pub struct AppParts {
     pub packages: floor_packages::PackagesState,
     pub settings: crate::settings::SettingsState,
     pub console_dir: Option<PathBuf>,
+    /// The built docs site (`server.docs_dir`).
+    pub docs_dir: Option<PathBuf>,
     /// Origins allowed to call the API from browsers elsewhere (`server.cors_origins`).
     pub cors_origins: Vec<String>,
 }
@@ -196,8 +198,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_packages::http::registries(parts.packages).layer(audited()))
         // Each project's auth API, for its own apps (the publishable key names the project).
         .merge(floor_auth::http::router(parts.auth.clone()))
-        // The public docs (no sign-in): pages, Markdown, llms.txt.
-        .merge(floor_docs::router())
+        // The public docs (no sign-in): the built site's pages, Markdown, llms.txt.
+        .merge(floor_docs::router(parts.docs_dir.clone()))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz).with_state(db))
         .nest("/v1", v1)

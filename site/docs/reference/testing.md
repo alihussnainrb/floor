@@ -1,7 +1,7 @@
-+++
-title = "Testing"
-description = "floor::testing::TestApp: a backend's handlers against a real Postgres and a fake Floor, with TestResponse and TestSocket."
-+++
+---
+title: "Testing"
+description: "floor::testing::TestApp: a backend's handlers against a real Postgres and a fake Floor, with TestResponse and TestSocket."
+---
 
 `floor::testing` runs a backend's handlers in the test process: routes, WebSockets and
 triggers, against a fresh Postgres database with the backend's migrations and a fake Floor that

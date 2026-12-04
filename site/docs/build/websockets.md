@@ -1,7 +1,7 @@
-+++
-title = "WebSockets"
-description = "Serve a WebSocket from a file in api/ with #[ws], checked like a route, and test it."
-+++
+---
+title: "WebSockets"
+description: "Serve a WebSocket from a file in api/ with #[ws], checked like a route, and test it."
+---
 
 A file in `api/` with `#[ws(…)]` serves its path as a WebSocket. Use it for a conversation with one caller: a guard's screen asking for counts, a device streaming readings back. To send the same message to many dashboards, a [realtime channel](/docs/build/realtime-and-permissions) is usually the better tool.
 

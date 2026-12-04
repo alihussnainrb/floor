@@ -1,0 +1,90 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+
+/* Floor's look: ink, snow and Signal green, in Geist (the console's colours, docs board in the
+   landing design). Green is for what's current, never a fill behind text. */
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --color-floor-accent: var(--floor-accent);
+}
+
+:root {
+  --floor-accent: #2b6a3f;
+  --color-fd-background: #ffffff;
+  --color-fd-foreground: #14171c;
+  --color-fd-muted: #f2f4f7;
+  --color-fd-muted-foreground: #5e6672;
+  --color-fd-popover: #ffffff;
+  --color-fd-popover-foreground: #14171c;
+  --color-fd-card: #f7f8fa;
+  --color-fd-card-foreground: #14171c;
+  --color-fd-border: #e3e6ea;
+  --color-fd-primary: #14171c;
+  --color-fd-primary-foreground: #f2f4f7;
+  --color-fd-secondary: #f2f4f7;
+  --color-fd-secondary-foreground: #14171c;
+  --color-fd-accent: #eef0f3;
+  --color-fd-accent-foreground: #14171c;
+  --color-fd-ring: #2b6a3f;
+}
+
+.dark {
+  --floor-accent: #4cc38a;
+  --color-fd-background: #0b0d10;
+  --color-fd-foreground: #e6e9ed;
+  --color-fd-muted: #14171c;
+  --color-fd-muted-foreground: #8d95a0;
+  --color-fd-popover: #111418;
+  --color-fd-popover-foreground: #e6e9ed;
+  --color-fd-card: #101317;
+  --color-fd-card-foreground: #f2f4f7;
+  --color-fd-border: #1e232a;
+  --color-fd-primary: #f2f4f7;
+  --color-fd-primary-foreground: #0b0d10;
+  --color-fd-secondary: #14171c;
+  --color-fd-secondary-foreground: #e6e9ed;
+  --color-fd-accent: #1a1f26;
+  --color-fd-accent-foreground: #f2f4f7;
+  --color-fd-ring: #4cc38a;
+}
+
+.dark #nd-sidebar {
+  --color-fd-muted: #14171c;
+  --color-fd-secondary: #14171c;
+  --color-fd-muted-foreground: #8d95a0;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+html > body[data-scroll-locked] {
+  margin-right: 0px !important;
+  --removed-body-scroll-bar-size: 0px !important;
+}
+
+/* What's current is green: the page in the sidebar and the heading in "On this page". */
+#nd-sidebar a[data-active='true'] {
+  color: var(--floor-accent);
+  background: color-mix(in oklab, var(--floor-accent) 10%, transparent);
+}
+#nd-toc a[data-active='true'],
+[data-toc] a[data-active='true'] {
+  color: var(--floor-accent);
+}
+
+/* Links in a page read as links. */
+.prose a:not([data-card]) {
+  text-decoration-color: color-mix(in oklab, var(--floor-accent) 60%, transparent);
+}
+
+/* Cards: an icon tile, a quiet border that warms on hover. */
+.prose [data-card] {
+  border-radius: 16px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.prose [data-card]:hover {
+  border-color: color-mix(in oklab, var(--floor-accent) 45%, transparent);
+}

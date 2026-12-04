@@ -1,143 +1,201 @@
 //! Floor's public docs, at `/docs` on floord's own hostname (no sign-in).
 //!
-//! The pages are Markdown under `site/docs/` (built into floord), each with a TOML front matter
-//! (`title`, `description`) and placed in the sidebar by `site/docs/nav.toml`. One text serves
-//! every reader:
+//! The pages are Markdown (and MDX) under `site/docs/`, built into floord, each with a YAML front
+//! matter (`title`, `description`); `site/docs/meta.json` orders them into sections. People read
+//! them on the Fumadocs site (`site/app`), built to static files that floord serves from
+//! `server.docs_dir`; agents read the same text as Markdown:
 //!
-//! - `GET /docs`, `/docs/<path>`: the page, for people;
+//! - `GET /docs`, `/docs/<path>`: the page, from the built site;
 //! - `GET /docs/<path>.md` (and `/docs/index.md`): the same page as Markdown;
 //! - `GET /docs/llms.txt`: every page, title and description, for agents;
 //! - `GET /docs/llms-full.txt`: all of it in one Markdown file;
-//! - `GET /docs/search.json`: the index the search box reads;
 //! - [`search`] and [`page_markdown`], for floord's MCP server (`search_docs`, `read_doc`).
 
-mod html;
 mod pages;
 
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+
 use axum::Router;
-use axum::extract::Path;
+use axum::body::Body;
+use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
+use tower::ServiceExt;
+use tower_http::compression::CompressionLayer;
+use tower_http::services::ServeFile;
 
 pub use pages::{Hit, search};
 
-/// The docs' routes, merged at the root of floord's router.
-pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
+/// Where the built Fumadocs site is (`site/app/out`), if floord has one.
+#[derive(Clone)]
+struct Site(Option<Arc<PathBuf>>);
+
+/// The docs' routes, merged at the root of floord's router. `site` is the built Fumadocs site;
+/// without it the Markdown, llms.txt and search still answer and pages say how to build it.
+pub fn router<S: Clone + Send + Sync + 'static>(site: Option<PathBuf>) -> Router<S> {
     Router::new()
         .route("/docs", get(home))
+        // The home page's data for Next's client-side navigation, beside it rather than under it.
+        .route("/docs.txt", get(home_data))
         .route("/docs/", get(|| async { Redirect::permanent("/docs") }))
         .route("/docs/{*path}", get(page))
+        .with_state(Site(site.map(Arc::new)))
+        // Pages, scripts and the search index (megabytes of JSON) shrink several times over.
+        .layer(CompressionLayer::new())
 }
 
-/// The docs' pages may run only their own script and load only their own styles and fonts, and
-/// can't be framed.
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; \
-    img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
-    form-action 'none'";
+/// The site is static and ours, but Next puts its data in inline scripts and styles. Nothing
+/// else may run, load from another host, or frame a page.
+const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
+    style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; \
+    connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
-fn respond(content_type: &'static str, body: impl Into<String>, cache: &'static str) -> Response {
-    let mut res = (StatusCode::OK, body.into()).into_response();
+/// Pages are checked on every visit (cheap: the files carry Last-Modified), so a deploy's new
+/// pages, and the hashed assets they name, are seen at once.
+const PAGE_CACHE: &str = "no-cache";
+const ASSET_CACHE: &str = "public, max-age=31536000, immutable";
+
+fn headers(res: &mut Response, cache: &'static str) {
+    let html = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
     let h = res.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-    if content_type.starts_with("text/html") {
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    if html {
         h.insert(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(CSP),
         );
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-        // Fetch a docs page before its link is clicked (html::SPECULATION).
+        // Agents find the Markdown and the index from any page.
         h.insert(
-            "speculation-rules",
-            HeaderValue::from_static("\"/docs/assets/speculation.json\""),
+            header::LINK,
+            HeaderValue::from_static("</docs/llms.txt>; rel=\"alternate\"; type=\"text/plain\""),
         );
     }
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    // Agents find the Markdown and the index from any page.
-    h.insert(
-        header::LINK,
-        HeaderValue::from_static("</docs/llms.txt>; rel=\"alternate\"; type=\"text/plain\""),
-    );
+}
+
+fn text(content_type: &'static str, body: String) -> Response {
+    let mut res = (StatusCode::OK, body).into_response();
+    res.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers(&mut res, PAGE_CACHE);
     res
 }
 
-const PAGE_CACHE: &str = "public, max-age=300";
-
-async fn home() -> Response {
-    respond(
-        "text/html; charset=utf-8",
-        html::home(pages::docs()),
-        PAGE_CACHE,
-    )
+async fn home(State(site): State<Site>, req: Request) -> Response {
+    serve_page(&site, "", req).await
 }
 
-async fn page(Path(path): Path<String>) -> Response {
+async fn home_data(State(site): State<Site>, req: Request) -> Response {
+    let Some(root) = &site.0 else {
+        return not_built();
+    };
+    let file = root.join("docs.txt");
+    if !file.is_file() {
+        return not_found(&site, req).await;
+    }
+    send(&file, PAGE_CACHE, StatusCode::OK, req).await
+}
+
+async fn page(State(site): State<Site>, Path(path): Path<String>, req: Request) -> Response {
     let docs = pages::docs();
     match path.as_str() {
-        "llms.txt" => return respond("text/plain; charset=utf-8", docs.llms_txt(), PAGE_CACHE),
-        "llms-full.txt" => {
-            return respond("text/plain; charset=utf-8", docs.llms_full(), PAGE_CACHE);
-        }
-        "search.json" => return respond("application/json", docs.search_json(), PAGE_CACHE),
-        "assets/docs.css" => {
-            return respond(
-                "text/css; charset=utf-8",
-                html::CSS,
-                "public, max-age=31536000, immutable",
-            );
-        }
-        "assets/speculation.json" => {
-            return respond(
-                "application/speculationrules+json",
-                html::SPECULATION,
-                "public, max-age=3600",
-            );
-        }
-        "assets/docs.js" => {
-            return respond(
-                "text/javascript; charset=utf-8",
-                html::JS,
-                "public, max-age=31536000, immutable",
-            );
-        }
+        "llms.txt" => return text("text/plain; charset=utf-8", docs.llms_txt()),
+        "llms-full.txt" => return text("text/plain; charset=utf-8", docs.llms_full()),
         _ => {}
-    }
-    if let Some(name) = path.strip_prefix("assets/fonts/")
-        && let Some((_, bytes)) = html::FONTS.iter().find(|(n, _)| *n == name)
-    {
-        let mut res = (StatusCode::OK, *bytes).into_response();
-        let h = res.headers_mut();
-        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("font/woff2"));
-        h.insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=31536000, immutable"),
-        );
-        return res;
     }
     let trimmed = path.trim_end_matches('/');
     if let Some(md) = trimmed.strip_suffix(".md") {
         return match docs.markdown(md) {
-            Some(text) => respond("text/markdown; charset=utf-8", text, PAGE_CACHE),
-            None => not_found(),
+            Some(body) => text("text/markdown; charset=utf-8", body),
+            None => not_found(&site, req).await,
         };
     }
-    match docs.get(trimmed) {
-        Some(p) => respond("text/html; charset=utf-8", html::page(docs, p), PAGE_CACHE),
-        None => not_found(),
+    serve_page(&site, trimmed, req).await
+}
+
+/// `path` under `/docs` (`""` for `/docs` itself) as a file of the built site: Next's assets
+/// (`_next/…`, asked for under `/docs` by its asset prefix), a file the export wrote under
+/// `docs/` (the search index, a page's data), or a page's `.html`.
+fn resolve(root: &FsPath, path: &str) -> Option<(PathBuf, &'static str)> {
+    if path.is_empty() {
+        return Some((root.join("docs.html"), PAGE_CACHE)).filter(|(p, _)| p.is_file());
+    }
+    let safe = path
+        .split('/')
+        .all(|s| !s.is_empty() && s != "." && s != ".." && !s.contains('\\'));
+    if !safe {
+        return None;
+    }
+    if path.starts_with("_next/") {
+        let file = root.join(path);
+        let cache = if path.starts_with("_next/static/") {
+            ASSET_CACHE
+        } else {
+            PAGE_CACHE
+        };
+        return file.is_file().then_some((file, cache));
+    }
+    let file = root.join("docs").join(path);
+    if file.is_file() {
+        return Some((file, PAGE_CACHE));
+    }
+    let html = root.join("docs").join(format!("{path}.html"));
+    html.is_file().then_some((html, PAGE_CACHE))
+}
+
+async fn serve_page(site: &Site, path: &str, req: Request) -> Response {
+    let Some(root) = &site.0 else {
+        return not_built();
+    };
+    match resolve(root, path) {
+        Some((file, cache)) => send(&file, cache, StatusCode::OK, req).await,
+        None => not_found(site, req).await,
     }
 }
 
-fn not_found() -> Response {
-    let mut res = respond(
-        "text/html; charset=utf-8",
-        html::not_found(pages::docs()),
-        "no-store",
-    );
-    *res.status_mut() = StatusCode::NOT_FOUND;
+async fn send(file: &FsPath, cache: &'static str, status: StatusCode, req: Request) -> Response {
+    match ServeFile::new(file).oneshot(req).await {
+        Ok(res) => {
+            let mut res = res.map(Body::new);
+            if res.status().is_success() && status != StatusCode::OK {
+                *res.status_mut() = status;
+            }
+            headers(&mut res, cache);
+            res
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn not_found(site: &Site, req: Request) -> Response {
+    if let Some(root) = &site.0 {
+        let page = root.join("404.html");
+        if page.is_file() {
+            return send(&page, "no-store", StatusCode::NOT_FOUND, req).await;
+        }
+    }
+    let mut res = (StatusCode::NOT_FOUND, "No such docs page.\n").into_response();
+    headers(&mut res, "no-store");
+    res
+}
+
+fn not_built() -> Response {
+    let mut res = (
+        StatusCode::NOT_FOUND,
+        "Floor's docs site isn't built here: run `bun install && bun run build` in site/app and set \
+         server.docs_dir to site/app/out. The Markdown answers already: /docs/llms.txt.\n",
+    )
+        .into_response();
+    headers(&mut res, "no-store");
     res
 }
 
@@ -149,95 +207,164 @@ pub fn page_markdown(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::Body;
     use http_body_util::BodyExt;
-    use tower::ServiceExt;
 
-    async fn get(path: &str) -> (StatusCode, String, String) {
-        let app: Router = router();
+    async fn get_from(site: Option<PathBuf>, path: &str) -> (StatusCode, Response) {
+        let app: Router = router(site);
         let res = app
             .oneshot(axum::http::Request::get(path).body(Body::empty()).unwrap())
             .await
             .unwrap();
-        let status = res.status();
-        let ct = res
-            .headers()
+        (res.status(), res)
+    }
+
+    async fn body(res: Response) -> String {
+        let b = res.into_body().collect().await.unwrap().to_bytes();
+        String::from_utf8_lossy(&b).into_owned()
+    }
+
+    fn ct(res: &Response) -> String {
+        res.headers()
             .get(header::CONTENT_TYPE)
             .map(|v| v.to_str().unwrap().to_owned())
-            .unwrap_or_default();
-        let body = res.into_body().collect().await.unwrap().to_bytes();
-        (status, ct, String::from_utf8_lossy(&body).into_owned())
+            .unwrap_or_default()
+    }
+
+    /// A built site in miniature: what `next build` writes to `out/`.
+    fn fake_site() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "floor-docs-site-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let files = [
+            ("docs.html", "<!doctype html><title>home</title>"),
+            ("docs.txt", "home payload"),
+            ("docs/start/install/__next.docs.txt", "segment"),
+            (
+                "docs/start/install.html",
+                "<!doctype html><title>install</title>",
+            ),
+            ("docs/start/install.txt", "rsc payload"),
+            (
+                "docs/search.json",
+                "[\"floor\", \"floor\", \"floor\", \"floor\", \"floor\", \"floor\", \"floor\"]",
+            ),
+            ("_next/static/chunks/app.js", "console.log(1)"),
+            ("404.html", "<!doctype html><title>lost</title>"),
+        ];
+        for (p, t) in files {
+            let f = root.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, t).unwrap();
+        }
+        root
     }
 
     #[tokio::test]
-    async fn every_page_in_the_sidebar_serves_as_html_and_markdown() {
+    async fn every_page_in_the_sidebar_serves_as_markdown() {
         let docs = pages::docs();
         assert!(!docs.sections.is_empty());
         for s in &docs.sections {
             for p in &s.pages {
-                let (status, ct, body) = get(&format!("/docs/{p}")).await;
-                assert_eq!(status, StatusCode::OK, "/docs/{p}");
-                assert!(ct.starts_with("text/html"));
+                let (status, res) = get_from(None, &format!("/docs/{p}.md")).await;
+                assert_eq!(status, StatusCode::OK, "/docs/{p}.md");
+                assert!(ct(&res).starts_with("text/markdown"));
                 let title = &docs.get(p).unwrap().title;
-                assert!(
-                    body.contains(&html::escape(title)),
-                    "/docs/{p} shows its title"
-                );
-                let (status, ct, md) = get(&format!("/docs/{p}.md")).await;
-                assert_eq!(status, StatusCode::OK);
-                assert!(ct.starts_with("text/markdown"));
-                assert!(md.starts_with(&format!("# {title}")));
+                assert!(body(res).await.starts_with(&format!("# {title}")));
             }
         }
-        let (status, _, home) = get("/docs").await;
+        let (status, res) = get_from(None, "/docs/index.md").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(home.contains("llms.txt"));
-        assert_eq!(get("/docs/no/such/page").await.0, StatusCode::NOT_FOUND);
-        assert_eq!(get("/docs/no-such.md").await.0, StatusCode::NOT_FOUND);
+        assert!(!body(res).await.contains("<Card"), "MDX reads as Markdown");
+        assert_eq!(
+            get_from(None, "/docs/no-such.md").await.0,
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[tokio::test]
-    async fn pages_load_only_from_floor_and_fetch_ahead() {
-        // Fonts come from floord, never another host a page would wait on.
-        let (_, _, home) = get("/docs").await;
-        assert!(!home.contains("googleapis") && !home.contains("gstatic"));
-        for (name, bytes) in html::FONTS {
-            let (status, ct, _) = get(&format!("/docs/assets/fonts/{name}")).await;
-            assert_eq!(status, StatusCode::OK, "{name}");
-            assert_eq!(ct, "font/woff2");
-            assert!(bytes.starts_with(b"wOF2"), "{name} is a woff2 file");
-            assert!(html::CSS.contains(&format!("/docs/assets/fonts/{name}")));
-        }
-        assert_eq!(
-            get("/docs/assets/fonts/nope.woff2").await.0,
-            StatusCode::NOT_FOUND
-        );
-        // Pages name their speculation rules, which are valid JSON.
-        let app: Router = router();
-        let res = app
+    async fn pages_come_from_the_built_site() {
+        let site = fake_site();
+        let s = Some(site.clone());
+        let (status, res) = get_from(s.clone(), "/docs").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(ct(&res).starts_with("text/html"));
+        let csp = res.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(csp.contains("frame-ancestors 'none'") && csp.contains("connect-src 'self'"));
+        assert!(body(res).await.contains("home"));
+
+        let (status, res) = get_from(s.clone(), "/docs/start/install").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body(res).await.contains("install"));
+        // Next's client fetches a page's data next to it.
+        let (status, res) = get_from(s.clone(), "/docs/start/install.txt").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body(res).await, "rsc payload");
+        let (status, res) = get_from(s.clone(), "/docs.txt").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body(res).await, "home payload");
+        // A page's directory of segment data doesn't stand in for the page.
+        let (status, res) = get_from(s.clone(), "/docs/start/install/__next.docs.txt").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body(res).await, "segment");
+        let (status, res) = get_from(s.clone(), "/docs/search.json").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(ct(&res).starts_with("application/json"));
+        // Sent gzipped to browsers that take it.
+        let res = router::<()>(s.clone())
             .oneshot(
-                axum::http::Request::get("/docs")
+                axum::http::Request::get("/docs/search.json")
+                    .header(header::ACCEPT_ENCODING, "gzip")
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(
-            res.headers()["speculation-rules"],
-            "\"/docs/assets/speculation.json\""
-        );
-        let (status, ct, rules) = get("/docs/assets/speculation.json").await;
+        assert_eq!(res.headers()[header::CONTENT_ENCODING], "gzip");
+        // Hashed assets are kept for a year.
+        let (status, res) = get_from(s.clone(), "/docs/_next/static/chunks/app.js").await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(ct, "application/speculationrules+json");
-        let rules: serde_json::Value = serde_json::from_str(&rules).unwrap();
-        assert!(rules["prefetch"].is_array() && rules["prerender"].is_array());
+        assert_eq!(res.headers()[header::CACHE_CONTROL], ASSET_CACHE);
+        // The Markdown still comes from floord itself.
+        let (status, res) = get_from(s.clone(), "/docs/start/install.md").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(ct(&res).starts_with("text/markdown"));
+
+        let (status, res) = get_from(s.clone(), "/docs/no/such/page").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body(res).await.contains("lost"));
+        for bad in [
+            "/docs/../Cargo.toml",
+            "/docs/%2e%2e/404.html",
+            "/docs/start//install",
+        ] {
+            assert_eq!(
+                get_from(s.clone(), bad).await.0,
+                StatusCode::NOT_FOUND,
+                "{bad}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(site);
+    }
+
+    #[tokio::test]
+    async fn without_the_site_pages_say_how_to_build_it() {
+        let (status, res) = get_from(None, "/docs/start/install").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body(res).await.contains("bun run build"));
     }
 
     #[tokio::test]
     async fn agents_get_an_index_and_everything() {
-        let (status, ct, llms) = get("/docs/llms.txt").await;
+        let (status, res) = get_from(None, "/docs/llms.txt").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(ct.starts_with("text/plain"));
+        assert!(ct(&res).starts_with("text/plain"));
+        let llms = body(res).await;
         assert!(llms.starts_with("# Floor"));
         let docs = pages::docs();
         for s in &docs.sections {
@@ -246,22 +373,24 @@ mod tests {
                 assert!(llms.contains(&format!("/docs/{p}.md")), "{p} in llms.txt");
             }
         }
-        let (_, _, full) = get("/docs/llms-full.txt").await;
-        assert!(full.len() > llms.len());
-        let (_, ct, idx) = get("/docs/search.json").await;
-        assert_eq!(ct, "application/json");
-        let v: serde_json::Value = serde_json::from_str(&idx).unwrap();
-        assert!(v.as_array().unwrap().len() > 3);
+        let (_, res) = get_from(None, "/docs/llms-full.txt").await;
+        assert!(body(res).await.len() > llms.len());
     }
 
     #[test]
     fn links_between_pages_reach_a_page_and_its_heading() {
         let docs = pages::docs();
-        let specials = ["llms.txt", "llms-full.txt", "search.json"];
+        let specials = ["llms.txt", "llms-full.txt"];
         let mut broken = Vec::new();
         for p in docs.home().into_iter().chain(docs.ordered()) {
-            for part in p.html.split("href=\"").skip(1) {
-                let href = &part[..part.find('"').unwrap_or(0)];
+            let hrefs = pulldown_cmark::Parser::new(&p.body).filter_map(|e| match e {
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. }) => {
+                    Some(dest_url.to_string())
+                }
+                _ => None,
+            });
+            for href in hrefs {
+                let href = href.as_str();
                 let (target, anchor) = match href.split_once('#') {
                     Some((t, a)) => (t, Some(a)),
                     None => (href, None),

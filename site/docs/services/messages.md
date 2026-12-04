@@ -1,7 +1,7 @@
-+++
-title = "Email, WhatsApp and push"
-description = "Send email, WhatsApp messages and push notifications from a backend with one call, using templates in English and Urdu."
-+++
+---
+title: "Email, WhatsApp and push"
+description: "Send email, WhatsApp messages and push notifications from a backend with one call, using templates in English and Urdu."
+---
 
 This page shows how a backend sends a message through Floor, how templates work, and what has to be set up first for each channel. You need a backend (see [Your first backend](/docs/start/first-backend)) and, for each channel, the setup in its section below.
 
