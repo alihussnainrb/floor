@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type * as React from 'react'
 
 import { api, configureApi } from '@/lib/api'
@@ -25,6 +25,23 @@ function writeStored(token: string | null, remember: boolean) {
   } catch {
     // storage unavailable (private mode): the token lives in memory for this tab only
   }
+}
+
+// While someone is signed in, this cookie tells floord to answer / with the console rather than
+// the public landing page. It's only a hint (no secret): the console still needs the token.
+const HINT = 'floor_console'
+
+function writeHint(on: boolean) {
+  let remembered = false
+  try {
+    remembered = localStorage.getItem(KEY) !== null
+  } catch {
+    // storage unavailable: a cookie for this browser session
+  }
+  const secure = location.protocol === 'https:' ? '; Secure' : ''
+  document.cookie = on
+    ? `${HINT}=1; Path=/; SameSite=Lax${remembered ? '; Max-Age=31536000' : ''}${secure}`
+    : `${HINT}=; Path=/; Max-Age=0; SameSite=Lax${secure}`
 }
 
 interface AuthState {
@@ -55,6 +72,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     writeStored(next, remember)
     setToken(next)
   }, [])
+
+  useEffect(() => writeHint(token !== null), [token])
 
   // Keep the API client in step with the current token during render, so the first
   // queries after sign-in already carry it. A 401 means the token is dead: just forget it.

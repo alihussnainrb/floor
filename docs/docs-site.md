@@ -1,4 +1,4 @@
-# The public docs (floor.inlights.ai/docs)
+# The public site: the landing page and the docs (floor.inlights.ai)
 
 Floor's guides and reference for product developers and their AI agents, public, served by
 floord itself. Two parts read the same pages:
@@ -60,7 +60,24 @@ too: the `.md` version keeps cards (as a list) and callouts (as quotes) and drop
 
 The docs are public: no secrets, server addresses or customer data.
 
-## The site
+## The landing page (`/`)
+
+The same app builds the landing page, `site/app/app/(home)/page.tsx`, to `out/index.html`. floord
+gives it to `GET /` from anyone not signed in to the console (`floor_docs::landing`); everyone
+else gets the console there. The console's sign-in is a token in the browser's storage, which
+floord can't see, so the console sets a cookie, `floor_console=1`, while someone is signed in
+(`console/src/lib/auth.tsx`). It's only a hint: it picks the page, and the console still needs
+its token. `/` varies by that cookie and is checked on every visit, so neither page is kept in
+place of the other.
+
+The page was built from the approved design (artifact H6MFY79v6tR6jrXXy7UyCK): its sections are
+in `components/landing/` (`sections.tsx` and `mocks.tsx` came from the design's HTML; `nav.tsx`,
+`ways.tsx` and `more.tsx` are written by hand), its products and links in `data.ts`, and its
+styles in `landing.css`, all under `.f-lp`. Its links are plain `<a>`s: the docs and the console
+are other pages, not routes of this one. "Start a project" goes to the console's `/new`, which
+asks for sign-in first.
+
+## The docs site
 
 `site/app` is Fumadocs' Notebook layout with the navigation on top: Floor's logo, search,
 Guides, Reference, llms.txt and the console; the sidebar from `meta.json`; "On this page" on the

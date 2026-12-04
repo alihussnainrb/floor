@@ -1,4 +1,5 @@
-//! Floor's public docs, at `/docs` on floord's own hostname (no sign-in).
+//! Floor's public site on floord's own hostname (no sign-in): the docs at `/docs`, and the
+//! landing page at `/` for anyone not signed in to the console ([`landing`]).
 //!
 //! The pages are Markdown (and MDX) under `site/docs/`, built into floord, each with a YAML front
 //! matter (`title`, `description`); `site/docs/meta.json` orders them into sections. People read
@@ -19,10 +20,11 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use tower::ServiceExt;
+use tower::{ServiceBuilder, ServiceExt};
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeFile;
 
@@ -162,8 +164,50 @@ async fn serve_page(site: &Site, path: &str, req: Request) -> Response {
     }
 }
 
+/// The cookie the console sets while someone is signed in to it (`console/src/lib/auth.tsx`).
+/// It's a hint, not a credential: all it decides is whether `/` shows the landing page or the
+/// console, which still asks for its own token.
+pub const CONSOLE_HINT: &str = "floor_console";
+
+fn signed_in(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .any(|c| c.trim().strip_prefix(CONSOLE_HINT) == Some("=1"))
+}
+
+/// Middleware for floord's whole router: `GET /` from someone not signed in to the console gets
+/// the landing page (the built site's `index.html`). Everything else goes on, to the console.
+pub async fn landing(
+    State(site): State<Option<Arc<PathBuf>>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let home = req.uri().path() == "/" && matches!(*req.method(), Method::GET | Method::HEAD);
+    let page = site.map(|root| root.join("index.html"));
+    let Some(page) = page.filter(|p| home && p.is_file()) else {
+        return next.run(req).await;
+    };
+    let mut res = if signed_in(req.headers()) {
+        next.run(req).await
+    } else {
+        send(&page, PAGE_CACHE, StatusCode::OK, req).await
+    };
+    // One URL, two pages: browsers keep each by the cookie and check it on every visit, so a
+    // console page kept from before doesn't stand in for the landing page, or the other way.
+    let h = res.headers_mut();
+    h.insert(header::VARY, HeaderValue::from_static("Cookie"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(PAGE_CACHE));
+    res
+}
+
 async fn send(file: &FsPath, cache: &'static str, status: StatusCode, req: Request) -> Response {
-    match ServeFile::new(file).oneshot(req).await {
+    let files = ServiceBuilder::new()
+        .layer(CompressionLayer::new())
+        .service(ServeFile::new(file));
+    match files.oneshot(req).await {
         Ok(res) => {
             let mut res = res.map(Body::new);
             if res.status().is_success() && status != StatusCode::OK {
@@ -240,6 +284,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let files = [
             ("docs.html", "<!doctype html><title>home</title>"),
+            ("index.html", "<!doctype html><title>landing</title>"),
             ("docs.txt", "home payload"),
             ("docs/start/install/__next.docs.txt", "segment"),
             (
@@ -282,6 +327,46 @@ mod tests {
             get_from(None, "/docs/no-such.md").await.0,
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[tokio::test]
+    async fn signed_out_visitors_get_the_landing_page_at_the_root() {
+        let site = Some(Arc::new(fake_site()));
+        let app = || {
+            Router::new()
+                .route("/", get(|| async { "console" }))
+                .route("/projects", get(|| async { "console" }))
+                .layer(axum::middleware::from_fn_with_state(site.clone(), landing))
+        };
+        let visit = |path: &str, cookie: Option<&str>| {
+            let mut req = axum::http::Request::get(path);
+            if let Some(c) = cookie {
+                req = req.header(header::COOKIE, c);
+            }
+            app().oneshot(req.body(Body::empty()).unwrap())
+        };
+        let res = visit("/", None).await.unwrap();
+        assert_eq!(res.headers()[header::VARY], "Cookie");
+        assert!(body(res).await.contains("landing"));
+        let res = visit("/", Some("theme=dark; floor_console=1"))
+            .await
+            .unwrap();
+        assert_eq!(body(res).await, "console");
+        // Only the root: the console's own pages stay the console's.
+        let res = visit("/projects", None).await.unwrap();
+        assert_eq!(body(res).await, "console");
+        // A hint that isn't "1" doesn't count.
+        let res = visit("/", Some("floor_console=0")).await.unwrap();
+        assert!(body(res).await.contains("landing"));
+        // Without a built site, the console answers.
+        let bare = Router::new()
+            .route("/", get(|| async { "console" }))
+            .layer(axum::middleware::from_fn_with_state(None, landing));
+        let res = bare
+            .oneshot(axum::http::Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(body(res).await, "console");
     }
 
     #[tokio::test]

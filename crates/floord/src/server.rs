@@ -238,6 +238,11 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         }
         None => router,
     };
+    // Visitors who aren't signed in to the console see the landing page at / instead.
+    let router = router.layer(middleware::from_fn_with_state(
+        parts.docs_dir.clone().map(std::sync::Arc::new),
+        floor_docs::landing,
+    ));
     // A deployed site's hostname is answered before anything else sees the request.
     let router = router.layer(middleware::from_fn_with_state(
         parts.deploys,

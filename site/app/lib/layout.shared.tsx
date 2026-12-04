@@ -18,7 +18,7 @@ export function baseOptions(): BaseLayoutProps {
       { text: 'Guides', url: '/docs/start/what-floor-is', active: 'none' },
       { text: 'Reference', url: '/docs/reference/crate', active: 'none' },
       { text: 'llms.txt', url: '/docs/llms.txt', external: true },
-      { type: 'button', text: 'Console', url: '/', external: true },
+      { type: 'button', text: 'Console', url: '/login', external: true },
     ],
   };
 }

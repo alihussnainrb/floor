@@ -1,0 +1,37 @@
+import type { Metadata } from 'next';
+import { Changelog, Footer, Products } from '@/components/landing/more';
+import { Nav } from '@/components/landing/nav';
+import { Close, DevicesAndHow, Faq, Hero, Run, Safe } from '@/components/landing/sections';
+import { Ways } from '@/components/landing/ways';
+import '@/components/landing/landing.css';
+
+export const metadata: Metadata = {
+  title: { absolute: 'Floor · the floor your connected products stand on' },
+  description:
+    'Devices, telemetry, rules, firmware, users, a database and messages for every product you make. Hosted by InLights, or on your own server.',
+};
+
+// floord shows this at / to visitors who aren't signed in to the console.
+export default function Landing() {
+  return (
+    <div className="f-lp">
+      <Nav />
+      <main className="f-frame">
+        <Hero />
+        <Ways />
+        <DevicesAndHow />
+        <Products />
+        <Safe />
+        <Run />
+        <Changelog />
+        <Faq />
+        <Close />
+        <Footer />
+      </main>
+      <div className="f-legal">
+        <span>© 2026 InLights</span>
+        <span>floor.inlights.ai</span>
+      </div>
+    </div>
+  );
+}

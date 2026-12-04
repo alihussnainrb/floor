@@ -1,6 +1,7 @@
-# Floor docs site
+# Floor's public site
 
-The site people read at floor.inlights.ai/docs, built with [Fumadocs](https://fumadocs.dev) on
+The landing page (`/`, `app/(home)`, in `components/landing`) and the docs people read at
+floor.inlights.ai/docs, built with [Fumadocs](https://fumadocs.dev) on
 Next.js as static files. The pages themselves are `../docs` (Markdown and MDX, ordered by
 `../docs/meta.json`); floord serves this site's build and, from the same pages, the `.md`
 versions, llms.txt and MCP search. See `docs/docs-site.md` at the repo root.
