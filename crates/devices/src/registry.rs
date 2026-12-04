@@ -49,6 +49,7 @@ struct DeviceRow {
     client_ip: Option<String>,
     health: Option<Json<serde_json::Value>>,
     health_at: Option<OffsetDateTime>,
+    type_version: Option<i32>,
 }
 
 impl From<DeviceRow> for Device {
@@ -78,6 +79,7 @@ impl From<DeviceRow> for Device {
             client_ip: r.client_ip,
             health: r.health.map(|h| h.0),
             health_at: r.health_at,
+            type_version: r.type_version,
         }
     }
 }
@@ -89,7 +91,7 @@ macro_rules! select_devices {
                     d.labels, d.claim_code_hint, d.claim_code_id IS NOT NULL AS claim_code_registered,
                     d.firmware_version, d.claimed_at, d.approved_at, d.approved_by, d.last_token_at,
                     d.token_count, d.online, d.connected_at, d.last_seen_at, d.client_ip,
-                    d.health, d.health_at
+                    d.health, d.health_at, d.type_version
              FROM devices.devices d JOIN core.projects p ON p.id = d.project_id ",
             $tail
         )

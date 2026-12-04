@@ -11,6 +11,10 @@
 pub mod codes;
 pub mod control;
 pub mod http;
+pub mod iot;
 pub mod presence;
 pub mod protocol;
+pub mod query;
 pub mod registry;
+pub mod telemetry;
+pub mod types;

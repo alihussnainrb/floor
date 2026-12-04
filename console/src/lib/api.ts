@@ -564,6 +564,164 @@ export interface Device {
   client_ip: string | null
   health: Record<string, unknown> | null
   health_at: string | null
+  /** The version of its type's definition the device says it speaks. */
+  type_version: number | null
+}
+
+// --- device types and telemetry ---
+
+export type FieldKind = 'float' | 'int' | 'counter' | 'bool'
+
+export interface TelemetryField {
+  name: string
+  unit?: string
+  type: FieldKind
+  expect?: [number, number]
+  expect_on?: [number, number]
+  expect_off?: [number, number]
+  alert_over?: number
+  alert_under?: number
+  alert_for_secs?: number
+  from?: string
+  mul?: number
+  div?: number
+  renamed_from?: string
+  note?: string
+}
+
+export type SettingKind = 'bool' | 'int' | 'float' | 'string' | 'duration' | 'schedule' | 'enum'
+
+export interface SettingDef {
+  name: string
+  type: SettingKind
+  default?: unknown
+  range?: [unknown, unknown]
+  values?: string[]
+  note?: string
+}
+
+export interface CommandArg {
+  name: string
+  type: 'int' | 'float' | 'bool' | 'string' | 'duration'
+  min?: number
+  max?: number
+}
+
+export interface CommandDef {
+  name: string
+  args: CommandArg[]
+  timeout_secs?: number
+  retries?: number
+  confirm: boolean
+  note?: string
+}
+
+export interface TypeDefinition {
+  name: string
+  version: number
+  description: string
+  telemetry: TelemetryField[]
+  settings: SettingDef[]
+  commands: CommandDef[]
+}
+
+export type TypeChange = 'first' | 'compatible' | 'breaking'
+
+export interface DeviceType {
+  slug: string
+  name: string
+  description: string
+  version: number
+  fields: number
+  settings: number
+  commands: number
+  devices: number
+  published_at: string
+  published_by: string
+}
+
+export interface TypeVersion {
+  version: number
+  change: TypeChange
+  changes: string[]
+  published_by: string
+  published_at: string
+  devices: number
+}
+
+export interface DeviceTypeDetail {
+  slug: string
+  definition: TypeDefinition
+  source: string
+  versions: TypeVersion[]
+  devices: number
+  devices_unversioned: number
+  now: { field: string; median: number; devices: number }[]
+}
+
+export interface TypeCheck {
+  definition: TypeDefinition
+  change: TypeChange
+  changes: string[]
+  devices_behind: number
+}
+
+export type Aggregate = 'avg' | 'min' | 'max' | 'sum' | 'count'
+
+export interface TelemetryQuery {
+  field: string
+  agg?: Aggregate
+  /** `type`, `device` or `label:<key>`. */
+  group_by?: string
+  type?: string
+  labels?: Record<string, string>
+  devices?: string[]
+  range?: '1h' | '6h' | '24h' | '7d' | '30d'
+  compare_usual?: boolean
+}
+
+export interface GroupNow {
+  devices: number
+  reporting: number
+  avg: number | null
+  min: number | null
+  min_device: string | null
+  max: number | null
+  max_device: string | null
+}
+
+export interface TelemetryGroup {
+  key: string
+  points: [number, number][]
+  usual?: [number, number][]
+  vs_usual?: number
+  now: GroupNow
+}
+
+export interface TelemetryResult {
+  field: string
+  unit: string | null
+  agg: Aggregate
+  tier: 'raw' | '5m' | '1h'
+  bucket_secs: number
+  from: string
+  to: string
+  groups: TelemetryGroup[]
+  sql: string
+  took_ms: number
+}
+
+export interface TelemetryCatalog {
+  fields: { name: string; unit: string | null; type: FieldKind; types: string[] }[]
+  types: { slug: string; name: string }[]
+  label_keys: string[]
+}
+
+export interface TelemetryRetention {
+  raw_days: number
+  rollup_days: number
+  hourly_days: number | null
+  updated_by?: string
 }
 
 export interface ConfigSetting {
@@ -1116,6 +1274,29 @@ export const api = {
     ),
   deleteClaimCode: (slug: string, id: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/claim-codes/${enc(id)}`),
+  deviceTypes: (slug: string) =>
+    request<DeviceType[]>('GET', `/v1/projects/${enc(slug)}/device-types`),
+  deviceType: (slug: string, kind: string) =>
+    request<DeviceTypeDetail>('GET', `/v1/projects/${enc(slug)}/device-types/${enc(kind)}`),
+  checkDeviceType: (slug: string, kind: string, source: string) =>
+    request<TypeCheck>('POST', `/v1/projects/${enc(slug)}/device-types/${enc(kind)}/check`, { source }),
+  publishDeviceType: (slug: string, kind: string, source: string) =>
+    request<DeviceTypeDetail>('PUT', `/v1/projects/${enc(slug)}/device-types/${enc(kind)}`, { source }),
+  deleteDeviceType: (slug: string, kind: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/device-types/${enc(kind)}`),
+  deviceTypeSource: (slug: string, kind: string, version: number) =>
+    request<{ source: string }>(
+      'GET',
+      `/v1/projects/${enc(slug)}/device-types/${enc(kind)}/versions/${version}`,
+    ),
+  telemetryCatalog: (slug: string) =>
+    request<TelemetryCatalog>('GET', `/v1/projects/${enc(slug)}/telemetry/catalog`),
+  telemetryQuery: (slug: string, q: TelemetryQuery) =>
+    request<TelemetryResult>('POST', `/v1/projects/${enc(slug)}/telemetry/query`, q),
+  telemetryRetention: (slug: string) =>
+    request<TelemetryRetention>('GET', `/v1/projects/${enc(slug)}/telemetry/retention`),
+  setTelemetryRetention: (slug: string, body: TelemetryRetention) =>
+    request<TelemetryRetention>('PUT', `/v1/projects/${enc(slug)}/telemetry/retention`, body),
   databaseServer: () => request<DatabaseServer>('GET', '/v1/databases'),
   createDatabase: (slug: string, body: CreateDatabase) =>
     request<Database>('POST', `/v1/projects/${enc(slug)}/database`, body),

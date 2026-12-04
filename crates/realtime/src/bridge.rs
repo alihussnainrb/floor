@@ -288,6 +288,11 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
         if let Some(data) = &s.data {
             floor_data::ingest::offer(data, project, topic, payload, now);
         }
+        if rest == Some("telemetry")
+            && let Some(t) = &s.telemetry
+        {
+            t.offer(project, hw, payload, now);
+        }
     }
     // Retained messages replayed on (re)connect are old news, not what a device says now.
     match rest {

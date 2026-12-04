@@ -48,7 +48,10 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
       icon: CpuIcon,
       items: [
         { label: 'Devices', to: paths.devices(slug) },
+        { label: 'Types', to: paths.types(slug) },
+        { label: 'Telemetry', to: paths.telemetry(slug) },
         { label: 'Releases', to: paths.releases(slug) },
+        { label: 'Provisioning', to: paths.provisioning(slug) },
         { label: 'Cameras', to: paths.cameras(slug) },
       ],
     },
@@ -111,6 +114,7 @@ export function projectGroups(slug: string, root = slug): NavGroup[] {
       items: [
         { label: 'Logs', to: paths.logs(slug), end: true },
         { label: 'Alerts', to: paths.alerts(slug) },
+        { label: 'Rules', to: paths.rules(slug) },
       ],
     },
     {

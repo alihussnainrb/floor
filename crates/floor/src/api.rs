@@ -495,6 +495,9 @@ pub struct Device {
     pub health: Option<serde_json::Value>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub health_at: Option<OffsetDateTime>,
+    /// The version of its type's definition the device says it speaks (`v` in its telemetry).
+    #[serde(default)]
+    pub type_version: Option<i32>,
 }
 
 /// One setting, desired by Floor and reported by the device.
@@ -692,6 +695,543 @@ pub struct DeviceToken {
     pub mqtt_username: String,
     pub mqtt_topics: String,
     pub media_path: String,
+}
+
+// --- device types ---------------------------------------------------------------------------
+
+/// How a telemetry field's numbers behave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    Float,
+    Int,
+    /// Only goes up; a drop is a reset, flagged rather than stored as a drop.
+    Counter,
+    /// Stored as 1 or 0.
+    Bool,
+}
+
+/// One value a device reports.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TelemetryField {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: FieldKind,
+    /// The healthy range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<[f64; 2]>,
+    /// The healthy range while the device is on, and while it's off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_on: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_off: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_over: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_under: Option<f64>,
+    /// Seconds the value must stay past `alert_over`/`alert_under`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_for_secs: Option<u64>,
+    /// Where in the device's message the value is, as a dotted path, when not at its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Multiply, then divide, what the device sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mul: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub div: Option<f64>,
+    /// The field's old name: devices still sending it are read as this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingKind {
+    Bool,
+    Int,
+    Float,
+    String,
+    Duration,
+    Schedule,
+    Enum,
+}
+
+/// Something Floor asks a device to use, which the device reports back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingDef {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: SettingKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<serde_json::Value>,
+    /// Lowest and highest allowed (numbers, or durations as text like `30s`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[serde_json::Value; 2]>,
+    /// The choices of an `enum`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArgKind {
+    Int,
+    Float,
+    Bool,
+    String,
+    Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandArg {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: ArgKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandDef {
+    pub name: String,
+    #[serde(default)]
+    pub args: Vec<CommandArg>,
+    /// Seconds to wait for the device's answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retries: Option<u32>,
+    /// Ask the operator before sending it.
+    #[serde(default)]
+    pub confirm: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// A device type's definition, as published from its TOML file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypeDefinition {
+    pub name: String,
+    pub version: i32,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub telemetry: Vec<TelemetryField>,
+    #[serde(default)]
+    pub settings: Vec<SettingDef>,
+    #[serde(default)]
+    pub commands: Vec<CommandDef>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypeChange {
+    First,
+    /// Devices on the previous version still fit.
+    Compatible,
+    /// Devices on the previous version send or take something else.
+    Breaking,
+}
+
+/// A device type at a glance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceType {
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub version: i32,
+    pub fields: usize,
+    pub settings: usize,
+    pub commands: usize,
+    /// Devices of this type (any status but revoked).
+    pub devices: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub published_at: OffsetDateTime,
+    pub published_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypeVersion {
+    pub version: i32,
+    pub change: TypeChange,
+    pub changes: Vec<String>,
+    pub published_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub published_at: OffsetDateTime,
+    /// Devices that say they speak this version.
+    pub devices: i64,
+}
+
+/// The fleet's middle value for a field, from each device's latest report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FieldNow {
+    pub field: String,
+    pub median: f64,
+    pub devices: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceTypeDetail {
+    pub slug: String,
+    pub definition: TypeDefinition,
+    pub source: String,
+    /// Newest first.
+    pub versions: Vec<TypeVersion>,
+    pub devices: i64,
+    /// Devices of this type that haven't said which version they speak.
+    pub devices_unversioned: i64,
+    pub now: Vec<FieldNow>,
+}
+
+/// A definition to check or publish, as TOML.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublishType {
+    pub source: String,
+}
+
+/// What publishing would do.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypeCheck {
+    pub definition: TypeDefinition,
+    pub change: TypeChange,
+    pub changes: Vec<String>,
+    /// Devices that speak an older version than this one.
+    pub devices_behind: i64,
+}
+
+// --- telemetry --------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Aggregate {
+    #[default]
+    Avg,
+    Min,
+    Max,
+    Sum,
+    Count,
+}
+
+/// A question about one telemetry field across devices.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TelemetryQuery {
+    pub field: String,
+    #[serde(default)]
+    pub agg: Aggregate,
+    /// `type`, `device`, or `label:<key>` (e.g. `label:area`); none puts every device in one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_by: Option<String>,
+    /// Only devices of this type.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Only devices with all of these labels.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub labels: serde_json::Map<String, serde_json::Value>,
+    /// Only these devices (hardware ids).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+    /// `1h`, `24h`, `7d` or `30d` back from now.
+    #[serde(default = "day")]
+    pub range: String,
+    /// Also compare with the same stretch on the 7 days before (ranges up to 24 hours).
+    #[serde(default)]
+    pub compare_usual: bool,
+}
+
+fn day() -> String {
+    "24h".to_owned()
+}
+
+/// Each group's devices, by their newest reading.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupNow {
+    pub devices: i64,
+    /// Devices that reported in the last 30 minutes.
+    pub reporting: i64,
+    pub avg: Option<f64>,
+    pub min: Option<f64>,
+    pub min_device: Option<String>,
+    pub max: Option<f64>,
+    pub max_device: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetryGroup {
+    pub key: String,
+    /// `[unix seconds, value]`, oldest first.
+    pub points: Vec<(i64, f64)>,
+    /// The same buckets, averaged over the 7 stretches before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usual: Option<Vec<(i64, f64)>>,
+    /// The whole range against the usual, e.g. 0.06 for 6% above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vs_usual: Option<f64>,
+    pub now: GroupNow,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetryResult {
+    pub field: String,
+    pub unit: Option<String>,
+    pub agg: Aggregate,
+    /// `raw`, `5m` or `1h`: what the buckets were read from.
+    pub tier: String,
+    pub bucket_secs: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub from: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    pub groups: Vec<TelemetryGroup>,
+    /// The query Floor ran, with its values filled in, to read or copy.
+    pub sql: String,
+    pub took_ms: u64,
+}
+
+/// What can be asked: fields across the project's types, and the labels devices carry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetryCatalog {
+    pub fields: Vec<CatalogField>,
+    pub types: Vec<CatalogType>,
+    /// Label keys on the project's devices, most used first.
+    pub label_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CatalogField {
+    pub name: String,
+    pub unit: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: FieldKind,
+    /// Type slugs that declare it.
+    pub types: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CatalogType {
+    pub slug: String,
+    pub name: String,
+}
+
+// --- device rules -------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareOp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    /// Outside `[value, value2]`.
+    Outside,
+    /// Inside `[value, value2]`.
+    Inside,
+}
+
+/// What starts a rule: a telemetry field arriving, from one device type or any.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuleTrigger {
+    pub telemetry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_type: Option<String>,
+}
+
+/// What must hold, and for how long, before the rule fires.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuleCondition {
+    pub op: CompareOp,
+    pub value: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value2: Option<f64>,
+    /// Seconds it must keep holding; 0 fires on the first reading.
+    #[serde(default)]
+    pub for_secs: u64,
+    /// Only while this field (or message key) is true; `!name` for while it's false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_if: Option<String>,
+    /// A gap in readings longer than this starts the waiting over; none ignores gaps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_secs: Option<u64>,
+}
+
+/// One alert per device; it clears once the condition has stopped holding this long.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuleGroup {
+    pub clear_after_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RuleAction {
+    /// An alert in the console's inbox, cleared with the rule.
+    OpenAlert {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        severity: Option<AlertSeverity>,
+        /// `{device}`, `{value}`, any field (`{power_w}`) or label (`{site}`) are filled in.
+        title: String,
+    },
+    /// A message through the project's messaging.
+    Notify {
+        channel: Channel,
+        /// A phone number, an email address, or a user's push token, by channel.
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        template: Option<String>,
+    },
+    /// An event to the project's webhook endpoints that subscribe to it.
+    Webhook {
+        #[serde(default = "rule_fired")]
+        event: String,
+    },
+}
+
+fn rule_fired() -> String {
+    "rule.fired".to_owned()
+}
+
+/// A device rule, as its TOML file says it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuleDefinition {
+    pub name: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub severity: AlertSeverity,
+    #[serde(default)]
+    pub description: String,
+    pub trigger: RuleTrigger,
+    pub condition: RuleCondition,
+    pub group: RuleGroup,
+    #[serde(default)]
+    pub actions: Vec<RuleAction>,
+}
+
+/// A rule's definition, from either its TOML or its fields; Floor answers with both.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RuleInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<RuleDefinition>,
+    /// Where the flow editor drew each node (ignored by the engine).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleChecked {
+    pub definition: RuleDefinition,
+    pub source: String,
+    /// Devices it would watch now.
+    pub devices: i64,
+}
+
+/// One time a rule fired for a device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleFiring {
+    pub device: String,
+    pub title: String,
+    pub value: Option<f64>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub since: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub fired_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub cleared_at: Option<OffsetDateTime>,
+    /// What each action did, e.g. `alert opened`, `whatsapp sent`, `webhook: 2 endpoints`.
+    pub actions: Vec<String>,
+    /// Labels of the device (its site, area…).
+    pub labels: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleSummary {
+    pub name: String,
+    pub enabled: bool,
+    pub severity: AlertSeverity,
+    pub description: String,
+    pub trigger: RuleTrigger,
+    pub version: i32,
+    pub firing: i64,
+    pub fired_30d: i64,
+    pub updated_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleVersion {
+    pub version: i32,
+    pub changed_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub changed_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleDetail {
+    pub definition: RuleDefinition,
+    pub source: String,
+    pub layout: serde_json::Value,
+    pub version: i32,
+    pub updated_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+    /// Devices it watches now, and their readings of the trigger field in the last day.
+    pub devices: i64,
+    pub readings_24h: i64,
+    /// Open now.
+    pub firing: Vec<RuleFiring>,
+    /// The last 30 days, newest first (at most 50).
+    pub recent: Vec<RuleFiring>,
+    pub fired_30d: i64,
+    pub versions: Vec<RuleVersion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleTest {
+    #[serde(flatten)]
+    pub rule: RuleInput,
+    /// How far back to replay: 24 (default) or 168 hours.
+    #[serde(default)]
+    pub hours: Option<u32>,
+}
+
+/// What a rule would have done over stored readings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleTestResult {
+    pub hours: u32,
+    pub devices: i64,
+    pub readings: i64,
+    /// The readings were more than the replay reads; the oldest were left out.
+    pub truncated: bool,
+    pub took_ms: u64,
+    /// Each time it would have fired.
+    pub fires: Vec<RuleFiring>,
+    /// Devices firing, per slice of the range (48 slices).
+    pub timeline: Vec<(i64, i64)>,
+}
+
+/// How long a project keeps telemetry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetryRetention {
+    /// Every reading as the device sent it, 1-90 days.
+    pub raw_days: i32,
+    /// 5-minute rollups (avg, min, max, count per device), 7-1830 days.
+    pub rollup_days: i32,
+    /// Hourly rollups; `None` keeps them forever.
+    pub hourly_days: Option<i32>,
+    #[serde(default)]
+    pub updated_by: String,
 }
 
 // --- data: project databases and caches --------------------------------------------------------

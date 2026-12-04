@@ -1,0 +1,328 @@
+//! Device types and typed telemetry against a real Postgres (`DATABASE_URL`).
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use floor::api::CreateProject;
+use floor_core::{MIGRATOR, SecretBox};
+use floor_devices::iot::{IotState, operator_router};
+use floor_devices::telemetry::Telemetry;
+use floor_identity::{AdminToken, IdentityState, require_operator};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use time::OffsetDateTime;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const ADMIN: &str = "test-admin-token-test-admin-token-0000";
+
+const V1: &str = r#"name = "Controller v3"
+version = 1
+description = "Lamp controller with power metering"
+
+[telemetry.lamp_w]
+unit = "W"
+type = "float"
+expect_on = [80, 95]
+
+[telemetry.temp_c]
+unit = "°C"
+alert_over = 70
+alert_for = "10m"
+
+[settings.report_every]
+type = "duration"
+default = "300s"
+
+[commands.reboot]
+args = ["delay_s: int 0..600"]
+confirm = true
+"#;
+
+fn app(db: PgPool, telemetry: Telemetry) -> Router {
+    let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        secrets,
+        "http://floor.test",
+    );
+    operator_router(IotState { db, telemetry }).layer(axum::middleware::from_fn_with_state(
+        identity,
+        require_operator,
+    ))
+}
+
+async fn call(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {ADMIN}"))
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn device(db: &PgPool, n: u8, hw: &str, area: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    let mut key = vec![4u8; 65];
+    key[1] = n;
+    sqlx::query(
+        "INSERT INTO devices.devices (id, project_id, hardware_id, kind, status, public_key, labels)
+         SELECT $1, id, $2, 'controller-v3', 'active', $3, $4 FROM core.projects WHERE slug = 'sl'",
+    )
+    .bind(id)
+    .bind(hw)
+    .bind(key)
+    .bind(json!({ "area": area }))
+    .execute(db)
+    .await
+    .unwrap();
+    id
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn types_versions_and_telemetry(db: PgPool) {
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sl".into(),
+            name: "Street Lights".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let telemetry = Telemetry::new(db.clone());
+    let app = app(db.clone(), telemetry.clone());
+
+    // Version 1, then a check that refuses a skipped version number.
+    let (s, body) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/device-types/controller-v3",
+        json!({ "source": V1 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["definition"]["telemetry"][0]["name"], "lamp_w");
+    let v3 = V1.replace("version = 1", "version = 3");
+    let (s, body) = call(
+        &app,
+        Method::POST,
+        "/projects/sl/device-types/controller-v3/check",
+        json!({ "source": v3 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // Version 2 renames lamp_w: breaking, and devices still sending lamp_w are read as power_w.
+    let v2 = V1.replace("version = 1", "version = 2").replace(
+        "[telemetry.lamp_w]",
+        "[telemetry.power_w]\nrenamed_from = \"lamp_w\"",
+    );
+    let (s, body) = call(
+        &app,
+        Method::POST,
+        "/projects/sl/device-types/controller-v3/check",
+        json!({ "source": v2 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["change"], "breaking");
+    assert_eq!(body["changes"], json!(["Renamed lamp_w to power_w"]));
+    let (s, _) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/device-types/controller-v3",
+        json!({ "source": v2 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let a1 = device(&db, 1, "A-1", "Gulberg").await;
+    device(&db, 2, "A-2", "Gulberg").await;
+    device(&db, 3, "B-1", "DHA").await;
+
+    // Three reports each over the last 10 minutes; A-1 is on version 1 and says lamp_w.
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    for (i, t) in [now - 600, now - 300, now - 60].iter().enumerate() {
+        let i = i as f64;
+        telemetry.offer(
+            "sl",
+            "A-1",
+            json!({ "ts": t, "v": 1, "lamp_w": 80.0 + i, "temp_c": 40 })
+                .to_string()
+                .as_bytes(),
+            OffsetDateTime::now_utc(),
+        );
+        telemetry.offer(
+            "sl",
+            "A-2",
+            json!({ "ts": t, "v": 2, "power_w": 90.0 + i })
+                .to_string()
+                .as_bytes(),
+            OffsetDateTime::now_utc(),
+        );
+        telemetry.offer(
+            "sl",
+            "B-1",
+            json!({ "ts": t * 1000, "power_w": 4.0 })
+                .to_string()
+                .as_bytes(),
+            OffsetDateTime::now_utc(),
+        );
+    }
+    // Not JSON, an unknown device and a field the type doesn't have: none stored.
+    telemetry.offer("sl", "A-1", b"nope", OffsetDateTime::now_utc());
+    telemetry.offer("sl", "X-9", br#"{"power_w": 1}"#, OffsetDateTime::now_utc());
+    telemetry.offer(
+        "sl",
+        "A-1",
+        br#"{"humidity": 1}"#,
+        OffsetDateTime::now_utc(),
+    );
+    let mut events = telemetry.subscribe();
+    assert_eq!(telemetry.drain().await.unwrap(), 12);
+    let first = events.try_recv().unwrap();
+    assert_eq!(first.hardware_id, "A-1");
+    assert_eq!(first.values[0].0, "power_w");
+
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM telemetry.points")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 12, "9 power_w and 3 temp_c");
+    let v: Option<i32> =
+        sqlx::query_scalar("SELECT type_version FROM devices.devices WHERE id = $1")
+            .bind(a1)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(v, Some(1));
+
+    // Raw, by area: Gulberg is the average of A-1's and A-2's averages.
+    let (s, r) = call(
+        &app,
+        Method::POST,
+        "/projects/sl/telemetry/query",
+        json!({ "field": "power_w", "group_by": "label:area", "range": "1h", "type": "controller-v3" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["tier"], "raw");
+    assert_eq!(r["unit"], "W");
+    let groups = r["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0]["key"], "DHA");
+    let gulberg = &groups[1];
+    assert_eq!(gulberg["points"].as_array().unwrap().len(), 3);
+    assert_eq!(gulberg["points"][2][1], 87.0);
+    assert_eq!(gulberg["now"]["devices"], 2);
+    assert_eq!(gulberg["now"]["reporting"], 2);
+    assert_eq!(gulberg["now"]["min_device"], "A-1");
+    assert!(
+        r["sql"]
+            .as_str()
+            .unwrap()
+            .contains("d.labels ->> 'area' as area")
+    );
+
+    // Rolled up, a day reads 5-minute buckets.
+    telemetry.roll_up().await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM telemetry.rollup_1h")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(n >= 4, "hourly rollups: {n}");
+    let (s, r) = call(
+        &app,
+        Method::POST,
+        "/projects/sl/telemetry/query",
+        json!({ "field": "power_w", "agg": "max", "range": "24h", "compare_usual": true }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["tier"], "5m");
+    assert_eq!(r["groups"][0]["key"], "all");
+    let top = r["groups"][0]["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p[1].as_f64().unwrap())
+        .fold(0.0, f64::max);
+    assert_eq!(top, 92.0);
+
+    // The type page shows the fleet's median now and devices per version.
+    let (_, t) = call(
+        &app,
+        Method::GET,
+        "/projects/sl/device-types/controller-v3",
+        json!(null),
+    )
+    .await;
+    assert_eq!(t["devices"], 3);
+    assert_eq!(t["devices_unversioned"], 1);
+    assert_eq!(t["versions"][0]["version"], 2);
+    assert_eq!(t["versions"][0]["devices"], 1);
+    let power = t["now"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["field"] == "power_w")
+        .unwrap();
+    assert_eq!(power["median"], 82.0);
+
+    let (_, c) = call(
+        &app,
+        Method::GET,
+        "/projects/sl/telemetry/catalog",
+        json!(null),
+    )
+    .await;
+    assert_eq!(c["label_keys"], json!(["area"]));
+    assert_eq!(c["fields"][0]["types"], json!(["controller-v3"]));
+
+    // Retention: hourly can't be shorter than 5-minute rollups.
+    let (s, _) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/telemetry/retention",
+        json!({ "raw_days": 14, "rollup_days": 365, "hourly_days": 60 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, r) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/telemetry/retention",
+        json!({ "raw_days": 14, "rollup_days": 365, "hourly_days": null }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["raw_days"], 14);
+    floor_devices::telemetry::compact(&db).await.unwrap();
+
+    // A type with devices can't be deleted.
+    let (s, _) = call(
+        &app,
+        Method::DELETE,
+        "/projects/sl/device-types/controller-v3",
+        json!(null),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+}

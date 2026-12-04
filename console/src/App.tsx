@@ -11,6 +11,8 @@ import { FilesTab, JobsTab, QueuesTab } from '@/pages/data/StorageTab'
 import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
 import { DeploysList } from '@/pages/deploys/DeploysList'
 import { DeviceDetail } from '@/pages/devices/DeviceDetail'
+import { Telemetry } from '@/pages/devices/Telemetry'
+import { Types } from '@/pages/devices/Types'
 import { DevicesFleet } from '@/pages/devices/DevicesFleet'
 import { Backups } from '@/pages/floor/Backups'
 import { PackageDetailPage } from '@/pages/floor/PackageDetail'
@@ -182,6 +184,9 @@ export function App() {
           <Route path="fleet/releases" element={<ReleasesList />} />
           <Route path="fleet/releases/:id" element={<ReleaseRollout />} />
           <Route path="fleet/cameras" element={<MediaCameras />} />
+          <Route path="fleet/types" element={<Types />} />
+          <Route path="fleet/types/:kind" element={<Types />} />
+          <Route path="fleet/telemetry" element={<Telemetry />} />
           <Route path="code/deploys" element={<DeploysList />} />
           <Route path="code/deploys/:id" element={<DeploymentDetail />} />
           <Route

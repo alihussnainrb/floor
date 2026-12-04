@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 floor = { workspace = true, features = ["api"] }
 floor-core.workspace = true
+floor-devices.workspace = true
 floor-identity.workspace = true
 floor-notify.workspace = true
 floor-webhooks.workspace = true
@@ -22,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 time.workspace = true
+toml.workspace = true
 tokio.workspace = true
 metrics.workspace = true
 tracing.workspace = true

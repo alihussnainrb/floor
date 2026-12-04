@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { ClaimCodesDialog } from '@/components/devices/ClaimCodesDialog'
 import { DeviceStatusBadge, shortFingerprint, site } from '@/components/devices/shared'
@@ -189,7 +189,8 @@ export function DevicesFleet() {
   const devices = useDevices()
   const [codesOpen, setCodesOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [kind, setKind] = useState('')
+  const [params] = useSearchParams()
+  const [kind, setKind] = useState(() => params.get('type') ?? '')
   const [status, setStatus] = useState('')
 
   const all = (devices.data ?? []).filter((d) => !scoped || d.project === scoped)

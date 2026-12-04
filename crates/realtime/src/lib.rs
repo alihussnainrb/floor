@@ -24,6 +24,8 @@ pub struct RealtimeState {
     pub bridge: Arc<bridge::BridgeStatus>,
     /// Where bridged messages go for telemetry ingest.
     pub data: Option<floor_data::DataState>,
+    /// Where `<project>/<device>/telemetry` goes to be read through the device's type.
+    pub telemetry: Option<floor_devices::telemetry::Telemetry>,
     /// Where device events go out to products (device.online, device.offline, device.command).
     pub webhooks: Option<floor_webhooks::WebhooksState>,
     /// Who hears devices' update progress (`<project>/<device>/ota/status`): the releases module.
@@ -45,6 +47,7 @@ impl RealtimeState {
             bridge: Arc::default(),
             config_publish: Arc::default(),
             data: None,
+            telemetry: None,
             webhooks: None,
             ota: Arc::default(),
             maps_live: Arc::default(),
@@ -81,6 +84,12 @@ impl RealtimeState {
     /// Hand every bridged device message to telemetry ingest too.
     pub fn with_ingest(mut self, data: floor_data::DataState) -> Self {
         self.data = Some(data);
+        self
+    }
+
+    /// Hand devices' `telemetry` messages to typed telemetry too.
+    pub fn with_telemetry(mut self, telemetry: floor_devices::telemetry::Telemetry) -> Self {
+        self.telemetry = Some(telemetry);
         self
     }
 

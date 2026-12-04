@@ -7,6 +7,7 @@ use axum::{Extension, Json, Router};
 use floor::api::{
     Alert, AlertRule, AlertsOverview, AuditEvent, LogHits, LogLine, PutAlertRule, SilenceAlert,
 };
+use floor::api::{RuleChecked, RuleDetail, RuleInput, RuleSummary, RuleTest, RuleTestResult};
 use floor_core::Result;
 use floor_identity::Principal;
 use uuid::Uuid;
@@ -14,7 +15,7 @@ use uuid::Uuid;
 use crate::audit::{self, AuditQuery};
 use crate::logs::{self, LogQuery};
 use crate::metrics::{self, InstantQuery, RangeQuery};
-use crate::{OpsState, alerts};
+use crate::{OpsState, alerts, rules};
 
 pub fn operator_router(state: OpsState) -> Router {
     Router::new()
@@ -28,7 +29,107 @@ pub fn operator_router(state: OpsState) -> Router {
         .route("/alerts/rules/{name}", put(rule_put).delete(rule_delete))
         .route("/alerts/{id}/acknowledge", post(alert_ack))
         .route("/alerts/{id}/silence", post(alert_silence))
+        .route("/projects/{slug}/rules", get(device_rules))
+        .route("/projects/{slug}/rules/check", post(device_rule_check))
+        .route("/projects/{slug}/rules/test", post(device_rule_test))
+        .route(
+            "/projects/{slug}/rules/{name}",
+            get(device_rule)
+                .put(device_rule_put)
+                .patch(device_rule_patch)
+                .delete(device_rule_delete),
+        )
+        .route(
+            "/projects/{slug}/rules/{name}/versions/{version}",
+            get(device_rule_version),
+        )
         .with_state(state)
+}
+
+async fn device_rules(
+    State(s): State<OpsState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<RuleSummary>>> {
+    Ok(Json(rules::list(&s, &slug).await?))
+}
+
+async fn device_rule(
+    State(s): State<OpsState>,
+    Path((slug, name)): Path<(String, String)>,
+) -> Result<Json<RuleDetail>> {
+    Ok(Json(rules::get(&s, &slug, &name).await?))
+}
+
+async fn device_rule_check(
+    State(s): State<OpsState>,
+    Path(slug): Path<String>,
+    Json(body): Json<RuleInput>,
+) -> Result<Json<RuleChecked>> {
+    Ok(Json(rules::check(&s, &slug, &body).await?))
+}
+
+async fn device_rule_test(
+    State(s): State<OpsState>,
+    Path(slug): Path<String>,
+    Json(body): Json<RuleTest>,
+) -> Result<Json<RuleTestResult>> {
+    Ok(Json(rules::test(&s, &slug, body).await?))
+}
+
+async fn device_rule_put(
+    State(s): State<OpsState>,
+    Path((slug, name)): Path<(String, String)>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<RuleInput>,
+) -> Result<Json<RuleDetail>> {
+    Ok(Json(
+        rules::put(&s, &slug, &name, body, &who.actor()).await?,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct RulePatch {
+    enabled: bool,
+}
+
+/// Switch a rule on or off: a new version with only that changed.
+async fn device_rule_patch(
+    State(s): State<OpsState>,
+    Path((slug, name)): Path<(String, String)>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<RulePatch>,
+) -> Result<Json<RuleDetail>> {
+    let mut def = rules::get(&s, &slug, &name).await?.definition;
+    def.enabled = body.enabled;
+    let input = RuleInput {
+        definition: Some(def),
+        ..RuleInput::default()
+    };
+    Ok(Json(
+        rules::put(&s, &slug, &name, input, &who.actor()).await?,
+    ))
+}
+
+async fn device_rule_delete(
+    State(s): State<OpsState>,
+    Path((slug, name)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    rules::delete(&s, &slug, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Serialize)]
+struct VersionSource {
+    version: i32,
+    source: String,
+}
+
+async fn device_rule_version(
+    State(s): State<OpsState>,
+    Path((slug, name, version)): Path<(String, String, i32)>,
+) -> Result<Json<VersionSource>> {
+    let source = rules::version_source(&s, &slug, &name, version).await?;
+    Ok(Json(VersionSource { version, source }))
 }
 
 async fn audit_list(

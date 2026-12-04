@@ -177,8 +177,12 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let identity = identity
         .with_sign_in(sign_in_config(&cfg))
         .with_mailer(std::sync::Arc::new(mailer::NotifyMailer(notify.clone())));
+    // Typed telemetry: devices' `telemetry` messages, read through their type.
+    let telemetry = floor_devices::telemetry::Telemetry::new(db.clone());
+    telemetry.spawn();
     let realtime = floor_realtime::RealtimeState::new(identity.clone())
         .with_ingest(data.clone())
+        .with_telemetry(telemetry.clone())
         .with_webhooks(webhooks.clone());
     let ai = floor_ai::AiState::new(
         db.clone(),
@@ -444,7 +448,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         },
     )?
     .with_notify(notify.clone())
-    .with_webhooks(webhooks.clone());
+    .with_webhooks(webhooks.clone())
+    .with_telemetry(telemetry.clone());
     ops.spawn_workers();
     sampler::spawn(sampler::Sources {
         ops: ops.clone(),
@@ -510,6 +515,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             ai,
             data,
             jobs,
+            telemetry,
             realtime,
             webhooks,
             auth,

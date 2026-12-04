@@ -72,7 +72,7 @@ fn rule(r: RuleRow) -> AlertRule {
 
 pub async fn rules(s: &OpsState) -> Result<Vec<AlertRule>> {
     let rows: Vec<RuleRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {RULE_COLS} FROM ops.alert_rules ORDER BY builtin DESC, name"
+        "SELECT {RULE_COLS} FROM ops.alert_rules WHERE kind = 'metrics' ORDER BY builtin DESC, name"
     )))
     .fetch_all(&s.db)
     .await?;
@@ -92,6 +92,16 @@ pub async fn put_rule(s: &OpsState, name: &str, input: PutAlertRule) -> Result<A
     }
     if !(0..=1440).contains(&input.for_minutes) {
         return Err(Error::invalid("for_minutes is 0 to 1440"));
+    }
+    let kind: Option<String> =
+        sqlx::query_scalar("SELECT kind FROM ops.alert_rules WHERE name = $1")
+            .bind(name)
+            .fetch_optional(&s.db)
+            .await?;
+    if kind.as_deref() == Some("device") {
+        return Err(Error::conflict(
+            "a device rule has that name; change it under Watch → Rules",
+        ));
     }
     metrics::instant(s, input.expr.trim()).await?;
     let row: RuleRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -128,11 +138,12 @@ pub async fn put_rule(s: &OpsState, name: &str, input: PutAlertRule) -> Result<A
 }
 
 pub async fn delete_rule(s: &OpsState, name: &str) -> Result<()> {
-    let builtin: Option<bool> =
-        sqlx::query_scalar("SELECT builtin FROM ops.alert_rules WHERE name = $1")
-            .bind(name)
-            .fetch_optional(&s.db)
-            .await?;
+    let builtin: Option<bool> = sqlx::query_scalar(
+        "SELECT builtin FROM ops.alert_rules WHERE name = $1 AND kind = 'metrics'",
+    )
+    .bind(name)
+    .fetch_optional(&s.db)
+    .await?;
     match builtin {
         None => Err(Error::not_found("no such alert rule")),
         Some(true) => Err(Error::conflict(

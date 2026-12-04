@@ -42,6 +42,11 @@ fn skip(route: &str) -> bool {
         || route.ends_with("/blobs/download-url")
         || route.contains("/blobs/multipart")
         || route.ends_with("/realtime/publish")
+        // Reads that take a body: checking a definition, asking about telemetry, replaying a rule.
+        || route.ends_with("/device-types/{kind}/check")
+        || route.ends_with("/telemetry/query")
+        || route.ends_with("/rules/check")
+        || route.ends_with("/rules/test")
         || route.contains("openwa")
         // Products' code exchanges and refreshes; sign-ins are audited where they happen.
         || route == "/oauth/token"

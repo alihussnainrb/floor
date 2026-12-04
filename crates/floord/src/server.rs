@@ -51,6 +51,7 @@ pub struct AppParts {
     pub data: DataState,
     pub jobs: JobsState,
     pub realtime: RealtimeState,
+    pub telemetry: floor_devices::telemetry::Telemetry,
     pub webhooks: WebhooksState,
     pub notify: NotifyState,
     pub auth: floor_auth::AuthState,
@@ -93,6 +94,12 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_identity::http::operator_router(identity.clone()))
         .merge(floor_auth::admin::operator_router(parts.auth.clone()))
         .merge(floor_devices::http::operator_router(identity.clone()))
+        .merge(floor_devices::iot::operator_router(
+            floor_devices::iot::IotState {
+                db: db.clone(),
+                telemetry: parts.telemetry.clone(),
+            },
+        ))
         .merge(floor_data::http::operator_router(parts.data))
         .merge(floor_jobs::http::operator_router(parts.jobs))
         .merge(floor_webhooks::http::operator_router(parts.webhooks))

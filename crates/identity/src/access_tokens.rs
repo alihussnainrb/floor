@@ -114,12 +114,12 @@ impl Area {
             | "cron" | "secrets" | "webhooks" | "webhook-deliveries" | "realtime" | "ingest" => {
                 Area::Data
             }
-            "devices" | "claim-codes" | "releases" | "signing-keys" | "media" | "mqtt" => {
-                Area::Devices
-            }
+            "devices" | "claim-codes" | "releases" | "signing-keys" | "media" | "mqtt"
+            | "device-types" | "telemetry" | "enrollment-groups" | "certificate-authorities"
+            | "quarantine" | "enrollments" => Area::Devices,
             "messages" | "whatsapp" | "email" | "templates" | "ai" | "ocr" => Area::Messages,
             "maps" => Area::Maps,
-            "logs" | "metrics" | "alerts" | "audit" => Area::Watch,
+            "logs" | "metrics" | "alerts" | "audit" | "rules" => Area::Watch,
             _ => Area::Platform,
         }
     }

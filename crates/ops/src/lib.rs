@@ -10,6 +10,7 @@ pub mod journal;
 pub mod logs;
 pub mod metrics;
 pub mod promql;
+pub mod rules;
 pub mod tsdb;
 
 use std::sync::Arc;
@@ -57,6 +58,9 @@ pub struct OpsState {
     webhooks: Option<floor_webhooks::WebhooksState>,
     /// The metrics could be read at the last alert evaluation.
     metrics_ok: Arc<AtomicBool>,
+    /// Device rules loaded and each (rule, device) pair's state.
+    pub rules: Arc<rules::Engine>,
+    telemetry: Option<floor_devices::telemetry::Telemetry>,
 }
 
 impl OpsState {
@@ -68,11 +72,19 @@ impl OpsState {
             notify: None,
             webhooks: None,
             metrics_ok: Arc::new(AtomicBool::new(false)),
+            rules: Arc::default(),
+            telemetry: None,
         })
     }
 
     pub fn with_notify(mut self, notify: floor_notify::NotifyState) -> Self {
         self.notify = Some(notify);
+        self
+    }
+
+    /// Run device rules on this telemetry.
+    pub fn with_telemetry(mut self, telemetry: floor_devices::telemetry::Telemetry) -> Self {
+        self.telemetry = Some(telemetry);
         self
     }
 
@@ -86,6 +98,9 @@ impl OpsState {
         alerts::spawn(self.clone());
         audit::spawn_prune(self.db.clone());
         self.tsdb.spawn_prune();
+        if let Some(t) = &self.telemetry {
+            rules::spawn(self.clone(), t.clone());
+        }
     }
 
     /// Write one sampling: floord's own metrics (Prometheus text), and the machine's.
