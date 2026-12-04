@@ -88,10 +88,10 @@ enum Command {
     Mcp(tokens::McpCmd),
     /// Show floord health.
     Status,
-    /// Manage InLights accounts.
+    /// Manage Floor accounts.
     #[command(subcommand, alias = "user")]
     Users(UsersCmd),
-    /// Manage organizations (customers, and InLights itself).
+    /// Manage organizations (customers, and the team that runs Floor).
     #[command(subcommand, alias = "org")]
     Orgs(OrgsCmd),
     /// Manage the roles each project defines.

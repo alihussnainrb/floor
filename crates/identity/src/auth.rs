@@ -343,7 +343,7 @@ async fn product_token(
                 .as_str()
                 .and_then(|s| s.parse::<Uuid>().ok())
                 .ok_or(Error::Unauthorized)?;
-            // A project's own user (auth module), or an InLights account.
+            // A project's own user (auth module), or a Floor account.
             let active: Option<bool> = if claims["pool"] == "project" {
                 sqlx::query_scalar(
                     "SELECT u.status = 'active' FROM auth.users u JOIN core.projects p ON p.id = u.project_id

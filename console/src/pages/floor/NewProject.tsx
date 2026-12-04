@@ -135,7 +135,7 @@ export function NewProject() {
     <>
       <PageHeader
         title="New project"
-        description="Each InLights product gets one: its own devices, data, messages and deploys, kept apart from the others."
+        description="Each product gets one: its own devices, data, messages and deploys, kept apart from the others."
       />
       <form onSubmit={submit} noValidate className="flex flex-wrap items-start gap-5">
         <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-5">

@@ -179,7 +179,7 @@ Sites go to blob storage under the deployment's own folder, and the hostname swi
 
 ## The Floor GitHub App
 
-When InLights' GitHub App is installed on a repository, each deployment from its CI reports back to GitHub:
+When your Floor's GitHub App is installed on a repository, each deployment from its CI reports back to GitHub:
 
 - **A check run per target** on the commit, `Floor · <target>`. It stays in progress until the deployment is live, then succeeds with a link to it, or fails with its log.
 - **A GitHub deployment** with statuses, so production and each environment show under the repository's Environments.

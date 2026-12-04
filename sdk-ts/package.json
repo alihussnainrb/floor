@@ -1,7 +1,7 @@
 {
   "name": "@inlights/floor",
   "version": "0.4.0",
-  "description": "Floor client for InLights products: KV, blob storage, jobs, realtime, messages, devices, AI, media, sign-in and webhook checks.",
+  "description": "Floor client for products: KV, blob storage, jobs, realtime, messages, devices, AI, media, sign-in and webhook checks.",
   "type": "module",
   "license": "UNLICENSED",
   "publishConfig": {

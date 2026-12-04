@@ -1,13 +1,13 @@
 # Floor
 
-The InLights platform: a single-region "mini-Cloudflare" in Rust that every InLights product
-builds on. Floor provides identity, device onboarding and firmware updates, database, cache,
+An open platform for connected products: a single-region "mini-Cloudflare" in Rust that
+products build on. Floor provides identity, device onboarding and firmware updates, database, cache,
 KV, queues, realtime, video, WhatsApp and email, the framework product backends are written
 in, logs and metrics, so products
 keep only their own domain logic.
 
 See [docs/architecture.md](docs/architecture.md) for the design, and
-[docs/oidc.md](docs/oidc.md) for signing products in with InLights accounts,
+[docs/oidc.md](docs/oidc.md) for signing products in with Floor accounts,
 [docs/devices.md](docs/devices.md) for onboarding devices,
 [docs/data.md](docs/data.md) for project databases, caches, KV and files,
 [docs/jobs.md](docs/jobs.md) for job queues and cron,
@@ -43,7 +43,7 @@ crates/realtime floor-realtime: MQTT bridge, device presence, WebSocket/SSE hub
 crates/webhooks floor-webhooks: signed callbacks to products, retries, delivery log
 crates/notify   floor-notify: email over SMTP, WhatsApp through OpenWA, Expo push, templates, message log
 crates/floord   floord: the server binary
-console         Floor console: React + Vite + Tailwind + shadcn, InLights theme
+console         Floor console: React + Vite + Tailwind + shadcn, Floor's theme
 migrations      Postgres migrations for every module (one schema per module)
 deploy          dev compose and service configs; deploy/server: the production server (systemd + Podman, no Docker)
 docs            architecture and runbooks

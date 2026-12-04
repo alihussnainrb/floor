@@ -82,7 +82,7 @@ export function decodeJwt<T = Record<string, unknown>>(jwt: string): T {
 
 /**
  * Sign users in to a product with Floor (OpenID Connect, authorization code with PKCE): one
- * InLights account across products.
+ * Floor account across products.
  *
  * ```ts
  * const auth = new FloorSignIn({ issuer: 'https://floor.inlights.ai', clientId: 'sl-dashboard', redirectUri: location.origin + '/callback' })
@@ -225,7 +225,7 @@ export class FloorSignIn {
     }
   }
 
-  /** End the InLights session in this browser too: send the browser here. */
+  /** End Floor's session in this browser too: send the browser here. */
   logoutUrl(o: { returnTo?: string } = {}): string {
     const u = new URL(`${this.issuer}/oauth/logout`)
     if (o.returnTo) u.searchParams.set('post_logout_redirect_uri', o.returnTo)

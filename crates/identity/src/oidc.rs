@@ -1,4 +1,4 @@
-//! Floor as an OpenID Connect provider for InLights products.
+//! Floor as an OpenID Connect provider for products.
 //!
 //! Flow for a product dashboard (`web` client):
 //! 1. The product sends the browser to `/oauth/authorize` with PKCE.
@@ -447,7 +447,7 @@ async fn authorize_inner(
         normalize_scope(&q.scope)
     };
 
-    // Already signed in to InLights in this browser, with access to this project? (An AI tool
+    // Already signed in to Floor in this browser, with access to this project? (An AI tool
     // always gets the sign-in page: the password is the operator's consent.)
     if !platform
         && q.prompt.as_deref() != Some("login")
@@ -1233,7 +1233,7 @@ struct LogoutParams {
     state: Option<String>,
 }
 
-/// End the InLights SSO session in this browser, then go back to the app if it asked.
+/// End Floor's SSO session in this browser, then go back to the app if it asked.
 async fn logout(
     State(s): State<IdentityState>,
     headers: HeaderMap,
@@ -1253,7 +1253,7 @@ async fn logout(
         let to = with_query(uri, &[("state", q.state.as_deref())]);
         return Ok((clear, Redirect::to(&to)).into_response());
     }
-    Ok((clear, "You're signed out of InLights.").into_response())
+    Ok((clear, "You're signed out.").into_response())
 }
 
 #[cfg(test)]

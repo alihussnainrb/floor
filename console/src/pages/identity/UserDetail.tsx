@@ -330,7 +330,7 @@ function SessionsCard({ user }: { user: User }) {
             <div key={s.id} className="rounded-lg border border-divider px-3 py-2.5 text-[14px]">
               <div className="font-medium text-heading">{describeAgent(s.user_agent)}</div>
               <div className="text-muted-foreground">
-                {s.kind === 'sso' ? 'InLights sign-in (products)' : 'Floor console'} · last active{' '}
+                {s.kind === 'sso' ? 'Product sign-in' : 'Floor console'} · last active{' '}
                 {formatWhen(s.last_seen_at)} · ends{' '}
                 {formatDate(s.expires_at)}
               </div>

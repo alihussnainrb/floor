@@ -1,6 +1,6 @@
 # Packages: our own Cargo, npm and binaries registries
 
-Floor hosts InLights' own crates and npm packages, so they stay private instead of going to
+Floor hosts your own crates and npm packages, so they stay private instead of going to
 crates.io or npmjs, and our programs' builds (the floor CLI). Everything is under one address:
 
 | What | Where |

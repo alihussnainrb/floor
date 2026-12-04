@@ -11,7 +11,7 @@ import { Input, Label } from '@/components/ui/input'
 import { ApiError, api, errorMessage } from '@/lib/api'
 
 /**
- * Floor's hosted sign-in page for InLights products (OIDC). Products send users to
+ * Floor's hosted sign-in page for products (OIDC). Products send users to
  * `/oauth/authorize`; floord parks the request and sends the browser here.
  */
 export function ProductSignIn() {
@@ -70,19 +70,19 @@ export function ProductSignIn() {
             {project.project_name}
           </>
         ) : (
-          'InLights'
+          'Floor'
         )
       }
-      headline={agent ? 'Let an AI tool work with Floor.' : 'One account for every InLights product.'}
+      headline={agent ? 'Let an AI tool work with Floor.' : 'One account for every product you use.'}
       body={
         agent
           ? 'Sign in with your operator account to let an AI tool use Floor as you. It gets an access token you can revoke at any time in Settings.'
-          : 'Sign in once with your InLights account and use it across every InLights product you have access to.'
+          : 'Sign in once with your Floor account and use it across every product you have access to.'
       }
       footer={
         agent
           ? 'Secured by Floor · only platform operators can sign AI tools in'
-          : 'Secured by Floor · single sign-on for InLights products'
+          : 'Secured by Floor · single sign-on for your products'
       }
     >
       <div className="flex w-full max-w-[400px] flex-col gap-[18px]">
@@ -108,7 +108,7 @@ export function ProductSignIn() {
               <p className="m-0 text-subtle">
                 {agent
                   ? `This AI tool calls itself “${info.data.client_name}”. It will be able to ${can} Floor as you for 30 days.`
-                  : `Use your InLights account. You'll go back to ${info.data.return_host} after signing in.`}
+                  : `Use your Floor account. You'll go back to ${info.data.return_host} after signing in.`}
               </p>
               {agent ? (
                 <div className="mt-1 rounded-lg border border-warning-border bg-warning-bg px-3 py-2.5 text-[14px] text-warning-ink">

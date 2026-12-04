@@ -1,6 +1,6 @@
 # @inlights/floor
 
-The Floor client for InLights products: product backends (Node, Bun, Deno), dashboards and
+The Floor client for products: product backends (Node, Bun, Deno), dashboards and
 apps (browsers). It covers:
 
 - KV and blob storage;

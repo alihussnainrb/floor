@@ -8,7 +8,7 @@ import '@/components/landing/landing.css';
 export const metadata: Metadata = {
   title: { absolute: 'Floor · the floor your connected products stand on' },
   description:
-    'Devices, telemetry, rules, firmware, users, a database and messages for every product you make. Hosted by InLights, or on your own server.',
+    'Devices, telemetry, rules, firmware, users, a database and messages for every product you make. Hosted for you, or on your own server.',
 };
 
 // floord shows this at / to visitors who aren't signed in to the console.
@@ -29,8 +29,8 @@ export default function Landing() {
         <Footer />
       </main>
       <div className="f-legal">
-        <span>© 2026 InLights</span>
-        <span>floor.inlights.ai</span>
+        <span>© 2026 Floor</span>
+        <span>Open source · run it anywhere</span>
       </div>
     </div>
   );

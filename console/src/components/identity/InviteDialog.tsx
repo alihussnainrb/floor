@@ -80,7 +80,7 @@ export function InviteDialog({
           <DialogTitle>{result ? 'Invite created' : 'Invite a user'}</DialogTitle>
           {result ? null : (
             <DialogDescription>
-              Creates their InLights account and a sign-up link that works for 7 days.
+              Creates their Floor account and a sign-up link that works for 7 days.
             </DialogDescription>
           )}
         </DialogHeader>
@@ -167,7 +167,7 @@ export function InviteDialog({
                 <span className="font-medium text-heading">Platform operator</span>
                 <br />
                 <span className="text-[14px] text-muted-foreground">
-                  InLights staff: can sign in to this console and manage every project.
+                  Operator: can sign in to this console and manage every project.
                 </span>
               </label>
             </div>

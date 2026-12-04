@@ -1,4 +1,4 @@
-# Signing in to InLights products with Floor (OIDC)
+# Signing in to products with Floor (OIDC)
 
 Floor is a standard OpenID Connect provider. A product (Smart Access Control, Smart Traffic,
 street-lights, …) stops storing passwords: it sends users to Floor, gets back signed tokens,
@@ -44,7 +44,7 @@ with no role there are refused on the sign-in page.
    ```
 
    Floor shows its hosted page ("Sign in to Street Lights"), or redirects straight back if the
-   user is already signed in to InLights in this browser. Add `prompt=login` to force the
+   user is already signed in to Floor in this browser. Add `prompt=login` to force the
    password, or `prompt=none` to fail with `login_required` instead of showing the page.
 3. Floor redirects to `redirect_uri?code=…&state=…`. Check `state`, then exchange the code
    (within 60 seconds; codes work once):
@@ -63,7 +63,7 @@ with no role there are refused on the sign-in page.
 5. Sign out: clear your own session, revoke the refresh token at `{issuer}/oauth/revoke`
    (`token=…&client_id=…`), then send the browser to
    `{issuer}/oauth/logout?client_id=sl-dashboard&post_logout_redirect_uri=https://street-lights.inlights.ai/`
-   to end the InLights SSO session too.
+   to end Floor's SSO session too.
 
 Any certified OIDC client library works (`openid-client`, `oauth4webapi`, `expo-auth-session`);
 point it at the discovery URL.

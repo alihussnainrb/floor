@@ -1,4 +1,4 @@
-# Floor's reusable deploy workflow. Put it where every product repo can reach it (InLights' shared
+# Floor's reusable deploy workflow. Put it where every product repo can reach it (your organization's shared
 # workflows repo, as .github/workflows/floor-deploy.yml), then call it from a product:
 #
 #   on:

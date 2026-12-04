@@ -1,4 +1,4 @@
-//! Floor's package registries, so InLights' crates and npm packages are published here instead
+//! Floor's package registries, so a team's crates and npm packages are published here instead
 //! of crates.io or npmjs. Anyone may install from them; publishing takes a token:
 //! - **Cargo** at `/packages/cargo/` (Cargo's sparse registry protocol);
 //! - **npm** at `/packages/npm/` (npm's registry API, for the scopes we own, `@inlights`);

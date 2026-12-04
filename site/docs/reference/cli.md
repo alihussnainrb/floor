@@ -113,9 +113,9 @@ id-token: write`), and the branch decides the environment. See [Deploy](/docs/sh
 | `floor secrets list <project>` | A project's secrets, without their values. |
 | `floor secrets set <project> <name> [--value <value>]` | Set a secret. Without `--value` it is read from stdin, which keeps it out of shell history. |
 | `floor secrets delete <project> <name>` | Delete one. |
-| `floor users …` | InLights accounts: `list`, `show`, `create`, `set-password`, `roles <user> --role <project:role>…`, `disable`, `enable`, `link`, `delete`. |
+| `floor users …` | Floor accounts: `list`, `show`, `create`, `set-password`, `roles <user> --role <project:role>…`, `disable`, `enable`, `link`, `delete`. |
 | `floor invite --email <email> --name <name> [--org <slug>] [--role <project:role>]…` | Invite someone: makes their account and prints a link to set a password. |
-| `floor orgs list \| create <slug> --name <name> \| delete <slug>` | Organizations: customers, and InLights itself. |
+| `floor orgs list \| create <slug> --name <name> \| delete <slug>` | Organizations: customers, and the team that runs Floor. |
 | `floor roles list` | The roles each project defines. |
 | `floor roles set <project> <role[=description]>…` | Replace a project's roles. Removing a role removes it from everyone who holds it. |
 | `floor clients list <project>` | A project's sign-in clients: OIDC apps and service accounts. |

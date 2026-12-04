@@ -26,7 +26,7 @@ export function OrgsTab() {
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="m-0 max-w-[640px] text-subtle">
-          Customers (city authorities, housing societies, companies) and InLights itself. Each user
+          Customers (city authorities, housing societies, companies) and the team that runs Floor. Each user
           belongs to at most one.
         </p>
         <Button variant="secondary" onClick={() => setCreating(true)}>

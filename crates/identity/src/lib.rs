@@ -1,4 +1,4 @@
-//! Floor identity module: organizations, InLights accounts, per-project roles, console and SSO
+//! Floor identity module: organizations, Floor accounts, per-project roles, console and SSO
 //! sessions, invite and password-reset links, the admin-API authentication middleware, and the
 //! OpenID Connect provider products sign in through.
 

@@ -1,7 +1,7 @@
 # Floor architecture
 
-Floor is the shared platform for InLights products (Smart Access Control, Smart Traffic System,
-street-lights, and next Smart Parking and Safer). It is a single-region "mini-Cloudflare" in Rust.
+Floor is a shared platform for connected products (access control, traffic, street lights,
+parking and more). It is a single-region "mini-Cloudflare" in Rust.
 Products keep their domain logic and use Floor for everything every product needs: identity,
 devices, firmware updates, data, realtime, video, messaging, observability.
 
@@ -67,7 +67,7 @@ Each module owns one Postgres schema in Floor's own database (`core`, `identity`
 
 ## Identity (`identity`, Phase 1)
 
-**Built (Phase 1a):** organizations (with `inlights` seeded for staff), InLights accounts,
+**Built (Phase 1a):** organizations (with `inlights` seeded for staff), Floor accounts,
 per-project role sets and one role per user per project, platform operators who sign in to the
 console and CLI with email and password (Argon2id; 12-hour sessions, 30 days with "keep me
 signed in"; 10 failed attempts lock an email for 15 minutes), one-time invite links (7 days)
@@ -87,7 +87,7 @@ activity log. The admin API accepts an operator session or the bootstrap admin t
   - `stc`: operator, admin, warden
   - `sl`: operator, admin, viewer
 
-  InLights staff are platform operators across all orgs.
+  Staff are platform operators across all orgs.
 - **Separate user groups** get their own OIDC client with its own audience and roles, e.g.
   STS ambulance crews (`stc-responder`).
 - **Tokens.**
@@ -241,14 +241,14 @@ Shared by `devices` (presence and commands today), and `notify` and `identity` a
 
 ## Console
 
-The console (`console/`) is a React + Vite + Tailwind + shadcn app in the InLights theme, built
+The console (`console/`) is a React + Vite + Tailwind + shadcn app in Floor's theme, built
 from the approved "Floor Console" artboards. floord serves the built files at `/` (set
 `server.console_dir`), so production stays one process; in development Vite runs on :5173 and
 proxies `/v1`, `/healthz` and `/readyz` to floord.
 
 Each section's screens are built in the phase that ships its backend module, so no screen
 shows placeholder data; until then the section shows what it will do and which phase brings it.
-Operators sign in with their InLights account (email and password); the floord admin token remains as break-glass access.
+Operators sign in with their Floor account (email and password); the floord admin token remains as break-glass access.
 
 ## Observability
 
@@ -267,7 +267,7 @@ Operators sign in with their InLights account (email and password); the floord a
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Workspace, floord skeleton, `core` (projects, secrets), `floor` CLI, dev compose, CI | Done |
-| 0b | Console foundation: InLights theme, shell, sign-in, Overview, Projects, Secrets; served by floord | Done |
+| 0b | Console foundation: Floor's theme, shell, sign-in, Overview, Projects, Secrets; served by floord | Done |
 | 1a | `identity`: orgs, users, per-project roles, operator sign-in (console and CLI), invite and reset links, activity log | Done |
 | 1b | OIDC provider for products: hosted sign-in, code + PKCE, rotating refresh tokens, client credentials, JWKS; sign-in clients in console and CLI ([docs/oidc.md](oidc.md)) | Done |
 | 1c | `devices`: registry, claim codes, approval queue, 1-hour device tokens; EMQX and MediaMTX check them against Floor's JWKS ([docs/devices.md](devices.md)) | Done |

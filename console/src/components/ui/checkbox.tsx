@@ -4,7 +4,7 @@ import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
-/** Designed checkbox (Radix) in the InLights theme. Pair with a `<label htmlFor>`. */
+/** Designed checkbox (Radix) in Floor's theme. Pair with a `<label htmlFor>`. */
 function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
   return (
     <CheckboxPrimitive.Root

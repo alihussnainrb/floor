@@ -85,7 +85,7 @@ export function Footer() {
             floor
           </a>
           <p style={{ margin: '14px 0 0', fontSize: 14, color: '#737B87', maxWidth: 300, lineHeight: 1.6 }}>
-            The floor your connected products stand on. Made by InLights.
+            The floor your connected products stand on.
           </p>
         </div>
         <nav aria-label="Products">

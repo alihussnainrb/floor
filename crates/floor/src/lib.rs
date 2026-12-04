@@ -1,4 +1,4 @@
-//! InLights Floor in one crate. Its features pick the part you need:
+//! Floor in one crate. Its features pick the part you need:
 //!
 //! | Feature | What | Who uses it |
 //! |---|---|---|

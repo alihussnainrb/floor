@@ -1,7 +1,7 @@
 //! Sessions: opaque tokens, 12 hours (or 30 days with "keep me signed in").
 //!
 //! - `console` sessions are bearer tokens for the Floor console and CLI (operators only).
-//! - `sso` sessions live in the hosted sign-in cookie, so a user signed in to one InLights
+//! - `sso` sessions live in the hosted sign-in cookie, so a user signed in to one
 //!   product isn't asked for their password again by the next.
 
 use floor::api::SessionInfo;

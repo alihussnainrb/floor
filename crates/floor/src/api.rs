@@ -120,7 +120,7 @@ pub struct ErrorDetail {
 // Identity
 // ---------------------------------------------------------------------------------------------
 
-/// A customer, or InLights itself (`inlights`). Every user belongs to at most one.
+/// A customer, or the team that runs Floor. Every user belongs to at most one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Org {
     pub id: Uuid,
@@ -173,7 +173,7 @@ pub struct User {
     pub email: String,
     pub name: String,
     pub org: Option<OrgRef>,
-    /// InLights staff with access to the Floor console.
+    /// Platform operators, with access to the Floor console.
     pub operator: bool,
     pub status: UserStatus,
     pub roles: Vec<ProjectRole>,
@@ -330,7 +330,7 @@ pub enum Me {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub id: Uuid,
-    /// `console` (Floor console / CLI) or `sso` (InLights sign-in used by products).
+    /// `console` (Floor console / CLI) or `sso` (the sign-in products use).
     pub kind: String,
     pub user_agent: Option<String>,
     #[serde(with = "time::serde::rfc3339")]

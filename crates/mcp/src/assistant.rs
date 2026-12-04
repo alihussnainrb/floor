@@ -74,7 +74,7 @@ const FALLBACK_MODELS: &[&str] = &[
     "claude-sonnet-5-5",
 ];
 
-const SYSTEM: &str = "You are the assistant in Floor's console. Floor is InLights' platform for \
+const SYSTEM: &str = "You are the assistant in Floor's console. Floor is an open platform for \
 connected products: each project (one per product) has devices, data (Postgres, key-value, \
 files), realtime, auth for its users, backends, deployments, firmware and model releases, \
 messages and maps. The operator talking to you is signed in to the console, and your tools call \

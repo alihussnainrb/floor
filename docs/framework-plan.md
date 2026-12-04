@@ -2,7 +2,7 @@
 
 Status: **proposal for review**, revised 2026-11-15. Nothing here is built yet.
 
-Floor is the infrastructure. The framework is how InLights products are built on it: Next.js
+Floor is the infrastructure. The framework is how products are built on it: Next.js
 and Vercel, but for us only. It doesn't try to be general or to win developers over. It should be
 fast, small and complete for our products on one 4 GB server. Products will be rewritten on it;
 nothing has to stay on Bun or Node.

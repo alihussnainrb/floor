@@ -63,7 +63,7 @@ export function Welcome() {
           <p className="m-0 text-subtle">
             {done.operator
               ? 'Your password is saved. Sign in to the Floor console with your email.'
-              : 'Your InLights account is ready. Use it to sign in to the InLights products you have access to.'}
+              : 'Your account is ready. Use it to sign in to the products you have access to.'}
           </p>
           {done.operator ? (
             <Button asChild size="lg">
@@ -94,7 +94,7 @@ export function Welcome() {
           <form onSubmit={submit} className="flex flex-col gap-[18px]" noValidate>
             <div className="flex flex-col gap-1.5">
               <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">
-                {info.data.kind === 'invite' ? 'Welcome to InLights' : 'Choose a new password'}
+                {info.data.kind === 'invite' ? 'Welcome' : 'Choose a new password'}
               </h1>
               <p className="m-0 text-subtle">
                 {info.data.kind === 'invite'

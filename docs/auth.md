@@ -1,8 +1,8 @@
 # Auth: each project's own users
 
 Every project has its own users and decides how they sign in, as with Supabase Auth. A SAC
-resident is SAC's user, not an InLights account. Floor's operators are apart, in the identity
-module, and only they use the InLights sign-in, for the console. The code is `crates/auth`, its
+resident is SAC's user, not a Floor account. Floor's operators are apart, in the identity
+module, and only they use Floor's own sign-in, for the console. The code is `crates/auth`, its
 tables the `auth` schema (`migrations/20261119000001_auth.sql`), and its types are in
 `floor::api` under "auth".
 

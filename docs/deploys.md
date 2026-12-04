@@ -209,7 +209,7 @@ With the App installed, every deployment made from a linked repo's CI reports ba
 
 Reporting is best effort: GitHub being down never fails a deploy.
 
-**Setting it up (once):** in the InLights organization's settings, make a GitHub App:
+**Setting it up (once):** in your GitHub organization's settings, make a GitHub App:
 
 1. **Webhook:** URL `https://floor.inlights.ai/v1/github/webhook`, with a random secret.
 2. **Permissions:**

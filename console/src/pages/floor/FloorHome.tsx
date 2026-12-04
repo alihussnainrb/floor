@@ -157,7 +157,7 @@ function ProjectsCard() {
         <p className="m-0 px-5 pb-5 text-muted-foreground">Loading projects…</p>
       ) : list.length === 0 ? (
         <div className="flex flex-col items-start gap-3 px-5 pb-5">
-          <p className="m-0 text-subtle">No projects yet. Each InLights product gets one.</p>
+          <p className="m-0 text-subtle">No projects yet. Each product gets one.</p>
           <Button variant="secondary" size="sm" asChild>
             <Link to={paths.newProject}>Make the first one</Link>
           </Button>

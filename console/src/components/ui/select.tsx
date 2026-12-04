@@ -13,7 +13,7 @@ export interface SelectOption {
   disabled?: boolean
 }
 
-/** Designed dropdown (Radix Select) in the InLights theme. `""` is a valid option value. */
+/** Designed dropdown (Radix Select) in Floor's theme. `""` is a valid option value. */
 function Select({
   value,
   onValueChange,

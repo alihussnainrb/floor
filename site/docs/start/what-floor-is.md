@@ -3,7 +3,7 @@ title: "What Floor is"
 description: "What Floor gives a product, what you write, and what Floor runs for you."
 ---
 
-Floor is InLights' platform. Each product (SAC, street-lights, and the others) is a **project** on Floor, and the project gets the services a product needs: a Postgres database, a key-value store, file storage, job queues, devices over MQTT, realtime channels, email and WhatsApp messages, sign-in and AI. You write the product's backend, its dashboard and its device firmware. Floor runs the rest.
+Floor is an open platform for connected products. Each product is a **project** on Floor, and the project gets the services a product needs: a Postgres database, a key-value store, file storage, job queues, devices over MQTT, realtime channels, email and WhatsApp messages, sign-in and AI. You write the product's backend, its dashboard and its device firmware. Floor runs the rest.
 
 This page explains the parts. To start building, go to [Install](/docs/start/install), then [Build your first backend](/docs/start/first-backend).
 

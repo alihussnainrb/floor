@@ -99,7 +99,7 @@ function AddClientDialog({
           <DialogTitle>{secret ? 'Service client created' : 'Add sign-in client'}</DialogTitle>
           {secret ? null : (
             <DialogDescription>
-              An app that signs users in with their InLights account, or a backend that calls
+              An app that signs users in with their Floor account, or a backend that calls
               with its own identity.
             </DialogDescription>
           )}
@@ -223,7 +223,7 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
           <p className="m-0 text-destructive">{errorMessage(clients.error)}</p>
         ) : list.length === 0 && !clients.isPending ? (
           <p className="m-0 text-[14px] text-subtle">
-            No clients yet. Add the product's dashboard so its users sign in with InLights accounts.
+            No clients yet. Add the product's dashboard so its users sign in with their Floor accounts.
           </p>
         ) : (
           <ul className="m-0 list-none p-0">

@@ -378,7 +378,7 @@ impl Docs {
     /// llms.txt: what Floor is, then every page with its link (as Markdown) and description.
     pub fn llms_txt(&self) -> String {
         let mut out = String::from(
-            "# Floor\n\n> InLights' platform: product backends in Rust (the `floor` crate), devices and MQTT, files, messages, sign-in, deploys. These are its public docs; every page is also Markdown at its URL plus `.md`.\n\n",
+            "# Floor\n\n> An open platform for connected products: product backends in Rust (the `floor` crate), devices and MQTT, files, messages, sign-in, deploys. These are its public docs; every page is also Markdown at its URL plus `.md`.\n\n",
         );
         if let Some(h) = self.home() {
             let _ = write!(

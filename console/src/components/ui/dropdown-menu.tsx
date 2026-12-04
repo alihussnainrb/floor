@@ -3,7 +3,7 @@ import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
-/** Designed action menu (Radix DropdownMenu) in the InLights theme. */
+/** Designed action menu (Radix DropdownMenu) in Floor's theme. */
 const DropdownMenu = MenuPrimitive.Root
 const DropdownMenuTrigger = MenuPrimitive.Trigger
 

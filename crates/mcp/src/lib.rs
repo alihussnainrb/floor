@@ -37,7 +37,7 @@ use tower::ServiceExt;
 /// The most of an API answer handed to the model; longer answers are cut (and say so).
 const MAX_ANSWER: usize = 100_000;
 
-const INSTRUCTIONS: &str = "Floor is InLights' platform: projects (one per product) with their \
+const INSTRUCTIONS: &str = "Floor is a platform for connected products: projects (one per product) with their \
 databases, caches, queues, deployments, devices, cameras, releases, messages and maps. \
 Start with list_projects. Read tools are safe to call; call_api with a method other than GET \
 changes things exactly like the console would, and is recorded in Floor's audit log under your \
