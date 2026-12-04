@@ -724,6 +724,95 @@ export interface TelemetryRetention {
   updated_by?: string
 }
 
+export type CompareOp = 'lt' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'outside' | 'inside'
+
+export type RuleAction =
+  | { type: 'open_alert'; severity?: AlertSeverity; title: string }
+  | { type: 'notify'; channel: Channel; to: string; template?: string }
+  | { type: 'webhook'; event: string }
+
+/** A device rule: when a field of a device type holds a condition long enough, act per device. */
+export interface RuleDefinition {
+  name: string
+  enabled: boolean
+  severity: AlertSeverity
+  description: string
+  trigger: { telemetry: string; device_type?: string }
+  condition: {
+    op: CompareOp
+    value: number
+    value2?: number
+    for_secs: number
+    only_if?: string
+    gap_secs?: number
+  }
+  group: { clear_after_secs: number }
+  actions: RuleAction[]
+}
+
+/** The rule as TOML or as fields; Floor answers with both. */
+export interface RuleInput {
+  source?: string
+  definition?: RuleDefinition
+  layout?: unknown
+}
+
+export interface RuleChecked {
+  definition: RuleDefinition
+  source: string
+  devices: number
+}
+
+export interface RuleFiring {
+  device: string
+  title: string
+  value: number | null
+  since: string
+  fired_at: string
+  cleared_at: string | null
+  actions: string[]
+  labels: Record<string, unknown>
+}
+
+export interface RuleSummary {
+  name: string
+  enabled: boolean
+  severity: AlertSeverity
+  description: string
+  trigger: { telemetry: string; device_type?: string }
+  version: number
+  firing: number
+  fired_30d: number
+  updated_by: string
+  updated_at: string
+}
+
+export interface RuleDetail {
+  definition: RuleDefinition
+  source: string
+  layout: unknown
+  version: number
+  updated_by: string
+  updated_at: string
+  devices: number
+  readings_24h: number
+  firing: RuleFiring[]
+  recent: RuleFiring[]
+  fired_30d: number
+  versions: { version: number; changed_by: string; changed_at: string }[]
+}
+
+export interface RuleTestResult {
+  hours: number
+  devices: number
+  readings: number
+  truncated: boolean
+  took_ms: number
+  fires: RuleFiring[]
+  /** [unix seconds, devices firing] per slice. */
+  timeline: [number, number][]
+}
+
 export interface ConfigSetting {
   key: string
   desired: unknown
@@ -1297,6 +1386,24 @@ export const api = {
     request<TelemetryRetention>('GET', `/v1/projects/${enc(slug)}/telemetry/retention`),
   setTelemetryRetention: (slug: string, body: TelemetryRetention) =>
     request<TelemetryRetention>('PUT', `/v1/projects/${enc(slug)}/telemetry/retention`, body),
+  rules: (slug: string) => request<RuleSummary[]>('GET', `/v1/projects/${enc(slug)}/rules`),
+  rule: (slug: string, name: string) =>
+    request<RuleDetail>('GET', `/v1/projects/${enc(slug)}/rules/${enc(name)}`),
+  checkRule: (slug: string, body: RuleInput) =>
+    request<RuleChecked>('POST', `/v1/projects/${enc(slug)}/rules/check`, body),
+  testRule: (slug: string, body: RuleInput & { hours: number }) =>
+    request<RuleTestResult>('POST', `/v1/projects/${enc(slug)}/rules/test`, body),
+  putRule: (slug: string, name: string, body: RuleInput) =>
+    request<RuleDetail>('PUT', `/v1/projects/${enc(slug)}/rules/${enc(name)}`, body),
+  enableRule: (slug: string, name: string, enabled: boolean) =>
+    request<RuleDetail>('PATCH', `/v1/projects/${enc(slug)}/rules/${enc(name)}`, { enabled }),
+  deleteRule: (slug: string, name: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/rules/${enc(name)}`),
+  ruleVersion: (slug: string, name: string, version: number) =>
+    request<{ version: number; source: string }>(
+      'GET',
+      `/v1/projects/${enc(slug)}/rules/${enc(name)}/versions/${version}`,
+    ),
   databaseServer: () => request<DatabaseServer>('GET', '/v1/databases'),
   createDatabase: (slug: string, body: CreateDatabase) =>
     request<Database>('POST', `/v1/projects/${enc(slug)}/database`, body),

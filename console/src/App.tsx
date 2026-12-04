@@ -11,6 +11,7 @@ import { FilesTab, JobsTab, QueuesTab } from '@/pages/data/StorageTab'
 import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
 import { DeploysList } from '@/pages/deploys/DeploysList'
 import { DeviceDetail } from '@/pages/devices/DeviceDetail'
+import { Rules } from '@/pages/devices/Rules'
 import { Telemetry } from '@/pages/devices/Telemetry'
 import { Types } from '@/pages/devices/Types'
 import { DevicesFleet } from '@/pages/devices/DevicesFleet'
@@ -264,6 +265,8 @@ export function App() {
               </Titled>
             }
           />
+          <Route path="watch/rules" element={<Rules />} />
+          <Route path="watch/rules/:name" element={<Rules />} />
           <Route path="settings" element={<Settings />} />
           <Route path="settings/environments" element={<Environments />} />
           <Route path="settings/variables" element={<Variables />} />
