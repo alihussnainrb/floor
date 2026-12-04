@@ -399,7 +399,10 @@ export function useCreateClaimCodes() {
   return useMutation({
     mutationFn: ({ slug, body }: { slug: string; body: CreateClaimCodes }) =>
       api.createClaimCodes(slug, body),
-    onSuccess: (_, { slug }) => qc.invalidateQueries({ queryKey: keys.claimCodes(slug) }),
+    onSuccess: (_, { slug }) => {
+      void qc.invalidateQueries({ queryKey: keys.claimCodes(slug) })
+      void qc.invalidateQueries({ queryKey: ['projects', slug, 'provisioning'] })
+    },
   })
 }
 

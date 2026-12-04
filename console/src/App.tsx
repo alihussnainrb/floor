@@ -15,6 +15,7 @@ import { Rules } from '@/pages/devices/Rules'
 import { Telemetry } from '@/pages/devices/Telemetry'
 import { Types } from '@/pages/devices/Types'
 import { DevicesFleet } from '@/pages/devices/DevicesFleet'
+import { Provisioning } from '@/pages/devices/Provisioning'
 import { Backups } from '@/pages/floor/Backups'
 import { PackageDetailPage } from '@/pages/floor/PackageDetail'
 import { Packages } from '@/pages/floor/Packages'
@@ -188,6 +189,7 @@ export function App() {
           <Route path="fleet/types" element={<Types />} />
           <Route path="fleet/types/:kind" element={<Types />} />
           <Route path="fleet/telemetry" element={<Telemetry />} />
+          <Route path="fleet/provisioning" element={<Provisioning />} />
           <Route path="code/deploys" element={<DeploysList />} />
           <Route path="code/deploys/:id" element={<DeploymentDetail />} />
           <Route

@@ -182,6 +182,26 @@ pub async fn approve(
         )));
     }
     tracing::info!(device = %id, %actor, "device approved");
+    let (project_id, hardware_id): (Uuid, String) =
+        sqlx::query_as("SELECT project_id, hardware_id FROM devices.devices WHERE id = $1")
+            .bind(id)
+            .fetch_one(db)
+            .await?;
+    let mut conn = db.acquire().await?;
+    crate::provisioning::log(
+        &mut conn,
+        crate::provisioning::Event {
+            project_id,
+            hardware_id: &hardware_id,
+            device_id: Some(id),
+            group_id: None,
+            outcome: floor::api::EnrollmentOutcome::Approved,
+            detail: "Approved after checking its key fingerprint.",
+            actor: Some(actor),
+        },
+    )
+    .await?;
+    drop(conn);
     get(db, id).await
 }
 

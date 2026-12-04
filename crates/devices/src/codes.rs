@@ -64,6 +64,7 @@ struct CodeRow {
     created_by: String,
     created_at: OffsetDateTime,
     expires_at: Option<OffsetDateTime>,
+    group_id: Option<Uuid>,
 }
 
 impl From<CodeRow> for ClaimCode {
@@ -78,6 +79,7 @@ impl From<CodeRow> for ClaimCode {
             created_by: r.created_by,
             created_at: r.created_at,
             expires_at: r.expires_at,
+            group_id: r.group_id,
         }
     }
 }
@@ -85,7 +87,8 @@ impl From<CodeRow> for ClaimCode {
 pub async fn list(db: &PgPool, project_slug: &str) -> Result<Vec<ClaimCode>> {
     let project_id = projects::id_for_slug(db, project_slug).await?;
     let rows: Vec<CodeRow> = sqlx::query_as(
-        "SELECT id, hint, label, auto_approve, max_uses, uses, created_by, created_at, expires_at
+        "SELECT id, hint, label, auto_approve, max_uses, uses, created_by, created_at, expires_at,
+                group_id
          FROM devices.claim_codes WHERE project_id = $1 ORDER BY created_at DESC",
     )
     .bind(project_id)
@@ -114,6 +117,11 @@ pub async fn create(
         .expires_in_days
         .map(|d| OffsetDateTime::now_utc() + Duration::days(i64::from(d)));
     let project_id = projects::id_for_slug(db, project_slug).await?;
+    if let Some(group) = input.group_id {
+        crate::provisioning::code_group(db, project_id, group).await?;
+    }
+    // A group's codes admit into it; the group decides, not the code.
+    let auto_approve = input.auto_approve || input.group_id.is_some();
 
     let mut tx = db.begin().await?;
     let mut codes = Vec::with_capacity(input.count as usize);
@@ -124,20 +132,21 @@ pub async fn create(
         let row: CodeRow = sqlx::query_as(
             "INSERT INTO devices.claim_codes
                 (id, project_id, code_hash, hint, label, auto_approve, max_uses, created_by,
-                 expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                 expires_at, group_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              RETURNING id, hint, label, auto_approve, max_uses, uses, created_by, created_at,
-                       expires_at",
+                       expires_at, group_id",
         )
         .bind(Uuid::now_v7())
         .bind(project_id)
         .bind(hash(&normalized))
         .bind(hint(&normalized))
         .bind(input.label.trim())
-        .bind(input.auto_approve)
+        .bind(auto_approve)
         .bind(max_uses)
         .bind(actor)
         .bind(expires_at)
+        .bind(input.group_id)
         .fetch_one(&mut *tx)
         .await?;
         codes.push(code);
@@ -164,23 +173,35 @@ pub async fn delete(db: &PgPool, project_slug: &str, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Use up one use of a pre-registered code. Returns `(id, auto_approve)` when it matched.
+/// A pre-registered code a claim presented.
+pub(crate) struct Consumed {
+    pub id: Uuid,
+    pub auto_approve: bool,
+    pub group_id: Option<Uuid>,
+}
+
+/// Use up one use of a pre-registered code, when it matches one.
 pub(crate) async fn consume(
     conn: &mut PgConnection,
     project_id: Uuid,
     normalized: &str,
-) -> Result<Option<(Uuid, bool)>> {
-    Ok(sqlx::query_as(
+) -> Result<Option<Consumed>> {
+    let row: Option<(Uuid, bool, Option<Uuid>)> = sqlx::query_as(
         "UPDATE devices.claim_codes SET uses = uses + 1
          WHERE code_hash = $1 AND project_id = $2
            AND (max_uses IS NULL OR uses < max_uses)
            AND (expires_at IS NULL OR expires_at > now())
-         RETURNING id, auto_approve",
+         RETURNING id, auto_approve, group_id",
     )
     .bind(hash(normalized))
     .bind(project_id)
     .fetch_optional(conn)
-    .await?)
+    .await?;
+    Ok(row.map(|(id, auto_approve, group_id)| Consumed {
+        id,
+        auto_approve,
+        group_id,
+    }))
 }
 
 #[cfg(test)]

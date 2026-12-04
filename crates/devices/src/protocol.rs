@@ -7,7 +7,10 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use floor::api::{DeviceClaim, DeviceClaimResponse, DeviceStatus, DeviceToken, DeviceTokenRequest};
+use floor::api::{
+    DeviceClaim, DeviceClaimResponse, DeviceStatus, DeviceToken, DeviceTokenRequest,
+    EnrollmentOutcome,
+};
 use floor_core::{Error, Result, projects};
 use floor_identity::{IdentityState, keys};
 use serde_json::{Value, json};
@@ -15,6 +18,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::codes;
+use crate::provisioning::{self, Admission};
 use crate::registry::{fingerprint, parse_status};
 
 /// Device tokens last an hour; devices renew before expiry.
@@ -59,6 +63,19 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
     let kind = short(input.kind.as_deref(), 40, "kind")?;
     let firmware = short(input.firmware_version.as_deref(), 64, "firmware_version")?;
     let project_id = projects::id_for_slug(db, &input.project).await?;
+    let hw = input.hardware_id.as_str();
+    // Blocked keys, certificates and CAs are refused before anything changes.
+    let cert = provisioning::screen(
+        db,
+        project_id,
+        hw,
+        &sec1,
+        input.certificate_chain.as_deref(),
+    )
+    .await?;
+    let trusted_cert = cert
+        .as_ref()
+        .is_some_and(|c| c.problem.is_none() && c.ca.is_some());
 
     let mut tx = db.begin().await?;
     // The device as Floor knows it first: a re-claim (a reboot) must not spend a claim code.
@@ -67,7 +84,7 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
          WHERE project_id = $1 AND hardware_id = $2 FOR UPDATE",
     )
     .bind(project_id)
-    .bind(&input.hardware_id)
+    .bind(hw)
     .fetch_optional(&mut *tx)
     .await?;
     let same_key = existing.as_ref().is_some_and(|(_, _, key, _)| *key == sec1);
@@ -79,69 +96,132 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
         .as_deref()
         .map(codes::normalize)
         .filter(|n| !n.is_empty());
-    let (code_id, auto_approve, hint) = match &normalized {
-        // Already claimed with this key and a code: keep that code, don't use up another.
-        Some(n) if same_key && has_code => (None, false, Some(codes::hint(n))),
-        Some(n) => match codes::consume(&mut tx, project_id, n).await? {
-            Some((id, auto)) => (Some(id), auto, Some(codes::hint(n))),
-            None => (None, false, Some(codes::hint(n))),
-        },
-        None => (None, false, None),
+    let hint = normalized.as_deref().map(codes::hint);
+    // Already claimed with this key and a code: keep that code, don't use up another.
+    let code = match &normalized {
+        Some(n) if !(same_key && has_code) => codes::consume(&mut tx, project_id, n).await?,
+        _ => None,
     };
-    let status = if auto_approve { "active" } else { "pending" };
-    let approved_by = auto_approve.then_some("pre-registered claim code");
-    let existing = existing.map(|(id, s, key, _)| (id, s, key));
+    let code_id = code.as_ref().map(|c| c.id);
 
-    let device_id = match existing {
-        Some((id, s, key)) if s == "active" => {
-            if key != sec1 {
-                return Err(Error::conflict(
-                    "this hardware_id is already registered with a different key; revoke it in Floor before re-claiming",
-                ));
-            }
-            // Same device claiming again (e.g. after a reboot): nothing changes.
-            tx.commit().await?;
-            return Ok(DeviceClaimResponse {
-                device_id: id,
-                status: DeviceStatus::Active,
-                key_fingerprint: fingerprint(&sec1),
-            });
-        }
-        Some((_, s, _)) if s == "pending" && !same_key && code_id.is_none() => {
-            // Anyone who knows a hardware id (it's on the label) could otherwise swap the key
-            // of a device waiting for approval, just before an operator approves it.
+    if let Some((id, status, key, _)) = &existing
+        && status == "active"
+    {
+        if *key != sec1 {
             return Err(Error::conflict(
-                "this hardware_id is waiting for approval with a different key; reject that claim in Floor, or claim with a registered claim code",
+                "this hardware_id is already registered with a different key; revoke it in Floor before re-claiming",
             ));
         }
-        Some((id, s, _)) if s == "pending" && same_key => {
+        // Same device claiming again (e.g. after a reboot): nothing changes.
+        tx.commit().await?;
+        return Ok(DeviceClaimResponse {
+            device_id: *id,
+            status: DeviceStatus::Active,
+            key_fingerprint: fingerprint(&sec1),
+            group: None,
+        });
+    }
+    // A key proven by a registered code or a trusted certificate may replace a waiting one.
+    let strong = code_id.is_some() || trusted_cert;
+    if let Some((_, status, _, _)) = &existing
+        && status == "pending"
+        && !same_key
+        && !strong
+    {
+        // Anyone who knows a hardware id (it's on the label) could otherwise swap the key
+        // of a device waiting for approval, just before an operator approves it.
+        return Err(Error::conflict(
+            "this hardware_id is waiting for approval with a different key; reject that claim in Floor, or claim with a registered claim code or certificate",
+        ));
+    }
+
+    let admission = provisioning::admit(
+        &mut tx,
+        project_id,
+        hw,
+        existing.as_ref().map(|e| e.0),
+        provisioning::CodeProof {
+            given: normalized.is_some(),
+            known: code.is_some() || (same_key && has_code),
+            group: code.as_ref().and_then(|c| c.group_id),
+        },
+        cert.as_ref(),
+    )
+    .await?;
+    let plain_code = code
+        .as_ref()
+        .is_some_and(|c| c.auto_approve && c.group_id.is_none());
+    let (group, reason) = match admission {
+        Admission::Group(g) => (Some(g), None),
+        // A code made outside any group, set to let devices in, still does.
+        Admission::Quarantine(_) if plain_code => (None, None),
+        Admission::Quarantine(why) => (None, Some(why)),
+    };
+    let admitted = reason.is_none();
+    let status = if admitted { "active" } else { "pending" };
+    let approved_by = match (&group, admitted) {
+        (Some(g), _) => Some(format!("enrollment group {}", g.name)),
+        (None, true) => Some("pre-registered claim code".to_owned()),
+        _ => None,
+    };
+    let group_id = group.as_ref().map(|g| g.id);
+    let kind = kind.or_else(|| group.as_ref().and_then(|g| g.device_type.clone()));
+    let (cert_print, cert_subject, cert_issuer, ca_id) = match &cert {
+        Some(c) => (
+            Some(c.fingerprint.as_str()),
+            Some(c.subject.as_str()),
+            Some(c.issuer.as_str()),
+            c.ca.as_ref().map(|(id, _, _)| *id),
+        ),
+        None => (None, None, None, None),
+    };
+
+    let (device_id, news) = match existing {
+        Some((id, s, _, _)) if s == "pending" && same_key => {
             // The same device asking again: keep its claim (and code), note what's new.
             sqlx::query(
                 "UPDATE devices.devices SET kind = COALESCE($2, kind),
                         firmware_version = COALESCE($3, firmware_version),
                         claim_code_id = COALESCE($4, claim_code_id),
-                        status = CASE WHEN $5 THEN 'active' ELSE status END,
-                        approved_at = CASE WHEN $5 THEN now() ELSE approved_at END,
-                        approved_by = CASE WHEN $5 THEN $6 ELSE approved_by END
+                        status = $5,
+                        approved_at = CASE WHEN $5 = 'active' THEN now() ELSE approved_at END,
+                        approved_by = COALESCE($6, approved_by),
+                        group_id = COALESCE($7, group_id),
+                        cert_fingerprint = COALESCE($8, cert_fingerprint),
+                        cert_subject = COALESCE($9, cert_subject),
+                        cert_issuer = COALESCE($10, cert_issuer),
+                        ca_id = COALESCE($11, ca_id),
+                        quarantine_reason = $12,
+                        attempts = attempts + 1, last_attempt_at = now()
                  WHERE id = $1",
             )
             .bind(id)
             .bind(kind.as_deref())
             .bind(firmware.as_deref())
             .bind(code_id)
-            .bind(auto_approve)
-            .bind(approved_by)
+            .bind(status)
+            .bind(approved_by.as_deref())
+            .bind(group_id)
+            .bind(cert_print)
+            .bind(cert_subject)
+            .bind(cert_issuer)
+            .bind(ca_id)
+            .bind(reason.as_deref())
             .execute(&mut *tx)
             .await?;
-            id
+            // Asking again while still waiting isn't news; being let in is.
+            (id, admitted)
         }
-        Some((id, _, _)) => {
-            // Revoked (or pending, with a registered code): take the new key and claim.
+        Some((id, _, _, _)) => {
+            // Revoked (or waiting, with a proven key): take the new key and claim.
             sqlx::query(
                 "UPDATE devices.devices SET public_key = $2, status = $3, kind = COALESCE($4, kind),
                         firmware_version = COALESCE($5, firmware_version), claim_code_hint = $6,
                         claim_code_id = $7, claimed_at = now(), revoked_at = NULL,
-                        approved_at = CASE WHEN $3 = 'active' THEN now() END, approved_by = $8
+                        approved_at = CASE WHEN $3 = 'active' THEN now() END, approved_by = $8,
+                        group_id = $9, cert_fingerprint = $10, cert_subject = $11,
+                        cert_issuer = $12, ca_id = $13, quarantine_reason = $14,
+                        attempts = 1, last_attempt_at = now()
                  WHERE id = $1",
             )
             .bind(id)
@@ -151,52 +231,102 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
             .bind(firmware.as_deref())
             .bind(hint.as_deref())
             .bind(code_id)
-            .bind(approved_by)
+            .bind(approved_by.as_deref())
+            .bind(group_id)
+            .bind(cert_print)
+            .bind(cert_subject)
+            .bind(cert_issuer)
+            .bind(ca_id)
+            .bind(reason.as_deref())
             .execute(&mut *tx)
             .await?;
-            id
+            (id, true)
         }
         None => {
-            let pending: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM devices.devices WHERE project_id = $1 AND status = 'pending'",
-            )
-            .bind(project_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if !auto_approve && pending >= MAX_PENDING {
-                return Err(Error::TooManyRequests(
-                    "too many devices are waiting for approval in this project".into(),
-                ));
+            if !admitted {
+                let pending: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM devices.devices WHERE project_id = $1 AND status = 'pending'",
+                )
+                .bind(project_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if pending >= MAX_PENDING {
+                    return Err(Error::TooManyRequests(
+                        "too many devices are waiting for approval in this project".into(),
+                    ));
+                }
             }
             let id = Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO devices.devices
                     (id, project_id, hardware_id, kind, status, public_key, claim_code_hint,
-                     claim_code_id, firmware_version, approved_at, approved_by)
+                     claim_code_id, firmware_version, approved_at, approved_by, group_id,
+                     cert_fingerprint, cert_subject, cert_issuer, ca_id, quarantine_reason,
+                     last_attempt_at)
                  VALUES ($1, $2, $3, COALESCE($4, ''), $5, $6, $7, $8, $9,
-                         CASE WHEN $5 = 'active' THEN now() END, $10)",
+                         CASE WHEN $5 = 'active' THEN now() END, $10, $11, $12, $13, $14, $15,
+                         $16, now())",
             )
             .bind(id)
             .bind(project_id)
-            .bind(&input.hardware_id)
+            .bind(hw)
             .bind(kind.as_deref())
             .bind(status)
             .bind(&sec1)
             .bind(hint.as_deref())
             .bind(code_id)
             .bind(firmware.as_deref())
-            .bind(approved_by)
+            .bind(approved_by.as_deref())
+            .bind(group_id)
+            .bind(cert_print)
+            .bind(cert_subject)
+            .bind(cert_issuer)
+            .bind(ca_id)
+            .bind(reason.as_deref())
             .execute(&mut *tx)
             .await?;
-            id
+            (id, true)
         }
     };
+    if news {
+        let proof = match (&cert, code_id) {
+            (Some(c), _) if trusted_cert => format!(
+                " with a certificate from {}",
+                c.ca.as_ref().map_or("its CA", |(_, n, _)| n.as_str())
+            ),
+            (_, Some(_)) => " with a claim code".to_owned(),
+            _ => String::new(),
+        };
+        let detail = match (&group, &reason) {
+            (_, Some(why)) => format!("Quarantined: {why}."),
+            (Some(g), None) => format!("Joined {}{proof}.", g.name),
+            (None, None) => "Joined with a pre-registered claim code.".to_owned(),
+        };
+        provisioning::log(
+            &mut tx,
+            provisioning::Event {
+                project_id,
+                hardware_id: hw,
+                device_id: Some(device_id),
+                group_id,
+                outcome: if admitted {
+                    EnrollmentOutcome::Enrolled
+                } else {
+                    EnrollmentOutcome::Quarantined
+                },
+                detail: &detail,
+                actor: None,
+            },
+        )
+        .await?;
+    }
     tx.commit().await?;
-    tracing::info!(project = %input.project, hardware_id = %input.hardware_id, %status, "device claimed");
+    tracing::info!(project = %input.project, hardware_id = %hw, %status, "device claimed");
     Ok(DeviceClaimResponse {
         device_id,
         status: parse_status(status),
         key_fingerprint: fingerprint(&sec1),
+        group: group.map(|g| g.name),
     })
 }
 

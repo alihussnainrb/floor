@@ -627,6 +627,9 @@ pub struct ClaimCode {
     pub created_at: OffsetDateTime,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub expires_at: Option<OffsetDateTime>,
+    /// The enrollment group the code admits into, if any.
+    #[serde(default)]
+    pub group_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -643,6 +646,9 @@ pub struct CreateClaimCodes {
     pub max_uses: Option<i32>,
     #[serde(default)]
     pub expires_in_days: Option<u32>,
+    /// A claim-code enrollment group to admit into (its codes are always approved straight away).
+    #[serde(default)]
+    pub group_id: Option<Uuid>,
 }
 
 fn one() -> u32 {
@@ -669,6 +675,10 @@ pub struct DeviceClaim {
     pub kind: Option<String>,
     #[serde(default)]
     pub firmware_version: Option<String>,
+    /// PEM certificates: the device's own (its key, its hardware ID as the common name), then any
+    /// intermediates up to one of the project's certificate authorities.
+    #[serde(default)]
+    pub certificate_chain: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -676,6 +686,191 @@ pub struct DeviceClaimResponse {
     pub device_id: Uuid,
     pub status: DeviceStatus,
     pub key_fingerprint: String,
+    /// The enrollment group that admitted it.
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
+// ---- Provisioning ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaState {
+    Trusted,
+    Retiring,
+    Blocked,
+}
+
+/// A certificate authority a project trusts (or refuses) for device certificates.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CertificateAuthority {
+    pub id: Uuid,
+    pub name: String,
+    /// Colon-separated SHA-256 of the certificate.
+    pub fingerprint: String,
+    pub subject: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub not_after: OffsetDateTime,
+    pub state: CaState,
+    /// Devices whose chain reached it.
+    pub devices: i64,
+    pub created_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateCertificateAuthority {
+    pub name: String,
+    /// The CA's certificate, PEM.
+    pub certificate: String,
+    #[serde(default)]
+    pub state: Option<CaState>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateCertificateAuthority {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub state: Option<CaState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnrollmentMethod {
+    /// A certificate chain to the group's CA.
+    Certificate,
+    /// One of the group's claim codes.
+    ClaimCode,
+}
+
+/// How a set of new devices proves it's the project's, and what they get when they join.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnrollmentGroup {
+    pub id: Uuid,
+    pub name: String,
+    pub description: String,
+    pub method: EnrollmentMethod,
+    pub ca_id: Option<Uuid>,
+    pub ca_name: Option<String>,
+    /// Only hardware IDs starting with this; empty for any.
+    pub hardware_prefix: String,
+    pub device_type: Option<String>,
+    /// How many devices it admits; `None` for no limit.
+    pub slots: Option<i32>,
+    /// Devices in the group.
+    pub used: i64,
+    /// Claim codes not yet used (claim-code groups).
+    pub codes_unused: i64,
+    pub enabled: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_enrolled_at: Option<OffsetDateTime>,
+    pub created_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateEnrollmentGroup {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub method: EnrollmentMethod,
+    #[serde(default)]
+    pub ca_id: Option<Uuid>,
+    #[serde(default)]
+    pub hardware_prefix: String,
+    #[serde(default)]
+    pub device_type: Option<String>,
+    #[serde(default)]
+    pub slots: Option<i32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateEnrollmentGroup {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub hardware_prefix: Option<String>,
+    /// `null` clears it; absent leaves it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub device_type: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub slots: Option<Option<i32>>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+/// A device nothing admitted, waiting for an operator.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuarantinedDevice {
+    pub id: Uuid,
+    pub hardware_id: String,
+    pub kind: String,
+    pub reason: String,
+    pub key_fingerprint: String,
+    pub claim_code_hint: Option<String>,
+    pub cert_subject: Option<String>,
+    pub cert_issuer: Option<String>,
+    /// The project's CA its chain reached, if any.
+    pub ca_name: Option<String>,
+    pub attempts: i32,
+    pub client_ip: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub first_seen_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_attempt_at: Option<OffsetDateTime>,
+}
+
+/// Let a quarantined device in, into a group if given.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AdmitDevice {
+    #[serde(default)]
+    pub group_id: Option<Uuid>,
+}
+
+/// Refuse a quarantined device: its key (and certificate) are blocked in the project.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RejectDevice {
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnrollmentOutcome {
+    Enrolled,
+    Quarantined,
+    Approved,
+    Rejected,
+    Refused,
+}
+
+/// One provisioning attempt or decision.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnrollmentEvent {
+    pub id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub hardware_id: String,
+    pub device_id: Option<Uuid>,
+    pub group: Option<String>,
+    pub outcome: EnrollmentOutcome,
+    pub detail: String,
+    pub actor: Option<String>,
+    /// Times it happened (repeated refusals within the hour count here).
+    pub count: i32,
 }
 
 /// A device proves it holds its key with a short-lived ES256 JWT (`assertion`).
@@ -2434,21 +2629,24 @@ pub struct CronOverview {
     pub platform: Vec<PlatformTask>,
 }
 
-/// Lets `UpdateUser.org` tell an absent field (leave as is) from `null` (remove).
+/// Lets a partial update tell an absent field (leave as is) from `null` (remove).
 mod double_option {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    pub fn serialize<S: Serializer>(v: &Option<Option<String>>, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<T: Serialize, S: Serializer>(
+        v: &Option<Option<T>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
         match v {
             Some(inner) => inner.serialize(s),
             None => s.serialize_none(),
         }
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
         d: D,
-    ) -> Result<Option<Option<String>>, D::Error> {
-        Option::<String>::deserialize(d).map(Some)
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Option::<T>::deserialize(d).map(Some)
     }
 }
 

@@ -2,18 +2,21 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Extension, Json, Router};
 use floor::api::{
-    ClaimCode, ConnectionHistory, CreateClaimCodes, CreatedClaimCodes, Device, DeviceClaim,
-    DeviceClaimResponse, DeviceToken, DeviceTokenRequest, UpdateDevice,
+    AdmitDevice, CertificateAuthority, ClaimCode, ConnectionHistory, CreateCertificateAuthority,
+    CreateClaimCodes, CreateEnrollmentGroup, CreatedClaimCodes, Device, DeviceClaim,
+    DeviceClaimResponse, DeviceToken, DeviceTokenRequest, EnrollmentEvent, EnrollmentGroup,
+    QuarantinedDevice, RejectDevice, UpdateCertificateAuthority, UpdateDevice,
+    UpdateEnrollmentGroup,
 };
 use floor_core::Result;
 use floor_identity::{IdentityState, Principal};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{codes, presence, protocol, registry};
+use crate::{codes, presence, protocol, provisioning, registry};
 
 /// Operator routes; floord wraps them in `require_operator`.
 pub fn operator_router(state: IdentityState) -> Router {
@@ -31,6 +34,26 @@ pub fn operator_router(state: IdentityState) -> Router {
             get(list_codes).post(create_codes),
         )
         .route("/projects/{slug}/claim-codes/{id}", delete(delete_code))
+        .route("/devices/{id}/admit", post(admit))
+        .route("/devices/{id}/reject", post(reject))
+        .route("/projects/{slug}/quarantine", get(quarantine))
+        .route("/projects/{slug}/enrollments", get(enrollments))
+        .route(
+            "/projects/{slug}/certificate-authorities",
+            get(list_cas).post(create_ca),
+        )
+        .route(
+            "/projects/{slug}/certificate-authorities/{id}",
+            patch(update_ca).delete(delete_ca),
+        )
+        .route(
+            "/projects/{slug}/enrollment-groups",
+            get(list_groups).post(create_group),
+        )
+        .route(
+            "/projects/{slug}/enrollment-groups/{id}",
+            patch(update_group).delete(delete_group),
+        )
         .with_state(state)
 }
 
@@ -158,4 +181,124 @@ async fn connection(
     Ok(Json(
         presence::history(&s.db, id, q.hours.unwrap_or(24)).await?,
     ))
+}
+
+// ---- Provisioning ---------------------------------------------------------------------------
+
+async fn admit(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<Uuid>,
+    body: Option<Json<Option<AdmitDevice>>>,
+) -> Result<Json<Device>> {
+    let input = body.and_then(|Json(b)| b).unwrap_or_default();
+    Ok(Json(
+        provisioning::admit_device(&s.db, id, input, &p.actor()).await?,
+    ))
+}
+
+async fn reject(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<Uuid>,
+    body: Option<Json<Option<RejectDevice>>>,
+) -> Result<Json<Device>> {
+    let input = body.and_then(|Json(b)| b).unwrap_or_default();
+    Ok(Json(
+        provisioning::reject_device(&s.db, id, input, &p.actor()).await?,
+    ))
+}
+
+async fn quarantine(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<QuarantinedDevice>>> {
+    Ok(Json(provisioning::quarantine(&s.db, &slug).await?))
+}
+
+#[derive(Debug, Deserialize)]
+struct EventParams {
+    limit: Option<i64>,
+}
+
+async fn enrollments(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+    Query(q): Query<EventParams>,
+) -> Result<Json<Vec<EnrollmentEvent>>> {
+    Ok(Json(
+        provisioning::events(&s.db, &slug, q.limit.unwrap_or(50)).await?,
+    ))
+}
+
+async fn list_cas(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<CertificateAuthority>>> {
+    Ok(Json(provisioning::list_cas(&s.db, &slug).await?))
+}
+
+async fn create_ca(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(slug): Path<String>,
+    Json(body): Json<CreateCertificateAuthority>,
+) -> Result<(StatusCode, Json<CertificateAuthority>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(provisioning::create_ca(&s.db, &slug, body, &p.actor()).await?),
+    ))
+}
+
+async fn update_ca(
+    State(s): State<IdentityState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Json(body): Json<UpdateCertificateAuthority>,
+) -> Result<Json<CertificateAuthority>> {
+    Ok(Json(provisioning::update_ca(&s.db, &slug, id, body).await?))
+}
+
+async fn delete_ca(
+    State(s): State<IdentityState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+) -> Result<StatusCode> {
+    provisioning::delete_ca(&s.db, &slug, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_groups(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<EnrollmentGroup>>> {
+    Ok(Json(provisioning::list_groups(&s.db, &slug).await?))
+}
+
+async fn create_group(
+    State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
+    Path(slug): Path<String>,
+    Json(body): Json<CreateEnrollmentGroup>,
+) -> Result<(StatusCode, Json<EnrollmentGroup>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(provisioning::create_group(&s.db, &slug, body, &p.actor()).await?),
+    ))
+}
+
+async fn update_group(
+    State(s): State<IdentityState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Json(body): Json<UpdateEnrollmentGroup>,
+) -> Result<Json<EnrollmentGroup>> {
+    Ok(Json(
+        provisioning::update_group(&s.db, &slug, id, body).await?,
+    ))
+}
+
+async fn delete_group(
+    State(s): State<IdentityState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+) -> Result<StatusCode> {
+    provisioning::delete_group(&s.db, &slug, id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

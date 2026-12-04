@@ -1,6 +1,6 @@
 # Device onboarding and tokens (for firmware)
 
-Every InLights device (ESP32 gateway, Raspberry Pi controller, Jetson edge box) gets its
+Every device (ESP32 gateway, Raspberry Pi controller, Jetson edge box) gets its
 identity from Floor. The device keeps its own private key; Floor never sees it. Floor stores
 the public key and hands out 1-hour **device tokens** that floord's MQTT broker and MediaMTX accept, confined
 to the device's own topics and video paths.
@@ -17,7 +17,9 @@ The device also needs:
 - its **hardware ID**: 1-64 chars of letters, digits, `.`, `_`, `-` (e.g. `SL-GW-0142`);
   it becomes part of its MQTT topics;
 - its **project** slug (`sac`, `stc`, `sl`, …), usually baked into the firmware;
-- optionally a **claim code** printed on its label.
+- a way to prove it's the project's: a **certificate** from the project's factory CA, or a
+  **claim code** printed on its label (or neither, and an operator decides; see
+  [Provisioning](#provisioning)).
 
 ## 2. Claim (once, and again after a factory reset)
 
@@ -30,21 +32,27 @@ Content-Type: application/json
   "hardware_id": "SL-GW-0142",
   "public_key": { "kty": "EC", "crv": "P-256", "x": "<base64url>", "y": "<base64url>" },
   "claim_code": "K4M7-77Q2-X9AB",
+  "certificate_chain": "-----BEGIN CERTIFICATE-----\n…",
   "kind": "ESP32 gateway",
   "firmware_version": "3.0.11"
 }
 ```
 
-`x` and `y` are the 32-byte public-key coordinates, base64url without padding. Response:
+`x` and `y` are the 32-byte public-key coordinates, base64url without padding. `claim_code` and
+`certificate_chain` are optional; send whichever the device has. The chain is PEM: the device's
+own certificate first (for this key, with the hardware ID as its common name), then any
+intermediates. Response:
 
 ```json
-{ "device_id": "…", "status": "pending" | "active", "key_fingerprint": "3B:91:F0:…" }
+{ "device_id": "…", "status": "pending" | "active", "key_fingerprint": "3B:91:F0:…", "group": "Batch 2612" }
 ```
 
-- With a pre-registered claim code marked *approve automatically*, the device is `active` at
-  once (each code works once by default).
-- Otherwise it is `pending` and shows in **Devices → Waiting for approval**. Operators compare
-  the key fingerprint with the device (print it on the serial console or a display).
+- `active` when an enrollment group admitted it (`group` names it), or with a pre-registered
+  claim code marked *approve automatically* (each code works once by default).
+- Otherwise `pending`: it waits in quarantine (**Fleet › Provisioning**) with the reason.
+  Operators let it in or reject it; for a device with no certificate they compare the key
+  fingerprint with the device (print it on the serial console or a display).
+- `403` when the project rejected this key or certificate before, or blocks its CA.
 - Claiming again with the same key is harmless. A different key for an already-active hardware
   ID is refused until an operator revokes the old one, so a cloned ID can't take over a device.
 
@@ -155,6 +163,28 @@ minute is plenty) to show signal, uptime, memory and temperature in the console.
 A product backend hears about presence and command results through webhooks
 (`device.online`, `device.offline`, `device.command`; see [webhooks.md](webhooks.md)), or live
 over the realtime hub.
+
+## Provisioning
+
+**Fleet › Provisioning** decides who gets in:
+
+- **Certificate authorities**: the CAs your factory signs device certificates with (their
+  certificate only, PEM). *Trusted* and *retiring* ones admit devices; a *blocked* one gets its
+  devices refused.
+- **Enrollment groups** admit devices without anyone approving them. A *certificate* group takes
+  a chain to its CA, optionally only for hardware IDs starting with a prefix (a batch's serials);
+  a *claim-code* group takes one of its codes. Either can have a number of slots and a device
+  type for devices that don't say. The most specific group for the CA (longest prefix) decides.
+- **Quarantine**: every claim no group admits (an unknown CA, a group that's full or turned
+  off, no proof) waits with its reason and how often it asked. *Let in* (into a group, if you
+  pick one) or *Reject*, which revokes it and blocks its key and certificate in the project.
+- **Recent enrollments**: every claim, decision and refusal; refusals repeated within the hour
+  are counted on one line.
+
+The API is under `/v1/projects/{slug}/`: `certificate-authorities`, `enrollment-groups`,
+`quarantine`, `enrollments`, plus `POST /v1/devices/{id}/admit` (`{ "group_id" }`) and
+`POST /v1/devices/{id}/reject` (`{ "reason" }`). Claim codes for a group:
+`POST /v1/projects/{slug}/claim-codes` with `group_id`.
 
 ## Operators
 

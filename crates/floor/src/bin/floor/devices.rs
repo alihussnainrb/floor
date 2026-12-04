@@ -491,6 +491,7 @@ pub async fn codes(client: &Client, cmd: CodesCmd, json: bool) -> anyhow::Result
                         auto_approve,
                         max_uses: None,
                         expires_in_days,
+                        group_id: None,
                     },
                 )
                 .await?;
@@ -608,6 +609,7 @@ async fn simulate(
                         .clone()
                         .unwrap_or_else(|| format!("floor-cli {}", env!("CARGO_PKG_VERSION"))),
                 ),
+                certificate_chain: None,
             },
         )
         .await?;

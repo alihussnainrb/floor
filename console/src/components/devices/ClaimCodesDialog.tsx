@@ -21,9 +21,12 @@ import { useProjectSlug } from '@/lib/scope'
 export function ClaimCodesDialog({
   open,
   onOpenChange,
+  group,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** A claim-code enrollment group: its codes let devices into it. */
+  group?: { id: string; name: string }
 }) {
   const scoped = useProjectSlug()
   const projects = useProjects()
@@ -56,7 +59,12 @@ export function ClaimCodesDialog({
     e.preventDefault()
     if (countError || projectError) return
     const res = await create
-      .mutateAsync({ slug: project, body: { count: n, label: label.trim(), auto_approve: autoApprove } })
+      .mutateAsync({
+        slug: project,
+        body: group
+          ? { count: n, label: label.trim(), auto_approve: true, group_id: group.id }
+          : { count: n, label: label.trim(), auto_approve: autoApprove },
+      })
       .catch(() => null)
     if (res) setCodes(res.codes)
   }
@@ -65,11 +73,15 @@ export function ClaimCodesDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="max-w-[540px]">
         <DialogHeader>
-          <DialogTitle>{codes ? 'Claim codes created' : 'Pre-register claim codes'}</DialogTitle>
+          <DialogTitle>
+            {codes ? 'Claim codes created' : group ? `Claim codes for ${group.name}` : 'Pre-register claim codes'}
+          </DialogTitle>
           <DialogDescription>
             {codes
               ? "Print these on device labels now. Floor keeps only hashes and can't show them again."
-              : 'Codes for device labels. A device that presents one is recognised, and approved straight away if you choose.'}
+              : group
+                ? `Each code lets one device into ${group.name} while the group has slots.`
+                : 'Codes for device labels. A device that presents one is recognised, and approved straight away if you choose.'}
           </DialogDescription>
         </DialogHeader>
         {codes ? (
@@ -128,6 +140,7 @@ export function ClaimCodesDialog({
                 placeholder="Johar Town gateways, Nov 2026"
               />
             </Field>
+            {group ? null : (
             <div className="flex items-start gap-2.5">
               <Checkbox
                 id="cc-auto"
@@ -143,6 +156,7 @@ export function ClaimCodesDialog({
                 </span>
               </label>
             </div>
+            )}
             {create.error ? (
               <p className="m-0 text-[14px] text-destructive" role="alert">
                 {errorMessage(create.error)}

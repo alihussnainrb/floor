@@ -883,6 +883,7 @@ export interface ClaimCode {
   created_by: string
   created_at: string
   expires_at: string | null
+  group_id: string | null
 }
 
 export interface CreateClaimCodes {
@@ -890,6 +891,93 @@ export interface CreateClaimCodes {
   label: string
   auto_approve: boolean
   expires_in_days?: number
+  /** A claim-code enrollment group the codes admit into. */
+  group_id?: string
+}
+
+// Provisioning --------------------------------------------------------------------------------
+
+export type CaState = 'trusted' | 'retiring' | 'blocked'
+
+export interface CertificateAuthority {
+  id: string
+  name: string
+  fingerprint: string
+  subject: string
+  not_after: string
+  state: CaState
+  devices: number
+  created_by: string
+  created_at: string
+}
+
+export type EnrollmentMethod = 'certificate' | 'claim_code'
+
+export interface EnrollmentGroup {
+  id: string
+  name: string
+  description: string
+  method: EnrollmentMethod
+  ca_id: string | null
+  ca_name: string | null
+  hardware_prefix: string
+  device_type: string | null
+  slots: number | null
+  used: number
+  codes_unused: number
+  enabled: boolean
+  last_enrolled_at: string | null
+  created_by: string
+  created_at: string
+}
+
+export interface CreateEnrollmentGroup {
+  name: string
+  description?: string
+  method: EnrollmentMethod
+  ca_id?: string
+  hardware_prefix?: string
+  device_type?: string
+  slots?: number
+}
+
+export interface UpdateEnrollmentGroup {
+  name?: string
+  description?: string
+  hardware_prefix?: string
+  device_type?: string | null
+  slots?: number | null
+  enabled?: boolean
+}
+
+export interface QuarantinedDevice {
+  id: string
+  hardware_id: string
+  kind: string
+  reason: string
+  key_fingerprint: string
+  claim_code_hint: string | null
+  cert_subject: string | null
+  cert_issuer: string | null
+  ca_name: string | null
+  attempts: number
+  client_ip: string | null
+  first_seen_at: string
+  last_attempt_at: string | null
+}
+
+export type EnrollmentOutcome = 'enrolled' | 'quarantined' | 'approved' | 'rejected' | 'refused'
+
+export interface EnrollmentEvent {
+  id: string
+  at: string
+  hardware_id: string
+  device_id: string | null
+  group: string | null
+  outcome: EnrollmentOutcome
+  detail: string
+  actor: string | null
+  count: number
 }
 
 interface ErrorBody {
@@ -1361,6 +1449,34 @@ export const api = {
       `/v1/projects/${enc(slug)}/claim-codes`,
       body,
     ),
+  quarantine: (slug: string) =>
+    request<QuarantinedDevice[]>('GET', `/v1/projects/${enc(slug)}/quarantine`),
+  enrollments: (slug: string, limit = 50) =>
+    request<EnrollmentEvent[]>('GET', `/v1/projects/${enc(slug)}/enrollments?limit=${limit}`),
+  admitDevice: (id: string, groupId: string | null) =>
+    request<Device>('POST', `/v1/devices/${enc(id)}/admit`, { group_id: groupId }),
+  rejectDevice: (id: string, reason: string) =>
+    request<Device>('POST', `/v1/devices/${enc(id)}/reject`, { reason }),
+  certificateAuthorities: (slug: string) =>
+    request<CertificateAuthority[]>('GET', `/v1/projects/${enc(slug)}/certificate-authorities`),
+  createCertificateAuthority: (slug: string, body: { name: string; certificate: string; state?: CaState }) =>
+    request<CertificateAuthority>('POST', `/v1/projects/${enc(slug)}/certificate-authorities`, body),
+  updateCertificateAuthority: (slug: string, id: string, body: { name?: string; state?: CaState }) =>
+    request<CertificateAuthority>(
+      'PATCH',
+      `/v1/projects/${enc(slug)}/certificate-authorities/${enc(id)}`,
+      body,
+    ),
+  deleteCertificateAuthority: (slug: string, id: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/certificate-authorities/${enc(id)}`),
+  enrollmentGroups: (slug: string) =>
+    request<EnrollmentGroup[]>('GET', `/v1/projects/${enc(slug)}/enrollment-groups`),
+  createEnrollmentGroup: (slug: string, body: CreateEnrollmentGroup) =>
+    request<EnrollmentGroup>('POST', `/v1/projects/${enc(slug)}/enrollment-groups`, body),
+  updateEnrollmentGroup: (slug: string, id: string, body: UpdateEnrollmentGroup) =>
+    request<EnrollmentGroup>('PATCH', `/v1/projects/${enc(slug)}/enrollment-groups/${enc(id)}`, body),
+  deleteEnrollmentGroup: (slug: string, id: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/enrollment-groups/${enc(id)}`),
   deleteClaimCode: (slug: string, id: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/claim-codes/${enc(id)}`),
   deviceTypes: (slug: string) =>

@@ -15,7 +15,9 @@ A claim code is printed on the device's label. With `--auto-approve`, a device t
 floor claim-codes create sac --count 20 --label "Gate controllers, batch 3" --auto-approve
 ```
 
-The codes are printed once. Without `--auto-approve`, or without a code, a claiming device waits for an operator to approve it. In the console, codes are under **Fleet › Devices › Pre-register claim codes**.
+The codes are printed once. Without `--auto-approve`, or without a code, a claiming device waits in quarantine for an operator. In the console, codes are under **Fleet › Devices › Pre-register claim codes**.
+
+Devices with a certificate from your factory's CA can join without codes: in **Fleet › Provisioning**, add the CA (its certificate, PEM) and an enrollment group that trusts it, optionally only for hardware ids starting with a batch's prefix and with a number of slots. A device then sends its certificate chain (`certificate_chain`, PEM, its own certificate first, with its hardware id as the common name) when it claims, and is in at once. Anything a group doesn't admit waits in quarantine with the reason, where you let it in or reject it; rejecting blocks its key and certificate.
 
 ## 2. Try it with a simulated device
 
@@ -57,16 +59,17 @@ Content-Type: application/json
   "hardware_id": "GATE-07",
   "public_key": { "kty": "EC", "crv": "P-256", "x": "<base64url>", "y": "<base64url>" },
   "claim_code": "K4M7-77Q2-X9AB",
+  "certificate_chain": null,
   "kind": "SAC gate controller",
   "firmware_version": "3.0.11"
 }
 ```
 
 ```json
-{ "device_id": "…", "status": "pending", "key_fingerprint": "3B:91:F0:…" }
+{ "device_id": "…", "status": "pending", "key_fingerprint": "3B:91:F0:…", "group": null }
 ```
 
-`status` is `active` at once with an auto-approve code. Claiming again with the same key is harmless. A different key for an active hardware id is refused until an operator revokes the old one, so a cloned id can't take over a device.
+`status` is `active` at once with an auto-approve code, or when an enrollment group admits the device (`group` names it); a `403` means the project rejected this key or certificate. Claiming again with the same key is harmless. A different key for an active hardware id is refused until an operator revokes the old one, so a cloned id can't take over a device.
 
 **Get a device token** every hour. Sign a short JWT with the device's key (ES256), `exp` at most 5 minutes ahead (keep the clock in sync):
 

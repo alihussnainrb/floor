@@ -1,8 +1,9 @@
-//! Floor devices module: one registry for every gateway, controller and edge box across InLights
+//! Floor devices module: one registry for every gateway, controller and edge box across your
 //! products.
 //!
-//! A device generates its own P-256 key, claims with it (optionally presenting a pre-registered
-//! claim code), waits for approval, then exchanges short assertions signed with its key for
+//! A device generates its own P-256 key and claims with it, presenting a claim code or a
+//! certificate chain to one of the project's CAs. An enrollment group admits it, or it waits in
+//! quarantine for an operator (see [`provisioning`]). Admitted, it exchanges short assertions signed with its key for
 //! 1-hour device tokens. floord's MQTT broker checks them itself; MediaMTX against Floor's JWKS; the
 //! permissions inside them confine each device to `<project>/<hardware_id>`.
 //!
@@ -12,8 +13,10 @@ pub mod codes;
 pub mod control;
 pub mod http;
 pub mod iot;
+pub mod pki;
 pub mod presence;
 pub mod protocol;
+pub mod provisioning;
 pub mod query;
 pub mod registry;
 pub mod telemetry;
