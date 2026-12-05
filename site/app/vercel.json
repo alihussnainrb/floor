@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    { "source": "/docs", "destination": "https://floor.inlights.ai/docs", "permanent": false },
+    {
+      "source": "/docs/:path((?!_next/).*)",
+      "destination": "https://floor.inlights.ai/docs/:path",
+      "permanent": false
+    },
+    { "source": "/new", "destination": "https://floor.inlights.ai/new", "permanent": false }
+  ],
+  "rewrites": [{ "source": "/docs/_next/:path*", "destination": "/_next/:path*" }]
+}

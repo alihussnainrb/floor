@@ -12,6 +12,14 @@ bun run dev     # http://localhost:3000/docs, reloads as you edit ../docs
 bun run build   # writes out/, which floord serves from server.docs_dir
 ```
 
+## The landing page on Vercel
+
+For now the landing page is also on Vercel, at floor.yarrel.com: a Vercel project with Root
+Directory `site/app` (and "Include files outside the Root Directory" on, since the pages are
+`../docs`) builds this same export. `vercel.json` serves the landing's assets (asked for under
+`/docs/_next`) and sends `/docs/…` and `/new` to the Floor host, `https://floor.inlights.ai`,
+which serves the docs, their Markdown and llms.txt, and the console.
+
 | File | What |
 |---|---|
 | `lib/source.ts` | Reads `../docs` |
