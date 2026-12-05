@@ -122,7 +122,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Staff see one waiting request.
+    // Super admins see one waiting request.
     let (status, body) = call(
         &app,
         Method::GET,
@@ -138,7 +138,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     assert_eq!(req["building"], "Water meters, with remote shut-off.");
     let id = req["id"].as_str().unwrap().to_owned();
 
-    // Approving makes the account; this Floor can't email, so staff get the link.
+    // Approving makes the account; this Floor can't email, so super admins get the link.
     let (status, body) = call(
         &app,
         Method::POST,
@@ -162,7 +162,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // A lost link: staff send a new one, and the old one stops working.
+    // A lost link: a super admin sends a new one, and the old one stops working.
     let (status, body) = call(
         &app,
         Method::POST,
@@ -299,7 +299,7 @@ async fn ask_approve_onboard_and_stay_in_your_team(db: PgPool) {
     let (status, _) = call(&app, Method::DELETE, "/projects/sac", Some(&maya), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Staff see her team, its project and who approved it; Floor's own projects are Floor's.
+    // Super admins see her team, its project and who approved it; Floor's own projects are Floor's.
     let (_, body) = call(&app, Method::GET, "/orgs/kestrel-water", Some(ADMIN), None).await;
     assert_eq!(body["projects"], json!(["meters"]));
     assert_eq!(body["approved_by"], "admin token");

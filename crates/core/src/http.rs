@@ -15,7 +15,7 @@ fn customer_hostnames(hostnames: &[String]) -> Result<()> {
         Ok(())
     } else {
         Err(Error::forbidden(
-            "your own hostnames need Floor's staff for now; reply to your welcome email",
+            "your own hostnames need Floor's super admins for now; reply to your welcome email",
         ))
     }
 }

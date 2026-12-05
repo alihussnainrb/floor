@@ -44,7 +44,7 @@ export function UserStatusCell({ user }: { user: User }) {
 }
 
 function teamRole(u: User) {
-  if (u.operator) return 'Staff'
+  if (u.operator) return 'Super admin'
   if (u.team_role === 'owner') return 'Owner'
   if (u.team_role === 'developer') return 'Developer'
   return u.customer ? 'No team yet' : ''
@@ -66,7 +66,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
   const [query, setQuery] = useState('')
   const [org, setOrg] = useState('')
   const [project, setProject] = useState('')
-  const [kind, setKind] = useState<'' | 'staff' | 'customers'>('')
+  const [kind, setKind] = useState<'' | 'super_admins' | 'customers'>('')
   const [newOrg, setNewOrg] = useState(false)
 
   const all = users.data ?? []
@@ -75,7 +75,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
     (u) =>
       (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) &&
       (!org || u.org?.slug === org) &&
-      (!kind || (kind === 'staff' ? u.operator : u.customer)) &&
+      (!kind || (kind === 'super_admins' ? u.operator : u.customer)) &&
       (!project || u.roles.some((r) => r.project === project)),
   )
 
@@ -101,7 +101,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
             className="min-w-36"
             options={[
               { value: '', label: 'Everyone' },
-              { value: 'staff', label: 'Staff' },
+              { value: 'super_admins', label: 'Super admins' },
               { value: 'customers', label: 'Customers' },
             ]}
           />

@@ -135,10 +135,10 @@ pub struct Org {
     /// `active`, or `suspended` (its people can't use the console).
     #[serde(default = "active")]
     pub status: String,
-    /// Who made it (the person who onboarded, or the staff member).
+    /// Who made it (the person who onboarded, or the super admin).
     #[serde(default)]
     pub created_by: String,
-    /// The staff member who approved its early-access request, if it came from one.
+    /// The super admin who approved its early-access request, if it came from one.
     #[serde(default)]
     pub approved_by: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -192,7 +192,7 @@ pub struct User {
     pub email: String,
     pub name: String,
     pub org: Option<OrgRef>,
-    /// Platform operators (Floor's staff), with access to everything in the console.
+    /// Platform operators (Floor's super admins), with access to everything in the console.
     pub operator: bool,
     /// A customer: uses the console for their own team's projects.
     #[serde(default)]

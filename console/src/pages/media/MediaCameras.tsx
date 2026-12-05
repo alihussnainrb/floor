@@ -6,7 +6,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Card } from '@/components/ui/card'
 import { type Camera, errorMessage, type ViewerLease } from '@/lib/api'
-import { useCameras, useMediaOverview, useStaff, useViewerLeases } from '@/lib/queries'
+import { useCameras, useMediaOverview, useSuperAdmin, useViewerLeases } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 
 function Chip({ tone, children }: { tone: 'plain' | 'success' | 'warning' | 'neutral' | 'danger'; children: React.ReactNode }) {
@@ -112,10 +112,10 @@ function LeaseRow({ lease, labels }: { lease: ViewerLease; labels: Map<string, s
 }
 
 export function MediaCameras() {
-  // The page's project; the overview counts every project's cameras (staff's), so with one set
+  // The page's project; the overview counts every project's cameras (super admins only), so with one set
   // the chips count its cameras instead, like the grid.
   const project = useProjectSlug()
-  const overview = useMediaOverview(useStaff() === true)
+  const overview = useMediaOverview(useSuperAdmin() === true)
   const cameras = useCameras(true, project)
   const leases = useViewerLeases(project)
   const [watching, setWatching] = useState<string | null>(null)

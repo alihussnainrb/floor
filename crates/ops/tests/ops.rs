@@ -411,7 +411,10 @@ async fn call_as(app: &Router, method: Method, path: &str, token: &str) -> (Stat
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -463,14 +466,24 @@ async fn customers_see_only_their_projects_alerts(db: PgPool) {
     let active = o["active"].as_array().unwrap();
     assert_eq!(active.len(), 1, "{o}");
     assert_eq!(active[0]["labels"]["project"], "wt");
-    assert!(o["rules"].as_array().unwrap().iter().any(|r| r["name"] == "Gateway down"));
+    assert!(
+        o["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == "Gateway down")
+    );
     assert_eq!(o["recipients"], json!([]));
     let wt_alert = active[0]["id"].as_str().unwrap().to_owned();
     let (_, all) = call(&app, Method::GET, "/v1/alerts", None).await;
     assert_eq!(all["active"].as_array().unwrap().len(), 2);
 
-    // Another team's project: not found. Floor's own views and the on-call controls: staff's.
-    for path in ["/v1/projects/sl/alerts", "/v1/projects/sl/logs", "/v1/projects/sl/logs/hits"] {
+    // Another team's project: not found. Floor's own views and the on-call controls: super admins only.
+    for path in [
+        "/v1/projects/sl/alerts",
+        "/v1/projects/sl/logs",
+        "/v1/projects/sl/logs/hits",
+    ] {
         let (status, _) = call_as(&app, Method::GET, path, &kim).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }

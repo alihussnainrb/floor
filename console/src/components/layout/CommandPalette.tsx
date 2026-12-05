@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router'
 import { Dialog, DialogTitle } from '@/components/ui/dialog'
 import { homeGroups, projectGroups } from '@/lib/nav'
 import { paths } from '@/lib/paths'
-import { useDevices, useProjects, useStaff, useUsers } from '@/lib/queries'
+import { useDevices, useProjects, useSuperAdmin, useUsers } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 import { Dialog as DialogPrimitive } from 'radix-ui'
@@ -60,10 +60,10 @@ function Results({
 }) {
   const slug = useProjectSlug()
   const projects = useProjects()
-  const staff = useStaff()
-  // Devices and people across Floor are staff's to search.
-  const devices = useDevices(staff === true)
-  const users = useUsers(staff === true)
+  const superAdmin = useSuperAdmin()
+  // Devices and people across Floor are for super admins to search.
+  const devices = useDevices(superAdmin === true)
+  const users = useUsers(superAdmin === true)
   const [active, setActive] = useState(0)
 
   const items = useMemo<Item[]>(() => {
@@ -71,8 +71,8 @@ function Results({
     const out: Item[] = []
     const here = slug ? projects.data?.find((p) => p.slug === slug) : undefined
     const pages = [
-      ...(slug ? projectGroups(slug, slug, staff === false).map((g) => ({ g, where: here?.name ?? slug })) : []),
-      ...homeGroups(staff).map((g) => ({ g, where: staff === false ? 'Your team' : 'Floor itself' })),
+      ...(slug ? projectGroups(slug, slug, superAdmin === false).map((g) => ({ g, where: here?.name ?? slug })) : []),
+      ...homeGroups(superAdmin).map((g) => ({ g, where: superAdmin === false ? 'Your team' : 'Floor itself' })),
     ]
     for (const { g, where } of pages) {
       for (const it of g.items) {
@@ -112,7 +112,7 @@ function Results({
       }
     }
     return out.slice(0, 40)
-  }, [q, slug, staff, projects.data, devices.data, users.data])
+  }, [q, slug, superAdmin, projects.data, devices.data, users.data])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

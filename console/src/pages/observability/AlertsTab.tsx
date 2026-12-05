@@ -21,7 +21,7 @@ import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type Alert, type AlertRule, type AlertSeverity, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useAlertAction, useAlerts, useDeleteAlertRule, usePutAlertRule, useStaff } from '@/lib/queries'
+import { useAlertAction, useAlerts, useDeleteAlertRule, usePutAlertRule, useSuperAdmin } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { formatDuration, formatTime, formatWhen, secondsSince } from '@/lib/utils'
 
@@ -34,8 +34,8 @@ function labelLine(a: Alert) {
 
 function ActiveAlert({ alert }: { alert: Alert }) {
   const act = useAlertAction()
-  // Silencing and acknowledging change what Floor's on-call sees: staff's.
-  const staff = useStaff() === true
+  // Silencing and acknowledging change what Floor's on-call sees: super admins only.
+  const superAdmin = useSuperAdmin() === true
   const critical = alert.severity === 'critical'
   const silenced = alert.silenced_until !== null && secondsSince(alert.silenced_until) === 0
   const since = alert.fired_at ?? alert.started_at
@@ -63,7 +63,7 @@ function ActiveAlert({ alert }: { alert: Alert }) {
         </div>
         {act.error ? <div className="text-[14px] text-destructive">{errorMessage(act.error)}</div> : null}
       </div>
-      <div className={staff ? 'flex gap-2' : 'hidden'}>
+      <div className={superAdmin ? 'flex gap-2' : 'hidden'}>
         {!silenced ? (
           <Button
             size="sm"

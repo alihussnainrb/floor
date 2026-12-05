@@ -858,7 +858,7 @@ async fn customers_link_only_their_teams_repositories(db: PgPool) {
     .await
     .unwrap()
     .slug;
-    // Staff linked each team's repository to its production.
+    // Super admins linked each team's repository to its production.
     for (project, repo) in [("sl", "acme/lights"), ("wt", "kestrel/tanks")] {
         sqlx::query(
             "INSERT INTO deploys.repos (project_id, repository, production_branch)
@@ -889,7 +889,7 @@ async fn customers_link_only_their_teams_repositories(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    // Another team's, or one Floor's App reads that no project of theirs has: staff's.
+    // Another team's, or one Floor's App reads that no project of theirs has: super admins only.
     for repo in ["acme/lights", "acme/anything"] {
         let (status, body) = call(
             &app,
@@ -901,11 +901,25 @@ async fn customers_link_only_their_teams_repositories(db: PgPool) {
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{repo}: {body}");
     }
-    // Their projects' lists; another team's project isn't there; Floor-wide lists are staff's.
-    let (status, repos) = call(&app, Method::GET, "/v1/projects/wt/repos", &as_kim, Body::empty()).await;
+    // Their projects' lists; another team's project isn't there; Floor-wide lists are super admins'.
+    let (status, repos) = call(
+        &app,
+        Method::GET,
+        "/v1/projects/wt/repos",
+        &as_kim,
+        Body::empty(),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{repos}");
     assert_eq!(repos[0]["repository"], "kestrel/tanks");
-    let (status, _) = call(&app, Method::GET, "/v1/projects/wt/deployments", &as_kim, Body::empty()).await;
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/v1/projects/wt/deployments",
+        &as_kim,
+        Body::empty(),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     for path in ["/v1/projects/sl/repos", "/v1/projects/sl/deployments"] {
         let (status, _) = call(&app, Method::GET, path, &as_kim, Body::empty()).await;

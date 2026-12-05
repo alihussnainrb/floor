@@ -1,9 +1,10 @@
-# Accounts: staff, customers and early access
+# Accounts: super admins, customers and early access
 
 Floor's console has two kinds of people:
 
-- **Staff** (`users.operator`): Floor's own team. They see everything: the server, every
-  project, every team, and **Accounts** (Early access, People, Teams).
+- **Super admins** (`users.operator`): the people who run this Floor, on its own team (`floor`).
+  They see everything: the server, every project, every team, and **Accounts** (Early access,
+  People, Teams). Like PocketBase's superusers or InsForge's root admin.
 - **Customers** (`users.customer`): people from a team (an organization). They see only their
   team's projects (`core.projects.org_id`), and only the project pages that use the project's
   own API (`/v1/projects/{slug}/…`). Their role in the team is `users.team_role`: `owner` or
@@ -19,9 +20,9 @@ server, backups, metrics) answers 403.
 
 So each Floor-wide list the console shows on a project's page has a per-project route that
 returns the same rows for that project only, and the console calls that one inside a project
-(for staff too):
+(for super admins too):
 
-| Floor-wide (staff) | One project's |
+| Floor-wide (super admins) | One project's |
 | --- | --- |
 | `/devices`, `/devices/{id}/…` | `/projects/{slug}/devices`, `/projects/{slug}/devices/{id}/…` (404 for a device of another project) |
 | `/messages`, `/messages/stats`, `/messages/{id}` | `/projects/{slug}/messages`, `…/messages/stats`, `…/messages/{id}` |
@@ -30,7 +31,7 @@ returns the same rows for that project only, and the console calls that one insi
 | `/deployments`, `/repos`, `/releases`, `/templates`, `/webhooks`, `/media/cameras`, `/whatsapp/numbers` | `/projects/{slug}/…` of the same name |
 
 A customer may link a repository to a project only if their team has it linked already (a new
-environment's branch): Floor's GitHub App reads every repository it was given, so staff link a
+environment's branch): Floor's GitHub App reads every repository it was given, so super admins link a
 team's first one.
 
 ## Early access
@@ -39,7 +40,7 @@ New accounts are set in **Accounts › Early access › New accounts** (`identit
 
 | Mode | What the landing page's form does |
 | --- | --- |
-| `early_access` (default) | Saves a request; staff approve or decline it. |
+| `early_access` (default) | Saves a request; a super admin approves or declines it. |
 | `closed` | Says Floor isn't taking new teams. Nothing is saved. |
 | `open` | Approves the request straight away. |
 
@@ -51,7 +52,7 @@ limited by address and by email.
 
 **Approving** makes the account (a customer, `invited`) and a one-time link to
 `/onboard#token=…`, valid for 7 days. Floor emails it from its own email sender; when it has
-none, the console shows the link for staff to send themselves. **Send a new link** makes a
+none, the console shows the link for the super admin to send themselves. **Send a new link** makes a
 fresh one for someone who hasn't used theirs (the old one stops working).
 
 **Onboarding** (`/onboard`): the link signs them in, then they
@@ -77,4 +78,4 @@ no projects.
 - Link a repository their team hasn't linked yet.
 - Invite others to their team.
 - Make access tokens or sign in the CLI.
-- Use the assistant (it works with staff's tools).
+- Use the assistant (it works with super admins' tools).

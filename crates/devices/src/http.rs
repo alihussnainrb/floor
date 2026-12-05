@@ -35,9 +35,14 @@ pub fn operator_router(state: IdentityState) -> Router {
         .route("/projects/{slug}/devices", get(project_devices))
         .route(
             "/projects/{slug}/devices/{hw}",
-            get(project_get).patch(project_update).delete(project_delete),
+            get(project_get)
+                .patch(project_update)
+                .delete(project_delete),
         )
-        .route("/projects/{slug}/devices/{hw}/approve", post(project_approve))
+        .route(
+            "/projects/{slug}/devices/{hw}/approve",
+            post(project_approve),
+        )
         .route(
             "/projects/{slug}/devices/{hw}/connection",
             get(project_connection),

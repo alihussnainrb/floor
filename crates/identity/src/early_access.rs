@@ -1,8 +1,8 @@
-//! Early access. People ask for a Floor account from the landing page; staff approve them in the
+//! Early access. People ask for a Floor account from the landing page; super admins approve them in the
 //! console. An approval makes a customer account and emails a one-time link (7 days) to
 //! onboarding, where they name their team and make its first project.
 //!
-//! What new people may do is one setting: `closed` (nobody new), `early_access` (staff approve
+//! What new people may do is one setting: `closed` (nobody new), `early_access` (super admins approve
 //! each request) or `open` (a request is approved as it arrives).
 
 use axum::extract::{Path, Query, State};
@@ -41,7 +41,7 @@ pub fn public_router(state: IdentityState) -> Router {
         .with_state(state)
 }
 
-/// Staff: the requests and the setting. Customers: make their team (`/team`).
+/// Super admins: the requests and the setting. Customers: make their team (`/team`).
 pub fn operator_router(state: IdentityState) -> Router {
     Router::new()
         .route("/early-access/requests", get(list))
@@ -78,7 +78,7 @@ async fn set_mode(
     Extension(p): Extension<Principal>,
     Json(body): Json<SetMode>,
 ) -> Result<Json<Value>> {
-    staff(&p)?;
+    super_admin(&p)?;
     if !MODES.contains(&body.mode.as_str()) {
         return Err(Error::invalid("mode is closed, early_access or open"));
     }
@@ -92,11 +92,11 @@ async fn set_mode(
     Ok(Json(json!({ "mode": body.mode })))
 }
 
-/// Staff only (customers never reach these routes; this is belt and braces).
-fn staff(p: &Principal) -> Result<()> {
+/// Super admins only (customers never reach these routes; this is belt and braces).
+fn super_admin(p: &Principal) -> Result<()> {
     match p {
         Principal::AdminToken | Principal::Operator { .. } => Ok(()),
-        _ => Err(Error::forbidden("this is for Floor's staff")),
+        _ => Err(Error::forbidden("this is for Floor's super admins")),
     }
 }
 
@@ -220,7 +220,7 @@ async fn send(s: &IdentityState, to: &str, subject: &str, text: &str, kept: &str
     mailer.send(to, subject, text, kept).await
 }
 
-// --- staff: the requests -----------------------------------------------------------------------
+// --- super admins: the requests ---------------------------------------------------------
 
 #[derive(Serialize, sqlx::FromRow)]
 struct AccessRequest {
@@ -279,7 +279,7 @@ async fn list(
     Extension(p): Extension<Principal>,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<Requests>> {
-    staff(&p)?;
+    super_admin(&p)?;
     let status = q.status.filter(|s| s != "all");
     // Waiting ones oldest first (who has waited longest); decided ones newest first.
     let requests: Vec<AccessRequest> = sqlx::query_as(select_requests!(
@@ -340,7 +340,7 @@ async fn approve(
     Path(id): Path<Uuid>,
     body: axum::body::Bytes,
 ) -> Result<Json<Approved>> {
-    staff(&p)?;
+    super_admin(&p)?;
     // The body is optional: `{"note": "…"}` or nothing.
     let note = if body.is_empty() {
         String::new()
@@ -450,7 +450,7 @@ async fn new_onboard_link(
     Ok(token)
 }
 
-/// Email the onboarding link: whether it went out, and the link when it didn't (for staff to
+/// Email the onboarding link: whether it went out, and the link when it didn't (for super admins to
 /// send themselves).
 async fn email_onboard_link(
     s: &IdentityState,
@@ -505,7 +505,7 @@ async fn resend(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Approved>> {
-    staff(&p)?;
+    super_admin(&p)?;
     let actor = p.actor();
     let mut tx = s.db.begin().await?;
     #[derive(sqlx::FromRow)]
@@ -567,7 +567,7 @@ async fn decline(
     Extension(p): Extension<Principal>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<AccessRequest>> {
-    staff(&p)?;
+    super_admin(&p)?;
     let done = sqlx::query(
         "UPDATE identity.access_requests
             SET status = 'declined', decided_by = $2, decided_at = now(), updated_at = now()
@@ -720,7 +720,7 @@ async fn create_team(
     } = p
     else {
         return Err(Error::invalid(
-            "staff make teams from Accounts › Teams; this is for new customers",
+            "super admins make teams from Accounts › Teams; this is for new customers",
         ));
     };
     if org_id.is_some() {

@@ -85,7 +85,7 @@ function SignedIn({ children }: { children: React.ReactNode }) {
   if (me.error instanceof ApiError && me.error.status === 403) return <Refused message={me.error.message} />
   const user = me.data?.kind === 'user' ? me.data.user : null
   if (user && !user.operator && user.customer) {
-    // A customer without a team finishes onboarding first; Floor's own pages are staff's.
+    // A customer without a team finishes onboarding first; Floor's own pages are its super admins'.
     if (!user.org) return <Navigate to={paths.onboard} replace />
     const theirs =
       [paths.home, paths.newProject, paths.signIn].includes(location.pathname) || location.pathname.startsWith('/p/')
@@ -109,7 +109,7 @@ function Refused({ message }: { message: string }) {
   )
 }
 
-/** Floor itself for staff; a customer's team for them. */
+/** Floor itself for super admins; a customer's team for them. */
 function Home() {
   const me = useMe()
   if (me.data?.kind === 'user' && !me.data.user.operator && me.data.user.customer) return <TeamHome />
@@ -153,7 +153,7 @@ export function App() {
         <Route
           path="people/orgs"
           element={
-            <Titled title="Teams" description="Each customer works in a team: its people, projects and usage. Staff can open any of them.">
+            <Titled title="Teams" description="Each customer works in a team: its people, projects and usage. Super admins can open any of them.">
               <OrgsTab />
             </Titled>
           }

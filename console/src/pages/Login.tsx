@@ -257,7 +257,7 @@ export function Login() {
       <span>
         Self-hosted at <span className="font-mono text-foreground">{window.location.host}</span>
       </span>
-      <span>For Floor staff and invited members only</span>
+      <span>For Floor super admins and invited members only</span>
       <span>
         Lost your passkey? <span className="text-foreground">Ask a Floor owner for a new invite</span>
       </span>

@@ -35,7 +35,7 @@ function readToken(): string | null {
 const STEPS = ['Sign-in', 'Your team', 'First project'] as const
 
 /**
- * Onboarding for someone staff approved for early access: the email's link signs them in, then
+ * Onboarding for someone a super admin approved for early access: the email's link signs them in, then
  * they pick how to sign in next time, name their team and make a first project.
  */
 export function Onboard() {
@@ -93,7 +93,7 @@ function Steps() {
       </Shell>
     )
   }
-  // Staff, and customers with a team already, have nothing to set up.
+  // Super admins, and customers with a team already, have nothing to set up.
   if (!user || !user.customer) return <Navigate to={paths.home} replace />
   const signInSet = user.passkeys > 0 || user.github !== null
   const at = step ?? (user.org ? 2 : signInSet ? 1 : 0)

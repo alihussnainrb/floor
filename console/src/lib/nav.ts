@@ -41,7 +41,7 @@ export interface NavGroup {
 /**
  * The project pages a customer can open: those that read only the project's own API
  * (`/v1/projects/{slug}/…`). Data (it shows Floor's database and cache servers), WhatsApp and
- * email (Floor's numbers and domains), maps and Sign-in and access stay staff's for now.
+ * email (Floor's numbers and domains), maps and Sign-in and access stay super admins' for now.
  */
 const CUSTOMER_PAGES = new Set([
   '',
@@ -213,14 +213,14 @@ export const floorGroups: NavGroup[] = [
   },
 ]
 
-/** A customer's console outside a project: their team's projects. Floor itself is staff's. */
+/** A customer's console outside a project: their team's projects. Floor itself is its super admins'. */
 export const teamGroups: NavGroup[] = [
   { id: 'home', label: 'Projects', icon: HouseIcon, items: [{ label: 'Projects', to: paths.home, end: true }] },
 ]
 
 /** The groups outside a project for this person. */
-export function homeGroups(staff: boolean | undefined): NavGroup[] {
-  return staff === false ? teamGroups : floorGroups
+export function homeGroups(superAdmin: boolean | undefined): NavGroup[] {
+  return superAdmin === false ? teamGroups : floorGroups
 }
 
 /** Whether `pathname` is this page or below it. */

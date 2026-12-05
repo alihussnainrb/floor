@@ -13,7 +13,7 @@ import { Select } from '@/components/ui/select'
 import { api, errorMessage } from '@/lib/api'
 import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
-import { useCreateProject, useGithubBranches, useGithubRepositories, useLinkRepo, useStaff } from '@/lib/queries'
+import { useCreateProject, useGithubBranches, useGithubRepositories, useLinkRepo, useSuperAdmin } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
@@ -72,9 +72,9 @@ export function NewProject() {
   const [touched, setTouched] = useState(false)
   const qc = useQueryClient()
   const [colorError, setColorError] = useState<unknown>(null)
-  // Linking a repository goes through Floor's GitHub App, which is staff's for now.
-  const staff = useStaff() === true
-  const github = useGithubRepositories(staff)
+  // Linking a repository goes through Floor's GitHub App, which is super admins' for now.
+  const superAdmin = useSuperAdmin() === true
+  const github = useGithubRepositories(superAdmin)
   // With the GitHub App, the branch is picked from the repository's branches, and only one with a
   // floor.toml (built for Floor) can be: Floor refuses linking any other.
   const repoOk = /^[\w.-]+\/[\w.-]+$/.test(repo.trim())
@@ -140,7 +140,7 @@ export function NewProject() {
         description="Each product gets one: its own devices, data, messages and deploys, kept apart from the others."
       />
       <form onSubmit={submit} noValidate className="flex flex-wrap items-start gap-5">
-        {staff ? (
+        {superAdmin ? (
         <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-5">
           <div className="flex flex-col gap-0.5">
             <h2 className="m-0 text-[15px] font-medium text-heading">Pick a repository</h2>
@@ -214,7 +214,7 @@ export function NewProject() {
               })}
             </div>
           </div>
-          {staff ? (
+          {superAdmin ? (
           <div className="flex flex-col gap-3 border-t border-divider pt-5">
             <div className="flex flex-col gap-0.5">
               <span className="text-[15px] font-medium text-heading">Repository</span>

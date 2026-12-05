@@ -98,16 +98,16 @@ export function useMe() {
 }
 
 /**
- * Floor's staff (an operator, or the admin token) see everything; customers only their team.
+ * Floor's super admins (an operator, or the admin token) see everything; customers only their team.
  * `undefined` until we know.
  */
-export function useStaff(): boolean | undefined {
+export function useSuperAdmin(): boolean | undefined {
   const me = useMe()
   if (!me.data) return undefined
   return me.data.kind === 'admin_token' || me.data.user.operator
 }
 
-/** What the console calls the place outside a project: Floor itself for staff, a customer's team. */
+/** What the console calls the place outside a project: Floor itself for super admins, a customer's team. */
 export function useHomeName(): string {
   const me = useMe()
   const user = me.data?.kind === 'user' ? me.data.user : null
@@ -380,7 +380,7 @@ export function useRotateClientSecret(slug: string) {
 
 // Devices -------------------------------------------------------------------------------------
 
-/** Every project's devices (staff), or (with `project`) one project's. */
+/** Every project's devices (super admins), or (with `project`) one project's. */
 export function useDevices(enabled = true, project?: string) {
   return useQuery({
     queryKey: project ? [...keys.devices, 'project', project] : keys.devices,

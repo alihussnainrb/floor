@@ -99,7 +99,7 @@ const toneColor: Record<Happening['tone'], string> = {
 /** A project's home: what's live, what just happened, and what needs someone. */
 export function ProjectHome() {
   const { project, slug = '' } = useScopedProject()
-  // This project's own lists (its team may read them; staff too).
+  // This project's own lists (its team may read them; super admins too).
   const on = !!slug
   const devices = useDevices(on, slug)
   const cameras = useCameras(on, slug)

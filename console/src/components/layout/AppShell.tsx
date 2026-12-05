@@ -11,7 +11,7 @@ import { FLOOR_COLOR, projectColor } from '@/lib/colors'
 import { useMediaQuery } from '@/lib/media'
 import { type NavItem, activeGroup, homeGroups, projectGroups, under } from '@/lib/nav'
 import { paths } from '@/lib/paths'
-import { useStaff } from '@/lib/queries'
+import { useSuperAdmin } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 
@@ -118,8 +118,8 @@ function currentTab(items: NavItem[], pathname: string) {
 
 export function AppShell() {
   const { slug, project, root, environments, missing } = useScopedProject()
-  const staff = useStaff()
-  const groups = slug ? projectGroups(slug, root?.slug, staff === false) : homeGroups(staff)
+  const superAdmin = useSuperAdmin()
+  const groups = slug ? projectGroups(slug, root?.slug, superAdmin === false) : homeGroups(superAdmin)
   const scope = { project, root, environments: environments ?? [], groups }
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openPalette = useCallback(() => setPaletteOpen(true), [])
@@ -136,8 +136,8 @@ export function AppShell() {
   const [folded, setFolded] = useFolded()
   const [sheet, setSheet] = useState(false)
   const top = root ?? project
-  // The assistant works with staff's tools: customers don't get it (yet).
-  const withAssistant = staff === true
+  // The assistant works with super admins' tools: customers don't get it (yet).
+  const withAssistant = superAdmin === true
   const assistant = useAssistant(
     missing ? null : (slug ?? null),
     { path: pathname, title: group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined },

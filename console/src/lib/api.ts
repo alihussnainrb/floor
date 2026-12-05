@@ -89,7 +89,7 @@ export interface User {
   email: string
   name: string
   org: OrgRef | null
-  /** Floor's staff: everything in the console. */
+  /** Floor's super admins: everything in the console. */
   operator: boolean
   /** A customer: their own team's projects. */
   customer: boolean
@@ -1492,7 +1492,7 @@ export const api = {
       { email, password, remember },
       { anonymous: true },
     ),
-  /** Every project's devices (staff), or one project's. */
+  /** Every project's devices (super admins), or one project's. */
   listDevices: (params: { project?: string; status?: DeviceStatus } = {}) => {
     const q = new URLSearchParams()
     if (params.status) q.set('status', params.status)

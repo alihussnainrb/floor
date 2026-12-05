@@ -93,7 +93,7 @@ pub async fn create(db: &PgPool, input: CreateProject) -> Result<Project> {
     create_for(db, input, None).await
 }
 
-/// A new project of team `org_id`, or of Floor's own team when `None` (staff making one).
+/// A new project of team `org_id`, or of Floor's own team when `None` (a super admin making one).
 pub async fn create_for(
     db: &PgPool,
     input: CreateProject,

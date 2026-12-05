@@ -115,7 +115,7 @@ pub(crate) struct Credentials {
 }
 
 impl Credentials {
-    /// Staff, or a customer: the people the console is for.
+    /// A super admin, or a customer: the people the console is for.
     pub fn console(&self) -> bool {
         self.operator || self.customer
     }

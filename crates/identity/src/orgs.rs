@@ -76,7 +76,7 @@ pub async fn id_for_slug(db: &PgPool, slug: &str) -> Result<Uuid> {
 
 pub async fn create(db: &PgPool, input: CreateOrg) -> Result<Org> {
     let mut conn = db.acquire().await?;
-    insert(&mut conn, &input, "staff", None).await?;
+    insert(&mut conn, &input, "super admin", None).await?;
     get(db, &input.slug).await
 }
 

@@ -26,8 +26,8 @@ const DEVICES: Record<AccessRequest['devices'], string> = {
 const MODES: { value: AccountsMode; label: string; about: string }[] = [
   {
     value: 'early_access',
-    label: 'Early access, approved by staff',
-    about: 'Anyone can ask from the landing page. Nobody gets an account until a staff member approves them.',
+    label: 'Early access, approved by a super admin',
+    about: 'Anyone can ask from the landing page. Nobody gets an account until a super admin approves them.',
   },
   { value: 'closed', label: 'Closed', about: "The form says Floor isn't taking new people. Nothing is saved." },
   { value: 'open', label: 'Open', about: 'Anyone who asks is approved straight away and gets the onboarding email.' },

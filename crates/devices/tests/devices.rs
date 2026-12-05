@@ -424,7 +424,13 @@ async fn customer(db: &PgPool, org: &str, projects: &[&str]) -> String {
     .token
 }
 
-async fn call_as(app: &Router, method: Method, uri: &str, token: &str, body: Value) -> (StatusCode, Value) {
+async fn call_as(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    token: &str,
+    body: Value,
+) -> (StatusCode, Value) {
     let res = app
         .clone()
         .oneshot(
@@ -440,7 +446,10 @@ async fn call_as(app: &Router, method: Method, uri: &str, token: &str, body: Val
         .unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -478,11 +487,25 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     let maya = customer(&db, "lights", &["sl"]).await;
 
     // Their project's list, and nothing of another team's or Floor-wide.
-    let (status, body) = call_as(&app, Method::GET, "/projects/sl/devices", &maya, json!(null)).await;
+    let (status, body) = call_as(
+        &app,
+        Method::GET,
+        "/projects/sl/devices",
+        &maya,
+        json!(null),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body.as_array().unwrap().len(), 1);
     assert_eq!(body[0]["id"], mine.as_str());
-    let (status, _) = call_as(&app, Method::GET, "/projects/wt/devices", &maya, json!(null)).await;
+    let (status, _) = call_as(
+        &app,
+        Method::GET,
+        "/projects/wt/devices",
+        &maya,
+        json!(null),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     for path in ["/devices".to_owned(), format!("/devices/{mine}")] {
         let (status, _) = call_as(&app, Method::GET, &path, &maya, json!(null)).await;
@@ -490,8 +513,14 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     }
 
     // Their own device, through its project.
-    let (status, device) =
-        call_as(&app, Method::GET, &format!("/projects/sl/devices/{mine}"), &maya, json!(null)).await;
+    let (status, device) = call_as(
+        &app,
+        Method::GET,
+        &format!("/projects/sl/devices/{mine}"),
+        &maya,
+        json!(null),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{device}");
     let (status, _) = call_as(
         &app,
@@ -526,15 +555,31 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     // Another team's device: not found, whether named under their project or its own.
     for (method, path) in [
         (Method::GET, format!("/projects/sl/devices/{theirs}")),
-        (Method::POST, format!("/projects/sl/devices/{theirs}/approve")),
-        (Method::POST, format!("/projects/sl/devices/{theirs}/revoke")),
+        (
+            Method::POST,
+            format!("/projects/sl/devices/{theirs}/approve"),
+        ),
+        (
+            Method::POST,
+            format!("/projects/sl/devices/{theirs}/revoke"),
+        ),
         (Method::DELETE, format!("/projects/sl/devices/{theirs}")),
         (Method::GET, format!("/projects/wt/devices/{theirs}")),
-        (Method::POST, format!("/projects/wt/devices/{theirs}/revoke")),
+        (
+            Method::POST,
+            format!("/projects/wt/devices/{theirs}/revoke"),
+        ),
     ] {
         let (status, _) = call_as(&app, method.clone(), &path, &maya, json!(null)).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
     }
-    let (_, body) = call(&app, Method::GET, &format!("/devices/{theirs}"), true, json!(null)).await;
+    let (_, body) = call(
+        &app,
+        Method::GET,
+        &format!("/devices/{theirs}"),
+        true,
+        json!(null),
+    )
+    .await;
     assert_eq!(body["status"], "pending");
 }

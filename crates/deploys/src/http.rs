@@ -294,11 +294,13 @@ async fn link(
     Json(body): Json<LinkRepo>,
 ) -> Result<(StatusCode, Json<LinkedRepo>)> {
     // Floor's GitHub App reads every repository it was given, not only this team's: a customer
-    // may link only one their team has already (another environment's branch). Staff link the
+    // may link only one their team has already (another environment's branch). Super admins link the
     // first one until teams install the App themselves.
-    if matches!(who, Principal::Member { .. }) && !repos::team_has(&s, &slug, &body.repository).await? {
+    if matches!(who, Principal::Member { .. })
+        && !repos::team_has(&s, &slug, &body.repository).await?
+    {
         return Err(Error::forbidden(
-            "linking a new repository is for Floor's staff for now; ask them to link yours",
+            "linking a new repository is for Floor's super admins for now; ask them to link yours",
         ));
     }
     Ok((

@@ -29,7 +29,7 @@ export function OrgsTab() {
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="m-0 max-w-[640px] text-subtle">
-          Customers make their team during onboarding; staff can make one here too. Each person belongs to
+          Customers make their team during onboarding; super admins can make one here too. Each person belongs to
           at most one. Suspending a team locks its people out of the console; its projects keep running.
         </p>
         <Button variant="secondary" onClick={() => setCreating(true)}>
@@ -61,7 +61,7 @@ export function OrgsTab() {
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-heading">{o.name}</span>
-                      {o.slug === 'floor' ? <Badge tone="brand">Staff</Badge> : null}
+                      {o.slug === 'floor' ? <Badge tone="brand">Super admins</Badge> : null}
                       {o.status === 'suspended' ? <Badge tone="danger">Suspended</Badge> : null}
                     </div>
                     <div className="font-mono text-xs text-muted-foreground">{o.slug}</div>

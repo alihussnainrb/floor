@@ -586,7 +586,10 @@ async fn call_as(app: &Router, method: Method, uri: &str, token: &str) -> (Statu
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -624,13 +627,16 @@ async fn customers_see_only_their_teams_messages(db: PgPool) {
     let (_, templates) = call_as(&app, Method::GET, "/v1/projects/wt/templates", &kim).await;
     assert_eq!(templates, json!([]));
 
-    // Another team's project and message: not found. Floor-wide lists: staff's.
+    // Another team's project and message: not found. Floor-wide lists: super admins only.
     for (method, path) in [
         (Method::GET, "/v1/projects/sl/messages".to_owned()),
         (Method::GET, "/v1/projects/sl/messages/stats".to_owned()),
         (Method::GET, format!("/v1/projects/sl/messages/{theirs}")),
         (Method::GET, format!("/v1/projects/wt/messages/{theirs}")),
-        (Method::POST, format!("/v1/projects/wt/messages/{theirs}/retry")),
+        (
+            Method::POST,
+            format!("/v1/projects/wt/messages/{theirs}/retry"),
+        ),
     ] {
         let (status, _) = call_as(&app, method.clone(), &path, &kim).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
@@ -647,7 +653,13 @@ async fn customers_see_only_their_teams_messages(db: PgPool) {
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }
 
-    // Staff see Street Lights' stats through its project too.
-    let (status, stats) = call(&app, Method::GET, "/v1/projects/sl/messages/stats", json!(null)).await;
+    // Super admins see Street Lights' stats through its project too.
+    let (status, stats) = call(
+        &app,
+        Method::GET,
+        "/v1/projects/sl/messages/stats",
+        json!(null),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{stats}");
 }

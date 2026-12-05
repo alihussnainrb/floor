@@ -23,7 +23,7 @@ import { useAuth } from '@/lib/auth'
 import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colors'
 import { type NavGroup, activeGroup } from '@/lib/nav'
 import { paths } from '@/lib/paths'
-import { useAlerts, useHomeName, useMe, usePendingDevices, useStaff } from '@/lib/queries'
+import { useAlerts, useHomeName, useMe, usePendingDevices, useSuperAdmin } from '@/lib/queries'
 import { cn, initials } from '@/lib/utils'
 
 // The console's navigation. On a wide screen: a rail of floating capsules down the left (calm
@@ -71,10 +71,10 @@ function environmentLabel(): 'Local' | 'Staging' | 'Production' {
 
 /** Counts that need someone, by group: devices waiting to join, alerts going off. */
 function useBadges(project?: Project): Badges {
-  // Floor-wide lists: staff's (a customer's console doesn't poll them).
-  const staff = useStaff() === true
-  const pending = usePendingDevices(staff)
-  const alerts = useAlerts(staff)
+  // Floor-wide lists: super admins' (a customer's console doesn't poll them).
+  const superAdmin = useSuperAdmin() === true
+  const pending = usePendingDevices(superAdmin)
+  const alerts = useAlerts(superAdmin)
   const waiting = (pending.data ?? []).filter((d) => !project || d.project === project.slug).length
   const firing = (alerts.data?.active ?? []).filter(
     (a) => a.state === 'firing' && (!project || a.labels.project === project.slug),
@@ -101,7 +101,7 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
   const who =
     me.data?.kind === 'user'
       ? { short: initials(me.data.user.name), name: me.data.user.name, role: me.data.user.operator
-            ? 'Floor staff'
+            ? 'Floor super admin'
             : me.data.user.org
               ? `${me.data.user.org.name}${me.data.user.team_role ? `, ${me.data.user.team_role}` : ''}`
               : 'Setting up' }

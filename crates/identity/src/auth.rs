@@ -320,8 +320,8 @@ pub async fn operator(
     }
 }
 
-/// A customer may go where `reach` goes: routes they share with staff, and their own team's
-/// projects. Everything of Floor itself (the server, other teams, packages) is staff's.
+/// A customer may go where `reach` goes: routes they share with super admins, and their own team's
+/// projects. Everything of Floor itself (the server, other teams, packages) is its super admins'.
 async fn member(
     state: &IdentityState,
     s: sessions::SessionUser,
@@ -361,9 +361,9 @@ async fn member(
                 Err(Error::not_found(format!("project {slug:?} not found")))
             }
         }
-        Reach::To { project: None, .. } | Reach::Any => {
-            Err(Error::forbidden("this part of Floor is for Floor's staff"))
-        }
+        Reach::To { project: None, .. } | Reach::Any => Err(Error::forbidden(
+            "this part of Floor is for Floor's super admins",
+        )),
     }
 }
 

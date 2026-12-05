@@ -87,7 +87,7 @@ activity log. The admin API accepts an operator session or the bootstrap admin t
   - `stc`: operator, admin, warden
   - `sl`: operator, admin, viewer
 
-  Staff are platform operators across all orgs.
+  Floor's super admins (operators) reach every org.
 - **Separate user groups** get their own OIDC client with its own audience and roles, e.g.
   STS ambulance crews (`stc-responder`).
 - **Tokens.**
