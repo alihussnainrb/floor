@@ -1,12 +1,21 @@
 [package]
-name = "floor"
+# On crates.io as `usefloor` (`floor` was taken there); its library is still `floor`, so code
+# says `use floor::…`. Published on its own versions.
+name = "usefloor"
 description = "Floor in one crate: the framework for product backends, the floor CLI, and Floor's API client and types"
-# Published to Floor's registry (docs/packages.md), on its own versions.
 version = "0.6.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = ["floor"]
+repository.workspace = true
+homepage = "https://usefloor.dev"
+documentation = "https://usefloor.dev/docs/reference/crate"
+readme = "README.md"
+keywords = ["iot", "backend", "framework", "platform", "cli"]
+categories = ["web-programming::http-server", "command-line-utilities"]
+
+[lib]
+name = "floor"
 
 # One crate, parts by feature. A backend takes the default; floord takes the parts it serves.
 [features]
@@ -60,7 +69,7 @@ client = [
 ]
 # The .floor release file (`floor::bundle`).
 bundle = ["api", "dep:anyhow", "dep:hex", "dep:sha2", "dep:tar"]
-# The floor command-line tool: `cargo install floor --registry floor --features cli`.
+# The floor command-line tool: `cargo install usefloor --features cli` (or usefloor.dev/install.sh).
 cli = [
     "client",
     "bundle",

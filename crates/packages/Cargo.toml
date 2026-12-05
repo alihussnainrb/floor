@@ -1,6 +1,6 @@
 [package]
 name = "floor-packages"
-description = "Floor's own package registries: Cargo, npm and binaries, for your crates, packages and programs"
+description = "The floor CLI's releases and installers, served by floord"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

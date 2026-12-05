@@ -9,18 +9,16 @@ command's arguments.
 
 ## Install
 
-`floor` comes from Floor's Cargo registry. Add the registry once per machine, in
-`~/.cargo/config.toml`:
-
-```toml
-[registries.floor]
-index = "sparse+https://usefloor.dev/packages/cargo/"
-```
-
-Then, with no token:
+On Linux and macOS:
 
 ```bash
-cargo install floor --registry floor --features cli
+curl -fsSL https://usefloor.dev/install.sh | sh
+```
+
+On Windows, `irm https://usefloor.dev/install.ps1 | iex`. Or build it from crates.io:
+
+```bash
+cargo install usefloor --features cli
 ```
 
 ## Sign in

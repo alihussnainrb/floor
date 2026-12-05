@@ -3,20 +3,21 @@ title: "The floor crate"
 description: "One crate for the framework, its build step, Floor's API client and the floor CLI: its features, prelude, macros and the files a backend needs."
 ---
 
-Floor in Rust is one crate, `floor`, at version 0.3. It is published on Floor's own Cargo
-registry, not on crates.io. Its features pick the part you need: a product backend takes the
-default, `app`.
+Floor in Rust is one crate, at version 0.6. On crates.io it's `usefloor` (the name `floor` was
+taken there); its library is `floor`, so code says `use floor::…`. Its features pick the part
+you need: a product backend takes the default, `app`.
 
 ## Getting it
 
-The registry, once per repo in `.cargo/config.toml` (`floor new` writes this file for you):
+In `Cargo.toml` (`floor new` writes this for you):
 
 ```toml
-[registries.floor]
-index = "sparse+https://usefloor.dev/packages/cargo/"
+[dependencies]
+floor = { package = "usefloor", version = "0.6" }
 ```
 
-Installing needs no token, on a laptop or in CI.
+`package = "usefloor"` keeps the name `floor` in your code. Installing needs no token, on a
+laptop or in CI.
 
 ## Features
 
@@ -26,7 +27,7 @@ Installing needs no token, on a laptop or in CI.
 | `build` | `floor::build::generate()`, for a backend's `build.rs` | Product backends, as a build-dependency |
 | `client` | `floor::client`, a typed client for Floor's API, and its types (`api`) | Tools, scripts, services |
 | `api` | `floor::api`: the requests and responses Floor's API takes and gives | `client`, `bundle` |
-| `cli` | The `floor` command-line tool | `cargo install floor --registry floor --features cli` |
+| `cli` | The `floor` command-line tool | `cargo install usefloor --features cli` |
 | `link` | `floor::link`: the connection between Floor and a backend | Floor itself; `app` includes it |
 | `link-ws` | The link over a WebSocket, for a backend that can't reach Floor's socket (`floor dev` on a laptop) | `app` includes it |
 | `bundle` | `floor::bundle`: the `.floor` release file | `cli` |
@@ -162,7 +163,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-floor = { version = "0.6", registry = "floor" }
+floor = { package = "usefloor", version = "0.6" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "uuid", "time", "json", "migrate", "macros"] }
@@ -171,7 +172,7 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres", "run
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
-floor = { version = "0.6", registry = "floor", default-features = false, features = ["build"] }
+floor = { package = "usefloor", version = "0.6", default-features = false, features = ["build"] }
 ```
 
 ### `build.rs`

@@ -488,7 +488,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
                 db: db.clone(),
                 identity: identity.clone(),
                 public_url: cfg.server.public_url.clone(),
-                npm_scopes: cfg.packages.npm_scopes.clone(),
                 // Trusted publishers sign in with GitHub's OIDC token, checked as deploys check it.
                 github: Some(floor_packages::GithubOidc {
                     issuer: deploys.config.github_issuer.clone(),

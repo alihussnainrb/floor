@@ -75,20 +75,22 @@ newer), macOS (Apple silicon) and Windows (x86_64).
 - **A given version** (also to go back to one): `curl -fsSL https://usefloor.dev/install.sh | sh -s -- --version 0.2.0`.
   On Windows, `$env:FLOOR_VERSION = "0.2.0"` first.
 - **Remove:** delete the `floor` file (`floor.exe` on Windows).
-- **Anything else** (Intel Macs, Alpine and other musl Linux): build it with cargo, from
-  Floor's registry (set up as in [docs/packages.md](docs/packages.md)):
-  `cargo install floor --registry floor --features cli`, or from git:
-  `cargo install --locked --git https://github.com/inlights3/floor --features cli floor`.
+- **Anything else** (Intel Macs, Alpine and other musl Linux): build it with cargo from
+  crates.io: `cargo install usefloor --features cli`, or from git:
+  `cargo install --locked --git https://github.com/inlights3/floor --features cli usefloor`.
 
-**Releasing a new version:** the CLI is the `floor` crate's `cli` feature and takes its
-version: set `version` in `crates/floor/Cargo.toml`, merge, then push a tag such as
-`cli-v0.3.0`. The `cli-release` workflow builds the four binaries and publishes them to Floor's
-packages (the repo's `FLOOR_PUBLISH_TOKEN` secret, an operator's access token), and attaches
-them to the tag's GitHub release too. A version with a dash (`cli-v0.3.0-rc.1`) is a
-prerelease: the installers take it only when asked for it by version. The installers are
-[deploy/install-floor.sh](deploy/install-floor.sh) and
-[deploy/install-floor.ps1](deploy/install-floor.ps1); floord serves them at `/install.sh` and
-`/install.ps1`.
+**Releasing:** two tags, each with its own workflow and GitHub release (docs/packages.md):
+
+- `cli-v0.7.0`: set `version` in `crates/floor/Cargo.toml` and `crates/floor-macros/Cargo.toml`,
+  merge, push the tag. `cli-release` builds the four binaries, publishes them to Floor (the
+  installers at `/install.sh` and `/install.ps1` download from there), attaches them to the
+  GitHub release, and publishes `usefloor-macros` and `usefloor` to crates.io.
+- `sdk-v0.4.1`: set `version` in `sdk-ts/package.json` and its CHANGELOG, merge, push the tag.
+  `sdk-release` publishes `@usefloor/floor` to npmjs and makes the GitHub release.
+
+A version with a dash (`cli-v0.7.0-rc.1`) is a prerelease: the installers take it only when
+asked for it by version, and npm tags it `next`. Both registries trust the workflows through
+GitHub's OIDC (trusted publishing), so no token is kept once each package exists.
 
 ## Run it locally
 

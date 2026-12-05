@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { CopyBlock } from '@/components/CopyBlock'
@@ -8,113 +7,28 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { errorMessage, type Package } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { usePackages, useSettings } from '@/lib/queries'
-import { cn, formatWhen } from '@/lib/utils'
+import { formatWhen } from '@/lib/utils'
 
-type Lang = 'rust' | 'js'
-
-/** The three steps that connect a repo, with this Floor's address in them. */
-function steps(lang: Lang, base: string) {
-  const host = base.replace(/^https?:\/\//, '')
-  if (lang === 'rust') {
-    return [
-      {
-        title: 'Point Cargo at Floor',
-        code: `[registries.floor]\nindex = "sparse+${base}/packages/cargo/"`,
-        note: (
-          <>
-            In <code className="font-mono">.cargo/config.toml</code>, once per repo. Installing needs no token.
-          </>
-        ),
-      },
-      {
-        title: 'Depend on it',
-        code: 'floor = { version = "0.5", registry = "floor" }',
-        note: <>In Cargo.toml. Laptops and CI install it like any crate.</>,
-      },
-      {
-        title: 'Publish',
-        code: 'cargo login --registry floor\ncargo publish --registry floor',
-        note: (
-          <>
-            With a <b>Publish packages</b> token from <Link to={paths.tokens}>Tokens and AI tools</Link>. A crate we publish
-            says <code className="font-mono">publish = ["floor"]</code>, so it never goes to crates.io.
-          </>
-        ),
-      },
-    ]
-  }
-  return [
-    {
-      title: 'Point npm and Bun at Floor',
-      code: `@usefloor:registry=${base}/packages/npm/`,
-      note: (
-        <>
-          In <code className="font-mono">.npmrc</code>, once per repo. Everything outside <code className="font-mono">@usefloor</code>{' '}
-          still comes from npmjs.
-        </>
-      ),
-    },
-    { title: 'Install', code: 'bun add @usefloor/floor', note: <>No token needed; npm works the same way.</> },
-    {
-      title: 'Publish',
-      code: `//${host}/packages/npm/:_authToken=\${FLOOR_TOKEN}\n\nbun publish`,
-      note: (
-        <>
-          The token line goes in <code className="font-mono">.npmrc</code> where you publish, with a <b>Publish packages</b>{' '}
-          token from <Link to={paths.tokens}>Tokens and AI tools</Link>.
-        </>
-      ),
-    },
-  ]
-}
-
-function SetUp() {
+/** How a machine gets the floor CLI, with this Floor's address in it. */
+function Install() {
   const settings = useSettings()
-  const [lang, setLang] = useState<Lang>('rust')
   const base = (settings.data?.public_url ?? window.location.origin).replace(/\/$/, '')
   return (
-    <Card>
-      <CardHeader className="flex-wrap items-center justify-between gap-3">
-        <CardTitle>Set up a repo</CardTitle>
-        <div role="group" aria-label="Language" className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-[3px]">
-          {(
-            [
-              ['rust', 'Rust'],
-              ['js', 'JavaScript'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={lang === id}
-              onClick={() => setLang(id)}
-              className={cn(
-                'min-h-[34px] cursor-pointer rounded-md px-3.5 font-medium',
-                lang === id ? 'bg-white font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
-              )}
-            >
-              {label}
-            </button>
-          ))}
+    <Card className="flex flex-col gap-3.5 p-5">
+      <CardTitle>Install the floor CLI</CardTitle>
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))]">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className="font-medium text-heading">Linux and macOS</span>
+          <CopyBlock text={`curl -fsSL ${base}/install.sh | sh`} label="Linux and macOS" />
         </div>
-      </CardHeader>
-      <ol className="m-0 grid list-none gap-4 px-5 pb-5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))]">
-        {steps(lang, base).map((s, i) => (
-          <li key={s.title} className="flex min-w-0 gap-3">
-            <span
-              aria-hidden="true"
-              className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-accent text-[14px] font-medium text-accent-foreground"
-            >
-              {i + 1}
-            </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <span className="font-medium text-heading">{s.title}</span>
-              <CopyBlock text={s.code} label={s.title} />
-              <span className="text-[14px] text-subtle">{s.note}</span>
-            </div>
-          </li>
-        ))}
-      </ol>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className="font-medium text-heading">Windows (PowerShell)</span>
+          <CopyBlock text={`irm ${base}/install.ps1 | iex`} label="Windows" />
+        </div>
+      </div>
+      <span className="text-[14px] text-subtle">
+        Anyone can download it, no sign-in needed. Floor&rsquo;s crates and npm packages are on crates.io and npmjs.
+      </span>
     </Card>
   )
 }
@@ -153,53 +67,24 @@ function Column({ title, aside, items, empty }: { title: string; aside: string; 
   )
 }
 
-/**
- * Floor's own packages (design: "Packages, set-up first"): how to connect a repo on top, then
- * our crates, npm packages and programs side by side.
- */
+/** The floor CLI's releases, which floord serves with its installers. */
 export function Packages() {
   const packages = usePackages()
-  const all = packages.data ?? []
-  const crates = all.filter((p) => p.registry === 'cargo')
-  const npm = all.filter((p) => p.registry === 'npm')
-  const programs = all.filter((p) => p.registry === 'binaries')
+  const programs = (packages.data ?? []).filter((p) => p.registry === 'binaries')
   return (
     <>
-      <PageHeader
-        title="Packages"
-        description="Our crates and npm packages, kept here instead of crates.io and npmjs, and our programs. Crates and packages install with a Floor token; programs download for anyone."
-      />
-      <SetUp />
+      <PageHeader title="CLI releases" description="The floor command-line tool, built for each platform and served from here." />
+      <Install />
       {packages.error ? <Alert tone="danger">{errorMessage(packages.error)}</Alert> : null}
       {packages.isPending ? (
-        <p className="m-0 text-muted-foreground">Loading packages…</p>
+        <p className="m-0 text-muted-foreground">Loading releases…</p>
       ) : (
         <div className="flex flex-wrap items-start gap-5">
-          <Column
-            title="Rust crates"
-            aside={String(crates.length)}
-            items={crates}
-            empty={
-              <>
-                No crates yet. Publish one with <code className="font-mono">cargo publish --registry floor</code>.
-              </>
-            }
-          />
-          <Column
-            title="npm packages"
-            aside={`${npm.length} · @usefloor`}
-            items={npm}
-            empty={
-              <>
-                No packages yet. Publish one with <code className="font-mono">bun publish</code>.
-              </>
-            }
-          />
           <Column
             title="Programs"
             aside={String(programs.length)}
             items={programs}
-            empty={<>No programs yet. The floor CLI's release workflow publishes it here.</>}
+            empty={<>No releases yet. The floor CLI&rsquo;s release workflow publishes them here.</>}
           />
         </div>
       )}

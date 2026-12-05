@@ -2493,10 +2493,10 @@ export const mapsApi = {
   useVersion: (version: string) => request<{ switching: MapSwitching }>('POST', `/v1/maps/data/${enc(version)}/use`),
 }
 
-// Packages: Floor's own Cargo, npm and binaries registries ------------------------------------
+// Packages: the floor CLI's releases ---------------------------------------------------------
 
 /** `binaries`: programs built for each platform (the floor CLI), which anyone may download. */
-export type PackageRegistry = 'cargo' | 'npm' | 'binaries'
+export type PackageRegistry = 'binaries'
 
 export interface Package {
   registry: PackageRegistry
@@ -2528,8 +2528,6 @@ export interface PackageFile {
 export interface PackageDetail {
   package: Package
   versions: PackageVersion[]
-  /** npm's dist-tags: `latest`, `next`. */
-  tags: Record<string, string>
   install: string
 }
 

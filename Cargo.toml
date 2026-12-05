@@ -36,7 +36,7 @@ edition = "2024"
 rust-version = "1.97.1"
 license = "UNLICENSED"
 publish = false
-repository = "https://github.com/inlights/floor"
+repository = "https://github.com/inlights3/floor"
 
 [workspace.dependencies]
 floor-core = { path = "crates/core" }
@@ -52,8 +52,8 @@ floor-notify = { path = "crates/notify" }
 floor-gateway = { path = "crates/gateway" }
 floor-engine = { path = "crates/engine" }
 # The one crate products use: features pick its parts (crates/floor/Cargo.toml).
-floor = { path = "crates/floor", version = "0.6.0", registry = "floor", default-features = false }
-floor-macros = { path = "crates/floor-macros", version = "0.6.0", registry = "floor" }
+floor = { path = "crates/floor", version = "0.6.0", package = "usefloor", default-features = false }
+floor-macros = { path = "crates/floor-macros", version = "0.6.0", package = "usefloor-macros" }
 floor-media = { path = "crates/media" }
 floor-releases = { path = "crates/releases" }
 floor-ai = { path = "crates/ai" }

@@ -101,7 +101,7 @@ async fn package(s: &PackagesState, name: &str) -> Result<Uuid> {
 
 async fn latest(State(s): State<PackagesState>, Path(name): Path<String>) -> Result<Response> {
     let id = package(&s, &name).await?;
-    let v = crate::latest(&s, id, PackageRegistry::Binaries)
+    let v = crate::latest(&s, id)
         .await?
         .ok_or_else(|| Error::not_found(format!("{name} has no versions yet")))?;
     Ok(text(format!("{v}\n"), "no-cache"))

@@ -42,7 +42,7 @@ The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
 - **`write`** tokens may do whatever their operator can, except manage people: users, invites,
   access tokens and sign-in clients need a signed-in operator.
 - **Areas:** a token can be limited to some parts of Floor, each read or write. In the console,
-  pick what it's for (Publish packages, Install packages, Deploy from a script, Look only,
+  pick what it's for (Publish CLI releases, Deploy from a script, Look only,
   Everything) or Custom; from the CLI, `--area`:
   ```bash
   floor tokens create "cargo publish on my laptop" --area packages:write --days 90

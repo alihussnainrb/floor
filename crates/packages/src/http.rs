@@ -1,6 +1,5 @@
-//! The console's routes, mounted by floord under `/v1`, for operators only. The registries
-//! themselves are [`registries`], at the root (`/packages/cargo/`, `/packages/npm/`,
-//! `/packages/binaries/`).
+//! The console's routes, mounted by floord under `/v1`, for operators only. The downloads
+//! themselves are [`registries`], at the root (`/packages/binaries/`, `/install.sh`).
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -11,18 +10,14 @@ use floor_core::Result;
 
 use crate::PackagesState;
 
-/// Cargo's and npm's registries, which check tokens themselves (Cargo sends its token without
-/// `Bearer`), and the binaries with the floor CLI's installers (public downloads).
+/// The binaries with the floor CLI's installers: public downloads, operators publish.
 pub fn registries(state: PackagesState) -> Router {
-    crate::cargo::router(state.clone())
-        .merge(crate::npm::router(state.clone()))
-        .merge(crate::binaries::router(state))
+    crate::binaries::router(state)
 }
 
 pub fn operator_router(state: PackagesState) -> Router {
     Router::new()
         .route("/packages", get(list))
-        // npm names have a slash (`@usefloor/sdk`): sent as `@usefloor%2Fsdk`.
         .route("/packages/{registry}/{name}", get(detail).delete(remove))
         .route(
             "/packages/{registry}/{name}/versions/{version}/yank",

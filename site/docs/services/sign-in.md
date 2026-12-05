@@ -39,13 +39,7 @@ Every method is off until the project turns it on, in the console under the proj
 
 ## 4. Sign in from the product's own pages
 
-`@usefloor/floor` is on Floor's npm registry. Add an `.npmrc` to the repository once:
-
-```ini
-@usefloor:registry=https://usefloor.dev/packages/npm/
-```
-
-Then, with no token:
+`@usefloor/floor` is on npm:
 
 ```bash
 bun add @usefloor/floor

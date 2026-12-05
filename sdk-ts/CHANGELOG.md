@@ -2,8 +2,9 @@
 
 ## 0.4.1 (2026-12-05)
 
-- **Renamed:** the package is `@usefloor/floor`. Point the scope at Floor's registry in
-  `.npmrc` (`@usefloor:registry=…/packages/npm/`) and change the imports; nothing else changed.
+- **Renamed and moved:** the package is `@usefloor/floor`, on npmjs. Remove the
+  `@inlights:registry` line from `.npmrc`, `bun add @usefloor/floor` and change the imports;
+  nothing else changed.
 
 ## 0.4.0 (2026-11-19)
 

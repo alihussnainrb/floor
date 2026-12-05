@@ -1,0 +1,87 @@
+name: sdk-release
+
+# @usefloor/floor (sdk-ts) to npmjs, and a GitHub release for it. On an sdk-v* tag (or by hand):
+# check the tag against sdk-ts/package.json, test, build, publish, then make the release.
+#
+# npm's trusted publishing signs this workflow in with GitHub's OIDC token, so no secret is
+# kept. The very first publish (before the package exists on npmjs to set that up) takes the
+# NPM_TOKEN secret instead; delete it after.
+#
+# Release: set the version in sdk-ts/package.json and its CHANGELOG, merge, then
+#   git tag sdk-v0.4.1 && git push origin sdk-v0.4.1
+
+on:
+  push:
+    tags: ["sdk-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. sdk-v0.4.1 (must match sdk-ts/package.json)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # npm's trusted publishing and provenance
+    defaults:
+      run:
+        working-directory: sdk-ts
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      # Trusted publishing needs npm 11.5.1+ and Node 22.14+.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check the tag against package.json
+        id: check
+        run: |
+          version=$(jq -r .version package.json)
+          if [ "${TAG#sdk-v}" != "$version" ]; then
+            echo "::error::$TAG says ${TAG#sdk-v}, but sdk-ts/package.json is $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+      - name: Publish to npmjs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # Provenance needs a public repository.
+          NPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}
+        run: |
+          version=${{ steps.check.outputs.version }}
+          if [ "$(npm view "@usefloor/floor@$version" version 2>/dev/null)" = "$version" ]; then
+            echo "::notice::npmjs already has @usefloor/floor $version; it stays as it was"
+          else
+            pre=()
+            case "$version" in *-*) pre=(--tag next) ;; esac
+            npm publish --access public "${pre[@]}"
+          fi
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=${{ steps.check.outputs.version }}
+          if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
+          pre=()
+          case "$version" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$TAG" "${pre[@]}" --target "$GITHUB_SHA" --latest=false \
+            --title "@usefloor/floor $version" \
+            --notes "The TypeScript SDK, $version: \`bun add @usefloor/floor\`. Changes: sdk-ts/CHANGELOG.md."

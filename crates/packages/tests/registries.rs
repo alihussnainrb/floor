@@ -1,5 +1,5 @@
-//! The Cargo, npm and binaries registries against a real Postgres (`DATABASE_URL`): publishing,
-//! reading back, refusing a version twice, yanking, and who may do what.
+//! The floor CLI's releases against a real Postgres (`DATABASE_URL`): publishing, reading back,
+//! refusing a version twice, yanking, and who may do what.
 
 use axum::Router;
 use axum::body::Body;
@@ -27,7 +27,6 @@ fn app(db: PgPool) -> Router {
         db,
         identity,
         public_url: "http://floor.test".into(),
-        npm_scopes: vec!["@usefloor".into()],
         github: None,
         trusted: vec![],
     };
@@ -62,298 +61,12 @@ fn json_of(b: &[u8]) -> Value {
     serde_json::from_slice(b).unwrap_or(Value::Null)
 }
 
-fn cargo_publish_body(name: &str, vers: &str, file: &[u8]) -> Vec<u8> {
-    let meta =
-        json!({"name": name, "vers": vers, "deps": [], "features": {}, "description": "test"})
-            .to_string();
-    let mut body = (meta.len() as u32).to_le_bytes().to_vec();
-    body.extend_from_slice(meta.as_bytes());
-    body.extend_from_slice(&(file.len() as u32).to_le_bytes());
-    body.extend_from_slice(file);
-    body
-}
-
-#[sqlx::test(migrator = "MIGRATOR")]
-async fn cargo_registry(db: PgPool) {
-    let app = app(db);
-    // Cargo sends its token bare.
-    let auth = Some(ADMIN);
-
-    // Installing needs no token; Cargo sends one only to publish and yank.
-    let (status, body) = send(
-        &app,
-        Method::GET,
-        "/packages/cargo/config.json",
-        None,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(json_of(&body)["auth-required"], false);
-    let (status, _) = send(
-        &app,
-        Method::PUT,
-        "/packages/cargo/api/v1/crates/new",
-        None,
-        cargo_publish_body("floor-sdk", "0.0.1", b"anon"),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "publishing takes a token");
-
-    let put = |vers: &str, file: &'static [u8]| {
-        send(
-            &app,
-            Method::PUT,
-            "/packages/cargo/api/v1/crates/new",
-            auth,
-            cargo_publish_body("Floor-SDK", vers, file),
-        )
-    };
-    let (status, body) = put("0.1.0", b"first").await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let (status, _) = put("0.2.0", b"second").await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, body) = put("0.1.0", b"again").await;
-    assert_eq!(status, StatusCode::CONFLICT, "a version is published once");
-    assert!(String::from_utf8_lossy(&body).contains("errors"));
-    // `floor_sdk` counts as the same name.
-    let (status, _) = send(
-        &app,
-        Method::PUT,
-        "/packages/cargo/api/v1/crates/new",
-        auth,
-        cargo_publish_body("floor_sdk", "9.0.0", b"x"),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-
-    let (status, body) = send(
-        &app,
-        Method::GET,
-        "/packages/cargo/fl/oo/floor-sdk",
-        None,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "anyone reads the index");
-    let lines: Vec<Value> = String::from_utf8_lossy(&body)
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    assert_eq!(lines.len(), 2);
-    assert_eq!(lines[0]["vers"], "0.1.0");
-    assert_eq!(lines[0]["name"], "floor-sdk");
-    let (status, file) = send(
-        &app,
-        Method::GET,
-        "/packages/cargo/api/v1/crates/floor-sdk/0.1.0/download",
-        None,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "anyone downloads");
-    assert_eq!(file, b"first");
-    assert_eq!(
-        lines[0]["cksum"],
-        hex_sha256(b"first"),
-        "the index's checksum is the file's"
-    );
-
-    // Yanked: still in the index (lockfiles keep working), marked.
-    let (status, _) = send(
-        &app,
-        Method::DELETE,
-        "/packages/cargo/api/v1/crates/floor-sdk/0.2.0/yank",
-        auth,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let (_, body) = send(
-        &app,
-        Method::GET,
-        "/packages/cargo/fl/oo/floor-sdk",
-        auth,
-        vec![],
-    )
-    .await;
-    assert!(String::from_utf8_lossy(&body).contains("\"yanked\":true"));
-
-    // The console's view: the latest that isn't yanked.
-    let (_, body) = send(
-        &app,
-        Method::GET,
-        "/v1/packages",
-        Some(&format!("Bearer {ADMIN}")),
-        vec![],
-    )
-    .await;
-    let list = json_of(&body);
-    assert_eq!(list[0]["name"], "floor-sdk");
-    assert_eq!(list[0]["latest"], "0.1.0");
-    assert_eq!(list[0]["versions"], 2);
-
-    // Deleted: gone from the console, the index and the downloads.
-    let admin = format!("Bearer {ADMIN}");
-    let (status, _) = send(
-        &app,
-        Method::DELETE,
-        "/v1/packages/cargo/floor-sdk",
-        Some(&admin),
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, body) = send(&app, Method::GET, "/v1/packages", Some(&admin), vec![]).await;
-    assert_eq!(json_of(&body), json!([]));
-    let (status, _) = send(
-        &app,
-        Method::GET,
-        "/packages/cargo/fl/oo/floor-sdk",
-        auth,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = send(
-        &app,
-        Method::GET,
-        "/packages/cargo/api/v1/crates/floor-sdk/0.1.0/download",
-        auth,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = send(
-        &app,
-        Method::DELETE,
-        "/v1/packages/cargo/floor-sdk",
-        Some(&admin),
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-}
-
 fn hex_sha256(b: &[u8]) -> String {
     use sha2::Digest as _;
     let d = sha2::Sha256::digest(b);
     d.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-#[sqlx::test(migrator = "MIGRATOR")]
-async fn npm_registry(db: PgPool) {
-    let app = app(db);
-    let auth = Some(format!("Bearer {ADMIN}"));
-    let auth = auth.as_deref();
-    let tgz = b"fake tarball bytes".to_vec();
-    let publish = |name: &str, version: &str| {
-        json!({
-            "name": name,
-            "description": "test",
-            "dist-tags": {"latest": version},
-            "versions": {version: {"name": name, "version": version, "dist": {}}},
-            "_attachments": {"sdk.tgz": {"data": base64::engine::general_purpose::STANDARD.encode(&tgz)}},
-        })
-        .to_string()
-        .into_bytes()
-    };
-    let (status, body) = send(
-        &app,
-        Method::PUT,
-        "/packages/npm/@usefloor%2fsdk",
-        auth,
-        publish("@usefloor/sdk", "1.0.0"),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let (status, _) = send(
-        &app,
-        Method::PUT,
-        "/packages/npm/@usefloor%2fsdk",
-        auth,
-        publish("@usefloor/sdk", "1.0.0"),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    // Only the scopes Floor owns.
-    let (status, _) = send(
-        &app,
-        Method::PUT,
-        "/packages/npm/react",
-        auth,
-        publish("react", "99.0.0"),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    let (status, body) = send(
-        &app,
-        Method::GET,
-        "/packages/npm/@usefloor%2fsdk",
-        auth,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let doc = json_of(&body);
-    assert_eq!(doc["dist-tags"]["latest"], "1.0.0");
-    let dist = &doc["versions"]["1.0.0"]["dist"];
-    assert_eq!(
-        dist["tarball"],
-        "http://floor.test/packages/npm/@usefloor/sdk/-/sdk-1.0.0.tgz"
-    );
-    assert!(dist["integrity"].as_str().unwrap().starts_with("sha512-"));
-    let (status, file) = send(
-        &app,
-        Method::GET,
-        "/packages/npm/@usefloor/sdk/-/sdk-1.0.0.tgz",
-        auth,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(file, tgz);
-    // Anyone installs: the document and the tarball, no token.
-    let (status, _) = send(
-        &app,
-        Method::GET,
-        "/packages/npm/@usefloor%2fsdk",
-        None,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = send(
-        &app,
-        Method::GET,
-        "/packages/npm/@usefloor/sdk/-/sdk-1.0.0.tgz",
-        None,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    let (status, body) = send(
-        &app,
-        Method::GET,
-        "/v1/packages/npm/@usefloor%2Fsdk",
-        auth,
-        vec![],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let detail = json_of(&body);
-    assert_eq!(detail["versions"][0]["version"], "1.0.0");
-    assert!(
-        detail["install"]
-            .as_str()
-            .unwrap()
-            .contains("@usefloor:registry=")
-    );
-}
-
-/// A tar of files, as the CLI's release workflow sends it (`tar -cf floor.tar -C dist .`).
 fn tar_of(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut b = tar::Builder::new(Vec::new());
     for (name, data) in files {
@@ -589,7 +302,6 @@ fn app_trusting(db: PgPool) -> Router {
         db,
         identity,
         public_url: "http://floor.test".into(),
-        npm_scopes: vec!["@usefloor".into()],
         github: Some(floor_packages::GithubOidc {
             issuer: "https://gh.test".into(),
             verify,

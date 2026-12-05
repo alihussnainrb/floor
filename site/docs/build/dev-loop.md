@@ -16,7 +16,7 @@ It makes a folder `gate/` holding a crate that builds on its own: `Cargo.toml`, 
 | Flag | Does |
 |---|---|
 | `--project <slug>` | The project in `floor.toml` (default: the backend's name) |
-| `--floor-path <dir>` | Use the `floor` crate from a checkout of Floor instead of Floor's registry |
+| `--floor-path <dir>` | Use the `floor` crate from a checkout of Floor instead of crates.io |
 
 The name is lowercase letters, digits and dashes. `.cargo/config.toml` points Cargo at the registry of the Floor you're signed in to.
 

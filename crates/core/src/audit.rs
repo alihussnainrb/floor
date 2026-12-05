@@ -1,7 +1,7 @@
 //! What a handler tells the audit log about its request, beyond what the route shows: put an
 //! [`AuditNote`] on the response (`(Extension(note), Json(..))`) and the audit layer uses it.
 //! For a create the route has no item yet (`POST /v1/projects`), and the registries' routes
-//! (`PUT /packages/npm/{*path}`) say little about what was done.
+//! (`PUT /packages/binaries/{name}/{version}`) say little about what was done.
 
 /// Each field, when set, replaces what the audit layer worked out from the request.
 #[derive(Debug, Clone, Default)]
@@ -12,7 +12,7 @@ pub struct AuditNote {
     pub action: Option<String>,
     /// The project it belongs to, e.g. a project just created.
     pub project: Option<String>,
-    /// What it changed, e.g. `npm · @usefloor/floor 0.4.0`.
+    /// What it changed, e.g. `binaries · floor 0.6.0`.
     pub target: Option<String>,
 }
 

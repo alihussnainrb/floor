@@ -5,8 +5,8 @@ Two clients wrap Floor's v1 API:
 - **`@usefloor/floor`** (`sdk-ts/`) is for JavaScript and TypeScript products: Bun or Node
   backends, dashboards and apps.
 - **`floor`**'s `client` feature (`floor::client`, with its types in `floor::api`) is for Rust:
-  tools, scripts and services, and the `floor` CLI itself. It's in Floor's Cargo registry:
-  `floor = { version = "0.3", registry = "floor", default-features = false, features =
+  tools, scripts and services, and the `floor` CLI itself. It's `usefloor` on crates.io:
+  `floor = { package = "usefloor", version = "0.6", default-features = false, features =
   ["client"] }`. A framework backend reaches Floor through `Cx` instead.
 
 Both cover the same project APIs:

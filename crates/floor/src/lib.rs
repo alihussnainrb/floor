@@ -5,14 +5,14 @@
 //! | `app` (default) | the framework: a product backend as files, run by floord | product backends |
 //! | `build` | [`build::generate`], for a backend's `build.rs` | product backends (build-dependency) |
 //! | `client` | [`client`]: a typed client for Floor's API, and its types ([`api`]) | tools, scripts, services |
-//! | `cli` | the `floor` command-line tool | `cargo install floor --registry floor --features cli` |
+//! | `cli` | the `floor` command-line tool | `cargo install usefloor --features cli` |
 //! | `link`, `api`, `bundle` | the link, the API's types, the .floor release file | floord itself |
 //!
 //! A backend:
 //!
 //! ```text
 //! my-backend/
-//! ├── Cargo.toml          floor = "0.3"; [build-dependencies] floor with features = ["build"]
+//! ├── Cargo.toml          floor = { package = "usefloor", version = "0.6" }; the same in build-dependencies with features = ["build"]
 //! ├── build.rs            fn main() { floor::build::generate() }
 //! ├── src/lib.rs          floor::app!();  (and the crate's own modules)
 //! ├── src/main.rs         fn main() -> std::process::ExitCode { floor::run(my_backend::app()) }

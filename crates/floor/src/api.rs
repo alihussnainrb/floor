@@ -3843,26 +3843,25 @@ mod tests {
     }
 }
 
-// --- Packages (private registries) ---------------------------------------------------------
+// --- Packages (the floor CLI's releases) ---------------------------------------------------
 
-/// Which registry a package is in.
+/// Which kind of package. Floor keeps binaries only; its crates and npm packages are on
+/// crates.io and npmjs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackageRegistry {
-    Cargo,
-    Npm,
     /// Programs as built binaries, one file per platform (the floor CLI). Downloads are public.
     Binaries,
 }
 
-/// A package in Floor's own registries (`GET /v1/packages`).
+/// A program Floor serves (`GET /v1/packages`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Package {
     pub registry: PackageRegistry,
-    /// `floor`, `@usefloor/floor`.
+    /// `floor`.
     pub name: String,
     pub description: String,
-    /// The newest version that isn't yanked (npm: the `latest` tag).
+    /// The newest version that isn't yanked.
     pub latest: Option<String>,
     pub versions: i64,
     #[serde(with = "time::serde::rfc3339")]
@@ -3898,15 +3897,12 @@ pub struct PackageFile {
 pub struct PackageDetail {
     pub package: Package,
     pub versions: Vec<PackageVersion>,
-    /// npm's dist-tags.
-    #[serde(default)]
-    pub tags: std::collections::BTreeMap<String, String>,
-    /// What a repo adds to install it, and the dependency line.
+    /// How to install it.
     pub install: String,
 }
 
 /// `POST /v1/packages/{registry}/{name}/versions/{version}/yank`: yanked versions stay
-/// downloadable for lockfiles that have them, but nothing new picks them.
+/// downloadable by name, but the installers no longer pick them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetYanked {
     pub yanked: bool,

@@ -26,10 +26,10 @@ pub enum TokensCmd {
         scope: Scope,
         /// Only this area, as AREA or AREA:read|write (read when left out); repeat for more.
         /// Areas: packages, deploys, data, devices, messages, maps, watch, platform.
-        /// E.g. `--area packages:write` for a token that only publishes packages.
+        /// E.g. `--area packages:write` for a token that only publishes the CLI's releases.
         #[arg(long = "area", value_parser = parse_area)]
         areas: Vec<(String, String)>,
-        /// Only this project (its slug); repeat for more. Packages aren't any project's.
+        /// Only this project (its slug); repeat for more. The CLI's releases aren't any project's.
         #[arg(long = "project")]
         projects: Vec<String>,
         /// Days until it stops working (leave out for never).

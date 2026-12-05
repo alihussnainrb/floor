@@ -3,7 +3,7 @@ title: "Install"
 description: "Install the floor CLI, sign in, and set up Cargo and Postgres to build backends."
 ---
 
-At the end of this page you have the `floor` CLI signed in to Floor, Cargo able to fetch the `floor` crate from Floor's registry, and a local Postgres for `floor dev` and `floor test`. You need a Floor account and a terminal on Linux, macOS or Windows.
+At the end of this page you have the `floor` CLI signed in to Floor, Rust set up to build backends with the `usefloor` crate from crates.io, and a local Postgres for `floor dev` and `floor test`. You need a Floor account and a terminal on Linux, macOS or Windows.
 
 ## 1. Install the CLI
 
@@ -25,10 +25,10 @@ The installer needs no sign-in. It downloads the newest `floor` for your machine
 floor --version
 ```
 
-There are builds for Linux (x86_64 and aarch64, glibc 2.35 or newer), macOS on Apple silicon and Windows on x86_64. On anything else, build it with Cargo once step 4 is done:
+There are builds for Linux (x86_64 and aarch64, glibc 2.35 or newer), macOS on Apple silicon and Windows on x86_64. On anything else, build it with Cargo once Rust is installed (step 3):
 
 ```bash
-cargo install floor --registry floor --features cli
+cargo install usefloor --features cli
 ```
 
 To upgrade, run the install command again. For a given version: `curl -fsSL https://usefloor.dev/install.sh | sh -s -- --version 0.2.0`, or on Windows set `$env:FLOOR_VERSION = "0.2.0"` first.
@@ -45,8 +45,6 @@ It asks for your password and saves the endpoint and a token in `floor/credentia
 floor whoami
 ```
 
-Sign in before `floor new`: it writes Floor's registry address into each new backend from the endpoint you signed in to.
-
 ## 3. Install Rust
 
 Backends build with stable Rust. Install it with [rustup](https://rustup.rs) if you don't have it:
@@ -57,18 +55,7 @@ rustup toolchain install stable
 
 Each backend `floor new` makes has a `rust-toolchain.toml` that picks `stable`.
 
-## 4. Point Cargo at Floor's registry
-
-The `floor` crate lives in Floor's own Cargo registry. Anyone may install from it, with no token. Each backend's `.cargo/config.toml` (written by `floor new`) names it:
-
-```toml
-[registries.floor]
-index = "sparse+https://usefloor.dev/packages/cargo/"
-```
-
-That's all a build needs, on a laptop or in CI. Only publishing a crate takes a token (see the CLI reference).
-
-## 5. Run a local Postgres
+## 4. Run a local Postgres
 
 `floor dev` and `floor test` use a Postgres on your machine: `floor dev` keeps a `<backend>_dev` database there, and each test makes a database of its own and drops it after. By default they connect to `postgres://floor:floor@127.0.0.1:5432/postgres`. With Docker:
 
@@ -82,7 +69,7 @@ To use another server, point `FLOOR_DEV_POSTGRES` at it. The role needs to creat
 export FLOOR_DEV_POSTGRES=postgres://me:secret@127.0.0.1:5432/postgres
 ```
 
-## 6. Check it all works
+## 5. Check it all works
 
 ```bash
 floor new hello
@@ -90,6 +77,6 @@ cd hello
 floor test
 ```
 
-`floor new` prints the files it made. `floor test` builds the backend (the first build fetches `floor` from the registry) and runs its one test, which calls `GET /api/health`. A passing run ends with `test result: ok`.
+`floor new` prints the files it made. `floor test` builds the backend (the first build fetches `usefloor` from crates.io) and runs its one test, which calls `GET /api/health`. A passing run ends with `test result: ok`.
 
 Next: [Build your first backend](/docs/start/first-backend).

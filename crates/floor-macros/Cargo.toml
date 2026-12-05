@@ -1,14 +1,16 @@
 [package]
-name = "floor-macros"
-description = "Internal: the attributes and derive of the floor crate, used through floor (floor::get, floor::prelude). Don't add it yourself."
-# The framework, published to Floor's registry (docs/packages.md): its own versions.
+name = "usefloor-macros"
+description = "Internal: the attributes and derive of the usefloor crate, used through it (floor::get, floor::prelude). Don't add it yourself."
+# On crates.io with usefloor, on the same versions.
 version = "0.6.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = ["floor"]
+repository.workspace = true
+homepage = "https://usefloor.dev"
 
 [lib]
+name = "floor_macros"
 proc-macro = true
 
 [dependencies]

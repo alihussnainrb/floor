@@ -242,7 +242,7 @@ fn token_reaches(
                     projects.join(", ")
                 ));
             }
-            // Floor's registries belong to no project.
+            // The CLI's releases belong to no project.
             None if area == Area::Packages => {}
             None => {
                 return Err(format!(

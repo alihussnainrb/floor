@@ -1,8 +1,3 @@
-# Floor's own Cargo registry, where our crates are published (docs/packages.md).
-[registries.floor]
-index = "sparse+https://floor.inlights.ai/packages/cargo/"
-credential-provider = "cargo:token"
-
 # sqlx's query! checks offline from each crate's .sqlx/ (`floor prepare` writes it), so builds
 # never need a database; floor dev and floor prepare check against the live one instead.
 [env]

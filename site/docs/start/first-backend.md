@@ -33,7 +33,7 @@ making gate:
 
 The crate builds as it is. Its parts:
 
-- `Cargo.toml` depends on `floor` from Floor's registry, twice: as a dependency, and as a build-dependency with the `build` feature. `serde`, `serde_json` and `sqlx` are the crate's own dependencies, because their derives and macros look for them by name.
+- `Cargo.toml` depends on `floor` (the `usefloor` crate from crates.io) twice: as a dependency, and as a build-dependency with the `build` feature. `serde`, `serde_json` and `sqlx` are the crate's own dependencies, because their derives and macros look for them by name.
 - `build.rs` is `fn main() { floor::build::generate(); }`. It reads `api/`, `on/` and `jobs/` and generates the app. `src/lib.rs` includes it with `floor::app!();`, and `src/main.rs` runs it with `floor::run(gate::app())`.
 - `api/health.rs` is `GET /api/health`, open to anyone, answering `ok`.
 - `floor.toml` says which project the backend belongs to and where it's served when deployed.

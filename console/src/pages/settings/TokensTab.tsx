@@ -144,7 +144,7 @@ type Areas = Partial<Record<TokenArea, TokenLevel>>
 
 /** Floor's areas, as the API names them, with what each covers. */
 const AREAS: { id: TokenArea; name: string; what: string; read: string; write: string }[] = [
-  { id: 'packages', name: 'Packages', what: 'Install and publish crates and npm packages', read: 'Install', write: 'Publish' },
+  { id: 'packages', name: 'CLI releases', what: 'Publish the floor CLI’s releases (downloads need no token)', read: 'Read', write: 'Publish' },
   { id: 'deploys', name: 'Deploys', what: 'Releases, deployments, build variables, linked repos', read: 'Read', write: 'Read & write' },
   { id: 'data', name: 'Projects and data', what: 'Databases, cache, KV, files, queues, jobs, secrets, webhooks', read: 'Read', write: 'Read & write' },
   { id: 'devices', name: 'Devices and media', what: 'Devices, claim codes, firmware releases, cameras', read: 'Read', write: 'Read & write' },
@@ -158,8 +158,7 @@ const AREAS: { id: TokenArea; name: string; what: string; read: string; write: s
 type Kind = { id: string; name: string; what: string; everything?: TokenLevel; areas?: Areas }
 
 const KINDS: Kind[] = [
-  { id: 'publish', name: 'Publish packages', what: 'cargo publish and npm publish to Floor’s registries', areas: { packages: 'write' } },
-  { id: 'install', name: 'Install packages', what: 'A laptop or CI that only installs them', areas: { packages: 'read' } },
+  { id: 'publish', name: 'Publish CLI releases', what: 'A release script that uploads the floor CLI’s builds', areas: { packages: 'write' } },
   { id: 'deploy', name: 'Deploy from a script', what: 'Ship and roll back releases, and read their logs', areas: { deploys: 'write', watch: 'read' } },
   { id: 'look', name: 'Look only', what: 'An AI tool or a dashboard: reads everything, changes nothing', everything: 'read' },
   { id: 'everything', name: 'Everything', what: 'Can do whatever you can: deploy, roll back, approve devices', everything: 'write' },
@@ -215,7 +214,7 @@ function ReachChips({ scope, areas }: { scope: TokenLevel; areas: Areas | null }
     <>
       {AREAS.filter((a) => areas[a.id]).map((a) => {
         const level = areas[a.id] as TokenLevel
-        const word = a.id === 'packages' ? (level === 'write' ? 'publish' : 'install') : level
+        const word = a.id === 'packages' ? (level === 'write' ? 'publish' : 'read') : level
         return (
           <Badge key={a.id} tone={level === 'write' ? 'warning' : 'info'}>
             {a.name} · {word}
@@ -406,7 +405,7 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-medium text-heading">Projects</span>
                 {onlyPackages ? (
-                  <span className="text-[14px] text-subtle">None to pick: packages are Floor’s, not a project’s.</span>
+                  <span className="text-[14px] text-subtle">None to pick: the CLI’s releases are Floor’s, not a project’s.</span>
                 ) : (
                   <Segmented
                     label="Projects"
@@ -454,7 +453,7 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                   id="tok-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={kind === 'publish' ? 'cargo publish on my laptop' : 'Claude Code on my laptop'}
+                  placeholder={kind === 'publish' ? 'CLI release script' : 'Claude Code on my laptop'}
                   maxLength={80}
                 />
               </Field>

@@ -16,8 +16,8 @@ export const paths = {
   backups: '/backups',
   jobs: '/jobs',
   maps: '/maps',
-  // A package's page sits under /packages/view: /packages/cargo/… and /packages/npm/… are the
-  // registries themselves, served by floord.
+  // A program's page sits under /packages/view: /packages/binaries/… are the downloads
+  // themselves, served by floord.
   packages: '/packages',
   package: (registry: string, name: string) => `/packages/view/${e(registry)}/${e(name)}`,
   watch: '/watch',

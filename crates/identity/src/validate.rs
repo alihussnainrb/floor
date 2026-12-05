@@ -144,7 +144,7 @@ mod tests {
             assert!(email(bad).is_err(), "{bad}");
         }
         assert_eq!(
-            normalize_email("  Ayesha@InLights.AI "),
+            normalize_email("  Ayesha@Example.COM "),
             "ayesha@example.com"
         );
     }

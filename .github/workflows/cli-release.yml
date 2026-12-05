@@ -1,16 +1,18 @@
 name: cli-release
 
-# The floor CLI's binaries. On a cli-v* tag (or by hand), build `floor` for Linux (x86_64 and
+# The floor CLI's release. On a cli-v* tag (or by hand), build `floor` for Linux (x86_64 and
 # aarch64, glibc 2.35+), macOS (Apple silicon) and Windows (x86_64), publish the archives to
-# Floor's packages (/packages/binaries/floor/, where floor.inlights.ai/install.sh and
-# install.ps1 download from, and so does deploy/github/floor-deploy.yml), and attach them with
-# SHA256SUMS to the tag's GitHub release as well.
+# Floor (/packages/binaries/floor/, where the installers at /install.sh and /install.ps1
+# download from, and so does deploy/github/floor-deploy.yml), attach them with SHA256SUMS to
+# the tag's GitHub release, and publish the usefloor crate (with usefloor-macros) to crates.io.
 #
-# No secret: the release job signs in to Floor with GitHub's own OIDC token, and Floor trusts
-# this workflow to publish the floor CLI and nothing else (packages.trusted_publishers,
-# docs/packages.md).
+# Floor takes the binaries with GitHub's own OIDC token: it trusts this workflow to publish the
+# floor CLI and nothing else (packages.trusted_publishers, docs/packages.md). crates.io takes
+# its trusted publishing (this workflow, set up on both crates), or the CARGO_REGISTRY_TOKEN
+# secret for the very first publish.
 #
-# Release: set the version in Cargo.toml ([workspace.package]), merge, then
+# Release: set the version in crates/floor/Cargo.toml and crates/floor-macros/Cargo.toml, merge,
+# then
 #   git tag cli-v0.2.0 && git push origin cli-v0.2.0
 # By hand (Actions › cli-release › Run workflow): give the tag. If it doesn't exist yet, it's
 # made on the commit the run was started from. A version with a dash (cli-v0.2.0-rc.1) is a
@@ -23,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, e.g. cli-v0.3.0 (must match the floor crate's version)
+        description: Release tag, e.g. cli-v0.7.0 (must match the usefloor crate's version)
         required: true
         type: string
 
@@ -48,7 +50,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: Check the tag against the floor crate's version
+      - name: Check the tag against the usefloor crate's version
         id: check
         run: |
           case "$TAG" in
@@ -57,9 +59,9 @@ jobs:
           esac
           version="${TAG#cli-v}"
           crate=$(cargo metadata --no-deps --format-version 1 |
-            jq -r '.packages[] | select(.name == "floor") | .version')
+            jq -r '.packages[] | select(.name == "usefloor") | .version')
           if [ "$version" != "$crate" ]; then
-            echo "::error::$TAG says $version, but the floor crate is $crate (crates/floor/Cargo.toml)"
+            echo "::error::$TAG says $version, but the usefloor crate is $crate (crates/floor/Cargo.toml)"
             exit 1
           fi
           # Build the tag's commit if it exists; otherwise the commit this run started from (the
@@ -123,7 +125,7 @@ jobs:
           key: cli-${{ matrix.target }}
       - name: Build
         shell: bash
-        run: cargo build --release --locked -p floor --features cli --bin floor --target "$TARGET"
+        run: cargo build --release --locked -p usefloor --features cli --bin floor --target "$TARGET"
       - name: Check it runs
         if: ${{ !matrix.cross }}
         shell: bash
@@ -202,3 +204,34 @@ jobs:
               --title "floor CLI $VERSION" \
               --notes "The floor command-line tool, $VERSION. Install or upgrade it with: curl -fsSL https://floor.inlights.ai/install.sh | sh (Linux, macOS), or irm https://floor.inlights.ai/install.ps1 | iex (Windows)."
           fi
+
+  crates:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # crates.io's trusted publishing: GitHub's OIDC token, swapped for a 30-minute one.
+      id-token: write
+    env:
+      HAS_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      # The first publish of a crate needs an API token (the CARGO_REGISTRY_TOKEN secret);
+      # after that crates.io trusts this workflow and the secret can go.
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+        if: ${{ env.HAS_TOKEN != 'true' }}
+      - name: Publish usefloor-macros and usefloor to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}
+        run: |
+          # A version crates.io already has stays as it was there (a re-run).
+          for crate in usefloor-macros usefloor; do
+            out=$(cargo publish --locked -p "$crate" 2>&1) && { echo "$out"; continue; }
+            echo "$out"
+            echo "$out" | grep -q "already exists" || exit 1
+            echo "::notice::crates.io already has $crate ${{ needs.version.outputs.version }}"
+          done

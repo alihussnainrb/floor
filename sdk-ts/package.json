@@ -5,8 +5,10 @@
   "type": "module",
   "license": "UNLICENSED",
   "publishConfig": {
-    "registry": "https://floor.inlights.ai/packages/npm/"
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
   },
+  "homepage": "https://usefloor.dev/docs",
   "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

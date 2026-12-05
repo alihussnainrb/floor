@@ -24,9 +24,8 @@ floor test                                         # cargo test against the loca
 
 `floor new <name>` writes a crate that builds on its own: `Cargo.toml`, `floor.toml` (with a
 `[backend]` to deploy), `build.rs`, `src/`, `api/health.rs`, `permissions.rs`, `channels.rs`, a
-first migration, a test and `rust-toolchain.toml`. The framework comes from Floor's Cargo
-registry (the Floor you're signed in to, written in `.cargo/config.toml`; `cargo login
---registry floor` once per machine), or from a checkout with `--floor-path`. `floor new
+first migration, a test and `rust-toolchain.toml`. The framework comes from crates.io (the
+`usefloor` crate, whose library is `floor`), or from a checkout with `--floor-path`. `floor new
 route`, `job` and `mqtt` add a handler file, or another method to a route file that has some.
 
 ## A backend
@@ -60,10 +59,10 @@ build-dependency whose `build` feature runs from `build.rs`:
 
 ```toml
 [dependencies]
-floor = { version = "0.6", registry = "floor" }
+floor = { package = "usefloor", version = "0.6" }
 
 [build-dependencies]
-floor = { version = "0.6", registry = "floor", default-features = false, features = ["build"] }
+floor = { package = "usefloor", version = "0.6", default-features = false, features = ["build"] }
 ```
 
 A build script, not a macro, because it's what lets Cargo rebuild when a handler file is added

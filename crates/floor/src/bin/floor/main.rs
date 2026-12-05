@@ -284,7 +284,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         return tokens::mcp(&endpoint, cmd);
     }
     if let Command::New(args) = cli.command {
-        return dev::new(args, &endpoint);
+        return dev::new(args);
     }
     if let Command::Prepare(args) = cli.command {
         return dev::prepare(args).await;

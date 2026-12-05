@@ -141,12 +141,10 @@ pub struct ContainersSection {
     pub socket: Option<String>,
 }
 
-/// Floor's own package registries (Cargo and npm) at /packages/.
+/// The floor CLI's releases at /packages/binaries/, with its installers at /install.sh.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct PackagesSection {
-    /// npm scopes published here; everything else installs from npmjs.
-    pub npm_scopes: Vec<String>,
     /// GitHub Actions workflows that may publish their packages with GitHub's OIDC token, no
     /// secret kept: by default, Floor's own CLI release publishes the floor CLI.
     pub trusted_publishers: Vec<floor_packages::TrustedPublisher>,
@@ -155,7 +153,6 @@ pub struct PackagesSection {
 impl Default for PackagesSection {
     fn default() -> Self {
         Self {
-            npm_scopes: vec!["@usefloor".into()],
             trusted_publishers: vec![floor_packages::TrustedPublisher {
                 repository: "inlights3/floor".into(),
                 workflow: ".github/workflows/cli-release.yml".into(),

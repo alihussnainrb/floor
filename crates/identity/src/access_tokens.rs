@@ -43,7 +43,7 @@ fn default_scope() -> Scope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Area {
-    /// Floor's Cargo and npm registries: read installs, write publishes.
+    /// The floor CLI's releases: write publishes them (downloads need no token).
     Packages,
     /// Deployments, releases, build variables, linked repos, workers, backends.
     Deploys,
@@ -411,8 +411,8 @@ mod tests {
     #[test]
     fn routes_fall_in_areas() {
         let cases = [
-            ("/packages/cargo/config.json", Area::Packages, None),
-            ("/v1/packages/cargo/floor", Area::Packages, None),
+            ("/packages/binaries/floor/latest", Area::Packages, None),
+            ("/v1/packages/binaries/floor", Area::Packages, None),
             ("/v1/projects/sac/bundles", Area::Deploys, Some("sac")),
             (
                 "/v1/projects/sac/database/connection",

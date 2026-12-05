@@ -59,9 +59,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The parts of the floor crate nothing in the workspace turns on: the CLI and the build step.
-      - run: cargo clippy -p floor --all-targets --locked --features cli,build -- -D warnings
+      - run: cargo clippy -p usefloor --all-targets --locked --features cli,build -- -D warnings
       - run: cargo test --workspace --locked
-      - run: cargo test -p floor --locked --features cli,build
+      - run: cargo test -p usefloor --locked --features cli,build
 
   console:
     runs-on: ubuntu-latest

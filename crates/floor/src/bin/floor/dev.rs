@@ -154,7 +154,7 @@ fn rust_ident(s: &str) -> String {
         .collect()
 }
 
-pub fn new(args: NewArgs, endpoint: &str) -> anyhow::Result<()> {
+pub fn new(args: NewArgs) -> anyhow::Result<()> {
     match args.what {
         Some(NewCmd::Route(r)) => new_route(r),
         Some(NewCmd::Job(j)) => new_job(j),
@@ -167,7 +167,6 @@ pub fn new(args: NewArgs, endpoint: &str) -> anyhow::Result<()> {
                 &name,
                 args.project.as_deref().unwrap_or(&name),
                 args.floor_path.as_deref(),
-                endpoint,
             )
         }
     }
@@ -177,7 +176,6 @@ fn new_backend(
     name: &str,
     project: &str,
     floor_path: Option<&Path>,
-    endpoint: &str,
 ) -> anyhow::Result<()> {
     if name.is_empty()
         || !name
@@ -191,20 +189,20 @@ fn new_backend(
         bail!("{name} is there already");
     }
     let krate = rust_ident(name);
-    // One crate, floor: the framework, and its build step for build.rs. From Floor's own Cargo
-    // registry (docs/packages.md), or a checkout of Floor.
+    // One crate, usefloor (its library is `floor`): the framework, and its build step for
+    // build.rs. From crates.io, or a checkout of Floor.
     let source = match floor_path {
         Some(p) => {
             let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
             let p = p.display().to_string().replace('\\', "/");
             let p = p.trim_start_matches("//?/").to_owned();
-            format!("path = \"{p}/crates/floor\"")
+            format!("package = \"usefloor\", path = \"{p}/crates/floor\"")
         }
         // This CLI's own version, as `0.4`: the crate it was built with.
         None => {
             let v = env!("CARGO_PKG_VERSION");
             let minor = v.rsplit_once('.').map_or(v, |(mm, _)| mm);
-            format!("version = \"{minor}\", registry = \"floor\"")
+            format!("package = \"usefloor\", version = \"{minor}\"")
         }
     };
     println!("making {name}:");
@@ -239,15 +237,6 @@ floor = {{ {source}, default-features = false, features = ["build"] }}
         &root.join("floor.toml"),
         &format!(
             "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's backend (docs/deploys.md).\n[backend]\n# One of the project's hostnames, and the path the backend serves under.\nmount = \"{project}.example.com/api\"\nhealth = \"/api/health\"\nmemory_mb = 128\n"
-        ),
-    )?;
-    // Written with --floor-path too: Floor's own crates name the registry (`registry = "floor"`),
-    // so Cargo wants it set up even when it reads them from a checkout.
-    let endpoint = endpoint.trim_end_matches('/');
-    write_new(
-        &root.join(".cargo/config.toml"),
-        &format!(
-            "# The framework comes from Floor's Cargo registry (docs/packages.md); installing needs no token.\n[registries.floor]\nindex = \"sparse+{endpoint}/packages/cargo/\"\n"
         ),
     )?;
     write_new(

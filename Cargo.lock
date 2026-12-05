@@ -1470,62 +1470,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "floor"
-version = "0.6.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.23.1",
- "bytes",
- "clap",
- "dirs",
- "flate2",
- "floor-macros",
- "futures-util",
- "getrandom 0.4.3",
- "hex",
- "hmac",
- "http",
- "http-body-util",
- "humantime-serde",
- "hyper",
- "hyper-util",
- "matchit",
- "memchr",
- "p256",
- "postcard",
- "reqwest",
- "rpassword",
- "rumqttc",
- "serde",
- "serde_html_form",
- "serde_json",
- "serde_urlencoded",
- "sha2 0.11.1",
- "sqlx",
- "subtle",
- "syn 2.0.119",
- "tar",
- "tempfile",
- "thiserror",
- "time",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "toml 1.1.8+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
 name = "floor-ai"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "bytes",
- "floor",
  "floor-core",
  "floor-identity",
  "http-body-util",
@@ -1538,6 +1488,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1565,7 +1516,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor",
  "floor-core",
  "floor-identity",
  "floor-notify",
@@ -1581,6 +1531,7 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1592,7 +1543,6 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "chacha20poly1305",
- "floor",
  "getrandom 0.4.3",
  "http-body-util",
  "reqwest",
@@ -1604,6 +1554,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1614,7 +1565,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor",
  "floor-core",
  "floor-identity",
  "floor-jobs",
@@ -1631,6 +1581,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1642,7 +1593,6 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "flate2",
- "floor",
  "floor-core",
  "floor-data",
  "floor-gateway",
@@ -1663,6 +1613,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1673,7 +1624,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor",
  "floor-core",
  "floor-identity",
  "getrandom 0.4.3",
@@ -1689,6 +1639,7 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
  "x509-parser",
 ]
@@ -1715,7 +1666,6 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
- "floor",
  "floor-ai",
  "floor-auth",
  "floor-core",
@@ -1736,6 +1686,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1746,7 +1697,6 @@ dependencies = [
  "anyhow",
  "axum",
  "bytes",
- "floor",
  "floor-core",
  "floor-identity",
  "http",
@@ -1768,6 +1718,7 @@ dependencies = [
  "tokio-rustls",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
  "x509-parser",
 ]
@@ -1780,7 +1731,6 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.23.1",
- "floor",
  "floor-core",
  "getrandom 0.4.3",
  "http-body-util",
@@ -1796,6 +1746,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1805,7 +1756,6 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "croner",
- "floor",
  "floor-core",
  "floor-identity",
  "http-body-util",
@@ -1817,16 +1767,8 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
-]
-
-[[package]]
-name = "floor-macros"
-version = "0.6.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -1838,7 +1780,6 @@ dependencies = [
  "bollard",
  "bytes",
  "flate2",
- "floor",
  "floor-core",
  "floor-data",
  "floor-identity",
@@ -1865,6 +1806,7 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "url",
+ "usefloor",
  "uuid",
 ]
 
@@ -1902,7 +1844,6 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
- "floor",
  "floor-core",
  "floor-data",
  "floor-identity",
@@ -1916,6 +1857,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1940,7 +1882,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor",
  "floor-core",
  "floor-identity",
  "floor-jobs",
@@ -1961,6 +1902,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1970,7 +1912,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "floor",
  "floor-core",
  "floor-devices",
  "floor-identity",
@@ -1988,6 +1929,7 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -1998,7 +1940,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor",
  "floor-core",
  "floor-identity",
  "hex",
@@ -2013,6 +1954,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -2024,7 +1966,6 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
- "floor",
  "floor-core",
  "floor-data",
  "floor-devices",
@@ -2044,6 +1985,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -2054,7 +1996,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor",
  "floor-core",
  "floor-data",
  "floor-identity",
@@ -2071,6 +2012,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -2081,7 +2023,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "floor",
  "floor-core",
  "floor-identity",
  "floor-jobs",
@@ -2098,6 +2039,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "usefloor",
  "uuid",
 ]
 
@@ -2110,7 +2052,6 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "figment",
- "floor",
  "floor-ai",
  "floor-auth",
  "floor-core",
@@ -2146,6 +2087,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+ "usefloor",
 ]
 
 [[package]]
@@ -2335,11 +2277,11 @@ dependencies = [
 name = "gate"
 version = "0.1.0"
 dependencies = [
- "floor",
  "serde",
  "serde_json",
  "sqlx",
  "tokio",
+ "usefloor",
 ]
 
 [[package]]
@@ -6356,6 +6298,64 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+]
+
+[[package]]
+name = "usefloor"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "clap",
+ "dirs",
+ "flate2",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hex",
+ "hmac",
+ "http",
+ "http-body-util",
+ "humantime-serde",
+ "hyper",
+ "hyper-util",
+ "matchit",
+ "memchr",
+ "p256",
+ "postcard",
+ "reqwest",
+ "rpassword",
+ "rumqttc",
+ "serde",
+ "serde_html_form",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2 0.11.1",
+ "sqlx",
+ "subtle",
+ "syn 2.0.119",
+ "tar",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml 1.1.8+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "usefloor-macros",
+ "uuid",
+]
+
+[[package]]
+name = "usefloor-macros"
+version = "0.6.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
