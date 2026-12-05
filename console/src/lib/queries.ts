@@ -1,6 +1,9 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
+  type Approved,
+  type RequestStatus,
+  type AccountsMode,
   authApi,
   type AuthSettings,
   type CreateAuthUser,
@@ -52,6 +55,7 @@ export const keys = {
   secrets: (slug: string) => ['projects', slug, 'secrets'] as const,
   roleDefs: (slug: string) => ['projects', slug, 'roles'] as const,
   orgs: ['orgs'] as const,
+  accessRequests: (status: string) => ['access-requests', status] as const,
   users: ['users'] as const,
   user: (id: string) => ['users', id] as const,
   sessions: (id: string) => ['users', id, 'sessions'] as const,
@@ -91,6 +95,65 @@ export function useReady() {
 
 export function useMe() {
   return useQuery({ queryKey: keys.me, queryFn: api.me, staleTime: 60_000 })
+}
+
+/**
+ * Floor's staff (an operator, or the admin token) see everything; customers only their team.
+ * `undefined` until we know.
+ */
+export function useStaff(): boolean | undefined {
+  const me = useMe()
+  if (!me.data) return undefined
+  return me.data.kind === 'admin_token' || me.data.user.operator
+}
+
+/** What the console calls the place outside a project: Floor itself for staff, a customer's team. */
+export function useHomeName(): string {
+  const me = useMe()
+  const user = me.data?.kind === 'user' ? me.data.user : null
+  if (user && !user.operator && user.customer) return user.org?.name ?? 'Your team'
+  return 'Floor itself'
+}
+
+export function useAccessRequests(status: RequestStatus | 'all') {
+  return useQuery({ queryKey: keys.accessRequests(status), queryFn: () => api.accessRequests(status) })
+}
+
+export function useDecideRequest() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { id: string; approve: boolean; note?: string }) =>
+      v.approve ? api.approveRequest(v.id, v.note ?? '') : api.declineRequest(v.id).then((request) => ({ request }) as Approved),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['access-requests'] })
+      void qc.invalidateQueries({ queryKey: keys.users })
+    },
+  })
+}
+
+export function useResendOnboardLink() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.resendOnboardLink(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access-requests'] }),
+  })
+}
+
+export function useSetSignupMode() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (mode: AccountsMode) => api.setSignupMode(mode),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access-requests'] }),
+  })
+}
+
+export function useUpdateOrg() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { slug: string; name?: string; status?: 'active' | 'suspended' }) =>
+      api.updateOrg(v.slug, { name: v.name, status: v.status }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.orgs }),
+  })
 }
 
 export function useProjects() {
@@ -216,8 +279,8 @@ export function useDeleteOrg() {
   })
 }
 
-export function useUsers() {
-  return useQuery({ queryKey: keys.users, queryFn: api.listUsers })
+export function useUsers(enabled = true) {
+  return useQuery({ queryKey: keys.users, queryFn: api.listUsers, enabled })
 }
 
 export function useUser(id: string) {
@@ -317,8 +380,8 @@ export function useRotateClientSecret(slug: string) {
 
 // Devices -------------------------------------------------------------------------------------
 
-export function useDevices() {
-  return useQuery({ queryKey: keys.devices, queryFn: () => api.listDevices(), refetchInterval: 10_000 })
+export function useDevices(enabled = true) {
+  return useQuery({ queryKey: keys.devices, queryFn: () => api.listDevices(), refetchInterval: 10_000, enabled })
 }
 
 /**
@@ -336,10 +399,11 @@ export function usePendingDeviceCount() {
 }
 
 /** The devices waiting to join, for the top bar's badge (polled once a minute). */
-export function usePendingDevices() {
+export function usePendingDevices(enabled = true) {
   return useQuery({
     queryKey: keys.devices,
     queryFn: () => api.listDevices(),
+    enabled,
     refetchInterval: 60_000,
     staleTime: 30_000,
     select: (list) => list.filter((d) => d.status === 'pending'),
@@ -660,10 +724,11 @@ export function useRedeliverFailed(project?: string) {
 }
 
 /** The latest messages, every project's or (with `project`) one project's. */
-export function useMessages(status: string, project?: string) {
+export function useMessages(status: string, project?: string, enabled = true) {
   return useQuery({
     queryKey: keys.messages(status, project),
     queryFn: () => api.messages({ status: status || undefined, project, limit: 200 }),
+    enabled,
     refetchInterval: 5_000,
   })
 }
@@ -742,8 +807,8 @@ export function useRemoveSuppression() {
   return useDataMutation(keys.messaging, (address: string) => api.removeSuppression(address))
 }
 
-export function useNumbers() {
-  return useQuery({ queryKey: keys.numbers, queryFn: api.numbers, refetchInterval: 10_000 })
+export function useNumbers(enabled = true) {
+  return useQuery({ queryKey: keys.numbers, queryFn: api.numbers, refetchInterval: 10_000, enabled })
 }
 
 /** Polled while linking: the QR code changes about every 20 seconds. */
@@ -843,8 +908,8 @@ export function useMediaOverview() {
   return useQuery({ queryKey: ['media', 'overview'], queryFn: api.mediaOverview, refetchInterval: 5_000 })
 }
 
-export function useCameras() {
-  return useQuery({ queryKey: ['media', 'cameras'], queryFn: api.cameras, refetchInterval: 5_000 })
+export function useCameras(enabled = true) {
+  return useQuery({ queryKey: ['media', 'cameras'], queryFn: api.cameras, refetchInterval: 5_000, enabled })
 }
 
 export function useViewerLeases() {
@@ -859,8 +924,8 @@ export function useUpdateCamera() {
 
 // Releases ---------------------------------------------------------------------------------
 
-export function useReleases() {
-  return useQuery({ queryKey: ['releases'], queryFn: api.releases, refetchInterval: 10_000 })
+export function useReleases(enabled = true) {
+  return useQuery({ queryKey: ['releases'], queryFn: api.releases, refetchInterval: 10_000, enabled })
 }
 
 export function useRelease(slug: string, id: string) {
@@ -961,8 +1026,8 @@ export function useMetricInstant(query: string) {
   })
 }
 
-export function useAlerts() {
-  return useQuery({ queryKey: ['alerts'], queryFn: api.alerts, refetchInterval: 10_000 })
+export function useAlerts(enabled = true) {
+  return useQuery({ queryKey: ['alerts'], queryFn: api.alerts, refetchInterval: 10_000, enabled })
 }
 
 export function usePutAlertRule() {
@@ -1027,8 +1092,8 @@ export function useSetAdminToken() {
 
 // Deploys --------------------------------------------------------------------------------------
 
-export function useDeployments() {
-  return useQuery({ queryKey: ['deploys', 'list'], queryFn: () => api.deployments({ limit: 300 }), refetchInterval: 5_000 })
+export function useDeployments(enabled = true) {
+  return useQuery({ queryKey: ['deploys', 'list'], queryFn: () => api.deployments({ limit: 300 }), refetchInterval: 5_000, enabled })
 }
 
 export function useDeployment(slug: string, id: string) {
@@ -1051,8 +1116,8 @@ export function useTargetDeployments(target: string | undefined) {
   })
 }
 
-export function useRepos() {
-  return useQuery({ queryKey: ['deploys', 'repos'], queryFn: api.repos })
+export function useRepos(enabled = true) {
+  return useQuery({ queryKey: ['deploys', 'repos'], queryFn: api.repos, enabled })
 }
 
 /** The repositories the Floor GitHub App can read, for New project. */
@@ -1065,8 +1130,8 @@ export function useGithubBranches(repo: string, enabled: boolean) {
   })
 }
 
-export function useGithubRepositories() {
-  return useQuery({ queryKey: ['deploys', 'github', 'repositories'], queryFn: api.githubRepositories })
+export function useGithubRepositories(enabled = true) {
+  return useQuery({ queryKey: ['deploys', 'github', 'repositories'], queryFn: api.githubRepositories, enabled })
 }
 
 export function useDeployVariables(slug: string) {

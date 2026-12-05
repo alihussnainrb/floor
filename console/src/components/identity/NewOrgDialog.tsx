@@ -67,7 +67,7 @@ export function NewOrgDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>New organization</DialogTitle>
+          <DialogTitle>New team</DialogTitle>
           <DialogDescription>
             A customer such as a city authority or a housing society. Their users are grouped under
             it.
@@ -106,7 +106,7 @@ export function NewOrgDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={create.isPending}>
-              {create.isPending ? 'Creating…' : 'Create organization'}
+              {create.isPending ? 'Creating…' : 'Create team'}
             </Button>
           </DialogFooter>
         </form>

@@ -40,9 +40,9 @@ export interface AssistantState {
  * The conversation for the project you're in (or Floor's own pages): the last one comes back
  * when you return. A turn keeps running on Floor if you leave; coming back shows where it got.
  */
-export function useAssistant(project: string | null, page: PageContext): AssistantState {
+export function useAssistant(project: string | null, page: PageContext, enabled = true): AssistantState {
   const queryClient = useQueryClient()
-  const status = useQuery({ queryKey: ['assistant', 'status'], queryFn: assistantApi.status, staleTime: 5 * 60_000 })
+  const status = useQuery({ queryKey: ['assistant', 'status'], queryFn: assistantApi.status, staleTime: 5 * 60_000, enabled })
   const [id, setId] = useState<string | null>(null)
   const [items, setItems] = useState<AssistantItem[]>([])
   const [running, setRunning] = useState(false)

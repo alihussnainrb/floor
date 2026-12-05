@@ -279,17 +279,19 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES)),
         );
     // Outermost, so a browser's preflight is answered before auth sees it. Tokens go in the
-    // Authorization header, never cookies, so credentials aren't allowed.
+    // Authorization header, never cookies, so credentials aren't allowed. The early-access form
+    // may post from anywhere: the landing page can live on another host.
     let origins: Vec<HeaderValue> = cors_origins
         .iter()
         .filter_map(|o| HeaderValue::from_str(o).ok())
         .collect();
-    if origins.is_empty() {
-        return router;
-    }
     router.layer(
         tower_http::cors::CorsLayer::new()
-            .allow_origin(origins)
+            .allow_origin(tower_http::cors::AllowOrigin::predicate(
+                move |origin: &HeaderValue, parts: &axum::http::request::Parts| {
+                    origins.contains(origin) || open_to_any_origin(parts.uri.path())
+                },
+            ))
             .allow_methods(tower_http::cors::Any)
             .allow_headers([
                 AUTHORIZATION,
@@ -303,6 +305,11 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             ])
             .max_age(Duration::from_secs(3600)),
     )
+}
+
+/// Public routes any website may call from a browser: asking for early access.
+fn open_to_any_origin(path: &str) -> bool {
+    matches!(path, "/v1/early-access" | "/v1/early-access/status")
 }
 
 /// Who the client is. The gateway (on this machine) says so in `X-Real-IP`; anyone else

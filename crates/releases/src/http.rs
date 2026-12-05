@@ -147,7 +147,7 @@ async fn keys_list(
 /// Signing keys decide what devices install: operators manage them, not CI's service client.
 fn operator_only(who: &Principal) -> Result<()> {
     match who {
-        Principal::AdminToken | Principal::Operator { .. } => Ok(()),
+        Principal::AdminToken | Principal::Operator { .. } | Principal::Member { .. } => Ok(()),
         _ => Err(floor_core::Error::forbidden(
             "only an operator can change signing keys",
         )),

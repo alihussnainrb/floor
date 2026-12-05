@@ -181,7 +181,7 @@ function Drawer({ onClose }: { onClose: () => void }) {
           Sign in
         </a>
         <a className="f-btn f-btn-pri" href={START}>
-          Start a project
+          Request early access
         </a>
       </div>
     </div>
@@ -222,7 +222,7 @@ export function Nav() {
           Sign in
         </a>
         <a className="f-btn f-btn-pri f-btn-sm" href={START}>
-          Start a project
+          Request early access
         </a>
         <button className="f-burger" type="button" aria-label="Open the menu" onClick={() => setDrawer(true)}>
           <Icon name="menu" size={18} stroke={1.8} />

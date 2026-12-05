@@ -723,7 +723,7 @@ async fn github_links_by_verified_email_then_by_account(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn github_without_a_matching_operator_is_refused(db: PgPool) {
+async fn github_without_a_matching_account_is_refused(db: PgPool) {
     let url = fake_github(json!([
         { "email": "ayesha@example.com", "verified": false, "primary": true },
     ]))
@@ -731,5 +731,5 @@ async fn github_without_a_matching_operator_is_refused(db: PgPool) {
     let app = app(db, Arc::default(), Some(url));
     seed(&app, "ayesha@example.com", true).await;
     let back = github_round(&app, "good").await;
-    assert!(back.contains("#error=No%20Floor%20operator"), "{back}");
+    assert!(back.contains("#error=No%20Floor%20account"), "{back}");
 }

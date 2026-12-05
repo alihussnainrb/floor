@@ -12,7 +12,7 @@ export function People() {
     <>
       <PageHeader
         title="People"
-        description="Everyone with a Floor account, and what they can open."
+        description="Everyone with a Floor account, staff and customers, and what they can open."
         actions={
           <Button onClick={() => setInviting(true)}>
             <PlusIcon className="size-[18px]" aria-hidden="true" />

@@ -13,7 +13,7 @@ import { Select } from '@/components/ui/select'
 import { api, errorMessage } from '@/lib/api'
 import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
-import { useCreateProject, useGithubBranches, useGithubRepositories, useLinkRepo } from '@/lib/queries'
+import { useCreateProject, useGithubBranches, useGithubRepositories, useLinkRepo, useStaff } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
@@ -72,7 +72,9 @@ export function NewProject() {
   const [touched, setTouched] = useState(false)
   const qc = useQueryClient()
   const [colorError, setColorError] = useState<unknown>(null)
-  const github = useGithubRepositories()
+  // Linking a repository goes through Floor's GitHub App, which is staff's for now.
+  const staff = useStaff() === true
+  const github = useGithubRepositories(staff)
   // With the GitHub App, the branch is picked from the repository's branches, and only one with a
   // floor.toml (built for Floor) can be: Floor refuses linking any other.
   const repoOk = /^[\w.-]+\/[\w.-]+$/.test(repo.trim())
@@ -138,6 +140,7 @@ export function NewProject() {
         description="Each product gets one: its own devices, data, messages and deploys, kept apart from the others."
       />
       <form onSubmit={submit} noValidate className="flex flex-wrap items-start gap-5">
+        {staff ? (
         <Card className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 p-5">
           <div className="flex flex-col gap-0.5">
             <h2 className="m-0 text-[15px] font-medium text-heading">Pick a repository</h2>
@@ -153,6 +156,7 @@ export function NewProject() {
             }}
           />
         </Card>
+        ) : null}
         <Card className="flex min-w-0 flex-[999_1_520px] flex-col gap-5 p-6">
           <div className="flex items-center gap-3.5">
             <ProjectDot slug={shown || 'new'} color={pick} size={44} />
@@ -210,6 +214,7 @@ export function NewProject() {
               })}
             </div>
           </div>
+          {staff ? (
           <div className="flex flex-col gap-3 border-t border-divider pt-5">
             <div className="flex flex-col gap-0.5">
               <span className="text-[15px] font-medium text-heading">Repository</span>
@@ -264,6 +269,7 @@ export function NewProject() {
               )}
             </div>
           </div>
+          ) : null}
           <div className="flex flex-col gap-2 border-t border-divider pt-5">
             <span className="text-[15px] font-medium text-heading">What Floor sets up for it</span>
             <Sets slug={shown} repo={repo.trim()} />

@@ -13,6 +13,8 @@ export interface Project {
   parent: string | null
   /** `production` for a project itself, else the environment's name (`staging`). */
   environment: string
+  /** The team (organization slug) it belongs to. */
+  org?: string | null
   created_at: string
   updated_at: string
 }
@@ -62,7 +64,11 @@ export interface Org {
   slug: string
   name: string
   users: number
+  /** The projects it owns. */
   projects: string[]
+  status: 'active' | 'suspended'
+  created_by: string
+  approved_by: string | null
   created_at: string
 }
 
@@ -83,7 +89,13 @@ export interface User {
   email: string
   name: string
   org: OrgRef | null
+  /** Floor's staff: everything in the console. */
   operator: boolean
+  /** A customer: their own team's projects. */
+  customer: boolean
+  team_role: 'owner' | 'developer' | null
+  passkeys: number
+  github: string | null
   status: UserStatus
   roles: ProjectRole[]
   has_password: boolean
@@ -1311,6 +1323,53 @@ const qs = (params: Record<string, string | number | undefined>) => {
   return q.size ? `?${q}` : ''
 }
 
+// Early access -----------------------------------------------------------------------------
+
+export type AccountsMode = 'closed' | 'early_access' | 'open'
+export type RequestStatus = 'waiting' | 'approved' | 'declined'
+
+export interface AccessRequest {
+  id: string
+  email: string
+  name: string
+  company: string
+  devices: 'unknown' | 'under_100' | '100_500' | '500_2000' | 'over_2000'
+  building: string
+  heard: string
+  status: RequestStatus
+  note: string
+  decided_by: string | null
+  decided_at: string | null
+  user_id: string | null
+  /** The team the approved person made, once they have. */
+  team: string | null
+  /** Whether they used the link from the approval email. */
+  onboarded: boolean
+  created_at: string
+}
+
+export interface AccessRequests {
+  mode: AccountsMode
+  waiting: number
+  approved: number
+  declined: number
+  requests: AccessRequest[]
+}
+
+export interface Approved {
+  request: AccessRequest
+  emailed: boolean
+  /** When it couldn't be emailed: send it yourself. */
+  link?: string
+}
+
+export interface OnboardInfo {
+  email: string
+  name: string
+  company: string
+  expires_at: string
+}
+
 export const api = {
   ready: () => request<Health>('GET', '/readyz', undefined, { acceptStatus: [503] }),
 
@@ -1372,8 +1431,24 @@ export const api = {
 
   listOrgs: () => request<Org[]>('GET', '/v1/orgs'),
   createOrg: (slug: string, name: string) => request<Org>('POST', '/v1/orgs', { slug, name }),
-  updateOrg: (slug: string, name: string) =>
-    request<Org>('PATCH', `/v1/orgs/${enc(slug)}`, { name }),
+  updateOrg: (slug: string, body: { name?: string; status?: 'active' | 'suspended' }) =>
+    request<Org>('PATCH', `/v1/orgs/${enc(slug)}`, body),
+  getOrg: (slug: string) => request<Org>('GET', `/v1/orgs/${enc(slug)}`),
+
+  accessRequests: (status?: RequestStatus | 'all') =>
+    request<AccessRequests>('GET', `/v1/early-access/requests${status ? `?status=${enc(status)}` : ''}`),
+  approveRequest: (id: string, note: string) =>
+    request<Approved>('POST', `/v1/early-access/requests/${enc(id)}/approve`, { note }),
+  /** A new onboarding link for someone approved who hasn't used theirs. */
+  resendOnboardLink: (id: string) => request<Approved>('POST', `/v1/early-access/requests/${enc(id)}/resend`, {}),
+  declineRequest: (id: string) => request<AccessRequest>('POST', `/v1/early-access/requests/${enc(id)}/decline`, {}),
+  setSignupMode: (mode: AccountsMode) => request<{ mode: AccountsMode }>('PUT', '/v1/early-access/mode', { mode }),
+  // The token goes in the body, never the URL.
+  onboardInfo: (linkToken: string) =>
+    request<OnboardInfo>('POST', '/v1/auth/onboard/info', { token: linkToken }, { anonymous: true }),
+  onboardRedeem: (linkToken: string, remember: boolean) =>
+    request<LoginResponse>('POST', '/v1/auth/onboard/redeem', { token: linkToken, remember }, { anonymous: true }),
+  createTeam: (body: { name: string; slug: string; your_name?: string }) => request<Org>('POST', '/v1/team', body),
   deleteOrg: (slug: string) => request<void>('DELETE', `/v1/orgs/${enc(slug)}`),
 
   listUsers: () => request<User[]>('GET', '/v1/users'),

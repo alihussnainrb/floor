@@ -9,8 +9,9 @@ import { CapsuleRail, MobileBar, ScopeCrumb } from '@/components/layout/Sidebar'
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { FLOOR_COLOR, projectColor } from '@/lib/colors'
 import { useMediaQuery } from '@/lib/media'
-import { type NavItem, activeGroup, floorGroups, projectGroups, under } from '@/lib/nav'
+import { type NavItem, activeGroup, homeGroups, projectGroups, under } from '@/lib/nav'
 import { paths } from '@/lib/paths'
+import { useStaff } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 
@@ -117,7 +118,8 @@ function currentTab(items: NavItem[], pathname: string) {
 
 export function AppShell() {
   const { slug, project, root, environments, missing } = useScopedProject()
-  const groups = slug ? projectGroups(slug, root?.slug) : floorGroups
+  const staff = useStaff()
+  const groups = slug ? projectGroups(slug, root?.slug, staff === false) : homeGroups(staff)
   const scope = { project, root, environments: environments ?? [], groups }
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openPalette = useCallback(() => setPaletteOpen(true), [])
@@ -134,18 +136,21 @@ export function AppShell() {
   const [folded, setFolded] = useFolded()
   const [sheet, setSheet] = useState(false)
   const top = root ?? project
-  const assistant = useAssistant(missing ? null : (slug ?? null), {
-    path: pathname,
-    title: group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined,
-  })
+  // The assistant works with staff's tools: customers don't get it (yet).
+  const withAssistant = staff === true
+  const assistant = useAssistant(
+    missing ? null : (slug ?? null),
+    { path: pathname, title: group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined },
+    withAssistant,
+  )
   const name = project?.name ?? 'Floor'
   const accent = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
-  const column = xl && !folded
+  const column = withAssistant && xl && !folded
   const toggleAssistant = useCallback(() => {
     if (xl) setFolded(!folded)
     else setSheet((o) => !o)
   }, [xl, folded, setFolded])
-  const assistantSheet = (
+  const assistantSheet = withAssistant && (
     <Dialog open={!xl && sheet} onOpenChange={setSheet}>
       <SheetContent aria-describedby={undefined} className="max-w-[420px] gap-0 p-[18px]">
         <DialogTitle className="sr-only">Assistant</DialogTitle>
@@ -173,7 +178,7 @@ export function AppShell() {
   if (!wide) {
     return (
       <div className="flex min-h-screen flex-col">
-        <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} onAssistant={toggleAssistant} />
+        <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} onAssistant={withAssistant ? toggleAssistant : undefined} />
         <div className="m-2 flex-1 rounded-[22px] bg-card px-4 pt-5 pb-10 sm:px-6">{page}</div>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
         {assistantSheet}
@@ -187,7 +192,7 @@ export function AppShell() {
         key={slug ?? 'floor'}
         scope={scope}
         onSearch={openPalette}
-        assistant={{ open: xl ? column : sheet, toggle: toggleAssistant }}
+        assistant={withAssistant ? { open: xl ? column : sheet, toggle: toggleAssistant } : undefined}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         {group ? (

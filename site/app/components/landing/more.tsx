@@ -111,7 +111,7 @@ export function Footer() {
           <a href="#changelog">Changelog</a>
           <a href="#run">Self-host</a>
           <a href={SIGN_IN}>Sign in</a>
-          <a href={START}>Start a project</a>
+          <a href={START}>Request early access</a>
         </nav>
       </div>
       <div className="f-word" aria-hidden="true">

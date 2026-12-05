@@ -102,7 +102,8 @@ pub fn operator_router(state: IdentityState) -> Router {
         )
         .merge(crate::signin::operator_routes())
         .layer(axum::middleware::from_fn(sessions_only))
-        .with_state(state)
+        .with_state(state.clone())
+        .merge(crate::early_access::operator_router(state))
 }
 
 // --- personal access tokens -----------------------------------------------------------------
@@ -175,6 +176,7 @@ pub fn public_router(state: IdentityState) -> Router {
         .route("/auth/links/redeem", post(redeem_link))
         .with_state(state.clone())
         .merge(crate::signin::public_router(state.clone()))
+        .merge(crate::early_access::public_router(state.clone()))
         .merge(crate::oidc::signin_router(state))
 }
 
@@ -301,10 +303,8 @@ async fn console_login(
     body: LoginRequest,
 ) -> Result<Json<LoginResponse>> {
     let (email, creds) = check_password(&s, &headers, &body.email, body.password).await?;
-    if !creds.operator {
-        return Err(Error::forbidden(
-            "this account isn't a platform operator, so it can't use the Floor console",
-        ));
+    if !creds.console() {
+        return Err(Error::forbidden("this account can't use the Floor console"));
     }
 
     Ok(Json(
@@ -360,7 +360,7 @@ async fn me(
 ) -> Result<Json<Me>> {
     Ok(Json(match p {
         Principal::AdminToken => Me::AdminToken,
-        Principal::Operator { user_id, .. } => Me::User {
+        Principal::Operator { user_id, .. } | Principal::Member { user_id, .. } => Me::User {
             user: users::get(&s.db, user_id).await?,
         },
         // Operator routes never see service tokens.
@@ -374,7 +374,13 @@ async fn logout(
     State(s): State<IdentityState>,
     Extension(p): Extension<Principal>,
 ) -> Result<StatusCode> {
-    if let Principal::Operator { session_id, .. } = p {
+    if let Principal::Operator {
+        session_id,
+        via_token: false,
+        ..
+    }
+    | Principal::Member { session_id, .. } = p
+    {
         sessions::revoke(&s.db, session_id).await?;
     }
     Ok(StatusCode::NO_CONTENT)

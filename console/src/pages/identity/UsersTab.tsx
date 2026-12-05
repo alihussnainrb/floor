@@ -23,6 +23,10 @@ import { daysUntil, formatWhen } from '@/lib/utils'
 
 export function UserStatusCell({ user }: { user: User }) {
   if (user.status === 'disabled') return <Badge tone="neutral">Disabled</Badge>
+  if (user.status === 'invited' && user.customer) {
+    // Approved for early access; the onboarding link is on the Early access page.
+    return <Badge tone="info">Approved, hasn’t opened the link</Badge>
+  }
   if (user.status === 'invited') {
     if (!user.invite_expires_at) return <Badge tone="warning">Invite expired</Badge>
     const days = daysUntil(user.invite_expires_at)
@@ -39,6 +43,22 @@ export function UserStatusCell({ user }: { user: User }) {
   )
 }
 
+function teamRole(u: User) {
+  if (u.operator) return 'Staff'
+  if (u.team_role === 'owner') return 'Owner'
+  if (u.team_role === 'developer') return 'Developer'
+  return u.customer ? 'No team yet' : ''
+}
+
+function signsInWith(u: User) {
+  const ways = [
+    u.passkeys > 0 ? (u.passkeys === 1 ? 'Passkey' : `${u.passkeys} passkeys`) : null,
+    u.github ? 'GitHub' : null,
+    u.has_password ? 'Password' : null,
+  ].filter(Boolean)
+  return ways.length ? ways.join(' · ') : 'Email link'
+}
+
 export function UsersTab({ onInvite }: { onInvite: () => void }) {
   const users = useUsers()
   const orgs = useOrgs()
@@ -46,6 +66,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
   const [query, setQuery] = useState('')
   const [org, setOrg] = useState('')
   const [project, setProject] = useState('')
+  const [kind, setKind] = useState<'' | 'staff' | 'customers'>('')
   const [newOrg, setNewOrg] = useState(false)
 
   const all = users.data ?? []
@@ -54,6 +75,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
     (u) =>
       (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) &&
       (!org || u.org?.slug === org) &&
+      (!kind || (kind === 'staff' ? u.operator : u.customer)) &&
       (!project || u.roles.some((r) => r.project === project)),
   )
 
@@ -73,12 +95,23 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
             className="max-w-[320px] flex-[1_1_240px]"
           />
           <Select
-            aria-label="Organization"
+            aria-label="Who"
+            value={kind}
+            onValueChange={(v) => setKind(v as typeof kind)}
+            className="min-w-36"
+            options={[
+              { value: '', label: 'Everyone' },
+              { value: 'staff', label: 'Staff' },
+              { value: 'customers', label: 'Customers' },
+            ]}
+          />
+          <Select
+            aria-label="Team"
             value={org}
             onValueChange={setOrg}
             className="min-w-48"
             options={[
-              { value: '', label: 'All organizations' },
+              { value: '', label: 'All teams' },
               ...(orgs.data ?? []).map((o) => ({ value: o.slug, label: o.name })),
             ]}
           />
@@ -116,8 +149,9 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
               <TableHeader>
                 <tr>
                   <TableHead>User</TableHead>
-                  <TableHead>Organization</TableHead>
+                  <TableHead>Team and role</TableHead>
                   <TableHead>Project roles</TableHead>
+                  <TableHead>Signs in with</TableHead>
                   <TableHead>Last sign-in</TableHead>
                 </tr>
               </TableHeader>
@@ -137,7 +171,10 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
                       </Link>
                       <div className="text-muted-foreground">{u.email}</div>
                     </TableCell>
-                    <TableCell className="py-3">{u.org?.name ?? '—'}</TableCell>
+                    <TableCell className="py-3">
+                      <div>{u.org?.name ?? '—'}</div>
+                      <div className="text-[14px] text-muted-foreground">{teamRole(u)}</div>
+                    </TableCell>
                     <TableCell className="py-3">
                       {u.operator ? <OperatorChip /> : null}
                       {u.roles.map((r) => (
@@ -151,9 +188,10 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
                         </Link>
                       ))}
                       {!u.operator && u.roles.length === 0 ? (
-                        <span className="text-muted-foreground">None</span>
+                        <span className="text-muted-foreground">{u.customer ? 'Their team’s projects' : 'None'}</span>
                       ) : null}
                     </TableCell>
+                    <TableCell className="py-3 text-subtle">{signsInWith(u)}</TableCell>
                     <TableCell className="py-3">
                       <UserStatusCell user={u} />
                     </TableCell>
@@ -173,7 +211,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
       <Card aria-labelledby="iu-orgs" className="flex-[1_1_300px] gap-3 px-5 py-[18px]">
         <div className="flex items-center justify-between">
           <h2 id="iu-orgs" className="m-0 text-base font-medium">
-            Organizations
+            Teams
           </h2>
           <Button variant="secondary" size="sm" onClick={() => setNewOrg(true)}>
             New
@@ -202,7 +240,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
           ))}
         </ul>
         <Link to={paths.orgs} className="text-[14px] font-medium text-primary">
-          Manage organizations
+          Manage teams
         </Link>
       </Card>
       <NewOrgDialog open={newOrg} onOpenChange={setNewOrg} />

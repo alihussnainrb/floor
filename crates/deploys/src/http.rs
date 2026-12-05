@@ -196,7 +196,10 @@ async fn build_env(
 ) -> Result<Json<Vec<BuildVariable>>> {
     if !matches!(
         who,
-        Principal::Deploy { .. } | Principal::Operator { .. } | Principal::AdminToken
+        Principal::Deploy { .. }
+            | Principal::Operator { .. }
+            | Principal::Member { .. }
+            | Principal::AdminToken
     ) {
         return Err(Error::forbidden(
             "build variables are for a linked repo's deploy run, or an operator",

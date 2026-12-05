@@ -90,6 +90,15 @@ pub enum Principal {
         /// Signed in with an access token (`session_id` is the token's id), not a session.
         via_token: bool,
     },
+    /// A customer signed in to the console: only their team's projects, and the few routes
+    /// outside one project that [`member_path`] lists.
+    Member {
+        user_id: Uuid,
+        email: String,
+        session_id: Uuid,
+        /// Their team; none until onboarding makes it.
+        org_id: Option<Uuid>,
+    },
     /// A project's service client, on project routes only.
     Service {
         client_id: String,
@@ -122,7 +131,7 @@ impl Principal {
                 session_id,
                 ..
             } => format!("{email} (token {})", &session_id.simple().to_string()[..8]),
-            Self::Operator { email, .. } => email.clone(),
+            Self::Operator { email, .. } | Self::Member { email, .. } => email.clone(),
             Self::Service { client_id, .. } => format!("service {client_id}"),
             Self::User { user_id, .. } => format!("user {user_id}"),
             Self::Deploy { repository, .. } => format!("github {repository}"),
@@ -182,6 +191,9 @@ pub enum Reach<'a> {
         area: Area,
         project: Option<&'a str>,
     },
+    /// A route of `area` outside any one project that customers may use too (their account,
+    /// their team, listing and making projects).
+    Shared { area: Area },
 }
 
 impl<'a> Reach<'a> {
@@ -207,8 +219,10 @@ fn token_reaches(
     reach: Reach<'_>,
 ) -> Result<(), String> {
     use access_tokens::Scope;
-    let Reach::To { area, project } = reach else {
-        return Ok(());
+    let (area, project) = match reach {
+        Reach::Any => return Ok(()),
+        Reach::To { area, project } => (area, project),
+        Reach::Shared { area } => (area, None),
     };
     match &u.areas {
         Some(areas) => match areas.get(&area) {
@@ -294,6 +308,7 @@ pub async fn operator(
                     session_id: s.session_id,
                     via_token: false,
                 }),
+                Ok(Some(s)) if s.customer => member(state, s, reach).await,
                 Ok(Some(_)) => Err(Error::forbidden(
                     "this account isn't a platform operator, so it can't use the Floor console",
                 )),
@@ -303,6 +318,67 @@ pub async fn operator(
         }
         _ => Err(Error::Unauthorized),
     }
+}
+
+/// A customer may go where `reach` goes: routes they share with staff, and their own team's
+/// projects. Everything of Floor itself (the server, other teams, packages) is staff's.
+async fn member(
+    state: &IdentityState,
+    s: sessions::SessionUser,
+    reach: Reach<'_>,
+) -> Result<Principal, Error> {
+    if s.org_id.is_some() && !s.org_active {
+        return Err(Error::forbidden(
+            "your team is suspended; reply to your welcome email to ask why",
+        ));
+    }
+    let principal = Principal::Member {
+        user_id: s.user_id,
+        email: s.email,
+        session_id: s.session_id,
+        org_id: s.org_id,
+    };
+    match reach {
+        Reach::Shared { .. } => Ok(principal),
+        Reach::To {
+            project: Some(slug),
+            ..
+        } => {
+            let theirs = match s.org_id {
+                Some(org) => sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (SELECT 1 FROM core.projects WHERE slug = $1 AND org_id = $2)",
+                )
+                .bind(slug)
+                .bind(org)
+                .fetch_one(&state.db)
+                .await?,
+                None => false,
+            };
+            if theirs {
+                Ok(principal)
+            } else {
+                // The same answer as a project that doesn't exist: other teams' names stay private.
+                Err(Error::not_found(format!("project {slug:?} not found")))
+            }
+        }
+        Reach::To { project: None, .. } | Reach::Any => {
+            Err(Error::forbidden("this part of Floor is for Floor's staff"))
+        }
+    }
+}
+
+/// Routes outside one project that customers may call too (paths without `/v1`).
+pub fn member_path(path: &str) -> bool {
+    let path = path.strip_prefix("/v1").unwrap_or(path);
+    matches!(
+        path,
+        "/auth/me"
+            | "/auth/logout"
+            | "/projects"
+            | "/team"
+            | "/auth/passkeys"
+            | "/auth/passkeys/options"
+    ) || path.starts_with("/auth/passkeys/")
 }
 
 /// A product token: a service token whose client still exists and still belongs to its project,
@@ -449,6 +525,7 @@ pub async fn require_deployer(
     let area = Area::of_path(req.uri().path()).0;
     match deploy_access(&state, bearer(&req), slug, Access::of_request(&req), area).await {
         Ok(p) => {
+            scope(&mut req, &p);
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
         }
@@ -462,13 +539,30 @@ pub async fn require_operator(
     mut req: Request,
     next: Next,
 ) -> Response {
-    let reach = Reach::of_path(req.uri().path());
+    let path = req.uri().path();
+    let reach = match Reach::of_path(path) {
+        Reach::To {
+            area,
+            project: None,
+        } if member_path(path) => Reach::Shared { area },
+        r => r,
+    };
     match operator(&state, bearer(&req), Access::of_request(&req), reach).await {
         Ok(p) => {
+            scope(&mut req, &p);
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
         }
         Err(e) => e.into_response(),
+    }
+}
+
+/// A customer's requests carry their team, for routes that list or make things across
+/// projects.
+fn scope(req: &mut Request, p: &Principal) {
+    if let Principal::Member { org_id, .. } = p {
+        req.extensions_mut()
+            .insert(floor_core::TeamScope { org_id: *org_id });
     }
 }
 
@@ -499,6 +593,7 @@ pub async fn require_project_caller(
     .await
     {
         Ok(p) => {
+            scope(&mut req, &p);
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
         }

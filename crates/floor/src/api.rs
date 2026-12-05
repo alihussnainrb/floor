@@ -25,6 +25,9 @@ pub struct Project {
     /// `production` for a project itself, else the environment's name (`staging`).
     #[serde(default = "production")]
     pub environment: String,
+    /// The team (organization slug) it belongs to.
+    #[serde(default)]
+    pub org: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -127,10 +130,23 @@ pub struct Org {
     pub slug: String,
     pub name: String,
     pub users: i64,
-    /// Slugs of projects where this org's users hold roles.
+    /// Slugs of the projects it owns.
     pub projects: Vec<String>,
+    /// `active`, or `suspended` (its people can't use the console).
+    #[serde(default = "active")]
+    pub status: String,
+    /// Who made it (the person who onboarded, or the staff member).
+    #[serde(default)]
+    pub created_by: String,
+    /// The staff member who approved its early-access request, if it came from one.
+    #[serde(default)]
+    pub approved_by: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+}
+
+fn active() -> String {
+    "active".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,6 +159,9 @@ pub struct CreateOrg {
 pub struct UpdateOrg {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// `active` or `suspended`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,8 +192,20 @@ pub struct User {
     pub email: String,
     pub name: String,
     pub org: Option<OrgRef>,
-    /// Platform operators, with access to the Floor console.
+    /// Platform operators (Floor's staff), with access to everything in the console.
     pub operator: bool,
+    /// A customer: uses the console for their own team's projects.
+    #[serde(default)]
+    pub customer: bool,
+    /// Their role in their team: `owner` or `developer`.
+    #[serde(default)]
+    pub team_role: Option<String>,
+    /// How many passkeys they sign in with.
+    #[serde(default)]
+    pub passkeys: i64,
+    /// The GitHub account linked for signing in.
+    #[serde(default)]
+    pub github: Option<String>,
     pub status: UserStatus,
     pub roles: Vec<ProjectRole>,
     pub has_password: bool,
@@ -319,6 +350,7 @@ pub struct LoginResponse {
 /// Who the current bearer token belongs to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // a response body, made once per request
 pub enum Me {
     /// The bootstrap admin token from floord's config.
     AdminToken,
@@ -3835,6 +3867,7 @@ mod tests {
             color: None,
             parent: None,
             environment: "production".into(),
+            org: None,
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,
         };

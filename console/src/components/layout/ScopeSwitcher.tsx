@@ -7,7 +7,7 @@ import { FloorMark } from '@/components/brand/FloorLogo'
 import type { Project } from '@/lib/api'
 import { projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
-import { useProjects } from '@/lib/queries'
+import { useHomeName, useProjects, useStaff } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 
 export function ProjectDot({ slug, color, size = 34 }: { slug: string; color?: string | null; size?: number }) {
@@ -52,6 +52,8 @@ export function ScopeSwitcher({
   side?: 'bottom' | 'right'
 }) {
   const projects = useProjects()
+  const home = useHomeName()
+  const staff = useStaff() !== false
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
@@ -100,8 +102,8 @@ export function ScopeSwitcher({
           >
             <FloorMark />
             <span className="flex flex-1 flex-col">
-              <span className="text-[15px] font-medium">Floor itself</span>
-              <span className="text-[13px] text-muted-foreground">Server, gateway, people, backups</span>
+              <span className="text-[15px] font-medium">{home}</span>
+              <span className="text-[13px] text-muted-foreground">{staff ? 'Server, gateway, people, backups' : 'Your projects'}</span>
             </span>
             {!project ? <CheckIcon className="size-4 text-primary" aria-hidden="true" /> : null}
           </Link>

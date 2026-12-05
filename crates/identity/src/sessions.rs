@@ -73,16 +73,34 @@ pub struct SessionUser {
     pub user_id: Uuid,
     pub email: String,
     pub operator: bool,
+    /// A customer: uses the console for their own team only.
+    pub customer: bool,
+    /// Their team, once onboarding made one, and whether it's active (not suspended).
+    pub org_id: Option<Uuid>,
+    pub org_active: bool,
     pub created_at: OffsetDateTime,
 }
 
 /// Look up an unexpired session of this kind for an active user, and note that it was used
 /// (at most once a minute, to keep writes down).
 pub async fn authenticate(db: &PgPool, token: &str, kind: Kind) -> Result<Option<SessionUser>> {
-    let row: Option<(Uuid, Uuid, String, bool, OffsetDateTime, bool)> = sqlx::query_as(
-        "SELECT s.id, u.id, u.email, u.operator, s.created_at,
+    #[allow(clippy::type_complexity)]
+    let row: Option<(
+        Uuid,
+        Uuid,
+        String,
+        bool,
+        bool,
+        Option<Uuid>,
+        bool,
+        OffsetDateTime,
+        bool,
+    )> = sqlx::query_as(
+        "SELECT s.id, u.id, u.email, u.operator, u.customer, u.org_id,
+                COALESCE(o.status = 'active', false), s.created_at,
                 s.last_seen_at < now() - interval '1 minute'
            FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id
+           LEFT JOIN identity.orgs o ON o.id = u.org_id
           WHERE s.token_hash = $1 AND s.kind = $2 AND s.expires_at > now()
             AND u.status = 'active'",
     )
@@ -97,14 +115,18 @@ pub async fn authenticate(db: &PgPool, token: &str, kind: Kind) -> Result<Option
             .execute(db)
             .await?;
     }
-    let row = row.map(|(a, b, c, d, e, _)| (a, b, c, d, e));
     Ok(row.map(
-        |(session_id, user_id, email, operator, created_at)| SessionUser {
-            session_id,
-            user_id,
-            email,
-            operator,
-            created_at,
+        |(session_id, user_id, email, operator, customer, org_id, org_active, created_at, _)| {
+            SessionUser {
+                session_id,
+                user_id,
+                email,
+                operator,
+                customer,
+                org_id,
+                org_active,
+                created_at,
+            }
         },
     ))
 }

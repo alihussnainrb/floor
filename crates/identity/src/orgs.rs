@@ -13,6 +13,9 @@ struct OrgRow {
     name: String,
     users: i64,
     projects: Vec<String>,
+    status: String,
+    created_by: String,
+    approved_by: Option<String>,
     created_at: OffsetDateTime,
 }
 
@@ -24,6 +27,9 @@ impl From<OrgRow> for Org {
             name: r.name,
             users: r.users,
             projects: r.projects,
+            status: r.status,
+            created_by: r.created_by,
+            approved_by: r.approved_by,
             created_at: r.created_at,
         }
     }
@@ -32,28 +38,27 @@ impl From<OrgRow> for Org {
 macro_rules! select_orgs {
     ($tail:literal) => {
         concat!(
-            "SELECT o.id, o.slug, o.name, o.created_at,
-                    count(DISTINCT u.id) AS users,
-                    COALESCE(array_agg(DISTINCT p.slug) FILTER (WHERE p.slug IS NOT NULL), '{}')
-                        AS projects
-             FROM identity.orgs o
-             LEFT JOIN identity.users u ON u.org_id = o.id
-             LEFT JOIN identity.user_roles r ON r.user_id = u.id
-             LEFT JOIN core.projects p ON p.id = r.project_id ",
+            "SELECT o.id, o.slug, o.name, o.created_at, o.status, o.created_by,
+                    (SELECT q.decided_by FROM identity.access_requests q WHERE q.id = o.request_id)
+                        AS approved_by,
+                    (SELECT count(*) FROM identity.users u WHERE u.org_id = o.id) AS users,
+                    COALESCE((SELECT array_agg(p.slug ORDER BY p.slug) FROM core.projects p
+                               WHERE p.org_id = o.id), '{}') AS projects
+             FROM identity.orgs o ",
             $tail
         )
     };
 }
 
 pub async fn list(db: &PgPool) -> Result<Vec<Org>> {
-    let rows: Vec<OrgRow> = sqlx::query_as(select_orgs!("GROUP BY o.id ORDER BY o.name"))
+    let rows: Vec<OrgRow> = sqlx::query_as(select_orgs!("ORDER BY o.created_at DESC"))
         .fetch_all(db)
         .await?;
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
 pub async fn get(db: &PgPool, slug: &str) -> Result<Org> {
-    let row: Option<OrgRow> = sqlx::query_as(select_orgs!("WHERE o.slug = $1 GROUP BY o.id"))
+    let row: Option<OrgRow> = sqlx::query_as(select_orgs!("WHERE o.slug = $1"))
         .bind(slug)
         .fetch_optional(db)
         .await?;
@@ -70,34 +75,63 @@ pub async fn id_for_slug(db: &PgPool, slug: &str) -> Result<Uuid> {
 }
 
 pub async fn create(db: &PgPool, input: CreateOrg) -> Result<Org> {
+    let mut conn = db.acquire().await?;
+    insert(&mut conn, &input, "staff", None).await?;
+    get(db, &input.slug).await
+}
+
+/// Insert an organization; `request` is the early-access request it came from.
+pub(crate) async fn insert(
+    conn: &mut sqlx::PgConnection,
+    input: &CreateOrg,
+    created_by: &str,
+    request: Option<Uuid>,
+) -> Result<Uuid> {
     core_validate::slug(&input.slug)?;
     validate::person_name(&input.name)?;
-    sqlx::query("INSERT INTO identity.orgs (id, slug, name) VALUES ($1, $2, $3)")
-        .bind(Uuid::now_v7())
-        .bind(&input.slug)
-        .bind(input.name.trim())
-        .execute(db)
-        .await
-        .map_err(
-            |e| match e.as_database_error().and_then(|d| d.constraint()) {
-                Some("orgs_slug_key") => {
-                    Error::conflict("an organization with this slug already exists")
-                }
-                _ => e.into(),
-            },
-        )?;
-    get(db, &input.slug).await
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.orgs (id, slug, name, created_by, request_id)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(&input.slug)
+    .bind(input.name.trim())
+    .bind(created_by)
+    .bind(request)
+    .execute(conn)
+    .await
+    .map_err(
+        |e| match e.as_database_error().and_then(|d| d.constraint()) {
+            Some("orgs_slug_key") => {
+                Error::conflict("an organization with this slug already exists")
+            }
+            _ => e.into(),
+        },
+    )?;
+    Ok(id)
 }
 
 pub async fn update(db: &PgPool, slug: &str, input: UpdateOrg) -> Result<Org> {
     if let Some(name) = &input.name {
         validate::person_name(name)?;
     }
+    if let Some(status) = &input.status
+        && !matches!(status.as_str(), "active" | "suspended")
+    {
+        return Err(Error::invalid("status is active or suspended"));
+    }
+    if slug == "floor" && input.status.as_deref() == Some("suspended") {
+        return Err(Error::invalid("Floor's own team can't be suspended"));
+    }
     let done = sqlx::query(
-        "UPDATE identity.orgs SET name = COALESCE($2, name), updated_at = now() WHERE slug = $1",
+        "UPDATE identity.orgs SET name = COALESCE($2, name), status = COALESCE($3, status),
+                updated_at = now()
+          WHERE slug = $1",
     )
     .bind(slug)
     .bind(input.name.as_deref().map(str::trim))
+    .bind(input.status.as_deref())
     .execute(db)
     .await?;
     if done.rows_affected() == 0 {
@@ -115,6 +149,9 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
             |e| match e.as_database_error().and_then(|d| d.constraint()) {
                 Some("users_org_id_fkey") => {
                     Error::conflict("this organization still has users; move or delete them first")
+                }
+                Some("projects_org_id_fkey") => {
+                    Error::conflict("this organization still has projects; delete them first")
                 }
                 _ => e.into(),
             },

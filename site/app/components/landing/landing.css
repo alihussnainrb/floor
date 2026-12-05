@@ -268,3 +268,34 @@
 .f-word{font-size:150px;height:108px}
 .f-legal{padding:20px;flex-direction:column;gap:6px}
 }
+
+/* The early-access form (design: X-Landing-Access). */
+.f-access .f-eyebrow{display:inline-flex;height:28px;align-items:center;padding:0 12px;border-radius:999px;background:rgba(76,195,138,.1);color:#4CC38A;font-size:13px;font-weight:500}
+.f-access .f-h2{font-size:52px}
+.f-access-card{box-sizing:border-box;width:100%;max-width:640px;margin:36px auto 0;padding:26px;border-radius:24px;background:#111419;box-shadow:inset 0 0 0 1px #20252D;display:flex;flex-direction:column;gap:16px;text-align:left}
+.f-access-row{display:flex;flex-wrap:wrap;gap:16px}
+.f-access-row > .f-field{flex:1 1 220px}
+.f-field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.f-field > span{font-size:14px;font-weight:500;color:#C9CED6}
+.f-field input,.f-field textarea{box-sizing:border-box;width:100%;border:0;border-radius:14px;padding:0 14px;height:46px;background:#0C0E11;box-shadow:inset 0 0 0 1px #2C323C;color:#F2F4F7;font:inherit;font-size:15px;outline:none}
+.f-field textarea{height:auto;min-height:110px;padding:12px 14px;line-height:1.5;resize:vertical}
+.f-field input::placeholder,.f-field textarea::placeholder{color:#5D6672}
+.f-field input:focus-visible,.f-field textarea:focus-visible{box-shadow:inset 0 0 0 1px #4CC38A,0 0 0 3px rgba(76,195,138,.18)}
+.f-access .f-chip{cursor:pointer;border:0;background:transparent;font:inherit;font-size:13.5px;height:34px}
+.f-access .f-chip:hover{box-shadow:inset 0 0 0 1px #48505C}
+.f-access .f-chip[aria-checked="true"]{background:#F2F4F7;color:#0B0D10;box-shadow:none}
+.f-access .f-chip:focus-visible{outline:2px solid #4CC38A;outline-offset:2px}
+.f-hp{position:absolute !important;left:-10000px;width:1px;height:1px;overflow:hidden}
+.f-access-error{margin:0;padding:10px 14px;border-radius:12px;background:rgba(240,68,56,.1);color:#FDA29B;font-size:14px}
+.f-access-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding-top:4px}
+.f-access-foot .f-access-fine{flex:1 1 240px}
+.f-access-fine{margin:0;font-size:13.5px;line-height:1.5;color:#8D95A0}
+.f-access-done{align-items:flex-start}
+.f-access-done h3{margin:0;font-size:22px;font-weight:600;letter-spacing:-.02em;color:#F2F4F7}
+.f-access-done p{margin:0;font-size:15px;line-height:1.6;color:#C9CED6}
+.f-access-done .f-access-fine{color:#8D95A0;font-size:13.5px}
+.f-access .f-btn:disabled{opacity:.6;cursor:default}
+@media (max-width: 860px){
+.f-access .f-h2{font-size:34px}
+.f-access-card{padding:18px}
+}

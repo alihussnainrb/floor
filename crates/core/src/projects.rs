@@ -15,6 +15,7 @@ struct ProjectRow {
     color: Option<String>,
     parent: Option<String>,
     environment: String,
+    org: Option<String>,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
 }
@@ -29,6 +30,7 @@ impl From<ProjectRow> for Project {
             color: r.color,
             parent: r.parent,
             environment: r.environment,
+            org: r.org,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -41,6 +43,7 @@ macro_rules! select_projects {
         concat!(
             "SELECT p.id, p.slug, p.name, p.color, p.environment, p.created_at, p.updated_at,
                     (SELECT pp.slug FROM core.projects pp WHERE pp.id = p.parent_id) AS parent,
+                    (SELECT o.slug FROM identity.orgs o WHERE o.id = p.org_id) AS org,
                     COALESCE(array_agg(h.hostname ORDER BY h.hostname)
                              FILTER (WHERE h.hostname IS NOT NULL), '{}') AS hostnames
              FROM core.projects p
@@ -54,6 +57,17 @@ pub async fn list(db: &PgPool) -> Result<Vec<Project>> {
     let rows: Vec<ProjectRow> = sqlx::query_as(select_projects!("GROUP BY p.id ORDER BY p.slug"))
         .fetch_all(db)
         .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// The projects of one team.
+pub async fn list_for_org(db: &PgPool, org_id: Uuid) -> Result<Vec<Project>> {
+    let rows: Vec<ProjectRow> = sqlx::query_as(select_projects!(
+        "WHERE p.org_id = $1 GROUP BY p.id ORDER BY p.slug"
+    ))
+    .bind(org_id)
+    .fetch_all(db)
+    .await?;
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
@@ -76,19 +90,32 @@ pub async fn id_for_slug(db: &PgPool, slug: &str) -> Result<Uuid> {
 }
 
 pub async fn create(db: &PgPool, input: CreateProject) -> Result<Project> {
+    create_for(db, input, None).await
+}
+
+/// A new project of team `org_id`, or of Floor's own team when `None` (staff making one).
+pub async fn create_for(
+    db: &PgPool,
+    input: CreateProject,
+    org_id: Option<Uuid>,
+) -> Result<Project> {
     validate::slug(&input.slug)?;
     validate::project_name(&input.name)?;
     let hostnames = normalize_hostnames(input.hostnames)?;
 
     let id = Uuid::now_v7();
     let mut tx = db.begin().await?;
-    sqlx::query("INSERT INTO core.projects (id, slug, name) VALUES ($1, $2, $3)")
-        .bind(id)
-        .bind(&input.slug)
-        .bind(input.name.trim())
-        .execute(&mut *tx)
-        .await
-        .map_err(conflict_on_unique)?;
+    sqlx::query(
+        "INSERT INTO core.projects (id, slug, name, org_id)
+         VALUES ($1, $2, $3, COALESCE($4, (SELECT id FROM identity.orgs WHERE slug = 'floor')))",
+    )
+    .bind(id)
+    .bind(&input.slug)
+    .bind(input.name.trim())
+    .bind(org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(conflict_on_unique)?;
     insert_hostnames(&mut tx, id, &hostnames).await?;
     tx.commit().await?;
 
@@ -129,8 +156,8 @@ pub async fn create_environment(
     let id = Uuid::now_v7();
     let mut tx = db.begin().await?;
     sqlx::query(
-        "INSERT INTO core.projects (id, slug, name, color, parent_id, environment)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO core.projects (id, slug, name, color, parent_id, environment, org_id)
+         VALUES ($1, $2, $3, $4, $5, $6, (SELECT org_id FROM core.projects WHERE id = $5))",
     )
     .bind(id)
     .bind(&slug)

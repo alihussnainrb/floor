@@ -15,6 +15,10 @@ struct UserRow {
     org_slug: Option<String>,
     org_name: Option<String>,
     operator: bool,
+    customer: bool,
+    team_role: Option<String>,
+    passkeys: i64,
+    github: Option<String>,
     status: String,
     has_password: bool,
     roles: Json<Vec<ProjectRole>>,
@@ -42,6 +46,10 @@ impl From<UserRow> for User {
                 _ => None,
             },
             operator: r.operator,
+            customer: r.customer,
+            team_role: r.team_role,
+            passkeys: r.passkeys,
+            github: r.github,
             status: parse_status(&r.status),
             roles: r.roles.0,
             has_password: r.has_password,
@@ -55,7 +63,10 @@ impl From<UserRow> for User {
 macro_rules! select_users {
     ($tail:literal) => {
         concat!(
-            "SELECT u.id, u.email, u.name, u.operator, u.status, u.created_at,
+            "SELECT u.id, u.email, u.name, u.operator, u.customer, u.team_role, u.status, u.created_at,
+                    (SELECT count(*) FROM identity.passkeys k WHERE k.user_id = u.id) AS passkeys,
+                    (SELECT x.login FROM identity.external_accounts x
+                      WHERE x.user_id = u.id AND x.provider = 'github' LIMIT 1) AS github,
                     u.last_sign_in_at, u.password_hash IS NOT NULL AS has_password,
                     o.slug AS org_slug, o.name AS org_name,
                     COALESCE(json_agg(json_build_object('project', p.slug, 'role', r.role)
@@ -99,23 +110,33 @@ pub(crate) struct Credentials {
     pub password_hash: Option<String>,
     pub status: UserStatus,
     pub operator: bool,
+    /// A customer (early access): may use the console for their own team.
+    pub customer: bool,
+}
+
+impl Credentials {
+    /// Staff, or a customer: the people the console is for.
+    pub fn console(&self) -> bool {
+        self.operator || self.customer
+    }
 }
 
 pub(crate) async fn credentials(db: &PgPool, email: &str) -> Result<Option<Credentials>> {
-    let row: Option<(Uuid, Option<String>, String, bool)> = sqlx::query_as(
-        "SELECT id, password_hash, status, operator FROM identity.users WHERE email = $1",
+    let row: Option<(Uuid, Option<String>, String, bool, bool)> = sqlx::query_as(
+        "SELECT id, password_hash, status, operator, customer FROM identity.users WHERE email = $1",
     )
     .bind(email)
     .fetch_optional(db)
     .await?;
-    Ok(
-        row.map(|(id, password_hash, status, operator)| Credentials {
+    Ok(row.map(
+        |(id, password_hash, status, operator, customer)| Credentials {
             id,
             password_hash,
             status: parse_status(&status),
             operator,
-        }),
-    )
+            customer,
+        },
+    ))
 }
 
 /// Insert a user row inside a transaction; shared by `create` and invites.

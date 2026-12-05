@@ -23,7 +23,7 @@ import { useAuth } from '@/lib/auth'
 import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colors'
 import { type NavGroup, activeGroup } from '@/lib/nav'
 import { paths } from '@/lib/paths'
-import { useAlerts, useMe, usePendingDevices } from '@/lib/queries'
+import { useAlerts, useHomeName, useMe, usePendingDevices, useStaff } from '@/lib/queries'
 import { cn, initials } from '@/lib/utils'
 
 // The console's navigation. On a wide screen: a rail of floating capsules down the left (calm
@@ -71,8 +71,10 @@ function environmentLabel(): 'Local' | 'Staging' | 'Production' {
 
 /** Counts that need someone, by group: devices waiting to join, alerts going off. */
 function useBadges(project?: Project): Badges {
-  const pending = usePendingDevices()
-  const alerts = useAlerts()
+  // Floor-wide lists: staff's (a customer's console doesn't poll them).
+  const staff = useStaff() === true
+  const pending = usePendingDevices(staff)
+  const alerts = useAlerts(staff)
   const waiting = (pending.data ?? []).filter((d) => !project || d.project === project.slug).length
   const firing = (alerts.data?.active ?? []).filter(
     (a) => a.state === 'firing' && (!project || a.labels.project === project.slug),
@@ -98,7 +100,11 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
   const env = environmentLabel()
   const who =
     me.data?.kind === 'user'
-      ? { short: initials(me.data.user.name), name: me.data.user.name, role: 'Platform operator' }
+      ? { short: initials(me.data.user.name), name: me.data.user.name, role: me.data.user.operator
+            ? 'Floor staff'
+            : me.data.user.org
+              ? `${me.data.user.org.name}${me.data.user.team_role ? `, ${me.data.user.team_role}` : ''}`
+              : 'Setting up' }
       : me.data?.kind === 'admin_token'
         ? { short: 'AT', name: 'Admin token', role: 'Break-glass access' }
         : { short: '', name: '…', role: '' }
@@ -151,11 +157,13 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
             Passkeys and sign-in
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link to={paths.tokens} className="no-underline">
-            Tokens and AI tools
-          </Link>
-        </DropdownMenuItem>
+        {me.data?.kind === 'user' && !me.data.user.operator ? null : (
+          <DropdownMenuItem asChild>
+            <Link to={paths.tokens} className="no-underline">
+              Tokens and AI tools
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={signOut}>
           <LogOutIcon aria-hidden="true" />
           Sign out
@@ -175,6 +183,7 @@ function ScopeHeader({
   look: Look
   close: { label: string; onClick: () => void }
 }) {
+  const home = useHomeName()
   const { project, root, environments } = scope
   const top = root ?? project
   const prod = !project || project.environment === 'production'
@@ -203,7 +212,7 @@ function ScopeHeader({
           >
             <span className="flex min-w-0 flex-1 flex-col leading-tight">
               <span className="text-[12px] font-medium text-white/85">{top ? 'Project' : "You're in"}</span>
-              <span className="truncate text-[17px] font-medium">{top ? top.name : 'Floor itself'}</span>
+              <span className="truncate text-[17px] font-medium">{top ? top.name : home}</span>
             </span>
             <ChevronsUpDownIcon className="size-4 shrink-0" aria-hidden="true" />
             <span className="sr-only">, switch</span>
@@ -251,6 +260,7 @@ function GroupList({
   badges: Badges
   onNavigate?: () => void
 }) {
+  const home = useHomeName()
   const { pathname } = useLocation()
   const current = activeGroup(scope.groups, pathname)
   const [opened, setOpened] = useState<Record<string, boolean>>({})
@@ -265,7 +275,7 @@ function GroupList({
   }
 
   return (
-    <nav aria-label={scope.project ? scope.project.name : 'Floor itself'} className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto pt-2.5">
+    <nav aria-label={scope.project ? scope.project.name : home} className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto pt-2.5">
       {scope.groups.map((g) => {
         const Icon = g.icon
         const on = g === current
@@ -403,8 +413,9 @@ export function CapsuleRail({
   scope: Scope
   onSearch: () => void
   /** The assistant's column (or sheet): whether it shows, and the button that shows or folds it. */
-  assistant: { open: boolean; toggle: () => void }
+  assistant?: { open: boolean; toggle: () => void }
 }) {
+  const home = useHomeName()
   const look = useLook(scope)
   const { pathname } = useLocation()
   const { project, root, environments, groups } = scope
@@ -433,7 +444,7 @@ export function CapsuleRail({
               {look.striped ? (
                 <span aria-hidden="true" className="absolute -top-px -right-px size-[11px] rounded-full border-2 border-white bg-[#f79009]" />
               ) : null}
-              <span className="sr-only">{top ? `${top.name}, switch project` : 'Floor itself, switch to a project'}</span>
+              <span className="sr-only">{top ? `${top.name}, switch project` : `${home}, switch to a project`}</span>
             </button>
           }
         />
@@ -452,7 +463,7 @@ export function CapsuleRail({
           />
         ) : null}
       </div>
-      <nav aria-label={project ? project.name : 'Floor itself'} className={capsule}>
+      <nav aria-label={project ? project.name : home} className={capsule}>
         {groups.map((g) => {
           const Icon = g.icon
           const on = g === current
@@ -483,16 +494,18 @@ export function CapsuleRail({
           <SearchIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
           <span className="sr-only">Search (Ctrl K)</span>
         </button>
-        <button
-          type="button"
-          onClick={assistant.toggle}
-          aria-pressed={assistant.open}
-          title={assistant.open ? 'Fold the assistant' : 'Assistant'}
-          className={cn(railButton, assistant.open && 'bg-active text-ink')}
-        >
-          <Sparkle className="size-[19px]" />
-          <span className="sr-only">Assistant</span>
-        </button>
+        {assistant ? (
+          <button
+            type="button"
+            onClick={assistant.toggle}
+            aria-pressed={assistant.open}
+            title={assistant.open ? 'Fold the assistant' : 'Assistant'}
+            className={cn(railButton, assistant.open && 'bg-active text-ink')}
+          >
+            <Sparkle className="size-[19px]" />
+            <span className="sr-only">Assistant</span>
+          </button>
+        ) : null}
         <AccountMenu variant="icon" />
       </div>
     </aside>
@@ -504,6 +517,7 @@ export function CapsuleRail({
  * pill that switches.
  */
 export function ScopeCrumb({ scope }: { scope: Scope }) {
+  const home = useHomeName()
   const { project, root, environments } = scope
   const top = root ?? project
   const prod = !project || project.environment === 'production'
@@ -518,7 +532,7 @@ export function ScopeCrumb({ scope }: { scope: Scope }) {
             <span aria-hidden="true">/</span>
           </>
         ) : null}
-        <span className="truncate font-medium text-foreground">{top ? top.name : 'Floor itself'}</span>
+        <span className="truncate font-medium text-foreground">{top ? top.name : home}</span>
       </span>
       {project && root ? (
         <EnvSwitcher
@@ -554,8 +568,9 @@ export function MobileBar({
 }: {
   scope: Scope
   onSearch: () => void
-  onAssistant: () => void
+  onAssistant?: () => void
 }) {
+  const home = useHomeName()
   const look = useLook(scope)
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
@@ -617,17 +632,19 @@ export function MobileBar({
         </span>
       )}
       <div className="flex min-w-0 flex-1 flex-col leading-tight">
-        <span className="truncate text-[15px] font-medium text-heading">{(root ?? project)?.name ?? 'Floor itself'}</span>
+        <span className="truncate text-[15px] font-medium text-heading">{(root ?? project)?.name ?? home}</span>
         {where ? <span className="truncate text-[13px] text-muted-foreground">{where}</span> : null}
       </div>
-      <button
-        type="button"
-        onClick={onAssistant}
-        className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
-      >
-        <Sparkle className="size-[18px]" />
-        <span className="sr-only">Assistant</span>
-      </button>
+      {onAssistant ? (
+        <button
+          type="button"
+          onClick={onAssistant}
+          className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
+        >
+          <Sparkle className="size-[18px]" />
+          <span className="sr-only">Assistant</span>
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={onSearch}

@@ -6,8 +6,19 @@ use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
 use floor::api::{CreateEnvironment, CreateProject, Project, PutSecret, SecretInfo, UpdateProject};
 
-use crate::error::Result;
-use crate::{AuditNote, CoreState, projects, secrets};
+use crate::error::{Error, Result};
+use crate::{AuditNote, CoreState, TeamScope, projects, secrets};
+
+/// Customers can't point hostnames at their projects yet: nothing proves a name is theirs.
+fn customer_hostnames(hostnames: &[String]) -> Result<()> {
+    if hostnames.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::forbidden(
+            "your own hostnames need Floor's staff for now; reply to your welcome email",
+        ))
+    }
+}
 
 pub fn router(state: CoreState) -> Router {
     Router::new()
@@ -30,24 +41,52 @@ pub fn router(state: CoreState) -> Router {
         .with_state(state)
 }
 
-async fn list_projects(State(s): State<CoreState>) -> Result<Json<Vec<Project>>> {
-    Ok(Json(projects::list(&s.db).await?))
+async fn list_projects(
+    State(s): State<CoreState>,
+    team: Option<Extension<TeamScope>>,
+) -> Result<Json<Vec<Project>>> {
+    Ok(Json(match team {
+        Some(Extension(TeamScope { org_id: Some(org) })) => {
+            projects::list_for_org(&s.db, org).await?
+        }
+        Some(Extension(TeamScope { org_id: None })) => Vec::new(),
+        None => projects::list(&s.db).await?,
+    }))
 }
 
 async fn create_project(
     State(s): State<CoreState>,
+    team: Option<Extension<TeamScope>>,
     Json(body): Json<CreateProject>,
 ) -> Result<(StatusCode, Extension<AuditNote>, Json<Project>)> {
-    let project = projects::create(&s.db, body).await?;
+    let org = match team {
+        Some(Extension(TeamScope { org_id: Some(org) })) => {
+            customer_hostnames(&body.hostnames)?;
+            Some(org)
+        }
+        Some(Extension(TeamScope { org_id: None })) => {
+            return Err(Error::invalid(
+                "name your team first; then make projects in it",
+            ));
+        }
+        None => None,
+    };
+    let project = projects::create_for(&s.db, body, org).await?;
     let note = AuditNote::project(&project.slug);
     Ok((StatusCode::CREATED, Extension(note), Json(project)))
 }
 
 async fn create_environment(
     State(s): State<CoreState>,
+    team: Option<Extension<TeamScope>>,
     Path(slug): Path<String>,
     Json(input): Json<CreateEnvironment>,
 ) -> Result<(StatusCode, Extension<AuditNote>, Json<Project>)> {
+    if team.is_some()
+        && let Some(h) = &input.hostnames
+    {
+        customer_hostnames(h)?;
+    }
     let p = projects::create_environment(&s.db, &slug, input).await?;
     let note = AuditNote::target(&p.slug);
     Ok((StatusCode::CREATED, Extension(note), Json(p)))
@@ -62,9 +101,15 @@ async fn get_project(
 
 async fn update_project(
     State(s): State<CoreState>,
+    team: Option<Extension<TeamScope>>,
     Path(slug): Path<String>,
     Json(body): Json<UpdateProject>,
 ) -> Result<Json<Project>> {
+    if team.is_some()
+        && let Some(h) = &body.hostnames
+    {
+        customer_hostnames(h)?;
+    }
     Ok(Json(projects::update(&s.db, &slug, body).await?))
 }
 

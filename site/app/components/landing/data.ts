@@ -89,6 +89,8 @@ export const CHANGES = [
   },
 ];
 
-/** Where people go to start: the console's new-project page asks them to sign in first. */
-export const START = '/new';
+/** Where people go to start: the early-access form at the bottom of the landing page. */
+export const START = '/#start';
+/** Floor's own API, which the form posts to when the landing page is served elsewhere (Vercel). */
+export const FLOOR_ORIGIN = 'https://floor.inlights.ai';
 export const SIGN_IN = '/login';

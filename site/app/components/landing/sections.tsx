@@ -21,7 +21,7 @@ export function Hero() {
 <h1 className="f-h1"><span>The floor your connected</span><span className="f-dim">products stand on.</span></h1>
 <p className="f-lead">Devices, telemetry, rules, firmware, users, a database and messages for every product you make. Hosted by us, or on your own server.</p>
 <div className="f-cta">
-<a className="f-btn f-btn-pri" href="/new">Start a project<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg></a>
+<a className="f-btn f-btn-pri" href="#start">Request early access<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg></a>
 <a className="f-btn f-btn-out" href="/docs">Read the docs</a>
 </div>
 <p className="f-fine"><span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4CC38A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>Hosted, or on your own server</span><span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4CC38A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>One Rust server and Postgres</span><span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4CC38A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>Docs your AI tools can read</span></p>
@@ -143,13 +143,3 @@ export function Faq() {
   );
 }
 
-/** The last call to start. */
-export function Close() {
-  return (
-<section className="f-close" id="start">
-<h2 className="f-h2" style={{ margin: "0 auto", maxWidth: "none", fontSize: "60px", whiteSpace: "nowrap" }}>Put your product on the floor.</h2>
-<p className="f-sub" style={{ margin: "20px auto 0", maxWidth: "460px" }}>A project takes a minute. Your first device, about ten.</p>
-<div className="f-cta"><a className="f-btn f-btn-pri" href="/new">Start a project<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg></a><a className="f-btn f-btn-out" href="/docs">Read the docs</a></div>
-</section>
-  );
-}

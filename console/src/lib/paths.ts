@@ -12,6 +12,8 @@ export const paths = {
   gateway: '/gateway',
   people: '/people',
   orgs: '/people/orgs',
+  earlyAccess: '/people/early-access',
+  onboard: '/onboard',
   person: (id: string) => `/people/${e(id)}`,
   backups: '/backups',
   jobs: '/jobs',

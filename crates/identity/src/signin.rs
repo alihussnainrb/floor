@@ -194,7 +194,7 @@ fn random() -> Result<Vec<u8>> {
 
 /// The console page this request came from: its `Origin` (fetch), its `Referer` (a
 /// navigation), the allowed origin whose host it was sent to, or else the first allowed one.
-fn console_origin(s: &IdentityState, headers: &HeaderMap) -> String {
+pub(crate) fn console_origin(s: &IdentityState, headers: &HeaderMap) -> String {
     let allowed = &s.sign_in.origins;
     let header = |h| headers.get(h).and_then(|v| v.to_str().ok());
     if let Some(o) = header(axum::http::header::ORIGIN)
@@ -234,10 +234,8 @@ async fn operator_email(s: &IdentityState, user_id: Uuid) -> Result<String> {
             ));
         }
     }
-    if !user.operator {
-        return Err(Error::forbidden(
-            "this account isn't a platform operator, so it can't use the Floor console",
-        ));
+    if !user.operator && !user.customer {
+        return Err(Error::forbidden("this account can't use the Floor console"));
     }
     Ok(user.email)
 }
@@ -312,7 +310,7 @@ async fn email_link(
 
     // Only active operators get one; everyone gets the same answer.
     let creds = users::credentials(&s.db, email).await?;
-    if let Some(c) = creds.filter(|c| c.operator && matches!(c.status, UserStatus::Active)) {
+    if let Some(c) = creds.filter(|c| c.console() && matches!(c.status, UserStatus::Active)) {
         let token = tokens::generate(tokens::LINK_PREFIX)?;
         let mut tx = s.db.begin().await?;
         sqlx::query(
@@ -381,7 +379,7 @@ async fn redeem_link(
                    FROM identity.users u
                   WHERE l.token_hash = $1 AND l.kind = 'sign_in' AND l.used_at IS NULL
                     AND l.expires_at > now() AND u.id = l.user_id
-                    AND u.status = 'active' AND u.operator
+                    AND u.status = 'active' AND (u.operator OR u.customer)
                   RETURNING l.user_id, u.email",
             )
             .bind(tokens::hash(&body.token))
@@ -534,7 +532,8 @@ fn session_operator(p: &Principal) -> Result<(Uuid, String)> {
             email,
             via_token: false,
             ..
-        } => Ok((*user_id, email.clone())),
+        }
+        | Principal::Member { user_id, email, .. } => Ok((*user_id, email.clone())),
         Principal::Operator { .. } => Err(Error::forbidden(
             "access tokens can't change how you sign in; use the console",
         )),
@@ -963,7 +962,7 @@ async fn github_user(
         .collect();
     let found: Option<(Uuid, String)> = sqlx::query_as(
         "SELECT id, email FROM identity.users
-          WHERE email = ANY($1) AND operator AND status = 'active'
+          WHERE email = ANY($1) AND (operator OR customer) AND status = 'active'
           ORDER BY created_at LIMIT 1",
     )
     .bind(&verified)
@@ -971,8 +970,8 @@ async fn github_user(
     .await?;
     let Some((user_id, email)) = found else {
         return Err(Error::forbidden(format!(
-            "No Floor operator has a verified email of the GitHub account {}. Sign in another way, \
-             or ask a Floor owner to invite that email",
+            "No Floor account has a verified email of the GitHub account {}. Sign in another way, \
+             or ask for early access with that email",
             me.login
         )));
     };

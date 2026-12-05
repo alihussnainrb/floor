@@ -18,7 +18,9 @@ For now the landing page is also on Vercel, at floor.yarrel.com: a Vercel projec
 Directory `site/app` (and "Include files outside the Root Directory" on, since the pages are
 `../docs`) builds this same export. `vercel.json` serves the landing's assets (asked for under
 `/docs/_next`) and sends `/docs/…` and `/new` to the Floor host, `https://floor.inlights.ai`,
-which serves the docs, their Markdown and llms.txt, and the console.
+which serves the docs, their Markdown and llms.txt, and the console. The early-access form
+(`components/landing/early-access.tsx`) posts straight to that host's API (`FLOOR_ORIGIN` in
+`data.ts`), which lets any site send it.
 
 | File | What |
 |---|---|

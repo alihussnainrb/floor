@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
+import { EarlyAccess } from '@/components/landing/early-access';
 import { Changelog, Footer, Products } from '@/components/landing/more';
 import { Nav } from '@/components/landing/nav';
-import { Close, DevicesAndHow, Faq, Hero, Run, Safe } from '@/components/landing/sections';
+import { DevicesAndHow, Faq, Hero, Run, Safe } from '@/components/landing/sections';
 import { Ways } from '@/components/landing/ways';
 import '@/components/landing/landing.css';
 
@@ -25,7 +26,7 @@ export default function Landing() {
         <Run />
         <Changelog />
         <Faq />
-        <Close />
+        <EarlyAccess />
         <Footer />
       </main>
       <div className="f-legal">

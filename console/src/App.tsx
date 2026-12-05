@@ -2,10 +2,14 @@ import { lazy, Suspense } from 'react'
 import type * as React from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
 
+import { AuthLayout } from '@/components/AuthLayout'
 import { AppShell } from '@/components/layout/AppShell'
+import { Button } from '@/components/ui/button'
+import { ApiError } from '@/lib/api'
 import { Titled } from '@/components/layout/Titled'
 import { useAuth } from '@/lib/auth'
 import { paths } from '@/lib/paths'
+import { useMe } from '@/lib/queries'
 import { DatabasesTab } from '@/pages/data/DatabasesTab'
 import { FilesTab, JobsTab, QueuesTab } from '@/pages/data/StorageTab'
 import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
@@ -17,6 +21,7 @@ import { Types } from '@/pages/devices/Types'
 import { DevicesFleet } from '@/pages/devices/DevicesFleet'
 import { Provisioning } from '@/pages/devices/Provisioning'
 import { Backups } from '@/pages/floor/Backups'
+import { EarlyAccess } from '@/pages/floor/EarlyAccess'
 import { PackageDetailPage } from '@/pages/floor/PackageDetail'
 import { Packages } from '@/pages/floor/Packages'
 import { FloorHome } from '@/pages/floor/FloorHome'
@@ -24,6 +29,7 @@ import { Gateway } from '@/pages/floor/Gateway'
 import { NewProject } from '@/pages/floor/NewProject'
 import { People } from '@/pages/floor/People'
 import { Server } from '@/pages/floor/Server'
+import { TeamHome } from '@/pages/floor/TeamHome'
 import { OrgsTab } from '@/pages/identity/OrgsTab'
 import { UserDetail } from '@/pages/identity/UserDetail'
 import { Login } from '@/pages/Login'
@@ -41,6 +47,7 @@ import { MessageLogTab } from '@/pages/messaging/MessageLogTab'
 import { NumbersTab } from '@/pages/messaging/NumbersTab'
 import { TemplatesTab } from '@/pages/messaging/TemplatesTab'
 import { NotFound } from '@/pages/NotFound'
+import { Onboard } from '@/pages/Onboard'
 import { AlertsTab } from '@/pages/observability/AlertsTab'
 import { LogsTab } from '@/pages/observability/LogsTab'
 import { ProductSignIn } from '@/pages/ProductSignIn'
@@ -66,7 +73,47 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   const { token } = useAuth()
   const location = useLocation()
   if (!token) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  return <SignedIn>{children}</SignedIn>
+}
+
+/** Who's signed in decides what they may open: wait for it (one request, then cached). */
+function SignedIn({ children }: { children: React.ReactNode }) {
+  const me = useMe()
+  const location = useLocation()
+  if (me.isPending) return null
+  // A suspended team's people are refused everything, their own account included.
+  if (me.error instanceof ApiError && me.error.status === 403) return <Refused message={me.error.message} />
+  const user = me.data?.kind === 'user' ? me.data.user : null
+  if (user && !user.operator && user.customer) {
+    // A customer without a team finishes onboarding first; Floor's own pages are staff's.
+    if (!user.org) return <Navigate to={paths.onboard} replace />
+    const theirs =
+      [paths.home, paths.newProject, paths.signIn].includes(location.pathname) || location.pathname.startsWith('/p/')
+    if (!theirs) return <Navigate to={paths.home} replace />
+  }
   return children
+}
+
+function Refused({ message }: { message: string }) {
+  const { signOut } = useAuth()
+  return (
+    <AuthLayout logo>
+      <div className="flex flex-col gap-3">
+        <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">You can't use the console right now</h1>
+        <p className="m-0 text-subtle">{message.charAt(0).toUpperCase() + message.slice(1)}.</p>
+        <Button variant="secondary" onClick={signOut} className="self-start">
+          Sign out
+        </Button>
+      </div>
+    </AuthLayout>
+  )
+}
+
+/** Floor itself for staff; a customer's team for them. */
+function Home() {
+  const me = useMe()
+  if (me.data?.kind === 'user' && !me.data.user.operator && me.data.user.customer) return <TeamHome />
+  return <FloorHome />
 }
 
 /** Old links (before projects had their own pages) go to the closest new page. */
@@ -88,6 +135,7 @@ export function App() {
       <Route path="/welcome" element={<Welcome />} />
       <Route path="/welcome/:token" element={<Welcome />} />
       <Route path="/signin" element={<ProductSignIn />} />
+      <Route path="/onboard" element={<Onboard />} />
       <Route
         element={
           <RequireAuth>
@@ -96,15 +144,16 @@ export function App() {
         }
       >
         {/* Floor itself */}
-        <Route index element={<FloorHome />} />
+        <Route index element={<Home />} />
         <Route path="new" element={<NewProject />} />
         <Route path="server" element={<Server />} />
         <Route path="gateway" element={<Gateway />} />
         <Route path="people" element={<People />} />
+        <Route path="people/early-access" element={<EarlyAccess />} />
         <Route
           path="people/orgs"
           element={
-            <Titled title="Organizations" description="Organizations group the people from one customer or company.">
+            <Titled title="Teams" description="Each customer works in a team: its people, projects and usage. Staff can open any of them.">
               <OrgsTab />
             </Titled>
           }

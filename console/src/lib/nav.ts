@@ -38,8 +38,27 @@ export interface NavGroup {
   items: NavItem[]
 }
 
-/** `root` is the project an environment belongs to: its Environments page lives there. */
-export function projectGroups(slug: string, root = slug): NavGroup[] {
+/**
+ * The project pages a customer can open: those that use only the project's own API. The rest
+ * read Floor-wide lists (devices, deploys, messages…) that are staff's until they're scoped to
+ * a team.
+ */
+const CUSTOMER_PAGES = new Set(['', '/fleet/types', '/fleet/telemetry', '/auth', '/auth/methods', '/auth/signups', '/auth/keys', '/watch/rules', '/settings/variables'])
+
+/**
+ * `root` is the project an environment belongs to: its Environments page lives there. A
+ * customer (`customer`) sees only the pages that work for them.
+ */
+export function projectGroups(slug: string, root = slug, customer = false): NavGroup[] {
+  const all = allProjectGroups(slug, root)
+  if (!customer) return all
+  const base = paths.project(slug)
+  return all
+    .map((g) => ({ ...g, items: g.items.filter((it) => CUSTOMER_PAGES.has(it.to.slice(base.length))) }))
+    .filter((g) => g.items.length > 0)
+}
+
+function allProjectGroups(slug: string, root: string): NavGroup[] {
   return [
     { id: 'home', label: 'Home', icon: HouseIcon, items: [{ label: 'Home', to: paths.project(slug), end: true }] },
     {
@@ -137,11 +156,12 @@ export const floorGroups: NavGroup[] = [
   { id: 'gateway', label: 'Gateway', icon: GlobeIcon, items: [{ label: 'Gateway', to: paths.gateway }] },
   {
     id: 'people',
-    label: 'People',
+    label: 'Accounts',
     icon: UsersIcon,
     items: [
+      { label: 'Early access', to: paths.earlyAccess },
       { label: 'People', to: paths.people, end: true },
-      { label: 'Organizations', to: paths.orgs },
+      { label: 'Teams', to: paths.orgs },
     ],
   },
   { id: 'backups', label: 'Backups', icon: ArchiveIcon, items: [{ label: 'Backups', to: paths.backups }] },
@@ -169,6 +189,16 @@ export const floorGroups: NavGroup[] = [
     ],
   },
 ]
+
+/** A customer's console outside a project: their team's projects. Floor itself is staff's. */
+export const teamGroups: NavGroup[] = [
+  { id: 'home', label: 'Projects', icon: HouseIcon, items: [{ label: 'Projects', to: paths.home, end: true }] },
+]
+
+/** The groups outside a project for this person. */
+export function homeGroups(staff: boolean | undefined): NavGroup[] {
+  return staff === false ? teamGroups : floorGroups
+}
 
 /** Whether `pathname` is this page or below it. */
 export function under(pathname: string, item: NavItem) {

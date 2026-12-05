@@ -283,7 +283,7 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // The org now counts her and the project she has a role in.
+    // The org now counts her. It owns no projects: `sl` is Floor's own.
     let (_, body) = call(
         &app,
         Method::GET,
@@ -293,7 +293,7 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     )
     .await;
     assert_eq!(body["users"], 1);
-    assert_eq!(body["projects"], json!(["sl"]));
+    assert_eq!(body["projects"], json!([]));
 
     // An org with users can't be deleted.
     let (status, _) = call(

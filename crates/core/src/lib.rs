@@ -20,6 +20,13 @@ use sqlx::PgPool;
 /// All Floor migrations (every module's schema lives in `/migrations`).
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
+/// Set on a request by a customer (not staff): the team they act for, if onboarding made one.
+/// Routes customers may use outside one project (listing and making projects) narrow to it.
+#[derive(Debug, Clone, Copy)]
+pub struct TeamScope {
+    pub org_id: Option<uuid::Uuid>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CoreState {
     pub db: PgPool,
