@@ -1,5 +1,5 @@
 //! The style a product's map loads: the basemap's own, with every layer the caller can see added
-//! on top, each drawn as its style says (inlights-maps docs/layers.md, "How a layer is drawn").
+//! on top, each drawn as its style says (mapsd docs/layers.md, "How a layer is drawn").
 //!
 //! Everything live is a paint property reading feature-state first and the tile second, so a map
 //! following `/v1/live` recolours at once with no tile reloaded. MapLibre reads feature-state
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::layers::{DRAW_HEAD, DRAW_PIE, Layer, SIGNALS_LAYER};
 
-pub const THINGS_SOURCE: &str = "inlights-things";
+pub const THINGS_SOURCE: &str = "floor-things";
 
 const LAMP_RED: &str = "#E5484D";
 const LAMP_AMBER: &str = "#F5A524";
@@ -111,7 +111,7 @@ impl Kit {
     fn new(l: &Layer) -> Self {
         Self {
             id: format!("things:{}", l.id),
-            meta: json!({"inlights:layer": l.id}),
+            meta: json!({"floor:layer": l.id}),
             filter: json!(["==", ["get", "layer"], l.id]),
             colour: status_colour(&l.style.colors),
             minzoom: l.style.minzoom,
@@ -135,11 +135,11 @@ impl Kit {
 }
 
 fn pie_icon(n: usize, k: usize) -> String {
-    format!("inlights-pie-{n}-{k}")
+    format!("floor-pie-{n}-{k}")
 }
 
 fn pie_icons() -> Vec<String> {
-    let mut out = vec!["inlights-pie-ring".to_owned()];
+    let mut out = vec!["floor-pie-ring".to_owned()];
     for n in 1..=MAX_SLICES {
         for k in 1..=n {
             out.push(pie_icon(n, k));
@@ -150,10 +150,10 @@ fn pie_icons() -> Vec<String> {
 
 fn head_icons() -> Vec<String> {
     [
-        "inlights-head",
-        "inlights-head-lens-red",
-        "inlights-head-lens-amber",
-        "inlights-head-lens-green",
+        "floor-head",
+        "floor-head-lens-red",
+        "floor-head-lens-amber",
+        "floor-head-lens-green",
     ]
     .map(String::from)
     .to_vec()
@@ -211,7 +211,7 @@ fn layer_style(l: &Layer, base: &Base) -> Vec<Value> {
         out.extend(label_layer(&k, l, base));
         return out;
     }
-    let mut icon = format!("inlights-{}", l.style.icon);
+    let mut icon = format!("floor-{}", l.style.icon);
     let has_icon = !l.style.icon.is_empty() && l.style.icon != "dot" && base.icons.contains(&icon);
     let faded = l.id == SIGNALS_LAYER;
     let mut kit = k;
@@ -220,8 +220,8 @@ fn layer_style(l: &Layer, base: &Base) -> Vec<Value> {
         // Signals a product already runs are drawn by that product's own layer.
         kit.filter = json!(["all", kit.filter, ["!=", ["get", "status"], "linked"]]);
         opacity = json!(["case", ["==", status_expr(), "linked"], 0, FADED_OPACITY]);
-        if icon == "inlights-signal" && base.icons.contains("inlights-signal-grey") {
-            icon = "inlights-signal-grey".into();
+        if icon == "floor-signal" && base.icons.contains("floor-signal-grey") {
+            icon = "floor-signal-grey".into();
         }
     }
     let mut ring = kit.layer("ring", "circle");
@@ -317,13 +317,7 @@ fn pie_layers(k: &Kit) -> Vec<Value> {
         } else {
             k.filter.clone()
         };
-        let image = json!([
-            "concat",
-            "inlights-pie-",
-            ["to-string", n],
-            "-",
-            i.to_string()
-        ]);
+        let image = json!(["concat", "floor-pie-", ["to-string", n], "-", i.to_string()]);
         let mut slice = symbol(&format!("slice-{i}"), image, filter);
         slice.insert(
             "paint".into(),
@@ -338,7 +332,7 @@ fn pie_layers(k: &Kit) -> Vec<Value> {
         );
         out.push(slice.into());
     }
-    out.push(symbol("icon", json!("inlights-pie-ring"), k.filter.clone()).into());
+    out.push(symbol("icon", json!("floor-pie-ring"), k.filter.clone()).into());
     out
 }
 
@@ -357,14 +351,11 @@ fn head_layers(k: &Kit, l: &Layer) -> Vec<Value> {
         m
     };
     let mut body = k.layer("icon", "symbol");
-    body.insert("layout".into(), layout("inlights-head"));
+    body.insert("layout".into(), layout("floor-head"));
     let mut out: Vec<Value> = vec![body.into()];
     for lamp in ["red", "amber", "green"] {
         let mut lens = k.layer(&format!("lens-{lamp}"), "symbol");
-        lens.insert(
-            "layout".into(),
-            layout(&format!("inlights-head-lens-{lamp}")),
-        );
+        lens.insert("layout".into(), layout(&format!("floor-head-lens-{lamp}")));
         lens.insert(
             "paint".into(),
             json!({
@@ -517,7 +508,7 @@ mod tests {
         let out = build(
             template,
             "https://maps.test/v1/k/ilm_b_x",
-            Some("inlights-abc"),
+            Some("floor-abc"),
             &[pts, poly],
             &Base {
                 icons: &icons,
@@ -528,7 +519,7 @@ mod tests {
         let v: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(
             v["sprite"],
-            "https://maps.test/v1/k/ilm_b_x/sprites/inlights-abc/light"
+            "https://maps.test/v1/k/ilm_b_x/sprites/floor-abc/light"
         );
         assert_eq!(
             v["glyphs"],

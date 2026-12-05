@@ -1,5 +1,5 @@
 //! The version 1 maps API, answered on Floor's own hostname under `/maps` and on the maps
-//! hostnames, before anything else in floord sees the request. A key comes in the `X-Inlights-Key` header, as `?key=`, or as the path prefix
+//! hostnames, before anything else in floord sees the request. A key comes in the `X-Floor-Key` header, as `?key=`, or as the path prefix
 //! `/v1/k/{key}/…` (what the style's own URLs use, since a map cannot add headers). A Floor
 //! operator's bearer token works too: the console's map sees every layer.
 
@@ -191,7 +191,7 @@ async fn guard(State(s): State<MapsState>, mut req: Request, next: Next) -> Resp
             );
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static("X-Inlights-Key, Content-Type, Authorization"),
+                HeaderValue::from_static("X-Floor-Key, Content-Type, Authorization"),
             );
             h.insert(
                 header::ACCESS_CONTROL_MAX_AGE,
@@ -206,7 +206,7 @@ async fn guard(State(s): State<MapsState>, mut req: Request, next: Next) -> Resp
         .map(|k| k.0.clone())
         .or_else(|| {
             req.headers()
-                .get("x-inlights-key")
+                .get("x-floor-key")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned)
         })
@@ -327,7 +327,7 @@ async fn style(
         .map(|k| k.0.0)
         .or_else(|| {
             headers
-                .get("x-inlights-key")
+                .get("x-floor-key")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned)
         })

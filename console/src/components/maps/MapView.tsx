@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { MapLayer } from '@/lib/api'
 
-export const THINGS = 'inlights-things'
+export const THINGS = 'floor-things'
 
 /** Islamabad, when the map data names no area. */
 const HOME: [number, number] = [73.06, 33.69]
@@ -37,7 +37,7 @@ function thingsOnly(base: string, layers: MapLayer[]): StyleSpecification {
       source: THINGS,
       'source-layer': 'things',
       filter: ['==', ['get', 'layer'], l.id],
-      metadata: { 'inlights:layer': l.id },
+      metadata: { 'floor:layer': l.id },
     }
     if (l.geometry_type === 'polygon')
       return { ...common, type: 'fill', paint: { 'fill-color': colour(l), 'fill-opacity': 0.25 } } as unknown as LayerSpecification
@@ -265,7 +265,7 @@ export function MapView({
     const m = map.current
     if (!m || !ready) return
     for (const l of m.getStyle().layers ?? []) {
-      const owner = (l.metadata as Record<string, unknown> | undefined)?.['inlights:layer']
+      const owner = (l.metadata as Record<string, unknown> | undefined)?.['floor:layer']
       if (typeof owner === 'string')
         m.setLayoutProperty(l.id, 'visibility', hidden.has(owner) ? 'none' : 'visible')
     }

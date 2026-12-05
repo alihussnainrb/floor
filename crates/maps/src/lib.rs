@@ -1,4 +1,4 @@
-//! Maps on Floor. floord answers the version 1 API mapsd had (inlights-maps
+//! Maps on Floor. floord answers the version 1 API mapsd had (mapsd
 //! docs/api.md) on its own hostname under `/maps` (`https://usefloor.dev/maps/v1/…`), and on
 //! any maps hostnames configured, so a product changes nothing but its maps base URL:
 //!

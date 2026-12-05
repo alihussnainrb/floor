@@ -2,7 +2,7 @@
 //! memory: a new icon ships with floord instead of waiting for a data build.
 //!
 //! Ours win over an icon of the same name already in the data's sprite. The merged sprite is
-//! served under a name carrying a hash of its contents (`/sprites/inlights-<hash>/light`), which
+//! served under a name carrying a hash of its contents (`/sprites/floor-<hash>/light`), which
 //! the style names: MapLibre appends `.json` and `@2x.png` itself, so a query string cannot
 //! version it. If the merge fails, the style keeps the data's own sprite.
 
@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub const SPRITE_PREFIX: &str = "inlights-";
+pub const SPRITE_PREFIX: &str = "floor-";
 const GAP: usize = 2;
 
 macro_rules! icons {
@@ -25,40 +25,40 @@ macro_rules! icons {
     };
 }
 
-/// (name, 1x PNG, 2x PNG), made from inlights-maps' build/icons SVGs.
+/// (name, 1x PNG, 2x PNG), made from mapsd's build/icons SVGs.
 const ICONS: &[(&str, &[u8], &[u8])] = icons!(
-    "inlights-gateway",
-    "inlights-head",
-    "inlights-head-lens-amber",
-    "inlights-head-lens-green",
-    "inlights-head-lens-red",
-    "inlights-junction",
-    "inlights-lamp",
-    "inlights-parking",
-    "inlights-pie-1-1",
-    "inlights-pie-2-1",
-    "inlights-pie-2-2",
-    "inlights-pie-3-1",
-    "inlights-pie-3-2",
-    "inlights-pie-3-3",
-    "inlights-pie-4-1",
-    "inlights-pie-4-2",
-    "inlights-pie-4-3",
-    "inlights-pie-4-4",
-    "inlights-pie-5-1",
-    "inlights-pie-5-2",
-    "inlights-pie-5-3",
-    "inlights-pie-5-4",
-    "inlights-pie-5-5",
-    "inlights-pie-6-1",
-    "inlights-pie-6-2",
-    "inlights-pie-6-3",
-    "inlights-pie-6-4",
-    "inlights-pie-6-5",
-    "inlights-pie-6-6",
-    "inlights-pie-ring",
-    "inlights-signal-grey",
-    "inlights-signal",
+    "floor-gateway",
+    "floor-head",
+    "floor-head-lens-amber",
+    "floor-head-lens-green",
+    "floor-head-lens-red",
+    "floor-junction",
+    "floor-lamp",
+    "floor-parking",
+    "floor-pie-1-1",
+    "floor-pie-2-1",
+    "floor-pie-2-2",
+    "floor-pie-3-1",
+    "floor-pie-3-2",
+    "floor-pie-3-3",
+    "floor-pie-4-1",
+    "floor-pie-4-2",
+    "floor-pie-4-3",
+    "floor-pie-4-4",
+    "floor-pie-5-1",
+    "floor-pie-5-2",
+    "floor-pie-5-3",
+    "floor-pie-5-4",
+    "floor-pie-5-5",
+    "floor-pie-6-1",
+    "floor-pie-6-2",
+    "floor-pie-6-3",
+    "floor-pie-6-4",
+    "floor-pie-6-5",
+    "floor-pie-6-6",
+    "floor-pie-ring",
+    "floor-signal-grey",
+    "floor-signal",
 );
 
 const ICONS_JSON: &str = include_str!("../icons/icons.json");
@@ -223,7 +223,7 @@ fn merge(
 pub struct SpriteSet {
     /// What it was made from: the base files' sizes and times.
     pub key: String,
-    /// `inlights-<hash>`, the name the style uses.
+    /// `floor-<hash>`, the name the style uses.
     pub name: String,
     /// light.json, light.png, light@2x.json, light@2x.png.
     pub files: HashMap<String, Vec<u8>>,
@@ -300,10 +300,10 @@ mod tests {
         let index: BTreeMap<String, Value> = serde_json::from_slice(&js).unwrap();
         assert!(index.contains_key("road"));
         assert_eq!(index.len(), 1 + ICONS.len());
-        let pie = &index["inlights-pie-3-2"];
+        let pie = &index["floor-pie-3-2"];
         assert_eq!(pie["sdf"], true);
         assert!(pie["y"].as_u64().unwrap() >= 12);
-        assert!(index["inlights-lamp"].get("sdf").is_none());
+        assert!(index["floor-lamp"].get("sdf").is_none());
         let img = decode(&png).unwrap();
         assert_eq!(img.width, 256);
         // The base is untouched at the top left.

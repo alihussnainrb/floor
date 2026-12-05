@@ -1,4 +1,4 @@
-//! Map data versions. The monthly build (inlights-maps `build/build-data.sh`, on a GitHub
+//! Map data versions. The monthly build (mapsd `build/build-data.sh`, on a GitHub
 //! runner) packs one version as a tar of its files and uploads it to the blob storage of the
 //! maps data project, as `maps-data/<version>.tar` (or `.tar.gz`):
 //!

@@ -2,9 +2,12 @@
 
 Floor Maps is part of floord. Floor's own hostname answers the same version 1 API that mapsd
 had, under `/maps`: `https://usefloor.dev/maps/v1/style.json`. That contract is
-`docs/api.md` and `docs/layers.md` in `inlights-maps`, so a product changes nothing but its maps
-base URL (Smart Traffic's `MAPS_URL`), from `https://maps.inlights.ai` to
-`https://usefloor.dev/maps`. Maps need no hostname, DNS record or certificate of their own.
+mapsd's `docs/api.md` and `docs/layers.md`, with Floor's names: a key comes in the
+`X-Floor-Key` header (or `?key=`, or the path prefix), the things source is `floor-things`, a
+layer's MapLibre metadata is `floor:layer`, and our icons and merged sprite are `floor-*`. A
+product moving from mapsd changes its maps base URL (`MAPS_URL`) to `https://usefloor.dev/maps`,
+its key header from `X-Inlights-Key` to `X-Floor-Key`, and any of those names its own style
+uses. Maps need no hostname, DNS record or certificate of their own.
 
 | What | How Floor does it |
 |---|---|
@@ -185,8 +188,9 @@ changing their maps base URL.
      server's Postgres, still brings over mapsd's owners, keys (with their hashes), layers,
      things, 30 days of history and usage, if a product should keep its old keys. It is safe to
      run twice.
-3. **Switch a product.** Set its `MAPS_URL` to `https://usefloor.dev/maps` and its keys to
-   Floor's. Smart Traffic republishes `traffic.junctions` and `traffic.signals` itself (a full
+3. **Switch a product.** Set its `MAPS_URL` to `https://usefloor.dev/maps`, its keys to
+   Floor's, its key header to `X-Floor-Key`, and any `inlights-*` icon or source names in its
+   own style to `floor-*`. Smart Traffic republishes `traffic.junctions` and `traffic.signals` itself (a full
    sync at start), so its layers need no import.
 4. **Retire the old server.** Once mapsd's logs show no more requests, stop it and retire the
    Lightsail instance, and remove the `maps.inlights.ai` DNS record.

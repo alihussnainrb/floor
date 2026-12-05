@@ -1,76 +1,76 @@
 {
- "inlights-gateway": {},
- "inlights-head": {},
- "inlights-head-lens-amber": {},
- "inlights-head-lens-green": {},
- "inlights-head-lens-red": {},
- "inlights-junction": {},
- "inlights-lamp": {},
- "inlights-parking": {},
- "inlights-pie-1-1": {
+ "floor-gateway": {},
+ "floor-head": {},
+ "floor-head-lens-amber": {},
+ "floor-head-lens-green": {},
+ "floor-head-lens-red": {},
+ "floor-junction": {},
+ "floor-lamp": {},
+ "floor-parking": {},
+ "floor-pie-1-1": {
   "sdf": true
  },
- "inlights-pie-2-1": {
+ "floor-pie-2-1": {
   "sdf": true
  },
- "inlights-pie-2-2": {
+ "floor-pie-2-2": {
   "sdf": true
  },
- "inlights-pie-3-1": {
+ "floor-pie-3-1": {
   "sdf": true
  },
- "inlights-pie-3-2": {
+ "floor-pie-3-2": {
   "sdf": true
  },
- "inlights-pie-3-3": {
+ "floor-pie-3-3": {
   "sdf": true
  },
- "inlights-pie-4-1": {
+ "floor-pie-4-1": {
   "sdf": true
  },
- "inlights-pie-4-2": {
+ "floor-pie-4-2": {
   "sdf": true
  },
- "inlights-pie-4-3": {
+ "floor-pie-4-3": {
   "sdf": true
  },
- "inlights-pie-4-4": {
+ "floor-pie-4-4": {
   "sdf": true
  },
- "inlights-pie-5-1": {
+ "floor-pie-5-1": {
   "sdf": true
  },
- "inlights-pie-5-2": {
+ "floor-pie-5-2": {
   "sdf": true
  },
- "inlights-pie-5-3": {
+ "floor-pie-5-3": {
   "sdf": true
  },
- "inlights-pie-5-4": {
+ "floor-pie-5-4": {
   "sdf": true
  },
- "inlights-pie-5-5": {
+ "floor-pie-5-5": {
   "sdf": true
  },
- "inlights-pie-6-1": {
+ "floor-pie-6-1": {
   "sdf": true
  },
- "inlights-pie-6-2": {
+ "floor-pie-6-2": {
   "sdf": true
  },
- "inlights-pie-6-3": {
+ "floor-pie-6-3": {
   "sdf": true
  },
- "inlights-pie-6-4": {
+ "floor-pie-6-4": {
   "sdf": true
  },
- "inlights-pie-6-5": {
+ "floor-pie-6-5": {
   "sdf": true
  },
- "inlights-pie-6-6": {
+ "floor-pie-6-6": {
   "sdf": true
  },
- "inlights-pie-ring": {},
- "inlights-signal": {},
- "inlights-signal-grey": {}
+ "floor-pie-ring": {},
+ "floor-signal": {},
+ "floor-signal-grey": {}
 }

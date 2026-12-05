@@ -25,7 +25,7 @@ fn identity(db: &PgPool) -> IdentityState {
     )
 }
 
-/// mapsd's tables (inlights-maps internal/db/migrations), in their own schema.
+/// mapsd's tables (mapsd internal/db/migrations), in their own schema.
 const MAPSD: &str = r#"
 CREATE SCHEMA mapsd;
 CREATE TABLE mapsd.products (id text PRIMARY KEY, name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());

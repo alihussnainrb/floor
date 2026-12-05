@@ -128,7 +128,7 @@ impl Call {
             .header(header::HOST, self.host)
             .header(header::ACCEPT_ENCODING, "gzip");
         if let Some(k) = self.key {
-            b = b.header("x-inlights-key", k);
+            b = b.header("x-floor-key", k);
         }
         if let Some(t) = self.bearer {
             b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
@@ -584,7 +584,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
     );
     let sprite = style["sprite"].as_str().unwrap().to_owned();
     assert!(
-        sprite.starts_with(&format!("{base}/sprites/inlights-")),
+        sprite.starts_with(&format!("{base}/sprites/floor-")),
         "{sprite}"
     );
     let ids: Vec<&str> = style["layers"]
@@ -611,7 +611,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
             .any(|l| l["id"] == "things:maps.signals:ring")
     );
     assert_eq!(
-        console["sources"]["inlights-things"]["tiles"][0],
+        console["sources"]["floor-things"]["tiles"][0],
         format!("http://{HOST}/v1/things/{{z}}/{{x}}/{{y}}")
     );
 
@@ -630,7 +630,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
             .contains("immutable")
     );
     let index: Value = serde_json::from_slice(&body).unwrap();
-    assert!(index.get("road").is_some() && index.get("inlights-pie-6-6").is_some());
+    assert!(index.get("road").is_some() && index.get("floor-pie-6-6").is_some());
     let (status, _, body) = send(
         &app,
         req(
