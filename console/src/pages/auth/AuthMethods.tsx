@@ -161,7 +161,7 @@ export function AuthMethods() {
         <Method
           id="am-username"
           title="Username and password"
-          description="A name unique in the project, with no email needed. Good for staff on a shared device; an admin resets the password."
+          description="A name unique in the project, with no email needed. Good for people who share a device, like a shop's tablet; the password is reset from the console."
           on={m.username_password.on}
           onChange={(v) => d.change((x) => ((x.methods.username_password.on = v), x))}
         />

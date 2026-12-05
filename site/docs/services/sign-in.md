@@ -23,7 +23,7 @@ Every method is off until the project turns it on, in the console under the proj
 | Method | People sign in with |
 |---|---|
 | Email and password | an email and a password; "Forgot password" emails a reset link. Optionally the email is confirmed first |
-| Username and password | a name unique in the project, no email: good for staff on a shared device. An admin resets the password |
+| Username and password | a name unique in the project, no email: good for people who share a device, like a shop's tablet. The password is reset from the console |
 | Email code | a 6-digit code, a link to tap, or both, sent to their email |
 | Phone code | a 6-digit code sent to their phone by WhatsApp |
 
