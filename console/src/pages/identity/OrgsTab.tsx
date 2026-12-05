@@ -64,7 +64,7 @@ export function OrgsTab() {
                   </TableCell>
                   <TableCell className="text-subtle">{formatDate(o.created_at)}</TableCell>
                   <TableCell className="text-right">
-                    {o.users === 0 && o.slug !== 'inlights' ? (
+                    {o.users === 0 && o.slug !== 'floor' ? (
                       <button
                         type="button"
                         onClick={() => setDeleting(o)}

@@ -668,7 +668,7 @@ async fn people_with_a_project_role_move_to_its_auth(db: PgPool) {
     let (_, users) = t.admin(Method::GET, "/users", Value::Null).await;
     let users = users["users"].as_array().unwrap();
     let find = |e: &str| users.iter().find(|u| u["email"] == json!(e)).unwrap();
-    assert_eq!(find("ayesha@example.com")["org"], json!("inlights"));
+    assert_eq!(find("ayesha@example.com")["org"], json!("floor"));
     assert_eq!(find("ayesha@example.com")["email_confirmed"], json!(true));
     assert_eq!(find("bilal@example.com")["status"], json!("invited"));
     assert_eq!(find("bilal@example.com")["role"], json!("resident"));

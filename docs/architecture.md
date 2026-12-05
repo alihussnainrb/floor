@@ -67,7 +67,7 @@ Each module owns one Postgres schema in Floor's own database (`core`, `identity`
 
 ## Identity (`identity`, Phase 1)
 
-**Built (Phase 1a):** organizations (with `inlights` seeded for staff), Floor accounts,
+**Built (Phase 1a):** organizations (with `floor` seeded for the people who run Floor), Floor accounts,
 per-project role sets and one role per user per project, platform operators who sign in to the
 console and CLI with email and password (Argon2id; 12-hour sessions, 30 days with "keep me
 signed in"; 10 failed attempts lock an email for 15 minutes), one-time invite links (7 days)

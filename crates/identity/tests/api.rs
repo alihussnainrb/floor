@@ -113,7 +113,7 @@ async fn operator_bootstrap_and_sign_in(db: PgPool) {
         Some(json!({
             "email": " Ayesha@Example.com ",
             "name": "Ayesha Khan",
-            "org": "inlights",
+            "org": "floor",
             "operator": true,
             "password": "correct horse battery"
         })),
@@ -122,7 +122,7 @@ async fn operator_bootstrap_and_sign_in(db: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let user: User = serde_json::from_value(body).unwrap();
     assert_eq!(user.email, "ayesha@example.com");
-    assert_eq!(user.org.unwrap().slug, "inlights");
+    assert_eq!(user.org.unwrap().slug, "floor");
     assert!(user.has_password);
 
     let (status, _) = login(&app, "ayesha@example.com", "wrong password!!").await;
