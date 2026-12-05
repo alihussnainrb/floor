@@ -1,12 +1,12 @@
-# Floor's reusable deploy workflow. Put it where every product repo can reach it (your organization's shared
-# workflows repo, as .github/workflows/floor-deploy.yml), then call it from a product:
+# Floor's reusable deploy workflow (it runs only when a product calls it). Call it from a
+# product's repo:
 #
 #   on:
 #     push: { branches: [main, staging] }
 #     workflow_dispatch:
 #   jobs:
 #     floor:
-#       uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
+#       uses: alihussnainrb/floor/.github/workflows/floor-deploy.yml@main
 #       with:
 #         floor-url: https://usefloor.dev
 #         bun: true
@@ -24,7 +24,7 @@
 # The floor CLI comes from Floor itself (floor-url's /install.sh, which downloads it from Floor's
 # packages; no sign-in needed), the newest one unless `floor-version` pins one. To build it from
 # source instead (slow), set `floor-cli` to a git URL, and pass `floor-token` (a token that can
-# read inlights3/floor, a private repo) under `secrets`.
+# read alihussnainrb/floor while it's private) under `secrets`.
 name: Floor deploy
 
 on:
@@ -60,13 +60,13 @@ on:
         type: string
         default: latest
       floor-cli:
-        description: Build the CLI with cargo from this git URL instead of downloading a release (e.g. https://github.com/inlights3/floor; floor-version picks the cli-v tag)
+        description: Build the CLI with cargo from this git URL instead of downloading a release (e.g. https://github.com/alihussnainrb/floor; floor-version picks the cli-v tag)
         required: false
         type: string
         default: ""
     secrets:
       floor-token:
-        description: With floor-cli, a token that can read that repo (inlights3/floor is private); defaults to this run's GITHUB_TOKEN
+        description: With floor-cli, a token that can read that repo (alihussnainrb/floor is private); defaults to this run's GITHUB_TOKEN
         required: false
 
 permissions:

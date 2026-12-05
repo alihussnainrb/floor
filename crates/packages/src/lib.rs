@@ -43,7 +43,7 @@ pub struct GithubOidc {
 }
 
 /// A GitHub Actions workflow that may publish some packages here with GitHub's OIDC token:
-/// `inlights3/floor`'s `.github/workflows/cli-release.yml` may publish `binaries/floor`.
+/// `alihussnainrb/floor`'s `.github/workflows/cli-release.yml` may publish `binaries/floor`.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct TrustedPublisher {
     /// `owner/name`.

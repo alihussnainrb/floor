@@ -60,7 +60,7 @@ set in floord's config, and a publisher may only publish, not yank or delete:
 
 ```toml
 [[packages.trusted_publishers]]       # the default
-repository = "inlights3/floor"
+repository = "alihussnainrb/floor"
 workflow = ".github/workflows/cli-release.yml"
 packages = ["binaries/floor"]         # registry/name
 ```

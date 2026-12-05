@@ -100,7 +100,7 @@ floor build-env                               # Floor's variables for a build st
    secrets, or `floor deployments set-var`), per environment. Build commands get them as
    environment variables, so `VITE_API_URL` reaches a Vite build.
 5. Call Floor's reusable workflow
-   ([deploy/github/floor-deploy.yml](../deploy/github/floor-deploy.yml)) from the repo, on a
+   ([.github/workflows/floor-deploy.yml](../.github/workflows/floor-deploy.yml)) from the repo, on a
    push to any linked branch:
    ```yaml
    on:
@@ -108,14 +108,14 @@ floor build-env                               # Floor's variables for a build st
      workflow_dispatch:
    jobs:
      floor:
-       uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
+       uses: alihussnainrb/floor/.github/workflows/floor-deploy.yml@main
        with:
          floor-url: https://usefloor.dev
          bun: true
    ```
 6. **The floor CLI:** the workflow installs it from Floor itself (`floor-url`'s `/install.sh`,
    no token needed), the newest one unless `floor-version: 0.2.0` pins one. To build it from
-   source instead (minutes slower), set `floor-cli: https://github.com/inlights3/floor` and pass
+   source instead (minutes slower), set `floor-cli: https://github.com/alihussnainrb/floor` and pass
    a token that can read that private repo as the `floor-token` secret.
 
 From a laptop, the same commands deploy with your own sign-in. Install `floor` with

@@ -279,7 +279,7 @@ async fn binaries_registry(db: PgPool) {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// A trusted publisher: GitHub Actions in `inlights3/floor`'s CLI release, signing in with
+/// A trusted publisher: GitHub Actions in `alihussnainrb/floor`'s CLI release, signing in with
 /// GitHub's OIDC token. The checker here only reads the claims; the real one is the deploys
 /// module's (GitHub's signature, issuer, audience).
 fn app_trusting(db: PgPool) -> Router {
@@ -307,7 +307,7 @@ fn app_trusting(db: PgPool) -> Router {
             verify,
         }),
         trusted: vec![floor_packages::TrustedPublisher {
-            repository: "inlights3/floor".into(),
+            repository: "alihussnainrb/floor".into(),
             workflow: ".github/workflows/cli-release.yml".into(),
             packages: vec!["binaries/floor".into()],
         }],
@@ -349,20 +349,20 @@ async fn trusted_publishers_publish_with_githubs_token(db: PgPool) {
     // The CLI release publishes the floor CLI, with no secret.
     let status = put(
         "/packages/binaries/floor/1.0.0",
-        github_token("inlights3/floor", cli),
+        github_token("alihussnainrb/floor", cli),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     // Only what it's trusted with: not another program, not from another workflow or repo.
     let status = put(
         "/packages/binaries/other/1.0.0",
-        github_token("inlights3/floor", cli),
+        github_token("alihussnainrb/floor", cli),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let status = put(
         "/packages/binaries/floor/1.0.1",
-        github_token("inlights3/floor", ".github/workflows/ci.yml"),
+        github_token("alihussnainrb/floor", ".github/workflows/ci.yml"),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);

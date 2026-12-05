@@ -77,7 +77,7 @@ newer), macOS (Apple silicon) and Windows (x86_64).
 - **Remove:** delete the `floor` file (`floor.exe` on Windows).
 - **Anything else** (Intel Macs, Alpine and other musl Linux): build it with cargo from
   crates.io: `cargo install usefloor --features cli`, or from git:
-  `cargo install --locked --git https://github.com/inlights3/floor --features cli usefloor`.
+  `cargo install --locked --git https://github.com/alihussnainrb/floor --features cli usefloor`.
 
 **Releasing:** two tags, each with its own workflow and GitHub release (docs/packages.md):
 

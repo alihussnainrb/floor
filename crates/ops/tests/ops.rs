@@ -306,7 +306,7 @@ async fn handlers_notes_and_root_routes(db: PgPool) {
             put(|| async {
                 (
                     Extension(AuditNote {
-                        actor: Some("inlights3/floor (GitHub Actions)".into()),
+                        actor: Some("alihussnainrb/floor (GitHub Actions)".into()),
                         action: Some("packages.publish".into()),
                         project: None,
                         target: Some("binaries · floor 0.6.0".into()),
@@ -356,7 +356,7 @@ async fn handlers_notes_and_root_routes(db: PgPool) {
         .iter()
         .find(|r| r.3 == "/packages/binaries/{name}/{version}")
         .unwrap();
-    assert_eq!(published.0, "inlights3/floor (GitHub Actions)");
+    assert_eq!(published.0, "alihussnainrb/floor (GitHub Actions)");
     assert_eq!(published.1, "packages.publish");
     assert_eq!(published.4, "binaries · floor 0.6.0");
 }

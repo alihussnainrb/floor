@@ -154,7 +154,7 @@ impl Default for PackagesSection {
     fn default() -> Self {
         Self {
             trusted_publishers: vec![floor_packages::TrustedPublisher {
-                repository: "inlights3/floor".into(),
+                repository: "alihussnainrb/floor".into(),
                 workflow: ".github/workflows/cli-release.yml".into(),
                 packages: vec!["binaries/floor".into()],
             }],

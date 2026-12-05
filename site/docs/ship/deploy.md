@@ -120,7 +120,7 @@ permissions:
   contents: read
 jobs:
   floor:
-    uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
+    uses: alihussnainrb/floor/.github/workflows/floor-deploy.yml@main
     with:
       floor-url: https://usefloor.dev
       bun: true            # set up Bun for the dashboard's build command
