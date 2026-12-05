@@ -14,13 +14,18 @@ bun run build   # writes out/, which floord serves from server.docs_dir
 
 ## The landing page on Vercel
 
-For now the landing page is also on Vercel, at floor.yarrel.com: a Vercel project with Root
-Directory `site/app` (and "Include files outside the Root Directory" on, since the pages are
-`../docs`) builds this same export. `vercel.json` serves the landing's assets (asked for under
-`/docs/_next`) and sends `/docs/…` and `/new` to the Floor host, `https://floor.inlights.ai`,
-which serves the docs, their Markdown and llms.txt, and the console. The early-access form
-(`components/landing/early-access.tsx`) posts straight to that host's API (`FLOOR_ORIGIN` in
-`data.ts`), which lets any site send it.
+For now the landing page and the docs are also on Vercel, at floor.yarrel.com: a Vercel project
+with Root Directory `site/app` (and "Include files outside the Root Directory" on, since the pages
+are `../docs`) builds this same export, so `/docs` is served from there too. `vercel.json`:
+
+- serves Next's assets, which pages ask for under `/docs/_next`;
+- fetches the docs' Markdown (`/docs/<page>.md`), `llms.txt` and `llms-full.txt` from the Floor
+  host, `https://floor.inlights.ai`, which makes them from the same pages (the address stays on
+  the landing page's domain);
+- sends `/login`, `/new` and `/onboard` to the Floor host, where the console is.
+
+The early-access form (`components/landing/early-access.tsx`) posts straight to the Floor host's
+API (`FLOOR_ORIGIN` in `data.ts`), which lets any site send it.
 
 | File | What |
 |---|---|
