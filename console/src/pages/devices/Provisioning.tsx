@@ -137,7 +137,7 @@ function AdmitDialog({ d, groups, onClose }: { d: QuarantinedDevice; groups: Enr
   const [group, setGroup] = useState('none')
   const admit = useProvisioningMutation(
     slug,
-    (g: string) => api.admitDevice(d.id, g === 'none' ? null : g),
+    (g: string) => api.admitDevice(slug, d.id, g === 'none' ? null : g),
     (r) => `${r.hardware_id} is in; it can connect now`,
   )
   return (
@@ -190,7 +190,7 @@ function RejectDialog({ d, onClose }: { d: QuarantinedDevice; onClose: () => voi
   const [reason, setReason] = useState('')
   const reject = useProvisioningMutation(
     slug,
-    (r: string) => api.rejectDevice(d.id, r),
+    (r: string) => api.rejectDevice(slug, d.id, r),
     (r) => `${r.hardware_id} rejected; its key is blocked`,
   )
   return (
@@ -661,7 +661,7 @@ export function Provisioning() {
   const groups = useQuery({ queryKey: key(slug, 'groups'), queryFn: () => api.enrollmentGroups(slug) })
   const cas = useQuery({ queryKey: key(slug, 'cas'), queryFn: () => api.certificateAuthorities(slug) })
   const events = useQuery({ queryKey: key(slug, 'events'), queryFn: () => api.enrollments(slug, 30), refetchInterval: 15_000 })
-  const devices = useDevices()
+  const devices = useDevices(true, slug)
   const [dialog, setDialog] = useState<'group' | 'ca' | null>(null)
 
   const waiting = quarantine.data ?? []

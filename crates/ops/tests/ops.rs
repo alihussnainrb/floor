@@ -360,3 +360,129 @@ async fn handlers_notes_and_root_routes(db: PgPool) {
     assert_eq!(published.1, "packages.publish");
     assert_eq!(published.4, "binaries · floor 0.6.0");
 }
+
+/// A customer of team `org`, which owns `projects`, signed in: their console session token.
+async fn customer(db: &PgPool, org: &str, projects: &[&str]) -> String {
+    let org_id = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO identity.orgs (id, slug, name) VALUES ($1, $2, $2)")
+        .bind(org_id)
+        .bind(org)
+        .execute(db)
+        .await
+        .unwrap();
+    let user_id = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.users (id, email, name, org_id, customer, team_role)
+         VALUES ($1, $2, 'Owner', $3, true, 'owner')",
+    )
+    .bind(user_id)
+    .bind(format!("owner@{org}.example.com"))
+    .bind(org_id)
+    .execute(db)
+    .await
+    .unwrap();
+    let projects: Vec<String> = projects.iter().map(|p| p.to_string()).collect();
+    sqlx::query("UPDATE core.projects SET org_id = $1 WHERE slug = ANY($2)")
+        .bind(org_id)
+        .bind(&projects)
+        .execute(db)
+        .await
+        .unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    floor_identity::sessions::create(
+        &mut conn,
+        user_id,
+        floor_identity::sessions::Kind::Console,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .token
+}
+
+async fn call_as(app: &Router, method: Method, path: &str, token: &str) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn customers_see_only_their_projects_alerts(db: PgPool) {
+    let ops = OpsState::new(db.clone(), OpsConfig::default()).unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        SecretBox::from_base64(KEY).unwrap(),
+        "http://floor.test",
+    );
+    let v1 = floor_ops::http::operator_router(ops.clone()).layer(
+        axum::middleware::from_fn_with_state(identity, require_operator),
+    );
+    let app = Router::new().nest("/v1", v1);
+    for (slug, name) in [("sl", "Street Lights"), ("wt", "Water Tanks")] {
+        floor_core::projects::create(
+            &db,
+            floor::api::CreateProject {
+                slug: slug.into(),
+                name: name.into(),
+                hostnames: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    }
+    sample(
+        &ops,
+        "floor_gateway_down{project=\"sl\",device=\"SL-GW-0217\"} 1
+         floor_gateway_down{project=\"wt\",device=\"WT-GW-0001\"} 1
+",
+    )
+    .await;
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        "/v1/alerts/rules/Gateway%20down",
+        Some(json!({ "expr": "floor_gateway_down == 1", "severity": "critical" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    floor_ops::alerts::evaluate(&ops).await.unwrap();
+    let kim = customer(&db, "water", &["wt"]).await;
+
+    // Their project's alerts only, with Floor's rules and without Floor's on-call contacts.
+    let (status, o) = call_as(&app, Method::GET, "/v1/projects/wt/alerts", &kim).await;
+    assert_eq!(status, StatusCode::OK, "{o}");
+    let active = o["active"].as_array().unwrap();
+    assert_eq!(active.len(), 1, "{o}");
+    assert_eq!(active[0]["labels"]["project"], "wt");
+    assert!(o["rules"].as_array().unwrap().iter().any(|r| r["name"] == "Gateway down"));
+    assert_eq!(o["recipients"], json!([]));
+    let wt_alert = active[0]["id"].as_str().unwrap().to_owned();
+    let (_, all) = call(&app, Method::GET, "/v1/alerts", None).await;
+    assert_eq!(all["active"].as_array().unwrap().len(), 2);
+
+    // Another team's project: not found. Floor's own views and the on-call controls: staff's.
+    for path in ["/v1/projects/sl/alerts", "/v1/projects/sl/logs", "/v1/projects/sl/logs/hits"] {
+        let (status, _) = call_as(&app, Method::GET, path, &kim).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    for (method, path) in [
+        (Method::GET, "/v1/alerts".to_owned()),
+        (Method::GET, "/v1/logs".to_owned()),
+        (Method::GET, "/v1/logs/hits".to_owned()),
+        (Method::GET, "/v1/metrics/query?query=up".to_owned()),
+        (Method::GET, "/v1/audit".to_owned()),
+        (Method::POST, format!("/v1/alerts/{wt_alert}/acknowledge")),
+    ] {
+        let (status, _) = call_as(&app, method.clone(), &path, &kim).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+}

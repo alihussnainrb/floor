@@ -607,7 +607,7 @@ export function Types() {
   const slug = useProjectSlug() ?? ''
   const { kind } = useParams()
   const types = useQuery({ queryKey: typesKey(slug), queryFn: () => api.deviceTypes(slug) })
-  const devices = useDevices()
+  const devices = useDevices(true, slug)
   const [creating, setCreating] = useState(false)
   const total = (devices.data ?? []).filter((d) => d.project === slug && d.status !== 'revoked').length
   const list = types.data ?? []

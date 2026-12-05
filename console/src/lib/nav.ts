@@ -39,11 +39,34 @@ export interface NavGroup {
 }
 
 /**
- * The project pages a customer can open: those that use only the project's own API. The rest
- * read Floor-wide lists (devices, deploys, messages…) that are staff's until they're scoped to
- * a team.
+ * The project pages a customer can open: those that read only the project's own API
+ * (`/v1/projects/{slug}/…`). Data (it shows Floor's database and cache servers), WhatsApp and
+ * email (Floor's numbers and domains), maps and Sign-in and access stay staff's for now.
  */
-const CUSTOMER_PAGES = new Set(['', '/fleet/types', '/fleet/telemetry', '/auth', '/auth/methods', '/auth/signups', '/auth/keys', '/watch/rules', '/settings/variables'])
+const CUSTOMER_PAGES = new Set([
+  '',
+  '/fleet/devices',
+  '/fleet/types',
+  '/fleet/telemetry',
+  '/fleet/releases',
+  '/fleet/provisioning',
+  '/fleet/cameras',
+  '/code/deploys',
+  '/auth',
+  '/auth/methods',
+  '/auth/signups',
+  '/auth/messages',
+  '/auth/keys',
+  '/messages/templates',
+  '/messages/log',
+  '/messages/webhooks',
+  '/watch',
+  '/watch/alerts',
+  '/watch/rules',
+  '/settings',
+  '/settings/environments',
+  '/settings/variables',
+])
 
 /**
  * `root` is the project an environment belongs to: its Environments page lives there. A

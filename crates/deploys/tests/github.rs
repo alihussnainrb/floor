@@ -557,7 +557,7 @@ async fn listing(
     (status, axum::Json(answer))
 }
 
-/// Deploys' operator routes without S3 (nothing here stores files).
+/// Deploys' operator and deployer routes without S3 (nothing here stores files).
 fn operator_routes(db: &PgPool, github: Option<GithubApp>) -> Router {
     let secrets = SecretBox::from_base64(KEY).unwrap();
     let url = std::env::var("DATABASE_URL").unwrap();
@@ -603,10 +603,14 @@ fn operator_routes(db: &PgPool, github: Option<GithubApp>) -> Router {
     }
     Router::new().nest(
         "/v1",
-        floor_deploys::http::operator_router(deploys).layer(axum::middleware::from_fn_with_state(
-            identity,
-            require_operator,
-        )),
+        floor_deploys::http::operator_router(deploys.clone())
+            .layer(axum::middleware::from_fn_with_state(
+                identity.clone(),
+                require_operator,
+            ))
+            .merge(floor_deploys::http::deployer_router(deploys).layer(
+                axum::middleware::from_fn_with_state(identity, require_deployer),
+            )),
     )
 }
 
@@ -786,4 +790,129 @@ async fn lists_the_apps_repositories(db: PgPool) {
             && c.1 != "/app/installations/77/access_tokens"),
         "{later:?}"
     );
+}
+
+/// A customer of team `org`, which owns `projects`, signed in: their console session token.
+async fn customer(db: &PgPool, org: &str, projects: &[&str]) -> String {
+    let org_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO identity.orgs (id, slug, name) VALUES ($1, $2, $2)")
+        .bind(org_id)
+        .bind(org)
+        .execute(db)
+        .await
+        .unwrap();
+    let user_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.users (id, email, name, org_id, customer, team_role)
+         VALUES ($1, $2, 'Owner', $3, true, 'owner')",
+    )
+    .bind(user_id)
+    .bind(format!("owner@{org}.example.com"))
+    .bind(org_id)
+    .execute(db)
+    .await
+    .unwrap();
+    let projects: Vec<String> = projects.iter().map(|p| p.to_string()).collect();
+    sqlx::query("UPDATE core.projects SET org_id = $1 WHERE slug = ANY($2)")
+        .bind(org_id)
+        .bind(&projects)
+        .execute(db)
+        .await
+        .unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    floor_identity::sessions::create(
+        &mut conn,
+        user_id,
+        floor_identity::sessions::Kind::Console,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .token
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn customers_link_only_their_teams_repositories(db: PgPool) {
+    let app = operator_routes(&db, None);
+    for (slug, name) in [("sl", "Street Lights"), ("wt", "Water Tanks")] {
+        floor_core::projects::create(
+            &db,
+            CreateProject {
+                slug: slug.into(),
+                name: name.into(),
+                hostnames: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let stage = floor_core::projects::create_environment(
+        &db,
+        "wt",
+        floor::api::CreateEnvironment {
+            name: "staging".into(),
+            hostnames: Some(vec![]),
+        },
+    )
+    .await
+    .unwrap()
+    .slug;
+    // Staff linked each team's repository to its production.
+    for (project, repo) in [("sl", "acme/lights"), ("wt", "kestrel/tanks")] {
+        sqlx::query(
+            "INSERT INTO deploys.repos (project_id, repository, production_branch)
+             SELECT id, $2, 'main' FROM core.projects WHERE slug = $1",
+        )
+        .bind(project)
+        .bind(repo)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let kim = customer(&db, "water", &["wt", &stage]).await;
+    let as_kim = [
+        ("authorization", format!("Bearer {kim}")),
+        ("content-type", "application/json".into()),
+    ];
+    let link = |repo: &str| {
+        Body::from(json!({"repository": repo, "production_branch": "staging"}).to_string())
+    };
+
+    // Their own repository, on their staging environment's branch.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/{stage}/repos"),
+        &as_kim,
+        link("Kestrel/Tanks"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // Another team's, or one Floor's App reads that no project of theirs has: staff's.
+    for repo in ["acme/lights", "acme/anything"] {
+        let (status, body) = call(
+            &app,
+            Method::POST,
+            &format!("/v1/projects/{stage}/repos"),
+            &as_kim,
+            link(repo),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{repo}: {body}");
+    }
+    // Their projects' lists; another team's project isn't there; Floor-wide lists are staff's.
+    let (status, repos) = call(&app, Method::GET, "/v1/projects/wt/repos", &as_kim, Body::empty()).await;
+    assert_eq!(status, StatusCode::OK, "{repos}");
+    assert_eq!(repos[0]["repository"], "kestrel/tanks");
+    let (status, _) = call(&app, Method::GET, "/v1/projects/wt/deployments", &as_kim, Body::empty()).await;
+    assert_eq!(status, StatusCode::OK);
+    for path in ["/v1/projects/sl/repos", "/v1/projects/sl/deployments"] {
+        let (status, _) = call(&app, Method::GET, path, &as_kim, Body::empty()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    for path in ["/v1/repos", "/v1/deployments", "/v1/github/repositories"] {
+        let (status, _) = call(&app, Method::GET, path, &as_kim, Body::empty()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
 }

@@ -88,7 +88,7 @@ function QueueRow({ d }: { d: Device }) {
                 title: `Reject ${d.hardware_id}?`,
                 description: 'Its key is refused from now on. A device that should be here has to claim again with a new key.',
                 confirmLabel: 'Reject device',
-                onConfirm: () => revoke.mutateAsync({ id: d.id, reject: true }),
+                onConfirm: () => revoke.mutateAsync({ id: d.id, project: d.project, reject: true }),
               })
             }
           >
@@ -186,7 +186,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
 
 export function DevicesFleet() {
   const scoped = useProjectSlug()
-  const devices = useDevices()
+  const devices = useDevices(true, scoped)
   const [codesOpen, setCodesOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [params] = useSearchParams()

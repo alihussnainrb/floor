@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
 import { errorMessage, type LinkedRepo } from '@/lib/api'
-import { useLinkRepo, useRepos, useUnlinkRepo } from '@/lib/queries'
+import { useLinkRepo, useRepos, useStaff, useUnlinkRepo } from '@/lib/queries'
 
 function appText(r: LinkedRepo) {
   if (r.app_installed === null)
@@ -98,7 +98,9 @@ export function LinkRepoDialog({
 
 /** The repositories that deploy to this project. */
 export function RepoCard({ slug }: { slug: string }) {
-  const repos = useRepos()
+  const repos = useRepos(true, slug)
+  // Floor's GitHub App reads Floor's repositories, so staff link a team's first one.
+  const staff = useStaff() === true
   const unlink = useUnlinkRepo()
   const [linking, setLinking] = useState(false)
   const [unlinking, setUnlinking] = useState<LinkedRepo | null>(null)
@@ -108,9 +110,11 @@ export function RepoCard({ slug }: { slug: string }) {
     <Card aria-labelledby="ps-repo">
       <CardHeader>
         <CardTitle id="ps-repo">Repository</CardTitle>
-        <Button variant="secondary" size="sm" onClick={() => setLinking(true)}>
-          Link a repository
-        </Button>
+        {staff ? (
+          <Button variant="secondary" size="sm" onClick={() => setLinking(true)}>
+            Link a repository
+          </Button>
+        ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
         {repos.isPending ? (
@@ -121,8 +125,9 @@ export function RepoCard({ slug }: { slug: string }) {
           </p>
         ) : mine.length === 0 ? (
           <p className="m-0 text-[14px] text-subtle">
-            No repository yet. Link one and its pushes deploy here: sites and apps from its
-            floor.toml.
+            {staff
+              ? 'No repository yet. Link one and its pushes deploy here: sites and apps from its floor.toml.'
+              : 'No repository yet. Ask Floor to link yours; then its pushes deploy here: sites and apps from its floor.toml.'}
           </p>
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">

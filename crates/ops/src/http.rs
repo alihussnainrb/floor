@@ -29,6 +29,10 @@ pub fn operator_router(state: OpsState) -> Router {
         .route("/alerts/rules/{name}", put(rule_put).delete(rule_delete))
         .route("/alerts/{id}/acknowledge", post(alert_ack))
         .route("/alerts/{id}/silence", post(alert_silence))
+        // One project's logs and alerts, for its team: the project filter always applies.
+        .route("/projects/{slug}/logs", get(project_logs))
+        .route("/projects/{slug}/logs/hits", get(project_log_hits))
+        .route("/projects/{slug}/alerts", get(project_alerts))
         .route("/projects/{slug}/rules", get(device_rules))
         .route("/projects/{slug}/rules/check", post(device_rule_check))
         .route("/projects/{slug}/rules/test", post(device_rule_test))
@@ -152,6 +156,40 @@ async fn logs_query(
 
 async fn logs_hits(State(s): State<OpsState>, Query(q): Query<LogQuery>) -> Result<Json<LogHits>> {
     Ok(Json(logs::hits(&s, &q).await?))
+}
+
+async fn project_logs(
+    State(s): State<OpsState>,
+    Path(slug): Path<String>,
+    Query(mut q): Query<LogQuery>,
+) -> Result<Json<Vec<LogLine>>> {
+    q.project = Some(slug);
+    Ok(Json(logs::query(&s, &q).await?))
+}
+
+async fn project_log_hits(
+    State(s): State<OpsState>,
+    Path(slug): Path<String>,
+    Query(mut q): Query<LogQuery>,
+) -> Result<Json<LogHits>> {
+    q.project = Some(slug);
+    Ok(Json(logs::hits(&s, &q).await?))
+}
+
+/// The alerts whose series carry this project, and Floor's rules (read-only here). Who the ops
+/// messages go to is Floor's, so it's left out.
+async fn project_alerts(
+    State(s): State<OpsState>,
+    Path(slug): Path<String>,
+) -> Result<Json<AlertsOverview>> {
+    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    let mut o = alerts::overview(&s).await?;
+    let theirs = |a: &Alert| a.labels.get("project") == Some(&slug);
+    o.active.retain(theirs);
+    o.recent.retain(theirs);
+    o.recipients.clear();
+    o.notify_project = None;
+    Ok(Json(o))
 }
 
 async fn metrics_instant(

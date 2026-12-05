@@ -75,7 +75,7 @@ function LiveCard({ live, newest, failed }: ReturnType<typeof liveTargets>[numbe
 export function DeploysList() {
   const environment = useScopedProject().project?.environment ?? 'production'
   const scoped = useProjectSlug()
-  const deployments = useDeployments()
+  const deployments = useDeployments(true, scoped)
   const all = (deployments.data ?? []).filter((d) => !scoped || d.project === scoped)
   const live = liveTargets(all).filter((t) => t.live || t.failed)
   const rows = all

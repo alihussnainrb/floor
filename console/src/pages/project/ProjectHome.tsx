@@ -16,7 +16,6 @@ import {
   useNumbers,
   useReleases,
   useRepos,
-  useStaff,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn, formatWhen } from '@/lib/utils'
@@ -100,16 +99,16 @@ const toneColor: Record<Happening['tone'], string> = {
 /** A project's home: what's live, what just happened, and what needs someone. */
 export function ProjectHome() {
   const { project, slug = '' } = useScopedProject()
-  // Floor-wide lists, filtered here: staff's for now (a customer's home skips them).
-  const staff = useStaff() === true
-  const devices = useDevices(staff)
-  const cameras = useCameras(staff)
-  const numbers = useNumbers(staff)
-  const deploys = useDeployments(staff)
-  const releases = useReleases(staff)
-  const messages = useMessages('', slug, staff)
-  const alerts = useAlerts(staff)
-  const repos = useRepos(staff)
+  // This project's own lists (its team may read them; staff too).
+  const on = !!slug
+  const devices = useDevices(on, slug)
+  const cameras = useCameras(on, slug)
+  const numbers = useNumbers(on, slug)
+  const deploys = useDeployments(on, slug)
+  const releases = useReleases(on, slug)
+  const messages = useMessages('', slug, on)
+  const alerts = useAlerts(on, slug)
+  const repos = useRepos(on, slug)
   const color = projectColor(slug, project?.color)
 
   const mine = useMemo(() => {

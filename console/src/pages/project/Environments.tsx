@@ -22,7 +22,7 @@ import {
 import { Field, Input } from '@/components/ui/input'
 import { api, type Deployment, errorMessage, type LinkedRepo, type Project } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useCreateEnvironment, useDeleteProject, useDeployments, useLinkRepo, useRepos } from '@/lib/queries'
+import { useCreateEnvironment, useDeleteProject, useEnvironmentDeploys, useLinkRepo } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn, formatWhen } from '@/lib/utils'
 
@@ -306,17 +306,16 @@ function EnvCard({
 /** A project's environments: production and each one besides, with their branches. */
 export function Environments() {
   const { root, environments, loading } = useScopedProject()
-  const repos = useRepos()
-  const deploys = useDeployments()
+  const { repos, deploys } = useEnvironmentDeploys(environments.map((e) => e.slug))
   const remove = useDeleteProject()
   const [adding, setAdding] = useState(false)
   const [branching, setBranching] = useState<Project | null>(null)
   const [deleting, setDeleting] = useState<Project | null>(null)
   if (loading || !root) return <p className="text-muted-foreground">Loading…</p>
 
-  const repoOf = (slug: string) => (repos.data ?? []).find((r) => r.project === slug)
+  const repoOf = (slug: string) => repos.find((r) => r.project === slug)
   const liveOf = (slug: string) =>
-    (deploys.data ?? [])
+    deploys
       .filter((d) => d.project === slug && d.active && d.status === 'ready')
       .sort((a, b) => (b.ready_at ?? b.created_at).localeCompare(a.ready_at ?? a.created_at))[0]
 

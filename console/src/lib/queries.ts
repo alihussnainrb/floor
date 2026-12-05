@@ -380,8 +380,14 @@ export function useRotateClientSecret(slug: string) {
 
 // Devices -------------------------------------------------------------------------------------
 
-export function useDevices(enabled = true) {
-  return useQuery({ queryKey: keys.devices, queryFn: () => api.listDevices(), refetchInterval: 10_000, enabled })
+/** Every project's devices (staff), or (with `project`) one project's. */
+export function useDevices(enabled = true, project?: string) {
+  return useQuery({
+    queryKey: project ? [...keys.devices, 'project', project] : keys.devices,
+    queryFn: () => api.listDevices({ project }),
+    refetchInterval: 10_000,
+    enabled,
+  })
 }
 
 /**
@@ -410,15 +416,15 @@ export function usePendingDevices(enabled = true) {
   })
 }
 
-export function useDevice(id: string) {
+export function useDevice(slug: string, id: string) {
   // Presence and health change while the page is open.
-  return useQuery({ queryKey: keys.device(id), queryFn: () => api.getDevice(id), refetchInterval: 5_000 })
+  return useQuery({ queryKey: keys.device(id), queryFn: () => api.getDevice(slug, id), refetchInterval: 5_000 })
 }
 
-export function useDeviceConnection(id: string) {
+export function useDeviceConnection(slug: string, id: string) {
   return useQuery({
     queryKey: [...keys.device(id), 'connection'],
-    queryFn: () => api.deviceConnection(id),
+    queryFn: () => api.deviceConnection(slug, id),
     refetchInterval: 30_000,
   })
 }
@@ -437,25 +443,26 @@ function useDeviceMutation<V, R>(
 
 export function useApproveDevice() {
   return useDeviceMutation(
-    (d: { id: string; key_fingerprint: string }) => api.approveDevice(d.id, d.key_fingerprint),
+    (d: { id: string; project: string; key_fingerprint: string }) =>
+      api.approveDevice(d.project, d.id, d.key_fingerprint),
     { success: (d) => `${(d as Device).hardware_id} approved; it can connect now` },
   )
 }
 
 /** Revoke a device, or reject a pending one. Its confirm dialog shows a failure (no toast). */
 export function useRevokeDevice() {
-  return useDeviceMutation((v: { id: string; reject?: boolean }) => api.revokeDevice(v.id), {
+  return useDeviceMutation((v: { id: string; project: string; reject?: boolean }) => api.revokeDevice(v.project, v.id), {
     success: (d, v) =>
       `${(d as Device).hardware_id} ${(v as { reject?: boolean }).reject ? 'rejected' : 'revoked'}`,
   })
 }
 
 export function useDeleteDevice() {
-  return useDeviceMutation((id: string) => api.deleteDevice(id))
+  return useDeviceMutation((d: { id: string; project: string }) => api.deleteDevice(d.project, d.id))
 }
 
-export function useUpdateDevice(id: string) {
-  return useDeviceMutation((body: UpdateDevice) => api.updateDevice(id, body))
+export function useUpdateDevice(slug: string, id: string) {
+  return useDeviceMutation((body: UpdateDevice) => api.updateDevice(slug, id, body))
 }
 
 export function useCreateClaimCodes() {
@@ -472,6 +479,13 @@ export function useCreateClaimCodes() {
 
 export function useDatabaseServer() {
   return useQuery({ queryKey: keys.databases, queryFn: api.databaseServer, refetchInterval: 15_000 })
+}
+
+/** One project's database and cache (null when it has none), for its settings. */
+export function useProjectData(slug: string) {
+  const db = useQuery({ queryKey: [...keys.databases, 'project', slug], queryFn: () => api.database(slug) })
+  const cache = useQuery({ queryKey: [...keys.caches, 'project', slug], queryFn: () => api.cache(slug) })
+  return { db, cache }
 }
 
 export function useCacheServer() {
@@ -666,8 +680,12 @@ export function useDeleteIngestRule() {
   return useDataMutation(keys.ingest, (v: { slug: string; name: string }) => api.deleteIngestRule(v.slug, v.name))
 }
 
-export function useWebhooks() {
-  return useQuery({ queryKey: keys.webhooks, queryFn: api.webhooks, refetchInterval: 10_000 })
+export function useWebhooks(project?: string) {
+  return useQuery({
+    queryKey: project ? [...keys.webhooks, 'project', project] : keys.webhooks,
+    queryFn: () => api.webhooks(project),
+    refetchInterval: 10_000,
+  })
 }
 
 /** The latest deliveries, every project's or (with `project`) one project's. */
@@ -733,21 +751,25 @@ export function useMessages(status: string, project?: string, enabled = true) {
   })
 }
 
-export function useMessageStats() {
-  return useQuery({ queryKey: keys.messageStats, queryFn: api.messageStats, refetchInterval: 10_000 })
+export function useMessageStats(project?: string) {
+  return useQuery({
+    queryKey: [...keys.messageStats, project ?? ''],
+    queryFn: () => api.messageStats(project),
+    refetchInterval: 10_000,
+  })
 }
 
-export function useMessage(id: string | undefined) {
+export function useMessage(id: string | undefined, project?: string) {
   return useQuery({
     queryKey: keys.message(id ?? ''),
-    queryFn: () => api.message(id ?? ''),
+    queryFn: () => api.message(id ?? '', project),
     enabled: !!id,
     refetchInterval: 5_000,
   })
 }
 
-export function useTemplates() {
-  return useQuery({ queryKey: keys.templates, queryFn: api.templates })
+export function useTemplates(project?: string) {
+  return useQuery({ queryKey: [...keys.templates, project ?? ''], queryFn: () => api.templates(project) })
 }
 
 export function useEmail() {
@@ -759,8 +781,8 @@ export function useSuppressions(enabled: boolean) {
 }
 
 // Messaging mutations refresh everything under 'messaging'.
-export function useRetryMessage() {
-  return useDataMutation(keys.messaging, (id: string) => api.retryMessage(id))
+export function useRetryMessage(project?: string) {
+  return useDataMutation(keys.messaging, (id: string) => api.retryMessage(id, project))
 }
 
 export function usePutTemplate() {
@@ -807,8 +829,13 @@ export function useRemoveSuppression() {
   return useDataMutation(keys.messaging, (address: string) => api.removeSuppression(address))
 }
 
-export function useNumbers(enabled = true) {
-  return useQuery({ queryKey: keys.numbers, queryFn: api.numbers, refetchInterval: 10_000, enabled })
+export function useNumbers(enabled = true, project?: string) {
+  return useQuery({
+    queryKey: project ? [...keys.numbers, 'project', project] : keys.numbers,
+    queryFn: () => api.numbers(project),
+    refetchInterval: 10_000,
+    enabled,
+  })
 }
 
 /** Polled while linking: the QR code changes about every 20 seconds. */
@@ -904,16 +931,25 @@ export function useCronEntries() {
 
 // Media ------------------------------------------------------------------------------------
 
-export function useMediaOverview() {
-  return useQuery({ queryKey: ['media', 'overview'], queryFn: api.mediaOverview, refetchInterval: 5_000 })
+export function useMediaOverview(enabled = true) {
+  return useQuery({ queryKey: ['media', 'overview'], queryFn: api.mediaOverview, refetchInterval: 5_000, enabled })
 }
 
-export function useCameras(enabled = true) {
-  return useQuery({ queryKey: ['media', 'cameras'], queryFn: api.cameras, refetchInterval: 5_000, enabled })
+export function useCameras(enabled = true, project?: string) {
+  return useQuery({
+    queryKey: ['media', 'cameras', project ?? ''],
+    queryFn: () => api.cameras(project),
+    refetchInterval: 5_000,
+    enabled,
+  })
 }
 
-export function useViewerLeases() {
-  return useQuery({ queryKey: ['media', 'leases'], queryFn: api.viewerLeases, refetchInterval: 5_000 })
+export function useViewerLeases(project?: string) {
+  return useQuery({
+    queryKey: ['media', 'leases', project ?? ''],
+    queryFn: () => api.viewerLeases(project),
+    refetchInterval: 5_000,
+  })
 }
 
 export function useUpdateCamera() {
@@ -924,8 +960,13 @@ export function useUpdateCamera() {
 
 // Releases ---------------------------------------------------------------------------------
 
-export function useReleases(enabled = true) {
-  return useQuery({ queryKey: ['releases'], queryFn: api.releases, refetchInterval: 10_000, enabled })
+export function useReleases(enabled = true, project?: string) {
+  return useQuery({
+    queryKey: ['releases', 'list', project ?? ''],
+    queryFn: () => api.releases(project),
+    refetchInterval: 10_000,
+    enabled,
+  })
 }
 
 export function useRelease(slug: string, id: string) {
@@ -1026,8 +1067,13 @@ export function useMetricInstant(query: string) {
   })
 }
 
-export function useAlerts(enabled = true) {
-  return useQuery({ queryKey: ['alerts'], queryFn: api.alerts, refetchInterval: 10_000, enabled })
+export function useAlerts(enabled = true, project?: string) {
+  return useQuery({
+    queryKey: ['alerts', project ?? ''],
+    queryFn: () => api.alerts(project),
+    refetchInterval: 10_000,
+    enabled,
+  })
 }
 
 export function usePutAlertRule() {
@@ -1092,8 +1138,13 @@ export function useSetAdminToken() {
 
 // Deploys --------------------------------------------------------------------------------------
 
-export function useDeployments(enabled = true) {
-  return useQuery({ queryKey: ['deploys', 'list'], queryFn: () => api.deployments({ limit: 300 }), refetchInterval: 5_000, enabled })
+export function useDeployments(enabled = true, project?: string) {
+  return useQuery({
+    queryKey: ['deploys', 'list', project ?? ''],
+    queryFn: () => api.deployments({ limit: 300, project }),
+    refetchInterval: 5_000,
+    enabled,
+  })
 }
 
 export function useDeployment(slug: string, id: string) {
@@ -1107,17 +1158,34 @@ export function useDeployment(slug: string, id: string) {
 }
 
 /** One target's deployments (its history on the detail page), not the whole list. */
-export function useTargetDeployments(target: string | undefined) {
+export function useTargetDeployments(target: string | undefined, project?: string) {
   return useQuery({
-    queryKey: ['deploys', 'target', target],
-    queryFn: () => api.deployments({ target, limit: 100 }),
+    queryKey: ['deploys', 'target', target, project ?? ''],
+    queryFn: () => api.deployments({ target, limit: 100, project }),
     enabled: !!target,
     refetchInterval: 30_000,
   })
 }
 
-export function useRepos(enabled = true) {
-  return useQuery({ queryKey: ['deploys', 'repos'], queryFn: api.repos, enabled })
+export function useRepos(enabled = true, project?: string) {
+  return useQuery({ queryKey: ['deploys', 'repos', project ?? ''], queryFn: () => api.repos(project), enabled })
+}
+
+/** Several projects' repos and deployments (a project's environments), a request each. */
+export function useEnvironmentDeploys(slugs: string[]) {
+  const repos = useQueries({
+    queries: slugs.map((slug) => ({ queryKey: ['deploys', 'repos', slug], queryFn: () => api.repos(slug) })),
+    combine: (rs) => rs.flatMap((r) => r.data ?? []),
+  })
+  const deploys = useQueries({
+    queries: slugs.map((slug) => ({
+      queryKey: ['deploys', 'list', slug],
+      queryFn: () => api.deployments({ limit: 300, project: slug }),
+      refetchInterval: 5_000,
+    })),
+    combine: (rs) => rs.flatMap((r) => r.data ?? []),
+  })
+  return { repos, deploys }
 }
 
 /** The repositories the Floor GitHub App can read, for New project. */

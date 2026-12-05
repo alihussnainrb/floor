@@ -9,6 +9,30 @@ Floor's console has two kinds of people:
   own API (`/v1/projects/{slug}/…`). Their role in the team is `users.team_role`: `owner` or
   `developer`.
 
+## What a customer's session reaches
+
+floord answers a customer's request (`Principal::Member`) only when it names one of their
+team's projects: `/v1/projects/{slug}/…` for a project of their team, or a few routes of their
+own (`/auth/me`, `/projects`, `/team`, passkeys). Another team's project answers 404, like one
+that doesn't exist; everything Floor-wide (`/v1/devices`, `/v1/messages`, `/v1/alerts`, the
+server, backups, metrics) answers 403.
+
+So each Floor-wide list the console shows on a project's page has a per-project route that
+returns the same rows for that project only, and the console calls that one inside a project
+(for staff too):
+
+| Floor-wide (staff) | One project's |
+| --- | --- |
+| `/devices`, `/devices/{id}/…` | `/projects/{slug}/devices`, `/projects/{slug}/devices/{id}/…` (404 for a device of another project) |
+| `/messages`, `/messages/stats`, `/messages/{id}` | `/projects/{slug}/messages`, `…/messages/stats`, `…/messages/{id}` |
+| `/logs`, `/logs/hits` | `/projects/{slug}/logs`, `…/logs/hits` (the project filter always applies) |
+| `/alerts` | `/projects/{slug}/alerts`: its alerts and Floor's rules, without Floor's on-call contacts |
+| `/deployments`, `/repos`, `/releases`, `/templates`, `/webhooks`, `/media/cameras`, `/whatsapp/numbers` | `/projects/{slug}/…` of the same name |
+
+A customer may link a repository to a project only if their team has it linked already (a new
+environment's branch): Floor's GitHub App reads every repository it was given, so staff link a
+team's first one.
+
 ## Early access
 
 New accounts are set in **Accounts › Early access › New accounts** (`identity.signup_settings`):
@@ -47,8 +71,10 @@ no projects.
 
 ## What customers can't do yet
 
-- Use the Floor-wide pages and lists: devices, deploys, releases, messages, alerts, logs,
-  media, maps and data services are staff's until they're scoped to a team.
+- Open a project's Data pages (they show Floor's database and cache servers), WhatsApp and
+  Email (Floor's numbers and domains), Map, or Sign-in and access.
+- Silence or acknowledge an alert (that's Floor's on-call), or change alert rules.
+- Link a repository their team hasn't linked yet.
 - Invite others to their team.
 - Make access tokens or sign in the CLI.
 - Use the assistant (it works with staff's tools).

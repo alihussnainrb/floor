@@ -173,10 +173,10 @@ function Editor({ slug, kind, saved }: { slug: string; kind: Kind; saved: Messag
 
 /** Auth › Messages: what Floor sends a project's users when they sign in. */
 export function AuthMessages() {
-  const { project, loading } = useScopedProject()
-  const slug = project?.slug ?? ''
+  // The slug comes from the address, so the first render already asks for this project's own.
+  const { project, loading, slug = '' } = useScopedProject()
   const settings = useAuthSettings(slug)
-  const templates = useTemplates()
+  const templates = useTemplates(slug)
   const [picked, setPicked] = useState<string | null>(null)
   if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
   if (settings.error) return <p className="text-destructive">{errorMessage(settings.error)}</p>

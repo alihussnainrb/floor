@@ -1492,13 +1492,15 @@ export const api = {
       { email, password, remember },
       { anonymous: true },
     ),
+  /** Every project's devices (staff), or one project's. */
   listDevices: (params: { project?: string; status?: DeviceStatus } = {}) => {
     const q = new URLSearchParams()
-    if (params.project) q.set('project', params.project)
     if (params.status) q.set('status', params.status)
-    return request<Device[]>('GET', `/v1/devices${q.size ? `?${q}` : ''}`)
+    const base = params.project ? `/v1/projects/${enc(params.project)}/devices` : '/v1/devices'
+    return request<Device[]>('GET', `${base}${q.size ? `?${q}` : ''}`)
   },
-  getDevice: (id: string) => request<Device>('GET', `/v1/devices/${enc(id)}`),
+  // A device's own calls go through its project, which its team may use.
+  getDevice: (slug: string, id: string) => request<Device>('GET', deviceUrl(slug, id)),
   deviceConfig: (slug: string, hw: string) =>
     request<DeviceConfig>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/config`),
   patchDeviceConfig: (slug: string, hw: string, body: PatchConfig) =>
@@ -1507,15 +1509,15 @@ export const api = {
     request<DeviceCommand[]>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`),
   sendCommand: (slug: string, hw: string, body: SendCommand) =>
     request<DeviceCommand>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`, body),
-  deviceConnection: (id: string, hours = 24) =>
-    request<ConnectionHistory>('GET', `/v1/devices/${enc(id)}/connection?hours=${hours}`),
-  updateDevice: (id: string, body: UpdateDevice) =>
-    request<Device>('PATCH', `/v1/devices/${enc(id)}`, body),
+  deviceConnection: (slug: string, id: string, hours = 24) =>
+    request<ConnectionHistory>('GET', `${deviceUrl(slug, id)}/connection?hours=${hours}`),
+  updateDevice: (slug: string, id: string, body: UpdateDevice) =>
+    request<Device>('PATCH', deviceUrl(slug, id), body),
   /** Approve with the key fingerprint you saw: refused if the device's key changed since. */
-  approveDevice: (id: string, fingerprint: string) =>
-    request<Device>('POST', `/v1/devices/${enc(id)}/approve`, { fingerprint }),
-  revokeDevice: (id: string) => request<Device>('POST', `/v1/devices/${enc(id)}/revoke`),
-  deleteDevice: (id: string) => request<void>('DELETE', `/v1/devices/${enc(id)}`),
+  approveDevice: (slug: string, id: string, fingerprint: string) =>
+    request<Device>('POST', `${deviceUrl(slug, id)}/approve`, { fingerprint }),
+  revokeDevice: (slug: string, id: string) => request<Device>('POST', `${deviceUrl(slug, id)}/revoke`),
+  deleteDevice: (slug: string, id: string) => request<void>('DELETE', deviceUrl(slug, id)),
   listClaimCodes: (slug: string) =>
     request<ClaimCode[]>('GET', `/v1/projects/${enc(slug)}/claim-codes`),
   createClaimCodes: (slug: string, body: CreateClaimCodes) =>
@@ -1528,10 +1530,10 @@ export const api = {
     request<QuarantinedDevice[]>('GET', `/v1/projects/${enc(slug)}/quarantine`),
   enrollments: (slug: string, limit = 50) =>
     request<EnrollmentEvent[]>('GET', `/v1/projects/${enc(slug)}/enrollments?limit=${limit}`),
-  admitDevice: (id: string, groupId: string | null) =>
-    request<Device>('POST', `/v1/devices/${enc(id)}/admit`, { group_id: groupId }),
-  rejectDevice: (id: string, reason: string) =>
-    request<Device>('POST', `/v1/devices/${enc(id)}/reject`, { reason }),
+  admitDevice: (slug: string, id: string, groupId: string | null) =>
+    request<Device>('POST', `${deviceUrl(slug, id)}/admit`, { group_id: groupId }),
+  rejectDevice: (slug: string, id: string, reason: string) =>
+    request<Device>('POST', `${deviceUrl(slug, id)}/reject`, { reason }),
   certificateAuthorities: (slug: string) =>
     request<CertificateAuthority[]>('GET', `/v1/projects/${enc(slug)}/certificate-authorities`),
   createCertificateAuthority: (slug: string, body: { name: string; certificate: string; state?: CaState }) =>
@@ -1596,6 +1598,9 @@ export const api = {
       `/v1/projects/${enc(slug)}/rules/${enc(name)}/versions/${version}`,
     ),
   databaseServer: () => request<DatabaseServer>('GET', '/v1/databases'),
+  /** The project's database, or null when it has none. */
+  database: (slug: string) => orNone(request<Database>('GET', `/v1/projects/${enc(slug)}/database`)),
+  cache: (slug: string) => orNone(request<Cache>('GET', `/v1/projects/${enc(slug)}/cache`)),
   createDatabase: (slug: string, body: CreateDatabase) =>
     request<Database>('POST', `/v1/projects/${enc(slug)}/database`, body),
   updateDatabase: (slug: string, body: UpdateDatabase) =>
@@ -1636,7 +1641,8 @@ export const api = {
   setBlobRules: (slug: string, rules: BlobRule[]) =>
     request<BlobRule[]>('PUT', `/v1/projects/${enc(slug)}/blob-rules`, rules),
 
-  webhooks: () => request<WebhookEndpoint[]>('GET', '/v1/webhooks'),
+  webhooks: (project?: string) =>
+    request<WebhookEndpoint[]>('GET', project ? `/v1/projects/${enc(project)}/webhooks` : '/v1/webhooks'),
   createWebhook: (slug: string, body: CreateWebhook) =>
     request<WebhookSecret>('POST', `/v1/projects/${enc(slug)}/webhooks`, body),
   updateWebhook: (slug: string, id: string, body: UpdateWebhook) =>
@@ -1647,8 +1653,11 @@ export const api = {
     request<WebhookSecret>('POST', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}/secret`),
   testWebhook: (slug: string, id: string) =>
     request<{ delivery: string }>('POST', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}/test`),
-  deliveries: (params: { status?: DeliveryStatus; project?: string; limit?: number } = {}) =>
-    request<WebhookDelivery[]>('GET', `/v1/webhooks/deliveries${qs(params)}`),
+  deliveries: ({ project, ...params }: { status?: DeliveryStatus; project?: string; limit?: number } = {}) =>
+    request<WebhookDelivery[]>(
+      'GET',
+      project ? `/v1/projects/${enc(project)}/webhook-deliveries${qs(params)}` : `/v1/webhooks/deliveries${qs(params)}`,
+    ),
   delivery: (slug: string, id: string) =>
     request<WebhookDeliveryDetail>('GET', `/v1/projects/${enc(slug)}/webhook-deliveries/${enc(id)}`),
   redeliver: (slug: string, id: string) =>
@@ -1662,12 +1671,14 @@ export const api = {
       'POST',
       slug ? `/v1/projects/${enc(slug)}/webhook-deliveries/redeliver-failed` : '/v1/webhooks/deliveries/redeliver-failed',
     ),
-  messages: (params: { status?: string; project?: string; limit?: number } = {}) =>
-    request<Message[]>('GET', `/v1/messages${qs(params)}`),
-  messageStats: () => request<MessageStats>('GET', '/v1/messages/stats'),
-  message: (id: string) => request<MessageDetail>('GET', `/v1/messages/${enc(id)}`),
-  retryMessage: (id: string) => request<Message>('POST', `/v1/messages/${enc(id)}/retry`),
-  templates: () => request<MessageTemplate[]>('GET', '/v1/templates'),
+  messages: ({ project, ...params }: { status?: string; project?: string; limit?: number } = {}) =>
+    request<Message[]>('GET', `${messagesBase(project)}${qs(params)}`),
+  messageStats: (project?: string) => request<MessageStats>('GET', `${messagesBase(project)}/stats`),
+  message: (id: string, project?: string) => request<MessageDetail>('GET', `${messagesBase(project)}/${enc(id)}`),
+  retryMessage: (id: string, project?: string) =>
+    request<Message>('POST', `${messagesBase(project)}/${enc(id)}/retry`),
+  templates: (project?: string) =>
+    request<MessageTemplate[]>('GET', project ? `/v1/projects/${enc(project)}/templates` : '/v1/templates'),
   putTemplate: (slug: string, name: string, body: PutTemplate) =>
     request<MessageTemplate>('PUT', `/v1/projects/${enc(slug)}/templates/${enc(name)}`, body),
   deleteTemplate: (slug: string, name: string) =>
@@ -1687,7 +1698,8 @@ export const api = {
     request<void>('POST', '/v1/email/suppressions', body),
   removeSuppression: (address: string) =>
     request<void>('DELETE', `/v1/email/suppressions/${enc(address)}`),
-  numbers: () => request<WhatsappNumber[]>('GET', '/v1/whatsapp/numbers'),
+  numbers: (project?: string) =>
+    request<WhatsappNumber[]>('GET', project ? `/v1/projects/${enc(project)}/whatsapp/numbers` : '/v1/whatsapp/numbers'),
   addNumber: (body: { label: string; project?: string; purpose: string; role: 'primary' | 'backup' }) =>
     request<WhatsappNumber>('POST', '/v1/whatsapp/numbers', body),
   updateNumber: (
@@ -1737,8 +1749,10 @@ export const api = {
     request<Certificate>('POST', `/v1/gateway/certificates/${enc(hostname)}/renew`),
 
   mediaOverview: () => request<MediaOverview>('GET', '/v1/media'),
-  cameras: () => request<Camera[]>('GET', '/v1/media/cameras'),
-  viewerLeases: () => request<ViewerLease[]>('GET', '/v1/media/leases'),
+  cameras: (project?: string) =>
+    request<Camera[]>('GET', project ? `/v1/projects/${enc(project)}/media/cameras` : '/v1/media/cameras'),
+  viewerLeases: (project?: string) =>
+    request<ViewerLease[]>('GET', project ? `/v1/projects/${enc(project)}/media/leases` : '/v1/media/leases'),
   updateCamera: (slug: string, name: string, body: UpdateCamera) =>
     request<Camera>('PATCH', `/v1/projects/${enc(slug)}/media/cameras/${enc(name)}`, body),
   createLease: (slug: string, body: CreateLease) =>
@@ -1748,7 +1762,8 @@ export const api = {
   endLease: (slug: string, id: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/media/leases/${enc(id)}`),
 
-  releases: () => request<Release[]>('GET', '/v1/releases'),
+  releases: (project?: string) =>
+    request<Release[]>('GET', project ? `/v1/projects/${enc(project)}/releases` : '/v1/releases'),
   release: (slug: string, id: string) =>
     request<ReleaseDetail>('GET', `/v1/projects/${enc(slug)}/releases/${enc(id)}`),
   deleteRelease: (slug: string, id: string) =>
@@ -1769,20 +1784,27 @@ export const api = {
 
   audit: (params: AuditParams = {}) => request<AuditEvent[]>('GET', `/v1/audit${qs({ ...params })}`),
   auditActors: () => request<string[]>('GET', '/v1/audit/actors'),
-  logs: (params: LogParams) => request<LogLine[]>('GET', `/v1/logs${qs({ ...params })}`),
-  logHits: (params: LogParams) => request<LogHits>('GET', `/v1/logs/hits${qs({ ...params })}`),
+  logs: ({ project, ...params }: LogParams) =>
+    request<LogLine[]>('GET', `${logsBase(project)}${qs({ ...params })}`),
+  logHits: ({ project, ...params }: LogParams) =>
+    request<LogHits>('GET', `${logsBase(project)}/hits${qs({ ...params })}`),
   metricsRange: (query: string, minutes: number) =>
     request<PromData>('GET', `/v1/metrics/query_range${qs({ query, minutes })}`),
   metricsInstant: (query: string) => request<PromData>('GET', `/v1/metrics/query${qs({ query })}`),
-  alerts: () => request<AlertsOverview>('GET', '/v1/alerts'),
+  /** Floor's alerts, or the ones about one project (with Floor's rules, read-only). */
+  alerts: (project?: string) =>
+    request<AlertsOverview>('GET', project ? `/v1/projects/${enc(project)}/alerts` : '/v1/alerts'),
   putAlertRule: (name: string, body: PutAlertRule) =>
     request<AlertRule>('PUT', `/v1/alerts/rules/${enc(name)}`, body),
   deleteAlertRule: (name: string) => request<void>('DELETE', `/v1/alerts/rules/${enc(name)}`),
   acknowledgeAlert: (id: string) => request<Alert>('POST', `/v1/alerts/${enc(id)}/acknowledge`),
   silenceAlert: (id: string, minutes: number) =>
     request<Alert>('POST', `/v1/alerts/${enc(id)}/silence`, { minutes }),
-  deployments: (params: { limit?: number; target?: string } = {}) =>
-    request<Deployment[]>('GET', `/v1/deployments${qs(params)}`),
+  deployments: ({ project, ...params }: { limit?: number; target?: string; project?: string } = {}) =>
+    request<Deployment[]>(
+      'GET',
+      project ? `/v1/projects/${enc(project)}/deployments${qs(params)}` : `/v1/deployments${qs(params)}`,
+    ),
   deployment: (slug: string, id: string) =>
     request<DeploymentDetail>('GET', `/v1/projects/${enc(slug)}/deployments/${enc(id)}`),
   promoteDeployment: (slug: string, id: string) =>
@@ -1791,7 +1813,8 @@ export const api = {
     request<Deployment>('POST', `/v1/projects/${enc(slug)}/deployments/${enc(id)}/activate`),
   removePreviews: (slug: string, pr: number) =>
     request<{ removed: number }>('DELETE', `/v1/projects/${enc(slug)}/previews/${pr}`),
-  repos: () => request<LinkedRepo[]>('GET', '/v1/repos'),
+  repos: (project?: string) =>
+    request<LinkedRepo[]>('GET', project ? `/v1/projects/${enc(project)}/repos` : '/v1/repos'),
   githubRepositories: () => request<GithubRepositories>('GET', '/v1/github/repositories'),
   githubBranches: (repo: string) => {
     const [owner, name] = repo.split('/')
@@ -2702,6 +2725,19 @@ export interface AuthEvent {
   ip?: string | null
   at: string
 }
+
+/** A 404 as null: "there's none", not a failure. */
+const orNone = <T,>(p: Promise<T>): Promise<T | null> =>
+  p.catch((e: unknown) => {
+    if (e instanceof ApiError && e.status === 404) return null
+    throw e
+  })
+
+const logsBase = (project?: string) => (project ? `/v1/projects/${enc(project)}/logs` : '/v1/logs')
+
+const messagesBase = (project?: string) => (project ? `/v1/projects/${enc(project)}/messages` : '/v1/messages')
+
+const deviceUrl = (slug: string, id: string) => `/v1/projects/${enc(slug)}/devices/${enc(id)}`
 
 const authBase = (slug: string) => `/v1/projects/${enc(slug)}/auth`
 

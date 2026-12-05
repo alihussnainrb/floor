@@ -21,7 +21,7 @@ import { Field, Input } from '@/components/ui/input'
 import { errorMessage, type Project } from '@/lib/api'
 import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
-import { useCacheServer, useDatabaseServer, useDeleteProject, useUpdateProject } from '@/lib/queries'
+import { useDeleteProject, useProjectData, useStaff, useUpdateProject } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn, formatDate } from '@/lib/utils'
 import { hostnameError, parseHostnames } from '@/lib/validate'
@@ -246,29 +246,34 @@ function AddressesCard({ project }: { project: Project }) {
 
 /** The project's database or cache, or where to make one. */
 function DataLink({ slug, kind }: { slug: string; kind: 'database' | 'cache' }) {
-  const dbs = useDatabaseServer()
-  const caches = useCacheServer()
-  const db = dbs.data?.databases.find((d) => d.project === slug)
-  const cache = caches.data?.caches.find((c) => c.project === slug)
-  if (kind === 'database' ? dbs.isPending : caches.isPending) return <span className="text-muted-foreground">…</span>
+  const data = useProjectData(slug)
+  // The Data pages are staff's for now: a customer sees the names without the link.
+  const staff = useStaff() === true
+  const db = data.db.data
+  const cache = data.cache.data
+  if (kind === 'database' ? data.db.isPending : data.cache.isPending) return <span className="text-muted-foreground">…</span>
   const to = paths.database(slug)
-  if (kind === 'database' && db)
-    return (
-      <Link to={to} className="no-underline">
-        <Mono>{db.name}</Mono> <span className="text-muted-foreground">· role {db.role}</span>
+  const go = (children: React.ReactNode, className = 'no-underline') =>
+    staff ? (
+      <Link to={to} className={className}>
+        {children}
       </Link>
+    ) : (
+      <span>{children}</span>
+    )
+  if (kind === 'database' && db)
+    return go(
+      <>
+        <Mono>{db.name}</Mono> <span className="text-muted-foreground">· role {db.role}</span>
+      </>,
     )
   if (kind === 'cache' && cache)
-    return (
-      <Link to={to} className="no-underline">
+    return go(
+      <>
         <Mono>{cache.key_prefix}*</Mono> <span className="text-muted-foreground">· user {cache.username}</span>
-      </Link>
+      </>,
     )
-  return (
-    <Link to={to} className="text-[14px] font-medium no-underline">
-      None yet · make one in Data
-    </Link>
-  )
+  return staff ? go('None yet · make one in Data', 'text-[14px] font-medium no-underline') : <span className="text-subtle">None yet</span>
 }
 
 function SetAsideCard({ project: p }: { project: Project }) {

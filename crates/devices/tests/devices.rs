@@ -383,3 +383,158 @@ async fn pre_registered_codes_auto_approve_once(db: PgPool) {
         StatusCode::UNPROCESSABLE_ENTITY
     );
 }
+
+/// A customer of team `org`, which owns `projects`, signed in: their console session token.
+async fn customer(db: &PgPool, org: &str, projects: &[&str]) -> String {
+    let org_id = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO identity.orgs (id, slug, name) VALUES ($1, $2, $2)")
+        .bind(org_id)
+        .bind(org)
+        .execute(db)
+        .await
+        .unwrap();
+    let user_id = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.users (id, email, name, org_id, customer, team_role)
+         VALUES ($1, $2, 'Owner', $3, true, 'owner')",
+    )
+    .bind(user_id)
+    .bind(format!("owner@{org}.example.com"))
+    .bind(org_id)
+    .execute(db)
+    .await
+    .unwrap();
+    let projects: Vec<String> = projects.iter().map(|p| p.to_string()).collect();
+    sqlx::query("UPDATE core.projects SET org_id = $1 WHERE slug = ANY($2)")
+        .bind(org_id)
+        .bind(&projects)
+        .execute(db)
+        .await
+        .unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    floor_identity::sessions::create(
+        &mut conn,
+        user_id,
+        floor_identity::sessions::Kind::Console,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .token
+}
+
+async fn call_as(app: &Router, method: Method, uri: &str, token: &str, body: Value) -> (StatusCode, Value) {
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn customers_see_only_their_teams_devices(db: PgPool) {
+    let app = app(db.clone());
+    for (slug, name) in [("sl", "Street Lights"), ("wt", "Water Tanks")] {
+        floor_core::projects::create(
+            &db,
+            CreateProject {
+                slug: slug.into(),
+                name: name.into(),
+                hostnames: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let mut ids = Vec::new();
+    for (i, sim) in [Sim::new("sl", "SL-1", 11), Sim::new("wt", "WT-1", 12)]
+        .iter()
+        .enumerate()
+    {
+        let (status, body) = call(
+            &app,
+            Method::POST,
+            "/devices/claim",
+            false,
+            sim.claim(Some(&format!("code-{i}"))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        ids.push(body["device_id"].as_str().unwrap().to_owned());
+    }
+    let (mine, theirs) = (&ids[0], &ids[1]);
+    let maya = customer(&db, "lights", &["sl"]).await;
+
+    // Their project's list, and nothing of another team's or Floor-wide.
+    let (status, body) = call_as(&app, Method::GET, "/projects/sl/devices", &maya, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    assert_eq!(body[0]["id"], mine.as_str());
+    let (status, _) = call_as(&app, Method::GET, "/projects/wt/devices", &maya, json!(null)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for path in ["/devices".to_owned(), format!("/devices/{mine}")] {
+        let (status, _) = call_as(&app, Method::GET, &path, &maya, json!(null)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+
+    // Their own device, through its project.
+    let (status, device) =
+        call_as(&app, Method::GET, &format!("/projects/sl/devices/{mine}"), &maya, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{device}");
+    let (status, _) = call_as(
+        &app,
+        Method::GET,
+        &format!("/projects/sl/devices/{mine}/connection"),
+        &maya,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call_as(
+        &app,
+        Method::PATCH,
+        &format!("/projects/sl/devices/{mine}"),
+        &maya,
+        json!({ "name": "Gate 1" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "Gate 1");
+    let (status, body) = call_as(
+        &app,
+        Method::POST,
+        &format!("/projects/sl/devices/{mine}/approve"),
+        &maya,
+        json!({ "fingerprint": device["key_fingerprint"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "active");
+
+    // Another team's device: not found, whether named under their project or its own.
+    for (method, path) in [
+        (Method::GET, format!("/projects/sl/devices/{theirs}")),
+        (Method::POST, format!("/projects/sl/devices/{theirs}/approve")),
+        (Method::POST, format!("/projects/sl/devices/{theirs}/revoke")),
+        (Method::DELETE, format!("/projects/sl/devices/{theirs}")),
+        (Method::GET, format!("/projects/wt/devices/{theirs}")),
+        (Method::POST, format!("/projects/wt/devices/{theirs}/revoke")),
+    ] {
+        let (status, _) = call_as(&app, method.clone(), &path, &maya, json!(null)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    let (_, body) = call(&app, Method::GET, &format!("/devices/{theirs}"), true, json!(null)).await;
+    assert_eq!(body["status"], "pending");
+}

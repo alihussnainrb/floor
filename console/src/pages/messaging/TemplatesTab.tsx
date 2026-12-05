@@ -695,9 +695,9 @@ function NewTemplateDialog({
 }
 
 export function TemplatesTab() {
-  const templates = useTemplates()
   // On a project's page, only its own templates.
   const scoped = useProjectSlug()
+  const templates = useTemplates(scoped)
   const [picked, setPickedNow] = useState<string | null>(null)
   const [dirty, setDirty] = useState(false)
   const confirm = useConfirm()

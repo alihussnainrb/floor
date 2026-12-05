@@ -55,8 +55,8 @@ function requestFor(m: Message) {
 }
 
 function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
-  const detail = useMessage(m.id)
-  const retry = useRetryMessage()
+  const detail = useMessage(m.id, m.project ?? undefined)
+  const retry = useRetryMessage(m.project ?? undefined)
   const [copied, setCopied] = useState(false)
   const full = detail.data
   return (
@@ -211,7 +211,7 @@ export function MessageLogTab() {
   const scoped = useProjectSlug()
   const [status, setStatus] = useState('')
   const [picked, setPicked] = useState<string | null>(null)
-  const stats = useMessageStats()
+  const stats = useMessageStats(scoped)
   const messages = useMessages(status, scoped)
   const list = (messages.data ?? []).filter((m) => !scoped || m.project === scoped)
   // A picked message that leaves the list (retried out of the filter) closes the detail rather

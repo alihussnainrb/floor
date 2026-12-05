@@ -33,6 +33,8 @@ through the API. The parts:
 ```http
 GET /v1/logs?query="timed out" source:floord.webhooks&project=sl&levels=warn,error&minutes=60&limit=200
 GET /v1/logs/hits?query=…&minutes=60     # counts over time by level, and per source and level
+GET /v1/projects/{slug}/logs?query=…     # one project's lines (its team may read them)
+GET /v1/projects/{slug}/logs/hits?…
 ```
 
 - **Queries** are terms, and every one must match:
@@ -139,6 +141,7 @@ PUT    /v1/alerts/rules/{name}           # create or change; the query is tried 
 DELETE /v1/alerts/rules/{name}
 POST   /v1/alerts/{id}/acknowledge
 POST   /v1/alerts/{id}/silence           {"minutes": 60}
+GET    /v1/projects/{slug}/alerts        # its alerts and the rules, without the recipients
 ```
 
 If Floor itself is down, nothing inside it can say so: point an outside uptime check at

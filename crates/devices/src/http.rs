@@ -29,6 +29,22 @@ pub fn operator_router(state: IdentityState) -> Router {
         .route("/devices/{id}/approve", post(approve))
         .route("/devices/{id}/connection", get(connection))
         .route("/devices/{id}/revoke", post(revoke))
+        // The same, for one project: what its team's console uses. The device's id sits where
+        // realtime's routes have the hardware id (`{hw}`), since one router can't name the same
+        // place twice; each handler answers 404 for a device of another project.
+        .route("/projects/{slug}/devices", get(project_devices))
+        .route(
+            "/projects/{slug}/devices/{hw}",
+            get(project_get).patch(project_update).delete(project_delete),
+        )
+        .route("/projects/{slug}/devices/{hw}/approve", post(project_approve))
+        .route(
+            "/projects/{slug}/devices/{hw}/connection",
+            get(project_connection),
+        )
+        .route("/projects/{slug}/devices/{hw}/revoke", post(project_revoke))
+        .route("/projects/{slug}/devices/{hw}/admit", post(project_admit))
+        .route("/projects/{slug}/devices/{hw}/reject", post(project_reject))
         .route(
             "/projects/{slug}/claim-codes",
             get(list_codes).post(create_codes),
@@ -95,6 +111,103 @@ async fn update_device(
 async fn delete_device(State(s): State<IdentityState>, Path(id): Path<Uuid>) -> Result<StatusCode> {
     registry::delete(&s.db, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- One project's devices ------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct StatusParam {
+    status: Option<String>,
+}
+
+async fn project_devices(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+    Query(q): Query<StatusParam>,
+) -> Result<Json<Vec<Device>>> {
+    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    Ok(Json(
+        registry::list(&s.db, Some(&slug), q.status.as_deref()).await?,
+    ))
+}
+
+/// The device `id`, if it is `slug`'s: another project's answers like one that doesn't exist.
+async fn owned(s: &IdentityState, slug: &str, id: Uuid) -> Result<Uuid> {
+    let device = registry::get(&s.db, id).await?;
+    if device.project == slug {
+        Ok(id)
+    } else {
+        Err(floor_core::Error::not_found("device not found"))
+    }
+}
+
+async fn project_get(
+    State(s): State<IdentityState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+) -> Result<Json<Device>> {
+    let device = registry::get(&s.db, id).await?;
+    if device.project != slug {
+        return Err(floor_core::Error::not_found("device not found"));
+    }
+    Ok(Json(device))
+}
+
+async fn project_update(
+    State(s): State<IdentityState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    body: Json<UpdateDevice>,
+) -> Result<Json<Device>> {
+    update_device(State(s.clone()), Path(owned(&s, &slug, id).await?), body).await
+}
+
+async fn project_delete(
+    State(s): State<IdentityState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+) -> Result<StatusCode> {
+    delete_device(State(s.clone()), Path(owned(&s, &slug, id).await?)).await
+}
+
+async fn project_approve(
+    State(s): State<IdentityState>,
+    p: Extension<Principal>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    body: Option<Json<Option<ApproveDevice>>>,
+) -> Result<Json<Device>> {
+    approve(State(s.clone()), p, Path(owned(&s, &slug, id).await?), body).await
+}
+
+async fn project_revoke(
+    State(s): State<IdentityState>,
+    p: Extension<Principal>,
+    Path((slug, id)): Path<(String, Uuid)>,
+) -> Result<Json<Device>> {
+    revoke(State(s.clone()), p, Path(owned(&s, &slug, id).await?)).await
+}
+
+async fn project_connection(
+    State(s): State<IdentityState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    q: Query<HistoryParams>,
+) -> Result<Json<ConnectionHistory>> {
+    connection(State(s.clone()), Path(owned(&s, &slug, id).await?), q).await
+}
+
+async fn project_admit(
+    State(s): State<IdentityState>,
+    p: Extension<Principal>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    body: Option<Json<Option<AdmitDevice>>>,
+) -> Result<Json<Device>> {
+    admit(State(s.clone()), p, Path(owned(&s, &slug, id).await?), body).await
+}
+
+async fn project_reject(
+    State(s): State<IdentityState>,
+    p: Extension<Principal>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    body: Option<Json<Option<RejectDevice>>>,
+) -> Result<Json<Device>> {
+    reject(State(s.clone()), p, Path(owned(&s, &slug, id).await?), body).await
 }
 
 #[derive(serde::Deserialize)]

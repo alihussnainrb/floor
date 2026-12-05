@@ -6,7 +6,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Card } from '@/components/ui/card'
 import { type Camera, errorMessage, type ViewerLease } from '@/lib/api'
-import { useCameras, useMediaOverview, useViewerLeases } from '@/lib/queries'
+import { useCameras, useMediaOverview, useStaff, useViewerLeases } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 
 function Chip({ tone, children }: { tone: 'plain' | 'success' | 'warning' | 'neutral' | 'danger'; children: React.ReactNode }) {
@@ -112,12 +112,12 @@ function LeaseRow({ lease, labels }: { lease: ViewerLease; labels: Map<string, s
 }
 
 export function MediaCameras() {
-  const overview = useMediaOverview()
-  const cameras = useCameras()
-  const leases = useViewerLeases()
-  // The page's project; the overview counts every project's cameras, so with one set the chips
-  // count its cameras instead, like the grid.
+  // The page's project; the overview counts every project's cameras (staff's), so with one set
+  // the chips count its cameras instead, like the grid.
   const project = useProjectSlug()
+  const overview = useMediaOverview(useStaff() === true)
+  const cameras = useCameras(true, project)
+  const leases = useViewerLeases(project)
   const [watching, setWatching] = useState<string | null>(null)
 
   const all = cameras.data ?? []
@@ -139,22 +139,22 @@ export function MediaCameras() {
         <Alert tone="warning">MediaMTX isn't answering, so camera states may be out of date and nobody can watch.</Alert>
       ) : null}
 
-      {o ? (
+      {o || (project && cameras.data) ? (
         <div className="flex flex-wrap items-center gap-2">
-          <Chip tone="plain">{project ? shown.length : o.cameras} cameras</Chip>
-          <Chip tone="success">{project ? count('live') : o.live} live</Chip>
-          <Chip tone="neutral">{project ? count('idle') : o.idle} idle</Chip>
-          {(project ? count('weak') : o.weak) ? (
-            <Chip tone="warning">{project ? count('weak') : o.weak} weak signal</Chip>
+          <Chip tone="plain">{project ? shown.length : (o?.cameras ?? 0)} cameras</Chip>
+          <Chip tone="success">{project ? count('live') : (o?.live ?? 0)} live</Chip>
+          <Chip tone="neutral">{project ? count('idle') : (o?.idle ?? 0)} idle</Chip>
+          {(project ? count('weak') : (o?.weak ?? 0)) ? (
+            <Chip tone="warning">{project ? count('weak') : (o?.weak ?? 0)} weak signal</Chip>
           ) : null}
-          {(project ? count('offline') : o.offline) ? (
-            <Chip tone="danger">{project ? count('offline') : o.offline} offline</Chip>
+          {(project ? count('offline') : (o?.offline ?? 0)) ? (
+            <Chip tone="danger">{project ? count('offline') : (o?.offline ?? 0)} offline</Chip>
           ) : null}
           <span className="p-1 text-[14px] text-subtle">
-            {project ? '' : `In ${formatKbps(o.in_kbps)} · `}
-            {viewers(project ? shown.reduce((n, c) => n + c.readers, 0) : o.readers)}
-            {(project ? shown.filter((c) => c.record).length : o.recording)
-              ? ` · ${project ? shown.filter((c) => c.record).length : o.recording} recording`
+            {project ? '' : `In ${formatKbps(o?.in_kbps ?? 0)} · `}
+            {viewers(project ? shown.reduce((n, c) => n + c.readers, 0) : (o?.readers ?? 0))}
+            {(project ? shown.filter((c) => c.record).length : (o?.recording ?? 0))
+              ? ` · ${project ? shown.filter((c) => c.record).length : (o?.recording ?? 0)} recording`
               : ''}
           </span>
         </div>

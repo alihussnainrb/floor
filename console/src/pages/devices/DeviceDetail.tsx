@@ -29,7 +29,7 @@ const ROLLOUT_LABEL = { rolling: 'Rolling out', paused: 'Paused', complete: 'Com
 
 /** Releases for this kind of device in its project, newest first, and which one it runs. */
 function UpdatesCard({ device }: { device: Device }) {
-  const releases = useReleases()
+  const releases = useReleases(true, device.project)
   const mine = (releases.data ?? [])
     .filter((r) => r.project === device.project && r.target === device.kind)
     .slice(0, 6)
@@ -83,7 +83,7 @@ function UpdatesCard({ device }: { device: Device }) {
 }
 
 function DetailsCard({ device }: { device: Device }) {
-  const update = useUpdateDevice(device.id)
+  const update = useUpdateDevice(device.project, device.id)
   const [name, setName] = useState(device.name)
   const [kind, setKind] = useState(device.kind)
   const [siteValue, setSiteValue] = useState(site(device) ?? '')
@@ -129,8 +129,8 @@ function DetailsCard({ device }: { device: Device }) {
   )
 }
 
-function ConnectionCard({ id }: { id: string }) {
-  const history = useDeviceConnection(id)
+function ConnectionCard({ slug, id }: { slug: string; id: string }) {
+  const history = useDeviceConnection(slug, id)
   return (
     <Card aria-labelledby="dd-uptime" className="gap-2 px-5 py-4">
       <div className="flex flex-wrap justify-between gap-2">
@@ -153,7 +153,7 @@ function ConnectionCard({ id }: { id: string }) {
 export function DeviceDetail() {
   const { slug = '', id = '' } = useParams()
   const navigate = useNavigate()
-  const device = useDevice(id)
+  const device = useDevice(slug, id)
   const approve = useApproveDevice()
   const revoke = useRevokeDevice()
   const del = useDeleteDevice()
@@ -257,7 +257,7 @@ export function DeviceDetail() {
             <span className="text-[14px] text-subtle">{reportedAgo(d)}</span>
           </div>
           <HealthTiles device={d} />
-          <ConnectionCard id={d.id} />
+          <ConnectionCard slug={d.project} id={d.id} />
         </>
       ) : null}
 
@@ -330,7 +330,7 @@ export function DeviceDetail() {
         title={`${d.status === 'pending' ? 'Reject' : 'Revoke'} ${d.hardware_id}?`}
         description="It can't get new tokens; its current token stops working within the hour. To return, it must claim again and be approved."
         confirmLabel={d.status === 'pending' ? 'Reject device' : 'Revoke device'}
-        onConfirm={() => revoke.mutateAsync({ id: d.id, reject: d.status === 'pending' })}
+        onConfirm={() => revoke.mutateAsync({ id: d.id, project: d.project, reject: d.status === 'pending' })}
       />
       <SendCommandDialog device={d} open={commanding} onOpenChange={setCommanding} />
       <ConfirmDialog
@@ -349,7 +349,7 @@ export function DeviceDetail() {
         confirmLabel="Delete device"
         typeToConfirm={d.hardware_id}
         onConfirm={async () => {
-          await del.mutateAsync(d.id)
+          await del.mutateAsync(d)
           navigate(paths.devices(d.project), { replace: true })
         }}
       />

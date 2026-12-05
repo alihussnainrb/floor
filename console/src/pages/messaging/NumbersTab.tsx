@@ -34,10 +34,10 @@ const STATUSES = [
 const TROUBLE = ['reconnecting', 'disconnected', 'logged_out', 'banned']
 
 export function NumbersTab() {
-  const numbers = useNumbers()
-  const projects = useProjects()
   // On a project's page, only its own numbers (not unassigned ones).
   const scoped = useProjectSlug()
+  const numbers = useNumbers(true, scoped)
+  const projects = useProjects()
   const [query, setQuery] = useState('')
   const [chosen, setProject] = useState('')
   const project = scoped ?? chosen

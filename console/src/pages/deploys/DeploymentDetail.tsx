@@ -40,7 +40,7 @@ export function DeploymentDetail() {
   const { slug = '', id = '' } = useParams()
   const detail = useDeployment(slug, id)
   useDocumentTitle(detail.data ? `${detail.data.target} deployment` : 'Deployment')
-  const all = useTargetDeployments(detail.data?.target)
+  const all = useTargetDeployments(detail.data?.target, slug)
   const act = useDeployAction()
   const removePreviews = useRemovePreviews()
   const [confirm, setConfirm] = useState<{

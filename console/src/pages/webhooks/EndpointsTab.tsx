@@ -229,9 +229,9 @@ function EndpointDetail({
 }
 
 export function EndpointsTab() {
-  const endpoints = useWebhooks()
   // On a project's page, only its own endpoints.
   const scoped = useProjectSlug()
+  const endpoints = useWebhooks(scoped)
   const [picked, setPicked] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [addKey, setAddKey] = useState(0)

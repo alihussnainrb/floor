@@ -190,7 +190,7 @@ function SigningKeys() {
 
 export function ReleasesList() {
   const scoped = useProjectSlug()
-  const releases = useReleases()
+  const releases = useReleases(true, scoped)
   const [tab, setTab] = useState<TabId>('all')
   const [uploading, setUploading] = useState(false)
   const all = (releases.data ?? []).filter((r) => !scoped || r.project === scoped)

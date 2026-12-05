@@ -25,6 +25,20 @@ fn check_repo(r: &str) -> Result<String> {
     }
 }
 
+/// Whether `repository` is linked to a project of the team that owns `slug` already.
+pub async fn team_has(s: &DeploysState, slug: &str, repository: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+           SELECT 1 FROM deploys.repos r JOIN core.projects p ON p.id = r.project_id
+            WHERE lower(r.repository) = lower($2)
+              AND p.org_id = (SELECT org_id FROM core.projects WHERE slug = $1))",
+    )
+    .bind(slug)
+    .bind(repository.trim())
+    .fetch_one(&s.db)
+    .await?)
+}
+
 pub async fn link(s: &DeploysState, slug: &str, input: LinkRepo) -> Result<LinkedRepo> {
     let repository = check_repo(&input.repository)?;
     let branch = input.production_branch.trim();

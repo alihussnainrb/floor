@@ -65,6 +65,7 @@ pub fn public_router(state: NotifyState) -> Router {
 pub fn project_router(state: NotifyState) -> Router {
     Router::new()
         .route("/projects/{slug}/messages", get(list).post(send))
+        .route("/projects/{slug}/messages/stats", get(project_stats))
         .route("/projects/{slug}/messages/{id}", get(detail))
         .route("/projects/{slug}/messages/{id}/retry", post(retry))
         .route("/projects/{slug}/templates", get(project_templates))
@@ -232,6 +233,14 @@ async fn send(
         },
         Json(m),
     ))
+}
+
+async fn project_stats(
+    State(s): State<NotifyState>,
+    Path(slug): Path<String>,
+) -> Result<Json<MessageStats>> {
+    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    Ok(Json(messages::stats(&s, Some(&slug)).await?))
 }
 
 async fn detail(

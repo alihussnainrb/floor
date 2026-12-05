@@ -177,7 +177,7 @@ export function DeliveriesTab() {
   const scoped = useProjectSlug()
   const [status, setStatus] = useState<DeliveryStatus | ''>('')
   const [picked, setPicked] = useState<string | null>(null)
-  const endpoints = useWebhooks()
+  const endpoints = useWebhooks(scoped)
   const deliveries = useDeliveries(status, scoped)
   const redeliverFailed = useRedeliverFailed(scoped)
   const confirm = useConfirm()

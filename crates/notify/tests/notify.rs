@@ -535,3 +535,119 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+/// A customer of team `org`, which owns `projects`, signed in: their console session token.
+async fn customer(db: &PgPool, org: &str, projects: &[&str]) -> String {
+    let org_id = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO identity.orgs (id, slug, name) VALUES ($1, $2, $2)")
+        .bind(org_id)
+        .bind(org)
+        .execute(db)
+        .await
+        .unwrap();
+    let user_id = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.users (id, email, name, org_id, customer, team_role)
+         VALUES ($1, $2, 'Owner', $3, true, 'owner')",
+    )
+    .bind(user_id)
+    .bind(format!("owner@{org}.example.com"))
+    .bind(org_id)
+    .execute(db)
+    .await
+    .unwrap();
+    let projects: Vec<String> = projects.iter().map(|p| p.to_string()).collect();
+    sqlx::query("UPDATE core.projects SET org_id = $1 WHERE slug = ANY($2)")
+        .bind(org_id)
+        .bind(&projects)
+        .execute(db)
+        .await
+        .unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    floor_identity::sessions::create(
+        &mut conn,
+        user_id,
+        floor_identity::sessions::Kind::Console,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .token
+}
+
+async fn call_as(app: &Router, method: Method, uri: &str, token: &str) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn customers_see_only_their_teams_messages(db: PgPool) {
+    let (app, _notify, _relay) = setup(&db, false).await;
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "wt".into(),
+            name: "Water Tanks".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    // A message of Street Lights, another team's.
+    let send = json!({ "to": "crew@example.com", "template": "sl_fault_alert",
+                       "vars": { "device": "SL-GW-0217", "switch": 3 } });
+    let (status, m) = call(&app, Method::POST, "/v1/projects/sl/messages", send).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{m}");
+    let theirs = m["id"].as_str().unwrap();
+    let kim = customer(&db, "water", &["wt"]).await;
+
+    // Their project's messages, stats and templates.
+    for path in [
+        "/v1/projects/wt/messages",
+        "/v1/projects/wt/messages/stats",
+        "/v1/projects/wt/templates",
+    ] {
+        let (status, body) = call_as(&app, Method::GET, path, &kim).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+    let (_, list) = call_as(&app, Method::GET, "/v1/projects/wt/messages", &kim).await;
+    assert_eq!(list, json!([]));
+    let (_, templates) = call_as(&app, Method::GET, "/v1/projects/wt/templates", &kim).await;
+    assert_eq!(templates, json!([]));
+
+    // Another team's project and message: not found. Floor-wide lists: staff's.
+    for (method, path) in [
+        (Method::GET, "/v1/projects/sl/messages".to_owned()),
+        (Method::GET, "/v1/projects/sl/messages/stats".to_owned()),
+        (Method::GET, format!("/v1/projects/sl/messages/{theirs}")),
+        (Method::GET, format!("/v1/projects/wt/messages/{theirs}")),
+        (Method::POST, format!("/v1/projects/wt/messages/{theirs}/retry")),
+    ] {
+        let (status, _) = call_as(&app, method.clone(), &path, &kim).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    for path in [
+        "/v1/messages".to_owned(),
+        "/v1/messages/stats".to_owned(),
+        "/v1/templates".to_owned(),
+        format!("/v1/messages/{theirs}"),
+        "/v1/whatsapp/numbers".to_owned(),
+        "/v1/email".to_owned(),
+    ] {
+        let (status, _) = call_as(&app, Method::GET, &path, &kim).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+
+    // Staff see Street Lights' stats through its project too.
+    let (status, stats) = call(&app, Method::GET, "/v1/projects/sl/messages/stats", json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{stats}");
+}
