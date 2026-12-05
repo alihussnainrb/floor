@@ -663,3 +663,64 @@ async fn customers_see_only_their_teams_messages(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{stats}");
 }
+
+/// Floor's own domain (no project) is a super admin's, so it sends with DNS enforced before its
+/// records are in place, without a signature DNS doesn't vouch for (the relay signs). A project's
+/// domain still waits: its records prove the team owns it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn floors_own_domain_sends_before_its_dns(db: PgPool) {
+    let (app, notify, relay) = setup(&db, true).await;
+    let (status, d) = call(
+        &app,
+        Method::POST,
+        "/v1/email/domains",
+        json!({ "domain": "mail.floor-own.invalid" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    assert_eq!(d["dkim"], "missing");
+    assert_eq!(d["can_send"], true);
+    let (status, sender) = call(
+        &app,
+        Method::POST,
+        "/v1/email/senders",
+        json!({ "address": "no-reply@mail.floor-own.invalid", "name": "Floor" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sender}");
+    assert_eq!(sender["can_send"], true);
+
+    let (_, overview) = call(&app, Method::GET, "/v1/email", json!({})).await;
+    let can_send = |domain: &str| {
+        overview["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["domain"] == domain)
+            .unwrap()["can_send"]
+            .clone()
+    };
+    assert_eq!(can_send("mail.floor-own.invalid"), true);
+    assert_eq!(
+        can_send(DOMAIN),
+        false,
+        "a project's domain waits for its DNS"
+    );
+
+    messages::send_platform_email(
+        &notify,
+        "someone@example.com",
+        "Your link to sign in to Floor",
+        "https://floor.test/login#t=secret",
+        "(the link isn't kept)",
+        "sign-in",
+    )
+    .await
+    .unwrap();
+    let raw = relay.mail.lock().unwrap().last().unwrap().clone();
+    assert!(
+        raw.contains("From: Floor <no-reply@mail.floor-own.invalid>"),
+        "{raw}"
+    );
+    assert!(!raw.contains("DKIM-Signature"), "{raw}");
+}

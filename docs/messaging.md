@@ -103,9 +103,13 @@ records to add in Cloudflare:
 
 - **Checks**: Floor looks these up every 10 minutes (`notify.dns-checks` in the platform task
   log) and on **Check now**.
-- **Paused domains**: until SPF and DKIM pass, mail from the domain waits in the queue as
-  "paused until SPF and DKIM pass". It goes out on its own once they do. A pause doesn't use
-  up attempts.
+- **Paused domains**: until SPF and DKIM pass, mail from a project's domain waits in the queue
+  as "paused until SPF and DKIM pass". It goes out on its own once they do. A pause doesn't use
+  up attempts. The records prove the team owns the domain, so nobody sends as someone else's.
+- **Floor's own domains** (added without a project, by a super admin) send straight away: the
+  relay checks and signs them (Resend and SES won't send from a domain you haven't verified
+  with them). Floor adds its own DKIM signature once `floor._domainkey` is in DNS, and not
+  before, so mail never carries a signature that fails.
 
 ## Configuration
 
@@ -118,7 +122,10 @@ dmarc_rua = "dmarc@example.com"
 enforce_dns = true                      # default; development turns it off
 ```
 
-- **Relays**: any SMTP relay works (SES, Brevo, Zoho). Swapping one is a config change, because
+- **Resend**: `smtp_url = "smtps://resend:<API key>@smtp.resend.com:465"`, `relay = "Resend"`.
+  Resend sends from its own servers (the `send.<domain>` records it asks for), so leave
+  `spf_include` unset; any SPF record on the domain then counts.
+- **Relays**: any SMTP relay works (Resend, SES, Brevo, Zoho). Swapping one is a config change, because
   Floor does the DKIM signing itself.
 - **Without `smtp_url`**: email is off and messages stay queued.
 

@@ -106,26 +106,34 @@ function RecordBox({ r }: { r: DnsRecord }) {
 function RecordsPanel({ d, enforce }: { d: EmailDomain; enforce: boolean }) {
   const check = useCheckEmailDomain()
   const missing = d.records.filter((r) => !r.ok)
+  // Floor's own domain (no project) sends without them: the relay checks and signs it.
+  const own = d.project == null
   return (
     <section
       aria-labelledby="em-fix"
       className={cn(
         'flex min-w-0 flex-[999_1_520px] flex-col gap-2.5 rounded-xl border bg-white px-5 py-4',
-        missing.length ? 'border-destructive-border' : 'border-border',
+        missing.length && !own ? 'border-destructive-border' : 'border-border',
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 id="em-fix" className="m-0 text-base font-medium break-all">
-          {missing.length ? `Add these records for ${d.domain}` : `${d.domain} is set up`}
+          {!missing.length
+            ? `${d.domain} is set up`
+            : own
+              ? `${d.domain} is sending`
+              : `Add these records for ${d.domain}`}
         </h2>
         <Button variant="secondary" size="sm" disabled={check.isPending} onClick={() => check.mutate(d.id)}>
           {check.isPending ? 'Checking…' : 'Check now'}
         </Button>
       </div>
       <p className="m-0 text-[14px] text-subtle">
-        {missing.length
-          ? 'Add them in Cloudflare DNS. Floor checks every 10 minutes and sends from this domain once SPF and DKIM pass.'
-          : 'SPF, DKIM and DMARC are in place.'}
+        {!missing.length
+          ? 'SPF, DKIM and DMARC are in place.'
+          : own
+            ? 'It’s Floor’s own domain, so it sends now and the relay signs its mail. Add these records too if you want Floor’s own signature on it; Floor checks every 10 minutes.'
+            : 'Add them in Cloudflare DNS. Floor checks every 10 minutes and sends from this domain once SPF and DKIM pass.'}
         {d.checked_at ? ` Last checked ${formatWhen(d.checked_at)}.` : ''}
         {!enforce ? ' This floord sends regardless (DNS checks not enforced, for development).' : ''}
       </p>

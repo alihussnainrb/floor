@@ -100,8 +100,12 @@ struct DomainRow {
     senders: Vec<String>,
 }
 
-fn can_send(s: &NotifyState, spf: &str, dkim: &str) -> bool {
-    !s.email.enforce_dns || (spf == "pass" && dkim == "pass")
+/// Whether mail from a domain goes out. A project's domain waits until its SPF and DKIM pass: the
+/// records prove the team owns it, so nobody sends as a domain that isn't theirs. Floor's own
+/// domains (no project) are added by super admins and send straight away; the relay (Resend,
+/// SES) checks them too.
+fn can_send(s: &NotifyState, floor_wide: bool, spf: &str, dkim: &str) -> bool {
+    floor_wide || !s.email.enforce_dns || (spf == "pass" && dkim == "pass")
 }
 
 fn records(s: &NotifyState, r: &DomainRow) -> Vec<DnsRecord> {
@@ -142,7 +146,7 @@ fn records(s: &NotifyState, r: &DomainRow) -> Vec<DnsRecord> {
 fn to_domain(s: &NotifyState, r: DomainRow) -> EmailDomain {
     EmailDomain {
         records: records(s, &r),
-        can_send: can_send(s, &r.spf, &r.dkim),
+        can_send: can_send(s, r.project.is_none(), &r.spf, &r.dkim),
         id: r.id,
         project: r.project,
         domain: r.domain,
@@ -419,11 +423,13 @@ struct SenderRow {
     domain: String,
     spf: String,
     dkim: String,
+    floor_wide: bool,
 }
 
 pub async fn senders(s: &NotifyState) -> Result<Vec<EmailSender>> {
     let rows: Vec<SenderRow> = sqlx::query_as(
-        "SELECT s.id, p.slug AS project, s.address, s.name, d.domain, d.spf, d.dkim
+        "SELECT s.id, p.slug AS project, s.address, s.name, d.domain, d.spf, d.dkim,
+                d.project_id IS NULL AS floor_wide
          FROM notify.email_senders s JOIN notify.email_domains d ON d.id = s.domain_id
          LEFT JOIN core.projects p ON p.id = s.project_id
          ORDER BY p.slug NULLS FIRST, s.address",
@@ -433,7 +439,7 @@ pub async fn senders(s: &NotifyState) -> Result<Vec<EmailSender>> {
     Ok(rows
         .into_iter()
         .map(|r| EmailSender {
-            can_send: can_send(s, &r.spf, &r.dkim),
+            can_send: can_send(s, r.floor_wide, &r.spf, &r.dkim),
             id: r.id,
             project: r.project,
             address: r.address,
@@ -686,9 +692,12 @@ pub(crate) async fn signer(s: &NotifyState, from: &str) -> Result<Signer> {
     let key = String::from_utf8(pem)
         .map_err(|_| Error::Internal(anyhow::anyhow!("DKIM key for {domain} isn't text")))?;
     Ok(Signer {
-        can_send: can_send(s, &spf, &dkim),
+        can_send: can_send(s, project_id.is_none(), &spf, &dkim),
         domain,
-        key: Some(key),
+        // A key that isn't in DNS would add a signature that fails, so until it's published the
+        // relay's own signature (Resend, SES) is the one that counts. Development (DNS not
+        // enforced) always signs, to show the signature in Mailpit.
+        key: (dkim == "pass" || !s.email.enforce_dns).then_some(key),
     })
 }
 
