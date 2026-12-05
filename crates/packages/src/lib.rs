@@ -272,7 +272,9 @@ pub async fn list(s: &PackagesState) -> Result<Vec<Package>> {
 fn parse_registry(r: &str) -> Result<PackageRegistry> {
     match r {
         "binaries" => Ok(PackageRegistry::Binaries),
-        _ => Err(Error::not_found("Floor keeps binaries only (the floor CLI)")),
+        _ => Err(Error::not_found(
+            "Floor keeps binaries only (the floor CLI)",
+        )),
     }
 }
 

@@ -124,10 +124,7 @@ mod tests {
 
     #[test]
     fn repo_names() {
-        assert_eq!(
-            check_repo("Acme/Dashboard.git").unwrap(),
-            "acme/dashboard"
-        );
+        assert_eq!(check_repo("Acme/Dashboard.git").unwrap(), "acme/dashboard");
         assert!(check_repo("acme").is_err());
         assert!(check_repo("a/b/c").is_err());
     }

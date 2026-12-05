@@ -172,11 +172,7 @@ pub fn new(args: NewArgs) -> anyhow::Result<()> {
     }
 }
 
-fn new_backend(
-    name: &str,
-    project: &str,
-    floor_path: Option<&Path>,
-) -> anyhow::Result<()> {
+fn new_backend(name: &str, project: &str, floor_path: Option<&Path>) -> anyhow::Result<()> {
     if name.is_empty()
         || !name
             .chars()

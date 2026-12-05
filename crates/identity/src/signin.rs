@@ -1045,10 +1045,7 @@ mod tests {
 
     #[test]
     fn origins_and_hostnames() {
-        assert_eq!(
-            origin_of("https://usefloor.dev/"),
-            "https://usefloor.dev"
-        );
+        assert_eq!(origin_of("https://usefloor.dev/"), "https://usefloor.dev");
         assert_eq!(
             origin_of("http://127.0.0.1:8080/x"),
             "http://127.0.0.1:8080"
