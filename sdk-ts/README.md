@@ -170,3 +170,7 @@ bun test           # unit tests (a fake floord)
 bun run typecheck
 bun run build      # dist/
 ```
+
+## License
+
+Apache-2.0.

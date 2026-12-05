@@ -18,3 +18,7 @@ Install the CLI with `curl -fsSL https://usefloor.dev/install.sh | sh`, or
 `cargo install usefloor --features cli`.
 
 Docs: <https://usefloor.dev/docs>.
+
+## License
+
+Apache-2.0.

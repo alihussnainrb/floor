@@ -225,3 +225,7 @@ connection waits about 2 seconds for that to fail. Without `VALKEY_URL` the cach
 CI runs `cargo fmt --check`, `cargo clippy -D warnings` and the tests against the same
 Postgres image, typechecks, lints and builds the console, then builds the floord container
 image (which includes the console).
+
+## License
+
+Apache-2.0: see [LICENSE](LICENSE).

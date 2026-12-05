@@ -3,7 +3,7 @@
   "version": "0.4.1",
   "description": "Floor client for products: KV, blob storage, jobs, realtime, messages, devices, AI, media, sign-in and webhook checks.",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
     "access": "public"
