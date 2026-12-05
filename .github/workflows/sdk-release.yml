@@ -8,7 +8,7 @@ name: sdk-release
 # NPM_TOKEN secret instead; delete it after.
 #
 # Release: set the version in sdk-ts/package.json and its CHANGELOG, merge, then
-#   git tag sdk-v0.4.1 && git push origin sdk-v0.4.1
+#   git tag sdk-v0.4.2 && git push origin sdk-v0.4.2
 
 on:
   push:
@@ -47,6 +47,8 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+        working-directory: .
       - name: Check the tag against package.json
         id: check
         run: |
@@ -71,7 +73,12 @@ jobs:
           else
             pre=()
             case "$version" in *-*) pre=(--tag next) ;; esac
-            npm publish --access public "${pre[@]}"
+            # A trusted publisher allowed only to stage leaves the version for a maintainer to
+            # approve on npmjs.com (Staged Packages) or with `npm stage approve`.
+            if ! npm publish --access public "${pre[@]}"; then
+              echo "::warning::npm publish was refused; staging $version for approval instead"
+              npm stage publish --access public "${pre[@]}"
+            fi
           fi
       - name: GitHub release
         env:

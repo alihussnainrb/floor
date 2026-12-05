@@ -1,9 +1,14 @@
 {
   "name": "@usefloor/floor",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Floor client for products: KV, blob storage, jobs, realtime, messages, devices, AI, media, sign-in and webhook checks.",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alihussnainrb/floor.git",
+    "directory": "sdk-ts"
+  },
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
     "access": "public"

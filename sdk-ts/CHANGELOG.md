@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2 (2026-12-05)
+
+- Published from this repository's GitHub workflow with npm provenance, and `package.json`
+  names the repository; the code is the same as 0.4.1.
+
 ## 0.4.1 (2026-12-05)
 
 - **Renamed and moved:** the package is `@usefloor/floor`, on npmjs. Remove the
