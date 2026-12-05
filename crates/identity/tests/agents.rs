@@ -103,7 +103,7 @@ async fn form(app: &Router, uri: &str, fields: &[(&str, &str)]) -> Res {
 /// An operator (and a product user who isn't one), and the operator's console session.
 async fn seed(app: &Router) -> String {
     for (email, operator) in [
-        ("ayesha@inlights.ai", true),
+        ("ayesha@example.com", true),
         ("bilal@cta.example.pk", false),
     ] {
         let r = call(
@@ -121,7 +121,7 @@ async fn seed(app: &Router) -> String {
         Method::POST,
         "/v1/auth/login",
         None,
-        json!({ "email": "ayesha@inlights.ai", "password": PASSWORD }),
+        json!({ "email": "ayesha@example.com", "password": PASSWORD }),
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
@@ -432,7 +432,7 @@ async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
     };
     let r = login("bilal@cta.example.pk").await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
-    let r = login("ayesha@inlights.ai").await;
+    let r = login("ayesha@example.com").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
     let redirect = r.json["redirect"].as_str().unwrap().to_owned();
     let code = redirect

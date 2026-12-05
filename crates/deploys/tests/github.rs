@@ -67,25 +67,25 @@ async fn github(
         .lock()
         .unwrap()
         .push((method.to_string(), path.clone(), auth, v));
-    // Branches' files: inlights/plain is built for Floor only on staging, in a folder
+    // Branches' files: acme/plain is built for Floor only on staging, in a folder
     // (backend/floor.toml); every other repository has a floor.toml at its root.
     if path.contains("/git/trees/") {
         let tree = match path.as_str() {
-            "/repos/inlights/plain/git/trees/staging" => {
+            "/repos/acme/plain/git/trees/staging" => {
                 json!([{"path": "backend", "type": "tree"}, {"path": "backend/floor.toml", "type": "blob"}])
             }
-            "/repos/inlights/plain/git/trees/main" => {
+            "/repos/acme/plain/git/trees/main" => {
                 json!([{"path": "README.md", "type": "blob"}])
             }
             _ => json!([{"path": "floor.toml", "type": "blob"}]),
         };
         return axum::Json(json!({"tree": tree, "truncated": false})).into_response();
     }
-    if path == "/repos/inlights/plain" {
-        return axum::Json(json!({"full_name": "inlights/plain", "default_branch": "main"}))
+    if path == "/repos/acme/plain" {
+        return axum::Json(json!({"full_name": "acme/plain", "default_branch": "main"}))
             .into_response();
     }
-    if path == "/repos/inlights/plain/branches" {
+    if path == "/repos/acme/plain/branches" {
         return axum::Json(json!([
             {"name": "staging", "commit": {"sha": "b2"}},
             {"name": "main", "commit": {"sha": "a1"}},
@@ -288,9 +288,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
         Method::POST,
         &format!("/v1/projects/{slug}/repos"),
         &admin,
-        Body::from(
-            json!({"repository": "inlights/dash", "production_branch": "staging"}).to_string(),
-        ),
+        Body::from(json!({"repository": "acme/dash", "production_branch": "staging"}).to_string()),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -300,9 +298,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
         Method::POST,
         &format!("/v1/projects/{slug}/repos"),
         &admin,
-        Body::from(
-            json!({"repository": "inlights/plain", "production_branch": "main"}).to_string(),
-        ),
+        Body::from(json!({"repository": "acme/plain", "production_branch": "main"}).to_string()),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -311,7 +307,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     let (status, b) = call(
         &app,
         Method::GET,
-        "/v1/github/repositories/inlights/plain/branches",
+        "/v1/github/repositories/acme/plain/branches",
         &admin,
         Body::empty(),
     )
@@ -331,9 +327,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
         Method::POST,
         &format!("/v1/projects/{slug}/repos"),
         &admin,
-        Body::from(
-            json!({"repository": "inlights/plain", "production_branch": "staging"}).to_string(),
-        ),
+        Body::from(json!({"repository": "acme/plain", "production_branch": "staging"}).to_string()),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -344,7 +338,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
         .unwrap()
         .as_secs();
     let claims = json!({"iss": gh, "aud": AUDIENCE, "iat": now, "exp": now + 300,
-        "repository": "inlights/dash", "ref": "refs/heads/staging", "event_name": "push"});
+        "repository": "acme/dash", "ref": "refs/heads/staging", "event_name": "push"});
     let h = URL_SAFE_NO_PAD.encode(json!({"alg": "RS256", "kid": "k1"}).to_string());
     let c = URL_SAFE_NO_PAD.encode(claims.to_string());
     let sig = SigningKey::<rsa::sha2::Sha256>::new(oidc_key).sign(format!("{h}.{c}").as_bytes());
@@ -404,12 +398,12 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     // The App's JWT finds the installation; the installation token does the rest.
     let (_, _, auth, _) = calls
         .iter()
-        .find(|c| c.1 == "/repos/inlights/dash/installation")
+        .find(|c| c.1 == "/repos/acme/dash/installation")
         .expect("installation lookup");
     assert!(auth.starts_with("Bearer ey"));
     let created = calls
         .iter()
-        .find(|c| c.0 == "POST" && c.1 == "/repos/inlights/dash/check-runs")
+        .find(|c| c.0 == "POST" && c.1 == "/repos/acme/dash/check-runs")
         .expect("check run");
     assert_eq!(created.2, "Bearer ghs_test");
     assert_eq!(created.3["name"], "Floor · dash");
@@ -417,8 +411,8 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     // Reports run in the background: one check run and deployment, never two, and no
     // pull-request comment.
     let posts = |p: &str| calls.iter().filter(|c| c.0 == "POST" && c.1 == p).count();
-    assert_eq!(posts("/repos/inlights/dash/check-runs"), 1);
-    assert_eq!(posts("/repos/inlights/dash/deployments"), 1);
+    assert_eq!(posts("/repos/acme/dash/check-runs"), 1);
+    assert_eq!(posts("/repos/acme/dash/deployments"), 1);
     assert!(!calls.iter().any(|c| c.1.contains("/comments")));
     let done = calls
         .iter()
@@ -427,7 +421,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     assert_eq!(done.3["details_url"], format!("http://staging.{prod_host}"));
     let dep = calls
         .iter()
-        .find(|c| c.1 == "/repos/inlights/dash/deployments")
+        .find(|c| c.1 == "/repos/acme/dash/deployments")
         .expect("GitHub deployment");
     assert_eq!(dep.3["environment"], "Staging (dash)");
     assert_eq!(dep.3["transient_environment"], false);
@@ -443,7 +437,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
 
     // The webhook: a bad signature is refused; a closed pull request has nothing to remove.
     let payload =
-        json!({"action": "closed", "number": 4, "repository": {"full_name": "InLights/dash"}})
+        json!({"action": "closed", "number": 4, "repository": {"full_name": "Acme/dash"}})
             .to_string();
     let hook = |sig: String| {
         vec![
@@ -483,7 +477,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
 
     // Installations: removing the repo from the App forgets its installation.
     let payload = json!({"action": "removed", "installation": {"id": 77},
-        "repositories_removed": [{"full_name": "inlights/dash"}]})
+        "repositories_removed": [{"full_name": "acme/dash"}]})
     .to_string();
     let (status, _) = call(
         &app,
@@ -498,7 +492,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     let inst: Option<i64> = sqlx::query_scalar(
-        "SELECT installation_id FROM deploys.repos WHERE repository = 'inlights/dash'",
+        "SELECT installation_id FROM deploys.repos WHERE repository = 'acme/dash'",
     )
     .fetch_one(&db)
     .await
@@ -535,8 +529,8 @@ async fn listing(
             StatusCode::OK,
             json!([
                 {"id": 78, "account": {"login": "zeta", "type": "User"}},
-                {"id": 77, "account": {"login": "InLights3", "type": "Organization"},
-                 "html_url": "https://github.test/organizations/InLights3/settings/installations/77"},
+                {"id": 77, "account": {"login": "Acme", "type": "Organization"},
+                 "html_url": "https://github.test/organizations/Acme/settings/installations/77"},
             ]),
         ),
         ("POST", "/app/installations/77/access_tokens") => {
@@ -549,12 +543,12 @@ async fn listing(
         ("GET", "/installation/repositories") if auth == "Bearer ghs_77" => (
             StatusCode::OK,
             json!({"total_count": 3, "repositories": [
-                repo("InLights3/safer", true, "2026-11-01T10:00:00Z"),
-                repo("InLights3/street-lights", true, "2026-11-12T10:00:00Z"),
-                repo("InLights3/dash", false, "2026-11-10T10:00:00Z"),
+                repo("Acme/safer", true, "2026-11-01T10:00:00Z"),
+                repo("Acme/street-lights", true, "2026-11-12T10:00:00Z"),
+                repo("Acme/dash", false, "2026-11-10T10:00:00Z"),
             ]}),
         ),
-        ("GET", "/repos/InLights3/street-lights/git/trees/main") => (
+        ("GET", "/repos/Acme/street-lights/git/trees/main") => (
             StatusCode::OK,
             json!({"tree": [{"path": "floor.toml", "type": "blob"}], "truncated": false}),
         ),
@@ -672,7 +666,7 @@ async fn lists_the_apps_repositories(db: PgPool) {
     for (project, branch) in [(staging.slug.as_str(), "staging"), (slug.as_str(), "main")] {
         sqlx::query(
             "INSERT INTO deploys.repos (project_id, repository, production_branch)
-             SELECT id, 'inlights3/dash', $2 FROM core.projects WHERE slug = $1",
+             SELECT id, 'acme/dash', $2 FROM core.projects WHERE slug = $1",
         )
         .bind(project)
         .bind(branch)
@@ -708,11 +702,11 @@ async fn lists_the_apps_repositories(db: PgPool) {
     );
     let accounts = r["accounts"].as_array().unwrap();
     // By login, whatever its case.
-    assert_eq!(accounts[0]["login"], "InLights3");
+    assert_eq!(accounts[0]["login"], "Acme");
     assert_eq!(accounts[0]["kind"], "Organization");
     assert_eq!(
         accounts[0]["settings_url"],
-        "https://github.test/organizations/InLights3/settings/installations/77"
+        "https://github.test/organizations/Acme/settings/installations/77"
     );
     assert_eq!(accounts[0]["error"], Value::Null);
     // An account GitHub refuses says why, and the others still list.
@@ -731,14 +725,7 @@ async fn lists_the_apps_repositories(db: PgPool) {
         .iter()
         .map(|r| r["full_name"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        names,
-        [
-            "InLights3/street-lights",
-            "InLights3/dash",
-            "InLights3/safer"
-        ]
-    );
+    assert_eq!(names, ["Acme/street-lights", "Acme/dash", "Acme/safer"]);
     assert_eq!(repos[0]["floor_toml"], true);
     assert_eq!(repos[0]["links"], json!([]));
     assert_eq!(repos[0]["private"], true);
@@ -766,11 +753,11 @@ async fn lists_the_apps_repositories(db: PgPool) {
     assert!(inst.1.contains("per_page=100"));
     let toml = calls
         .iter()
-        .find(|c| c.1.starts_with("/repos/InLights3/street-lights/git/trees/"))
+        .find(|c| c.1.starts_with("/repos/Acme/street-lights/git/trees/"))
         .unwrap();
     assert_eq!(
         toml.1,
-        "/repos/InLights3/street-lights/git/trees/main?recursive=1"
+        "/repos/Acme/street-lights/git/trees/main?recursive=1"
     );
     assert_eq!(toml.2, "Bearer ghs_77");
     let n = calls.len();

@@ -137,7 +137,7 @@ async fn events(db: &PgPool, user: &str) -> Vec<(String, String)> {
 async fn a_link_by_email_signs_in_once(db: PgPool) {
     let outbox = Arc::new(Outbox::default());
     let app = app(db.clone(), outbox.clone(), None);
-    let id = seed(&app, "ayesha@inlights.ai", true).await;
+    let id = seed(&app, "ayesha@example.com", true).await;
     seed(&app, "customer@example.com", false).await;
 
     let r = call(&app, Method::GET, "/auth/methods", None, Value::Null).await;
@@ -147,7 +147,7 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
     );
 
     // Unknown addresses and product users get the same answer, and no email.
-    for email in ["nobody@inlights.ai", "customer@example.com"] {
+    for email in ["nobody@example.com", "customer@example.com"] {
         let r = call(
             &app,
             Method::POST,
@@ -165,12 +165,12 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
         Method::POST,
         "/auth/email-link",
         None,
-        json!({ "email": " Ayesha@InLights.ai " }),
+        json!({ "email": " Ayesha@Example.com " }),
     )
     .await;
     assert_eq!(r.status, StatusCode::ACCEPTED);
     let (to, text, kept) = outbox.0.lock().unwrap().pop().unwrap();
-    assert_eq!(to, "ayesha@inlights.ai");
+    assert_eq!(to, "ayesha@example.com");
     let token = text
         .split("http://floor.test/login#link=")
         .nth(1)
@@ -205,7 +205,7 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
     let session = r.json["token"].as_str().unwrap().to_owned();
     let me = call(&app, Method::GET, "/auth/me", Some(&session), Value::Null).await;
-    assert_eq!(me.json["user"]["email"], "ayesha@inlights.ai");
+    assert_eq!(me.json["user"]["email"], "ayesha@example.com");
 
     // Once.
     let r = call(
@@ -225,7 +225,7 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
             Method::POST,
             "/auth/email-link",
             None,
-            json!({ "email": "ayesha@inlights.ai" }),
+            json!({ "email": "ayesha@example.com" }),
         )
         .await;
     }
@@ -265,7 +265,7 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
             Method::POST,
             "/auth/email-link",
             None,
-            json!({ "email": "ayesha@inlights.ai" }),
+            json!({ "email": "ayesha@example.com" }),
         )
         .await;
     }
@@ -274,7 +274,7 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
         Method::POST,
         "/auth/email-link",
         None,
-        json!({ "email": "ayesha@inlights.ai" }),
+        json!({ "email": "ayesha@example.com" }),
     )
     .await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
@@ -381,8 +381,8 @@ impl Authenticator {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn passkeys_are_added_from_a_session_and_sign_in(db: PgPool) {
     let app = app(db.clone(), Arc::default(), None);
-    let id = seed(&app, "ayesha@inlights.ai", true).await;
-    let session = password_session(&app, "ayesha@inlights.ai").await;
+    let id = seed(&app, "ayesha@example.com", true).await;
+    let session = password_session(&app, "ayesha@example.com").await;
 
     // Passkeys belong to an account: not the admin token.
     let r = call(
@@ -487,7 +487,7 @@ async fn passkeys_are_added_from_a_session_and_sign_in(db: PgPool) {
         Value::Null,
     )
     .await;
-    assert_eq!(me.json["user"]["email"], "ayesha@inlights.ai");
+    assert_eq!(me.json["user"]["email"], "ayesha@example.com");
 
     // Replaying it fails (the challenge is gone), and so does a wrong key.
     let r = call(&app, Method::POST, "/auth/passkey/login", None, assertion).await;
@@ -634,11 +634,11 @@ async fn github_round(app: &Router, code: &str) -> String {
 async fn github_links_by_verified_email_then_by_account(db: PgPool) {
     let url = fake_github(json!([
         { "email": "someone@else.com", "verified": true, "primary": true },
-        { "email": "Ayesha@InLights.ai", "verified": true, "primary": false },
+        { "email": "Ayesha@Example.com", "verified": true, "primary": false },
     ]))
     .await;
     let app = app(db.clone(), Arc::default(), Some(url));
-    let id = seed(&app, "ayesha@inlights.ai", true).await;
+    let id = seed(&app, "ayesha@example.com", true).await;
 
     let methods = call(&app, Method::GET, "/auth/methods", None, Value::Null).await;
     assert_eq!(methods.json["github"], true);
@@ -658,7 +658,7 @@ async fn github_links_by_verified_email_then_by_account(db: PgPool) {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
-    assert_eq!(r.json["user"]["email"], "ayesha@inlights.ai");
+    assert_eq!(r.json["user"]["email"], "ayesha@example.com");
     // Kept signed in, as asked at the start.
     let days = (time::OffsetDateTime::parse(
         r.json["expires_at"].as_str().unwrap(),
@@ -680,7 +680,7 @@ async fn github_links_by_verified_email_then_by_account(db: PgPool) {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 
     // Linked now: it holds even after the email changes on Floor.
-    sqlx::query("UPDATE identity.users SET email = 'ayesha.khan@inlights.ai' WHERE id = $1::uuid")
+    sqlx::query("UPDATE identity.users SET email = 'ayesha.khan@example.com' WHERE id = $1::uuid")
         .bind(&id)
         .execute(&db)
         .await
@@ -694,7 +694,7 @@ async fn github_links_by_verified_email_then_by_account(db: PgPool) {
         json!({ "code": param(&back, "github") }),
     )
     .await;
-    assert_eq!(r.json["user"]["email"], "ayesha.khan@inlights.ai");
+    assert_eq!(r.json["user"]["email"], "ayesha.khan@example.com");
 
     // GitHub refusing the code comes back as an error on the sign-in page.
     let back = github_round(&app, "bad").await;
@@ -725,11 +725,11 @@ async fn github_links_by_verified_email_then_by_account(db: PgPool) {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn github_without_a_matching_operator_is_refused(db: PgPool) {
     let url = fake_github(json!([
-        { "email": "ayesha@inlights.ai", "verified": false, "primary": true },
+        { "email": "ayesha@example.com", "verified": false, "primary": true },
     ]))
     .await;
     let app = app(db, Arc::default(), Some(url));
-    seed(&app, "ayesha@inlights.ai", true).await;
+    seed(&app, "ayesha@example.com", true).await;
     let back = github_round(&app, "good").await;
     assert!(back.contains("#error=No%20Floor%20operator"), "{back}");
 }

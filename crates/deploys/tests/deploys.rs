@@ -278,11 +278,11 @@ async fn sites_environments_and_rollback(db: PgPool) {
         Method::POST,
         &format!("/v1/projects/{slug}/repos"),
         ADMIN,
-        Some(json!({"repository": "InLights/Dash", "production_branch": "main"})),
+        Some(json!({"repository": "Acme/Dash", "production_branch": "main"})),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{r}");
-    let on_main = github.token(json!({"repository": "inlights/dash", "ref": "refs/heads/main", "event_name": "push", "run_id": "42"}));
+    let on_main = github.token(json!({"repository": "acme/dash", "ref": "refs/heads/main", "event_name": "push", "run_id": "42"}));
     let (status, t) = call(
         &app,
         Method::POST,
@@ -301,8 +301,8 @@ async fn sites_environments_and_rollback(db: PgPool) {
         ("refs/heads/feature", "push"),
         ("refs/heads/main", "pull_request"),
     ] {
-        let tok = github
-            .token(json!({"repository": "inlights/dash", "ref": git_ref, "event_name": event}));
+        let tok =
+            github.token(json!({"repository": "acme/dash", "ref": git_ref, "event_name": event}));
         let (status, r) = call(
             &app,
             Method::POST,
@@ -314,7 +314,7 @@ async fn sites_environments_and_rollback(db: PgPool) {
         assert_eq!(status, StatusCode::FORBIDDEN, "{git_ref} {event}: {r}");
     }
     // Wrong audience, unlinked repo, forged signature: refused.
-    let wrong_aud = github.token(json!({"repository": "inlights/dash", "aud": "https://elsewhere", "ref": "refs/heads/main", "event_name": "push"}));
+    let wrong_aud = github.token(json!({"repository": "acme/dash", "aud": "https://elsewhere", "ref": "refs/heads/main", "event_name": "push"}));
     let (status, _) = call(
         &app,
         Method::POST,
@@ -376,7 +376,7 @@ async fn sites_environments_and_rollback(db: PgPool) {
         Some(json!({"target": target, "environment": "production", "branch": "main", "commit": "aaaaaaa1", "message": "first"}))).await;
     assert_eq!(status, StatusCode::CREATED, "{d1}");
     assert_eq!(d1["status"], "pending");
-    assert_eq!(d1["created_by"], "github inlights/dash");
+    assert_eq!(d1["created_by"], "github acme/dash");
     let id1 = d1["id"].as_str().unwrap().to_owned();
     let (status, d) = upload(
         &app,
@@ -479,7 +479,7 @@ async fn sites_environments_and_rollback(db: PgPool) {
         Method::POST,
         &format!("/v1/projects/{stage}/repos"),
         ADMIN,
-        Some(json!({"repository": "inlights/dash", "production_branch": "staging"})),
+        Some(json!({"repository": "acme/dash", "production_branch": "staging"})),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{r}");
@@ -489,13 +489,13 @@ async fn sites_environments_and_rollback(db: PgPool) {
         Method::POST,
         &format!("/v1/projects/{stage}/repos"),
         ADMIN,
-        Some(json!({"repository": "inlights/dash", "production_branch": "main"})),
+        Some(json!({"repository": "acme/dash", "production_branch": "main"})),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     // A run on staging asks for the project in floor.toml and gets the staging one.
     let on_staging = github.token(
-        json!({"repository": "inlights/dash", "ref": "refs/heads/staging", "event_name": "push"}),
+        json!({"repository": "acme/dash", "ref": "refs/heads/staging", "event_name": "push"}),
     );
     let (status, t) = call(
         &app,

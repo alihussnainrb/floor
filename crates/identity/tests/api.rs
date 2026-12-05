@@ -111,7 +111,7 @@ async fn operator_bootstrap_and_sign_in(db: PgPool) {
         "/users",
         Some(ADMIN),
         Some(json!({
-            "email": " Ayesha@InLights.ai ",
+            "email": " Ayesha@Example.com ",
             "name": "Ayesha Khan",
             "org": "inlights",
             "operator": true,
@@ -121,16 +121,16 @@ async fn operator_bootstrap_and_sign_in(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let user: User = serde_json::from_value(body).unwrap();
-    assert_eq!(user.email, "ayesha@inlights.ai");
+    assert_eq!(user.email, "ayesha@example.com");
     assert_eq!(user.org.unwrap().slug, "inlights");
     assert!(user.has_password);
 
-    let (status, _) = login(&app, "ayesha@inlights.ai", "wrong password!!").await;
+    let (status, _) = login(&app, "ayesha@example.com", "wrong password!!").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _) = login(&app, "nobody@inlights.ai", "correct horse battery").await;
+    let (status, _) = login(&app, "nobody@example.com", "correct horse battery").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    let (status, body) = login(&app, "AYESHA@inlights.ai", "correct horse battery").await;
+    let (status, body) = login(&app, "AYESHA@example.com", "correct horse battery").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let session: LoginResponse = serde_json::from_value(body).unwrap();
     assert!(session.token.starts_with("fls_"));
@@ -138,7 +138,7 @@ async fn operator_bootstrap_and_sign_in(db: PgPool) {
     let (status, body) = call(&app, Method::GET, "/auth/me", Some(&session.token), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["kind"], "user");
-    assert_eq!(body["user"]["email"], "ayesha@inlights.ai");
+    assert_eq!(body["user"]["email"], "ayesha@example.com");
     assert!(body["user"]["last_sign_in_at"].is_string());
 
     // The session works on core routes too, and logout ends it.
@@ -383,8 +383,8 @@ async fn roles_must_be_defined_by_the_project(db: PgPool) {
 async fn disabling_signs_out_and_operators_cannot_lock_themselves_out(db: PgPool) {
     let app = app(db.clone());
     for (email, name) in [
-        ("a@inlights.ai", "A Operator"),
-        ("b@inlights.ai", "B Operator"),
+        ("a@example.com", "A Operator"),
+        ("b@example.com", "B Operator"),
     ] {
         call(
             &app,
@@ -395,8 +395,8 @@ async fn disabling_signs_out_and_operators_cannot_lock_themselves_out(db: PgPool
         )
         .await;
     }
-    let (_, a) = login(&app, "a@inlights.ai", "password for tests").await;
-    let (_, b) = login(&app, "b@inlights.ai", "password for tests").await;
+    let (_, a) = login(&app, "a@example.com", "password for tests").await;
+    let (_, b) = login(&app, "b@example.com", "password for tests").await;
     let a_token = a["token"].as_str().unwrap();
     let a_id = a["user"]["id"].as_str().unwrap();
     let b_token = b["token"].as_str().unwrap();
@@ -424,7 +424,7 @@ async fn disabling_signs_out_and_operators_cannot_lock_themselves_out(db: PgPool
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, _) = call(&app, Method::GET, "/users", Some(b_token), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _) = login(&app, "b@inlights.ai", "password for tests").await;
+    let (status, _) = login(&app, "b@example.com", "password for tests").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // A reset link for a disabled user is refused; re-enable, then it works.
@@ -461,9 +461,9 @@ async fn disabling_signs_out_and_operators_cannot_lock_themselves_out(db: PgPool
 async fn repeated_wrong_passwords_are_throttled(db: PgPool) {
     let app = app(db);
     for _ in 0..10 {
-        let (status, _) = login(&app, "target@inlights.ai", "not the password").await;
+        let (status, _) = login(&app, "target@example.com", "not the password").await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
-    let (status, body) = login(&app, "target@inlights.ai", "not the password").await;
+    let (status, body) = login(&app, "target@example.com", "not the password").await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
 }

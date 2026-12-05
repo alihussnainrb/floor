@@ -51,10 +51,10 @@ CREATE TABLE mapsd.usage_daily (key_id uuid NOT NULL, day date NOT NULL, class t
     count bigint NOT NULL DEFAULT 0, errors bigint NOT NULL DEFAULT 0, limited bigint NOT NULL DEFAULT 0,
     PRIMARY KEY (key_id, day, class));
 
-INSERT INTO mapsd.products (id, name) VALUES ('maps', 'Inlights Maps'), ('traffic', 'Smart Traffic'), ('safer', 'Safer');
+INSERT INTO mapsd.products (id, name) VALUES ('maps', 'Acme Maps'), ('traffic', 'Smart Traffic'), ('safer', 'Safer');
 INSERT INTO mapsd.keys (id, product_id, name, kind, prefix, hash, origins, rpm, created_by) VALUES
     ('0193a1b2-0000-7000-8000-000000000001', 'traffic', 'portal', 'browser', 'ilm_b_AbCd…',
-     sha256('ilm_b_AbCdEfGhIjKlMnOpQrStUvWxYz012345'::bytea), '{https://*.inlights.ai}', 3000, 'ali');
+     sha256('ilm_b_AbCdEfGhIjKlMnOpQrStUvWxYz012345'::bytea), '{https://*.example.com}', 3000, 'ali');
 INSERT INTO mapsd.layers (id, owner_product, name, geometry_type, style) VALUES
     ('traffic.junctions', 'traffic', 'Junctions', 'point', '{"icon": "junction", "minzoom": 12, "draw": "pie"}');
 INSERT INTO mapsd.features (layer_id, external_id, geom, name, status, live, live_at) VALUES

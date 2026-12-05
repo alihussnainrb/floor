@@ -53,14 +53,14 @@ async fn project_lifecycle(db: PgPool) {
         Some(json!({
             "slug": "sl",
             "name": "Street Lights",
-            "hostnames": ["Street-Lights.inlights.ai.", "street-lights.inlights.ai"]
+            "hostnames": ["Street-Lights.example.com.", "street-lights.example.com"]
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let created: Project = serde_json::from_value(body).unwrap();
     assert_eq!(created.slug, "sl");
-    assert_eq!(created.hostnames, vec!["street-lights.inlights.ai"]);
+    assert_eq!(created.hostnames, vec!["street-lights.example.com"]);
 
     let (status, body) = call(&app, Method::GET, "/projects", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -71,13 +71,13 @@ async fn project_lifecycle(db: PgPool) {
         &app,
         Method::PATCH,
         "/projects/sl",
-        Some(json!({ "name": "Smart Street Lights", "hostnames": ["sl.inlights.ai"] })),
+        Some(json!({ "name": "Smart Street Lights", "hostnames": ["sl.example.com"] })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let updated: Project = serde_json::from_value(body).unwrap();
     assert_eq!(updated.name, "Smart Street Lights");
-    assert_eq!(updated.hostnames, vec!["sl.inlights.ai"]);
+    assert_eq!(updated.hostnames, vec!["sl.example.com"]);
     assert!(updated.updated_at >= created.updated_at);
     assert_eq!(updated.color, None);
 
@@ -103,7 +103,7 @@ async fn project_lifecycle(db: PgPool) {
     assert_eq!(staging.parent.as_deref(), Some("sl"));
     assert_eq!(staging.environment, "staging");
     assert_eq!(staging.name, "Street lights");
-    assert_eq!(staging.hostnames, vec!["staging.sl.inlights.ai"]);
+    assert_eq!(staging.hostnames, vec!["staging.sl.example.com"]);
     let (status, _) = env(json!({ "name": "staging" })).await;
     assert_eq!(status, StatusCode::CONFLICT, "one staging per project");
     let (status, _) = env(json!({ "name": "production" })).await;
@@ -142,7 +142,7 @@ async fn conflicts_and_validation(db: PgPool) {
         &app,
         Method::POST,
         "/projects",
-        Some(create("sac", "a.inlights.ai")),
+        Some(create("sac", "a.example.com")),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -151,7 +151,7 @@ async fn conflicts_and_validation(db: PgPool) {
         &app,
         Method::POST,
         "/projects",
-        Some(create("sac", "b.inlights.ai")),
+        Some(create("sac", "b.example.com")),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -161,14 +161,14 @@ async fn conflicts_and_validation(db: PgPool) {
         &app,
         Method::POST,
         "/projects",
-        Some(create("stc", "a.inlights.ai")),
+        Some(create("stc", "a.example.com")),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = call(&app, Method::GET, "/projects/stc", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    for bad in [create("S", "c.inlights.ai"), create("ok", "not a host")] {
+    for bad in [create("S", "c.example.com"), create("ok", "not a host")] {
         let (status, body) = call(&app, Method::POST, "/projects", Some(bad)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }

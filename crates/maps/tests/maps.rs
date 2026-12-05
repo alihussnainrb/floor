@@ -242,7 +242,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
     let mut secrets = std::collections::HashMap::new();
     for (name, kind, origins) in [
         ("backend", "server", json!([])),
-        ("portal", "browser", json!(["https://*.inlights.ai"])),
+        ("portal", "browser", json!(["https://*.example.com"])),
         ("public", "public", json!(["*"])),
     ] {
         let (status, r) = call(
@@ -284,7 +284,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
         &app,
         req(Method::GET, "/v1/layers")
             .key(server)
-            .origin("https://x.inlights.ai"),
+            .origin("https://x.example.com"),
     )
     .await;
     assert_eq!(
@@ -299,7 +299,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
         &app,
         req(Method::PUT, "/v1/layers/traffic.junctions")
             .key(browser)
-            .origin("https://portal.inlights.ai")
+            .origin("https://portal.example.com")
             .json(layer.clone()),
     )
     .await;
@@ -353,7 +353,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
         .oneshot(
             req(Method::GET, "/v1/live?layers=traffic.junctions")
                 .key(browser)
-                .origin("https://portal.inlights.ai")
+                .origin("https://portal.example.com")
                 .build(),
         )
         .await
@@ -480,7 +480,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
         &app,
         req(Method::GET, "/v1/features?layers=traffic.junctions")
             .key(browser)
-            .origin("https://portal.inlights.ai"),
+            .origin("https://portal.example.com"),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{r}");
@@ -568,13 +568,13 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
     let (status, headers, body) = send(
         &app,
         req(Method::GET, &format!("/v1/k/{browser}/style.json"))
-            .origin("https://portal.inlights.ai"),
+            .origin("https://portal.example.com"),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         headers[header::ACCESS_CONTROL_ALLOW_ORIGIN],
-        "https://portal.inlights.ai"
+        "https://portal.example.com"
     );
     let style: Value = serde_json::from_slice(&body).unwrap();
     let base = format!("http://{HOST}/v1/k/{browser}");
@@ -619,7 +619,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
     let sprite_path = sprite.strip_prefix(&format!("http://{HOST}")).unwrap();
     let (status, headers, body) = send(
         &app,
-        req(Method::GET, &format!("{sprite_path}@2x.json")).origin("https://portal.inlights.ai"),
+        req(Method::GET, &format!("{sprite_path}@2x.json")).origin("https://portal.example.com"),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -637,7 +637,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
             Method::GET,
             &format!("/v1/k/{browser}/fonts/Noto%20Sans%20Regular/0-255.pbf"),
         )
-        .origin("https://portal.inlights.ai"),
+        .origin("https://portal.example.com"),
     )
     .await;
     assert_eq!(
@@ -678,7 +678,7 @@ async fn keys_layers_things_live_and_the_basemap(db: PgPool) {
         &app,
         req(Method::GET, "/v1/data/lights.json")
             .key(browser)
-            .origin("https://portal.inlights.ai"),
+            .origin("https://portal.example.com"),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
