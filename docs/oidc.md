@@ -4,7 +4,7 @@ Floor is a standard OpenID Connect provider. A product (Smart Access Control, Sm
 street-lights, …) stops storing passwords: it sends users to Floor, gets back signed tokens,
 and checks the user's role in its own project.
 
-- Issuer: floord's `server.public_url`, e.g. `https://floor.inlights.ai` (dev:
+- Issuer: floord's `server.public_url`, e.g. `https://usefloor.dev` (dev:
   `http://127.0.0.1:8080`).
 - Discovery: `{issuer}/.well-known/openid-configuration`
 - Keys: `{issuer}/.well-known/jwks.json` (ES256)
@@ -16,15 +16,15 @@ In the console: **Projects → your project → Sign-in clients → Add client**
 ```bash
 floor roles set sl "admin=Manages gateways and schedules" "viewer=Read-only dashboard"
 floor clients create sl sl-dashboard --name "Street Lights dashboard" --kind web \
-  --redirect https://street-lights.inlights.ai/auth/callback \
-  --logout-redirect https://street-lights.inlights.ai/
+  --redirect https://street-lights.example.com/auth/callback \
+  --logout-redirect https://street-lights.example.com/
 floor clients create sl sl-backend --name "Street Lights API" --kind service   # prints a secret once
 ```
 
 | Kind | Used by | Flow |
 |---|---|---|
 | `web` | Browser dashboards | Authorization code + PKCE (no secret) |
-| `native` | Expo / mobile apps | Authorization code + PKCE; custom-scheme redirects (`inlights-sl://…`) allowed |
+| `native` | Expo / mobile apps | Authorization code + PKCE; custom-scheme redirects (`myapp://…`) allowed |
 | `service` | Product backends calling other services | Client credentials with the secret |
 
 Users need a role in the project (Identity → user → Project roles) to sign in to it. Users
@@ -38,7 +38,7 @@ with no role there are refused on the sign-in page.
 
    ```
    {issuer}/oauth/authorize?client_id=sl-dashboard
-     &redirect_uri=https://street-lights.inlights.ai/auth/callback
+     &redirect_uri=https://street-lights.example.com/auth/callback
      &response_type=code&scope=openid%20profile%20email
      &state=…&nonce=…&code_challenge=…&code_challenge_method=S256
    ```
@@ -52,7 +52,7 @@ with no role there are refused on the sign-in page.
    ```bash
    curl -X POST {issuer}/oauth/token \
      -d grant_type=authorization_code -d code=… -d client_id=sl-dashboard \
-     -d redirect_uri=https://street-lights.inlights.ai/auth/callback -d code_verifier=…
+     -d redirect_uri=https://street-lights.example.com/auth/callback -d code_verifier=…
    ```
 
    Response: `access_token` and `id_token` (both ES256 JWTs, 15 minutes), `refresh_token`
@@ -62,7 +62,7 @@ with no role there are refused on the sign-in page.
    refresh token revokes the whole chain (the user has to sign in again).
 5. Sign out: clear your own session, revoke the refresh token at `{issuer}/oauth/revoke`
    (`token=…&client_id=…`), then send the browser to
-   `{issuer}/oauth/logout?client_id=sl-dashboard&post_logout_redirect_uri=https://street-lights.inlights.ai/`
+   `{issuer}/oauth/logout?client_id=sl-dashboard&post_logout_redirect_uri=https://street-lights.example.com/`
    to end Floor's SSO session too.
 
 Any certified OIDC client library works (`openid-client`, `oauth4webapi`, `expo-auth-session`);
@@ -76,7 +76,7 @@ Verify access tokens locally against the JWKS; no call to Floor per request. Wit
 ```ts
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 
-const ISSUER = process.env.FLOOR_ISSUER! // e.g. https://floor.inlights.ai
+const ISSUER = process.env.FLOOR_ISSUER! // e.g. https://usefloor.dev
 const jwks = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`))
 
 export async function requireUser(authorization: string | undefined) {

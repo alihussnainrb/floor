@@ -85,7 +85,7 @@ export function decodeJwt<T = Record<string, unknown>>(jwt: string): T {
  * Floor account across products.
  *
  * ```ts
- * const auth = new FloorSignIn({ issuer: 'https://floor.inlights.ai', clientId: 'sl-dashboard', redirectUri: location.origin + '/callback' })
+ * const auth = new FloorSignIn({ issuer: 'https://usefloor.dev', clientId: 'sl-dashboard', redirectUri: location.origin + '/callback' })
  * await auth.signIn()                     // on the sign-in button
  * const tokens = await auth.handleRedirect() // on /callback
  * ```

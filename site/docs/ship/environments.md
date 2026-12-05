@@ -16,7 +16,7 @@ An environment is a project of its own under the main one: `sac-staging` for `sa
 
 Nothing in it touches production. A backend reads which one it runs in from `FLOOR_ENVIRONMENT` (`production`, `staging`) and `FLOOR_PROJECT` (`sac-staging`), or from `cx.project()`.
 
-Each environment is linked to one branch, and a push to that branch deploys it. A branch deploys one environment only. Its addresses are made with it: each of the project's addresses as `<environment>.<address>`, so `access-control.inlights.ai/api` serves at `staging.access-control.inlights.ai/api`. `floor.toml` keeps naming production's addresses; Floor maps each target to the environment's own.
+Each environment is linked to one branch, and a push to that branch deploys it. A branch deploys one environment only. Its addresses are made with it: each of the project's addresses as `<environment>.<address>`, so `access-control.example.com/api` serves at `staging.access-control.example.com/api`. `floor.toml` keeps naming production's addresses; Floor maps each target to the environment's own.
 
 An environment runs only what it deploys. Delete one you don't need from Settings › Environments (delete its database and cache first).
 
@@ -34,12 +34,12 @@ This makes the project `sac-staging`, with `staging.` in front of each of `sac`'
 
 ## 2. Point DNS at Floor
 
-Add a DNS record for each new address (`staging.access-control.inlights.ai`) pointing at Floor's server, like production's. The gateway gets the certificates itself once the name resolves.
+Add a DNS record for each new address (`staging.access-control.example.com`) pointing at Floor's server, like production's. The gateway gets the certificates itself once the name resolves.
 
 ## 3. Link the branch
 
 ```bash
-floor deployments link sac-staging inlights3/smart-access-control --branch staging
+floor deployments link sac-staging acme/access-control --branch staging
 ```
 
 Then list the branch in the workflow's `push` trigger, so a push to it runs the deploy:
@@ -62,7 +62,7 @@ floor secrets set sac-staging GATE_VENDOR_TOKEN          # reads the value from 
 floor db create sac-staging
 floor roles set sac-staging "admin=Runs the site" "guard=Works the gates"
 floor clients create sac-staging sac-dashboard-staging --name "SAC dashboard (staging)" --kind web \
-  --redirect https://staging.access-control.inlights.ai/auth/callback
+  --redirect https://staging.access-control.example.com/auth/callback
 ```
 
 Client ids are global, so the staging dashboard needs its own (`sac-dashboard-staging`). See [Sign-in](/docs/services/sign-in) for roles and clients.
@@ -73,7 +73,7 @@ Client ids are global, so the staging dashboard needs its own (`sac-dashboard-st
 git push origin staging
 ```
 
-The run's log starts with `Signed in as inlights3/smart-access-control, deploying to sac-staging`. From your machine, `floor deploy --env staging` does the same with your own sign-in.
+The run's log starts with `Signed in as acme/access-control, deploying to sac-staging`. From your machine, `floor deploy --env staging` does the same with your own sign-in.
 
 In the console, the environment picker beside the project's name switches between production and each environment. An environment's pages carry a striped strip across the top, so you can tell them apart.
 

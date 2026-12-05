@@ -51,7 +51,7 @@ floor devices revoke sac/GATE-07      # no new tokens; it's disconnected from MQ
 **Claim** once, and again after a factory reset:
 
 ```http
-POST https://floor.inlights.ai/v1/devices/claim
+POST https://usefloor.dev/v1/devices/claim
 Content-Type: application/json
 
 {
@@ -75,12 +75,12 @@ Content-Type: application/json
 
 ```json
 header:  { "alg": "ES256", "typ": "JWT" }
-payload: { "iss": "sac/GATE-07", "aud": "https://floor.inlights.ai/v1/devices/token",
+payload: { "iss": "sac/GATE-07", "aud": "https://usefloor.dev/v1/devices/token",
            "iat": <now>, "exp": <now + 120> }
 ```
 
 ```http
-POST https://floor.inlights.ai/v1/devices/token
+POST https://usefloor.dev/v1/devices/token
 Content-Type: application/json
 
 { "assertion": "<jwt>", "firmware_version": "3.0.11" }
@@ -102,7 +102,7 @@ A `403` means the device is still waiting for approval or was revoked: retry eve
 **Connect to MQTT** with username `mqtt_username` and password `access_token`:
 
 - MQTT over TLS on port 8883 of Floor's MQTT host;
-- or MQTT over WebSocket at `wss://floor.inlights.ai/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
+- or MQTT over WebSocket at `wss://usefloor.dev/mqtt` (subprotocol `mqtt`), for devices that can only reach HTTPS.
 
 The broker closes the connection when the token expires, so fetch a new token a few minutes before `expires_in` runs out and reconnect with it.
 

@@ -39,7 +39,7 @@ pub struct MediaConfig {
     /// MediaMTX's control API, e.g. `http://127.0.0.1:9997`.
     pub api_url: String,
     /// Where viewers reach MediaMTX's WebRTC (WHEP) endpoints: a gateway `media` route, e.g.
-    /// `https://media.inlights.ai`.
+    /// `https://media.example.com`.
     pub whep_base: String,
     /// MediaMTX's RTSP listener as floord reaches it, for snapshots: `rtsp://127.0.0.1:8554`.
     pub rtsp_url: String,

@@ -48,10 +48,10 @@ const PROMPTS_PER_WINDOW: u32 = 100;
 /// How operators may sign in besides a password.
 #[derive(Debug, Clone)]
 pub struct SignInConfig {
-    /// The passkeys' relying party: the console's hostname (`floor.inlights.ai`). Passkeys
+    /// The passkeys' relying party: the console's hostname (`usefloor.dev`). Passkeys
     /// made for one hostname don't work on another.
     pub rp_id: String,
-    /// Where the console runs (`https://floor.inlights.ai`): passkeys are accepted from these
+    /// Where the console runs (`https://usefloor.dev`): passkeys are accepted from these
     /// pages only, and emailed links and GitHub send people back to them.
     pub origins: Vec<String>,
     pub github: Option<GithubSignIn>,
@@ -1046,17 +1046,17 @@ mod tests {
     #[test]
     fn origins_and_hostnames() {
         assert_eq!(
-            origin_of("https://floor.inlights.ai/"),
-            "https://floor.inlights.ai"
+            origin_of("https://usefloor.dev/"),
+            "https://usefloor.dev"
         );
         assert_eq!(
             origin_of("http://127.0.0.1:8080/x"),
             "http://127.0.0.1:8080"
         );
         assert_eq!(hostname("http://localhost:5173"), "localhost");
-        assert_eq!(hostname("https://floor.inlights.ai"), "floor.inlights.ai");
-        let c = SignInConfig::for_issuer("https://floor.inlights.ai");
-        assert_eq!(c.rp_id, "floor.inlights.ai");
-        assert_eq!(c.origins, ["https://floor.inlights.ai"]);
+        assert_eq!(hostname("https://usefloor.dev"), "usefloor.dev");
+        let c = SignInConfig::for_issuer("https://usefloor.dev");
+        assert_eq!(c.rp_id, "usefloor.dev");
+        assert_eq!(c.origins, ["https://usefloor.dev"]);
     }
 }

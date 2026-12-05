@@ -53,7 +53,7 @@ pub enum Area {
     Devices,
     /// WhatsApp, email, templates, AI and OCR.
     Messages,
-    /// Inlights Maps: layers, keys, things.
+    /// Floor Maps: layers, keys, things.
     Maps,
     /// Logs, metrics, alerts, the audit log.
     Watch,

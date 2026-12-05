@@ -159,7 +159,7 @@ If Floor itself is down, nothing inside it can say so: point an outside uptime c
   - device token refreshes.
 
 ```http
-GET /v1/audit?q=rollout&actor=ali@inlights.ai&project=sl&result=refused&since=2026-11-01T00:00:00Z&limit=200&before=<id>
+GET /v1/audit?q=rollout&actor=ali@example.com&project=sl&result=refused&since=2026-11-01T00:00:00Z&limit=200&before=<id>
 GET /v1/audit/actors
 ```
 
@@ -203,7 +203,7 @@ metrics_days = 7                       # 1 to 90
 [alerts]
 project = "ops"                        # its WhatsApp numbers and email senders send alerts
 whatsapp_to = ["+923335550188"]
-email_to = ["ops@inlights.ai"]
+email_to = ["ops@example.com"]
 email_critical_only = true
 every = "30s"
 ```

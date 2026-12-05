@@ -48,7 +48,7 @@ export interface Visits {
 // ---- the client
 
 export interface ClientOptions {
-  /** Where the API is: '' (the same origin, the default) or e.g. 'https://access-control.inlights.ai'. */
+  /** Where the API is: '' (the same origin, the default) or e.g. 'https://access-control.example.com'. */
   baseUrl?: string
   /** The signed-in user's access token, e.g. from @inlights/floor's FloorSignIn. */
   token?: () => string | null | undefined | Promise<string | null | undefined>

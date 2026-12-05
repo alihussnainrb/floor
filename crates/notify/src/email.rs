@@ -41,7 +41,7 @@ fn check_domain(domain: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::invalid(
-            "use a domain name like street-lights.inlights.ai",
+            "use a domain name like street-lights.example.com",
         ))
     }
 }
@@ -795,10 +795,10 @@ mod tests {
     #[test]
     fn addresses() {
         assert_eq!(
-            parse_address(" Alerts@Street-Lights.inlights.ai ").unwrap(),
+            parse_address(" Alerts@Street-Lights.example.com ").unwrap(),
             (
-                "alerts@street-lights.inlights.ai".into(),
-                "street-lights.inlights.ai".into()
+                "alerts@street-lights.example.com".into(),
+                "street-lights.example.com".into()
             )
         );
         assert!(parse_address("no-at-sign").is_err());
@@ -812,14 +812,14 @@ mod tests {
         assert!(pem.starts_with("-----BEGIN RSA PRIVATE KEY-----"));
         assert!(public.len() > 300, "a 2048-bit key");
         let signer = Signer {
-            domain: "x.inlights.ai".into(),
+            domain: "x.example.com".into(),
             can_send: true,
             key: Some(pem),
         };
         let m = compose(
             &Outgoing {
                 id: Uuid::nil(),
-                from: "alerts@x.inlights.ai",
+                from: "alerts@x.example.com",
                 from_name: "Street Lights",
                 to: "crew@example.com",
                 subject: "Fault at SL-GW-0217",
@@ -831,10 +831,10 @@ mod tests {
         .unwrap();
         let raw = String::from_utf8(m.formatted()).unwrap();
         assert!(
-            raw.contains("DKIM-Signature: v=1; a=rsa-sha256; d=x.inlights.ai; s=floor;"),
+            raw.contains("DKIM-Signature: v=1; a=rsa-sha256; d=x.example.com; s=floor;"),
             "{raw}"
         );
-        assert!(raw.contains("Message-ID: <00000000-0000-0000-0000-000000000000@x.inlights.ai>"));
+        assert!(raw.contains("Message-ID: <00000000-0000-0000-0000-000000000000@x.example.com>"));
         assert!(raw.contains("multipart/alternative"));
     }
 }

@@ -5,7 +5,7 @@
 //! # async fn demo() -> floor::client::Result<()> {
 //! use floor::client::{Client, ServiceToken};
 //!
-//! let url = "https://floor.inlights.ai";
+//! let url = "https://usefloor.dev";
 //! let floor = Client::new(url)?.with_service_token(ServiceToken::new(url, "sl-backend", "…"));
 //! let sl = floor.project("sl");
 //! sl.kv().put_json("sites/lahore", &serde_json::json!({ "lights": 1200 }), Some(3600)).await?;

@@ -164,7 +164,7 @@ services:
       FLOORD_GATEWAY__MQTTS: 0.0.0.0:8883
       FLOORD_GATEWAY__MEDIA_UPSTREAM: http://mediamtx:8889
       FLOORD_GATEWAY__MQTT_UPSTREAM: 127.0.0.1:1883
-      # Inlights Maps: map data on a volume Valhalla and Photon read too.
+      # Floor Maps: map data on a volume Valhalla and Photon read too.
       FLOORD_MAPS__DATA_DIR: /maps
       FLOORD_MAPS__VALHALLA_URL: http://valhalla:8002
     volumes:
@@ -180,7 +180,7 @@ services:
       postgres:
         condition: service_healthy
 
-  # Inlights Maps' routes, reached only through floord ([maps] valhalla_url). Place search runs
+  # Floor Maps' routes, reached only through floord ([maps] valhalla_url). Place search runs
   # inside floord. Here Valhalla listens on 127.0.0.1 for a floord run outside compose; on a
   # server it publishes no ports at all. It reads the map data floord keeps in .data/maps
   # (`floor maps use <version>` fetches a version and restarts it), so start it once some is

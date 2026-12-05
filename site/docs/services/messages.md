@@ -127,12 +127,12 @@ Each change is also posted to the project's webhooks as `message.status`.
 
 ## Email setup
 
-Each product sends from its own subdomain, such as `street-lights.inlights.ai`. A Floor operator adds the domain and a sender once:
+Each product sends from its own subdomain, such as `street-lights.example.com`. A Floor operator adds the domain and a sender once:
 
 ```bash
-floor email add-domain street-lights.inlights.ai --project sl     # prints the DNS records
-floor email add-sender alerts@street-lights.inlights.ai --name "Street Lights" --project sl
-floor email check-domain street-lights.inlights.ai
+floor email add-domain street-lights.example.com --project sl     # prints the DNS records
+floor email add-sender alerts@street-lights.example.com --name "Street Lights" --project sl
+floor email check-domain street-lights.example.com
 ```
 
 - **DNS.** Adding a domain makes a 2048-bit DKIM key and prints three TXT records: SPF (allowing Amazon SES), DKIM at `floor._domainkey.<domain>`, and DMARC at `_dmarc.<domain>`.

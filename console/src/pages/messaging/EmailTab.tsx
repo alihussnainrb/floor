@@ -165,12 +165,12 @@ function AddDomainDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpe
           <DialogTitle>Add sending domain</DialogTitle>
           <DialogDescription>
             Floor makes a DKIM key for the domain and lists the DNS records to add. Use a subdomain
-            per product, like street-lights.inlights.ai.
+            per product, like street-lights.example.com.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <Field label="Domain" htmlFor="em-domain" error={domain && !valid ? 'A domain name, lowercase, like street-lights.inlights.ai' : null}>
-            <Input id="em-domain" value={domain} onChange={(e) => setDomain(e.target.value.trim().toLowerCase())} placeholder="street-lights.inlights.ai" className="font-mono" />
+          <Field label="Domain" htmlFor="em-domain" error={domain && !valid ? 'A domain name, lowercase, like street-lights.example.com' : null}>
+            <Input id="em-domain" value={domain} onChange={(e) => setDomain(e.target.value.trim().toLowerCase())} placeholder="street-lights.example.com" className="font-mono" />
           </Field>
           {scoped ? null : (
             <Field label="Used by" htmlFor="em-project">
@@ -393,7 +393,7 @@ export function EmailTab() {
           <h2 className="m-0 text-base font-medium">No sending domains yet</h2>
           <p className="m-0 max-w-[560px] text-subtle">
             {scoped
-              ? 'Add the domain this project sends from, like street-lights.inlights.ai.'
+              ? 'Add the domain this project sends from, like street-lights.example.com.'
               : 'Add a domain per product (and one for the platform).'}{' '}
             Floor signs every email with the domain&apos;s DKIM key and shows the DNS records to add.
           </p>

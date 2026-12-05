@@ -89,7 +89,7 @@ pub fn client_id(c: &str) -> Result<()> {
 }
 
 /// Exact-match redirect URIs: https anywhere, http only for localhost, and custom schemes
-/// (e.g. `inlights-sl://auth/callback`) only for native apps. No fragments.
+/// (e.g. `myapp://auth/callback`) only for native apps. No fragments.
 pub fn redirect_uri(uri: &str, kind: floor::api::ClientKind) -> Result<()> {
     let bad = |why: &str| Err(Error::invalid(format!("redirect URI {uri:?} {why}")));
     if uri.contains('#') {
@@ -145,7 +145,7 @@ mod tests {
         }
         assert_eq!(
             normalize_email("  Ayesha@InLights.AI "),
-            "ayesha@inlights.ai"
+            "ayesha@example.com"
         );
     }
 
@@ -168,12 +168,12 @@ mod tests {
     #[test]
     fn redirect_uris() {
         use floor::api::ClientKind::{Native, Web};
-        assert!(redirect_uri("https://street-lights.inlights.ai/auth/callback", Web).is_ok());
+        assert!(redirect_uri("https://street-lights.example.com/auth/callback", Web).is_ok());
         assert!(redirect_uri("http://localhost:5173/callback", Web).is_ok());
-        assert!(redirect_uri("inlights-sl://auth/callback", Native).is_ok());
+        assert!(redirect_uri("myapp://auth/callback", Native).is_ok());
         for bad in [
             "http://evil.example.com/cb",
-            "inlights-sl://auth/callback",
+            "myapp://auth/callback",
             "https://a.pk/cb#frag",
             "/relative",
         ] {

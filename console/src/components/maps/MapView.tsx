@@ -119,7 +119,7 @@ export function MapView({
   onBasemap,
   onView,
 }: {
-  /** The maps hostname's URL, e.g. https://maps.inlights.ai. */
+  /** The maps hostname's URL, e.g. https://maps.example.com. */
   base: string
   token: string
   layers: MapLayer[]

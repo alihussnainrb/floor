@@ -279,7 +279,7 @@ device's claim (`hardware_id`, `public_key` JWK, `claim_code`, …) and its toke
 
 - **The project is always the backend's own**, whatever the device sent.
 - **`audience`** is the URL the device signs its assertion for when that's the product's
-  (`https://sac.inlights.ai/api/devices/token`); Floor's own token URL is always accepted.
+  (`https://sac.example.com/api/devices/token`); Floor's own token URL is always accepted.
 - **Tokens only for the project's devices:** an assertion from another project's device is
   refused.
 - **Refusals are typed:** `Err(Error::Device(DeviceRefusal::Pending))` (waiting for an

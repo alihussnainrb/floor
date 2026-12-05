@@ -29,7 +29,7 @@ function urlProblem(url: string) {
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return 'Use an http(s) URL.'
     return null
   } catch {
-    return 'Use a full URL, like https://lights.inlights.ai/api/floor/events'
+    return 'Use a full URL, like https://lights.example.com/api/floor/events'
   }
 }
 
@@ -130,7 +130,7 @@ export function AddEndpointDialog({
               id="wh-url"
               value={url}
               onChange={(e) => setUrl(e.target.value.trim())}
-              placeholder="https://lights.inlights.ai/api/floor/events"
+              placeholder="https://lights.example.com/api/floor/events"
               className="font-mono"
             />
           </Field>

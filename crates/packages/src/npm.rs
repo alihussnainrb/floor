@@ -9,10 +9,10 @@
 //!
 //! ```ini
 //! # .npmrc
-//! @inlights:registry=https://floor.inlights.ai/packages/npm/
+//! @inlights:registry=https://usefloor.dev/packages/npm/
 //! ```
 //!
-//! and, only where it publishes, `//floor.inlights.ai/packages/npm/:_authToken=${FLOOR_TOKEN}`.
+//! and, only where it publishes, `//usefloor.dev/packages/npm/:_authToken=${FLOOR_TOKEN}`.
 //!
 //! Everything outside the scope (React, Vite) still comes from npmjs.
 

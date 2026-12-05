@@ -24,7 +24,7 @@ bun add @inlights/floor   # from the Floor repo: bun add ../Infra\ Platform/sdk-
 ```ts
 import { Floor, serviceToken } from '@inlights/floor'
 
-const url = 'https://floor.inlights.ai'
+const url = 'https://usefloor.dev'
 const floor = new Floor({
   url,
   project: 'sl',
@@ -57,7 +57,7 @@ await floor.jobs.work<{ day: string }>('reports', async (payload) => {
 ```ts
 import { verifyToken } from '@inlights/floor'
 
-const claims = await verifyToken(bearer, { issuer: 'https://floor.inlights.ai', project: 'sl' })
+const claims = await verifyToken(bearer, { issuer: 'https://usefloor.dev', project: 'sl' })
 claims.roles // ['operator'], as granted in Floor
 ```
 
@@ -84,7 +84,7 @@ on in the console (Auth › Sign-in methods) work: ask `settings()` and draw tho
 ```ts
 import { createAuth } from '@inlights/floor'
 
-const auth = createAuth({ url: 'https://floor.inlights.ai', project: 'sac', key: 'pk_sac_…' })
+const auth = createAuth({ url: 'https://usefloor.dev', project: 'sac', key: 'pk_sac_…' })
 const { methods } = await auth.settings()
 
 await auth.signInWithPassword({ email, password })        // or { username, password }
@@ -112,7 +112,7 @@ person with `cx.user()` and `cx.can()`, as before.
 import { Floor, FloorSignIn } from '@inlights/floor'
 
 const auth = new FloorSignIn({
-  issuer: 'https://floor.inlights.ai',
+  issuer: 'https://usefloor.dev',
   clientId: 'sl-dashboard',
   redirectUri: `${location.origin}/callback`,
 })
@@ -124,7 +124,7 @@ const tokens = await auth.handleRedirect()
 // Refreshes the access token a minute before it expires; store what `onChange` gets (the
 // refresh token changes each time).
 const token = auth.tokenSource(tokens, (t) => saveTokens(t))
-const floor = new Floor({ url: 'https://floor.inlights.ai', project: 'sl', token })
+const floor = new Floor({ url: 'https://usefloor.dev', project: 'sl', token })
 const sub = floor.realtime.subscribe(['devices', 'app:faults'], {
   onMessage: (m) => console.log(m.channel, m.data),
 })

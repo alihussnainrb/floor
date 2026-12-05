@@ -238,7 +238,7 @@ floor = {{ {source}, default-features = false, features = ["build"] }}
     write_new(
         &root.join("floor.toml"),
         &format!(
-            "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's backend (docs/deploys.md).\n[backend]\n# One of the project's hostnames, and the path the backend serves under.\nmount = \"{project}.inlights.ai/api\"\nhealth = \"/api/health\"\nmemory_mb = 128\n"
+            "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's backend (docs/deploys.md).\n[backend]\n# One of the project's hostnames, and the path the backend serves under.\nmount = \"{project}.example.com/api\"\nhealth = \"/api/health\"\nmemory_mb = 128\n"
         ),
     )?;
     // Written with --floor-path too: Floor's own crates name the registry (`registry = "floor"`),
@@ -929,8 +929,8 @@ mod tests {
             "127.0.0.1:7811"
         );
         assert_eq!(
-            choose_link("https://floor.inlights.ai", "unix:/run/floor/link.sock"),
-            "wss://floor.inlights.ai/v1/link"
+            choose_link("https://usefloor.dev", "unix:/run/floor/link.sock"),
+            "wss://usefloor.dev/v1/link"
         );
         assert_eq!(
             choose_link("http://10.0.0.5:8080/", "127.0.0.1:7811"),

@@ -358,7 +358,7 @@ function TestDialog({ t, open, onOpenChange }: { t: MessageTemplate; open: boole
           }}
         >
           <Field label="To" htmlFor="tpl-test-to">
-            <Input id="tpl-test-to" value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder="you@inlights.com.pk" />
+            <Input id="tpl-test-to" value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder="you@example.com" />
           </Field>
           {langs.length > 1 ? (
             <Field label="Language" htmlFor="tpl-test-lang">

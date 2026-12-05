@@ -5,11 +5,11 @@ crates.io or npmjs, and our programs' builds (the floor CLI). Everything is unde
 
 | What | Where |
 |---|---|
-| Cargo's registry | `https://floor.inlights.ai/packages/cargo/` |
-| npm's registry, for `@inlights/…` | `https://floor.inlights.ai/packages/npm/` |
-| Programs (binaries) | `https://floor.inlights.ai/packages/binaries/` |
-| The floor CLI's installers | `https://floor.inlights.ai/install.sh`, `…/install.ps1` |
-| The console's Packages page | `https://floor.inlights.ai/packages` |
+| Cargo's registry | `https://usefloor.dev/packages/cargo/` |
+| npm's registry, for `@inlights/…` | `https://usefloor.dev/packages/npm/` |
+| Programs (binaries) | `https://usefloor.dev/packages/binaries/` |
+| The floor CLI's installers | `https://usefloor.dev/install.sh`, `…/install.ps1` |
+| The console's Packages page | `https://usefloor.dev/packages` |
 
 **Anyone may install**, with no token: crates, npm packages and programs alike. Laptops and CI
 need only the registry's address. A published crate is its source, so nothing private goes
@@ -34,13 +34,13 @@ Once per repo, `.cargo/config.toml`:
 
 ```toml
 [registries.floor]
-index = "sparse+https://floor.inlights.ai/packages/cargo/"
+index = "sparse+https://usefloor.dev/packages/cargo/"
 ```
 
 That's all a build needs. A machine that fetched the registry while it still asked for a token
 (before 2026-11-18) keeps Cargo's old copy of its `config.json` and fails with "authenticated
 registries require a credential-provider": delete
-`$CARGO_HOME/registry/index/floor.inlights.ai-*/config.json` (`~/.cargo/…` by default) once,
+`$CARGO_HOME/registry/index/usefloor.dev-*/config.json` (`~/.cargo/…` by default) once,
 and Cargo fetches the new one.
 
 Only where you publish, once per machine, with a Publish packages token (in CI, set
@@ -84,14 +84,14 @@ published next to `floor-macros`.
 Once per repo, `.npmrc` (Bun and npm both read it):
 
 ```ini
-@inlights:registry=https://floor.inlights.ai/packages/npm/
+@inlights:registry=https://usefloor.dev/packages/npm/
 ```
 
 ```bash
 bun add @inlights/floor   # no token
 ```
 
-Only where you publish, add `//floor.inlights.ai/packages/npm/:_authToken=${FLOOR_TOKEN}` to
+Only where you publish, add `//usefloor.dev/packages/npm/:_authToken=${FLOOR_TOKEN}` to
 `.npmrc`, with `FLOOR_TOKEN` a Publish packages token:
 
 ```bash
@@ -111,7 +111,7 @@ no secrets and does nothing without a Floor sign-in, and a new machine has no to
 what lets a laptop or a CI run install the CLI with
 
 ```bash
-curl -fsSL https://floor.inlights.ai/install.sh | sh     # Windows: irm https://floor.inlights.ai/install.ps1 | iex
+curl -fsSL https://usefloor.dev/install.sh | sh     # Windows: irm https://usefloor.dev/install.ps1 | iex
 ```
 
 floord serves those installers (from [deploy/](../deploy/install-floor.sh)) with its own address in
@@ -124,7 +124,7 @@ them, then dropped: floord makes its own from what it stored):
 ```bash
 tar -cf floor.tar -C dist .
 curl -fsS -X PUT --data-binary @floor.tar -H "Authorization: Bearer $FLOOR_TOKEN" \
-  "https://floor.inlights.ai/packages/binaries/floor/0.2.0?description=The%20floor%20command-line%20tool"
+  "https://usefloor.dev/packages/binaries/floor/0.2.0?description=The%20floor%20command-line%20tool"
 ```
 
 The floor CLI's `cli-release` workflow does that on every `cli-v*` tag, with no secret: it

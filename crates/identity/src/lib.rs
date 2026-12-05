@@ -72,7 +72,7 @@ pub struct IdentityState {
     pub admin: AdminToken,
     /// Seals token-signing keys at rest.
     pub secrets: SecretBox,
-    /// Public base URL of floord, e.g. `https://floor.inlights.ai`; the OIDC issuer.
+    /// Public base URL of floord, e.g. `https://usefloor.dev`; the OIDC issuer.
     pub issuer: String,
     limiter: Arc<LoginLimiter>,
     /// Passkeys, the console's origins and GitHub (`signin`).

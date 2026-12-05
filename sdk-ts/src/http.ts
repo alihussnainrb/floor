@@ -20,7 +20,7 @@ export class FloorError extends Error {
 }
 
 export interface TransportOptions {
-  /** Where floord answers, e.g. `https://floor.inlights.ai`. */
+  /** Where floord answers, e.g. `https://usefloor.dev`. */
   url: string
   token?: TokenSource
   /** A fetch to use instead of the global one (tests, proxies). */

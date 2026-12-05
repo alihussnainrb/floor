@@ -8,7 +8,7 @@
 #     floor:
 #       uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
 #       with:
-#         floor-url: https://floor.inlights.ai
+#         floor-url: https://usefloor.dev
 #         bun: true
 #
 # Each push deploys the environment its branch is linked to: main to production, staging to

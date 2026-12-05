@@ -1,5 +1,5 @@
 //! DNS-01: the certificate authority looks for a TXT record at `_acme-challenge.<domain>`. It's
-//! the only way to get a wildcard certificate (`*.preview.inlights.ai`), which covers every
+//! the only way to get a wildcard certificate (`*.preview.example.com`), which covers every
 //! preview hostname with one certificate and one DNS record. Floor writes the record through
 //! the DNS provider's API, then removes it.
 
@@ -26,7 +26,7 @@ pub struct Placed {
     name: String,
 }
 
-/// `*.preview.inlights.ai` → `_acme-challenge.preview.inlights.ai`.
+/// `*.preview.example.com` → `_acme-challenge.preview.example.com`.
 pub fn challenge_name(identifier: &str) -> String {
     format!("_acme-challenge.{}", identifier.trim_start_matches("*."))
 }
@@ -166,15 +166,15 @@ mod tests {
     #[test]
     fn wildcards_cover_one_label() {
         assert!(covers(
-            "*.preview.inlights.ai",
-            "dash-sl-pr-4.preview.inlights.ai"
+            "*.preview.example.com",
+            "dash-sl-pr-4.preview.example.com"
         ));
-        assert!(!covers("*.preview.inlights.ai", "a.b.preview.inlights.ai"));
-        assert!(!covers("*.preview.inlights.ai", "preview.inlights.ai"));
-        assert!(!covers("preview.inlights.ai", "x.preview.inlights.ai"));
+        assert!(!covers("*.preview.example.com", "a.b.preview.example.com"));
+        assert!(!covers("*.preview.example.com", "preview.example.com"));
+        assert!(!covers("preview.example.com", "x.preview.example.com"));
         assert_eq!(
-            challenge_name("*.preview.inlights.ai"),
-            "_acme-challenge.preview.inlights.ai"
+            challenge_name("*.preview.example.com"),
+            "_acme-challenge.preview.example.com"
         );
     }
 
@@ -191,7 +191,7 @@ mod tests {
             |State(log): State<Log>, Query(q): Query<std::collections::HashMap<String, String>>| async move {
                 let name = q.get("name").cloned().unwrap_or_default();
                 log.lock().unwrap().push(format!("zones?name={name}"));
-                let result = if name == "inlights.ai" {
+                let result = if name == "example.com" {
                     json!([{"id": "z1"}])
                 } else {
                     json!([])
@@ -224,16 +224,16 @@ mod tests {
         };
         let http = reqwest::Client::new();
         let placed = p
-            .place(&http, "_acme-challenge.preview.inlights.ai", "abc")
+            .place(&http, "_acme-challenge.preview.example.com", "abc")
             .await
             .unwrap();
         p.remove(&http, placed).await;
         assert_eq!(
             *log.lock().unwrap(),
             vec![
-                "zones?name=preview.inlights.ai".to_owned(),
-                "zones?name=inlights.ai".to_owned(),
-                r#"create "TXT" "_acme-challenge.preview.inlights.ai" "abc""#.to_owned(),
+                "zones?name=preview.example.com".to_owned(),
+                "zones?name=example.com".to_owned(),
+                r#"create "TXT" "_acme-challenge.preview.example.com" "abc""#.to_owned(),
                 "delete z1/r1".to_owned(),
             ]
         );

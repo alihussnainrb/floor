@@ -67,7 +67,7 @@ pub const MAX_FILE: usize = 50 * 1024 * 1024;
 pub struct PackagesState {
     pub db: PgPool,
     pub identity: IdentityState,
-    /// floord's public URL, for download links: `https://floor.inlights.ai`.
+    /// floord's public URL, for download links: `https://usefloor.dev`.
     pub public_url: String,
     /// npm scopes published here, e.g. `["@inlights"]`.
     pub npm_scopes: Vec<String>,

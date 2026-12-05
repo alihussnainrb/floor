@@ -50,7 +50,7 @@ impl CertStore {
         }
     }
 
-    /// The hostname's own certificate, else a wildcard one level up (`*.preview.inlights.ai`).
+    /// The hostname's own certificate, else a wildcard one level up (`*.preview.example.com`).
     pub fn get(&self, host: &str) -> Option<Arc<CertifiedKey>> {
         let map = self.map.read().expect("certs lock");
         map.get(host).cloned().or_else(|| {

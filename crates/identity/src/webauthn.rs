@@ -43,8 +43,8 @@ pub struct Asserted {
     pub backed_up: bool,
 }
 
-/// What a relying party expects: its id (the hostname, e.g. `floor.inlights.ai`) and the
-/// origins its pages run on (e.g. `https://floor.inlights.ai`).
+/// What a relying party expects: its id (the hostname, e.g. `usefloor.dev`) and the
+/// origins its pages run on (e.g. `https://usefloor.dev`).
 #[derive(Debug, Clone)]
 pub struct Party<'a> {
     pub rp_id: &'a str,

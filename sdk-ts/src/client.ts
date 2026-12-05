@@ -24,7 +24,7 @@ import type {
 } from './types.js'
 
 export interface FloorOptions {
-  /** Where floord answers, e.g. `https://floor.inlights.ai`. */
+  /** Where floord answers, e.g. `https://usefloor.dev`. */
   url: string
   /** The project (product) slug, e.g. `sl`. */
   project: string

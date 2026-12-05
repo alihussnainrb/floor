@@ -418,7 +418,7 @@ impl Cx {
     /// Passes on a device's token request (`{ assertion, firmware_version }`): one of this
     /// project's devices proves its key and gets its Floor device token. `audience` is the URL
     /// the device signed its assertion for when that's the product's own
-    /// (`https://sac.inlights.ai/api/devices/token`).
+    /// (`https://sac.example.com/api/devices/token`).
     pub async fn device_token(
         &self,
         request: &serde_json::Value,

@@ -57,9 +57,9 @@ function AddClientDialog({
   const finalId = clientId ?? `${slug}-${suffix}`
   const defaultRedirect =
     kind === 'web'
-      ? `https://${host ?? `${slug}.inlights.ai`}/auth/callback`
+      ? `https://${host ?? `${slug}.example.com`}/auth/callback`
       : kind === 'native'
-        ? `inlights-${slug}://auth/callback`
+        ? `${slug}-app://auth/callback`
         : ''
   const finalRedirects = redirects ?? defaultRedirect
 
@@ -170,7 +170,7 @@ function AddClientDialog({
                     id="cl-logout"
                     value={logout}
                     onChange={(e) => setLogout(e.target.value)}
-                    placeholder={kind === 'web' ? `https://${host ?? `${slug}.inlights.ai`}/` : ''}
+                    placeholder={kind === 'web' ? `https://${host ?? `${slug}.example.com`}/` : ''}
                     className="min-h-16"
                   />
                 </Field>

@@ -547,7 +547,7 @@ impl FloorMcp {
     }
 
     #[tool(
-        description = "Inlights Maps: data version, daemons, keys and usage.",
+        description = "Floor Maps: data version, daemons, keys and usage.",
         annotations(read_only_hint = true)
     )]
     async fn maps_status(

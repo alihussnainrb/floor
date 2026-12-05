@@ -1,5 +1,5 @@
-//! Inlights Maps on Floor. floord answers the version 1 API mapsd had (inlights-maps
-//! docs/api.md) on its own hostname under `/maps` (`https://floor.inlights.ai/maps/v1/…`), and on
+//! Maps on Floor. floord answers the version 1 API mapsd had (inlights-maps
+//! docs/api.md) on its own hostname under `/maps` (`https://usefloor.dev/maps/v1/…`), and on
 //! any maps hostnames configured, so a product changes nothing but its maps base URL:
 //!
 //! - map keys checked (the site a browser key comes from, its rate) and counted per day;
@@ -49,13 +49,13 @@ pub const PREFIX: &str = "/maps";
 
 #[derive(Debug, Clone, Default)]
 pub struct MapsConfig {
-    /// Hostnames answered with the maps API, e.g. `maps.inlights.ai`.
+    /// Hostnames answered with the maps API, e.g. `maps.example.com`.
     pub hostnames: Vec<String>,
-    /// Floor's own hostnames, e.g. `floor.inlights.ai`: they answer the maps API under
-    /// [`PREFIX`] (`https://floor.inlights.ai/maps/v1/style.json`), so maps need no hostname of
+    /// Floor's own hostnames, e.g. `usefloor.dev`: they answer the maps API under
+    /// [`PREFIX`] (`https://usefloor.dev/maps/v1/style.json`), so maps need no hostname of
     /// their own.
     pub own_hosts: Vec<String>,
-    /// What the style's URLs start with, e.g. `https://floor.inlights.ai/maps`.
+    /// What the style's URLs start with, e.g. `https://usefloor.dev/maps`.
     pub public_url: String,
     /// The map data (see [`data`]); unset serves things but no basemap.
     pub data_dir: Option<PathBuf>,

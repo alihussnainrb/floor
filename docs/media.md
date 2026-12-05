@@ -66,7 +66,7 @@ POST /v1/projects/stc/media/leases
 { "cameras": ["parc-n1", "parc-n2"], "viewer": "Bilal Ahmed" }
 
 → { "id": "01a1…", "token": "eyJ…", "expires_at": "…", "renew_every_secs": 30,
-    "cameras": [{ "name": "parc-n1", "whep_url": "https://media.inlights.ai/stc/STC-EDGE-03/n1/whep" }, …] }
+    "cameras": [{ "name": "parc-n1", "whep_url": "https://media.example.com/stc/STC-EDGE-03/n1/whep" }, …] }
 ```
 
 - **Playing.** The player POSTs its SDP offer to `whep_url` with
@@ -86,7 +86,7 @@ floor media leases
 ```
 
 For the WHEP URLs, route a hostname to MediaMTX through the gateway
-(`floor gateway add media.inlights.ai --kind media`) and set `whep_base` to it.
+(`floor gateway add media.example.com --kind media`) and set `whep_base` to it.
 
 ## Snapshots
 
@@ -118,7 +118,7 @@ fMP4) under its recordings folder.
 ```toml
 [media]
 api_url = "http://127.0.0.1:9997"             # MediaMTX's API
-whep_base = "https://media.inlights.ai"       # what viewers reach (a gateway media route)
+whep_base = "https://media.example.com"       # what viewers reach (a gateway media route)
 rtsp_url = "rtsp://127.0.0.1:8554"            # for snapshots
 ffmpeg = "ffmpeg"                             # unset: no snapshots
 mtx_recordings_path = "/recordings"           # the recordings folder as MediaMTX sees it

@@ -20,7 +20,7 @@ fn check_repo(r: &str) -> Result<String> {
         Ok(r)
     } else {
         Err(Error::invalid(
-            "repository is owner/name, e.g. inlights/street-lights",
+            "repository is owner/name, e.g. acme/dashboard",
         ))
     }
 }
@@ -125,10 +125,10 @@ mod tests {
     #[test]
     fn repo_names() {
         assert_eq!(
-            check_repo("InLights/Street-Lights.git").unwrap(),
-            "inlights/street-lights"
+            check_repo("Acme/Dashboard.git").unwrap(),
+            "acme/dashboard"
         );
-        assert!(check_repo("inlights").is_err());
+        assert!(check_repo("acme").is_err());
         assert!(check_repo("a/b/c").is_err());
     }
 }

@@ -99,7 +99,7 @@ Floor accounts stay as they were.
 ## On the product's own hostname
 
 A deployed site's hostname passes `/auth/v1/<its project>/…` to the auth API, so an app on
-`sac.inlights.ai` signs in on its own origin. Another project's auth paths there are a 404.
+`sac.example.com` signs in on its own origin. Another project's auth paths there are a 404.
 
 ## Not yet
 

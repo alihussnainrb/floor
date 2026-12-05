@@ -99,7 +99,7 @@ floor kv delete sl config/dim
 
 One S3-compatible bucket holds every project's files under `<project>/`: Garage on the Floor
 server in production (one node, one copy, about 30 MB of memory; `install.sh` sets it up,
-reachable at `files.<floord's hostname>`, e.g. `files.floor.inlights.ai`, through the gateway), and in development. Any other S3
+reachable at `files.<floord's hostname>`, e.g. `files.usefloor.dev`, through the gateway), and in development. Any other S3
 store works the same way (Cloudflare R2, say). **File bytes never go through floord**: Floor
 signs short-lived URLs and the client talks to the store directly.
 

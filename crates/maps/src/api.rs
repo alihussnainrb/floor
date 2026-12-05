@@ -252,7 +252,7 @@ async fn guard(State(s): State<MapsState>, mut req: Request, next: Next) -> Resp
         return MapsError::new(
             401,
             "unknown_key",
-            "This request needs a working Inlights Maps key.",
+            "This request needs a working Floor Maps key.",
         )
         .into_response();
     };

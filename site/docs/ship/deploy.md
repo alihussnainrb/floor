@@ -17,7 +17,7 @@ version = "1.5.0"                          # optional: else the backend crate's 
 
 # The backend: the crate next to floor.toml.
 [backend]
-mount = "access-control.inlights.ai/api"   # a hostname of the project, and the path it serves under
+mount = "access-control.example.com/api"   # a hostname of the project, and the path it serves under
 health = "/api/health"                     # must answer below 500 before it goes live (default /)
 memory_mb = 256                            # default 256
 cpu = 1                                    # cores (default 1)
@@ -30,7 +30,7 @@ cpu = 1                                    # cores (default 1)
 name = "dashboard"
 build = "bun install --frozen-lockfile && bun run build"
 dir = "web/dist"
-hostname = "access-control.inlights.ai"
+hostname = "access-control.example.com"
 spa = true                                 # unknown paths get index.html
 ```
 
@@ -66,10 +66,10 @@ api (0193a4c2-…)
   · Migrated in 0.6 s
   · Started floor-app@0193a4c2….service on port 41237
   · Answers /api/health with 200
-  · Serving access-control.inlights.ai/api
+  · Serving access-control.example.com/api
   · Ready
-api 0193a4c2-…: https://access-control.inlights.ai/api
-dashboard 0193a4c3-…: https://access-control.inlights.ai
+api 0193a4c2-…: https://access-control.example.com/api
+dashboard 0193a4c3-…: https://access-control.example.com
 ```
 
 The backend target is named `api` unless `[backend]` sets `name`. If a target fails, `floor deploy` prints its error and exits non-zero.
@@ -90,7 +90,7 @@ Deploying from a laptop uses your own Floor sign-in (`floor login`), so it needs
 ## 3. Check that it's live
 
 ```bash
-curl https://access-control.inlights.ai/api/health
+curl https://access-control.example.com/api/health
 floor deployments list sac --target api
 ```
 
@@ -103,7 +103,7 @@ Each repository is linked to a project with the branch that deploys production. 
 Link the repository (this needs a Floor operator):
 
 ```bash
-floor deployments link sac inlights3/smart-access-control --branch main
+floor deployments link sac acme/access-control --branch main
 ```
 
 Or link it in the console under Settings › General › Repository.
@@ -122,11 +122,11 @@ jobs:
   floor:
     uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
     with:
-      floor-url: https://floor.inlights.ai
+      floor-url: https://usefloor.dev
       bun: true            # set up Bun for the dashboard's build command
 ```
 
-Push to `main`. The run's log shows the same lines as `floor deploy`, starting with `Signed in as inlights3/smart-access-control, deploying to sac`.
+Push to `main`. The run's log shows the same lines as `floor deploy`, starting with `Signed in as acme/access-control, deploying to sac`.
 
 The reusable workflow takes these inputs:
 

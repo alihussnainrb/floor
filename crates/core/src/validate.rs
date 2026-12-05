@@ -62,7 +62,7 @@ pub fn color(s: &str) -> Result<()> {
     }
 }
 
-/// Lowercased DNS hostname, e.g. `street-lights.inlights.ai`. No wildcards, ports or schemes.
+/// Lowercased DNS hostname, e.g. `street-lights.example.com`. No wildcards, ports or schemes.
 pub fn hostname(s: &str) -> Result<()> {
     let valid_label = |l: &str| {
         (1..=63).contains(&l.len())
@@ -147,10 +147,10 @@ mod tests {
 
     #[test]
     fn hostnames() {
-        assert!(hostname("street-lights.inlights.ai").is_ok());
+        assert!(hostname("street-lights.example.com").is_ok());
         for bad in [
             "localhost",
-            "*.inlights.ai",
+            "*.example.com",
             "Street.ai",
             "a..b",
             "-a.b",

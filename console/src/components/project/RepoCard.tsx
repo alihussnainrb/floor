@@ -71,7 +71,7 @@ export function LinkRepoDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <Field label="Repository" htmlFor="lr-repo" hint="owner/name, e.g. inlights3/street-lights">
+          <Field label="Repository" htmlFor="lr-repo" hint="owner/name, e.g. acme/dashboard">
             <Input id="lr-repo" value={repo} onChange={(e) => setRepo(e.target.value)} className="font-mono" autoFocus />
           </Field>
           <Field label="Branch" htmlFor="lr-branch">

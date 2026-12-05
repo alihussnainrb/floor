@@ -87,12 +87,12 @@ fn default_github_web() -> String {
     "https://github.com".into()
 }
 
-/// Inlights Maps: the version 1 maps API, on Floor's own hostname under `/maps`
-/// (`https://floor.inlights.ai/maps/v1/…`), and on any hostnames of its own.
+/// Floor Maps: the version 1 maps API, on Floor's own hostname under `/maps`
+/// (`https://usefloor.dev/maps/v1/…`), and on any hostnames of its own.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct MapsSection {
-    /// Also answered with the maps API, whole, e.g. `["maps.inlights.ai"]`; usually empty.
+    /// Also answered with the maps API, whole, e.g. `["maps.example.com"]`; usually empty.
     pub hostnames: Vec<String>,
     /// What the style's URLs start with; default `https://<first hostname>`, or with no
     /// hostnames `<server.public_url>/maps`.
@@ -286,7 +286,7 @@ impl Default for AiConfig {
 pub struct MediaConfig {
     /// MediaMTX's control API, e.g. `http://127.0.0.1:9997`.
     pub api_url: String,
-    /// Where viewers reach WHEP: a gateway `media` route (`https://media.inlights.ai`).
+    /// Where viewers reach WHEP: a gateway `media` route (`https://media.example.com`).
     pub whep_base: String,
     /// MediaMTX's RTSP listener as floord reaches it, for snapshots.
     #[serde(default = "default_rtsp")]
@@ -404,10 +404,10 @@ pub struct ServerConfig {
     /// Built docs site (`site/app/out`) to serve at `/docs`. `None`: the docs' Markdown and
     /// llms.txt still answer; pages say how to build it.
     pub docs_dir: Option<PathBuf>,
-    /// The URL people and products reach floord at, e.g. `https://floor.inlights.ai`. It is the
+    /// The URL people and products reach floord at, e.g. `https://usefloor.dev`. It is the
     /// OIDC issuer, so changing it invalidates tokens already issued.
     pub public_url: String,
-    /// Browser origins (e.g. `https://dash.inlights.ai`) allowed to call the API from another
+    /// Browser origins (e.g. `https://dash.example.com`) allowed to call the API from another
     /// origin with a bearer token. Empty: only same-origin pages (the console) can.
     pub cors_origins: Vec<String>,
 }
@@ -675,7 +675,7 @@ impl Config {
                     && !o.ends_with('/')
             });
             if !ok {
-                bail!("server.cors_origins: {o:?} isn't an origin like https://dash.inlights.ai");
+                bail!("server.cors_origins: {o:?} isn't an origin like https://dash.example.com");
             }
         }
         Ok(())

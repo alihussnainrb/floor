@@ -45,7 +45,7 @@ The handler is `pub async fn(cx: Cx, socket: Socket) -> Result<()>`. It runs for
 - **The token** comes as `Authorization: Bearer …`, or as `?access_token=…`. Browsers can't set headers on a WebSocket, so a dashboard uses the query:
 
 ```ts
-const ws = new WebSocket(`wss://gate.inlights.ai/api/live?access_token=${token}`)
+const ws = new WebSocket(`wss://gate.example.com/api/live?access_token=${token}`)
 ws.onmessage = (e) => console.log(JSON.parse(e.data).inside)
 ws.onopen = () => ws.send('refresh')
 ```

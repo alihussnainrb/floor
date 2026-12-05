@@ -380,7 +380,7 @@ fn head_layers(k: &Kit, l: &Layer) -> Vec<Value> {
 }
 
 /// The basemap's style text with its placeholders filled for `base`, the caller's own URL
-/// prefix (`https://maps.inlights.ai/v1/k/<key>`), and the things added.
+/// prefix (`https://maps.example.com/v1/k/<key>`), and the things added.
 pub fn build(
     template: &str,
     base_url: &str,
@@ -398,7 +398,7 @@ pub fn build(
     let Some(obj) = style.as_object_mut() else {
         return Err("map data style is not an object".into());
     };
-    obj.insert("name".into(), json!("Inlights Maps"));
+    obj.insert("name".into(), json!("Floor Maps"));
     if let Some(name) = sprite {
         obj.insert(
             "sprite".into(),

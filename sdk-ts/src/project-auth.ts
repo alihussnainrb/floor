@@ -69,7 +69,7 @@ function memoryStore(): Store {
 }
 
 export interface FloorAuthOptions {
-  /** Where floord answers, e.g. `https://floor.inlights.ai`. */
+  /** Where floord answers, e.g. `https://usefloor.dev`. */
   url: string
   /** The project's slug, e.g. `sac`. */
   project: string
@@ -86,7 +86,7 @@ export interface FloorAuthOptions {
  * A product's own sign-in, on Floor Auth: the product draws its pages, this does the rest.
  *
  * ```ts
- * const auth = createAuth({ url: 'https://floor.inlights.ai', project: 'sac', key: 'pk_sac_…' })
+ * const auth = createAuth({ url: 'https://usefloor.dev', project: 'sac', key: 'pk_sac_…' })
  * const { methods } = await auth.settings()   // draw only what's on
  * await auth.signInWithPassword({ email, password })
  * await auth.sendCode({ email }); await auth.verifyCode({ email, code })

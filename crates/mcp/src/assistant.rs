@@ -345,7 +345,7 @@ fn tools() -> Vec<ToolDefinition> {
         ),
         (
             "maps_status",
-            "Inlights Maps: data version, daemons, keys and usage.",
+            "Floor Maps: data version, daemons, keys and usage.",
             no_args(),
         ),
         (

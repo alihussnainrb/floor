@@ -473,11 +473,11 @@ mod tests {
         assert_eq!(normalise_origin("not a url"), "");
         let b = key(
             Kind::Browser,
-            &["https://*.inlights.ai", "http://localhost:5173"],
+            &["https://*.example.com", "http://localhost:5173"],
             false,
         );
-        assert!(b.allowed_from("https://traffic.inlights.ai", "").is_ok());
-        assert!(b.allowed_from("https://inlights.ai", "").is_err());
+        assert!(b.allowed_from("https://traffic.example.com", "").is_ok());
+        assert!(b.allowed_from("https://example.com", "").is_err());
         assert!(b.allowed_from("", "http://localhost:5173/map").is_ok());
         assert!(b.allowed_from("", "").is_err());
         assert!(key(Kind::Browser, &[], true).allowed_from("", "").is_ok());

@@ -2293,7 +2293,7 @@ export interface DeployVariable {
   updated_at: string
 }
 
-// Maps (Inlights Maps on Floor) --------------------------------------------------------------
+// Floor Maps ---------------------------------------------------------------------------
 
 export type MapVisibility = 'private' | 'shared' | 'public'
 export type MapKeyKind = 'server' | 'browser' | 'public'

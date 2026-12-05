@@ -80,7 +80,7 @@ pub struct GatewayConfig {
     pub upstream_timeout: Duration,
     /// Let's Encrypt (or another ACME CA); `None` makes self-signed certificates.
     pub acme: Option<AcmeConfig>,
-    /// Wildcard certificates to hold (`*.preview.inlights.ai`). Hostnames one label under one
+    /// Wildcard certificates to hold (`*.preview.example.com`). Hostnames one label under one
     /// are served with it instead of a certificate of their own. With ACME they need
     /// `acme.dns`; without it each hostname still gets its own.
     pub wildcards: Vec<String>,
@@ -90,7 +90,7 @@ pub struct GatewayConfig {
 pub struct AcmeConfig {
     /// `https://acme-v02.api.letsencrypt.org/directory`.
     pub directory: String,
-    /// `mailto:ops@inlights.ai`.
+    /// `mailto:ops@example.com`.
     pub contact: Vec<String>,
     /// Trust this root for the ACME server (Pebble in tests).
     pub ca_pem: Option<PathBuf>,

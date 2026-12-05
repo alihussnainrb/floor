@@ -175,7 +175,7 @@ enum Command {
     /// Cameras, viewer leases, snapshots and recordings.
     #[command(subcommand, alias = "camera")]
     Media(MediaCmd),
-    /// Inlights Maps: map data versions, owners, keys, the signals.
+    /// Floor Maps: map data versions, owners, keys, the signals.
     #[command(subcommand, alias = "map")]
     Maps(MapsCmd),
     /// Signed firmware and edge models: upload, verify, roll out in rings.

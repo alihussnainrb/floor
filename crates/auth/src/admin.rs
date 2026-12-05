@@ -465,10 +465,10 @@ mod tests {
 
     #[test]
     fn redirect_urls_are_https_localhost_or_an_apps_scheme() {
-        assert!(check_url("https://sac.inlights.ai/*").is_ok());
+        assert!(check_url("https://sac.example.com/*").is_ok());
         assert!(check_url("http://localhost:5173/*").is_ok());
         assert!(check_url("sac://auth").is_ok());
-        assert!(check_url("http://sac.inlights.ai/").is_err());
+        assert!(check_url("http://sac.example.com/").is_err());
         assert!(check_url("javascript://x").is_err());
         assert!(check_url("https://").is_err());
         assert!(check_url("not a url").is_err());

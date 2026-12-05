@@ -12,7 +12,7 @@
 //! ```toml
 //! # .cargo/config.toml
 //! [registries.floor]
-//! index = "sparse+https://floor.inlights.ai/packages/cargo/"
+//! index = "sparse+https://usefloor.dev/packages/cargo/"
 //! ```
 //!
 //! and depends on `floor = { version = "0.5", registry = "floor" }`. Only a machine that

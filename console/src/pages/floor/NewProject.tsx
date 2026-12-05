@@ -87,7 +87,7 @@ export function NewProject() {
   const problems = {
     name: name.trim() ? null : 'Give it a name.',
     slug: slugError(shown),
-    repo: repo.trim() && !repoOk ? 'owner/name, e.g. inlights3/street-lights' : null,
+    repo: repo.trim() && !repoOk ? 'owner/name, e.g. acme/dashboard' : null,
     branch: !repo.trim()
       ? null
       : withApp && repoOk
@@ -220,7 +220,7 @@ export function NewProject() {
             </div>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
               <Field label="Repository" htmlFor="np-repo" error={show('repo')} hint="Picked from the list, or typed as owner/name.">
-                <Input id="np-repo" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="inlights3/street-lights" className="font-mono" />
+                <Input id="np-repo" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="acme/dashboard" className="font-mono" />
               </Field>
               {withApp && repoOk ? (
                 <Field

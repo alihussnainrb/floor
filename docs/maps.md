@@ -1,10 +1,10 @@
 # Maps
 
-Inlights Maps is part of floord. Floor's own hostname answers the same version 1 API that mapsd
-had, under `/maps`: `https://floor.inlights.ai/maps/v1/style.json`. That contract is
+Floor Maps is part of floord. Floor's own hostname answers the same version 1 API that mapsd
+had, under `/maps`: `https://usefloor.dev/maps/v1/style.json`. That contract is
 `docs/api.md` and `docs/layers.md` in `inlights-maps`, so a product changes nothing but its maps
 base URL (Smart Traffic's `MAPS_URL`), from `https://maps.inlights.ai` to
-`https://floor.inlights.ai/maps`. Maps need no hostname, DNS record or certificate of their own.
+`https://usefloor.dev/maps`. Maps need no hostname, DNS record or certificate of their own.
 
 | What | How Floor does it |
 |---|---|
@@ -83,7 +83,7 @@ Four tabs:
 | Map data | The basemap, routes, search and live services. Versions can be switched, with progress, or rolled back. The signals can be seeded, and the merged icons are shown. |
 
 - **The console's map uses the maps API** at `/v1/maps/status`'s `public_url`
-  (`https://floor.inlights.ai/maps`). It fetches the style, tiles and the live stream there with
+  (`https://usefloor.dev/maps`). It fetches the style, tiles and the live stream there with
   the operator's own token.
 - **The live stream** is read with `fetch` rather than EventSource, since EventSource cannot
   send the token.
@@ -185,7 +185,7 @@ changing their maps base URL.
      server's Postgres, still brings over mapsd's owners, keys (with their hashes), layers,
      things, 30 days of history and usage, if a product should keep its old keys. It is safe to
      run twice.
-3. **Switch a product.** Set its `MAPS_URL` to `https://floor.inlights.ai/maps` and its keys to
+3. **Switch a product.** Set its `MAPS_URL` to `https://usefloor.dev/maps` and its keys to
    Floor's. Smart Traffic republishes `traffic.junctions` and `traffic.signals` itself (a full
    sync at start), so its layers need no import.
 4. **Retire the old server.** Once mapsd's logs show no more requests, stop it and retire the

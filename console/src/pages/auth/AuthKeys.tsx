@@ -40,7 +40,7 @@ function RedirectUrls({ slug, saved }: { slug: string; saved: RedirectUrl[] }) {
             <Input
               id={`ak-url-${i}`}
               className="min-w-[260px] flex-[2_1_320px] font-mono text-[13px]"
-              placeholder="https://sac.inlights.ai/*"
+              placeholder="https://sac.example.com/*"
               value={r.url}
               onChange={(e) => edit(i, { url: e.target.value })}
             />

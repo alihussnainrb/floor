@@ -12,7 +12,7 @@ use crate::{DeploysState, sites};
 pub const NOTE_PREFIX: &str = "Deploys: ";
 
 /// Where a preview of `target` for pull request `pr` lives: one label under the preview domain
-/// (`dash-sl-pr-12.preview.inlights.ai`), so one wildcard certificate and DNS record cover all.
+/// (`dash-sl-pr-12.preview.example.com`), so one wildcard certificate and DNS record cover all.
 pub fn preview_hostname(s: &DeploysState, project: &str, target: &str, pr: i32) -> Result<String> {
     let domain =
         s.config.preview_domain.as_deref().ok_or_else(|| {
@@ -27,7 +27,7 @@ pub fn preview_hostname(s: &DeploysState, project: &str, target: &str, pr: i32) 
     Ok(format!("{label}.{domain}"))
 }
 
-/// A target's address: `sac.inlights.ai`, or `sac.inlights.ai/api` for an app mounted under a
+/// A target's address: `sac.example.com`, or `sac.example.com/api` for an app mounted under a
 /// path (one hostname for a dashboard and its API, no CORS). Returns the hostname and the
 /// gateway route's path prefix (`/`, or `/api`).
 pub fn split_mount(address: &str) -> Result<(&str, String)> {
@@ -47,7 +47,7 @@ pub fn split_mount(address: &str) -> Result<(&str, String)> {
         });
     if !ok {
         return Err(Error::invalid(format!(
-            "{address:?}: a mount is a hostname and a path, like sac.inlights.ai/api"
+            "{address:?}: a mount is a hostname and a path, like sac.example.com/api"
         )));
     }
     Ok((host, format!("/{path}")))
@@ -245,21 +245,21 @@ mod tests {
     #[test]
     fn mounts() {
         assert_eq!(
-            split_mount("sac.inlights.ai").unwrap(),
-            ("sac.inlights.ai", "/".into())
+            split_mount("sac.example.com").unwrap(),
+            ("sac.example.com", "/".into())
         );
         assert_eq!(
-            split_mount("sac.inlights.ai/api/").unwrap(),
-            ("sac.inlights.ai", "/api".into())
+            split_mount("sac.example.com/api/").unwrap(),
+            ("sac.example.com", "/api".into())
         );
         assert_eq!(
-            split_mount("sac.inlights.ai/v1/edge").unwrap().1,
+            split_mount("sac.example.com/v1/edge").unwrap().1,
             "/v1/edge"
         );
         for bad in [
-            "sac.inlights.ai/",
-            "sac.inlights.ai/../x",
-            "sac.inlights.ai/A",
+            "sac.example.com/",
+            "sac.example.com/../x",
+            "sac.example.com/A",
             "h/a b",
         ] {
             assert!(split_mount(bad).is_err(), "{bad}");

@@ -166,7 +166,7 @@ function AddAddressDialog({
               id="aa-host"
               value={host}
               onChange={(e) => setHost(e.target.value)}
-              placeholder={`${project.slug}.inlights.ai`}
+              placeholder={`${project.slug}.example.com`}
               autoFocus
             />
           </Field>

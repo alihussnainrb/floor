@@ -19,7 +19,7 @@ every event, including types Floor adds later.
 ## Request
 
 ```http
-POST https://lights.inlights.ai/api/floor/events
+POST https://lights.example.com/api/floor/events
 Content-Type: application/json
 User-Agent: Floor-Webhooks/1
 Floor-Event: device.offline

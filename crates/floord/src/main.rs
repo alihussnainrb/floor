@@ -34,7 +34,7 @@ enum Command {
     Migrate,
     /// Print a new random master key for `security.master_key`.
     Keygen,
-    /// Copy Inlights Maps' database (mapsd) into Floor: owners, keys, layers, things, the last
+    /// Copy the old maps service's database (mapsd) into Floor: owners, keys, layers, things, the last
     /// 30 days of history and usage. Safe to run again.
     MapsImport {
         /// mapsd's database, e.g. postgres://maps:…@127.0.0.1:5433/maps

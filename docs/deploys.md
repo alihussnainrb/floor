@@ -24,12 +24,12 @@ version = "1.5.0"                          # optional: else the backend crate's 
 name = "dashboard"
 build = "bun install --frozen-lockfile && bun run build"
 dir = "web/dist"
-hostname = "access-control.inlights.ai"   # one of the project's hostnames
+hostname = "access-control.example.com"   # one of the project's hostnames
 spa = true                                 # unknown paths get index.html
 
 # A backend written with the floor framework: the crate next to floor.toml.
 [backend]
-mount = "access-control.inlights.ai/api"  # under the dashboard's hostname: no CORS
+mount = "access-control.example.com/api"  # under the dashboard's hostname: no CORS
 memory_mb = 256
 cpu = 1                                    # cores (default 1); apps take it too
 # idle = "15m"                             # stop when idle, start on the next request or trigger
@@ -43,12 +43,12 @@ name = "edge"
 build = "bun build src/index.ts --compile --outfile dist/edge/edge"
 dir = "dist/edge"
 run = "./edge"
-hostname = "edge.access-control.inlights.ai"
+hostname = "edge.access-control.example.com"
 memory_mb = 128
 ```
 
-- **Addresses:** a hostname (`sac.inlights.ai`), or a hostname and a path for an app or backend
-  mounted under it (`sac.inlights.ai/api`). The app sees the whole path (`/api/visits`). A site
+- **Addresses:** a hostname (`sac.example.com`), or a hostname and a path for an app or backend
+  mounted under it (`sac.example.com/api`). The app sees the whole path (`/api/visits`). A site
   serves a whole hostname.
 - **Environments:** floor.toml names production's addresses; staging serves the same targets at
   `staging.<hostname>`.
@@ -88,13 +88,13 @@ floor build-env                               # Floor's variables for a build st
    `floor projects update`.
 2. Link the repo to the project, with the branch that deploys production:
    ```bash
-   floor deployments link sac inlights3/smart-access-control --branch main
+   floor deployments link sac acme/access-control --branch main
    ```
 3. **Other environments** (optional): add one, then link its branch. In the console it's one step
    (Settings › Environments); from the CLI:
    ```bash
    floor projects add-env sac staging                                  # makes sac-staging
-   floor deployments link sac-staging inlights3/smart-access-control --branch staging
+   floor deployments link sac-staging acme/access-control --branch staging
    ```
 4. **Variables and secrets** for the build and the apps go in Floor (Settings › Variables and
    secrets, or `floor deployments set-var`), per environment. Build commands get them as
@@ -110,7 +110,7 @@ floor build-env                               # Floor's variables for a build st
      floor:
        uses: inlights3/workflows/.github/workflows/floor-deploy.yml@main
        with:
-         floor-url: https://floor.inlights.ai
+         floor-url: https://usefloor.dev
          bun: true
    ```
 6. **The floor CLI:** the workflow installs it from Floor itself (`floor-url`'s `/install.sh`,
@@ -119,7 +119,7 @@ floor build-env                               # Floor's variables for a build st
    a token that can read that private repo as the `floor-token` secret.
 
 From a laptop, the same commands deploy with your own sign-in. Install `floor` with
-`curl -fsSL https://floor.inlights.ai/install.sh | sh` (Windows: `irm https://floor.inlights.ai/install.ps1 | iex`),
+`curl -fsSL https://usefloor.dev/install.sh | sh` (Windows: `irm https://usefloor.dev/install.ps1 | iex`),
 and run it again to upgrade; see the [README](../README.md#install-the-floor-cli).
 
 ## How a deploy goes
@@ -164,7 +164,7 @@ as plain child processes.
 - **Its branch:** each environment is linked to one branch of the repository, and a push to that
   branch deploys it. A branch deploys one environment only.
 - **Its addresses:** made with the environment, each of the project's addresses as
-  `<environment>.<address>` (`staging.dashboard.street-lights.inlights.ai`). floor.toml names
+  `<environment>.<address>` (`staging.dashboard.street-lights.example.com`). floor.toml names
   production's addresses; in an environment each target is served at its own instead. Point the
   DNS at the server, and the gateway gets the certificates.
 - **What it costs:** an environment runs only what it deploys: its apps. Delete one you don't need (delete its database and cache first).
@@ -211,7 +211,7 @@ Reporting is best effort: GitHub being down never fails a deploy.
 
 **Setting it up (once):** in your GitHub organization's settings, make a GitHub App:
 
-1. **Webhook:** URL `https://floor.inlights.ai/v1/github/webhook`, with a random secret.
+1. **Webhook:** URL `https://usefloor.dev/v1/github/webhook`, with a random secret.
 2. **Permissions:**
    - Checks: write;
    - Deployments: write;
@@ -249,7 +249,7 @@ page says how to add it and takes a typed `owner/name` instead.
 ## Variables
 
 ```bash
-floor deployments set-var sl API_URL https://api.street-lights.inlights.ai --env production
+floor deployments set-var sl API_URL https://api.street-lights.example.com --env production
 floor deployments set-var sl DB_PASSWORD … --env production --secret
 floor deployments vars sl
 ```
@@ -268,7 +268,7 @@ scheme = "https"
 apps = true                                # run apps (systemd, or child processes on a laptop)
 # apps_dir = "apps"                        # each release's app files, under floord's folder
 # releases_dir = "releases"                # the .floor files kept per project
-github_audience = "https://floor.inlights.ai"   # default server.public_url
+github_audience = "https://usefloor.dev"   # default server.public_url
 
 [deploys.github_app]
 app_id = 123456

@@ -42,7 +42,7 @@ The engine's socket (`/run/floor/link.sock`) is mounted in, which is how `Cx` re
 
 ```toml
 [backend]
-mount = "access-control.inlights.ai/api"
+mount = "access-control.example.com/api"
 memory_mb = 128      # default 256
 cpu = 0.5            # cores, default 1
 ```
@@ -58,7 +58,7 @@ By default a backend may reach anywhere. List hosts to allow only those:
 
 ```toml
 [backend]
-mount = "street-lights.inlights.ai/api"
+mount = "street-lights.example.com/api"
 outbound = ["api.github.com", "10.20.0.0/16"]
 ```
 
@@ -72,7 +72,7 @@ outbound = ["api.github.com", "10.20.0.0/16"]
 
 ```toml
 [backend]
-mount = "staging.access-control.inlights.ai/api"
+mount = "staging.access-control.example.com/api"
 idle = "15m"
 ```
 

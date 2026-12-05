@@ -61,7 +61,7 @@ floord is Floor's server. It runs your backend as a native process and connects 
 - **answers its calls:** realtime publishes, device commands, KV, queues, secrets, messages, signed file URLs and AI, always for its own project only;
 - **swaps versions:** a new version starts next to the old one, takes over when it's ready, and the old one finishes what it was doing.
 
-HTTP reaches the backend through Floor's gateway, on a hostname and path the project owns (`gate.inlights.ai/api`).
+HTTP reaches the backend through Floor's gateway, on a hostname and path the project owns (`gate.example.com/api`).
 
 ## The pieces you use
 
@@ -69,7 +69,7 @@ HTTP reaches the backend through Floor's gateway, on a hostname and path the pro
 |---|---|
 | The `floor` crate | The framework your backend depends on. It comes from Floor's own Cargo registry |
 | The `floor` CLI | Makes backends, runs them while you edit, tests and deploys them, and manages projects |
-| The console | `floor.inlights.ai`: projects, deployments, devices, logs, tokens |
+| The console | `usefloor.dev`: projects, deployments, devices, logs, tokens |
 | The dashboard client | A typed TypeScript client the backend writes for its dashboard, so the two can't drift |
 
 Backends are Rust only. Dashboards and apps talk to them through the generated TypeScript client.

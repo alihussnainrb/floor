@@ -1,4 +1,4 @@
-//! `floor maps`: Inlights Maps on Floor. Its status, map data versions, owners, keys and the
+//! `floor maps`: Floor Maps. Its status, map data versions, owners, keys and the
 //! platform's signals.
 
 use std::time::Duration;

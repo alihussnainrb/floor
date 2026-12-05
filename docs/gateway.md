@@ -25,11 +25,11 @@ matching prefix wins; `/api` covers `/api` and `/api/x`, not `/apix`.
 | `redirect` | `308` to `redirect_to` plus the request's path and query |
 
 ```bash
-floor gateway add floor.inlights.ai --kind floor
-floor gateway add street-lights.inlights.ai --project sl --upstream http://10.0.0.5:3000
-floor gateway add street-lights.inlights.ai --project sl --path /api --upstream http://10.0.0.6:4000 --strip-prefix --rate-limit 600
-floor gateway add media.inlights.ai --kind media
-floor gateway add mqtt.inlights.ai --kind mqtt
+floor gateway add usefloor.dev --kind floor
+floor gateway add street-lights.example.com --project sl --upstream http://10.0.0.5:3000
+floor gateway add street-lights.example.com --project sl --path /api --upstream http://10.0.0.6:4000 --strip-prefix --rate-limit 600
+floor gateway add media.example.com --kind media
+floor gateway add mqtt.example.com --kind mqtt
 floor gateway routes
 ```
 
@@ -67,10 +67,10 @@ current certificate serving.
 
 ```bash
 floor gateway certs                         # status, issuer, expiry, next renewal or the last error
-floor gateway renew street-lights.inlights.ai   # ask again now (after fixing DNS, say)
+floor gateway renew street-lights.example.com   # ask again now (after fixing DNS, say)
 ```
 
-**Wildcards (DNS-01):** the preview domain gets one wildcard certificate (`*.preview.inlights.ai`)
+**Wildcards (DNS-01):** the preview domain gets one wildcard certificate (`*.preview.example.com`)
 that covers every preview hostname one label under it, so previews never wait for a
 certificate of their own.
 
@@ -120,7 +120,7 @@ new one and tries again.
 
 ## MQTT over TLS
 
-Devices connect to `mqtt.inlights.ai:8883`, check the certificate as usual (Let's Encrypt is in
+Devices connect to `mqtt.example.com:8883`, check the certificate as usual (Let's Encrypt is in
 every trust store, ESP-IDF's bundle included), and sign in to floord's broker with their Floor
 device token ([mqtt.md](mqtt.md)).
 
@@ -164,7 +164,7 @@ mqtt_proxy_protocol = true                   # devices' addresses to the broker 
 trusted_proxies = ["cloudflare"]
 
 [gateway.acme]
-contact = ["mailto:ops@inlights.ai"]
+contact = ["mailto:ops@example.com"]
 # directory = "https://acme-staging-v02.api.letsencrypt.org/directory"   # default: production
 ```
 

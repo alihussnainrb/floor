@@ -104,7 +104,7 @@ struct AppSpec {
     dir: PathBuf,
     /// Run in that folder with `sh -c`, e.g. `./sac-api`.
     run: String,
-    /// `sac.inlights.ai`, or `sac.inlights.ai/api` to mount it under a path.
+    /// `sac.example.com`, or `sac.example.com/api` to mount it under a path.
     hostname: Option<String>,
     health: Option<String>,
     memory_mb: Option<i32>,
@@ -123,7 +123,7 @@ struct AppSpec {
 struct BackendSpec {
     #[serde(default = "api")]
     name: String,
-    /// Where it answers: `access-control.inlights.ai/api` (the dashboard keeps the rest).
+    /// Where it answers: `access-control.example.com/api` (the dashboard keeps the rest).
     mount: String,
     /// Default `cargo build --release --locked`.
     build: Option<String>,
@@ -1083,10 +1083,10 @@ mod tests {
             name = "api"
             dir = "dist/api"
             run = "./sac-api"
-            hostname = "sac.inlights.ai/api"
+            hostname = "sac.example.com/api"
         "#;
         let m: Manifest = toml::from_str(ok).unwrap();
-        assert_eq!(m.apps[0].hostname.as_deref(), Some("sac.inlights.ai/api"));
+        assert_eq!(m.apps[0].hostname.as_deref(), Some("sac.example.com/api"));
         // `mount` belongs to [backend]; on an app it's a mistake, not something to drop quietly.
         let typo = ok.replace("hostname =", "mount =");
         let e = toml::from_str::<Manifest>(&typo).unwrap_err().to_string();

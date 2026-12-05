@@ -1,6 +1,6 @@
 [package]
 name = "floor-maps"
-description = "Floor maps module: Inlights Maps (map keys, the basemap, things and live values, search and routes) behind the v1 maps API"
+description = "Floor maps module: map keys, the basemap, things and live values, search and routes behind the v1 maps API"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

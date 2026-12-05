@@ -59,7 +59,7 @@ pub fn router(state: IdentityState) -> Router {
         .with_state(state)
 }
 
-/// The origin of a URL: `https://sac.inlights.ai` of `https://sac.inlights.ai/auth/callback`.
+/// The origin of a URL: `https://sac.example.com` of `https://sac.example.com/auth/callback`.
 fn origin_of(url: &str) -> Option<&str> {
     let after = url.find("://")? + 3;
     let end = url[after..]
@@ -1303,8 +1303,8 @@ mod tests {
         );
         assert_eq!(sso_cookie(&h).as_deref(), Some("fss_abc"));
         assert_eq!(
-            host_of("https://sl.inlights.ai/auth/callback?x=1"),
-            "sl.inlights.ai"
+            host_of("https://sl.example.com/auth/callback?x=1"),
+            "sl.example.com"
         );
     }
 }

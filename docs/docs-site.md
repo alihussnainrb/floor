@@ -1,4 +1,4 @@
-# The public site: the landing page and the docs (floor.inlights.ai)
+# The public site: the landing page and the docs (usefloor.dev)
 
 Floor's guides and reference for product developers and their AI agents, public, served by
 floord itself. Two parts read the same pages:

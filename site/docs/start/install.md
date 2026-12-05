@@ -10,13 +10,13 @@ At the end of this page you have the `floor` CLI signed in to Floor, Cargo able 
 On Linux and macOS:
 
 ```bash
-curl -fsSL https://floor.inlights.ai/install.sh | sh
+curl -fsSL https://usefloor.dev/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://floor.inlights.ai/install.ps1 | iex
+irm https://usefloor.dev/install.ps1 | iex
 ```
 
 The installer needs no sign-in. It downloads the newest `floor` for your machine, checks it against the version's `SHA256SUMS`, puts it in `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\floor`) and adds that folder to your PATH. Open a new terminal and check it:
@@ -31,12 +31,12 @@ There are builds for Linux (x86_64 and aarch64, glibc 2.35 or newer), macOS on A
 cargo install floor --registry floor --features cli
 ```
 
-To upgrade, run the install command again. For a given version: `curl -fsSL https://floor.inlights.ai/install.sh | sh -s -- --version 0.2.0`, or on Windows set `$env:FLOOR_VERSION = "0.2.0"` first.
+To upgrade, run the install command again. For a given version: `curl -fsSL https://usefloor.dev/install.sh | sh -s -- --version 0.2.0`, or on Windows set `$env:FLOOR_VERSION = "0.2.0"` first.
 
 ## 2. Sign in
 
 ```bash
-floor login --endpoint https://floor.inlights.ai --email you@inlights.ai
+floor login --endpoint https://usefloor.dev --email you@example.com
 ```
 
 It asks for your password and saves the endpoint and a token in `floor/credentials.toml` under your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows). Later commands use them. Check who you are:
@@ -63,7 +63,7 @@ The `floor` crate lives in Floor's own Cargo registry. Anyone may install from i
 
 ```toml
 [registries.floor]
-index = "sparse+https://floor.inlights.ai/packages/cargo/"
+index = "sparse+https://usefloor.dev/packages/cargo/"
 ```
 
 That's all a build needs, on a laptop or in CI. Only publishing a crate takes a token (see the CLI reference).

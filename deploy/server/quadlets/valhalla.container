@@ -1,4 +1,4 @@
-# /etc/containers/systemd/valhalla.container: routes for Inlights Maps (docs/maps.md).
+# /etc/containers/systemd/valhalla.container: routes for Floor Maps (docs/maps.md).
 # Reads the map data floord keeps in /var/lib/floor/maps; floord restarts it after a switch
 # ([maps] restart = ["valhalla"]).
 [Unit]

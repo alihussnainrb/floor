@@ -11,7 +11,7 @@
 
 ## 0.3.0 (2026-11-16)
 
-Published to Floor's own registry (`https://floor.inlights.ai/packages/npm/`) from now on,
+Published to Floor's own registry (`https://usefloor.dev/packages/npm/`) from now on,
 not npmjs.
 
 - **Fixed:** `workers.invoke` and every other call refuse `.` and `..` path segments, encoded

@@ -65,7 +65,7 @@ floor dev --project sac-dev
 
 ```text
 floor dev: gate for sac-dev
-  link      wss://floor.inlights.ai/v1/link
+  link      wss://usefloor.dev/v1/link
   http      http://127.0.0.1:3000
   database  127.0.0.1:5432/gate_dev
   client    web/src/floor.gen.ts
@@ -115,7 +115,7 @@ On the gate, a change to what a route answers took 3.2 to 3.4 seconds from savin
 `floor dev` asks floord for a link token for `dev:<this machine>`, then runs the backend with it.
 
 - **floord on this machine** (an endpoint on `127.0.0.1` or `localhost`): the backend connects to floord's link directly.
-- **floord elsewhere:** over a WebSocket to its API, `wss://floor.inlights.ai/v1/link`.
+- **floord elsewhere:** over a WebSocket to its API, `wss://usefloor.dev/v1/link`.
 
 Either way the backend is live for that project: it gets its MQTT messages, device events, ticks and jobs, and its `cx` calls act on that project's data.
 

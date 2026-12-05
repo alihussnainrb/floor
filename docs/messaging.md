@@ -56,7 +56,7 @@ messages record which version they used.
 
 ```bash
 floor templates put sl sl_fault_alert --file sl_fault_alert.json
-floor templates test sl sl_fault_alert --to you@inlights.com.pk     # sample values
+floor templates test sl sl_fault_alert --to you@example.com     # sample values
 floor templates list
 ```
 
@@ -82,13 +82,13 @@ floor templates list
 
 ## Sending domains and senders
 
-Each product sends from its own subdomain (`street-lights.inlights.ai`). The platform's own
+Each product sends from its own subdomain (`street-lights.example.com`). The platform's own
 mail (invites, password resets) uses a domain without a project.
 
 ```bash
-floor email add-domain street-lights.inlights.ai --project sl     # prints the DNS records
-floor email add-sender alerts@street-lights.inlights.ai --name "Street Lights"
-floor email check-domain street-lights.inlights.ai
+floor email add-domain street-lights.example.com --project sl     # prints the DNS records
+floor email add-sender alerts@street-lights.example.com --name "Street Lights"
+floor email check-domain street-lights.example.com
 floor email status
 ```
 
@@ -114,7 +114,7 @@ records to add in Cloudflare:
 smtp_url = "smtps://USER:PASS@email-smtp.ap-southeast-1.amazonaws.com:465"   # env: FLOORD_NOTIFY__SMTP_URL
 relay = "Amazon SES · ap-southeast-1"   # shown in the console
 spf_include = "amazonses.com"           # for the SPF record domains are asked to add
-dmarc_rua = "dmarc@inlights.ai"
+dmarc_rua = "dmarc@example.com"
 enforce_dns = true                      # default; development turns it off
 ```
 

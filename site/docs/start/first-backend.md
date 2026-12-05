@@ -46,7 +46,7 @@ floor dev --project gate-dev
 
 ```text
 floor dev: gate for gate-dev
-  link      wss://floor.inlights.ai/v1/link
+  link      wss://usefloor.dev/v1/link
   http      http://127.0.0.1:3000
   database  127.0.0.1:5432/gate_dev
 
@@ -220,7 +220,7 @@ test admins_register_vehicles_and_guards_read_them ... ok
 project = "gate"
 
 [backend]
-mount = "gate.inlights.ai/api"
+mount = "gate.example.com/api"
 health = "/api/health"
 memory_mb = 128
 ```

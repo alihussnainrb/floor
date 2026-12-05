@@ -62,7 +62,7 @@ const { command } = await api.gates.$lane.open.post(1)      // Opened
 - **It returns** the route's answer type: `Json<T>` and `Created<T>` give `T`, a `String` route gives `string`, `NoContent` gives nothing.
 - **`configure`** takes `token` (a function, so a fresh token is read for each call), `baseUrl` (default `''`, the same origin), `fetch` and `headers`.
 
-Serve the backend under the dashboard's hostname (`access-control.inlights.ai/api`) and the same origin works with no CORS. While you develop, point Vite's proxy at `floor dev`'s backend:
+Serve the backend under the dashboard's hostname (`access-control.example.com/api`) and the same origin works with no CORS. While you develop, point Vite's proxy at `floor dev`'s backend:
 
 ```ts
 // vite.config.ts

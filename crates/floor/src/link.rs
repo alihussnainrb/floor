@@ -493,7 +493,7 @@ pub struct Client {
 
 impl Client {
     /// Connects to floord at `addr` (`unix:/run/floor/link.sock`, `host:port`, or with the `ws`
-    /// feature `wss://floor.inlights.ai/v1/link` through its API), says hello and waits to be
+    /// feature `wss://usefloor.dev/v1/link` through its API), says hello and waits to be
     /// welcomed. Triggers and drain arrive on the returned channel.
     pub async fn connect(addr: &str, hello: Hello) -> Result<(Self, mpsc::Receiver<Incoming>)> {
         if addr.starts_with("ws://") || addr.starts_with("wss://") {

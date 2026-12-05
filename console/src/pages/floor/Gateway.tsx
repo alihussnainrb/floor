@@ -148,7 +148,7 @@ function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3.5">
             <Field label="Address" htmlFor="ga-host" error={show('hostname')}>
-              <Input id="ga-host" value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="sac.floor.inlights.ai" autoFocus />
+              <Input id="ga-host" value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="app.example.com" autoFocus />
             </Field>
             <Field label="Path" htmlFor="ga-path" error={show('path')} hint="/ for everything">
               <Input id="ga-path" value={path} onChange={(e) => setPath(e.target.value)} className="font-mono" />
@@ -180,7 +180,7 @@ function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           ) : null}
           {kind === 'redirect' ? (
             <Field label="Send people to" htmlFor="ga-to" error={show('redirect')}>
-              <Input id="ga-to" value={redirect} onChange={(e) => setRedirect(e.target.value)} placeholder="https://inlights.ai" />
+              <Input id="ga-to" value={redirect} onChange={(e) => setRedirect(e.target.value)} placeholder="https://example.com" />
             </Field>
           ) : null}
           {create.error ? (

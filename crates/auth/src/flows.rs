@@ -1006,12 +1006,12 @@ mod tests {
     #[test]
     fn redirects_match_exactly_or_by_prefix() {
         assert!(redirect_allowed(
-            "https://sac.inlights.ai/*",
-            "https://sac.inlights.ai/reset"
+            "https://sac.example.com/*",
+            "https://sac.example.com/reset"
         ));
         assert!(!redirect_allowed(
-            "https://sac.inlights.ai/*",
-            "https://evil.test/sac.inlights.ai/"
+            "https://sac.example.com/*",
+            "https://evil.test/sac.example.com/"
         ));
         assert!(redirect_allowed("sac://auth", "sac://auth"));
         assert!(!redirect_allowed("sac://auth", "sac://auth/x"));

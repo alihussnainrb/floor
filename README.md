@@ -54,13 +54,13 @@ docs            architecture and runbooks
 Linux and macOS:
 
 ```bash
-curl -fsSL https://floor.inlights.ai/install.sh | sh
+curl -fsSL https://usefloor.dev/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://floor.inlights.ai/install.ps1 | iex
+irm https://usefloor.dev/install.ps1 | iex
 ```
 
 No sign-in is needed to install. The installer downloads the newest `floor` from Floor's packages
@@ -72,7 +72,7 @@ There are builds for Linux (x86_64 and aarch64; glibc 2.35+, so Ubuntu 22.04, De
 newer), macOS (Apple silicon) and Windows (x86_64).
 
 - **Upgrade:** run the same command again.
-- **A given version** (also to go back to one): `curl -fsSL https://floor.inlights.ai/install.sh | sh -s -- --version 0.2.0`.
+- **A given version** (also to go back to one): `curl -fsSL https://usefloor.dev/install.sh | sh -s -- --version 0.2.0`.
   On Windows, `$env:FLOOR_VERSION = "0.2.0"` first.
 - **Remove:** delete the `floor` file (`floor.exe` on Windows).
 - **Anything else** (Intel Macs, Alpine and other musl Linux): build it with cargo, from
@@ -132,7 +132,7 @@ You need Rust (stable), Bun (for the console) and Docker.
    ```
 
    ```bash
-   floor projects create sl --name "Street Lights" --host street-lights.inlights.ai
+   floor projects create sl --name "Street Lights" --host street-lights.example.com
    ```
 
    ```bash
@@ -144,13 +144,13 @@ You need Rust (stable), Bun (for the console) and Docker.
    *Platform operator*), or from the CLI (it prompts for a password):
 
    ```bash
-   floor users create --email you@inlights.ai --name "Your Name" --org inlights --operator --password
+   floor users create --email you@example.com --name "Your Name" --org acme --operator --password
    ```
 
    Then sign in to the console with your email, or point the CLI at your account:
 
    ```bash
-   floor login --email you@inlights.ai
+   floor login --email you@example.com
    ```
 
 6. Once: create the dev bucket in Garage and import floord's dev key (blob storage).

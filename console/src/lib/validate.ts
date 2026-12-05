@@ -12,7 +12,7 @@ export function hostnameError(h: string): string | null {
   const label = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/
   const parts = h.split('.')
   if (h.length > 253 || parts.length < 2 || !parts.every((p) => label.test(p))) {
-    return `"${h}" isn't a valid hostname. Use a lowercase name like app.inlights.ai.`
+    return `"${h}" isn't a valid hostname. Use a lowercase name like app.example.com.`
   }
   return null
 }

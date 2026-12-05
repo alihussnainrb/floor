@@ -5,7 +5,7 @@ description: "Store photos, clips and firmware in Floor's blob storage, with sig
 
 This page shows how a backend lets a dashboard or a device upload a file and fetch it back, without the bytes passing through the backend. You need a backend (see [Your first backend](/docs/start/first-backend)).
 
-Each project has its own folder in Floor's blob storage, an S3-compatible store. On Floor's server that store is Garage, reached at `files.floor.inlights.ai`: a hostname of its own, so a stored file can never act as Floor's console. **File bytes never go through Floor or your backend:** the backend asks Floor for a short-lived signed URL, and the browser or device talks to the store with it.
+Each project has its own folder in Floor's blob storage, an S3-compatible store. On Floor's server that store is Garage, reached at `files.usefloor.dev`: a hostname of its own, so a stored file can never act as Floor's console. **File bytes never go through Floor or your backend:** the backend asks Floor for a short-lived signed URL, and the browser or device talks to the store with it.
 
 ## Keys, sizes and quota
 

@@ -14,7 +14,7 @@ command's arguments.
 
 ```toml
 [registries.floor]
-index = "sparse+https://floor.inlights.ai/packages/cargo/"
+index = "sparse+https://usefloor.dev/packages/cargo/"
 ```
 
 Then, with no token:
@@ -26,7 +26,7 @@ cargo install floor --registry floor --features cli
 ## Sign in
 
 ```bash
-floor --endpoint https://floor.inlights.ai login --email you@example.com
+floor --endpoint https://usefloor.dev login --email you@example.com
 ```
 
 `floor login` signs in and saves the endpoint and token in `<config dir>/floor/credentials.toml`

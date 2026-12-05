@@ -387,7 +387,7 @@ project = "sac"
 
 [backend]
 name = "api"
-mount = "access-control.inlights.ai/api"   # one hostname for the SPA and the API, no CORS
+mount = "access-control.example.com/api"   # one hostname for the SPA and the API, no CORS
 memory_mb = 256                            # the process's limit
 cpu = 1.0
 outbound = ["graph.facebook.com"]          # hosts it may call; none by default
@@ -397,7 +397,7 @@ idle_stop = "15m"                          # environments only; production never
 name = "dashboard"
 build = "bun install --frozen-lockfile && bun run build"
 dir = "web/dist"
-hostname = "access-control.inlights.ai"
+hostname = "access-control.example.com"
 spa = true
 ```
 
@@ -459,7 +459,7 @@ floor test                    # cargo test against a local Postgres and a fake F
 `floor dev`:
 
 1. connects to a dev floord: the local one (`deploy/compose.yml` and `cargo run -p floord`) or
-   the project's `dev` environment on floor.inlights.ai, over an authenticated tunnel. Either way
+   the project's `dev` environment on usefloor.dev, over an authenticated tunnel. Either way
    the backend on your laptop gets that environment's requests, MQTT messages and ticks, and its
    database;
 2. watches the crate, rebuilds incrementally and restarts the process (a Rust backend restarts

@@ -421,7 +421,7 @@ pub struct AuthRequestInfo {
     pub return_to: String,
     pub project_slug: String,
     pub project_name: String,
-    /// Host the user returns to, e.g. `street-lights.inlights.ai`.
+    /// Host the user returns to, e.g. `street-lights.example.com`.
     pub return_host: String,
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
@@ -3439,7 +3439,7 @@ pub struct AlertsOverview {
     /// Resolved in the last 24 hours, newest first.
     pub recent: Vec<Alert>,
     pub rules: Vec<AlertRule>,
-    /// Who the ops messages go to, e.g. `WhatsApp +92 333 5550188`, `email ops@inlights.ai`.
+    /// Who the ops messages go to, e.g. `WhatsApp +92 333 5550188`, `email ops@example.com`.
     pub recipients: Vec<String>,
     /// The project whose senders send them; `None` means alerts show here and in webhooks only.
     pub notify_project: Option<String>,

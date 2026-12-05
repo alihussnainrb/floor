@@ -115,7 +115,7 @@ export function Run() {
 <p className="f-sub">Start on the hosted Floor in a minute, or run floord on your own Linux server. It does the broker, telemetry, rules, metrics, logs and alerts itself, with Postgres beside it.</p>
 </div>
 <div className="f-grid" style={{ gridTemplateColumns: "minmax(0, 7fr) minmax(0, 5fr)" }}>
-<div className="f-term f-mono" aria-label="Starting from a terminal"><span className="c">{"# the floor CLI"}</span>{"\n"}<span className="p">{"$"}</span>{" curl -fsSL https://floor.inlights.ai/install.sh | sh\n"}<span className="p">{"$"}</span>{" floor login\n"}<span className="p">{"$"}</span>{" floor projects create street-lights --name \"Street lights\"\n"}<span className="c">{"✓ Street lights is ready"}</span></div>
+<div className="f-term f-mono" aria-label="Starting from a terminal"><span className="c">{"# the floor CLI"}</span>{"\n"}<span className="p">{"$"}</span>{" curl -fsSL https://usefloor.dev/install.sh | sh\n"}<span className="p">{"$"}</span>{" floor login\n"}<span className="p">{"$"}</span>{" floor projects create street-lights --name \"Street lights\"\n"}<span className="c">{"✓ Street lights is ready"}</span></div>
 <div className="f-box"><h3>Inside one floord</h3><p>No Docker on the server, no metrics stack, no log agent. Upgrades are one binary, and migrations run when it starts.</p>
 <div className="f-vis f-chips"><span className="f-chip">MQTT broker</span><span className="f-chip">Telemetry store</span><span className="f-chip">Rules</span><span className="f-chip">Metrics</span><span className="f-chip">Logs</span><span className="f-chip">Alerts</span><span className="f-chip">Jobs</span><span className="f-chip">Gateway and TLS</span><span className="f-chip">Docs and MCP</span></div></div>
 </div>

@@ -352,7 +352,7 @@ INFO floor::trigger: mqtt sac/dev-1/events ok 10.5 ms
 - **Its token:** a link token from floord for `dev:<this machine>`.
 - **The link:**
   - **floord on this machine:** its socket;
-  - **floord elsewhere:** its API's `/v1/link`, over a WebSocket (`wss://floor.inlights.ai/v1/link`).
+  - **floord elsewhere:** its API's `/v1/link`, over a WebSocket (`wss://usefloor.dev/v1/link`).
     floord sends the backend that project's triggers there, so use a dev environment
     (`--project sac-dev`), not production.
 - **The database:** `--database-url`, `DATABASE_URL`, or `<name>_dev` on the local Postgres
@@ -464,7 +464,7 @@ let device = sqlx::query_scalar!(
 project = "gate"
 
 [backend]
-mount = "gate.inlights.ai/api"   # the project's hostname, and the path it serves under
+mount = "gate.example.com/api"   # the project's hostname, and the path it serves under
 health = "/api/health"           # what must answer before it goes live (default /)
 memory_mb = 128                  # default 256
 cpu = 0.5                        # cores, default 1
