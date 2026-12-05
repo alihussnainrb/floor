@@ -50,12 +50,12 @@ export const FOR_AI: Product[] = [
 
 export const RUN_IT: Product[] = [
   { icon: 'cloud', name: 'Hosted Floor', desc: 'Start in a minute', href: '#run' },
-  { icon: 'server', name: 'On your own server', desc: 'floord and Postgres, no Docker', href: '#run' },
+  { icon: 'server', name: 'On your own server', desc: 'floord and Postgres, no Docker', href: '/docs/ship/self-host' },
 ];
 
 export const LEARN: Product[] = [
-  { icon: 'book', name: 'Docs', desc: 'Guides and concepts', href: '/docs' },
   { icon: 'rocket', name: 'Quickstart', desc: 'Your first backend, step by step', href: '/docs/start/first-backend' },
+  { icon: 'server', name: 'Self-hosting', desc: 'Floor on your own Linux server', href: '/docs/ship/self-host' },
   { icon: 'file', name: 'llms.txt', desc: 'Every page, for your AI tools', href: '/docs/llms.txt' },
 ];
 

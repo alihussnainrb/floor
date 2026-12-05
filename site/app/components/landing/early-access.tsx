@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import type * as React from 'react';
 
-import { FLOOR_ORIGIN } from './data';
+import { FLOOR_ORIGIN, SIGN_IN } from './data';
 
 function api(path: string) {
   const { hostname, port } = window.location;
@@ -74,58 +74,91 @@ export function EarlyAccess() {
     }
   }
 
+  const intro =
+    mode === 'open'
+      ? 'Tell us what you’re building and we’ll email you a way in straight away.'
+      : 'Floor is opening a few teams at a time. Tell us what you’re building and we’ll email you a way in.';
+
   return (
-    <section className="f-close f-access" id="start" aria-labelledby="f-access-h">
-      <span className="f-eyebrow">{mode === 'open' ? 'Open sign-ups' : 'Early access'}</span>
-      <h2 id="f-access-h" className="f-h2" style={{ margin: '14px auto 0', maxWidth: 'none' }}>
-        Put your product on the floor.
-      </h2>
-      {sent ? (
-        <div className="f-access-card f-access-done" role="status">
-          <h3>Thanks, {sent.name}. {mode === 'open' ? 'Check your email.' : 'You’re on the list.'}</h3>
-          <p>
-            {mode === 'open'
-              ? `We sent a link to ${sent.email} to set up your team.`
-              : `When you’re approved, ${sent.email} gets a link to set up your team.`}
-          </p>
-          <p className="f-access-fine">Asked already? Sending again with the same email just updates your request.</p>
+    <section className="f-access" id="start" aria-labelledby="f-access-h">
+      <div className={mode === 'closed' && !sent ? 'f-access-grid f-access-solo' : 'f-access-grid'}>
+        <div className="f-access-pitch">
+          <span className="f-eyebrow">{mode === 'open' ? 'Open sign-ups' : 'Early access'}</span>
+          <h2 id="f-access-h" className="f-h2">
+            Put your product <span>on the floor.</span>
+          </h2>
+          {mode === 'closed' && !sent ? (
+            <p className="f-sub">
+              Floor isn’t taking new teams right now. Read the docs in the meantime, or run it on your own server.
+            </p>
+          ) : (
+            <>
+              <p className="f-sub">{intro}</p>
+              <ol className="f-access-steps">
+                <li>
+                  <b>Tell us what you’re building</b>
+                  <span>A few lines is plenty: the product, its devices, how they connect.</span>
+                </li>
+                <li>
+                  <b>{mode === 'open' ? 'Get your link' : 'We read it and reply'}</b>
+                  <span>
+                    {mode === 'open'
+                      ? 'It comes by email straight away.'
+                      : 'By email, usually within two working days.'}
+                  </span>
+                </li>
+                <li>
+                  <b>Set up your team</b>
+                  <span>Pick how you sign in, name your team and make a first project.</span>
+                </li>
+              </ol>
+              <p className="f-access-fine">
+                Have an account? <a href={SIGN_IN}>Sign in</a>
+              </p>
+            </>
+          )}
         </div>
-      ) : mode === 'closed' ? (
-        <p className="f-sub" style={{ margin: '20px auto 0', maxWidth: '480px' }}>
-          Floor isn’t taking new teams right now. Read the docs in the meantime, or run it on your own server.
-        </p>
-      ) : (
-        <>
-          <p className="f-sub" style={{ margin: '20px auto 0', maxWidth: '500px' }}>
-            {mode === 'open'
-              ? 'Tell us what you’re building and we’ll email you a way in straight away.'
-              : 'Floor is opening a few teams at a time. Tell us what you’re building and we’ll email you a way in.'}
-          </p>
+
+        {sent ? (
+          <div className="f-access-card f-access-done" role="status">
+            <span className="f-access-tick" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="20" height="20"><path d="M5 10.5l3.2 3.2L15 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            </span>
+            <h3>Thanks, {sent.name}. {mode === 'open' ? 'Check your email.' : 'You’re on the list.'}</h3>
+            <p>
+              {mode === 'open'
+                ? `We sent a link to ${sent.email} to set up your team.`
+                : `When you’re approved, ${sent.email} gets a link to set up your team.`}
+            </p>
+            <p className="f-access-fine">Asked already? Sending again with the same email just updates your request.</p>
+          </div>
+        ) : mode === 'closed' ? null : (
           <form className="f-access-card" onSubmit={submit} noValidate>
             <div className="f-access-row">
               <label className="f-field">
                 <span>Your name</span>
-                <input value={form.name} onChange={set('name')} autoComplete="name" required maxLength={100} />
+                <input value={form.name} onChange={set('name')} autoComplete="name" required maxLength={100} placeholder="Ada Lovelace" />
               </label>
               <label className="f-field">
                 <span>Work email</span>
-                <input type="email" value={form.email} onChange={set('email')} autoComplete="email" required />
+                <input type="email" value={form.email} onChange={set('email')} autoComplete="email" required placeholder="ada@company.com" />
               </label>
             </div>
             <label className="f-field">
-              <span>Company or team</span>
+              <span>
+                Company or team <em>optional</em>
+              </span>
               <input value={form.company} onChange={set('company')} autoComplete="organization" placeholder="Or “just me”" maxLength={100} />
             </label>
             <div className="f-field">
               <span id="f-access-devices">Devices in the first year</span>
-              <div className="f-chips" role="radiogroup" aria-labelledby="f-access-devices">
+              <div className="f-pick" role="radiogroup" aria-labelledby="f-access-devices">
                 {DEVICES.map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
                     role="radio"
                     aria-checked={form.devices === value}
-                    className="f-chip"
                     onClick={() => setForm({ ...form, devices: value })}
                   >
                     {label}
@@ -135,10 +168,12 @@ export function EarlyAccess() {
             </div>
             <label className="f-field">
               <span>What are you building?</span>
-              <textarea value={form.building} onChange={set('building')} rows={4} required maxLength={2000} placeholder="The product, its devices and how they connect." />
+              <textarea value={form.building} onChange={set('building')} rows={3} required maxLength={2000} placeholder="The product, its devices and how they connect." />
             </label>
             <label className="f-field">
-              <span>How did you hear about Floor? (optional)</span>
+              <span>
+                How did you hear about Floor? <em>optional</em>
+              </span>
               <input value={form.heard} onChange={set('heard')} maxLength={200} />
             </label>
             {/* Only bots fill this in. */}
@@ -151,15 +186,12 @@ export function EarlyAccess() {
                 {error}
               </p>
             ) : null}
-            <div className="f-access-foot">
-              <p className="f-access-fine">We read every request and reply by email, usually within two working days.</p>
-              <button className="f-btn f-btn-pri" type="submit" disabled={busy}>
-                {busy ? 'Sending…' : mode === 'open' ? 'Get started' : 'Request early access'}
-              </button>
-            </div>
+            <button className="f-btn f-btn-pri f-access-submit" type="submit" disabled={busy}>
+              {busy ? 'Sending…' : mode === 'open' ? 'Get started' : 'Request early access'}
+            </button>
           </form>
-        </>
-      )}
+        )}
+      </div>
     </section>
   );
 }

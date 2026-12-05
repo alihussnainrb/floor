@@ -34,6 +34,20 @@ export function Hero() {
   );
 }
 
+const check = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4CC38A" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>
+);
+
+/** A tile's title with its state on the right. */
+function TileHead({ title, tag }: { title: string; tag?: string }) {
+  return (
+    <div className="f-tile-head">
+      <h3>{title}</h3>
+      {tag ? <span className="f-tag f-tag-on">{tag}</span> : null}
+    </div>
+  );
+}
+
 /** How devices talk to Floor, then the four steps from a box on a pole to a trusted device. */
 export function DevicesAndHow() {
   return (
@@ -44,13 +58,51 @@ export function DevicesAndHow() {
 <div><p className="f-eye"><i></i>Bring any device</p><h2 className="f-h2">Your hardware, as it is. <span>Floor meets it where it talks.</span></h2></div>
 <p className="f-sub">A device makes its own key, claims itself and reports. Anything that speaks MQTT can join today.</p>
 </div>
-<div className="f-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
-<div className="f-box"><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><h3>MQTT</h3><span className="f-tag f-tag-on">Ready</span></div><p>A topic tree per device, and a token it renews itself every hour.</p><div className="f-vis"><div className="f-code f-mono"><span className="c">{"publish"}</span>{" street-lights/GLB-0577/telemetry\n"}<span className="s">{"{\"power_w\": 86, \"lamp_on\": true}"}</span></div></div></div>
-<div className="f-box"><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><h3>HTTP</h3><span className="f-tag f-tag-on">Ready</span></div><p>Claim and get a token over plain HTTPS, for devices that wake, send and sleep.</p><div className="f-vis"><div className="f-code f-mono"><span className="k">{"POST"}</span>{" /v1/devices/claim\n"}<span className="c">{"→ 201 · active · SHA-256 4F:1C:…"}</span></div></div></div>
-<div className="f-box"><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><h3>Claim codes</h3><span className="f-tag f-tag-on">Ready</span></div><p>A code printed on the box lets a device in at once. Without one, it waits for you.</p><div className="f-vis"><div className="f-code f-mono">{"K4M7-0119-77Q2 "}<span className="c">{"→"}</span>{" GLB-0577\n"}<span className="c">{"claimed · active · token for 1 h"}</span></div></div></div>
-</div>
-<div style={{ marginTop: "16px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 14px", fontSize: "14px", color: "#737B87" }}>
-<span>Coming next:</span><span className="f-chip">X.509 certificates and QR</span><span className="f-chip">C SDK for microcontrollers</span><span className="f-chip">Rust SDK for Linux and gateways</span><span className="f-chip">CoAP and LwM2M</span><span className="f-chip">LoRaWAN</span>
+<div className="f-grid f-bento f-bento-dev">
+  <div className="f-box f-b-mqtt">
+    <TileHead title="MQTT" tag="Ready" />
+    <p>A topic tree per device, and a token it renews itself every hour.</p>
+    <div className="f-vis">
+      <div className="f-feed f-mono">
+        <div className="f-feed-top"><span className="c">publish</span> street-lights/GLB-0577/telemetry<span className="f-live">live</span></div>
+        <div><span className="c">18:34:02</span><span className="s">{'{"power_w": 86, "lamp_on": true}'}</span></div>
+        <div><span className="c">18:34:32</span><span className="s">{'{"power_w": 85, "lamp_on": true}'}</span></div>
+        <div><span className="c">18:35:02</span><span className="s">{'{"power_w": 87, "lamp_on": true}'}</span></div>
+      </div>
+      <div className="f-kv f-kv-pad"><span>Token</span><b>renews itself · every hour</b></div>
+    </div>
+  </div>
+  <div className="f-box f-b-claim">
+    <TileHead title="Claim codes" tag="Ready" />
+    <p>A code printed on the box lets a device in at once. Without one, it waits for you.</p>
+    <div className="f-vis">
+      <div className="f-label">
+        <div className="f-label-top"><span>Street light controller v3</span><span className="f-mono">GLB-0577</span></div>
+        <span className="f-label-k">Claim code</span>
+        <b className="f-mono">K4M7-0119-77Q2</b>
+      </div>
+      <ul className="f-steps-done">
+        <li>{check}Claimed with its code</li>
+        <li>{check}Active, no one asked</li>
+        <li>{check}Token for 1 h</li>
+      </ul>
+    </div>
+  </div>
+  <div className="f-box f-b-http">
+    <TileHead title="HTTP" tag="Ready" />
+    <p>Claim and get a token over plain HTTPS, for devices that wake, send and sleep.</p>
+    <div className="f-vis"><div className="f-code f-mono"><span className="k">{"POST"}</span>{" /v1/devices/claim\n"}<span className="c">{"→ 201 · active · SHA-256 4F:1C:…"}</span></div></div>
+  </div>
+  <div className="f-box f-b-next">
+    <TileHead title="Coming next" />
+    <ul className="f-next">
+      <li>X.509 certificates and QR</li>
+      <li>C SDK for microcontrollers</li>
+      <li>Rust SDK for Linux and gateways</li>
+      <li>CoAP and LwM2M</li>
+      <li>LoRaWAN</li>
+    </ul>
+  </div>
 </div>
 </div>
 </section>
@@ -60,11 +112,40 @@ export function DevicesAndHow() {
 <div><p className="f-eye"><i></i>How it works</p><h2 className="f-h2">From a box on a pole <span>to a device you trust.</span></h2></div>
 <p className="f-sub">Four steps, each a small file or a click. The same files live in your repo and in the console.</p>
 </div>
-<div className="f-grid" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
-<div className="f-box" style={{ minHeight: "380px" }}><span className="f-num f-mono">01</span><h3>Describe it</h3><p>A type says what the device reports, what you can set and the commands it takes.</p><div className="f-vis"><div className="f-code f-mono"><span className="c">{"# types/controller-v3.toml"}</span>{"\n"}<span className="k">{"[telemetry.power_w]"}</span>{"\nunit      = "}<span className="s">{"\"W\""}</span>{"\nexpect_on = [80, 95]"}</div></div></div>
-<div className="f-box" style={{ minHeight: "380px" }}><span className="f-num f-mono">02</span><h3>Let it in</h3><p>It claims itself with its key. With a code it joins at once; without one it waits for you.</p><div className="f-vis"><div className="f-mini"><div className="f-kv"><span className="f-mono" style={{ color: "#E6E9ED" }}>INL-C3-0031</span><span className="f-tag" style={{ background: "rgba(240,180,60,.12)", color: "#E9B44C" }}>Pending</span></div><div className="f-kv"><span>Claim code</span><b>none</b></div><div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", marginTop: "10px" }}><span className="f-ui-btn" style={{ background: "#F2F4F7", color: "#0B0D10" }}>Approve</span><span className="f-ui-btn" style={{ boxShadow: "inset 0 0 0 1px #2C323C", color: "#C9CED6" }}>Reject</span></div></div></div></div>
-<div className="f-box" style={{ minHeight: "380px" }}><span className="f-num f-mono">03</span><h3>Watch it</h3><p>Every reading is checked against its type, kept and rolled up. Ask any field, by any place.</p><div className="f-vis"><div className="f-mini"><svg viewBox="0 0 220 70" style={{ width: "100%", height: "70px", display: "block" }} aria-hidden="true"><polyline fill="none" stroke="#4CC38A" strokeWidth="2" points="0,62 30,60 55,22 90,16 130,15 160,18 180,50 220,62" /><polyline fill="none" stroke="#3B434E" strokeWidth="1.5" strokeDasharray="4 4" points="0,62 30,61 55,25 90,18 130,17 160,20 180,52 220,62" /></svg><div className="f-kv" style={{ borderTop: "1px solid #1A1E24", marginTop: "8px" }}><span>Gulberg now</span><b>86 W <span style={{ color: "#737B87", fontWeight: "400" }}>usual 85</span></b></div></div></div></div>
-<div className="f-box" style={{ minHeight: "380px" }}><span className="f-num f-mono">04</span><h3>Act on it</h3><p>Rules act per device as readings arrive. Replay one on last week before it goes live.</p><div className="f-vis"><div className="f-code f-mono">{"when = "}<span className="s">{"\"power_w < 60\""}</span>{"\nfor  = "}<span className="s">{"\"10m\""}</span>{"\n"}<span className="c">{"replayed 7 days: fired once"}</span></div></div></div>
+<div className="f-grid f-bento f-bento-how">
+  <div className="f-box f-b-1">
+    <span className="f-step f-mono">01</span><h3>Describe it</h3>
+    <p>A type says what the device reports, what you can set and the commands it takes.</p>
+    <div className="f-vis"><div className="f-code f-mono"><span className="c">{"# types/controller-v3.toml"}</span>{"\n"}<span className="k">{"[telemetry.power_w]"}</span>{"\nunit      = "}<span className="s">{"\"W\""}</span>{"\nexpect_on = [80, 95]\n\n"}<span className="k">{"[telemetry.lamp_on]"}</span>{"\ntype      = "}<span className="s">{"\"bool\""}</span></div></div>
+  </div>
+  <div className="f-box f-b-2">
+    <span className="f-step f-mono">02</span><h3>Let it in</h3>
+    <p>It claims itself with its key. With a code it joins at once; without one it waits for you.</p>
+    <div className="f-vis"><div className="f-mini f-queue">
+      <div className="f-queue-row"><span className="f-mono">GLB-0577</span><span>claim code</span><span className="f-tag f-tag-on">Active</span></div>
+      <div className="f-queue-row"><span className="f-mono">GLB-0612</span><span>no code</span><span className="f-tag f-tag-warn">Pending</span></div>
+      <div className="f-queue-act"><span className="f-ui-btn" style={{ background: "#F2F4F7", color: "#0B0D10" }}>Approve GLB-0612</span><span className="f-ui-btn" style={{ boxShadow: "inset 0 0 0 1px #2C323C", color: "#C9CED6" }}>Reject</span></div>
+    </div></div>
+  </div>
+  <div className="f-box f-b-3">
+    <span className="f-step f-mono">03</span><h3>Watch it</h3>
+    <p>Every reading is checked against its type, kept and rolled up. Ask any field, by any place.</p>
+    <div className="f-vis"><div className="f-mini">
+      <div className="f-kv" style={{ borderTop: 0, marginBottom: "6px" }}><span>power_w · Gulberg · today</span><b>86 W <span style={{ color: "#737B87", fontWeight: 400 }}>usual 85</span></b></div>
+      <svg viewBox="0 0 440 110" preserveAspectRatio="none" style={{ width: "100%", height: "110px", display: "block" }} aria-hidden="true">
+        <defs><linearGradient id="f-watch" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#4CC38A" stopOpacity=".22" /><stop offset="1" stopColor="#4CC38A" stopOpacity="0" /></linearGradient></defs>
+        <path d="M0,98 L60,95 L110,34 L180,24 L260,22 L320,27 L360,82 L440,98 L440,110 L0,110 Z" fill="url(#f-watch)" />
+        <polyline fill="none" stroke="#3B434E" strokeWidth="1.5" strokeDasharray="4 4" points="0,98 60,96 110,38 180,28 260,26 320,31 360,85 440,98" />
+        <polyline fill="none" stroke="#4CC38A" strokeWidth="2" points="0,98 60,95 110,34 180,24 260,22 320,27 360,82 440,98" />
+      </svg>
+      <div className="f-days"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>now</span></div>
+    </div></div>
+  </div>
+  <div className="f-box f-b-4">
+    <span className="f-step f-mono">04</span><h3>Act on it</h3>
+    <p>Rules act per device as readings arrive. Replay one on last week before it goes live.</p>
+    <div className="f-vis"><div className="f-code f-mono">{"when = "}<span className="s">{"\"power_w < 60\""}</span>{"\nfor  = "}<span className="s">{"\"10m\""}</span>{"\n\n"}<span className="c">{"replayed 7 days: fired once"}</span></div></div>
+  </div>
 </div>
 </div>
 </section>
@@ -117,6 +198,7 @@ export function Run() {
 <div className="f-grid" style={{ gridTemplateColumns: "minmax(0, 7fr) minmax(0, 5fr)" }}>
 <div className="f-term f-mono" aria-label="Starting from a terminal"><span className="c">{"# the floor CLI"}</span>{"\n"}<span className="p">{"$"}</span>{" curl -fsSL https://usefloor.dev/install.sh | sh\n"}<span className="p">{"$"}</span>{" floor login\n"}<span className="p">{"$"}</span>{" floor projects create street-lights --name \"Street lights\"\n"}<span className="c">{"✓ Street lights is ready"}</span></div>
 <div className="f-box"><h3>Inside one floord</h3><p>No Docker on the server, no metrics stack, no log agent. Upgrades are one binary, and migrations run when it starts.</p>
+<a className="f-more" href="/docs/ship/self-host">Read the self-hosting guide<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg></a>
 <div className="f-vis f-chips"><span className="f-chip">MQTT broker</span><span className="f-chip">Telemetry store</span><span className="f-chip">Rules</span><span className="f-chip">Metrics</span><span className="f-chip">Logs</span><span className="f-chip">Alerts</span><span className="f-chip">Jobs</span><span className="f-chip">Gateway and TLS</span><span className="f-chip">Docs and MCP</span></div></div>
 </div>
 </div>

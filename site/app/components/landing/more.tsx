@@ -109,7 +109,7 @@ export function Footer() {
         <nav aria-label="Floor">
           <b>Floor</b>
           <a href="#changelog">Changelog</a>
-          <a href="#run">Self-host</a>
+          <a href="/docs/ship/self-host">Self-host</a>
           <a href={SIGN_IN}>Sign in</a>
           <a href={START}>Request early access</a>
         </nav>

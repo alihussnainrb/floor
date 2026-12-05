@@ -171,7 +171,7 @@ function Drawer({ onClose }: { onClose: () => void }) {
           </a>
         </div>
         <div className="f-acc">
-          <a className="f-acc-h" href="#run" onClick={onClose}>
+          <a className="f-acc-h" href="/docs/ship/self-host">
             Self-host
           </a>
         </div>
@@ -215,7 +215,7 @@ export function Nav() {
           </div>
           <a href="/docs">Docs</a>
           <a href="#changelog">Changelog</a>
-          <a href="#run">Self-host</a>
+          <a href="/docs/ship/self-host">Self-host</a>
         </nav>
         <span className="f-sp" />
         <a className="f-signin" href={SIGN_IN}>
