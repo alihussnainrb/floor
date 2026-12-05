@@ -2,7 +2,7 @@
 # floord container image, with the console and the docs site built in. Build from the repo root:
 #   docker build -f deploy/floord.Dockerfile -t floord .
 
-FROM oven/bun:1.3.14 AS console
+FROM oven/bun:1.4.5 AS console
 WORKDIR /console
 COPY console/package.json console/bun.lock ./
 RUN bun install --frozen-lockfile
@@ -10,7 +10,7 @@ COPY console/ ./
 RUN bun run build
 
 # The docs site (Fumadocs, static): its pages are site/docs, next to the app.
-FROM oven/bun:1.3.14 AS docs
+FROM oven/bun:1.4.5 AS docs
 WORKDIR /site/app
 COPY site/app/package.json site/app/bun.lock ./
 RUN bun install --frozen-lockfile
