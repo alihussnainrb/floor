@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 (2026-12-05)
+
+- **Renamed:** the package is `@usefloor/floor`. Point the scope at Floor's registry in
+  `.npmrc` (`@usefloor:registry=…/packages/npm/`) and change the imports; nothing else changed.
+
 ## 0.4.0 (2026-11-19)
 
 - **New:** `createAuth` / `FloorAuth`, a product's own sign-in on Floor Auth: `settings`,

@@ -1,15 +1,15 @@
-//! npm's registry API at `/packages/npm/`, for the scopes Floor owns (`@inlights`). Anyone may
+//! npm's registry API at `/packages/npm/`, for the scopes Floor owns (`@usefloor`). Anyone may
 //! install; publishing takes an access token that may publish packages:
-//! - `GET /@inlights/sdk` (or `@inlights%2fsdk`): the package's document, every version;
-//! - `GET /@inlights/sdk/-/sdk-1.0.0.tgz`: a version's tarball;
-//! - `PUT /@inlights%2fsdk`: `npm publish` / `bun publish`;
+//! - `GET /@usefloor/sdk` (or `@usefloor%2fsdk`): the package's document, every version;
+//! - `GET /@usefloor/sdk/-/sdk-1.0.0.tgz`: a version's tarball;
+//! - `PUT /@usefloor%2fsdk`: `npm publish` / `bun publish`;
 //! - `GET /-/whoami`, `GET /-/ping`.
 //!
 //! A repo sets it up once:
 //!
 //! ```ini
 //! # .npmrc
-//! @inlights:registry=https://usefloor.dev/packages/npm/
+//! @usefloor:registry=https://usefloor.dev/packages/npm/
 //! ```
 //!
 //! and, only where it publishes, `//usefloor.dev/packages/npm/:_authToken=${FLOOR_TOKEN}`.
@@ -57,13 +57,13 @@ fn npm_error(e: Error) -> Response {
     (status, Json(json!({ "error": e.to_string() }))).into_response()
 }
 
-/// `@inlights/sdk` (from `@inlights%2fsdk` or `@inlights/sdk`), checked against the scopes
+/// `@usefloor/sdk` (from `@usefloor%2fsdk` or `@usefloor/sdk`), checked against the scopes
 /// Floor owns.
 fn package_name(s: &PackagesState, raw: &str) -> Result<String> {
     let name = raw.replace("%2f", "/").replace("%2F", "/");
     let Some((scope, rest)) = name.split_once('/') else {
         return Err(Error::not_found(
-            "only scoped packages are here (@inlights/…); the rest come from npmjs",
+            "only scoped packages are here (@usefloor/…); the rest come from npmjs",
         ));
     };
     if !s.npm_scopes.iter().any(|sc| sc == scope) {
@@ -84,7 +84,7 @@ fn package_name(s: &PackagesState, raw: &str) -> Result<String> {
     Ok(name)
 }
 
-/// `sdk-1.0.0.tgz` for `@inlights/sdk` 1.0.0.
+/// `sdk-1.0.0.tgz` for `@usefloor/sdk` 1.0.0.
 fn tarball_name(name: &str, version: &str) -> String {
     let base = name.rsplit('/').next().unwrap_or(name);
     format!("{base}-{version}.tgz")
@@ -283,6 +283,6 @@ mod tests {
 
     #[test]
     fn tarballs() {
-        assert_eq!(tarball_name("@inlights/sdk", "1.2.3"), "sdk-1.2.3.tgz");
+        assert_eq!(tarball_name("@usefloor/sdk", "1.2.3"), "sdk-1.2.3.tgz");
     }
 }

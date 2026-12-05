@@ -27,7 +27,7 @@ fn app(db: PgPool) -> Router {
         db,
         identity,
         public_url: "http://floor.test".into(),
-        npm_scopes: vec!["@inlights".into()],
+        npm_scopes: vec!["@usefloor".into()],
         github: None,
         trusted: vec![],
     };
@@ -261,18 +261,18 @@ async fn npm_registry(db: PgPool) {
     let (status, body) = send(
         &app,
         Method::PUT,
-        "/packages/npm/@inlights%2fsdk",
+        "/packages/npm/@usefloor%2fsdk",
         auth,
-        publish("@inlights/sdk", "1.0.0"),
+        publish("@usefloor/sdk", "1.0.0"),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let (status, _) = send(
         &app,
         Method::PUT,
-        "/packages/npm/@inlights%2fsdk",
+        "/packages/npm/@usefloor%2fsdk",
         auth,
-        publish("@inlights/sdk", "1.0.0"),
+        publish("@usefloor/sdk", "1.0.0"),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -290,7 +290,7 @@ async fn npm_registry(db: PgPool) {
     let (status, body) = send(
         &app,
         Method::GET,
-        "/packages/npm/@inlights%2fsdk",
+        "/packages/npm/@usefloor%2fsdk",
         auth,
         vec![],
     )
@@ -301,13 +301,13 @@ async fn npm_registry(db: PgPool) {
     let dist = &doc["versions"]["1.0.0"]["dist"];
     assert_eq!(
         dist["tarball"],
-        "http://floor.test/packages/npm/@inlights/sdk/-/sdk-1.0.0.tgz"
+        "http://floor.test/packages/npm/@usefloor/sdk/-/sdk-1.0.0.tgz"
     );
     assert!(dist["integrity"].as_str().unwrap().starts_with("sha512-"));
     let (status, file) = send(
         &app,
         Method::GET,
-        "/packages/npm/@inlights/sdk/-/sdk-1.0.0.tgz",
+        "/packages/npm/@usefloor/sdk/-/sdk-1.0.0.tgz",
         auth,
         vec![],
     )
@@ -318,7 +318,7 @@ async fn npm_registry(db: PgPool) {
     let (status, _) = send(
         &app,
         Method::GET,
-        "/packages/npm/@inlights%2fsdk",
+        "/packages/npm/@usefloor%2fsdk",
         None,
         vec![],
     )
@@ -327,7 +327,7 @@ async fn npm_registry(db: PgPool) {
     let (status, _) = send(
         &app,
         Method::GET,
-        "/packages/npm/@inlights/sdk/-/sdk-1.0.0.tgz",
+        "/packages/npm/@usefloor/sdk/-/sdk-1.0.0.tgz",
         None,
         vec![],
     )
@@ -337,7 +337,7 @@ async fn npm_registry(db: PgPool) {
     let (status, body) = send(
         &app,
         Method::GET,
-        "/v1/packages/npm/@inlights%2Fsdk",
+        "/v1/packages/npm/@usefloor%2Fsdk",
         auth,
         vec![],
     )
@@ -349,7 +349,7 @@ async fn npm_registry(db: PgPool) {
         detail["install"]
             .as_str()
             .unwrap()
-            .contains("@inlights:registry=")
+            .contains("@usefloor:registry=")
     );
 }
 
@@ -589,7 +589,7 @@ fn app_trusting(db: PgPool) -> Router {
         db,
         identity,
         public_url: "http://floor.test".into(),
-        npm_scopes: vec!["@inlights".into()],
+        npm_scopes: vec!["@usefloor".into()],
         github: Some(floor_packages::GithubOidc {
             issuer: "https://gh.test".into(),
             verify,

@@ -133,7 +133,7 @@ if (can(user, 'gates:open')) showOpenButton()                       // 'gates:cl
 listen(floor.realtime, channels.lanes, (card) => showCard(card.plate)) // card: LaneCard
 ```
 
-`can` decides as the backend does, from the same table. `listen` takes `@inlights/floor`'s `floor.realtime` or anything with the same `subscribe`. See [The dashboard client](/docs/build/dashboard-client).
+`can` decides as the backend does, from the same table. `listen` takes `@usefloor/floor`'s `floor.realtime` or anything with the same `subscribe`. See [The dashboard client](/docs/build/dashboard-client).
 
 ## In tests
 

@@ -74,7 +74,7 @@ What this means for the design:
   from GitHub with environments.
 - **Wasm workers** (`crates/runtime`, Wasmtime 50, `wit/floor.wit`): small functions with KV,
   config, realtime and queues. They stay for what they're good at: small, short, isolated jobs.
-- **Clients**: `@inlights/floor` (TS: sign-in with PKCE, `verifyToken`, realtime, KV, blobs…)
+- **Clients**: `@usefloor/floor` (TS: sign-in with PKCE, `verifyToken`, realtime, KV, blobs…)
   and `inlights-floor` (Rust, over HTTP).
 
 What's missing: the engine's control of backends (start, feed, swap, stop), the local protocol
@@ -375,7 +375,7 @@ if (can(user, 'visits:remark')) …
   channels and every input and output type through `#[derive(Type)]`, using specta). `floor build`
   turns that into TypeScript types, a fetch client, OpenAPI and optional zod schemas. The same
   output becomes the release manifest. If a field is renamed, `tsc` fails in `web/`.
-- It uses `@inlights/floor`'s `FloorSignIn` for the token, and it's plain functions, so TanStack
+- It uses `@usefloor/floor`'s `FloorSignIn` for the token, and it's plain functions, so TanStack
   Query or a fetch module can wrap it.
 - **Logic both sides need** (plate matching, access rules) lives in Rust under `src/`. The UI keeps
   a TS copy checked against the same test-vector files (SAC already has them), or asks the API.

@@ -128,7 +128,7 @@ export function AuthKeys() {
           </div>
           <CopyBlock
             label="the client setup"
-            text={`import { createAuth } from '@inlights/floor'\nconst auth = createAuth({ url: '${origin}', project: '${slug}', key: '${k.publishable_key}' })`}
+            text={`import { createAuth } from '@usefloor/floor'\nconst auth = createAuth({ url: '${origin}', project: '${slug}', key: '${k.publishable_key}' })`}
           />
         </CardContent>
       </Card>

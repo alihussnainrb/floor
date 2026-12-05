@@ -3859,7 +3859,7 @@ pub enum PackageRegistry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Package {
     pub registry: PackageRegistry,
-    /// `floor`, `@inlights/floor`.
+    /// `floor`, `@usefloor/floor`.
     pub name: String,
     pub description: String,
     /// The newest version that isn't yanked (npm: the `latest` tag).

@@ -1,7 +1,7 @@
 //! Floor's package registries, so a team's crates and npm packages are published here instead
 //! of crates.io or npmjs. Anyone may install from them; publishing takes a token:
 //! - **Cargo** at `/packages/cargo/` (Cargo's sparse registry protocol);
-//! - **npm** at `/packages/npm/` (npm's registry API, for the scopes we own, `@inlights`);
+//! - **npm** at `/packages/npm/` (npm's registry API, for the scopes we own, `@usefloor`);
 //! - **binaries** at `/packages/binaries/` (programs built for each platform: the floor CLI),
 //!   which anyone may download, with the CLI's installers at `/install.sh` and `/install.ps1`.
 //!
@@ -56,7 +56,7 @@ pub struct TrustedPublisher {
     /// The workflow's file in it: `.github/workflows/cli-release.yml`.
     pub workflow: String,
     /// What it may publish, as `registry/name`: `binaries/floor`, `cargo/floor`,
-    /// `npm/@inlights/floor`.
+    /// `npm/@usefloor/floor`.
     pub packages: Vec<String>,
 }
 
@@ -69,7 +69,7 @@ pub struct PackagesState {
     pub identity: IdentityState,
     /// floord's public URL, for download links: `https://usefloor.dev`.
     pub public_url: String,
-    /// npm scopes published here, e.g. `["@inlights"]`.
+    /// npm scopes published here, e.g. `["@usefloor"]`.
     pub npm_scopes: Vec<String>,
     /// GitHub's OIDC, when floord checks GitHub tokens (it does when deploys are on).
     pub github: Option<GithubOidc>,

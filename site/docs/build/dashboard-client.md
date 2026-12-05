@@ -49,7 +49,7 @@ The binary writes the files and exits; it doesn't start the backend. If a check 
 ```ts
 import { api, configure } from './floor.gen'
 
-configure({ token: () => auth.accessToken() })   // createAuth from @inlights/floor (Sign-in)
+configure({ token: () => auth.accessToken() })   // createAuth from @usefloor/floor (Sign-in)
 
 const page = await api.visits.get({ limit: 20 })   // Visits
 const visit = await api.visits.$id.get(42)         // Visit
@@ -101,7 +101,7 @@ sub.close()
 ```
 
 - **`channels`** maps each channel to its `app:` name and message type.
-- **`listen`** takes `@inlights/floor`'s `floor.realtime`, or anything with the same `subscribe`.
+- **`listen`** takes `@usefloor/floor`'s `floor.realtime`, or anything with the same `subscribe`.
 - **`can`** decides as the backend does, from `permissions.rs`; `permissions` and the `Permission` type are exported too.
 
 ## 6. Check data with zod

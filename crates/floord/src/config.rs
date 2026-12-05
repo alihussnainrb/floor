@@ -155,7 +155,7 @@ pub struct PackagesSection {
 impl Default for PackagesSection {
     fn default() -> Self {
         Self {
-            npm_scopes: vec!["@inlights".into()],
+            npm_scopes: vec!["@usefloor".into()],
             trusted_publishers: vec![floor_packages::TrustedPublisher {
                 repository: "inlights3/floor".into(),
                 workflow: ".github/workflows/cli-release.yml".into(),

@@ -22,7 +22,7 @@ pub fn registries(state: PackagesState) -> Router {
 pub fn operator_router(state: PackagesState) -> Router {
     Router::new()
         .route("/packages", get(list))
-        // npm names have a slash (`@inlights/sdk`): sent as `@inlights%2Fsdk`.
+        // npm names have a slash (`@usefloor/sdk`): sent as `@usefloor%2Fsdk`.
         .route("/packages/{registry}/{name}", get(detail).delete(remove))
         .route(
             "/packages/{registry}/{name}/versions/{version}/yank",

@@ -94,7 +94,7 @@ activity log. The admin API accepts an operator session or the bootstrap admin t
   - Access tokens are ES256 JWTs valid for 15 minutes, carrying `sub`, `org`, `project`,
     `roles` and `aud`.
   - Refresh tokens rotate and are stored hashed; sessions can be revoked.
-  - Products verify tokens offline against `/.well-known/jwks.json`. The `@inlights/floor`
+  - Products verify tokens offline against `/.well-known/jwks.json`. The `@usefloor/floor`
     (TypeScript) and `floor` (Rust) crates do this in a few lines.
 - **Passwords** are argon2id. Existing users are imported with their current hashes
   (bcrypt from STS and street-lights, scrypt from SAC's Better Auth) and upgraded to argon2id

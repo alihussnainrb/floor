@@ -286,7 +286,7 @@ gate --ts web/src/floor.gen.ts --zod web/src/floor.zod.ts --openapi web/openapi.
 ```ts
 import { api, channels, can, configure, listen, ApiError } from './floor.gen'
 
-configure({ token: () => signIn.accessToken() })          // @inlights/floor's FloorSignIn, say
+configure({ token: () => signIn.accessToken() })          // @usefloor/floor's FloorSignIn, say
 const page = await api.visits.get({ limit: 20 })            // Visits
 const visit = await api.visits.$id.get(42)                  // Visit
 await api.vehicles.post({ plate: 'LEB-4821' })              // Vehicle
@@ -308,7 +308,7 @@ if (can(user, 'gates:open')) …                              // a typo here is 
   - generic types and `flatten` aren't described yet: the derive says so at compile time.
 - **Also in the file:**
   - `channels` (typed `Channel<T>`);
-  - `listen`, which takes `@inlights/floor`'s `floor.realtime` or anything with the same
+  - `listen`, which takes `@usefloor/floor`'s `floor.realtime` or anything with the same
     `subscribe`;
   - `permissions`, `Permission` and `can`.
 - **`--zod`** writes a schema per type (`VisitSchema.parse(x)`), typed against the client's

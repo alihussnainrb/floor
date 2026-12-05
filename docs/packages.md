@@ -6,7 +6,7 @@ crates.io or npmjs, and our programs' builds (the floor CLI). Everything is unde
 | What | Where |
 |---|---|
 | Cargo's registry | `https://usefloor.dev/packages/cargo/` |
-| npm's registry, for `@inlights/…` | `https://usefloor.dev/packages/npm/` |
+| npm's registry, for `@usefloor/…` | `https://usefloor.dev/packages/npm/` |
 | Programs (binaries) | `https://usefloor.dev/packages/binaries/` |
 | The floor CLI's installers | `https://usefloor.dev/install.sh`, `…/install.ps1` |
 | The console's Packages page | `https://usefloor.dev/packages` |
@@ -84,11 +84,11 @@ published next to `floor-macros`.
 Once per repo, `.npmrc` (Bun and npm both read it):
 
 ```ini
-@inlights:registry=https://usefloor.dev/packages/npm/
+@usefloor:registry=https://usefloor.dev/packages/npm/
 ```
 
 ```bash
-bun add @inlights/floor   # no token
+bun add @usefloor/floor   # no token
 ```
 
 Only where you publish, add `//usefloor.dev/packages/npm/:_authToken=${FLOOR_TOKEN}` to
@@ -99,7 +99,7 @@ bun publish          # or npm publish
 npm whoami           # who Floor sees
 ```
 
-Only scoped packages are here (`npm_scopes`, `@inlights` by default); everything else (React,
+Only scoped packages are here (`npm_scopes`, `@usefloor` by default); everything else (React,
 Vite) still installs from npmjs.
 
 ## Programs (binaries)
@@ -137,7 +137,7 @@ set in floord's config, and a publisher may only publish, not yank or delete:
 [[packages.trusted_publishers]]       # the default
 repository = "inlights3/floor"
 workflow = ".github/workflows/cli-release.yml"
-packages = ["binaries/floor"]         # registry/name; also cargo/<crate>, npm/@inlights/<pkg>
+packages = ["binaries/floor"]         # registry/name; also cargo/<crate>, npm/@usefloor/<pkg>
 ```
 
 A version is 400 MB at most, a file 150 MB. Yanking one (the
@@ -151,9 +151,9 @@ console's package page) makes `latest` skip it; it still downloads by version.
 | `GET /packages/cargo/api/v1/crates/{name}/{version}/download` | readers | A `.crate` |
 | `PUT /packages/cargo/api/v1/crates/new` | operators | `cargo publish` |
 | `DELETE …/{name}/{version}/yank`, `PUT …/unyank` | operators | `cargo yank` |
-| `GET /packages/npm/@inlights%2fsdk` | readers | A package's versions |
-| `GET /packages/npm/@inlights/sdk/-/sdk-1.0.0.tgz` | readers | A tarball |
-| `PUT /packages/npm/@inlights%2fsdk` | operators | `npm publish` / `bun publish` |
+| `GET /packages/npm/@usefloor%2fsdk` | readers | A package's versions |
+| `GET /packages/npm/@usefloor/sdk/-/sdk-1.0.0.tgz` | readers | A tarball |
+| `PUT /packages/npm/@usefloor%2fsdk` | operators | `npm publish` / `bun publish` |
 | `GET /packages/binaries/{name}/latest` | anyone | The newest version that isn't yanked or a prerelease, as text |
 | `GET /packages/binaries/{name}/{version}/{file}` | anyone | A file; `SHA256SUMS` lists them all |
 | `PUT /packages/binaries/{name}/{version}` | operators | Publish: a tar of the version's files |
@@ -166,5 +166,8 @@ console's package page) makes `latest` skip it; it still downloads by version.
 
 ```toml
 [packages]
-npm_scopes = ["@inlights"]
+npm_scopes = ["@usefloor"]
 ```
+
+The scopes are checked when installing too, so a Floor that published under another scope
+keeps it in the list (`npm_scopes = ["@usefloor", "@old"]`) until nothing installs from it.

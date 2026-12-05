@@ -260,7 +260,7 @@ fn emit_node(out: &mut String, node: &Node, depth: usize) {
 const RUNTIME: &str = r#"export interface ClientOptions {
   /** Where the API is: '' (the same origin, the default) or e.g. 'https://access-control.example.com'. */
   baseUrl?: string
-  /** The signed-in user's access token, e.g. from @inlights/floor's FloorSignIn. */
+  /** The signed-in user's access token, e.g. from @usefloor/floor's FloorSignIn. */
   token?: () => string | null | undefined | Promise<string | null | undefined>
   fetch?: typeof fetch
   headers?: Record<string, string>
@@ -342,7 +342,7 @@ const REALTIME: &str = r#"/** A realtime channel and the messages it carries. */
 export type Channel<T> = string & { readonly __message?: T }
 export type MessageOf<C> = C extends Channel<infer T> ? T : never
 
-/** What `listen` needs: @inlights/floor's `floor.realtime` fits. */
+/** What `listen` needs: @usefloor/floor's `floor.realtime` fits. */
 export interface Realtime {
   subscribe(
     channels: string[],

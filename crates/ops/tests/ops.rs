@@ -309,7 +309,7 @@ async fn handlers_notes_and_root_routes(db: PgPool) {
                         actor: Some("inlights3/floor (GitHub Actions)".into()),
                         action: Some("packages.publish".into()),
                         project: None,
-                        target: Some("npm · @inlights/floor 0.4.0".into()),
+                        target: Some("npm · @usefloor/floor 0.4.0".into()),
                     }),
                     "{}",
                 )
@@ -323,7 +323,7 @@ async fn handlers_notes_and_root_routes(db: PgPool) {
     let app = Router::new().nest("/v1", v1).merge(root);
     for (method, path) in [
         (Method::POST, "/v1/projects"),
-        (Method::PUT, "/packages/npm/@inlights%2ffloor"),
+        (Method::PUT, "/packages/npm/@usefloor%2ffloor"),
         (Method::POST, "/oauth/token"),
     ] {
         let (status, _) = call(&app, method, path, Some(json!({}))).await;
@@ -358,5 +358,5 @@ async fn handlers_notes_and_root_routes(db: PgPool) {
         .unwrap();
     assert_eq!(published.0, "inlights3/floor (GitHub Actions)");
     assert_eq!(published.1, "packages.publish");
-    assert_eq!(published.4, "npm · @inlights/floor 0.4.0");
+    assert_eq!(published.4, "npm · @usefloor/floor 0.4.0");
 }

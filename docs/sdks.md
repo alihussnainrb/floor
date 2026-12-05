@@ -2,7 +2,7 @@
 
 Two clients wrap Floor's v1 API:
 
-- **`@inlights/floor`** (`sdk-ts/`) is for JavaScript and TypeScript products: Bun or Node
+- **`@usefloor/floor`** (`sdk-ts/`) is for JavaScript and TypeScript products: Bun or Node
   backends, dashboards and apps.
 - **`floor`**'s `client` feature (`floor::client`, with its types in `floor::api`) is for Rust:
   tools, scripts and services, and the `floor` CLI itself. It's in Floor's Cargo registry:

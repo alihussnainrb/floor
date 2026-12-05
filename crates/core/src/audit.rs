@@ -12,7 +12,7 @@ pub struct AuditNote {
     pub action: Option<String>,
     /// The project it belongs to, e.g. a project just created.
     pub project: Option<String>,
-    /// What it changed, e.g. `npm · @inlights/floor 0.4.0`.
+    /// What it changed, e.g. `npm · @usefloor/floor 0.4.0`.
     pub target: Option<String>,
 }
 

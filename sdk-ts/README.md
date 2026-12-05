@@ -1,4 +1,4 @@
-# @inlights/floor
+# @usefloor/floor
 
 The Floor client for products: product backends (Node, Bun, Deno), dashboards and
 apps (browsers). It covers:
@@ -16,13 +16,13 @@ apps (browsers). It covers:
 It has no dependencies; it uses `fetch` and WebCrypto. ESM, Node 20 or later.
 
 ```bash
-bun add @inlights/floor   # from the Floor repo: bun add ../Infra\ Platform/sdk-ts
+bun add @usefloor/floor   # from the Floor repo: bun add ../Infra\ Platform/sdk-ts
 ```
 
 ## A product's backend
 
 ```ts
-import { Floor, serviceToken } from '@inlights/floor'
+import { Floor, serviceToken } from '@usefloor/floor'
 
 const url = 'https://usefloor.dev'
 const floor = new Floor({
@@ -55,7 +55,7 @@ await floor.jobs.work<{ day: string }>('reports', async (payload) => {
 ### Checking a signed-in user's token
 
 ```ts
-import { verifyToken } from '@inlights/floor'
+import { verifyToken } from '@usefloor/floor'
 
 const claims = await verifyToken(bearer, { issuer: 'https://usefloor.dev', project: 'sl' })
 claims.roles // ['operator'], as granted in Floor
@@ -68,7 +68,7 @@ deploy tokens). To also accept another product's service token, pass
 ### Receiving webhooks
 
 ```ts
-import { verifyWebhook } from '@inlights/floor'
+import { verifyWebhook } from '@usefloor/floor'
 
 // The raw body, exactly as received: verify before parsing.
 const event = await verifyWebhook(process.env.FLOOR_WEBHOOK_SECRET!, req.headers.get('floor-signature'), await req.text())
@@ -82,7 +82,7 @@ keeps the session (in `localStorage`) and refreshes it. Only the methods the pro
 on in the console (Auth › Sign-in methods) work: ask `settings()` and draw those.
 
 ```ts
-import { createAuth } from '@inlights/floor'
+import { createAuth } from '@usefloor/floor'
 
 const auth = createAuth({ url: 'https://usefloor.dev', project: 'sac', key: 'pk_sac_…' })
 const { methods } = await auth.settings()
@@ -109,7 +109,7 @@ person with `cx.user()` and `cx.can()`, as before.
 ## A dashboard or app (browser)
 
 ```ts
-import { Floor, FloorSignIn } from '@inlights/floor'
+import { Floor, FloorSignIn } from '@usefloor/floor'
 
 const auth = new FloorSignIn({
   issuer: 'https://usefloor.dev',

@@ -3,7 +3,7 @@ title: "Sign-in"
 description: "Give a product its own users and its own sign-in pages on Floor Auth, and check who's calling in the backend."
 ---
 
-This page gives SAC its own users and sign-in, then shows how the backend sees the person calling it. You'll define roles, turn on the sign-in methods SAC wants, sign people in from SAC's own pages with `@inlights/floor`, give people access, and guard routes by role. You need a backend and a dashboard (see [The dashboard's client](/docs/build/dashboard-client)).
+This page gives SAC its own users and sign-in, then shows how the backend sees the person calling it. You'll define roles, turn on the sign-in methods SAC wants, sign people in from SAC's own pages with `@usefloor/floor`, give people access, and guard routes by role. You need a backend and a dashboard (see [The dashboard's client](/docs/build/dashboard-client)).
 
 **Each project has its own users.** A SAC user is SAC's alone: another product's users, and Floor's operators, are apart. The product draws its own sign-in pages in its own design; Floor Auth keeps the accounts, passwords, codes and sessions, and signs the tokens the backend checks.
 
@@ -39,22 +39,22 @@ Every method is off until the project turns it on, in the console under the proj
 
 ## 4. Sign in from the product's own pages
 
-`@inlights/floor` is on Floor's npm registry. Add an `.npmrc` to the repository once:
+`@usefloor/floor` is on Floor's npm registry. Add an `.npmrc` to the repository once:
 
 ```ini
-@inlights:registry=https://usefloor.dev/packages/npm/
+@usefloor:registry=https://usefloor.dev/packages/npm/
 ```
 
 Then, with no token:
 
 ```bash
-bun add @inlights/floor
+bun add @usefloor/floor
 ```
 
 Make one `auth` for the app:
 
 ```ts
-import { createAuth } from '@inlights/floor'
+import { createAuth } from '@usefloor/floor'
 import { configure } from './floor.gen'
 
 export const auth = createAuth({ url: location.origin, project: 'sac', key: 'pk_sac_…' })
@@ -192,14 +192,14 @@ curl -X POST https://usefloor.dev/oauth/token -u sac-reports:$SECRET -d grant_ty
 - **The token** lasts 15 minutes, has `sub: "client:sac-reports"` and `token_use: "service"`, and is for its project only.
 - **It has no roles.** It passes `signed_in` routes, not `role` or `can` ones. Check `cx.user()?.kind == "service"` where it matters.
 - **Its secret.** Store it as a project secret, never in the repository. `floor clients rotate-secret sac sac-reports` replaces it, and the old one stops working at once.
-- **From TypeScript,** `serviceToken({ url, clientId, clientSecret })` from `@inlights/floor` fetches, caches and renews the token.
+- **From TypeScript,** `serviceToken({ url, clientId, clientSecret })` from `@usefloor/floor` fetches, caches and renews the token.
 
 ## Checking tokens outside a Floor backend
 
 A Floor backend checks tokens for you. A server that isn't one can check them itself with `verifyToken`, against Floor's published keys (cached for an hour):
 
 ```ts
-import { verifyToken } from '@inlights/floor'
+import { verifyToken } from '@usefloor/floor'
 
 const claims = await verifyToken(token, { issuer: 'https://usefloor.dev', project: 'sac' })
 // claims.sub, claims.roles, claims.org, claims.email, claims.token_use

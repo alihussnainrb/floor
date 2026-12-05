@@ -105,4 +105,4 @@ A deployed site's hostname passes `/auth/v1/<its project>/…` to the auth API, 
 
 - SMS, Google, Microsoft, Apple and other OpenID Connect providers.
 - Taking away the old product sign-in through Floor's OpenID Connect pages, once products have moved.
-- `@inlights/floor-ui`, a drop-in sign-in form, comes later. Each product draws its own pages.
+- `@usefloor/floor-ui`, a drop-in sign-in form, comes later. Each product draws its own pages.

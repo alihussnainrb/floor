@@ -46,15 +46,15 @@ function steps(lang: Lang, base: string) {
   return [
     {
       title: 'Point npm and Bun at Floor',
-      code: `@inlights:registry=${base}/packages/npm/`,
+      code: `@usefloor:registry=${base}/packages/npm/`,
       note: (
         <>
-          In <code className="font-mono">.npmrc</code>, once per repo. Everything outside <code className="font-mono">@inlights</code>{' '}
+          In <code className="font-mono">.npmrc</code>, once per repo. Everything outside <code className="font-mono">@usefloor</code>{' '}
           still comes from npmjs.
         </>
       ),
     },
-    { title: 'Install', code: 'bun add @inlights/floor', note: <>No token needed; npm works the same way.</> },
+    { title: 'Install', code: 'bun add @usefloor/floor', note: <>No token needed; npm works the same way.</> },
     {
       title: 'Publish',
       code: `//${host}/packages/npm/:_authToken=\${FLOOR_TOKEN}\n\nbun publish`,
@@ -187,7 +187,7 @@ export function Packages() {
           />
           <Column
             title="npm packages"
-            aside={`${npm.length} · @inlights`}
+            aside={`${npm.length} · @usefloor`}
             items={npm}
             empty={
               <>
