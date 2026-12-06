@@ -19,7 +19,7 @@ and (with a read-write token) change things the way the console does.
   - `list_devices`, `get_device`;
   - `search_logs`, `query_metrics`;
   - `alerts`, `audit_log`;
-  - `list_releases`, `queues`, `maps_status`.
+  - `list_releases`, `queues`.
 - **One generic tool for the rest:** `call_api` (method, `/v1/…` path, JSON body).
 - **Only operators can use `/mcp`.** Without a working token it answers 401 with
   `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`.
@@ -55,7 +55,6 @@ The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
   | `data` | database, cache, kv, blobs, queues, jobs, cron, secrets, webhooks, realtime, ingest |
   | `devices` | devices, claim-codes, releases, signing-keys, media, mqtt |
   | `messages` | messages, messaging (providers), email, templates, ai, ocr |
-  | `maps` | maps |
   | `watch` | logs, metrics, alerts, audit |
   | `platform` | everything else: projects, settings, gateway, backups, users |
 
@@ -63,7 +62,7 @@ The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
   tool call is checked against the token's areas like any other request.
 - **Projects** (`--project sac`, repeatable): a token limited to projects reaches only routes
   under those projects' `/v1/projects/{slug}`, plus the package registries, which belong to no
-  project. Routes across projects (the device list, logs, maps) are then out of its reach.
+  project. Routes across projects (the device list, logs) are then out of its reach.
 - **A token stops working** when:
   - it expires;
   - it is revoked (`floor tokens revoke <id>`);

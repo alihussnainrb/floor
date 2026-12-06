@@ -154,7 +154,6 @@ const AREAS: { id: TokenArea; name: string; what: string; read: string; write: s
   { id: 'data', name: 'Projects and data', what: 'Databases, cache, KV, files, queues, jobs, secrets, webhooks', read: 'Read', write: 'Read & write' },
   { id: 'devices', name: 'Devices and media', what: 'Devices, claim codes, firmware releases, cameras', read: 'Read', write: 'Read & write' },
   { id: 'messages', name: 'Messages', what: 'Email, SMS, push and their providers, templates, AI and OCR', read: 'Read', write: 'Read & write' },
-  { id: 'maps', name: 'Maps', what: 'Layers, map keys, things', read: 'Read', write: 'Read & write' },
   { id: 'watch', name: 'Watch', what: 'Logs, metrics, alerts, audit log', read: 'Read', write: 'Read & write' },
   { id: 'platform', name: 'Platform', what: 'People, projects, settings, gateway, backups', read: 'Read', write: 'Read & write' },
 ]
@@ -462,7 +461,7 @@ function NewTokenDialog({
               ) : null}
               {onlySome && !onlyPackages ? (
                 <p className="m-0 text-[14px] text-subtle">
-                  Routes that aren’t one project’s (Maps, Watch, the device list) are then out of its reach.
+                  Routes that aren’t one project’s (Watch, the device list) are then out of its reach.
                 </p>
               ) : null}
             </div>

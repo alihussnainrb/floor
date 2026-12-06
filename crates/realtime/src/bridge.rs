@@ -305,11 +305,6 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
                 handler(project.to_owned(), hw.to_owned(), payload.to_vec());
             }
         }
-        Some("maps/live") => {
-            if let Some(handler) = s.maps_live.get() {
-                handler(project.to_owned(), hw.to_owned(), payload.to_vec());
-            }
-        }
         _ => {}
     }
     if s.hub.listening(project) {

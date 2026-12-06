@@ -1,4 +1,3 @@
-import { lazy, Suspense } from 'react'
 import type * as React from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
 
@@ -35,14 +34,11 @@ import { TeamHome } from '@/pages/floor/TeamHome'
 import { OrgsTab } from '@/pages/identity/OrgsTab'
 import { UserDetail } from '@/pages/identity/UserDetail'
 import { Login } from '@/pages/Login'
-import { MapDataTab } from '@/pages/maps/MapDataTab'
-import { MapKeysTab } from '@/pages/maps/MapKeysTab'
 import { AuthKeys } from '@/pages/auth/AuthKeys'
 import { AuthMessages } from '@/pages/auth/AuthMessages'
 import { AuthMethods } from '@/pages/auth/AuthMethods'
 import { AuthSignups } from '@/pages/auth/AuthSignups'
 import { AuthUsers } from '@/pages/auth/AuthUsers'
-import { MapLayersTab } from '@/pages/maps/MapLayersTab'
 import { MediaCameras } from '@/pages/media/MediaCameras'
 import { EmailTab } from '@/pages/messaging/EmailTab'
 import { MessageLogTab } from '@/pages/messaging/MessageLogTab'
@@ -69,8 +65,6 @@ import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
 import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
 import { Welcome } from '@/pages/Welcome'
 
-// MapLibre is large: the live map loads when it is opened.
-const MapLiveTab = lazy(() => import('@/pages/maps/MapLiveTab').then((m) => ({ default: m.MapLiveTab })))
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { token } = useAuth()
@@ -125,12 +119,6 @@ function OldProjectLink() {
   return <Navigate to={paths.projectSettings(slug)} replace />
 }
 
-const map = (
-  <Suspense fallback={<p className="m-0 text-muted-foreground">Loading the map…</p>}>
-    <MapLiveTab />
-  </Suspense>
-)
-
 export function App() {
   return (
     <Routes>
@@ -171,14 +159,6 @@ export function App() {
           element={
             <Titled title="Jobs" description="What Floor does on its own, and how every project's queues are doing.">
               <JobsTab />
-            </Titled>
-          }
-        />
-        <Route
-          path="maps"
-          element={
-            <Titled title="Maps" description="The map data every project shares: tiles, place search and routes.">
-              <MapDataTab />
             </Titled>
           }
         />
@@ -277,30 +257,6 @@ export function App() {
           <Route path="messages/email" element={<EmailTab />} />
           <Route path="messages/webhooks" element={<EndpointsTab />} />
           <Route path="messages/webhooks/deliveries" element={<DeliveriesTab />} />
-          <Route
-            path="map"
-            element={
-              <Titled title="Live map" description="This project's things on the map, live as they change.">
-                {map}
-              </Titled>
-            }
-          />
-          <Route
-            path="map/layers"
-            element={
-              <Titled title="Layers" description="How this project's things are drawn, and who can see them.">
-                <MapLayersTab />
-              </Titled>
-            }
-          />
-          <Route
-            path="map/keys"
-            element={
-              <Titled title="Map keys" description="What this project's apps use to draw maps, find places and plan routes.">
-                <MapKeysTab />
-              </Titled>
-            }
-          />
           <Route
             path="watch"
             element={

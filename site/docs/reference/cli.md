@@ -58,7 +58,7 @@ elsewhere doesn't send it.
 | `floor whoami` | Who the saved token belongs to. |
 | `floor status` | Floor's health. |
 | `floor tokens list [--mine]` | Personal access tokens. |
-| `floor tokens create <name> [--scope read\|write] [--area <area>[:read\|write]]… [--project <slug>]… [--days <n>]` | Make a token for scripts, CI and AI tools. The secret is shown once. Areas: `packages`, `deploys`, `data`, `devices`, `messages`, `maps`, `watch`, `platform`. |
+| `floor tokens create <name> [--scope read\|write] [--area <area>[:read\|write]]… [--project <slug>]… [--days <n>]` | Make a token for scripts, CI and AI tools. The secret is shown once. Areas: `packages`, `deploys`, `data`, `devices`, `messages`, `watch`, `platform`. |
 | `floor tokens revoke` | Stop a token now. |
 | `floor mcp config [--tool claude\|codex\|cursor\|other]` | Print how to connect an AI tool to Floor's MCP server. |
 
@@ -212,7 +212,7 @@ See [Messages](/docs/services/messages).
 | `floor gateway renew <hostname>` | Request a certificate now. |
 | `floor gateway logs [--host <hostname>] [--project <slug>] [--errors] [--follow]` | Recent requests, newest first. |
 
-## AI and maps
+## AI
 
 | Command | |
 |---|---|
@@ -221,6 +221,5 @@ See [Messages](/docs/services/messages).
 | `floor ai ocr` | Read the text in an image. |
 | `floor ai usage <project> [--days <n>]` | What a project used and its limits. |
 | `floor ai limits <project> [--tokens <n>] [--images <n>]` | Set a project's monthly limits. |
-| `floor maps …` | Map data versions, owners, keys and the signals: `status`, `data`, `use`, `owners`, `link`, `keys list \| create \| rotate \| revoke`, `seed-signals`. |
 
 See [AI](/docs/services/ai).

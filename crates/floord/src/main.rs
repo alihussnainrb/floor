@@ -34,13 +34,6 @@ enum Command {
     Migrate,
     /// Print a new random master key for `security.master_key`.
     Keygen,
-    /// Copy the old maps service's database (mapsd) into Floor: owners, keys, layers, things, the last
-    /// 30 days of history and usage. Safe to run again.
-    MapsImport {
-        /// mapsd's database, e.g. postgres://maps:…@127.0.0.1:5433/maps
-        #[arg(long, env = "MAPSD_DATABASE_URL")]
-        from: String,
-    },
 }
 
 #[tokio::main]
@@ -53,18 +46,6 @@ async fn main() -> anyhow::Result<()> {
             telemetry::init_logging(&cfg.log);
             let db = connect(&cfg).await?;
             migrate(&db).await
-        }
-        Command::MapsImport { from } => {
-            let cfg = Config::load(cli.config.as_deref())?;
-            telemetry::init_logging(&cfg.log);
-            let db = connect(&cfg).await?;
-            migrate(&db).await?;
-            let mapsd = sqlx::PgPool::connect(&from)
-                .await
-                .context("connecting to mapsd's database")?;
-            let report = floor_maps::import::from_mapsd(&db, &mapsd).await?;
-            println!("{}", serde_json::to_string_pretty(&report)?);
-            Ok(())
         }
         Command::Serve => {
             let cfg = Config::load(cli.config.as_deref())?;
@@ -392,47 +373,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     )));
     deploys.start().await.context("loading deployed sites")?;
 
-    let maps = floor_maps::MapsState::new(
-        db.clone(),
-        identity.clone(),
-        floor_maps::MapsConfig {
-            // The style's URLs: the maps hostname when there is one, else Floor's own under /maps.
-            public_url: cfg.maps.public_url.clone().unwrap_or_else(|| {
-                cfg.maps
-                    .hostnames
-                    .first()
-                    .map(|h| format!("https://{h}"))
-                    .unwrap_or_else(|| {
-                        format!(
-                            "{}{}",
-                            cfg.server.public_url.trim_end_matches('/'),
-                            floor_maps::PREFIX
-                        )
-                    })
-            }),
-            hostnames: cfg.maps.hostnames.clone(),
-            own_hosts: reqwest::Url::parse(&cfg.server.public_url)
-                .ok()
-                .and_then(|u| u.host_str().map(str::to_owned))
-                .into_iter()
-                .collect(),
-            data_dir: cfg.maps.data_dir.clone(),
-            valhalla_url: cfg.maps.valhalla_url.clone(),
-            data_project: cfg.maps.data_project.clone(),
-            restart: cfg.maps.restart.clone(),
-            container_socket: cfg.containers.socket.clone(),
-        },
-    )
-    .with_hub(realtime.hub.clone())
-    .with_blob(data.clone());
-    maps.start().await.context("loading maps")?;
-    {
-        let maps = maps.clone();
-        realtime.set_maps_live(std::sync::Arc::new(move |project, device, payload| {
-            maps.on_device_live(project, device, payload)
-        }));
-    }
-
     let ops = floor_ops::OpsState::new(
         db.clone(),
         floor_ops::OpsConfig {
@@ -501,7 +441,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             },
             ops,
             deploys,
-            maps: maps.clone(),
             settings,
             gateway: gateway.clone(),
             engine,
@@ -529,12 +468,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         broker.shutdown(std::time::Duration::from_secs(5)).await;
         floor_data::ingest::shutdown(&ingest).await;
     };
-    let served = server::serve(&cfg.server, app, gateway, stopping).await;
-    // Map usage is written once a minute; what the last minute counted goes now.
-    if let Err(e) = maps.usage.flush(&maps.db).await {
-        tracing::warn!(error = %e, "maps usage: the last flush failed");
-    }
-    served
+    server::serve(&cfg.server, app, gateway, stopping).await
 }
 
 fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> {

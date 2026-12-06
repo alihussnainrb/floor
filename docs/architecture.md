@@ -19,18 +19,17 @@ Products stay on their current servers until Floor is ready for them, then move 
                 │  media · notify                                │
                 └──┬──────┬──────┬───────┬──────┬───────┬───────┘
                    │      │      │       │      │       │
-              Postgres  Valkey  MediaMTX  Valhalla  S3 (R2 / Garage)
-            (Timescale,                              │
+              Postgres  Valkey  MediaMTX  S3 (R2 / Garage)
+            (Timescale,                    │
              PostGIS,          ai worker (Rust + ONNX)
              pgvector)
 ```
 
 - **floord** holds every Floor module in one process, which keeps memory small (about
   100–200 MB) and deploys simple.
-- **Reused daemons**: Postgres, Valkey, MediaMTX and Valhalla. (EMQX and Photon were replaced by
-  an MQTT broker and place search inside floord, which uses about 80 MB idle; see
-  [mqtt.md](mqtt.md) and [maps.md](maps.md).) Floor wraps each with a Rust
-  control plane instead of rewriting it.
+- **Reused daemons**: Postgres, Valkey and MediaMTX. (EMQX was replaced by an MQTT broker
+  inside floord; see [mqtt.md](mqtt.md). The routing engine left with maps on 2026-12-07.)
+  Floor wraps each with a Rust control plane instead of rewriting it.
 - **Portability**: no AWS-only services. Storage is reached through the S3 API and Postgres by
   URL, both set in config, so Floor can move to a Pakistani data centre by restoring a backup
   on a new server and switching DNS.
@@ -98,8 +97,8 @@ activity log. The admin API accepts an operator session or the bootstrap admin t
 - **Passwords** are argon2id. Existing users are imported with their current hashes
   (bcrypt from STS and street-lights, scrypt from SAC's Better Auth) and upgraded to argon2id
   on their next login, so nobody is forced to reset.
-- **API keys** (the inlights-maps style: server, browser and public keys) are stored as
-  SHA-256 hashes and scoped to a project.
+- **API keys** (server, browser and public keys) are stored as SHA-256 hashes and scoped to a
+  project.
 
 ## Devices, firmware and edge models (`devices`, Phase 1 and Phase 7)
 
@@ -230,8 +229,8 @@ Operators sign in with their Floor account (email and password); the floord admi
   read by floord when the console asks. Metrics are floord's own: it samples itself, the
   platform's state and the machine every 30 s into Postgres, and answers PromQL. No metrics or
   log server runs.
-- **No Docker in production.** The daemons are systemd services; Valhalla, Garage, apps and
-  previews run on Podman, which has no daemon ([server.md](server.md)).
+- **No Docker in production.** The daemons and apps are systemd services; Garage runs on
+  Podman, which has no daemon ([server.md](server.md)).
 - Alert rules notify through `notify` (SMS, email).
 
 ## Phase status
@@ -267,8 +266,14 @@ Operators sign in with their Floor account (email and password); the floord admi
 | 9b | The Floor GitHub App: a check run per target, GitHub deployments with statuses, one edited comment per pull request with its previews, and its signed webhook removing a closed PR's previews and tracking installations | Done |
 | 9d | Wildcard certificates: the gateway serves `*.domain` certificates and issues them over ACME DNS-01 (Cloudflare's API), previews moved to one label under the preview domain so one certificate and one DNS record cover them all | Done |
 | 9c | Console Deploys screens: live targets and deployments, a deployment with its history, previews and log (roll back, promote, remove previews), and linked repos with per-environment variables | Done |
-| 10a | `maps`: Floor Maps in floord with mapsd's v1 API on the maps hostnames: map keys (server, browser, public; sites, rates, usage, rotation), the style with every visible layer drawn (pies, signal heads) and our icons merged into the sprite, basemap tiles straight from PMTiles (no Martin), things tiles from PostGIS, search and routes forwarded to Photon and Valhalla, layers, things, status, live values, sync and SSE, changes on the owner's realtime hub, the signals layer with relinking, and an operator API ([docs/maps.md](maps.md)) | Done |
-| 10b | Maps daemons and data: Valhalla and Photon in compose (the `maps` profile), map data versions fetched from blob storage, unpacked, switched and the daemons restarted (`floor maps use`), `floord maps-import` from mapsd's database (keys keep their hashes), live values from devices over MQTT, and the move from maps.example.com: the maps API on Floor's own hostname under `/maps` (2026-11-16) | Done |
-| 10c | Console Map section: the live map of every layer (MapLibre on the maps API with the operator's token, live changes as feature state, search, a thing's live value and history), layers and their style, keys and usage, owners linked to projects, map data versions and the signals ([docs/maps.md](maps.md)) | Done |
-| 13 | Fewer daemons: place search inside floord on tantivy, from the same Photon dump, with Photon's API (Photon's 1 GB heap gone; [maps.md](maps.md)); an MQTT broker inside floord, with device tokens, EMQX-format ACLs, retained messages in Postgres, last will, MQTT over WebSocket and kick-on-revoke ([mqtt.md](mqtt.md)), in place of EMQX; Grafana opt-in | Done |
+| 10a | `maps`: maps in floord with mapsd's v1 API on the maps hostnames: map keys (server, browser, public; sites, rates, usage, rotation), the style with every visible layer drawn (pies, signal heads) and our icons merged into the sprite, basemap tiles read by floord itself (no Martin), things tiles from PostGIS, search and routes forwarded to Photon and a routing engine, layers, things, status, live values, sync and SSE, changes on the owner's realtime hub, the signals layer with relinking, and an operator API | Done; moved out 2026-12-07 (see below) |
+| 10b | Maps daemons and data: a routing engine and Photon in compose (the `maps` profile), map data versions fetched from blob storage, unpacked, switched and the daemons restarted from the CLI, `floord maps-import` from mapsd's database (keys keep their hashes), live values from devices over MQTT, and the move from maps.example.com: the maps API on Floor's own hostname under `/maps` (2026-11-16) | Done; moved out 2026-12-07 |
+| 10c | Console Map section: the live map of every layer (MapLibre on the maps API with the operator's token, live changes as feature state, search, a thing's live value and history), layers and their style, keys and usage, owners linked to projects, map data versions and the signals | Done; moved out 2026-12-07 |
+| 13 | Fewer daemons: place search inside floord on tantivy, from the same Photon dump, with Photon's API (Photon's 1 GB heap gone; moved out with maps 2026-12-07); an MQTT broker inside floord, with device tokens, EMQX-format ACLs, retained messages in Postgres, last will, MQTT over WebSocket and kick-on-revoke ([mqtt.md](mqtt.md)), in place of EMQX; Grafana opt-in | Done |
 | 14 | A lean server: floord samples its metrics, the platform's state and the machine (`/proc`, cgroups) into Postgres every 30 s and answers PromQL itself, and the log explorer reads the journal, in place of VictoriaMetrics, VictoriaLogs and the node exporter; Ubuntu's extras off ([observability.md](observability.md), [server.md](server.md)) | Done |
+
+**Maps moved out on 2026-12-07.** Basemap tiles, place search and routes (with their routing
+engine) are a product's own backend now, not Floor's. Floor's own map is planned and not built
+yet: device positions, a map under Fleet with live status, geofences that fire the rules
+engine, and a basemap each project picks (a style URL such as OpenFreeMap, a provider key, or a
+Protomaps file in the project's own Files).

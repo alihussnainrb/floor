@@ -2,8 +2,8 @@
 [Unit]
 Description=Floor (floord)
 Documentation=file:///usr/share/doc/floor/server.md
-After=network-online.target postgresql.service valkey-server.service podman.socket
-Wants=network-online.target podman.socket
+After=network-online.target postgresql.service valkey-server.service
+Wants=network-online.target
 Requires=postgresql.service
 
 [Service]

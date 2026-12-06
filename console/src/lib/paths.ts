@@ -21,7 +21,6 @@ export const paths = {
   person: (id: string) => `/people/${e(id)}`,
   backups: '/backups',
   jobs: '/jobs',
-  maps: '/maps',
   // A program's page sits under /packages/view: /packages/binaries/… are the downloads
   // themselves, served by floord.
   packages: '/packages',
@@ -65,9 +64,6 @@ export const paths = {
   email: (slug: string) => `${p(slug)}/messages/email`,
   webhooks: (slug: string) => `${p(slug)}/messages/webhooks`,
   deliveries: (slug: string) => `${p(slug)}/messages/webhooks/deliveries`,
-  map: (slug: string) => `${p(slug)}/map`,
-  mapLayers: (slug: string) => `${p(slug)}/map/layers`,
-  mapKeys: (slug: string) => `${p(slug)}/map/keys`,
   logs: (slug: string) => `${p(slug)}/watch`,
   alerts: (slug: string) => `${p(slug)}/watch/alerts`,
   projectSettings: (slug: string) => `${p(slug)}/settings`,

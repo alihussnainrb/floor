@@ -24,7 +24,6 @@ floor-ops.workspace = true
 floor-packages.workspace = true
 floor-docs.workspace = true
 floor-deploys.workspace = true
-floor-maps.workspace = true
 floor-mcp.workspace = true
 floor-realtime.workspace = true
 floor-mqtt.workspace = true

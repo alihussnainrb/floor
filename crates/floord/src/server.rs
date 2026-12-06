@@ -62,7 +62,6 @@ pub struct AppParts {
     pub ai: AiState,
     pub ops: floor_ops::OpsState,
     pub deploys: floor_deploys::DeploysState,
-    pub maps: floor_maps::MapsState,
     pub packages: floor_packages::PackagesState,
     pub settings: crate::settings::SettingsState,
     pub console_dir: Option<PathBuf>,
@@ -113,7 +112,6 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_ai::http::operator_router(parts.ai))
         .merge(floor_ops::http::operator_router(parts.ops))
         .merge(floor_deploys::http::operator_router(parts.deploys.clone()))
-        .merge(floor_maps::admin::operator_router(parts.maps.clone()))
         .merge(floor_packages::http::operator_router(
             parts.packages.clone(),
         ))
@@ -245,12 +243,6 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     let router = router.layer(middleware::from_fn_with_state(
         parts.deploys,
         floor_deploys::sites::serve,
-    ));
-    // So are the maps hostnames, with the maps API (its own /v1).
-    let maps_api = floor_maps::api::router(parts.maps.clone());
-    let router = router.layer(middleware::from_fn_with_state(
-        (parts.maps, maps_api),
-        floor_maps::api::serve,
     ));
 
     let cors_origins = parts.cors_origins.clone();

@@ -13,7 +13,6 @@ import {
   HouseIcon,
   KeyRoundIcon,
   type LucideIcon,
-  MapIcon,
   MessageSquareIcon,
   PackageIcon,
   ScrollTextIcon,
@@ -40,7 +39,7 @@ export interface NavGroup {
 
 /**
  * The project pages a customer can open: those that read only the project's own API
- * (`/v1/projects/{slug}/…`). Email domains (Floor's relay) and maps stay super admins' for now.
+ * (`/v1/projects/{slug}/…`). Email domains (Floor's relay) stay super admins' for now.
  */
 const CUSTOMER_PAGES = new Set([
   '',
@@ -144,16 +143,6 @@ function allProjectGroups(slug: string, root: string): NavGroup[] {
       ],
     },
     {
-      id: 'map',
-      label: 'Map',
-      icon: MapIcon,
-      items: [
-        { label: 'Live map', to: paths.map(slug), end: true },
-        { label: 'Layers', to: paths.mapLayers(slug) },
-        { label: 'Keys', to: paths.mapKeys(slug) },
-      ],
-    },
-    {
       id: 'watch',
       label: 'Watch',
       icon: ActivityIcon,
@@ -193,7 +182,6 @@ export const floorGroups: NavGroup[] = [
   },
   { id: 'backups', label: 'Backups', icon: ArchiveIcon, items: [{ label: 'Backups', to: paths.backups }] },
   { id: 'jobs', label: 'Jobs', icon: ClockIcon, items: [{ label: 'Jobs', to: paths.jobs }] },
-  { id: 'maps', label: 'Maps', icon: MapIcon, items: [{ label: 'Maps', to: paths.maps }] },
   { id: 'packages', label: 'CLI releases', icon: PackageIcon, items: [{ label: 'CLI releases', to: paths.packages }] },
   {
     id: 'watch',

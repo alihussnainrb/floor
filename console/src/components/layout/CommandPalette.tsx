@@ -31,7 +31,6 @@ export const GO_KEYS: Record<string, Go> = {
   y: (s) => (s ? paths.deploys(s) : undefined),
   t: (s) => (s ? paths.database(s) : undefined),
   m: (s) => (s ? paths.providers(s) : undefined),
-  a: (s) => (s ? paths.map(s) : paths.maps),
   l: (s) => (s ? paths.logs(s) : paths.watch),
   p: () => paths.people,
   u: () => paths.audit,

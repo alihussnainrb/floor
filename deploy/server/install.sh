@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Sets up a Floor server with no Docker: the daemons run as systemd services, and the few
-# container images (Valhalla, Garage, product apps, previews) run on Podman, which has no
-# daemon. Debian 13 (trixie) or Ubuntu 24.04 (noble), amd64. Safe to run again: it never
+# Sets up a Floor server with no Docker: the daemons and the products' apps run as systemd
+# services, and the one container image (Garage) runs on Podman, which has no daemon. Debian 13 (trixie) or Ubuntu 24.04 (noble), amd64. Safe to run again: it never
 # overwrites secrets or data. See docs/server.md.
 #
 #   sudo FLOOR_HOST=floor.inlights.ai FLOORD_BIN=./floord CONSOLE_DIR=./console/dist ./install.sh
@@ -182,7 +181,7 @@ fi
 
 say "The floor user and folders"
 id floor >/dev/null 2>&1 || useradd --system --home-dir /var/lib/floor --shell /usr/sbin/nologin floor
-install -d -m 0750 -o floor -g floor /var/lib/floor /var/lib/floor/maps /var/lib/floor/recordings
+install -d -m 0750 -o floor -g floor /var/lib/floor /var/lib/floor/recordings
 install -d -m 0755 /etc/floor /usr/share/floor
 
 say "MediaMTX (pinned, checksummed)"
@@ -306,25 +305,32 @@ fi
 rm -rf /var/lib/private/victoriametrics /var/lib/private/victorialogs /var/lib/victoriametrics \
     /var/lib/victorialogs
 
-say "Podman: the API on demand for floord, and the Valhalla and Garage quadlets"
-install -d -m 0755 /etc/containers/containers.conf.d /etc/containers/systemd /etc/systemd/system/podman.socket.d
+say "Podman: the Garage quadlet"
+install -d -m 0755 /etc/containers/containers.conf.d /etc/containers/systemd
 install -m 0644 "$here/podman/containers.conf" /etc/containers/containers.conf.d/floor.conf
-install -m 0644 "$here/podman/podman.socket.d-floor.conf" /etc/systemd/system/podman.socket.d/floor.conf
 # WhatsApp through OpenWA is gone (projects add SMS providers instead): stop it where an
 # earlier install ran it. Its volume (openwa-data) is left; `podman volume rm openwa-data`.
 if [ -f /etc/containers/systemd/openwa.container ]; then
     systemctl stop openwa 2>/dev/null || true
     rm -f /etc/containers/systemd/openwa.container /etc/floor/openwa.env
 fi
-install -m 0644 "$here/quadlets/valhalla.container" /etc/containers/systemd/valhalla.container
+# Maps left Floor (routes, search and tiles are a product's own backend now): stop Valhalla
+# where an earlier install ran it. Its map data in /var/lib/floor/maps is left for you to remove.
+if [ -f /etc/containers/systemd/valhalla.container ]; then
+    systemctl stop valhalla 2>/dev/null || true
+    rm -f /etc/containers/systemd/valhalla.container
+fi
 install -m 0644 "$here/quadlets/garage.container" /etc/containers/systemd/garage.container
 
 say "systemd services"
 install -m 0644 "$here/systemd/mediamtx.service" /etc/systemd/system/mediamtx.service
 systemctl daemon-reload
-systemctl enable --now podman.socket
-# Valhalla needs map data first (floor maps use <version>); it starts once that is there.
-[ -e /var/lib/floor/maps/current ] && systemctl start valhalla || true
+# floord no longer drives containers (Valhalla was the last): its Podman API socket goes.
+if [ -f /etc/systemd/system/podman.socket.d/floor.conf ]; then
+    systemctl disable --now podman.socket 2>/dev/null || true
+    rm -f /etc/systemd/system/podman.socket.d/floor.conf
+    systemctl daemon-reload
+fi
 systemctl enable mediamtx
 
 say "Garage: the projects' files"

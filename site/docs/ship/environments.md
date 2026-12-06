@@ -16,7 +16,7 @@ An environment is a project of its own under the main one: `sac-staging` for `sa
 
 Nothing in it touches production. A backend reads which one it runs in from `FLOOR_ENVIRONMENT` (`production`, `staging`) and `FLOOR_PROJECT` (`sac-staging`), or from `cx.project()`.
 
-Each environment is linked to one branch, and a push to that branch deploys it. A branch deploys one environment only. Its addresses are made with it: each of the project's addresses as `<environment>.<address>`, so `access-control.example.com/api` serves at `staging.access-control.example.com/api`. `floor.toml` keeps naming production's addresses; Floor maps each target to the environment's own.
+Each environment is linked to one branch, and a push to that branch deploys it. A branch deploys one environment only. Its addresses are made with it: each of the project's addresses as `<environment>.<address>`, so `access-control.example.com/api` serves at `staging.access-control.example.com/api`. `floor.toml` keeps naming production's addresses; Floor points each target at the environment's own.
 
 An environment runs only what it deploys. Delete one you don't need from Settings › Environments (delete its database and cache first).
 
@@ -57,7 +57,7 @@ The workflow doesn't say which environment to deploy. Floor picks it from the br
 Because it is a project of its own, the environment starts empty:
 
 ```bash
-floor deployments set-var sac-staging VITE_MAPS_KEY pk_test_…
+floor deployments set-var sac-staging VITE_API_URL https://staging.access-control.example.com/api
 floor secrets set sac-staging GATE_VENDOR_TOKEN          # reads the value from stdin
 floor db create sac-staging
 floor roles set sac-staging "admin=Runs the site" "guard=Works the gates"

@@ -1,7 +1,7 @@
 # Realtime and device presence
 
 Floor has one realtime hub for every product, replacing each product's own (native WebSocket in
-SAC and street-lights, Socket.IO in STS, SSE in maps). Dashboards and backends subscribe to
+SAC and street-lights, Socket.IO in STS). Dashboards and backends subscribe to
 **channels** of their project and get JSON messages as things happen.
 
 | Channel | What arrives |

@@ -25,7 +25,7 @@ pub enum TokensCmd {
         #[arg(long, value_enum, default_value_t = Scope::Read)]
         scope: Scope,
         /// Only this area, as AREA or AREA:read|write (read when left out); repeat for more.
-        /// Areas: packages, deploys, data, devices, messages, maps, watch, platform.
+        /// Areas: packages, deploys, data, devices, messages, watch, platform.
         /// E.g. `--area packages:write` for a token that only publishes the CLI's releases.
         #[arg(long = "area", value_parser = parse_area)]
         areas: Vec<(String, String)>,
@@ -46,8 +46,8 @@ pub enum Scope {
     Write,
 }
 
-const AREAS: [&str; 8] = [
-    "packages", "deploys", "data", "devices", "messages", "maps", "watch", "platform",
+const AREAS: [&str; 7] = [
+    "packages", "deploys", "data", "devices", "messages", "watch", "platform",
 ];
 
 fn parse_area(s: &str) -> Result<(String, String), String> {

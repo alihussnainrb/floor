@@ -2,7 +2,7 @@
 //! the realtime hub that product dashboards and backends subscribe to over WebSocket or SSE.
 //!
 //! This replaces each product's own realtime layer (native WebSocket in SAC and street-lights,
-//! Socket.IO in STS, SSE in maps) with one authenticated hub: listen to your devices' presence,
+//! Socket.IO in STS) with one authenticated hub: listen to your devices' presence,
 //! to MQTT topics under your project's prefix, or to `app:` channels your backend publishes on.
 
 pub mod bridge;
@@ -30,8 +30,6 @@ pub struct RealtimeState {
     pub webhooks: Option<floor_webhooks::WebhooksState>,
     /// Who hears devices' update progress (`<project>/<device>/ota/status`): the releases module.
     pub ota: Arc<std::sync::OnceLock<OtaHandler>>,
-    /// Who hears devices' live map values (`<project>/<device>/maps/live`): the maps module.
-    pub maps_live: Arc<std::sync::OnceLock<OtaHandler>>,
     /// Desired-config publishes one at a time, so the retained message is always the newest.
     pub(crate) config_publish: Arc<tokio::sync::Mutex<()>>,
 }
@@ -50,7 +48,6 @@ impl RealtimeState {
             telemetry: None,
             webhooks: None,
             ota: Arc::default(),
-            maps_live: Arc::default(),
         }
     }
 
@@ -58,11 +55,6 @@ impl RealtimeState {
     /// exists; every clone sees it).
     pub fn set_ota(&self, handler: OtaHandler) {
         let _ = self.ota.set(handler);
-    }
-
-    /// Hand devices' `maps/live` messages to `handler` (the maps module).
-    pub fn set_maps_live(&self, handler: OtaHandler) {
-        let _ = self.maps_live.set(handler);
     }
 
     /// Send device events to the project's webhook endpoints too.

@@ -5,7 +5,7 @@ description: "Run floord and Postgres on your own Linux server: install it with 
 
 By the end of this page Floor runs on your own server at your own hostname, the same Floor as the hosted one: the API and console, the MQTT broker, telemetry, rules, metrics, logs, alerts and the gateway with its TLS certificates. You need a Linux server you can reach over SSH and a hostname you can point at it.
 
-Floor runs **without Docker**. floord, Postgres, Valkey and MediaMTX are systemd services; the few container images left (routes, files, product apps) run on Podman, which has no daemon. With nothing connected the whole server uses a few hundred MB of memory.
+Floor runs **without Docker**. floord, Postgres, Valkey, MediaMTX and your apps are systemd services; the one container image left, Garage (the projects' files), runs on Podman, which has no daemon. With nothing connected the whole server uses a few hundred MB of memory.
 
 ## 1. A server
 

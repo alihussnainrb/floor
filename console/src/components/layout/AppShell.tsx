@@ -125,9 +125,7 @@ export function AppShell() {
   const openPalette = useCallback(() => setPaletteOpen(true), [])
   useShortcuts(openPalette, slug)
   const wide = useMediaQuery('(min-width: 1024px)')
-  // The live map uses the whole width; other pages keep a readable column.
   const { pathname } = useLocation()
-  const fullWidth = slug !== undefined && pathname === paths.map(slug)
   const group = missing ? undefined : activeGroup(groups, pathname)
   const tab = group ? currentTab(group.items, pathname) : -1
 
@@ -205,7 +203,7 @@ export function AppShell() {
         )}
         {/* The panel: borderless and white, so the current tab runs into it. */}
         <div className={cn('flex-1 rounded-[22px] bg-card px-8 pt-7 pb-12', group && tab === 0 && 'rounded-tl-none')}>
-          <div className={cn('mx-auto w-full', fullWidth ? null : 'max-w-[1240px]')}>{page}</div>
+          <div className="mx-auto w-full max-w-[1240px]">{page}</div>
         </div>
       </div>
       {column ? (

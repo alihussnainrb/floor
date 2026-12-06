@@ -148,7 +148,7 @@ Pull requests don't deploy. To deploy a `staging` branch to a staging environmen
 Variables and secrets live in Floor, per environment, not in GitHub. Build commands get them as environment variables, so `VITE_API_URL` reaches a Vite build. The backend gets them as environment variables when it starts.
 
 ```bash
-floor deployments set-var sac VITE_MAPS_KEY pk_… --env production
+floor deployments set-var sac VITE_API_URL https://access-control.example.com/api --env production
 floor deployments set-var sac GATE_VENDOR_TOKEN … --env production --secret
 floor deployments vars sac
 ```

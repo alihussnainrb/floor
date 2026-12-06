@@ -25,7 +25,6 @@ members = [
     "crates/deploys",
     "crates/packages",
     "crates/docs",
-    "crates/maps",
     "crates/mcp",
     "crates/floord",
     "sdk-device-rs",
@@ -62,7 +61,6 @@ floor-ops = { path = "crates/ops" }
 floor-deploys = { path = "crates/deploys" }
 floor-packages = { path = "crates/packages" }
 floor-docs = { path = "crates/docs" }
-floor-maps = { path = "crates/maps" }
 floor-mcp = { path = "crates/mcp" }
 
 anyhow = "1.0.104"

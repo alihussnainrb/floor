@@ -35,10 +35,6 @@ trusted_proxies = ["cloudflare"]
 [gateway.acme]
 contact = ["mailto:ops@inlights.ai"]
 
-# The container engine: Podman's socket (systemd starts the API on demand).
-[containers]
-socket = "unix:///run/podman/podman.sock"
-
 # Framework backends connect here (docs/engine.md).
 [engine]
 listen = "unix:/run/floor/link.sock"
@@ -47,13 +43,6 @@ listen = "unix:/run/floor/link.sock"
 scheme = "https"
 # Previews need a wildcard certificate (DNS-01 with a Cloudflare token): see docs/deploys.md.
 # preview_domain = "preview.inlights.ai"
-
-# Floor Maps, at https://FLOOR_HOST/maps/v1/… once its map data is here (docs/maps.md):
-# [maps]
-# data_dir = "/var/lib/floor/maps"
-# data_project = "maps"
-# valhalla_url = "http://127.0.0.1:8002"
-# restart = ["valhalla"]
 
 [media]
 api_url = "http://127.0.0.1:9997"

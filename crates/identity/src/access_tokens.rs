@@ -54,8 +54,6 @@ pub enum Area {
     Devices,
     /// Messaging (email, SMS, push and their providers), templates, AI and OCR.
     Messages,
-    /// Floor Maps: layers, keys, things.
-    Maps,
     /// Logs, metrics, alerts, the audit log.
     Watch,
     /// Everything else: people, projects, settings, gateway, backups.
@@ -63,13 +61,12 @@ pub enum Area {
 }
 
 impl Area {
-    pub const ALL: [Area; 8] = [
+    pub const ALL: [Area; 7] = [
         Area::Packages,
         Area::Deploys,
         Area::Data,
         Area::Devices,
         Area::Messages,
-        Area::Maps,
         Area::Watch,
         Area::Platform,
     ];
@@ -81,7 +78,6 @@ impl Area {
             Self::Data => "data",
             Self::Devices => "devices",
             Self::Messages => "messages",
-            Self::Maps => "maps",
             Self::Watch => "watch",
             Self::Platform => "platform",
         }
@@ -127,7 +123,6 @@ impl Area {
             | "quarantine"
             | "enrollments" => Area::Devices,
             "messages" | "messaging" | "email" | "templates" | "ai" | "ocr" => Area::Messages,
-            "maps" => Area::Maps,
             "logs" | "metrics" | "alerts" | "audit" | "rules" => Area::Watch,
             _ => Area::Platform,
         }
@@ -477,7 +472,6 @@ mod tests {
             ("/v1/devices/abc/revoke", Area::Devices, None),
             ("/v1/logs", Area::Watch, None),
             ("/v1/audit/actors", Area::Watch, None),
-            ("/v1/maps/layers", Area::Maps, None),
             ("/v1/gateway/routes", Area::Platform, None),
             ("/v1/users", Area::Platform, None),
             ("/v1/whatever-comes-next", Area::Platform, None),

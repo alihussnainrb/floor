@@ -1,10 +1,9 @@
 # The Floor server, without Docker
 
 A production Floor server runs **no Docker**. The daemons are systemd services from Debian's
-packages or pinned release binaries. The few container images left run on **Podman**, which
-has no daemon:
-- Valhalla and Garage, as quadlets;
-- product apps, in production and each environment, which floord starts.
+packages or pinned release binaries. The one container image left, Garage, runs on **Podman**
+as a quadlet. Podman has no daemon, and floord drives no containers. Product apps run as
+systemd services ([Apps](#apps)).
 
 Everything is in [`deploy/server/`](../deploy/server). `deploy/compose.yml` stays for
 development on a laptop.
@@ -16,12 +15,10 @@ MemoryCurrent`):
 
 | Service | How it runs | Memory |
 |---|---|---|
-| floord (API, gateway, MQTT broker, place search, the engine for backends) | `floord.service` | 13–60 MB |
+| floord (API, gateway, MQTT broker, the engine for backends) | `floord.service` | 13–60 MB |
 | Postgres 17 + TimescaleDB + PostGIS + pgvector | Debian package, `postgresql@17-main` | 134 MB |
 | MediaMTX | `mediamtx.service`, pinned binary | 42 MB |
 | Valkey | Debian package | 5 MB |
-| Podman's API | `podman.socket`: started when floord connects, exits when idle | 0–14 MB |
-| Valhalla (routes, once map data is there) | Podman quadlet `valhalla.service` | ≤ 768 MB, about 60 MB in use |
 | Garage (the projects' files, S3, one copy) | Podman quadlet `garage.service` | ≤ 256 MB; tens of MB idle (Garage's own figures, not yet measured here) |
 
 **Gone with Docker:**
@@ -35,6 +32,11 @@ MemoryCurrent`):
   ([observability.md](observability.md));
 - VictoriaLogs (24 MB): the console reads the journal;
 - the node exporter (12 MB): floord reads `/proc` and the cgroup tree.
+
+**Gone with maps** (2026-12-07): the routing container (up to 768 MB) and Podman's API
+socket, which floord used only to restart it. Routes, place search and basemap tiles are a
+product's own backend now. `install.sh` stops both where an earlier install ran them. It
+leaves the map data in `/var/lib/floor/maps`: remove it yourself.
 
 **Ubuntu's extras** are turned off too: snapd, multipathd, ModemManager, udisks2, fwupd,
 packagekit, networkd-dispatcher and the unattended-upgrades shutdown hook, about 140 MB.
@@ -73,8 +75,7 @@ script from it (`site/docs/ship/self-host.md`).
 6. **Settings:**
    - Postgres archives WAL to pgBackRest (on this machine, `/var/lib/pgbackrest`, until R2 is
      set up) and logs to the journal;
-   - Valkey listens on this machine only, with a password, 128 MB and no persistence;
-   - Podman's socket is open to the `floor` group only.
+   - Valkey listens on this machine only, with a password, 128 MB and no persistence.
 7. **Start:** every service starts, and starts again at boot. `FLOOR_HOST` goes into
    `server.public_url` and the media URL.
 
@@ -85,7 +86,7 @@ script from it (`site/docs/ship/self-host.md`).
   `floord.toml` and writes its keys to `floord.env`. It's reached at `files.<floord's hostname>`
   (`files.usefloor.dev`; `FLOOR_FILES_HOST` for another): a `*.usefloor.dev` DNS record pointing
   at the server covers it, and every other `<name>.usefloor.dev` too.
-- **`floord.toml`:** in `/etc/floor/floord.toml`, `[maps]` when maps move here.
+- **`floord.toml`:** in `/etc/floor/floord.toml`.
 - **pgBackRest for R2:** `/etc/pgbackrest/pgbackrest.conf`, with the keys in
   `/etc/pgbackrest/conf.d/secrets.conf`.
 
@@ -162,7 +163,7 @@ asked (floord is in the `systemd-journal` group). Nothing ships logs anywhere. j
 1 GB and 14 days at most (`/etc/systemd/journald.conf.d/floor.conf`).
 
 Each entry gets the fields the console filters on:
-- **`source`:** the container's name, else the service's (`postgres`, `mediamtx`, `valhalla`). For
+- **`source`:** the container's name, else the service's (`postgres`, `mediamtx`, `garage`). For
   floord's own lines it's the module (`floord.webhooks`);
 - **`level`:** from a JSON line's own level, else the first level word in the line, else the
   journal's priority.
@@ -179,7 +180,7 @@ others, so floord never needs root. The sandbox:
 - `MemoryMax` (floor.toml's `memory_mb`), a CPU cap and 256 tasks;
 - the engine's socket, `/run/floor/link.sock`, for framework backends.
 
-Podman stays only for Valhalla and Garage, the two images Floor runs but doesn't build
+Podman stays only for Garage, the one image Floor runs but doesn't build
 ([deploys.md](deploys.md)).
 
 ## Hardening
@@ -190,9 +191,6 @@ floord runs as `floor` with:
 - a memory cap of 1.5 GB.
 
 `systemd-analyze security floord` rates it 4.6 ("OK").
-
-The `floor` group may use Podman's socket, which means root on this machine, as Docker's
-socket did. floord needs it to run apps.
 
 ## Restoring onto a new server
 
@@ -219,6 +217,6 @@ container. These worked:
 - every service started;
 - TimescaleDB 2.32 (with its policies), PostGIS 3.5 and pgvector 0.8;
 - floord's migrations, and the gateway on 80, 443 and 8883;
-- a quadlet, and a restart through Podman's API, which floord uses for Valhalla;
+- a quadlet, and a restart through Podman's API (floord no longer uses it);
 - journal lines from Postgres, MediaMTX, Valkey and Podman, with their source and level;
 - only the four public ports listening beyond 127.0.0.1.

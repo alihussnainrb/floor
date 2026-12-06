@@ -38,7 +38,7 @@ use tower::ServiceExt;
 const MAX_ANSWER: usize = 100_000;
 
 const INSTRUCTIONS: &str = "Floor is a platform for connected products: projects (one per product) with their \
-databases, caches, queues, deployments, devices, cameras, releases, messages and maps. \
+databases, caches, queues, deployments, devices, cameras, releases and messages. \
 Start with list_projects. Read tools are safe to call; call_api with a method other than GET \
 changes things exactly like the console would, and is recorded in Floor's audit log under your \
 operator's name. Prefer the specific tools; use call_api for anything else in Floor's /v1 API \
@@ -555,18 +555,6 @@ impl FloorMcp {
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         self.call(&parts, Method::GET, "/v1/queues", None).await
-    }
-
-    #[tool(
-        description = "Floor Maps: data version, daemons, keys and usage.",
-        annotations(read_only_hint = true)
-    )]
-    async fn maps_status(
-        &self,
-        Extension(parts): Extension<http::request::Parts>,
-    ) -> Result<CallToolResult, ErrorData> {
-        self.call(&parts, Method::GET, "/v1/maps/status", None)
-            .await
     }
 
     #[tool(

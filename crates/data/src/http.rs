@@ -417,21 +417,14 @@ async fn blob_list(
 }
 
 /// Prefixes in a project's blob space that hold Floor's own files: deployed sites and worker
-/// components (what production serves and runs), camera recordings, map data archives. A
-/// project's token can't write or delete them there; map data is uploaded by operators.
-fn check_reserved(key: &str, who: &Principal) -> Result<()> {
+/// components (what production serves and runs) and camera recordings. A project's token can't
+/// write or delete them there.
+fn check_reserved(key: &str) -> Result<()> {
     let key = key.trim_start_matches('/');
     if key.starts_with("deploys/") || key.starts_with("media/recordings/") {
         return Err(Error::forbidden(format!(
             "{key}: Floor keeps deployments and recordings here; they change only through deploys and media"
         )));
-    }
-    if key.starts_with("maps-data/")
-        && !matches!(who, Principal::Operator { .. } | Principal::AdminToken)
-    {
-        return Err(Error::forbidden(
-            "map data archives are uploaded by operators",
-        ));
     }
     Ok(())
 }
@@ -439,10 +432,9 @@ fn check_reserved(key: &str, who: &Principal) -> Result<()> {
 async fn blob_upload_url(
     State(s): State<DataState>,
     Path(slug): Path<String>,
-    Extension(p): Extension<Principal>,
     Json(body): Json<UploadUrlRequest>,
 ) -> Result<Json<SignedUrl>> {
-    check_reserved(&body.key, &p)?;
+    check_reserved(&body.key)?;
     Ok(Json(blob::upload_url(&s, &slug, body).await?))
 }
 
@@ -459,7 +451,7 @@ async fn blob_delete(
     Extension(p): Extension<Principal>,
     Path((slug, key)): Path<(String, String)>,
 ) -> Result<StatusCode> {
-    check_reserved(&key, &p)?;
+    check_reserved(&key)?;
     blob::delete(&s, &slug, &key, &p.actor()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -467,10 +459,9 @@ async fn blob_delete(
 async fn multipart_create(
     State(s): State<DataState>,
     Path(slug): Path<String>,
-    Extension(p): Extension<Principal>,
     Json(body): Json<CreateMultipart>,
 ) -> Result<(StatusCode, Json<Multipart>)> {
-    check_reserved(&body.key, &p)?;
+    check_reserved(&body.key)?;
     Ok((
         StatusCode::CREATED,
         Json(blob::create_multipart(&s, &slug, body).await?),

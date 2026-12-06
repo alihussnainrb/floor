@@ -44,11 +44,6 @@ pub struct Config {
     pub packages: PackagesSection,
     #[serde(default)]
     pub deploys: DeploysSection,
-    /// The container engine floord drives (apps, previews, map daemons).
-    #[serde(default)]
-    pub containers: ContainersSection,
-    #[serde(default)]
-    pub maps: MapsSection,
     /// How operators sign in to the console besides a password: passkeys, a link by email,
     /// GitHub.
     #[serde(default)]
@@ -87,26 +82,6 @@ fn default_github_web() -> String {
     "https://github.com".into()
 }
 
-/// Floor Maps: the version 1 maps API, on Floor's own hostname under `/maps`
-/// (`https://usefloor.dev/maps/v1/…`), and on any hostnames of its own.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct MapsSection {
-    /// Also answered with the maps API, whole, e.g. `["maps.example.com"]`; usually empty.
-    pub hostnames: Vec<String>,
-    /// What the style's URLs start with; default `https://<first hostname>`, or with no
-    /// hostnames `<server.public_url>/maps`.
-    pub public_url: Option<String>,
-    /// The map data: a version directory, or one holding `current` (see floor-maps' data module).
-    pub data_dir: Option<PathBuf>,
-    /// Routes, e.g. `http://valhalla:8002`. Place search runs inside floord, from the map data.
-    pub valhalla_url: Option<String>,
-    /// The Floor project whose blob storage holds map data versions (`maps-data/<version>.tar`).
-    pub data_project: Option<String>,
-    /// Containers restarted after switching map data, e.g. `["floor-valhalla-1"]`.
-    pub restart: Vec<String>,
-}
-
 /// Metrics and logs. floord samples its metrics (and the machine's) every 30 s into its own
 /// database; logs are the system journal's, read as they are asked for. The keys VictoriaMetrics
 /// and VictoriaLogs used (`victoriametrics_url`, `journal`, …) are ignored.
@@ -130,15 +105,6 @@ pub struct WebhooksSection {
     /// Let endpoints be on private networks (loopback, LAN, Docker names). Development only:
     /// a project's token could otherwise point Floor at its own network.
     pub allow_private_endpoints: bool,
-}
-
-/// Which container engine: Podman's socket by default when it exists (no daemon running), else
-/// Docker. Any engine with Docker's API works (`unix:///run/kiri/docker.sock`, say).
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct ContainersSection {
-    /// `unix:///run/podman/podman.sock`, a socket path, or `http://127.0.0.1:2375`.
-    pub socket: Option<String>,
 }
 
 /// Built programs at /packages/binaries/ (the floor CLI, floord), with the CLI's installers at

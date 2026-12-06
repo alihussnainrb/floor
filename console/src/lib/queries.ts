@@ -13,14 +13,11 @@ import {
   type RedirectUrl,
   type UpdateAuthUser,
   api,
-  mapsApi,
-  type CreateMapKey,
   type PackageRegistry,
   type CreateEnvironment,
   type CreateRoute,
   type UpdateRoute,
   type Device,
-  type MapLayerPatch,
   type CreateClaimCodes,
   type CreateClient,
   type BlobRule,
@@ -1266,81 +1263,6 @@ export function useDeleteDeployVariable() {
   return useDataMutation(['deploys'], (v: { slug: string; environment: string; name: string }) =>
     api.deleteDeployVariable(v.slug, v.environment, v.name),
   )
-}
-
-// Maps ---------------------------------------------------------------------------------------
-
-export function useMapsStatus() {
-  return useQuery({ queryKey: ['maps', 'status'], queryFn: mapsApi.status, refetchInterval: 15_000 })
-}
-
-export function useMapOwners() {
-  return useQuery({ queryKey: ['maps', 'owners'], queryFn: mapsApi.owners })
-}
-
-export function useLinkMapOwner() {
-  return useDataMutation(['maps'], (v: { id: string; project: string }) => mapsApi.linkOwner(v.id, v.project))
-}
-
-export function useMapLayers() {
-  return useQuery({ queryKey: ['maps', 'layers'], queryFn: mapsApi.layers, refetchInterval: 30_000 })
-}
-
-export function useUpdateMapLayer() {
-  return useDataMutation(['maps'], (v: { id: string; patch: MapLayerPatch }) => mapsApi.updateLayer(v.id, v.patch))
-}
-
-export function useSeedSignals() {
-  return useDataMutation(['maps'], () => mapsApi.seedSignals())
-}
-
-/** One thing by its `<layer>/<id>`, with its history. */
-export function useMapThing(fid: string | null) {
-  const cut = (fid ?? '').indexOf('/')
-  const layer = cut > 0 ? fid!.slice(0, cut) : ''
-  const id = cut > 0 ? fid!.slice(cut + 1) : ''
-  return useQuery({
-    queryKey: ['maps', 'thing', fid],
-    queryFn: () => mapsApi.thing(layer, id),
-    enabled: !!layer && !!id,
-    refetchInterval: 10_000,
-  })
-}
-
-export function useDeleteMapThing() {
-  return useDataMutation(['maps'], (v: { layer: string; id: string }) => mapsApi.deleteThing(v.layer, v.id))
-}
-
-export function useMapKeys() {
-  return useQuery({ queryKey: ['maps', 'keys'], queryFn: mapsApi.keys, refetchInterval: 30_000 })
-}
-
-export function useCreateMapKey() {
-  return useDataMutation(['maps'], (body: CreateMapKey) => mapsApi.createKey(body))
-}
-
-export function useRotateMapKey() {
-  return useDataMutation(['maps'], (id: string) => mapsApi.rotateKey(id))
-}
-
-export function useRevokeMapKey() {
-  return useDataMutation(['maps'], (id: string) => mapsApi.revokeKey(id))
-}
-
-export function useMapUsage(days: number) {
-  return useQuery({ queryKey: ['maps', 'usage', days], queryFn: () => mapsApi.usage(days), refetchInterval: 60_000 })
-}
-
-export function useMapVersions() {
-  return useQuery({
-    queryKey: ['maps', 'versions'],
-    queryFn: mapsApi.versions,
-    refetchInterval: (q) => (q.state.data?.switching && !q.state.data.switching.finished_at ? 2_000 : 30_000),
-  })
-}
-
-export function useUseMapVersion() {
-  return useDataMutation(['maps'], (version: string) => mapsApi.useVersion(version))
 }
 
 export function usePackages() {

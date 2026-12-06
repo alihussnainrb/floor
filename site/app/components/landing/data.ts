@@ -30,13 +30,13 @@ export const GROUPS: { name: string; products: Product[] }[] = [
       { icon: 'code', name: 'Backends', desc: 'Rust services built from GitHub', href: '/docs/start/what-floor-is' },
       { icon: 'clock', name: 'Jobs and cron', desc: 'Queues, schedules and retries', href: '/docs/build/triggers' },
       { icon: 'link', name: 'Webhooks', desc: 'Events to your own services', href: '#build' },
+      { icon: 'file', name: 'Files', desc: 'Photos, clips and firmware, by signed URL', href: '/docs/services/files' },
     ],
   },
   {
     name: 'Reach',
     products: [
-      { icon: 'chat', name: 'Messages', desc: 'WhatsApp, email and push', href: '/docs/services/messages' },
-      { icon: 'map', name: 'Maps', desc: 'Your devices on your own map', href: '#build' },
+      { icon: 'chat', name: 'Messages', desc: 'Email, SMS and push', href: '/docs/services/messages' },
       { icon: 'video', name: 'Cameras', desc: 'Streams in, recordings kept', href: '#build' },
       { icon: 'spark', name: 'Assistant', desc: 'Knows your fleet, acts on your yes', href: '#product' },
     ],

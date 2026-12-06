@@ -84,19 +84,6 @@ scheme = "http"
 # WSL has systemd but no floor-app@ template: run deployed apps as child processes instead.
 unsandboxed_apps = true
 
-# Floor Maps, at http://localhost:8080/maps/v1/… (docs/maps.md). The map data (the monthly
-# OpenStreetMap build) goes in deploy/.data/maps; without it things, keys and live values still
-# work, but there is no basemap. Routes need the `maps` compose profile.
-[maps]
-data_dir = "deploy/.data/maps"
-# With `docker compose -f deploy/compose.yml --profile maps up -d`:
-# valhalla_url = "http://127.0.0.1:8002"
-# restart = ["floor-valhalla-1"]
-# Place search needs nothing: floord indexes it from the map data.
-# Where `floor maps use <version>` fetches map data from: maps-data/<version>.tar in this
-# project's blob storage.
-# data_project = "maps"
-
 # Cameras over the dev MediaMTX (deploy/compose.yml). Recordings land in deploy/.data/recordings
 # (mounted into MediaMTX as /recordings) and go to the dev Garage bucket.
 [media]

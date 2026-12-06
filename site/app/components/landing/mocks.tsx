@@ -61,7 +61,7 @@ export function ConsoleMock() {
 <p style={{ margin: "0", lineHeight: "1.55", color: "#28322C" }}>Its lamp is switched on but has drawn 4 W since 18:24, under the 60 W line. The poles beside it draw 86 W, so it's this fitting, not the feed.</p>
 <div style={{ borderRadius: "12px", background: "#FFFFFF", boxShadow: "inset 0 0 0 1px #E4E8E4", padding: "12px" }}>
 <b style={{ fontWeight: "500", color: "#1E2621" }}>Tell the night crew?</b>
-<p style={{ margin: "5px 0 10px", color: "#66706A", lineHeight: "1.5" }}>Sends the pole and its last readings to the crew's WhatsApp group.</p>
+<p style={{ margin: "5px 0 10px", color: "#66706A", lineHeight: "1.5" }}>Sends the pole and its last readings to the crew by SMS.</p>
 <span style={{ display: "flex", gap: "6px" }}><span className="f-pill" style={{ height: "28px", padding: "0 12px", background: "#2B6A3F", color: "#FFFFFF" }}>Send</span><span className="f-pill" style={{ height: "28px", padding: "0 12px", background: "#EEF1EE", color: "#28322C" }}>Not now</span></span>
 </div>
 </div>

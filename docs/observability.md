@@ -49,7 +49,7 @@ GET /v1/projects/{slug}/logs/hits?…
   refreshes them less often for longer ranges.
 - **Every line has a `source` and usually a `level`:**
   - `floord.<module>` for floord itself (`floord.webhooks`, `floord.http`);
-  - the service's name for containers (`valhalla`, `mediamtx`, `postgres`).
+  - the service's name for containers (`garage`, `mediamtx`, `postgres`).
 - **Levels** are `error`, `warn`, `info` or `debug`. A service's level comes from its JSON, or
   the first level word in a plain-text line, or (from the journal) its priority.
 

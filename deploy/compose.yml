@@ -138,13 +138,6 @@ services:
       FLOORD_GATEWAY__MQTTS: 0.0.0.0:8883
       FLOORD_GATEWAY__MEDIA_UPSTREAM: http://mediamtx:8889
       FLOORD_GATEWAY__MQTT_UPSTREAM: 127.0.0.1:1883
-      # Floor Maps: map data on a volume Valhalla and Photon read too.
-      FLOORD_MAPS__DATA_DIR: /maps
-      FLOORD_MAPS__VALHALLA_URL: http://valhalla:8002
-    volumes:
-      - ./.data/maps:/maps
-      # To restart Valhalla and Photon after switching map data ([maps] restart).
-      - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:8081:8081"
@@ -153,23 +146,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-
-  # Floor Maps' routes, reached only through floord ([maps] valhalla_url). Place search runs
-  # inside floord. Here Valhalla listens on 127.0.0.1 for a floord run outside compose; on a
-  # server it publishes no ports at all. It reads the map data floord keeps in .data/maps
-  # (`floor maps use <version>` fetches a version and restarts it), so start it once some is
-  # there:
-  #   docker compose -f deploy/compose.yml --profile maps up -d
-  # Memory cap as on maps.inlights.ai. Keep the image in step with inlights-maps build/area.env.
-  valhalla:
-    profiles: ["maps"]
-    <<: *restart
-    image: ghcr.io/valhalla/valhalla:3.9.0
-    entrypoint: ["valhalla_service"]
-    command: ["/maps/current/valhalla/valhalla.json", "2"]
-    volumes: ["./.data/maps:/maps:ro"]
-    ports: ["127.0.0.1:8002:8002"]
-    mem_limit: 768m
 
   # A local ACME CA (Let's Encrypt's Pebble) to try certificate issuance end to end:
   #   docker compose -f deploy/compose.yml --profile acme up -d pebble

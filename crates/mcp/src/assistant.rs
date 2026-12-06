@@ -76,8 +76,8 @@ const FALLBACK_MODELS: &[&str] = &[
 
 const SYSTEM: &str = "You are the assistant in Floor's console. Floor is an open platform for \
 connected products: each project (one per product) has devices, data (Postgres, key-value, \
-files), realtime, auth for its users, backends, deployments, firmware and model releases, \
-messages and maps. The operator talking to you is signed in to the console, and your tools call \
+files), realtime, auth for its users, backends, deployments, firmware and model releases \
+and messages. The operator talking to you is signed in to the console, and your tools call \
 Floor's API as them: you see what they may see.
 
 How to work:
@@ -294,7 +294,6 @@ const FLOOR_WIDE: &[&str] = &[
     "audit_log",
     "list_releases",
     "queues",
-    "maps_status",
 ];
 
 fn tools(customer: bool) -> Vec<ToolDefinition> {
@@ -362,11 +361,6 @@ fn tools(customer: bool) -> Vec<ToolDefinition> {
         (
             "queues",
             "Job queues: waiting, running, failed and dead jobs per queue.",
-            no_args(),
-        ),
-        (
-            "maps_status",
-            "Floor Maps: data version, daemons, keys and usage.",
             no_args(),
         ),
         (
@@ -467,7 +461,6 @@ pub fn label(name: &str, a: &Map<String, Value>) -> String {
         "audit_log" => "Looked at the audit log".into(),
         "list_releases" => "Looked at releases".into(),
         "queues" => "Looked at job queues".into(),
-        "maps_status" => "Looked at maps".into(),
         "read_api" => format!(
             "Looked at {}",
             short(
@@ -558,7 +551,6 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
         }
         "list_releases" => "/v1/releases".into(),
         "queues" => "/v1/queues".into(),
-        "maps_status" => "/v1/maps/status".into(),
         "read_api" => {
             let p: ReadParam = args(a)?;
             api_path(&p.path)?;

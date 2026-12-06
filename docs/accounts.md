@@ -72,7 +72,7 @@ no projects.
 
 ## What customers can't do yet
 
-- Open a project's Email domains (Floor's relay) or Map.
+- Open a project's Email domains (Floor's relay).
 - Link a repository their team hasn't linked yet.
 
 A project's Sign-in and access page shows a customer their team (owners invite on the Team page),
