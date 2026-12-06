@@ -28,6 +28,7 @@ members = [
     "crates/maps",
     "crates/mcp",
     "crates/floord",
+    "sdk-device-rs",
 ]
 
 [workspace.package]

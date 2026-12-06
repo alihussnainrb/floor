@@ -27,7 +27,7 @@ Devices with a certificate from your factory's CA can join without codes: in **F
 floor devices simulate sac --hardware-id GATE-07 --stay 60 --health-every 5
 ```
 
-`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware.
+`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. Firmware can also use the [C SDK](/docs/services/device-sdk-c) on microcontrollers or the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways, which speak the whole protocol for it.
 
 ## 3. Approve the device
 

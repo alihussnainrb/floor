@@ -270,7 +270,8 @@
 .f-bento-dev{grid-template-columns:repeat(6,minmax(0,1fr))}
 .f-b-mqtt{grid-column:span 4}
 .f-b-claim{grid-column:span 2;grid-row:span 2}
-.f-b-http,.f-b-next{grid-column:span 2}
+.f-b-http,.f-b-sdk{grid-column:span 2}
+.f-b-next{grid-column:span 6}
 .f-bento-how{grid-template-columns:repeat(12,minmax(0,1fr))}
 .f-b-1,.f-b-4{grid-column:span 5}
 .f-b-2,.f-b-3{grid-column:span 7}
@@ -294,6 +295,11 @@
 .f-next li{display:flex;align-items:center;gap:10px;height:34px;font-size:14px;color:#8D95A0;border-top:1px solid #1A1E24}
 .f-next li:first-child{border-top:0}
 .f-next li::before{content:"";width:6px;height:6px;border-radius:999px;box-shadow:inset 0 0 0 1.5px #48505C}
+.f-sdks{margin-top:6px}
+.f-sdks b{min-width:38px;font-weight:500;color:#E6E9ED}
+.f-sdks span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#8D95A0}
+.f-b-next .f-next{flex-direction:row;flex-wrap:wrap;gap:0 32px}
+.f-b-next .f-next li{border-top:0}
 .f-b-next{background:transparent;box-shadow:inset 0 0 0 1px #1E232A;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.012) 0 8px,transparent 8px 16px)}
 .f-queue{padding:6px 14px 14px}
 .f-queue-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px;height:44px;border-top:1px solid #1A1E24;font-size:13px;color:#737B87}
@@ -306,12 +312,16 @@
 .f-bento-dev{grid-template-columns:repeat(2,minmax(0,1fr))}
 .f-b-mqtt{grid-column:span 2}
 .f-b-claim{grid-column:span 1;grid-row:span 2}
-.f-b-http,.f-b-next{grid-column:span 1}
+.f-b-http,.f-b-sdk{grid-column:span 1}
+.f-b-next{grid-column:span 2}
 .f-bento-how{grid-template-columns:repeat(2,minmax(0,1fr))}
 .f-b-1,.f-b-2,.f-b-3,.f-b-4{grid-column:span 1}
 }
 @media (max-width: 860px){
 .f-bento > *{grid-row:auto !important}
+.f-b-next .f-next{flex-direction:column}
+.f-b-next .f-next li{border-top:1px solid #1A1E24}
+.f-b-next .f-next li:first-child{border-top:0}
 .f-feed > div:not(.f-feed-top){flex-direction:column;gap:0}
 .f-feed-top{flex-wrap:wrap;white-space:normal !important;overflow-wrap:anywhere;gap:4px 10px !important}
 .f-live{margin-left:0}

@@ -1,0 +1,268 @@
+/*
+ * Floor device SDK for C (C99).
+ *
+ * Wraps the device side of Floor's protocol: claim, the hourly device token, MQTT topics,
+ * telemetry, settings, commands and firmware update reports. It allocates nothing: every
+ * buffer lives in `floor_device_t`, sized by the FLOOR_*_MAX macros below.
+ *
+ * It does no I/O itself. You give it:
+ *   - a transport (`floor_transport_t`): one HTTP POST and four MQTT calls, written on top of
+ *     whatever your platform has (esp_http_client and esp-mqtt, Zephyr's HTTP and MQTT clients,
+ *     paho, libmosquitto, lwIP);
+ *   - a signer (`floor_signer_t`): the device's P-256 key (ports/mbedtls, ports/openssl, or a
+ *     secure element);
+ *   - a clock (`now`), in unix seconds, kept in sync with NTP, GPS or an RTC.
+ *
+ * Calls aren't thread-safe: call them from one task, or guard the device with a mutex.
+ */
+#ifndef FLOOR_H
+#define FLOOR_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define FLOOR_SDK_VERSION "0.1.0"
+
+/* Buffer sizes. Define them before including floor.h (or with -D) to change them. */
+#ifndef FLOOR_TOKEN_MAX
+#define FLOOR_TOKEN_MAX 1536 /* Floor's device token (about 1,000 bytes) */
+#endif
+#ifndef FLOOR_REQ_MAX
+#define FLOOR_REQ_MAX 1024 /* request bodies and published JSON; add a certificate chain's size */
+#endif
+#ifndef FLOOR_RESP_MAX
+#define FLOOR_RESP_MAX 2048 /* response bodies */
+#endif
+#ifndef FLOOR_URL_MAX
+#define FLOOR_URL_MAX 192 /* Floor's URL plus /v1/devices/claim */
+#endif
+#ifndef FLOOR_TOPIC_MAX
+#define FLOOR_TOPIC_MAX 160 /* <project>/<hardware id>/<subtopic> */
+#endif
+#ifndef FLOOR_OTA_URL_MAX
+#define FLOOR_OTA_URL_MAX 1024 /* a release offer's signed download link */
+#endif
+
+/* Errors: every function returns FLOOR_OK (0) or one of these. */
+enum {
+    FLOOR_OK = 0,
+    FLOOR_ERR_ARG = -1,          /* a bad option or argument */
+    FLOOR_ERR_TOO_BIG = -2,      /* didn't fit a buffer: raise the FLOOR_*_MAX it names */
+    FLOOR_ERR_TRANSPORT = -3,    /* the HTTP or MQTT call failed (network, TLS, broker) */
+    FLOOR_ERR_CRYPTO = -4,       /* the signer failed */
+    FLOOR_ERR_PROTOCOL = -5,     /* Floor answered something unexpected */
+    FLOOR_ERR_PENDING = -6,      /* waiting for an operator's approval: retry in a few minutes */
+    FLOOR_ERR_REVOKED = -7,      /* revoked: no tokens until it claims again */
+    FLOOR_ERR_REFUSED = -8,      /* claim 403: the project rejected this key or certificate */
+    FLOOR_ERR_CONFLICT = -9,     /* claim 409: the hardware ID is someone else's key */
+    FLOOR_ERR_UNAUTHORIZED = -10,/* token 401: bad signature, audience or clock */
+    FLOOR_ERR_HTTP = -11,        /* another HTTP status: see dev->http_status */
+    FLOOR_ERR_STATE = -12        /* not connected yet, or no token */
+};
+
+/* What Floor said about the device. */
+typedef enum {
+    FLOOR_UNCLAIMED = 0, /* not claimed in this run */
+    FLOOR_PENDING,       /* claimed, waiting in quarantine for an operator */
+    FLOOR_ACTIVE         /* let in: it can get tokens */
+} floor_status_t;
+
+/*
+ * The network, written for your platform. Each call returns 0 on success.
+ */
+typedef struct floor_transport {
+    void *ctx;
+    /* POST `body` (JSON, `body_len` bytes) to `url` with Content-Type: application/json. Put
+     * the status code in *status and the response body in `resp`, NUL-terminated, cut to
+     * `resp_cap` - 1 bytes. Return nonzero only when no answer came. */
+    int (*http_post)(void *ctx, const char *url, const char *body, size_t body_len,
+                     int *status, char *resp, size_t resp_cap);
+    /* Connect to Floor's broker: MQTT 3.1.1, clean session, a keep-alive of your choice (30 s
+     * is good). Return 0 once the CONNACK accepts. */
+    int (*mqtt_connect)(void *ctx, const char *client_id, const char *username,
+                        const char *password);
+    int (*mqtt_subscribe)(void *ctx, const char *topic, int qos);
+    int (*mqtt_publish)(void *ctx, const char *topic, const void *payload, size_t len,
+                        int qos, int retain);
+    void (*mqtt_disconnect)(void *ctx);
+} floor_transport_t;
+
+/*
+ * The device's P-256 key. Make it on first boot, keep it (NVS, a root-only file, a secure
+ * element) and make a new one only on factory reset. Floor never sees the private key.
+ */
+typedef struct floor_signer {
+    void *ctx;
+    /* The public key's X and Y coordinates, 32 bytes each, big-endian. */
+    int (*public_key)(void *ctx, uint8_t xy[64]);
+    /* ECDSA over a SHA-256 digest: R and S, 32 bytes each, big-endian (not DER; see
+     * floor_der_to_raw if your library signs in DER). */
+    int (*sign_digest)(void *ctx, const uint8_t digest[32], uint8_t rs[64]);
+} floor_signer_t;
+
+/* A command from Floor (on <project>/<device>/cmd). Answer with floor_ack_command. */
+typedef struct floor_command {
+    char id[64];
+    char name[64];
+    const char *args;  /* its arguments, raw JSON ("null" when none) */
+    size_t args_len;
+    int64_t sent_at;
+    int64_t expires_at; /* commands past this are dropped before you see them */
+} floor_command_t;
+
+/* The desired settings (retained on <project>/<device>/config, so they come on every connect). */
+typedef struct floor_desired {
+    int64_t version;
+    const char *config; /* the settings object, raw JSON */
+    size_t config_len;
+} floor_desired_t;
+
+/* A firmware or model release offered to the device (retained on <project>/<device>/ota). */
+typedef struct floor_ota_offer {
+    char release[64];
+    char target[48];
+    char kind[16];      /* "firmware" or "model" */
+    char version[64];
+    char url[FLOOR_OTA_URL_MAX]; /* signed download link, valid 7 days */
+    char sha256[65];    /* hex */
+    char signature[128];/* base64 ECDSA P-256 over SHA-256, DER: check it with your built-in key */
+    char key[64];       /* which signing key */
+    int64_t size;
+    int64_t offered_at;
+} floor_ota_offer_t;
+
+struct floor_device;
+
+typedef struct floor_options {
+    const char *url;          /* Floor's public URL, e.g. "https://usefloor.dev" (no trailing /) */
+    const char *project;      /* the project's slug */
+    const char *hardware_id;  /* 1-64 of letters, digits, '.', '_', '-'; starts with a letter or digit */
+    const char *claim_code;   /* optional: printed on the label */
+    const char *certificate_chain; /* optional: PEM, the device's certificate first */
+    const char *kind;         /* optional: the device type, which releases target */
+    const char *firmware_version; /* optional */
+    const char *const *subscribe; /* optional, NULL-ended: more subtopics, e.g. "app/display" */
+
+    floor_transport_t transport;
+    floor_signer_t signer;
+    int64_t (*now)(void *user); /* unix seconds */
+
+    /* Called from floor_handle_message. Any of them may be NULL. */
+    void (*on_command)(struct floor_device *dev, const floor_command_t *cmd, void *user);
+    void (*on_config)(struct floor_device *dev, const floor_desired_t *desired, void *user);
+    /* `offer` is NULL when Floor withdraws or clears the offer. */
+    void (*on_ota)(struct floor_device *dev, const floor_ota_offer_t *offer, void *user);
+    /* Anything else under the device's topics (the subtopics you subscribed to). */
+    void (*on_message)(struct floor_device *dev, const char *subtopic, const uint8_t *payload,
+                       size_t len, void *user);
+    void *user;
+} floor_options_t;
+
+/* One device. Large (about 7 KB with the defaults): make it static, not on a small stack. */
+typedef struct floor_device {
+    floor_options_t opt;
+    floor_status_t status;
+    char device_id[40];
+    char key_fingerprint[100];
+    char token[FLOOR_TOKEN_MAX];
+    char username[136];       /* <project>:<hardware id> */
+    int64_t token_expires_at; /* unix seconds; 0 without a token */
+    int connected;
+    int http_status;          /* the last HTTP status */
+    size_t prefix_len;        /* "<project>/<hardware id>/" */
+    char topic[FLOOR_TOPIC_MAX];
+    char url_buf[FLOOR_URL_MAX];
+    char req[FLOOR_REQ_MAX];
+    char resp[FLOOR_RESP_MAX];
+    char assertion[512];
+    floor_ota_offer_t ota;
+} floor_device_t;
+
+/* Check the options and set the device up. Strings in `opt` must outlive the device. */
+int floor_init(floor_device_t *dev, const floor_options_t *opt);
+
+/* Claim the device (POST /v1/devices/claim): once, and again after a factory reset. Claiming
+ * again with the same key is harmless. Sets dev->status, dev->device_id, dev->key_fingerprint. */
+int floor_claim(floor_device_t *dev);
+
+/* Get a device token (POST /v1/devices/token), good for an hour. FLOOR_ERR_PENDING means it
+ * waits for approval: try again every few minutes. */
+int floor_fetch_token(floor_device_t *dev);
+
+/* Get a token if there's none or it ends within 5 minutes, connect to MQTT and subscribe to
+ * cmd, config, ota and opt.subscribe. Desired settings and any release offer arrive at once. */
+int floor_connect(floor_device_t *dev);
+
+/* Call every few seconds: 5 minutes before the token ends, it gets a new one and connects
+ * again with it (the broker closes connections whose token ended). */
+int floor_tick(floor_device_t *dev);
+
+/* Tell the SDK the MQTT connection dropped; call floor_connect again (with a backoff). */
+void floor_connection_lost(floor_device_t *dev);
+
+void floor_disconnect(floor_device_t *dev);
+
+/* Hand every MQTT message your client receives to this. It calls on_command, on_config,
+ * on_ota or on_message. Messages for other topics are ignored. */
+int floor_handle_message(floor_device_t *dev, const char *topic, const uint8_t *payload,
+                         size_t len);
+
+/* Publish under the device's own topics: subtopic "telemetry" goes to
+ * <project>/<hardware id>/telemetry. The broker denies anything else. */
+int floor_publish(floor_device_t *dev, const char *subtopic, const void *payload, size_t len,
+                  int qos, int retain);
+
+/* A JSON object of readings, e.g. {"temp_c":21.5}; may carry "ts" (unix seconds or ms). QoS 0. */
+int floor_publish_telemetry(floor_device_t *dev, const char *json);
+
+/* A JSON object for the console: rssi_dbm, uptime_s, free_heap_kb, temp_c... Once a minute. QoS 0. */
+int floor_publish_health(floor_device_t *dev, const char *json);
+
+/* Answer a command on cmd/ack. `result_json` is any JSON value, or NULL. */
+int floor_ack_command(floor_device_t *dev, const char *command_id, const char *result_json);
+
+/* Answer a command as failed, with a short reason. */
+int floor_fail_command(floor_device_t *dev, const char *command_id, const char *error);
+
+/* Report what the device now runs on state (retained): {"version":<v>,"config":<config_json>}. */
+int floor_report_state(floor_device_t *dev, int64_t version, const char *config_json);
+
+/* Report an update's progress on ota/status. `state` is "downloading", "installing",
+ * "installed", "failed" or "rolled_back". `progress` is 0-100, or -1 to leave it out;
+ * `version` goes with "installed", `error` with "failed" and "rolled_back" (else NULL). */
+int floor_report_ota(floor_device_t *dev, const char *release, const char *state, int progress,
+                     const char *version, const char *error);
+
+const char *floor_strerror(int err);
+
+/* ---- Helpers the SDK uses, for firmware too --------------------------------------------- */
+
+/* SHA-256, e.g. to check a downloaded image against offer->sha256. */
+typedef struct floor_sha256 {
+    uint32_t h[8];
+    uint64_t len;
+    uint8_t block[64];
+    size_t fill;
+} floor_sha256_t;
+void floor_sha256_init(floor_sha256_t *s);
+void floor_sha256_update(floor_sha256_t *s, const void *data, size_t len);
+void floor_sha256_final(floor_sha256_t *s, uint8_t out[32]);
+
+/* Base64url without padding. Returns the length written (and NUL-terminates), or -1. */
+int floor_base64url(const uint8_t *in, size_t len, char *out, size_t cap);
+
+/* An ECDSA signature in DER (SEQUENCE of two INTEGERs) to R || S, 32 bytes each. */
+int floor_der_to_raw(const uint8_t *der, size_t len, uint8_t rs[64]);
+
+/* Validate a hardware ID the way Floor does. Returns 1 when it's good. */
+int floor_valid_hardware_id(const char *id);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* FLOOR_H */

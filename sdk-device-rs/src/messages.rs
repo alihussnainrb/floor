@@ -1,0 +1,340 @@
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use p256::ecdsa::signature::Verifier;
+use p256::ecdsa::{Signature, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::connection::Publisher;
+use crate::{Error, Result};
+
+/// A command from Floor (on `<project>/<device>/cmd`). Answer it with [`Command::ack`] or
+/// [`Command::fail`]; Floor marks it timed out if no answer comes in time.
+pub struct Command {
+    pub id: String,
+    /// e.g. `relay.set`, `reboot`.
+    pub name: String,
+    /// Its arguments (`null` when none).
+    pub args: Value,
+    pub sent_at: i64,
+    /// Commands past this are dropped before you see them.
+    pub expires_at: i64,
+    pub(crate) publisher: Publisher,
+}
+
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Command")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("args", &self.args)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CommandWire {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    args: Value,
+    #[serde(default)]
+    sent_at: i64,
+    #[serde(default)]
+    expires_at: i64,
+}
+
+impl Command {
+    pub(crate) fn parse(payload: &[u8], publisher: Publisher) -> Option<Self> {
+        let w: CommandWire = serde_json::from_slice(payload).ok()?;
+        Some(Self {
+            id: w.id,
+            name: w.name,
+            args: w.args,
+            sent_at: w.sent_at,
+            expires_at: w.expires_at,
+            publisher,
+        })
+    }
+
+    /// Answer that it worked, with any JSON as its result.
+    pub async fn ack(&self, result: impl Serialize) -> Result<()> {
+        self.publisher.ack(&self.id, result).await
+    }
+
+    /// Answer that it failed, with a short reason.
+    pub async fn fail(&self, error: impl Into<String>) -> Result<()> {
+        self.publisher.fail(&self.id, error).await
+    }
+}
+
+/// The desired settings (retained on `<project>/<device>/config`, so they come on every
+/// connect; the connection hands each version over once).
+pub struct Desired {
+    pub version: i64,
+    pub config: Map<String, Value>,
+    pub(crate) publisher: Publisher,
+}
+
+impl std::fmt::Debug for Desired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Desired")
+            .field("version", &self.version)
+            .field("config", &self.config)
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DesiredWire {
+    #[serde(default)]
+    version: i64,
+    config: Map<String, Value>,
+}
+
+impl Desired {
+    pub(crate) fn parse(payload: &[u8], publisher: Publisher) -> Option<Self> {
+        let w: DesiredWire = serde_json::from_slice(payload).ok()?;
+        Some(Self {
+            version: w.version,
+            config: w.config,
+            publisher,
+        })
+    }
+
+    /// Report what the device now runs: the settings it applied (all of these, or fewer).
+    pub async fn report(&self, running: &Map<String, Value>) -> Result<()> {
+        self.publisher.report_state(self.version, running).await
+    }
+
+    /// Report that it runs all of the desired settings.
+    pub async fn report_applied(&self) -> Result<()> {
+        self.publisher
+            .report_state(self.version, &self.config)
+            .await
+    }
+}
+
+/// A firmware or model release offered to the device (retained on `<project>/<device>/ota`).
+///
+/// Download it, check it with [`OtaOffer::verify`], install it with your A/B mechanism and
+/// report each step with [`OtaOffer::report`]. Floor clears the offer when you report
+/// `Installed` or `Failed`.
+pub struct OtaOffer {
+    pub release: String,
+    pub target: String,
+    /// `firmware` or `model`.
+    pub kind: String,
+    pub version: String,
+    /// A signed download link, valid 7 days. Floor isn't in the download path.
+    pub url: String,
+    /// Hex.
+    pub sha256: String,
+    pub size: u64,
+    /// Base64 ECDSA P-256 signature over the file's SHA-256 (DER), by the key named `key`.
+    pub signature: String,
+    pub key: String,
+    pub offered_at: i64,
+    pub(crate) publisher: Publisher,
+}
+
+impl std::fmt::Debug for OtaOffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OtaOffer")
+            .field("release", &self.release)
+            .field("target", &self.target)
+            .field("kind", &self.kind)
+            .field("version", &self.version)
+            .field("size", &self.size)
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct OfferWire {
+    release: String,
+    #[serde(default)]
+    target: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    version: String,
+    url: String,
+    #[serde(default)]
+    sha256: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    signature: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    offered_at: i64,
+}
+
+/// A step of an update, reported on `ota/status`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OtaState {
+    /// 0-100, if known.
+    Downloading(Option<u8>),
+    Installing,
+    /// The version it now runs.
+    Installed(String),
+    Failed(String),
+    /// It booted the new image and went back to the old one.
+    RolledBack(String),
+}
+
+impl OtaOffer {
+    pub(crate) fn parse(payload: &[u8], publisher: Publisher) -> Option<Self> {
+        let w: OfferWire = serde_json::from_slice(payload).ok()?;
+        Some(Self {
+            release: w.release,
+            target: w.target,
+            kind: w.kind,
+            version: w.version,
+            url: w.url,
+            sha256: w.sha256,
+            size: w.size,
+            signature: w.signature,
+            key: w.key,
+            offered_at: w.offered_at,
+            publisher,
+        })
+    }
+
+    pub async fn report(&self, state: OtaState) -> Result<()> {
+        self.publisher.ota_status(&self.release, state).await
+    }
+
+    /// Download the file into memory and check its size and SHA-256 (not the signature: see
+    /// [`OtaOffer::verify`]). Big images should be streamed to the spare partition instead.
+    pub async fn download(&self) -> Result<Vec<u8>> {
+        let res = self.publisher.http().get(&self.url).send().await?;
+        if !res.status().is_success() {
+            return Err(Error::Update(format!("download answered {}", res.status())));
+        }
+        let body = res.bytes().await?.to_vec();
+        if self.size > 0 && body.len() as u64 != self.size {
+            return Err(Error::Update(format!(
+                "downloaded {} bytes, expected {}",
+                body.len(),
+                self.size
+            )));
+        }
+        self.check_sha256(&body)?;
+        Ok(body)
+    }
+
+    fn check_sha256(&self, data: &[u8]) -> Result<()> {
+        let got: String = Sha256::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if !got.eq_ignore_ascii_case(&self.sha256) {
+            return Err(Error::Update("SHA-256 mismatch".into()));
+        }
+        Ok(())
+    }
+
+    /// Check the file's SHA-256 and its signature with the public key the firmware was built
+    /// with (the release's signing key, `floor releases keys add`).
+    pub fn verify(&self, data: &[u8], signing_key: &VerifyingKey) -> Result<()> {
+        self.check_sha256(data)?;
+        let der = STANDARD
+            .decode(self.signature.trim())
+            .map_err(|_| Error::Update("the signature isn't base64".into()))?;
+        let sig = Signature::from_der(&der)
+            .map_err(|_| Error::Update("the signature isn't DER ECDSA".into()))?;
+        signing_key
+            .verify(data, &sig)
+            .map_err(|_| Error::Update("the signature doesn't match".into()))
+    }
+}
+
+pub(crate) fn ota_status_body(release: &str, state: &OtaState) -> Value {
+    match state {
+        OtaState::Downloading(p) => match p {
+            Some(p) => {
+                json!({ "release": release, "state": "downloading", "progress": (*p).min(100) })
+            }
+            None => json!({ "release": release, "state": "downloading" }),
+        },
+        OtaState::Installing => json!({ "release": release, "state": "installing" }),
+        OtaState::Installed(v) => {
+            json!({ "release": release, "state": "installed", "version": v })
+        }
+        OtaState::Failed(e) => json!({ "release": release, "state": "failed", "error": e }),
+        OtaState::RolledBack(e) => {
+            json!({ "release": release, "state": "rolled_back", "error": e })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use p256::ecdsa::SigningKey;
+    use p256::ecdsa::signature::Signer;
+
+    #[test]
+    fn status_bodies() {
+        assert_eq!(
+            ota_status_body("r", &OtaState::Downloading(Some(140))),
+            json!({ "release": "r", "state": "downloading", "progress": 100 })
+        );
+        assert_eq!(
+            ota_status_body("r", &OtaState::Installed("3.0.12".into())),
+            json!({ "release": "r", "state": "installed", "version": "3.0.12" })
+        );
+        assert_eq!(
+            ota_status_body("r", &OtaState::RolledBack("watchdog".into()))["state"],
+            "rolled_back"
+        );
+    }
+
+    #[test]
+    fn verify_checks_hash_and_signature() {
+        let signer = SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let data = b"firmware image".to_vec();
+        let sig: Signature = signer.sign(&data);
+        let offer_json = json!({
+            "release": "01r", "target": "sl-gateway", "kind": "firmware", "version": "3.0.12",
+            "url": "https://blob.test/x", "size": data.len(),
+            "sha256": Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "signature": STANDARD.encode(sig.to_der().as_bytes()), "key": "sl-fw-2026",
+            "offered_at": 1794479000,
+        });
+        let offer =
+            OtaOffer::parse(offer_json.to_string().as_bytes(), Publisher::detached()).unwrap();
+        assert_eq!(offer.size, data.len() as u64);
+        offer.verify(&data, signer.verifying_key()).unwrap();
+        assert!(offer.verify(b"other", signer.verifying_key()).is_err());
+        let other = SigningKey::from_slice(&[9u8; 32]).unwrap();
+        assert!(offer.verify(&data, other.verifying_key()).is_err());
+    }
+
+    #[test]
+    fn parse_commands_and_config() {
+        let c = Command::parse(
+            br#"{"id":"01a1","name":"relay.set","args":{"switch":3},"sent_at":1,"expires_at":2}"#,
+            Publisher::detached(),
+        )
+        .unwrap();
+        assert_eq!((c.id.as_str(), c.name.as_str()), ("01a1", "relay.set"));
+        assert_eq!(c.args["switch"], 3);
+        assert!(Command::parse(b"{}", Publisher::detached()).is_none());
+        let d = Desired::parse(
+            br#"{"version":14,"config":{"telemetry_interval_s":60}}"#,
+            Publisher::detached(),
+        )
+        .unwrap();
+        assert_eq!(d.version, 14);
+        assert_eq!(d.config["telemetry_interval_s"], 60);
+        assert!(Desired::parse(b"", Publisher::detached()).is_none());
+    }
+}

@@ -1,5 +1,18 @@
 import defaultMdxComponents from 'fumadocs-ui/mdx';
-import { BookOpen, Cpu, Download, FileText, Hammer, KeyRound, MessageSquare, Rocket, Sparkles, Terminal } from 'lucide-react';
+import {
+  BookOpen,
+  Cpu,
+  Download,
+  FileText,
+  Hammer,
+  KeyRound,
+  MessageSquare,
+  Microchip,
+  Rocket,
+  Router,
+  Sparkles,
+  Terminal,
+} from 'lucide-react';
 import type { MDXComponents } from 'mdx/types';
 
 export function getMDXComponents(components?: MDXComponents) {
@@ -14,7 +27,9 @@ export function getMDXComponents(components?: MDXComponents) {
     Hammer,
     KeyRound,
     MessageSquare,
+    Microchip,
     Rocket,
+    Router,
     Sparkles,
     Terminal,
     ...components,

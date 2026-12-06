@@ -24,6 +24,8 @@
     "./ship/self-host",
     "---Floor's services---",
     "./services/devices-and-mqtt",
+    "./services/device-sdk-c",
+    "./services/device-sdk-rust",
     "./services/files",
     "./services/messages",
     "./services/sign-in",

@@ -93,12 +93,20 @@ export function DevicesAndHow() {
     <p>Claim and get a token over plain HTTPS, for devices that wake, send and sleep.</p>
     <div className="f-vis"><div className="f-code f-mono"><span className="k">{"POST"}</span>{" /v1/devices/claim\n"}<span className="c">{"→ 201 · active · SHA-256 4F:1C:…"}</span></div></div>
   </div>
+  <div className="f-box f-b-sdk">
+    <TileHead title="Device SDKs" tag="Ready" />
+    <p>Keys, claims, token renewal, commands, settings and updates, done for your firmware.</p>
+    <div className="f-vis">
+      <ul className="f-steps-done f-sdks">
+        <li>{check}<b>C</b><span>ESP-IDF, Zephyr, bare metal</span></li>
+        <li>{check}<b>Rust</b><span>Linux devices and gateways</span></li>
+      </ul>
+    </div>
+  </div>
   <div className="f-box f-b-next">
     <TileHead title="Coming next" />
     <ul className="f-next">
       <li>X.509 certificates and QR</li>
-      <li>C SDK for microcontrollers</li>
-      <li>Rust SDK for Linux and gateways</li>
       <li>CoAP and LwM2M</li>
       <li>LoRaWAN</li>
     </ul>
@@ -214,7 +222,7 @@ export function Faq() {
 <p className="f-eye"><i></i>Questions</p>
 <h2 className="f-h2">Asked before.</h2>
 <div className="f-faq">
-<details open><summary>Do my devices need an SDK?<Sign /></summary><p>No. A device needs a P-256 key and MQTT or HTTPS. It claims its hardware ID with its key, gets an hour-long token and publishes under its own topics. The SDKs, when they come, take care of keys, renewal and queueing while offline.</p></details>
+<details open><summary>Do my devices need an SDK?<Sign /></summary><p>No. A device needs a P-256 key and MQTT or HTTPS. It claims its hardware ID with its key, gets an hour-long token and publishes under its own topics. The SDKs for C and Rust take care of the key, the claim, the hourly token and the topics.</p></details>
 <details><summary>How does a device prove it's ours?<Sign /></summary><p>With its own key and a claim code printed on its box. A device without a code waits until someone in the project approves it. Certificates from your factory's CA come next.</p></details>
 <details><summary>Where is telemetry kept, and for how long?<Sign /></summary><p>In Postgres, by day. Raw readings stay 30 days unless you change it; 5-minute rollups a year; hourly ones as long as you like.</p></details>
 <details><summary>Can my AI tools use Floor?<Sign /></summary><p>Yes. The docs come as Markdown and llms.txt, and Floor has an MCP server, so an agent can read your project and, with a token you give it, change it.</p></details>
