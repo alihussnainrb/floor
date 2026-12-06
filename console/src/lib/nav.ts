@@ -40,8 +40,7 @@ export interface NavGroup {
 
 /**
  * The project pages a customer can open: those that read only the project's own API
- * (`/v1/projects/{slug}/…`). Email domains (Floor's relay), maps and access stay super admins'
- * for now.
+ * (`/v1/projects/{slug}/…`). Email domains (Floor's relay) and maps stay super admins' for now.
  */
 const CUSTOMER_PAGES = new Set([
   '',
@@ -70,6 +69,7 @@ const CUSTOMER_PAGES = new Set([
   '/settings',
   '/settings/environments',
   '/settings/variables',
+  '/settings/access',
 ])
 
 /**

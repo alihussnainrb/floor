@@ -1,4 +1,4 @@
-import { PlusIcon } from 'lucide-react'
+import { ArrowRightIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useAllRoleDefs, useUsers } from '@/lib/queries'
+import { useProjectRoles, useSuperAdmin, useTeam, useUsers } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { formatWhen, initials } from '@/lib/utils'
 import { ProjectRoles } from '@/pages/identity/RolesTab'
@@ -90,26 +90,105 @@ function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) 
   )
 }
 
+/** A customer's team: everyone in it opens every one of its projects, this one too. */
+function TeamCard() {
+  const team = useTeam()
+  const members = team.data?.members ?? []
+  const owner = team.data?.role === 'owner'
+  return (
+    <Card aria-labelledby="pa-team">
+      <CardHeader>
+        <CardTitle id="pa-team">Your team{team.data ? ` · ${members.length}` : ''}</CardTitle>
+        <Button asChild size="sm" variant={owner ? 'primary' : 'secondary'}>
+          <Link to={paths.team} className="no-underline">
+            {owner ? (
+              <>
+                <PlusIcon className="size-4" aria-hidden="true" />
+                Invite someone
+              </>
+            ) : (
+              <>
+                Open Team
+                <ArrowRightIcon className="size-4" aria-hidden="true" />
+              </>
+            )}
+          </Link>
+        </Button>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {team.isPending ? (
+          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
+        ) : team.error ? (
+          <p className="m-0 text-destructive" role="alert">
+            {errorMessage(team.error)}
+          </p>
+        ) : (
+          <ul className="m-0 flex list-none flex-col p-0">
+            {members.map((m) => (
+              <li key={m.id} className="flex flex-wrap items-center gap-3 border-b border-divider py-2.5 last:border-b-0">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-divider text-[13px] font-medium text-foreground">
+                  {initials(m.name)}
+                </span>
+                <span className="flex min-w-0 flex-[2_1_200px] flex-col">
+                  <span className="font-medium text-ink">
+                    {m.name}
+                    {m.id === team.data?.you ? <span className="font-normal text-muted-foreground"> (you)</span> : null}
+                  </span>
+                  <span className="truncate text-[14px] text-muted-foreground">{m.email}</span>
+                </span>
+                <Badge tone={m.role === 'owner' ? 'brand' : 'neutral'}>{m.role === 'owner' ? 'Owner' : 'Developer'}</Badge>
+                <span className="flex-[1_1_120px] text-right text-[14px] text-muted-foreground">
+                  {m.status === 'invited'
+                    ? 'Invited'
+                    : m.last_sign_in_at
+                      ? `Signed in ${formatWhen(m.last_sign_in_at)}`
+                      : 'Never signed in'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="m-0 text-[14px] text-muted-foreground">
+          Everyone in your team can open all its projects.{' '}
+          {owner ? 'Owners invite people and change roles' : 'An owner invites people'} on the{' '}
+          <Link to={paths.team} className="font-medium no-underline">
+            Team
+          </Link>{' '}
+          page.
+        </p>
+      </CardContent>
+    </Card>
+  )
+}
+
 /** Who can use a project, its roles, and the apps that sign people in to it. */
 export function Access() {
   const { project, loading } = useScopedProject()
-  const { roleDefs, isPending: rolesPending, error: rolesError } = useAllRoleDefs()
+  const superAdmin = useSuperAdmin()
+  const roles = useProjectRoles(project?.slug ?? '')
   const [inviting, setInviting] = useState(false)
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project || superAdmin === undefined) return <p className="text-muted-foreground">Loading…</p>
 
   return (
     <>
-      <PageHeader title="Sign-in and access" description={`Who can use ${project.name}, and the apps that sign them in.`} />
-      <PeopleCard slug={project.slug} onInvite={() => setInviting(true)} />
-      {rolesError ? (
-        <p className="m-0 text-destructive">{errorMessage(rolesError)}</p>
-      ) : rolesPending ? (
+      <PageHeader
+        title="Sign-in and access"
+        description={
+          superAdmin
+            ? `Who can use ${project.name}, and the apps that sign them in.`
+            : `Who works on ${project.name}, the roles its own users hold, and the apps that sign them in.`
+        }
+      />
+      {superAdmin ? <PeopleCard slug={project.slug} onInvite={() => setInviting(true)} /> : <TeamCard />}
+      {roles.error ? (
+        <p className="m-0 text-destructive">{errorMessage(roles.error)}</p>
+      ) : roles.isPending ? (
         <p className="m-0 text-muted-foreground">Loading roles…</p>
       ) : (
-        <ProjectRoles project={project} saved={roleDefs[project.slug] ?? []} titled />
+        <ProjectRoles project={project} saved={roles.data} titled />
       )}
       <ClientsCard slug={project.slug} host={project.hostnames[0]} />
-      <InviteDialog open={inviting} onOpenChange={setInviting} />
+      {superAdmin ? <InviteDialog open={inviting} onOpenChange={setInviting} /> : null}
     </>
   )
 }
