@@ -44,6 +44,7 @@ export interface NavGroup {
 const CUSTOMER_PAGES = new Set([
   '',
   '/fleet/devices',
+  '/fleet/map',
   '/fleet/types',
   '/fleet/telemetry',
   '/fleet/releases',
@@ -93,6 +94,7 @@ function allProjectGroups(slug: string, root: string): NavGroup[] {
       icon: CpuIcon,
       items: [
         { label: 'Devices', to: paths.devices(slug) },
+        { label: 'Map', to: paths.map(slug) },
         { label: 'Types', to: paths.types(slug) },
         { label: 'Telemetry', to: paths.telemetry(slug) },
         { label: 'Releases', to: paths.releases(slug) },

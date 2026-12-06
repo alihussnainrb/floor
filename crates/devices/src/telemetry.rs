@@ -86,6 +86,7 @@ struct Inner {
     dirty: Mutex<HashMap<Uuid, OffsetDateTime>>,
     caches: Mutex<Caches>,
     stats: Stats,
+    geo: crate::geo::Geo,
 }
 
 /// The telemetry pipeline; cheap to clone.
@@ -97,6 +98,7 @@ impl Telemetry {
         let (tx, rx) = mpsc::channel(QUEUE);
         let (events, _) = broadcast::channel(4096);
         Self(Arc::new(Inner {
+            geo: crate::geo::Geo::new(db.clone()),
             db,
             tx,
             rx: Mutex::new(Some(rx)),
@@ -111,7 +113,21 @@ impl Telemetry {
         &self.0.stats
     }
 
-    /// Readings as they arrive (after they're read through the type, before they're written).
+    /// Device positions and geofences, which telemetry feeds.
+    pub fn geo(&self) -> &crate::geo::Geo {
+        &self.0.geo
+    }
+
+    /// Hand the rules engine readings made elsewhere (a device's side of a geofence after it
+    /// was placed by hand).
+    pub fn announce(&self, readings: Vec<Reading>) {
+        for r in readings {
+            let _ = self.0.events.send(Arc::new(r));
+        }
+    }
+
+    /// Readings as they arrive (after they're read through the type, before they're written),
+    /// and `geofence.<name>` readings of the devices whose position they moved.
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<Reading>> {
         self.0.events.subscribe()
     }
@@ -372,7 +388,14 @@ impl Telemetry {
                 }
             }
         }
-        for r in readings {
+        let sides = match self.0.geo.on_readings(&readings).await {
+            Ok(sides) => sides,
+            Err(e) => {
+                tracing::warn!(error = %e, "reading device positions failed");
+                Vec::new()
+            }
+        };
+        for r in readings.into_iter().chain(sides) {
             let _ = self.0.events.send(Arc::new(r));
         }
         Ok(())
@@ -560,6 +583,9 @@ async fn housekeeping(t: Telemetry) {
             match compact(&t.0.db).await {
                 Ok(()) => last_compaction = Some(now),
                 Err(e) => tracing::warn!(error = %e, "telemetry compaction failed"),
+            }
+            if let Err(e) = crate::geo::prune(&t.0.db).await {
+                tracing::warn!(error = %e, "pruning device trails failed");
             }
         }
     }

@@ -769,6 +769,135 @@ export interface TelemetryCatalog {
   label_keys: string[]
 }
 
+// --- device positions and geofences ---
+
+export type PositionSource = 'reported' | 'set' | 'none'
+
+/** How a device type's devices get a position. */
+export interface TypePosition {
+  source: PositionSource
+  /** Telemetry fields, for `reported`. */
+  lat?: string
+  lon?: string
+  accuracy?: string
+  heading?: string
+  speed?: string
+  keep_days: number
+  min_move_m: number
+}
+
+export interface TypePositionDetail {
+  position: TypePosition
+  /** Never saved: `position` is what Floor suggests. */
+  saved: boolean
+  devices: number
+  placed: number
+  reported_1h: number
+  /** The device whose position is oldest, and when (unix seconds). */
+  stalest?: [string, number]
+}
+
+export interface MapDevice {
+  id: string
+  hardware_id: string
+  name: string
+  kind: string
+  online: boolean
+  alerting: boolean
+  lat: number
+  lon: number
+  accuracy_m: number | null
+  heading: number | null
+  speed_kmh: number | null
+  source: PositionSource
+  ts: string
+  geofences: string[]
+  alerts: string[]
+}
+
+export interface MapType {
+  slug: string
+  name: string
+  source: PositionSource
+  devices: number
+  placed: number
+  /** Telemetry fields that look like a latitude and longitude. */
+  suggested?: [string, string]
+}
+
+export type GeofenceShape = 'polygon' | 'circle'
+
+export interface GeofenceInput {
+  title: string
+  shape: GeofenceShape
+  /** A polygon's corners or a circle's centre, as [lon, lat]. */
+  points: [number, number][]
+  radius_m?: number
+  device_type?: string
+  dwell_secs: number
+  name?: string
+}
+
+export interface GeofenceRule {
+  name: string
+  inside: boolean
+  for_secs: number
+  enabled: boolean
+}
+
+export interface Geofence {
+  name: string
+  title: string
+  shape: GeofenceShape
+  points: [number, number][]
+  radius_m: number | null
+  device_type: string | null
+  dwell_secs: number
+  area_m2: number
+  inside: number
+  crossings_today: number
+  rules: GeofenceRule[]
+  updated_by: string
+  updated_at: string
+}
+
+export interface Crossing {
+  geofence: string
+  geofence_title: string
+  device: string
+  arrived: boolean
+  at: string
+}
+
+export interface TrailPoint {
+  lat: number
+  lon: number
+  speed_kmh: number | null
+  ts: string
+}
+
+export interface MapView {
+  lat: number
+  lon: number
+  zoom: number
+}
+
+export interface MapSettings {
+  basemap: 'openfreemap' | 'style'
+  style_url?: string
+  style_key?: string
+  theme: 'light' | 'dark' | 'auto'
+  start_view?: MapView
+  units: 'km' | 'mi'
+}
+
+export interface ProjectMap {
+  devices: MapDevice[]
+  geofences: Geofence[]
+  types: MapType[]
+  settings: MapSettings
+}
+
 export interface TelemetryRetention {
   raw_days: number
   rollup_days: number
@@ -789,7 +918,8 @@ export interface RuleDefinition {
   enabled: boolean
   severity: AlertSeverity
   description: string
-  trigger: { telemetry: string; device_type?: string }
+  /** A telemetry field, or (with `telemetry` empty) devices' side of a geofence: the condition is then `eq` 1 (inside) or 0 (outside). */
+  trigger: { telemetry: string; geofence?: string; device_type?: string }
   condition: {
     op: CompareOp
     value: number
@@ -831,7 +961,7 @@ export interface RuleSummary {
   enabled: boolean
   severity: AlertSeverity
   description: string
-  trigger: { telemetry: string; device_type?: string }
+  trigger: { telemetry: string; geofence?: string; device_type?: string }
   version: number
   firing: number
   fired_30d: number
@@ -1618,6 +1748,33 @@ export const api = {
     request<TelemetryRetention>('GET', `/v1/projects/${enc(slug)}/telemetry/retention`),
   setTelemetryRetention: (slug: string, body: TelemetryRetention) =>
     request<TelemetryRetention>('PUT', `/v1/projects/${enc(slug)}/telemetry/retention`, body),
+  projectMap: (slug: string) => request<ProjectMap>('GET', `/v1/projects/${enc(slug)}/map`),
+  mapSettings: (slug: string) => request<MapSettings>('GET', `/v1/projects/${enc(slug)}/map/settings`),
+  setMapSettings: (slug: string, body: MapSettings) =>
+    request<MapSettings>('PUT', `/v1/projects/${enc(slug)}/map/settings`, body),
+  typePosition: (slug: string, kind: string) =>
+    request<TypePositionDetail>('GET', `/v1/projects/${enc(slug)}/device-types/${enc(kind)}/position`),
+  setTypePosition: (slug: string, kind: string, body: TypePosition) =>
+    request<TypePositionDetail>('PUT', `/v1/projects/${enc(slug)}/device-types/${enc(kind)}/position`, body),
+  /** `device` is the device's id or hardware id. */
+  setDevicePosition: (slug: string, device: string, at: { lat: number; lon: number }) =>
+    request<void>('PUT', `/v1/projects/${enc(slug)}/devices/${enc(device)}/position`, at),
+  clearDevicePosition: (slug: string, device: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/devices/${enc(device)}/position`),
+  deviceTrail: (slug: string, device: string, hours: number) =>
+    request<TrailPoint[]>('GET', `/v1/projects/${enc(slug)}/devices/${enc(device)}/trail?hours=${hours}`),
+  geofences: (slug: string) => request<Geofence[]>('GET', `/v1/projects/${enc(slug)}/geofences`),
+  createGeofence: (slug: string, body: GeofenceInput) =>
+    request<Geofence>('POST', `/v1/projects/${enc(slug)}/geofences`, body),
+  putGeofence: (slug: string, name: string, body: GeofenceInput) =>
+    request<Geofence>('PUT', `/v1/projects/${enc(slug)}/geofences/${enc(name)}`, body),
+  deleteGeofence: (slug: string, name: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/geofences/${enc(name)}`),
+  crossings: (slug: string, geofence?: string, limit = 50) =>
+    request<Crossing[]>(
+      'GET',
+      `/v1/projects/${enc(slug)}/geofences/crossings?limit=${limit}${geofence ? `&geofence=${enc(geofence)}` : ''}`,
+    ),
   rules: (slug: string) => request<RuleSummary[]>('GET', `/v1/projects/${enc(slug)}/rules`),
   rule: (slug: string, name: string) =>
     request<RuleDetail>('GET', `/v1/projects/${enc(slug)}/rules/${enc(name)}`),

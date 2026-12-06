@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CommandsCard, ConfigCard, SendCommandDialog } from '@/components/devices/Control'
 import { ConnectionBar, connectionSummary, HealthTiles, reportedAgo } from '@/components/devices/Health'
+import { DevicePositionCard } from '@/components/devices/PositionCards'
 import { DeviceStatusBadge, site } from '@/components/devices/shared'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -301,6 +302,7 @@ export function DeviceDetail() {
         </Card>
 
         <DetailsCard key={`${d.name}|${d.kind}|${site(d)}`} device={d} />
+        <DevicePositionCard device={d} />
 
         {d.status === 'active' ? (
           <>

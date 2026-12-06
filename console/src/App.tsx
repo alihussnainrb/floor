@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import type * as React from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
 
@@ -34,6 +35,9 @@ import { TeamHome } from '@/pages/floor/TeamHome'
 import { OrgsTab } from '@/pages/identity/OrgsTab'
 import { UserDetail } from '@/pages/identity/UserDetail'
 import { Login } from '@/pages/Login'
+
+// MapLibre is large: only the map page loads it.
+const FleetMap = lazy(() => import('@/pages/devices/FleetMap').then((m) => ({ default: m.FleetMap })))
 import { AuthKeys } from '@/pages/auth/AuthKeys'
 import { AuthMessages } from '@/pages/auth/AuthMessages'
 import { AuthMethods } from '@/pages/auth/AuthMethods'
@@ -210,6 +214,14 @@ export function App() {
           <Route index element={<ProjectHome />} />
           <Route path="fleet/devices" element={<DevicesFleet />} />
           <Route path="fleet/devices/:id" element={<DeviceDetail />} />
+          <Route
+            path="fleet/map"
+            element={
+              <Suspense fallback={<p className="m-0 text-muted-foreground">Loading the map…</p>}>
+                <FleetMap />
+              </Suspense>
+            }
+          />
           <Route path="fleet/releases" element={<ReleasesList />} />
           <Route path="fleet/releases/:id" element={<ReleaseRollout />} />
           <Route path="fleet/cameras" element={<MediaCameras />} />

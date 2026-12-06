@@ -36,6 +36,7 @@ export const paths = {
   project: (slug: string) => p(slug),
   devices: (slug: string) => `${p(slug)}/fleet/devices`,
   device: (slug: string, id: string) => `${p(slug)}/fleet/devices/${e(id)}`,
+  map: (slug: string) => `${p(slug)}/fleet/map`,
   releases: (slug: string) => `${p(slug)}/fleet/releases`,
   release: (slug: string, id: string) => `${p(slug)}/fleet/releases/${e(id)}`,
   cameras: (slug: string) => `${p(slug)}/fleet/cameras`,

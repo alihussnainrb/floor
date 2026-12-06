@@ -42,6 +42,7 @@ pub fn operator_router(state: IotState) -> Router {
             "/projects/{slug}/telemetry/retention",
             get(get_retention).put(put_retention),
         )
+        .merge(crate::geo_http::routes())
         .with_state(state)
 }
 

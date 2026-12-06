@@ -1265,10 +1265,16 @@ pub enum CompareOp {
     Inside,
 }
 
-/// What starts a rule: a telemetry field arriving, from one device type or any.
+/// What starts a rule: a telemetry field arriving, or a device's side of a geofence (its
+/// condition then is `inside` or `outside`), from one device type or any.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RuleTrigger {
+    /// The field; empty for a geofence rule.
+    #[serde(default)]
     pub telemetry: String,
+    /// A geofence's name: the rule watches which side of it devices are on (1 inside, 0 out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geofence: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_type: Option<String>,
 }
@@ -1446,6 +1452,262 @@ pub struct RuleTestResult {
     pub fires: Vec<RuleFiring>,
     /// Devices firing, per slice of the range (48 slices).
     pub timeline: Vec<(i64, i64)>,
+}
+
+// --- device positions and geofences --------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionSource {
+    /// Devices send it in telemetry.
+    Reported,
+    /// Each device is placed by hand.
+    Set,
+    /// Devices of the type stay off the map.
+    #[default]
+    None,
+}
+
+/// How a device type's devices get a position.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypePosition {
+    pub source: PositionSource,
+    /// Telemetry fields, for `reported`: latitude and longitude in degrees, and optionally the
+    /// accuracy in metres, the heading in degrees and the speed in km/h.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
+    /// The trail is kept this many days (1-365), a point only after moving this far (0-1000 m).
+    #[serde(default = "thirty")]
+    pub keep_days: i32,
+    #[serde(default = "twenty_five")]
+    pub min_move_m: i32,
+}
+
+fn thirty() -> i32 {
+    30
+}
+
+fn twenty_five() -> i32 {
+    25
+}
+
+impl Default for TypePosition {
+    fn default() -> Self {
+        Self {
+            source: PositionSource::None,
+            lat: None,
+            lon: None,
+            accuracy: None,
+            heading: None,
+            speed: None,
+            keep_days: 30,
+            min_move_m: 25,
+        }
+    }
+}
+
+/// A type's position settings, with how its devices are doing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypePositionDetail {
+    pub position: TypePosition,
+    /// Whether it was ever saved (else `position` is what Floor suggests).
+    pub saved: bool,
+    /// Active devices of the type, and how many have a position / reported one in the last hour.
+    pub devices: i64,
+    pub placed: i64,
+    pub reported_1h: i64,
+    /// The device whose position is oldest, and when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalest: Option<(String, i64)>,
+}
+
+/// A device on the map.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MapDevice {
+    pub id: Uuid,
+    pub hardware_id: String,
+    pub name: String,
+    pub kind: String,
+    pub online: bool,
+    /// A rule is firing for it.
+    pub alerting: bool,
+    pub lat: f64,
+    pub lon: f64,
+    pub accuracy_m: Option<f32>,
+    pub heading: Option<f32>,
+    pub speed_kmh: Option<f32>,
+    pub source: PositionSource,
+    #[serde(with = "time::serde::rfc3339")]
+    pub ts: OffsetDateTime,
+    /// Geofences it's inside.
+    pub geofences: Vec<String>,
+    /// What the firing rules say, newest first.
+    pub alerts: Vec<String>,
+}
+
+/// A device type, as the map shows it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MapType {
+    pub slug: String,
+    pub name: String,
+    pub source: PositionSource,
+    pub devices: i64,
+    pub placed: i64,
+    /// Telemetry fields that look like a latitude and a longitude, for a type that has no
+    /// position yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<(String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GeofenceShape {
+    Polygon,
+    Circle,
+}
+
+/// An area on the map whose crossings rules can act on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeofenceInput {
+    pub title: String,
+    pub shape: GeofenceShape,
+    /// A polygon's corners `[lon, lat]` (3-200, not closed); a circle's centre (one point).
+    pub points: Vec<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_type: Option<String>,
+    #[serde(default = "thirty")]
+    pub dwell_secs: i32,
+    /// Only when creating: the name rules use; else made from the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Geofence {
+    pub name: String,
+    pub title: String,
+    pub shape: GeofenceShape,
+    pub points: Vec<[f64; 2]>,
+    pub radius_m: Option<f64>,
+    pub device_type: Option<String>,
+    pub dwell_secs: i32,
+    /// Square metres.
+    pub area_m2: f64,
+    /// Devices inside now.
+    pub inside: i64,
+    pub crossings_today: i64,
+    /// Rules started by it: name, and the side they watch (`inside`/`outside`) and for how long.
+    pub rules: Vec<GeofenceRule>,
+    pub updated_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeofenceRule {
+    pub name: String,
+    pub inside: bool,
+    pub for_secs: u64,
+    pub enabled: bool,
+}
+
+/// A device arrived in or left a geofence.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Crossing {
+    pub geofence: String,
+    pub geofence_title: String,
+    pub device: String,
+    pub arrived: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+}
+
+/// One point a device passed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrailPoint {
+    pub lat: f64,
+    pub lon: f64,
+    pub speed_kmh: Option<f32>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub ts: OffsetDateTime,
+}
+
+/// A device placed by hand.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetPosition {
+    pub lat: f64,
+    pub lon: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Basemap {
+    /// openfreemap.org: free, no key.
+    #[default]
+    Openfreemap,
+    /// A MapLibre style URL from a provider.
+    Style,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MapTheme {
+    Light,
+    Dark,
+    /// Follows the console's.
+    #[default]
+    Auto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MapView {
+    pub lat: f64,
+    pub lon: f64,
+    pub zoom: f64,
+}
+
+/// What a project's maps draw on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct MapSettings {
+    #[serde(default)]
+    pub basemap: Basemap,
+    /// For `style`: the style URL; `{key}` in it is filled with `style_key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_url: Option<String>,
+    /// A browser key from the provider: every visitor's browser sees it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_key: Option<String>,
+    #[serde(default)]
+    pub theme: MapTheme,
+    /// Where maps open; none fits all devices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_view: Option<MapView>,
+    /// `km` or `mi`.
+    #[serde(default = "km")]
+    pub units: String,
+}
+
+fn km() -> String {
+    "km".to_owned()
+}
+
+/// Everything the project's map draws.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectMap {
+    pub devices: Vec<MapDevice>,
+    pub geofences: Vec<Geofence>,
+    pub types: Vec<MapType>,
+    pub settings: MapSettings,
 }
 
 /// How long a project keeps telemetry.

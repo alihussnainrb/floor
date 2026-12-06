@@ -26,6 +26,7 @@
     "./services/devices-and-mqtt",
     "./services/device-sdk-c",
     "./services/device-sdk-rust",
+    "./services/maps-and-geofences",
     "./services/files",
     "./services/messages",
     "./services/sign-in",

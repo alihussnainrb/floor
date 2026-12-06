@@ -41,9 +41,11 @@ import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
   type AlertSeverity,
   type CompareOp,
+  type Geofence,
   type RuleAction,
   type RuleChecked,
   type RuleDefinition,
@@ -92,9 +94,24 @@ function opWords(op: CompareOp) {
   return OPS.find((o) => o.value === op)?.words ?? MORE_OPS.find((o) => o.value === op)?.words ?? op
 }
 
+/** For a geofence rule: "Leaves", "Inside for 2 h". */
+function sideText(c: RuleDefinition['condition']) {
+  const inside = c.value !== 0
+  if (!c.for_secs) return inside ? 'Arrives' : 'Leaves'
+  return `${inside ? 'Inside' : 'Outside'} for ${secs(c.for_secs)}`
+}
+
+/** "arrives in North depot", "stays outside North depot for 2 h", for the rule's sentence. */
+function geofenceVerb(c: RuleDefinition['condition'], title: string) {
+  const inside = c.value !== 0
+  if (!c.for_secs) return inside ? `arrives in ${title}` : `leaves ${title}`
+  return `stays ${inside ? 'inside' : 'outside'} ${title} for ${secs(c.for_secs)}`
+}
+
 /** "Below 60 W for 10 min". */
 function conditionText(def: RuleDefinition, unit?: string | null) {
   const c = def.condition
+  if (def.trigger.geofence) return sideText(c)
   const what =
     c.op === 'outside' || c.op === 'inside'
       ? `${opWords(c.op)} ${count.format(c.value)}–${unitText(c.value2 ?? c.value, unit)}`
@@ -115,6 +132,14 @@ function actionTitle(a: RuleAction) {
 function ActionIcon({ a, className }: { a: RuleAction; className?: string }) {
   const Icon = a.type === 'open_alert' ? BellIcon : a.type === 'notify' ? MessageCircleIcon : WebhookIcon
   return <Icon className={className} aria-hidden="true" />
+}
+
+function useGeofences(slug: string) {
+  return useQuery({ queryKey: ['projects', slug, 'geofences'], queryFn: () => api.geofences(slug) })
+}
+
+function fenceTitle(fences: Geofence[] | undefined, name: string) {
+  return fences?.find((f) => f.name === name)?.title ?? name
 }
 
 function useCatalog(slug: string) {
@@ -155,7 +180,28 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 // --- a new rule ---------------------------------------------------------------------------------
 
-function template(name: string, field: string, type: string) {
+function template(name: string, field: string, type: string, geofence = '') {
+  if (geofence) {
+    return `name     = "${name}"
+severity = "warning"
+
+[trigger]
+geofence    = "${geofence}"
+${type ? `device_type = "${type}"\n` : ''}
+# "inside" or "outside"; with \`for\`, only once a device has stayed that long.
+[condition]
+when = "outside"
+for  = "0s"
+
+[group]
+by          = "device_id"
+clear_after = "0s"
+
+[[action]]
+type  = "open_alert"
+title = "{device} left ${geofence}"
+`
+  }
   return `name     = "${name}"
 severity = "warning"
 
@@ -198,12 +244,12 @@ function useLiveCheck(slug: string, source: string, ready: boolean) {
   return result?.source === source ? result : null
 }
 
-function NewRuleDialog({ field, type, onClose }: { field: string; type: string; onClose: () => void }) {
+function NewRuleDialog({ field, type, geofence, onClose }: { field: string; type: string; geofence: string; onClose: () => void }) {
   const slug = useProjectSlug() ?? ''
   const qc = useQueryClient()
   const navigate = useNavigate()
   const [name, setName] = useState('')
-  const [source, setSource] = useState(() => template('new-rule', field || 'temp_c', type))
+  const [source, setSource] = useState(() => template('new-rule', field || 'temp_c', type, geofence))
   const nameOk = /^[a-z0-9][a-z0-9-]{0,38}$/.test(name)
   const live = useLiveCheck(slug, source, nameOk)
   const problem = !nameOk ? (name ? 'Names are a-z, 0-9 and -, like lamp-under-power.' : null) : (live?.problem ?? null)
@@ -226,8 +272,9 @@ function NewRuleDialog({ field, type, onClose }: { field: string; type: string; 
         <DialogHeader>
           <DialogTitle>New rule</DialogTitle>
           <DialogDescription>
-            A rule watches one telemetry field as it arrives and acts for each device where its condition holds
-            long enough. You can change it in the flow afterwards.
+            {geofence
+              ? 'A geofence rule acts for each device that arrives in or leaves the geofence, or stays on one side long enough. You can change it in the flow afterwards.'
+              : 'A rule watches one telemetry field as it arrives and acts for each device where its condition holds long enough. You can change it in the flow afterwards.'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -293,6 +340,7 @@ function RuleList() {
   const [params, setParams] = useSearchParams()
   const q = useQuery({ queryKey: rulesKey(slug), queryFn: () => api.rules(slug) })
   const catalog = useCatalog(slug)
+  const fences = useGeofences(slug)
   const [adding, setAdding] = useState(false)
   const fromLink = params.get('new') === '1'
   const open = adding || fromLink
@@ -363,7 +411,11 @@ function RuleList() {
                       ) : null}
                     </TableCell>
                     <TableCell>
-                      <span className="font-mono">{r.trigger.telemetry}</span>
+                      {r.trigger.geofence ? (
+                        <span>Geofence {fenceTitle(fences.data, r.trigger.geofence)}</span>
+                      ) : (
+                        <span className="font-mono">{r.trigger.telemetry}</span>
+                      )}
                       <span className="text-muted-foreground"> · {typeName(catalog.data, r.trigger.device_type)}</span>
                     </TableCell>
                     <TableCell>
@@ -386,7 +438,7 @@ function RuleList() {
           )}
         </div>
       </Card>
-      {open ? <NewRuleDialog field={params.get('field') ?? ''} type={params.get('type') ?? ''} onClose={close} /> : null}
+      {open ? <NewRuleDialog field={params.get('field') ?? ''} type={params.get('type') ?? ''} geofence={params.get('geofence') ?? ''} onClose={close} /> : null}
     </div>
   )
 }
@@ -452,12 +504,14 @@ function Flow({
   def,
   d,
   catalog,
+  fences,
   selected,
   onSelect,
 }: {
   def: RuleDefinition
   d: RuleDetail
   catalog?: TelemetryCatalog
+  fences?: Geofence[]
   selected: NodeId
   onSelect: (n: NodeId) => void
 }) {
@@ -473,15 +527,29 @@ function Flow({
           kind="Trigger"
           icon={<ZapIcon className="size-3.5" />}
           title={
-            <>
-              Telemetry <span className="font-mono">{def.trigger.telemetry}</span> arrives
-            </>
+            def.trigger.geofence ? (
+              <>A device crosses {fenceTitle(fences, def.trigger.geofence)}</>
+            ) : (
+              <>
+                Telemetry <span className="font-mono">{def.trigger.telemetry}</span> arrives
+              </>
+            )
           }
-          lines={[`From ${typeName(catalog, def.trigger.device_type)} · ${plural(d.devices, 'device')}`]}
+          lines={[
+            def.trigger.geofence
+              ? `Watching ${def.trigger.device_type ? typeName(catalog, def.trigger.device_type) : 'every type'} · ${plural(d.devices, 'device')}`
+              : `From ${typeName(catalog, def.trigger.device_type)} · ${plural(d.devices, 'device')}`,
+          ]}
           selected={selected === 'trigger'}
           onSelect={() => onSelect('trigger')}
         />
-        <Edge label={`${compact.format(d.readings_24h)} readings in 24 h`} />
+        <Edge
+          label={
+            def.trigger.geofence
+              ? `${compact.format(d.readings_24h)} crossings in 24 h`
+              : `${compact.format(d.readings_24h)} readings in 24 h`
+          }
+        />
         <FlowNode
           kind="Condition"
           icon={<DiamondIcon className="size-3.5" />}
@@ -547,38 +615,6 @@ function Flow({
 
 // --- the node editor ----------------------------------------------------------------------------
 
-function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T
-  options: { value: T; label: string }[]
-  onChange: (v: T) => void
-  label: string
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap rounded-full bg-muted p-1">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'flex-1 cursor-pointer rounded-full px-3 py-1.5 text-[13.5px] whitespace-nowrap',
-            value === o.value ? 'bg-white font-medium text-heading shadow-sm' : 'text-muted-foreground hover:text-heading',
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 function NumberInput({
   id,
   value,
@@ -635,6 +671,7 @@ function NodeEditor({
   def,
   d,
   catalog,
+  fences,
   node,
   change,
   onRemove,
@@ -642,6 +679,7 @@ function NodeEditor({
   def: RuleDefinition
   d: RuleDetail
   catalog?: TelemetryCatalog
+  fences?: Geofence[]
   node: NodeId
   change: (f: (r: RuleDefinition) => RuleDefinition) => void
   onRemove: (i: number) => void
@@ -652,10 +690,112 @@ function NodeEditor({
   )
   const c = def.condition
 
+  const slug = useProjectSlug() ?? ''
+  const geofence = def.trigger.geofence
+  const kindSwitch = (
+    <ToggleGroup
+      type="single"
+      variant="segment"
+      aria-label="Starts when"
+      value={geofence != null ? 'geofence' : 'telemetry'}
+      onValueChange={(v) => {
+        if (!v) return
+        change((r) =>
+          v === 'geofence'
+            ? {
+                ...r,
+                trigger: { telemetry: '', geofence: fences?.[0]?.name ?? '', device_type: r.trigger.device_type },
+                condition: { op: 'eq', value: 0, for_secs: 0 },
+                group: { ...r.group, clear_after_secs: 0 },
+              }
+            : {
+                ...r,
+                trigger: { telemetry: catalog?.fields[0]?.name ?? 'temp_c', device_type: r.trigger.device_type },
+                condition: { op: 'gt', value: 0, for_secs: 600 },
+              },
+        )
+      }}
+    >
+      <ToggleGroupItem value="telemetry">Telemetry arrives</ToggleGroupItem>
+      <ToggleGroupItem value="geofence">A geofence is crossed</ToggleGroupItem>
+    </ToggleGroup>
+  )
+
+  if (node === 'trigger' && geofence != null) {
+    const fence = fences?.find((f) => f.name === geofence)
+    return (
+      <div className="flex flex-col gap-4">
+        {kindSwitch}
+        <Field label="Geofence" htmlFor="n-fence">
+          <Select
+            id="n-fence"
+            value={geofence}
+            placeholder="Pick a geofence"
+            onValueChange={(v) => change((r) => ({ ...r, trigger: { ...r.trigger, geofence: v } }))}
+            options={(fences ?? []).map((f) => ({ value: f.name, label: f.title }))}
+          />
+        </Field>
+        <Field label="Watching devices of type" htmlFor="n-type">
+          <Select
+            id="n-type"
+            value={def.trigger.device_type ?? ''}
+            onValueChange={(v) => change((r) => ({ ...r, trigger: { ...r.trigger, device_type: v || undefined } }))}
+            options={[{ value: '', label: 'Every type the geofence watches' }, ...(catalog?.types ?? []).map((t) => ({ value: t.slug, label: t.name }))]}
+          />
+        </Field>
+        <p className="m-0 text-[14px] text-muted-foreground">
+          {fence ? `${plural(fence.inside, 'device')} inside now; ${plural(fence.crossings_today, 'crossing')} today. ` : ''}
+          {fences && !fences.length ? 'This project has no geofences yet. ' : ''}
+          <Link to={paths.map(slug)}>{fences?.length ? 'See them on the map' : 'Draw one on the map'}</Link>
+        </p>
+      </div>
+    )
+  }
+
+  if (node === 'condition' && geofence != null) {
+    const inside = c.value !== 0
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[14px] font-medium text-heading">When a device</span>
+          <ToggleGroup
+            type="single"
+            variant="segment"
+            aria-label="When a device"
+            value={inside ? 'inside' : 'outside'}
+            onValueChange={(v) => {
+              if (v) change((r) => ({ ...r, condition: { ...r.condition, op: 'eq', value: v === 'inside' ? 1 : 0 } }))
+            }}
+          >
+            <ToggleGroupItem value="inside">{c.for_secs ? 'Stays inside' : 'Arrives'}</ToggleGroupItem>
+            <ToggleGroupItem value="outside">{c.for_secs ? 'Stays outside' : 'Leaves'}</ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+        <Field
+          label="Only once it has stayed"
+          htmlFor="n-stay"
+          hint={c.for_secs ? `Fires once a device has been ${inside ? 'inside' : 'outside'} for ${secs(c.for_secs)}.` : 'Zero fires as it crosses.'}
+        >
+          <NumberInput
+            id="n-stay"
+            value={Math.round(c.for_secs / 60)}
+            suffix="min"
+            min={0}
+            onChange={(v) => change((r) => ({ ...r, condition: { ...r.condition, for_secs: Math.round(v * 60) } }))}
+          />
+        </Field>
+        <p className="m-0 text-[13px] text-muted-foreground">
+          A crossing counts once the device has been on the new side for the geofence’s own wait, so one jumpy position doesn’t fire.
+        </p>
+      </div>
+    )
+  }
+
   if (node === 'trigger') {
     const types = catalog?.types.filter((t) => field?.types.includes(t.slug) ?? true) ?? []
     return (
       <div className="flex flex-col gap-4">
+        {kindSwitch}
         <Field label="Telemetry" htmlFor="n-field">
           <Select
             id="n-field"
@@ -696,21 +836,30 @@ function NodeEditor({
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <span className="text-[14px] font-medium text-heading">Is</span>
-          <Segmented
-            label="Comparison"
+          <ToggleGroup
+            type="single"
+            variant="segment"
+            aria-label="Comparison"
             value={op}
-            options={OPS.map((o) => ({ value: o.value, label: o.label }))}
-            onChange={(v) =>
+            onValueChange={(v) => {
+              if (!v) return
+              const o = v as CompareOp
               change((r) => ({
                 ...r,
                 condition: {
                   ...r.condition,
-                  op: v,
-                  value2: v === 'outside' || v === 'inside' ? (r.condition.value2 ?? r.condition.value + 10) : undefined,
+                  op: o,
+                  value2: o === 'outside' || o === 'inside' ? (r.condition.value2 ?? r.condition.value + 10) : undefined,
                 },
               }))
-            }
-          />
+            }}
+          >
+            {OPS.map((o) => (
+              <ToggleGroupItem key={o.value} value={o.value}>
+                {o.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label={op === 'outside' ? 'From' : 'Value'} htmlFor="n-value">
@@ -919,15 +1068,18 @@ function TestCard({ def, name }: { def: RuleDefinition; name: string }) {
       <CardHeader>
         <CardTitle id="rule-test">Test</CardTitle>
         <span className="flex items-center gap-2">
-          <Segmented
-            label="Replay"
-            value={String(hours) as '24' | '168'}
-            options={[
-              { value: '24', label: '24 h' },
-              { value: '168', label: '7 days' },
-            ]}
-            onChange={(v) => setHours(Number(v) as 24 | 168)}
-          />
+          <ToggleGroup
+            type="single"
+            variant="segment"
+            aria-label="Replay"
+            value={String(hours)}
+            onValueChange={(v) => {
+              if (v) setHours(Number(v) as 24 | 168)
+            }}
+          >
+            <ToggleGroupItem value="24">24 h</ToggleGroupItem>
+            <ToggleGroupItem value="168">7 days</ToggleGroupItem>
+          </ToggleGroup>
           {stale ? (
             <Button size="sm" variant="secondary" onClick={() => setTested(def)}>
               Replay changes
@@ -1135,6 +1287,7 @@ function RuleView({ name }: { name: string }) {
   const confirm = useConfirm()
   const q = useQuery({ queryKey: ruleKey(slug, name), queryFn: () => api.rule(slug, name) })
   const catalog = useCatalog(slug)
+  const fences = useGeofences(slug)
   const [draft, setDraft] = useState<RuleDefinition | null>(null)
   const [node, setNode] = useState<NodeId>('condition')
   const [editing, setEditing] = useState(false)
@@ -1188,10 +1341,11 @@ function RuleView({ name }: { name: string }) {
     node === 'trigger' ? 1 : node === 'condition' ? 2 : node === 'group' ? 3 : 4 + Number(node.slice('action-'.length))
   const sentence =
     d.definition.description ||
-    `${d.definition.actions.some((a) => a.type === 'open_alert') ? `Opens a ${d.definition.severity} alert` : 'Acts'} when ${typeName(
-      catalog.data,
-      d.definition.trigger.device_type,
-    )} ${d.definition.trigger.telemetry} is ${conditionText(d.definition, field?.unit).toLowerCase()}.`
+    `${d.definition.actions.some((a) => a.type === 'open_alert') ? `Opens a ${d.definition.severity} alert` : 'Acts'} when ${
+      d.definition.trigger.geofence
+        ? `${d.definition.trigger.device_type ? `a ${typeName(catalog.data, d.definition.trigger.device_type)}` : 'a device'} ${geofenceVerb(d.definition.condition, fenceTitle(fences.data, d.definition.trigger.geofence))}`
+        : `${typeName(catalog.data, d.definition.trigger.device_type)} ${d.definition.trigger.telemetry} is ${conditionText(d.definition, field?.unit).toLowerCase()}`
+    }.`
 
   return (
     <div className="flex flex-col gap-6">
@@ -1297,7 +1451,7 @@ function RuleView({ name }: { name: string }) {
             </span>
           </CardHeader>
           <div className="flex flex-col gap-3 rounded-xl bg-card p-3">
-            <Flow def={def} d={d} catalog={catalog.data} selected={node} onSelect={setNode} />
+            <Flow def={def} d={d} catalog={catalog.data} fences={fences.data} selected={node} onSelect={setNode} />
             {save.error ? <Alert tone="danger">{errorMessage(save.error)}</Alert> : null}
             <p className="m-0 text-[13px] text-muted-foreground">
               Select a node to change it. The flow and the file below are the same rule; saving either updates both.
@@ -1314,6 +1468,7 @@ function RuleView({ name }: { name: string }) {
               def={def}
               d={d}
               catalog={catalog.data}
+              fences={fences.data}
               node={node}
               change={change}
               onRemove={(i) => {

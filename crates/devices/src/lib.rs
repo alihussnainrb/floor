@@ -11,6 +11,8 @@
 
 pub mod codes;
 pub mod control;
+pub mod geo;
+mod geo_http;
 pub mod http;
 pub mod iot;
 pub mod pki;

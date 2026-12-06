@@ -153,6 +153,26 @@ fn when_text(field: &str, c: &RuleCondition) -> String {
     }
 }
 
+/// The reading a rule watches: its telemetry field, or devices' side of its geofence.
+fn trigger_key(def: &RuleDefinition) -> String {
+    match &def.trigger.geofence {
+        Some(g) => format!("{}{g}", floor_devices::geo::FIELD_PREFIX),
+        None => def.trigger.telemetry.clone(),
+    }
+}
+
+/// What the condition says: `power_w < 60`, or `inside north-depot`.
+fn condition_text(def: &RuleDefinition) -> String {
+    match &def.trigger.geofence {
+        Some(g) => format!("{} {g}", side_text(&def.condition)),
+        None => when_text(&def.trigger.telemetry, &def.condition),
+    }
+}
+
+fn side_text(c: &RuleCondition) -> &'static str {
+    if c.value != 0.0 { "inside" } else { "outside" }
+}
+
 fn dur_text(s: u64) -> String {
     if s.is_multiple_of(3600) && s > 0 {
         format!("{}h", s / 3600)
@@ -256,17 +276,44 @@ pub fn parse(source: &str) -> Result<RuleDefinition> {
         Some(s) => severity_of(&s, "severity")?,
     };
     let trigger = table(&doc, "trigger")?;
-    let telemetry = get_str(trigger, "telemetry", "trigger")?
-        .ok_or_else(|| Error::invalid("trigger.telemetry names the field that starts the rule"))?;
-    field_name("trigger.telemetry", &telemetry)?;
+    let geofence = get_str(trigger, "geofence", "trigger")?;
+    let telemetry = match (&geofence, get_str(trigger, "telemetry", "trigger")?) {
+        (Some(_), Some(_)) => {
+            return Err(Error::invalid(
+                "a rule starts from trigger.telemetry or trigger.geofence, not both",
+            ));
+        }
+        (Some(_), None) => String::new(),
+        (None, Some(t)) => t,
+        (None, None) => {
+            return Err(Error::invalid(
+                "trigger.telemetry names the field that starts the rule (or trigger.geofence a geofence)",
+            ));
+        }
+    };
+    if geofence.is_none() {
+        field_name("trigger.telemetry", &telemetry)?;
+    }
     let device_type = get_str(trigger, "device_type", "trigger")?;
     let cond = table(&doc, "condition")?;
     let when = get_str(cond, "when", "condition")?.ok_or_else(|| {
-        Error::invalid(format!(
-            "condition.when says what must hold, like \"{telemetry} < 60\""
-        ))
+        Error::invalid(match &geofence {
+            Some(_) => "condition.when is \"inside\" or \"outside\" the geofence".to_owned(),
+            None => format!("condition.when says what must hold, like \"{telemetry} < 60\""),
+        })
     })?;
-    let (op, value, value2) = parse_when(&when, &telemetry)?;
+    let (op, value, value2) = match &geofence {
+        Some(_) => match when.trim() {
+            "inside" => (CompareOp::Eq, 1.0, None),
+            "outside" => (CompareOp::Eq, 0.0, None),
+            _ => {
+                return Err(Error::invalid(
+                    "for a geofence, condition.when is \"inside\" or \"outside\"",
+                ));
+            }
+        },
+        None => parse_when(&when, &telemetry)?,
+    };
     let only_if = get_str(cond, "only_if", "condition")?;
     if let Some(o) = &only_if {
         field_name("condition.only_if", o.trim_start_matches('!'))?;
@@ -300,6 +347,7 @@ pub fn parse(source: &str) -> Result<RuleDefinition> {
         description: get_str(&doc, "description", "the rule")?.unwrap_or_default(),
         trigger: RuleTrigger {
             telemetry,
+            geofence,
             device_type,
         },
         condition: RuleCondition {
@@ -364,7 +412,33 @@ fn action(v: &Toml, i: usize) -> Result<RuleAction> {
 
 pub fn validate(def: &RuleDefinition) -> Result<()> {
     check_name(&def.name)?;
-    field_name("trigger.telemetry", &def.trigger.telemetry)?;
+    match &def.trigger.geofence {
+        None => field_name("trigger.telemetry", &def.trigger.telemetry)?,
+        Some(g) => {
+            let ok = (1..=39).contains(&g.len())
+                && g.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !ok {
+                return Err(Error::invalid(format!(
+                    "trigger.geofence {g:?} isn't a geofence name"
+                )));
+            }
+            if !def.trigger.telemetry.is_empty() {
+                return Err(Error::invalid(
+                    "a rule starts from trigger.telemetry or trigger.geofence, not both",
+                ));
+            }
+            let c = &def.condition;
+            if c.op != CompareOp::Eq || !(c.value == 0.0 || c.value == 1.0) || c.value2.is_some() {
+                return Err(Error::invalid(
+                    "a geofence rule's condition is inside (1) or outside (0)",
+                ));
+            }
+            if c.only_if.is_some() || c.gap_secs.is_some() {
+                return Err(Error::invalid("a geofence rule has no only_if or gaps"));
+            }
+        }
+    }
     if def.description.chars().count() > 300 {
         return Err(Error::invalid("description is at most 300 characters"));
     }
@@ -417,7 +491,14 @@ pub fn render(def: &RuleDefinition) -> String {
         let _ = writeln!(s, "description = {}", quote(&def.description));
     }
     let _ = writeln!(s, "\n[trigger]");
-    let _ = writeln!(s, "telemetry   = {}", quote(&def.trigger.telemetry));
+    match &def.trigger.geofence {
+        Some(g) => {
+            let _ = writeln!(s, "geofence    = {}", quote(g));
+        }
+        None => {
+            let _ = writeln!(s, "telemetry   = {}", quote(&def.trigger.telemetry));
+        }
+    }
     if let Some(t) = &def.trigger.device_type {
         let _ = writeln!(s, "device_type = {}", quote(t));
     }
@@ -425,7 +506,10 @@ pub fn render(def: &RuleDefinition) -> String {
     let _ = writeln!(
         s,
         "when    = {}",
-        quote(&when_text(&def.trigger.telemetry, c))
+        quote(&match def.trigger.geofence {
+            Some(_) => side_text(c).to_owned(),
+            None => when_text(&def.trigger.telemetry, c),
+        })
     );
     if c.for_secs > 0 {
         let _ = writeln!(s, "for     = {}", quote(&dur_text(c.for_secs)));
@@ -731,6 +815,7 @@ pub async fn on_reading(s: &OpsState, r: &Reading) -> Result<()> {
     let rules = rules_for(s, r.project_id).await?;
     for rule in rules {
         let def = &rule.def;
+        let key = trigger_key(def);
         if def
             .trigger
             .device_type
@@ -739,12 +824,7 @@ pub async fn on_reading(s: &OpsState, r: &Reading) -> Result<()> {
         {
             continue;
         }
-        let Some(v) = r
-            .values
-            .iter()
-            .find(|(f, _)| *f == def.trigger.telemetry)
-            .map(|(_, v)| *v)
-        else {
+        let Some(v) = r.values.iter().find(|(f, _)| *f == key).map(|(_, v)| *v) else {
             continue;
         };
         let now_holds =
@@ -781,13 +861,7 @@ async fn fire(
             RuleAction::OpenAlert { title, .. } if !title.is_empty() => Some(title.clone()),
             _ => None,
         })
-        .unwrap_or_else(|| {
-            format!(
-                "{} {}",
-                r.hardware_id,
-                when_text(&def.trigger.telemetry, &def.condition)
-            )
-        });
+        .unwrap_or_else(|| format!("{} {}", r.hardware_id, condition_text(def)));
     let text = title(&alert_title, &r.hardware_id, value, &r.values, &r.labels);
     let mut done = Vec::new();
     for a in &def.actions {
@@ -954,11 +1028,23 @@ pub async fn check(s: &OpsState, slug: &str, input: &RuleInput) -> Result<RuleCh
             .await
             .map_err(|_| Error::invalid(format!("there's no device type {t} in {slug}")))?;
         let known = |f: &str| def_type.telemetry.iter().any(|x| x.name == f);
-        if !known(&def.trigger.telemetry) {
+        if def.trigger.geofence.is_none() && !known(&def.trigger.telemetry) {
             return Err(Error::invalid(format!(
                 "{t} has no telemetry field {}",
                 def.trigger.telemetry
             )));
+        }
+    }
+    if let Some(g) = &def.trigger.geofence {
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM geo.geofences WHERE project_id = $1 AND name = $2)",
+        )
+        .bind(project)
+        .bind(g)
+        .fetch_one(&s.db)
+        .await?;
+        if !known {
+            return Err(Error::invalid(format!("there's no geofence {g} in {slug}")));
         }
     }
     Ok(RuleChecked {
@@ -1068,16 +1154,32 @@ pub async fn get(s: &OpsState, slug: &str, name: &str) -> Result<RuleDetail> {
     .bind(id)
     .fetch_one(&s.db)
     .await?;
-    let readings_24h: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM telemetry.points t JOIN devices.devices d ON d.id = t.device_id
-         WHERE t.project_id = $1 AND t.field = $2 AND t.ts > now() - interval '24 hours'
-           AND ($3::text IS NULL OR d.kind = $3)",
-    )
-    .bind(project)
-    .bind(&def.trigger.telemetry)
-    .bind(&def.trigger.device_type)
-    .fetch_one(&s.db)
-    .await?;
+    // For a geofence rule, its crossings.
+    let readings_24h: i64 = match &def.trigger.geofence {
+        Some(g) => {
+            sqlx::query_scalar(
+                "SELECT count(*) FROM geo.crossings c JOIN geo.geofences g ON g.id = c.geofence_id
+             JOIN devices.devices d ON d.id = c.device_id
+             WHERE g.project_id = $1 AND g.name = $2 AND c.at > now() - interval '24 hours'
+               AND ($3::text IS NULL OR d.kind = $3)",
+            )
+            .bind(project)
+            .bind(g)
+            .bind(&def.trigger.device_type)
+            .fetch_one(&s.db)
+            .await?
+        }
+        None => sqlx::query_scalar(
+            "SELECT count(*) FROM telemetry.points t JOIN devices.devices d ON d.id = t.device_id
+             WHERE t.project_id = $1 AND t.field = $2 AND t.ts > now() - interval '24 hours'
+               AND ($3::text IS NULL OR d.kind = $3)",
+        )
+        .bind(project)
+        .bind(&def.trigger.telemetry)
+        .bind(&def.trigger.device_type)
+        .fetch_one(&s.db)
+        .await?,
+    };
     let versions: Vec<(i32, String, OffsetDateTime)> = sqlx::query_as(
         "SELECT version, changed_by, changed_at FROM rules.versions WHERE rule_id = $1
          ORDER BY version DESC",
@@ -1155,10 +1257,7 @@ pub async fn put(
     .fetch_optional(&mut *tx)
     .await?;
     let summary = "{{title}}";
-    let expr = format!(
-        "device rule: {}",
-        when_text(&def.trigger.telemetry, &def.condition)
-    );
+    let expr = format!("device rule: {}", condition_text(def));
     let alert_name = format!("{slug}/{name}");
     let (id, version) = match existing {
         Some((id, alert_rule_id, version, layout)) => {
@@ -1270,6 +1369,9 @@ pub async fn test(s: &OpsState, slug: &str, t: RuleTest) -> Result<RuleTestResul
     let project = projects::id_for_slug(&s.db, slug).await?;
     let to = OffsetDateTime::now_utc();
     let from = to - time::Duration::hours(i64::from(hours));
+    if let Some(g) = &def.trigger.geofence {
+        return test_geofence(s, project, &def, g, hours, from, to, started).await;
+    }
     let mut fields = vec![def.trigger.telemetry.clone()];
     if let Some(o) = &def.condition.only_if {
         fields.push(o.trim_start_matches('!').to_owned());
@@ -1373,20 +1475,7 @@ pub async fn test(s: &OpsState, slug: &str, t: RuleTest) -> Result<RuleTestResul
             None => {}
         }
     }
-    // Devices firing per slice.
-    let slices = 48i64;
-    let width = (to - from).whole_seconds() / slices;
-    let timeline = (0..slices)
-        .map(|i| {
-            let a = from + time::Duration::seconds(i * width);
-            let b = a + time::Duration::seconds(width);
-            let n = fires
-                .iter()
-                .filter(|f| f.fired_at < b && f.cleared_at.is_none_or(|c| c >= a))
-                .count() as i64;
-            (a.unix_timestamp(), n)
-        })
-        .collect();
+    let timeline = timeline(&fires, from, to);
     fires.reverse();
     Ok(RuleTestResult {
         hours,
@@ -1397,6 +1486,131 @@ pub async fn test(s: &OpsState, slug: &str, t: RuleTest) -> Result<RuleTestResul
         fires,
         timeline,
     })
+}
+
+/// A geofence rule over the crossings kept: each device's side, from where it was before the
+/// range, at each crossing and once more when a crossing has had the rule's time to hold.
+#[allow(clippy::too_many_arguments)]
+async fn test_geofence(
+    s: &OpsState,
+    project: Uuid,
+    def: &RuleDefinition,
+    geofence: &str,
+    hours: u32,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+    started: Instant,
+) -> Result<RuleTestResult> {
+    let rows: Vec<(
+        Uuid,
+        String,
+        bool,
+        OffsetDateTime,
+        Json<serde_json::Map<String, Value>>,
+    )> = sqlx::query_as(
+        "SELECT c.device_id, c.hardware_id, c.arrived, c.at, d.labels
+             FROM geo.crossings c JOIN geo.geofences g ON g.id = c.geofence_id
+             JOIN devices.devices d ON d.id = c.device_id
+             WHERE g.project_id = $1 AND g.name = $2 AND c.at >= $3
+               AND d.status = 'active' AND ($4::text IS NULL OR d.kind = $4)
+             ORDER BY c.at",
+    )
+    .bind(project)
+    .bind(geofence)
+    .bind(from)
+    .bind(&def.trigger.device_type)
+    .fetch_all(&s.db)
+    .await?;
+    let readings = rows.len() as i64;
+    let mut by_device: HashMap<
+        Uuid,
+        (
+            String,
+            serde_json::Map<String, Value>,
+            Vec<(OffsetDateTime, bool)>,
+        ),
+    > = HashMap::new();
+    for (id, hw, arrived, at, labels) in rows {
+        by_device
+            .entry(id)
+            .or_insert_with(|| (hw, labels.0, Vec::new()))
+            .2
+            .push((at, arrived));
+    }
+    let wait = time::Duration::seconds(def.condition.for_secs as i64);
+    let clear = time::Duration::seconds(def.group.clear_after_secs as i64);
+    let mut fires: Vec<RuleFiring> = Vec::new();
+    for (hw, labels, events) in by_device.values() {
+        let mut steps: Vec<(OffsetDateTime, bool)> = Vec::new();
+        for (i, (at, inside)) in events.iter().enumerate() {
+            // Before its first crossing in the range, the device was on the other side.
+            if i == 0 {
+                steps.push((from, !inside));
+            }
+            steps.push((*at, *inside));
+            let next = events.get(i + 1).map_or(to, |e| e.0);
+            for extra in [wait, wait + clear] {
+                if extra.is_positive() && *at + extra < next {
+                    steps.push((*at + extra, *inside));
+                }
+            }
+        }
+        let mut m = Machine::default();
+        let mut open: Option<usize> = None;
+        for (ts, inside) in steps {
+            let v = if inside { 1.0 } else { 0.0 };
+            match m.step(def, ts, holds(&def.condition, v)) {
+                Some(Step::Fire { since }) => {
+                    open = Some(fires.len());
+                    fires.push(RuleFiring {
+                        device: hw.clone(),
+                        title: format!("{hw} {}", condition_text(def)),
+                        value: Some(v),
+                        since,
+                        fired_at: ts,
+                        cleared_at: None,
+                        actions: Vec::new(),
+                        labels: labels.clone(),
+                    });
+                }
+                Some(Step::Clear) => {
+                    if let Some(i) = open.take() {
+                        fires[i].cleared_at = Some(ts);
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    fires.sort_by_key(|f| f.fired_at);
+    let timeline = timeline(&fires, from, to);
+    fires.reverse();
+    Ok(RuleTestResult {
+        hours,
+        devices: by_device.len() as i64,
+        readings,
+        truncated: false,
+        took_ms: started.elapsed().as_millis() as u64,
+        fires,
+        timeline,
+    })
+}
+
+/// Devices firing, per slice of the range (48 slices).
+fn timeline(fires: &[RuleFiring], from: OffsetDateTime, to: OffsetDateTime) -> Vec<(i64, i64)> {
+    let slices = 48i64;
+    let width = (to - from).whole_seconds() / slices;
+    (0..slices)
+        .map(|i| {
+            let a = from + time::Duration::seconds(i * width);
+            let b = a + time::Duration::seconds(width);
+            let n = fires
+                .iter()
+                .filter(|f| f.fired_at < b && f.cleared_at.is_none_or(|c| c >= a))
+                .count() as i64;
+            (a.unix_timestamp(), n)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1477,6 +1691,30 @@ type   = "webhook"
             m.step(&def, at(47), true),
             Some(Step::Fire { since: at(37) })
         );
+    }
+
+    #[test]
+    fn parses_a_geofence_rule() {
+        let src = r#"
+name = "truck-left-depot"
+[trigger]
+geofence    = "north-depot"
+device_type = "refrigerated-truck"
+[condition]
+when = "outside"
+for  = "1m"
+[[action]]
+type = "webhook"
+event = "rule.depot-exit"
+"#;
+        let def = parse(src).unwrap();
+        assert_eq!(def.trigger.geofence.as_deref(), Some("north-depot"));
+        assert_eq!(def.condition.value, 0.0);
+        assert_eq!(trigger_key(&def), "geofence.north-depot");
+        assert_eq!(condition_text(&def), "outside north-depot");
+        assert_eq!(parse(&render(&def)).unwrap(), def);
+        assert!(parse(&src.replace("\"outside\"", "\"near\"")).is_err());
+        assert!(parse(&src.replace("[condition]", "telemetry = \"temp_c\"\n[condition]")).is_err());
     }
 
     #[test]

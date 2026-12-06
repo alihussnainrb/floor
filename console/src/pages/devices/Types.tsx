@@ -14,6 +14,7 @@ import {
   settingDefault,
   withUnit,
 } from '@/components/devices/typeText'
+import { TypePositionCard } from '@/components/devices/PositionCards'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -421,6 +422,8 @@ function Detail({ kind }: { kind: string }) {
           )}
         </div>
       </Card>
+
+      <TypePositionCard key={def.version} slug={slug} kind={d.slug} fields={def.telemetry} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card aria-labelledby="ty-settings">

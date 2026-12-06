@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { MapSettingsCard } from '@/components/project/MapSettingsCard'
 import { RepoCard } from '@/components/project/RepoCard'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -335,6 +336,7 @@ export function Settings() {
       <ProjectCard key={`${project.slug}:${project.name}`} project={project} />
       <AddressesCard project={project} />
       <RepoCard slug={project.slug} />
+      <MapSettingsCard slug={project.slug} />
       <SetAsideCard project={project} />
 
       <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">

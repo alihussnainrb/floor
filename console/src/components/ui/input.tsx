@@ -37,15 +37,17 @@ function Field({
   hint,
   error,
   children,
+  className,
 }: {
   label: string
   htmlFor: string
   hint?: React.ReactNode
   error?: string | null
   children: React.ReactNode
+  className?: string
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className={cn('flex flex-col gap-1.5', className)}>
       <Label htmlFor={htmlFor}>{label}</Label>
       {children}
       {error ? (

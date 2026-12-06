@@ -321,3 +321,183 @@ async fn rules_fire_clear_and_replay(db: PgPool) {
         .unwrap();
     assert_eq!(n, 0);
 }
+
+const TRUCK: &str = r#"name = "Truck"
+version = 1
+
+[telemetry.lat]
+unit = "°"
+
+[telemetry.lon]
+unit = "°"
+"#;
+
+const LEFT_DEPOT: &str = r#"name = "truck-left-depot"
+
+[trigger]
+geofence    = "depot"
+device_type = "truck"
+
+[condition]
+when = "outside"
+for  = "2m"
+
+[group]
+clear_after = "0s"
+
+[[action]]
+type  = "open_alert"
+title = "{device} left the depot"
+"#;
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_geofence_rule_fires_once_a_truck_stays_out(db: PgPool) {
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sl".into(),
+            name: "Fleet".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let telemetry = Telemetry::new(db.clone());
+    let ops = OpsState::new(db.clone(), OpsConfig::default())
+        .unwrap()
+        .with_telemetry(telemetry.clone());
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap(),
+        "http://floor.test",
+    );
+    let app = floor_ops::http::operator_router(ops.clone())
+        .merge(floor_devices::iot::operator_router(IotState {
+            db: db.clone(),
+            telemetry: telemetry.clone(),
+        }))
+        .layer(axum::middleware::from_fn_with_state(
+            identity,
+            require_operator,
+        ));
+    let (s, b) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/device-types/truck",
+        json!({ "source": TRUCK }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (s, b) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/device-types/truck/position",
+        json!({ "source": "reported", "lat": "lat", "lon": "lon" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    sqlx::query(
+        "INSERT INTO devices.devices (id, project_id, hardware_id, kind, status, public_key, labels)
+         SELECT $1, id, 'TRK-1', 'truck', 'active', $2, '{}' FROM core.projects WHERE slug = 'sl'",
+    )
+    .bind(Uuid::now_v7())
+    .bind(vec![4u8; 65])
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // A rule on a geofence that doesn't exist is refused.
+    let (s, _) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/rules/truck-left-depot",
+        json!({ "source": LEFT_DEPOT }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/projects/sl/geofences",
+        json!({ "title": "Depot", "shape": "circle", "points": [[10.0, 50.0]], "radius_m": 300,
+                "dwell_secs": 0 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let (s, b) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/rules/truck-left-depot",
+        json!({ "source": LEFT_DEPOT }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+
+    // Inside, out for a minute and back, then out for good: it fires once, two minutes after
+    // the truck left the second time.
+    let t0 = OffsetDateTime::now_utc().unix_timestamp() - 3600;
+    let fixes = [
+        (0, 50.0),
+        (60, 50.01),
+        (120, 50.0),
+        (300, 50.01),
+        (360, 50.01),
+        (450, 50.01),
+    ];
+    let mut rx = telemetry.subscribe();
+    for (secs, lat) in fixes {
+        let body = json!({ "ts": t0 + secs, "lat": lat, "lon": 10.0 }).to_string();
+        telemetry.offer("sl", "TRK-1", body.as_bytes(), OffsetDateTime::now_utc());
+        telemetry.drain().await.unwrap();
+        while let Ok(r) = rx.try_recv() {
+            floor_ops::rules::on_reading(&ops, &r).await.unwrap();
+        }
+    }
+    let fired: Vec<(String, OffsetDateTime)> =
+        sqlx::query_as("SELECT title, since FROM rules.firings ORDER BY fired_at")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "TRK-1 left the depot");
+    assert_eq!(fired[0].1.unix_timestamp(), t0 + 300);
+
+    // The rule counts the geofence's crossings, and its replay agrees.
+    let (s, b) = call(
+        &app,
+        Method::GET,
+        "/projects/sl/rules/truck-left-depot",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["readings_24h"], 3, "{b}");
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/projects/sl/rules/test",
+        json!({ "source": LEFT_DEPOT }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["fires"].as_array().unwrap().len(), 1, "{b}");
+    let (_, g) = call(
+        &app,
+        Method::GET,
+        "/projects/sl/geofences/depot",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(g["rules"][0]["name"], "truck-left-depot");
+    assert_eq!(g["rules"][0]["inside"], false);
+    // A geofence a rule uses can't be deleted.
+    let (s, _) = call(
+        &app,
+        Method::DELETE,
+        "/projects/sl/geofences/depot",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+}
