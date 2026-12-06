@@ -104,7 +104,8 @@ pub fn operator_router(state: IdentityState) -> Router {
         .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state.clone())
         .merge(crate::early_access::operator_router(state.clone()))
-        .merge(crate::team::router(state))
+        .merge(crate::team::router(state.clone()))
+        .merge(crate::cli_login::router(state))
 }
 
 // --- personal access tokens -----------------------------------------------------------------
@@ -116,6 +117,8 @@ async fn list_access_tokens(
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Vec<crate::access_tokens::AccessToken>>> {
     let mine = match (&p, q.get("mine").map(String::as_str)) {
+        // A customer sees only their own.
+        (Principal::Member { user_id, .. }, _) => Some(*user_id),
         (Principal::Operator { user_id, .. }, Some("true")) => Some(*user_id),
         _ => None,
     };
@@ -134,9 +137,9 @@ async fn create_access_token(
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with(&format!("Bearer {}", crate::access_tokens::PREFIX)));
-    let Principal::Operator { user_id, .. } = p else {
+    let (Principal::Operator { user_id, .. } | Principal::Member { user_id, .. }) = p else {
         return Err(Error::forbidden(
-            "sign in as an operator to make an access token; the admin token belongs to no one",
+            "sign in with your own account to make an access token; the admin token belongs to no one",
         ));
     };
     if from_token {
@@ -161,10 +164,19 @@ async fn create_access_token(
     Ok((StatusCode::CREATED, Json(made)))
 }
 
+/// Super admins revoke anyone's (a leaked one); customers only their own.
 async fn revoke_access_token(
     State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<crate::access_tokens::AccessToken>> {
+    if let Principal::Member { user_id, .. } = p
+        && crate::access_tokens::get(&s.db, id)
+            .await
+            .is_ok_and(|t| t.user_id != user_id)
+    {
+        return Err(Error::not_found(format!("access token {id}")));
+    }
     Ok(Json(crate::access_tokens::revoke(&s.db, id).await?))
 }
 
@@ -178,6 +190,7 @@ pub fn public_router(state: IdentityState) -> Router {
         .with_state(state.clone())
         .merge(crate::signin::public_router(state.clone()))
         .merge(crate::early_access::public_router(state.clone()))
+        .merge(crate::cli_login::public_router(state.clone()))
         .merge(crate::oidc::signin_router(state))
 }
 
@@ -380,7 +393,11 @@ async fn logout(
         via_token: false,
         ..
     }
-    | Principal::Member { session_id, .. } = p
+    | Principal::Member {
+        session_id,
+        via_token: false,
+        ..
+    } = p
     {
         sessions::revoke(&s.db, session_id).await?;
     }

@@ -85,7 +85,7 @@ floor build                                   # write the .floor file here, ship
 floor deploy sac-1.5.0+3f2c1ab.floor          # ship a file as it is
 ```
 
-Deploying from a laptop uses your own Floor sign-in (`floor login`), so it needs an operator account. An operator can also make a token limited to deploys for one project: `floor tokens create "deploys from my laptop" --area deploys:write --project sac`.
+Deploying from a laptop uses your own Floor sign-in (`floor login`), and reaches the projects you can: your team's. For a script, make a token limited to deploys for one project in the console, under **Tokens** (a token can't make tokens, so this one isn't a CLI command after a browser sign-in).
 
 ## 3. Check that it's live
 

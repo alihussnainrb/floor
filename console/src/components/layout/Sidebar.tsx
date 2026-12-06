@@ -157,7 +157,13 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
             Passkeys and sign-in
           </Link>
         </DropdownMenuItem>
-        {me.data?.kind === 'user' && !me.data.user.operator ? null : (
+        {me.data?.kind === 'user' && !me.data.user.operator ? (
+          <DropdownMenuItem asChild>
+            <Link to={paths.tokens} className="no-underline">
+              Tokens and the CLI
+            </Link>
+          </DropdownMenuItem>
+        ) : (
           <DropdownMenuItem asChild>
             <Link to={paths.tokens} className="no-underline">
               Tokens and AI tools

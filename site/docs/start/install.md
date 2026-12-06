@@ -36,10 +36,10 @@ To upgrade, run the install command again. For a given version: `curl -fsSL http
 ## 2. Sign in
 
 ```bash
-floor login --endpoint https://usefloor.dev --email you@example.com
+floor login --endpoint https://usefloor.dev
 ```
 
-It asks for your password and saves the endpoint and a token in `floor/credentials.toml` under your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows). Later commands use them. Check who you are:
+It shows a code and opens the console. Sign in there if you aren't already, type the code and approve. The CLI gets an access token of its own (listed under **Tokens and the CLI** in the console, where you can revoke it; it lasts 90 days) and saves the endpoint and the token in `floor/credentials.toml` under your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows). Later commands use them. Check who you are:
 
 ```bash
 floor whoami

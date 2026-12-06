@@ -72,11 +72,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Sign in and save the endpoint and token for later commands. With --email, signs in with
-    /// your operator account (password prompt); without, reads the admin token from stdin.
+    /// Sign in and save the endpoint and token for later commands. By default it opens the
+    /// console, where you approve the sign-in with the code it shows. With --email, signs in
+    /// with a password; with --with-token (or a pipe), reads a token from stdin, for CI.
     Login {
-        #[arg(long)]
+        #[arg(long, conflicts_with = "with_token")]
         email: Option<String>,
+        /// Read an access token (or the admin token) from stdin instead of opening the browser.
+        #[arg(long)]
+        with_token: bool,
     },
     /// Show who the saved token belongs to.
     Whoami,
@@ -277,8 +281,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         .or(saved.endpoint.clone())
         .unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned());
 
-    if let Command::Login { email } = &cli.command {
-        return login(endpoint, email.clone()).await;
+    if let Command::Login { email, with_token } = &cli.command {
+        return login(endpoint, email.clone(), *with_token).await;
     }
     if let Command::Mcp(cmd) = cli.command {
         return tokens::mcp(&endpoint, cmd);
@@ -353,8 +357,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     }
 }
 
-async fn login(endpoint: String, email: Option<String>) -> anyhow::Result<()> {
+async fn login(endpoint: String, email: Option<String>, with_token: bool) -> anyhow::Result<()> {
+    let browser = email.is_none() && !with_token && std::io::stdin().is_terminal();
     let token = match email {
+        None if browser => browser_login(&endpoint).await?,
         Some(email) => {
             let password = read_secret(&format!("Password for {email}: "))?;
             let anon = Client::new(&endpoint, None)?;
@@ -374,7 +380,7 @@ async fn login(endpoint: String, email: Option<String>) -> anyhow::Result<()> {
         }
         None => {
             if std::io::stdin().is_terminal() {
-                eprintln!("Paste the admin token for {endpoint}, then press Enter:");
+                eprintln!("Paste an access token for {endpoint}, then press Enter:");
             }
             read_stdin_line()?
         }
@@ -391,6 +397,92 @@ async fn login(endpoint: String, email: Option<String>) -> anyhow::Result<()> {
     .save()?;
     println!("Logged in to {endpoint} (saved to {})", path.display());
     Ok(())
+}
+
+/// `floor login` from a browser: Floor shows a code here, the console asks for it, and once
+/// someone signed in there approves, this machine gets an access token of theirs.
+async fn browser_login(endpoint: &str) -> anyhow::Result<String> {
+    #[derive(serde::Deserialize)]
+    struct Started {
+        device_code: String,
+        user_code: String,
+        verification_uri: String,
+        expires_in: u64,
+        interval: u64,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "status", rename_all = "snake_case")]
+    enum Polled {
+        Waiting { interval: u64 },
+        Approved { token: String, email: String },
+    }
+    let anon = Client::new(endpoint, None)?;
+    let started: Started = anon
+        .call(
+            Method::POST,
+            "/v1/auth/cli/start",
+            &serde_json::json!({ "host": machine_name() }),
+        )
+        .await
+        .context("couldn't start the sign-in")?;
+    eprintln!("Your code: {}\n", started.user_code);
+    eprintln!("Open {} and enter it to sign in.", started.verification_uri);
+    if open_browser(&started.verification_uri) {
+        eprintln!("(Opened in your browser.)");
+    }
+    eprintln!("Waiting…");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(started.expires_in);
+    let mut every = started.interval.max(1);
+    let poll = serde_json::json!({ "device_code": started.device_code });
+    loop {
+        if std::time::Instant::now() > until {
+            bail!("the sign-in ran out; run `floor login` again");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(every)).await;
+        match anon.call(Method::POST, "/v1/auth/cli/poll", &poll).await? {
+            Polled::Waiting { interval } => every = interval.max(1),
+            Polled::Approved { token, email } => {
+                eprintln!("Signed in as {email}.");
+                return Ok(token);
+            }
+        }
+    }
+}
+
+/// This machine's name, shown in the console when approving.
+fn machine_name() -> String {
+    std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .unwrap_or_default()
+}
+
+/// Opens `url` in the default browser; false when there's none to open (SSH, a container).
+fn open_browser(url: &str) -> bool {
+    let mut cmd = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    } else {
+        let set = |v: &str| std::env::var_os(v).is_some_and(|x| !x.is_empty());
+        if !set("DISPLAY") && !set("WAYLAND_DISPLAY") {
+            return false;
+        }
+        std::process::Command::new("xdg-open")
+    };
+    cmd.arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 async fn status(client: &Client, endpoint: &str, json: bool) -> anyhow::Result<()> {

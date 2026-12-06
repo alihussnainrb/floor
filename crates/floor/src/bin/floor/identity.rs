@@ -415,7 +415,15 @@ pub async fn whoami(client: &Client, json: bool) -> anyhow::Result<()> {
     }
     match me {
         Me::AdminToken => println!("Signed in with the admin token."),
-        Me::User { user } => println!("{} <{}>, platform operator", user.name, user.email),
+        Me::User { user } => {
+            let what = match (&user.org, user.team_role.as_deref()) {
+                _ if user.operator => "super admin".to_owned(),
+                (Some(org), Some(role)) => format!("{role} in {}", org.name),
+                (Some(org), None) => format!("in {}", org.name),
+                (None, _) => "no team yet".to_owned(),
+            };
+            println!("{} <{}>, {what}", user.name, user.email);
+        }
     }
     Ok(())
 }

@@ -16,6 +16,8 @@ export const paths = {
   onboard: '/onboard',
   /** A customer's own team. */
   team: '/team',
+  /** Approving a `floor login`. */
+  cli: '/cli',
   person: (id: string) => `/people/${e(id)}`,
   backups: '/backups',
   jobs: '/jobs',

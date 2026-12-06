@@ -4,6 +4,7 @@
 
 pub mod access_tokens;
 pub mod auth;
+pub mod cli_login;
 pub mod clients;
 pub mod early_access;
 mod events;

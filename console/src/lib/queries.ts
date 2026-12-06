@@ -1149,8 +1149,8 @@ export function useRevokeAccessToken() {
   })
 }
 
-export function useSettings() {
-  return useQuery({ queryKey: ['settings'], queryFn: api.settings, refetchInterval: 30_000 })
+export function useSettings(enabled = true) {
+  return useQuery({ queryKey: ['settings'], queryFn: api.settings, refetchInterval: 30_000, enabled })
 }
 
 export function useSetAdminToken() {

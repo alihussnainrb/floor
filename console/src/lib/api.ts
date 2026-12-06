@@ -213,6 +213,15 @@ export interface TeamMember {
 
 export type TeamRole = 'owner' | 'developer'
 
+/** A `floor login` waiting for someone to approve it. */
+export interface CliLogin {
+  user_code: string
+  /** The machine's name, as the CLI told it. */
+  host: string
+  created_at: string
+  expires_at: string
+}
+
 /** A customer's team, as its people see it. */
 export interface Team {
   slug: string
@@ -1481,6 +1490,9 @@ export const api = {
     request<LoginResponse>('POST', '/v1/auth/onboard/redeem', { token: linkToken, remember }, { anonymous: true }),
   createTeam: (body: { name: string; slug: string; your_name?: string }) => request<Org>('POST', '/v1/team', body),
   team: () => request<Team>('GET', '/v1/team'),
+  cliLoginInfo: (code: string) => request<CliLogin>('POST', '/v1/auth/cli/info', { code }),
+  cliLoginAnswer: (code: string, approve: boolean) =>
+    request<void>('POST', '/v1/auth/cli/approve', { code, approve }),
   inviteToTeam: (body: { email: string; name?: string; role: TeamRole }) =>
     request<TeamInvited>('POST', '/v1/team/members', body),
   setTeamRole: (id: string, role: TeamRole) =>

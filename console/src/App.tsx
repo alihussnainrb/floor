@@ -29,6 +29,7 @@ import { Gateway } from '@/pages/floor/Gateway'
 import { NewProject } from '@/pages/floor/NewProject'
 import { People } from '@/pages/floor/People'
 import { Server } from '@/pages/floor/Server'
+import { CliApprove } from '@/pages/CliApprove'
 import { Team } from '@/pages/floor/Team'
 import { TeamHome } from '@/pages/floor/TeamHome'
 import { OrgsTab } from '@/pages/identity/OrgsTab'
@@ -62,7 +63,7 @@ import { ReleasesList } from '@/pages/releases/ReleasesList'
 import { AuditTab } from '@/pages/settings/AuditTab'
 import { PlatformTab } from '@/pages/settings/PlatformTab'
 import { SignInTab } from '@/pages/settings/SignInTab'
-import { TokensTab } from '@/pages/settings/TokensTab'
+import { TokensPage } from '@/pages/settings/TokensTab'
 import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
 import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
 import { Welcome } from '@/pages/Welcome'
@@ -89,7 +90,7 @@ function SignedIn({ children }: { children: React.ReactNode }) {
     // A customer without a team finishes onboarding first; Floor's own pages are its super admins'.
     if (!user.org) return <Navigate to={paths.onboard} replace />
     const theirs =
-      [paths.home, paths.newProject, paths.signIn, paths.team].includes(location.pathname) || location.pathname.startsWith('/p/')
+      [paths.home, paths.newProject, paths.signIn, paths.tokens, paths.team, paths.cli].includes(location.pathname) || location.pathname.startsWith('/p/')
     if (!theirs) return <Navigate to={paths.home} replace />
   }
   return children
@@ -220,14 +221,8 @@ export function App() {
             </Titled>
           }
         />
-        <Route
-          path="settings/tokens"
-          element={
-            <Titled title="Tokens and AI tools">
-              <TokensTab />
-            </Titled>
-          }
-        />
+        <Route path="settings/tokens" element={<TokensPage />} />
+        <Route path="cli" element={<CliApprove />} />
 
         {/* A project */}
         <Route path="p/:slug">

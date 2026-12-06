@@ -98,6 +98,8 @@ pub enum Principal {
         session_id: Uuid,
         /// Their team; none until onboarding makes it.
         org_id: Option<Uuid>,
+        /// Signed in with an access token (`session_id` is the token's id), not a session.
+        via_token: bool,
     },
     /// A project's service client, on project routes only.
     Service {
@@ -126,6 +128,12 @@ impl Principal {
         match self {
             Self::AdminToken => "admin token".into(),
             Self::Operator {
+                email,
+                via_token: true,
+                session_id,
+                ..
+            }
+            | Self::Member {
                 email,
                 via_token: true,
                 session_id,
@@ -281,8 +289,23 @@ pub async fn operator(
     match token {
         Some(t) if t.starts_with(access_tokens::PREFIX) => {
             match access_tokens::authenticate(&state.db, t).await? {
+                // A customer's token: what the token allows, then only where they may go.
+                Some(u) if !u.operator && u.customer => {
+                    token_reaches(&u, access, reach).map_err(Error::forbidden)?;
+                    let session = sessions::SessionUser {
+                        session_id: u.id,
+                        user_id: u.user_id,
+                        email: u.email,
+                        operator: false,
+                        customer: true,
+                        org_id: u.org_id,
+                        org_active: u.org_active,
+                        created_at: time::OffsetDateTime::now_utc(),
+                    };
+                    member(state, session, reach, true).await
+                }
                 Some(u) if !u.operator => Err(Error::forbidden(
-                    "this token's account isn't a platform operator any more",
+                    "this token's account isn't a super admin any more",
                 )),
                 Some(u) => token_reaches(&u, access, reach)
                     .map_err(Error::forbidden)
@@ -308,7 +331,7 @@ pub async fn operator(
                     session_id: s.session_id,
                     via_token: false,
                 }),
-                Ok(Some(s)) if s.customer => member(state, s, reach).await,
+                Ok(Some(s)) if s.customer => member(state, s, reach, false).await,
                 Ok(Some(_)) => Err(Error::forbidden(
                     "this account isn't a platform operator, so it can't use the Floor console",
                 )),
@@ -326,6 +349,7 @@ async fn member(
     state: &IdentityState,
     s: sessions::SessionUser,
     reach: Reach<'_>,
+    via_token: bool,
 ) -> Result<Principal, Error> {
     if s.org_id.is_some() && !s.org_active {
         return Err(Error::forbidden(
@@ -337,6 +361,7 @@ async fn member(
         email: s.email,
         session_id: s.session_id,
         org_id: s.org_id,
+        via_token,
     };
     match reach {
         Reach::Shared { .. } => Ok(principal),
@@ -378,8 +403,11 @@ pub fn member_path(path: &str) -> bool {
             | "/team"
             | "/auth/passkeys"
             | "/auth/passkeys/options"
+            | "/access-tokens"
     ) || path.starts_with("/auth/passkeys/")
         || path.starts_with("/team/")
+        || path.starts_with("/access-tokens/")
+        || path.starts_with("/auth/cli/")
 }
 
 /// A product token: a service token whose client still exists and still belongs to its project,

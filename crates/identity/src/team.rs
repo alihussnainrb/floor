@@ -384,6 +384,7 @@ async fn remove(
     .execute(&mut *tx)
     .await?;
     sessions::revoke_all(&mut tx, id).await?;
+    crate::access_tokens::revoke_all(&mut tx, id).await?;
     events::record(&mut tx, id, "team_removed", "", &c.email).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

@@ -1,9 +1,11 @@
-//! A customer's team against a real Postgres (`DATABASE_URL`, see crates/core/tests/api.rs):
-//! owners invite, change roles and take people out; developers only look.
+//! Customers against a real Postgres (`DATABASE_URL`, see crates/core/tests/api.rs): owners
+//! invite, change roles and take people out; developers only look; and customers sign the CLI
+//! in and make access tokens that reach no further than they do.
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
+use floor::api::CreateProject;
 use floor_core::{CoreState, MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator};
 use http_body_util::BodyExt;
@@ -343,4 +345,266 @@ async fn owners_invite_and_manage_their_team(db: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["member"]["id"], sam_id.as_str());
     assert_eq!(body["member"]["status"], "invited");
+}
+
+/// `floor login`: start, approve in the console, pick up the token.
+async fn cli_login(app: &Router, session: &str, host: &str) -> String {
+    let (status, started) = call(
+        app,
+        Method::POST,
+        "/auth/cli/start",
+        None,
+        Some(json!({ "host": host })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{started}");
+    let device = started["device_code"].as_str().unwrap().to_owned();
+    let code = started["user_code"].as_str().unwrap().to_owned();
+    let (status, _) = call(
+        app,
+        Method::POST,
+        "/auth/cli/approve",
+        Some(session),
+        Some(json!({ "code": code })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = call(
+        app,
+        Method::POST,
+        "/auth/cli/poll",
+        None,
+        Some(json!({ "device_code": device })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["token"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn customers_sign_the_cli_in_and_make_tokens(db: PgPool) {
+    let app = app(db.clone());
+    // Floor's own project, which no customer token may reach.
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sac".into(),
+            name: "SAC".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let maya = founder(&app, "maya@kestrel.io", "Kestrel Water").await;
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/projects",
+        Some(&maya),
+        Some(json!({"slug": "meters", "name": "Meters"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // `floor login` starts a sign-in; until someone approves it, the CLI waits.
+    let (status, started) = call(
+        &app,
+        Method::POST,
+        "/auth/cli/start",
+        None,
+        Some(json!({ "host": "maya-laptop" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{started}");
+    assert!(
+        started["verification_uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("/cli")
+    );
+    let device = started["device_code"].as_str().unwrap().to_owned();
+    let code = started["user_code"].as_str().unwrap().to_owned();
+    let poll = json!({ "device_code": device });
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/auth/cli/poll",
+        None,
+        Some(poll.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "waiting");
+
+    // Maya types the code (however she types it) and sees which machine asked.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/auth/cli/info",
+        Some(&maya),
+        Some(json!({ "code": "BBBB-BBBB" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/auth/cli/info",
+        Some(&maya),
+        Some(json!({ "code": code.to_lowercase().replace('-', " ") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["host"], "maya-laptop");
+    // The admin token belongs to no one, so it can't sign a CLI in.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/auth/cli/approve",
+        Some(ADMIN),
+        Some(json!({ "code": code })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/auth/cli/approve",
+        Some(&maya),
+        Some(json!({ "code": code })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/auth/cli/poll",
+        None,
+        Some(poll.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "approved");
+    assert_eq!(body["email"], "maya@kestrel.io");
+    let cli = body["token"].as_str().unwrap().to_owned();
+    assert!(cli.starts_with("flp_"));
+    let (status, _) = call(&app, Method::POST, "/auth/cli/poll", None, Some(poll)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // The CLI's token reaches what Maya does: her team's projects, nothing of Floor's.
+    let (status, body) = call(&app, Method::GET, "/projects", Some(&cli), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    let (status, _) = call(&app, Method::GET, "/projects/meters", Some(&cli), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, Method::GET, "/projects/sac", Some(&cli), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for path in ["/users", "/orgs", "/early-access/requests"] {
+        let (status, _) = call(&app, Method::GET, path, Some(&cli), None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let (status, body) = call(&app, Method::GET, "/team", Some(&cli), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // A token can't make tokens, or sign another CLI in.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/access-tokens",
+        Some(&cli),
+        Some(json!({"name": "more"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // From the console she makes a read-only token; only her team's projects can be named.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/access-tokens",
+        Some(&maya),
+        Some(json!({"name": "ci", "projects": ["sac"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/access-tokens",
+        Some(&maya),
+        Some(json!({"name": "ci", "scope": "read", "projects": ["meters"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let ci = body["secret"].as_str().unwrap().to_owned();
+    let ci_id = body["token"]["id"].as_str().unwrap().to_owned();
+    let (status, _) = call(&app, Method::GET, "/projects/meters", Some(&ci), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, Method::DELETE, "/projects/meters", Some(&ci), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, body) = call(&app, Method::GET, "/access-tokens", Some(&maya), None).await;
+    assert_eq!(body.as_array().unwrap().len(), 2);
+
+    // Someone in another team sees none of hers, and can't revoke them.
+    let ravi = founder(&app, "ravi@plover.io", "Plover Grid").await;
+    let (_, body) = call(&app, Method::GET, "/access-tokens", Some(&ravi), None).await;
+    assert_eq!(body, json!([]));
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("/access-tokens/{ci_id}"),
+        Some(&ravi),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("/access-tokens/{ci_id}"),
+        Some(&maya),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, Method::GET, "/projects/meters", Some(&ci), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Taking someone out of the team stops their tokens too.
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        "/team/members",
+        Some(&maya),
+        Some(json!({"email": "sam@kestrel.io"})),
+    )
+    .await;
+    let sam_id = body["member"]["id"].as_str().unwrap().to_owned();
+    let sam = redeem(&app, body["link"].as_str().unwrap()).await;
+    let sam_cli = cli_login(&app, &sam, "sam-desktop").await;
+    let (status, _) = call(&app, Method::GET, "/projects/meters", Some(&sam_cli), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("/team/members/{sam_id}"),
+        Some(&maya),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(&app, Method::GET, "/projects/meters", Some(&sam_cli), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A suspended team's tokens stop as well.
+    let (status, _) = call(
+        &app,
+        Method::PATCH,
+        "/orgs/kestrel-water",
+        Some(ADMIN),
+        Some(json!({"status": "suspended"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, Method::GET, "/projects/meters", Some(&cli), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

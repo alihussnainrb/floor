@@ -1,5 +1,6 @@
-//! Personal access tokens (`flp_…`): an operator's long-lived token for scripts, CI and AI
-//! tools (MCP). Only a SHA-256 is kept.
+//! Personal access tokens (`flp_…`): a long-lived token for scripts, CI, the CLI and AI tools
+//! (MCP), a super admin's or a customer's. Only a SHA-256 is kept. A customer's token reaches no
+//! further than they do: their team's projects.
 //!
 //! A token reaches either everything its operator can (at `read` or `write`), or only the
 //! [`Area`]s it lists, each at `read` or `write`; and, optionally, only some projects.
@@ -194,6 +195,11 @@ pub struct TokenUser {
     pub user_id: Uuid,
     pub email: String,
     pub operator: bool,
+    /// A customer's token: like their console session, only their team's projects.
+    pub customer: bool,
+    pub org_id: Option<Uuid>,
+    /// Whether their team is active (not suspended).
+    pub org_active: bool,
     pub scope: Scope,
     pub areas: Option<BTreeMap<Area, Scope>>,
     pub projects: Option<Vec<String>>,
@@ -282,11 +288,22 @@ pub(crate) async fn create_for(
                     "give the token at least one project, or leave projects out for every project",
                 ));
             }
-            let known: Vec<String> =
-                sqlx::query_scalar("SELECT slug FROM core.projects WHERE slug = ANY($1)")
-                    .bind(&slugs)
-                    .fetch_all(db)
-                    .await?;
+            // A customer names only their own team's projects.
+            let team: Option<Uuid> = sqlx::query_scalar(
+                "SELECT org_id FROM identity.users WHERE id = $1 AND customer AND NOT operator",
+            )
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?
+            .flatten();
+            let known: Vec<String> = sqlx::query_scalar(
+                "SELECT slug FROM core.projects
+                  WHERE slug = ANY($1) AND ($2::uuid IS NULL OR org_id = $2)",
+            )
+            .bind(&slugs)
+            .bind(team)
+            .fetch_all(db)
+            .await?;
             if let Some(missing) = slugs.iter().find(|s| !known.contains(s)) {
                 return Err(Error::invalid(format!("there's no project {missing}")));
             }
@@ -343,6 +360,18 @@ pub async fn list(db: &PgPool, user_id: Option<Uuid>) -> Result<Vec<AccessToken>
     Ok(rows.into_iter().map(from_row).collect())
 }
 
+/// Revokes every working token of `user_id` (taken out of a team, say).
+pub async fn revoke_all(conn: &mut sqlx::PgConnection, user_id: Uuid) -> Result<()> {
+    sqlx::query(
+        "UPDATE identity.access_tokens SET revoked_at = now()
+          WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 pub async fn revoke(db: &PgPool, id: Uuid) -> Result<AccessToken> {
     let done = sqlx::query(
         "UPDATE identity.access_tokens SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1",
@@ -361,18 +390,23 @@ type AuthRow = (
     Uuid,
     String,
     bool,
+    bool,
+    Option<Uuid>,
+    bool,
     String,
     Option<Json<BTreeMap<Area, Scope>>>,
     Option<Vec<String>>,
     bool,
 );
 
-/// The operator behind a working token, noting that it was used (at most once a minute).
+/// The account behind a working token, noting that it was used (at most once a minute).
 pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>> {
     let row: Option<AuthRow> = sqlx::query_as(
-        "SELECT t.id, u.id, u.email, u.operator, t.scope, t.areas, t.projects,
+        "SELECT t.id, u.id, u.email, u.operator, u.customer, u.org_id,
+                COALESCE(o.status = 'active', false), t.scope, t.areas, t.projects,
                 t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute'
            FROM identity.access_tokens t JOIN identity.users u ON u.id = t.user_id
+           LEFT JOIN identity.orgs o ON o.id = u.org_id
           WHERE t.token_hash = $1 AND t.revoked_at IS NULL
             AND (t.expires_at IS NULL OR t.expires_at > now())
             AND u.status = 'active'",
@@ -380,7 +414,20 @@ pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>
     .bind(tokens::hash(secret))
     .fetch_optional(db)
     .await?;
-    let Some((id, user_id, email, operator, scope, areas, projects, stale)) = row else {
+    let Some((
+        id,
+        user_id,
+        email,
+        operator,
+        customer,
+        org_id,
+        org_active,
+        scope,
+        areas,
+        projects,
+        stale,
+    )) = row
+    else {
         return Ok(None);
     };
     // Noted at most once a minute: no row write (and lock) on every request.
@@ -398,6 +445,9 @@ pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>
         user_id,
         email,
         operator,
+        customer,
+        org_id,
+        org_active,
         scope: scope_of(&scope),
         areas: areas.map(|j| j.0),
         projects,

@@ -24,12 +24,20 @@ cargo install usefloor --features cli
 ## Sign in
 
 ```bash
-floor --endpoint https://usefloor.dev login --email you@example.com
+floor login --endpoint https://usefloor.dev
 ```
 
 `floor login` signs in and saves the endpoint and token in `<config dir>/floor/credentials.toml`
-(`~/.config/floor` on Linux, `%APPDATA%\floor` on Windows). With `--email` it asks for your
-password. Without it, it reads a token from stdin. Later commands use what it saved.
+(`~/.config/floor` on Linux, `%APPDATA%\floor` on Windows). Later commands use what it saved.
+
+- **In a terminal**, it shows a code like `BKQT-MWZR` and opens the console's `/cli` page. Type
+  the code there and approve; the CLI gets an access token of yours that lasts 90 days. This
+  works however you sign in to the console: a passkey, an email link or GitHub. The code is
+  never in the link, so approve only a code your own terminal shows.
+- **On a machine without a browser** (CI, a server), make an access token in the console and
+  pipe it in: `floor login --with-token < token.txt`. Piped input is read as a token without
+  the flag too.
+- **With `--email`** it asks for a password, for accounts that have one.
 
 The saved token goes only to the endpoint it came from: a command with `--endpoint` pointing
 elsewhere doesn't send it.
@@ -46,7 +54,7 @@ elsewhere doesn't send it.
 
 | Command | |
 |---|---|
-| `floor login [--email <email>]` | Sign in and save the endpoint and token for later commands. |
+| `floor login [--with-token \| --email <email>]` | Sign in (in the browser by default) and save the endpoint and token for later commands. |
 | `floor whoami` | Who the saved token belongs to. |
 | `floor status` | Floor's health. |
 | `floor tokens list [--mine]` | Personal access tokens. |

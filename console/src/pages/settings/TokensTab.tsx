@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type * as React from 'react'
 
 import { useConfirm } from '@/components/Confirm'
+import { Titled } from '@/components/layout/Titled'
 import { SecretOnce } from '@/components/SecretOnce'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -225,8 +226,23 @@ function ReachChips({ scope, areas }: { scope: TokenLevel; areas: Areas | null }
   )
 }
 
-function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+function NewTokenDialog({
+  open,
+  onOpenChange,
+  customer,
+}: {
+  open: boolean
+  onOpenChange: (o: boolean) => void
+  /** A customer's token: no CLI releases (they're Floor's), and only their team's projects. */
+  customer: boolean
+}) {
   const create = useCreateAccessToken()
+  const kinds = customer ? KINDS.filter((k) => k.id !== 'publish') : KINDS
+  const areaList = customer
+    ? AREAS.filter((a) => a.id !== 'packages').map((a) =>
+        a.id === 'platform' ? { ...a, what: 'Your team, and making projects' } : a,
+      )
+    : AREAS
   const projects = useProjects()
   const [name, setName] = useState('')
   const [kind, setKind] = useState('look')
@@ -251,7 +267,7 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
     }
   }
 
-  const chosen = KINDS.find((k) => k.id === kind) ?? KINDS[0]
+  const chosen = kinds.find((k) => k.id === kind) ?? kinds[0]
   const everything = chosen.everything ?? null
   const areas: Areas | null = everything ? null : kind === 'custom' ? custom : (chosen.areas ?? {})
   const onlyPackages = !!areas && Object.keys(areas).length > 0 && Object.keys(areas).every((a) => a === 'packages')
@@ -332,7 +348,7 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
               aria-label="What it's for"
               className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))]"
             >
-              {KINDS.map((k) => (
+              {kinds.map((k) => (
                 <button
                   key={k.id}
                   type="button"
@@ -352,7 +368,7 @@ function NewTokenDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
 
             {kind === 'custom' ? (
               <div className="flex flex-col rounded-lg border border-border">
-                {AREAS.map((a, i) => (
+                {areaList.map((a, i) => (
                   <div
                     key={a.id}
                     className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5', i > 0 && 'border-t border-border')}
@@ -483,6 +499,7 @@ function TokenRow({ t, showOwner, now }: { t: AccessToken; showOwner: boolean; n
   const revoke = useRevokeAccessToken()
   const confirm = useConfirm()
   const fromSignIn = t.name.includes('(signed in ')
+  const fromCli = t.name.startsWith('floor CLI on ')
   const gone = !!t.revoked_at || (!!t.expires_at && new Date(t.expires_at).getTime() < now)
   return (
     <TableRow className={gone ? 'text-muted-foreground' : undefined}>
@@ -495,12 +512,12 @@ function TokenRow({ t, showOwner, now }: { t: AccessToken; showOwner: boolean; n
               fromSignIn ? 'bg-[#F4EBFF] text-[#6941C6]' : 'bg-accent text-accent-foreground',
             )}
           >
-            {fromSignIn ? 'AI' : 'T'}
+            {fromSignIn ? 'AI' : fromCli ? '>_' : 'T'}
           </span>
           <div className="min-w-0">
             <div className={cn('font-medium break-words', gone ? '' : 'text-heading')}>{t.name}</div>
             <div className="font-mono text-xs text-muted-foreground">
-              {t.prefix} · {fromSignIn ? 'from a browser sign-in' : 'made by hand'}
+              {t.prefix} · {fromSignIn ? 'from a browser sign-in' : fromCli ? 'from floor login' : 'made by hand'}
               {showOwner ? ` · ${t.email}` : ''}
             </div>
           </div>
@@ -541,27 +558,71 @@ function TokenRow({ t, showOwner, now }: { t: AccessToken; showOwner: boolean; n
   )
 }
 
+/** Whether the signed-in person is a customer (their team's projects only). */
+function useCustomer() {
+  const me = useMe()
+  return me.data?.kind === 'user' && me.data.user.customer && !me.data.user.operator
+}
+
+/** The page, titled for who's reading: customers have no AI tools here yet. */
+export function TokensPage() {
+  const customer = useCustomer()
+  return (
+    <Titled title={customer ? 'Tokens and the CLI' : 'Tokens and AI tools'}>
+      <TokensTab />
+    </Titled>
+  )
+}
+
+/** `floor login`: the browser sign-in, for everyone. */
+function CliCard({ endpoint }: { endpoint: string }) {
+  return (
+    <Card>
+      <CardHeader className="flex-col items-start gap-1">
+        <CardTitle>Sign in the floor CLI</CardTitle>
+        <CardDescription>
+          Run this in a terminal. It shows a code and opens this console, where you type the code and approve. The CLI
+          then gets a token of its own, listed below, that lasts 90 days.
+        </CardDescription>
+      </CardHeader>
+      <div className="flex flex-col gap-2 px-5 pb-5">
+        <CopyBlock text={`floor login --endpoint ${endpoint}`} label="the login command" />
+        <p className="m-0 text-[14px] text-subtle">
+          No browser on that machine (CI, a server)? Make a token below and pipe it in:{' '}
+          <code className="font-mono text-[13px]">floor login --with-token &lt; token.txt</code>
+        </p>
+      </div>
+    </Card>
+  )
+}
+
 export function TokensTab() {
   const me = useMe()
+  const customer = useCustomer()
+  const settings = useSettings(!customer)
   const isUser = me.data?.kind === 'user'
   const [mine, setMine] = useState(true)
-  const tokens = useAccessTokens(isUser ? mine : false)
+  const tokens = useAccessTokens(isUser ? mine || customer : false)
   const [creating, setCreating] = useState(false)
   const [now] = useState(() => Date.now())
+  const endpoint = ((!customer && settings.data?.public_url) || window.location.origin).replace(/\/$/, '')
 
   return (
     <div className="flex flex-col gap-5">
-      <ConnectCard />
+      <CliCard endpoint={endpoint} />
+      {customer ? null : <ConnectCard />}
       <Card>
         <CardHeader className="flex-wrap items-center justify-between gap-3">
           <div>
             <CardTitle>Access tokens</CardTitle>
             <CardDescription>
-              They act as the operator who made them, only in the areas and projects they list. Revoke a lost or leaked one here; it stops at once.
+              {customer
+                ? 'For scripts and CI. They act as you, only in the areas and projects they list, and never beyond your team’s projects. Revoke a lost or leaked one here; it stops at once.'
+                : 'They act as whoever made them, only in the areas and projects they list. Revoke a lost or leaked one here; it stops at once.'}
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            {isUser ? (
+            {isUser && !customer ? (
               <div role="group" aria-label="Whose tokens" className="inline-flex gap-1 rounded-lg bg-muted p-[3px]">
                 {[
                   [true, 'Mine'],
@@ -590,7 +651,7 @@ export function TokensTab() {
         </CardHeader>
         {!isUser && me.data ? (
           <p id="tok-why" className="m-0 px-5 pb-3 text-[14px] text-muted-foreground">
-            Tokens act as an operator: sign in with your own account to make one. The admin token belongs to no one.
+            Tokens act as the person who made them: sign in with your own account to make one. The admin token belongs to no one.
           </p>
         ) : null}
         {tokens.isPending ? (
@@ -601,7 +662,9 @@ export function TokensTab() {
           </div>
         ) : tokens.data.length === 0 ? (
           <p className="m-0 px-5 pb-5 text-muted-foreground">
-            {mine && isUser
+            {customer
+              ? 'You have no tokens yet. Run floor login, or make one for a script.'
+              : mine && isUser
               ? 'You have no tokens yet. Make one for a script, or sign an AI tool in with its browser flow.'
               : 'No one has made a token yet.'}
           </p>
@@ -620,13 +683,13 @@ export function TokensTab() {
             </TableHeader>
             <TableBody>
               {tokens.data.map((t) => (
-                <TokenRow key={t.id} t={t} showOwner={!mine || !isUser} now={now} />
+                <TokenRow key={t.id} t={t} showOwner={!customer && (!mine || !isUser)} now={now} />
               ))}
             </TableBody>
           </Table>
         )}
       </Card>
-      <NewTokenDialog open={creating} onOpenChange={setCreating} />
+      <NewTokenDialog open={creating} onOpenChange={setCreating} customer={customer} />
     </div>
   )
 }
