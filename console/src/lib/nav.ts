@@ -40,8 +40,8 @@ export interface NavGroup {
 
 /**
  * The project pages a customer can open: those that read only the project's own API
- * (`/v1/projects/{slug}/…`). Data (it shows Floor's database and cache servers), WhatsApp and
- * email (Floor's numbers and domains), maps and Sign-in and access stay super admins' for now.
+ * (`/v1/projects/{slug}/…`). WhatsApp and email (Floor's numbers and domains), maps and Sign-in
+ * and access stay super admins' for now.
  */
 const CUSTOMER_PAGES = new Set([
   '',
@@ -52,6 +52,9 @@ const CUSTOMER_PAGES = new Set([
   '/fleet/provisioning',
   '/fleet/cameras',
   '/code/deploys',
+  '/data',
+  '/data/files',
+  '/data/queues',
   '/auth',
   '/auth/methods',
   '/auth/signups',

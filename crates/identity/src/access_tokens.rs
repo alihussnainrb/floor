@@ -112,9 +112,8 @@ impl Area {
             "deployments" | "bundles" | "build-env" | "repos" | "deploy-variables" | "workers"
             | "backends" => Area::Deploys,
             "database" | "databases" | "cache" | "caches" | "kv" | "blobs" | "queues" | "jobs"
-            | "cron" | "secrets" | "webhooks" | "webhook-deliveries" | "realtime" | "ingest" => {
-                Area::Data
-            }
+            | "cron" | "secrets" | "webhooks" | "webhook-deliveries" | "realtime" | "ingest"
+            | "kv-usage" | "blob-store" | "blob-rules" => Area::Data,
             "devices"
             | "claim-codes"
             | "releases"

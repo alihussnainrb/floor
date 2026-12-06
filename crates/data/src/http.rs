@@ -55,7 +55,70 @@ pub fn operator_router(state: DataState) -> Router {
             "/projects/{slug}/blob-rules",
             get(get_blob_rules).put(set_blob_rules),
         )
+        // One project's part of the servers above, for its team: no other project's databases,
+        // caches, keys or files, and none of the servers' load or totals.
+        .route("/projects/{slug}/databases", get(project_database_server))
+        .route("/projects/{slug}/caches", get(project_cache_server))
+        .route("/projects/{slug}/kv-usage", get(project_kv_usage))
+        .route("/projects/{slug}/blob-store", get(project_blob_store))
         .with_state(state)
+}
+
+async fn project_database_server(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<DatabaseServer>> {
+    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    let mut server = databases::server(&s).await?;
+    server.databases.retain(|d| d.project == slug);
+    server.connections = None;
+    server.max_connections = None;
+    server.platform = None;
+    server.error = server
+        .error
+        .map(|_| "Floor's database server isn't answering".into());
+    Ok(Json(server))
+}
+
+async fn project_cache_server(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<CacheServer>> {
+    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    let mut server = caches::server(&s).await?;
+    server.caches.retain(|c| c.project == slug);
+    server.used_memory_bytes = None;
+    server.max_memory_bytes = None;
+    server.clients = None;
+    server.error = server
+        .error
+        .map(|_| "Floor's cache server isn't answering".into());
+    Ok(Json(server))
+}
+
+async fn project_kv_usage(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<KvNamespace>>> {
+    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    let mut all = kv::namespaces(&s).await?;
+    all.retain(|n| n.project == slug);
+    Ok(Json(all))
+}
+
+async fn project_blob_store(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<BlobStore>> {
+    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    let mut store = blob::store_info(&s).await?;
+    store.prefixes.retain(|p| p.project == slug);
+    store.total_bytes = store.prefixes.first().and_then(|p| p.bytes);
+    store.total_objects = store.prefixes.first().and_then(|p| p.objects);
+    store.error = store
+        .error
+        .map(|_| "Floor's file storage isn't answering".into());
+    Ok(Json(store))
 }
 
 /// Routes a project's own backend may call too; floord wraps them in `require_project_caller`.

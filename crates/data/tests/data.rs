@@ -1144,3 +1144,130 @@ async fn ingest_keeps_rows_across_restarts_and_database_outages(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+/// A customer whose team owns `projects`, signed in: their console session token.
+async fn customer(db: &PgPool, projects: &[&str]) -> String {
+    let org_id = Uuid::now_v7();
+    let org = fresh_slug();
+    sqlx::query("INSERT INTO identity.orgs (id, slug, name) VALUES ($1, $2, $2)")
+        .bind(org_id)
+        .bind(&org)
+        .execute(db)
+        .await
+        .unwrap();
+    let user_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.users (id, email, name, org_id, customer, team_role)
+         VALUES ($1, $2, 'Owner', $3, true, 'owner')",
+    )
+    .bind(user_id)
+    .bind(format!("owner@{org}.example.com"))
+    .bind(org_id)
+    .execute(db)
+    .await
+    .unwrap();
+    let projects: Vec<String> = projects.iter().map(|p| p.to_string()).collect();
+    sqlx::query("UPDATE core.projects SET org_id = $1 WHERE slug = ANY($2)")
+        .bind(org_id)
+        .bind(&projects)
+        .execute(db)
+        .await
+        .unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    floor_identity::sessions::create(
+        &mut conn,
+        user_id,
+        floor_identity::sessions::Kind::Console,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .token
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn customers_see_only_their_projects_data(db: PgPool) {
+    let app = app(db.clone());
+    let mine = project(&db).await;
+    let theirs = project(&db).await;
+    for slug in [&mine, &theirs] {
+        let (status, body) = call(
+            &app,
+            Method::POST,
+            &format!("/v1/projects/{slug}/database"),
+            Some(ADMIN),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let kim = customer(&db, &[&mine]).await;
+
+    // Their project's database only, without the server's figures.
+    let (status, o) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{mine}/databases"),
+        Some(&kim),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{o}");
+    let dbs = o["databases"].as_array().unwrap();
+    assert_eq!(dbs.len(), 1, "{o}");
+    assert_eq!(dbs[0]["project"], mine.as_str());
+    assert!(o["connections"].is_null() && o["platform"].is_null(), "{o}");
+    let (status, o) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{mine}/kv-usage"),
+        Some(&kim),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{o}");
+    assert!(
+        o.as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["project"] == mine.as_str()),
+        "{o}"
+    );
+    let (status, o) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{mine}/blob-store"),
+        Some(&kim),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{o}");
+
+    // Not another team's project, and not Floor's whole server.
+    for path in [
+        format!("/v1/projects/{theirs}/databases"),
+        format!("/v1/projects/{theirs}/kv-usage"),
+        "/v1/databases".to_string(),
+        "/v1/kv".to_string(),
+        "/v1/blobs".to_string(),
+    ] {
+        let (status, o) = call(&app, Method::GET, &path, Some(&kim), Value::Null).await;
+        assert!(
+            status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND,
+            "{path}: {status} {o}"
+        );
+    }
+
+    for slug in [&mine, &theirs] {
+        let (status, body) = call(
+            &app,
+            Method::DELETE,
+            &format!("/v1/projects/{slug}/database?confirm={slug}"),
+            Some(ADMIN),
+            Value::Null,
+        )
+        .await;
+        assert!(status.is_success(), "{body}");
+    }
+}

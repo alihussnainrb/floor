@@ -33,6 +33,7 @@ import {
   useQueues,
   useRunCron,
   useScanBlobs,
+  useSuperAdmin,
 } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { formatBytes, formatWhen } from '@/lib/utils'
@@ -54,6 +55,8 @@ function BlobCard() {
   const store = useBlobStore()
   const scan = useScanBlobs()
   const scoped = useProjectSlug()
+  // Counting walks every project's files, so it's Floor's to run.
+  const canCount = useSuperAdmin() === true
   const [browsing, setBrowsing] = useState<string | null>(null)
   const [rules, setRules] = useState<BlobPrefix | null>(null)
   const s = store.data
@@ -89,10 +92,12 @@ function BlobCard() {
             {s.scanned_at ? (
               <span className="text-[13px] text-muted-foreground">Counted {formatWhen(s.scanned_at)}</span>
             ) : null}
-            <Button size="sm" variant="secondary" disabled={scan.isPending || !s.reachable} onClick={() => scan.mutate()}>
-              <RefreshCwIcon className={`size-4 ${scan.isPending ? 'animate-spin' : ''}`} aria-hidden="true" />
-              Count now
-            </Button>
+            {canCount ? (
+              <Button size="sm" variant="secondary" disabled={scan.isPending || !s.reachable} onClick={() => scan.mutate()}>
+                <RefreshCwIcon className={`size-4 ${scan.isPending ? 'animate-spin' : ''}`} aria-hidden="true" />
+                Count now
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>

@@ -1,4 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMatch } from 'react-router'
 
 import {
   type Approved,
@@ -506,8 +507,29 @@ export function useCreateClaimCodes() {
   })
 }
 
+/**
+ * Customers see Data on a project's pages only, and get that project's view of each server; super
+ * admins get the whole server and the page filters it. Undefined until we know who's signed in.
+ */
+function useDataScope(): { ready: boolean; project: string | null } {
+  const superAdmin = useSuperAdmin()
+  const slug = useMatch({ path: '/p/:slug', end: false })?.params.slug
+  return { ready: superAdmin !== undefined, project: superAdmin === false ? (slug ?? null) : null }
+}
+
+/** One data view: Floor-wide for super admins, the project's own for customers. */
+function useScopedQuery<T>(key: readonly string[], all: () => Promise<T>, one: (slug: string) => Promise<T>, every: number) {
+  const { ready, project } = useDataScope()
+  return useQuery({
+    queryKey: project ? [...key, 'scoped', project] : key,
+    queryFn: () => (project ? one(project) : all()),
+    enabled: ready,
+    refetchInterval: every,
+  })
+}
+
 export function useDatabaseServer() {
-  return useQuery({ queryKey: keys.databases, queryFn: api.databaseServer, refetchInterval: 15_000 })
+  return useScopedQuery(keys.databases, api.databaseServer, api.projectDatabaseServer, 15_000)
 }
 
 /** One project's database and cache (null when it has none), for its settings. */
@@ -518,7 +540,7 @@ export function useProjectData(slug: string) {
 }
 
 export function useCacheServer() {
-  return useQuery({ queryKey: keys.caches, queryFn: api.cacheServer, refetchInterval: 15_000 })
+  return useScopedQuery(keys.caches, api.cacheServer, api.projectCacheServer, 15_000)
 }
 
 function useDataMutation<V, R>(key: readonly string[], fn: (vars: V) => Promise<R>) {
@@ -562,13 +584,14 @@ export function useRotateCachePassword() {
 }
 
 export function useKvNamespaces() {
-  return useQuery({ queryKey: keys.kv, queryFn: api.kvNamespaces, refetchInterval: 15_000 })
+  return useScopedQuery(keys.kv, api.kvNamespaces, api.projectKvNamespaces, 15_000)
 }
 
 export function useKvKeys(slug: string, prefix: string) {
   return useQuery({
     queryKey: keys.kvKeys(slug, prefix),
     queryFn: () => api.listKv(slug, { prefix, limit: 200 }),
+    enabled: !!slug,
   })
 }
 
@@ -577,7 +600,7 @@ export function useDeleteKv(slug: string) {
 }
 
 export function useBlobStore() {
-  return useQuery({ queryKey: keys.blobs, queryFn: api.blobStore, refetchInterval: 30_000 })
+  return useScopedQuery(keys.blobs, api.blobStore, api.projectBlobStore, 30_000)
 }
 
 export function useScanBlobs() {
@@ -592,6 +615,7 @@ export function useBlobObjects(slug: string, prefix: string) {
   return useQuery({
     queryKey: keys.blobObjects(slug, prefix),
     queryFn: () => api.listBlobs(slug, { prefix, limit: 200 }),
+    enabled: !!slug,
   })
 }
 
@@ -606,13 +630,14 @@ export function useSetBlobRules() {
 }
 
 export function useQueues() {
-  return useQuery({ queryKey: keys.queues, queryFn: api.queues, refetchInterval: 10_000 })
+  return useScopedQuery(keys.queues, api.queues, api.projectQueues, 10_000)
 }
 
 export function useJobs(slug: string, queue: string, state: JobState) {
   return useQuery({
     queryKey: keys.jobs(slug, queue, state),
     queryFn: () => api.listJobs(slug, queue, { state, limit: 100 }),
+    enabled: !!slug && !!queue,
   })
 }
 
@@ -625,7 +650,7 @@ export function useDeleteJob() {
 }
 
 export function useCron() {
-  return useQuery({ queryKey: keys.cron, queryFn: api.cron, refetchInterval: 15_000 })
+  return useScopedQuery(keys.cron, api.cron, api.projectCron, 15_000)
 }
 
 export function usePutCron() {
@@ -696,7 +721,7 @@ export function useSendCommand(slug: string, hw: string) {
 }
 
 export function useIngestRules() {
-  return useQuery({ queryKey: keys.ingest, queryFn: api.ingestRules, refetchInterval: 10_000 })
+  return useScopedQuery(keys.ingest, api.ingestRules, api.projectIngestRules, 10_000)
 }
 
 export function usePutIngestRule() {

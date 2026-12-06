@@ -1648,6 +1648,8 @@ export const api = {
       `/v1/projects/${enc(slug)}/rules/${enc(name)}/versions/${version}`,
     ),
   databaseServer: () => request<DatabaseServer>('GET', '/v1/databases'),
+  /** A customer's view: only that project's database, without Floor's server-wide figures. */
+  projectDatabaseServer: (slug: string) => request<DatabaseServer>('GET', `/v1/projects/${slug}/databases`),
   /** The project's database, or null when it has none. */
   database: (slug: string) => orNone(request<Database>('GET', `/v1/projects/${enc(slug)}/database`)),
   cache: (slug: string) => orNone(request<Cache>('GET', `/v1/projects/${enc(slug)}/cache`)),
@@ -1662,6 +1664,7 @@ export const api = {
   rotateDatabasePassword: (slug: string) =>
     request<Connection>('POST', `/v1/projects/${enc(slug)}/database/rotate-password`),
   cacheServer: () => request<CacheServer>('GET', '/v1/caches'),
+  projectCacheServer: (slug: string) => request<CacheServer>('GET', `/v1/projects/${slug}/caches`),
   createCache: (slug: string) => request<Cache>('POST', `/v1/projects/${enc(slug)}/cache`),
   deleteCache: (slug: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/cache?confirm=${enc(slug)}`),
@@ -1671,6 +1674,7 @@ export const api = {
     request<Connection>('POST', `/v1/projects/${enc(slug)}/cache/rotate-password`),
 
   kvNamespaces: () => request<KvNamespace[]>('GET', '/v1/kv'),
+  projectKvNamespaces: (slug: string) => request<KvNamespace[]>('GET', `/v1/projects/${slug}/kv-usage`),
   listKv: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
     request<KvPage>('GET', `/v1/projects/${enc(slug)}/kv${qs(params)}`),
   getKv: (slug: string, key: string) =>
@@ -1681,6 +1685,7 @@ export const api = {
     request<void>('DELETE', `/v1/projects/${enc(slug)}/kv/${encKey(key)}`),
 
   blobStore: () => request<BlobStore>('GET', '/v1/blobs'),
+  projectBlobStore: (slug: string) => request<BlobStore>('GET', `/v1/projects/${slug}/blob-store`),
   scanBlobs: () => request<BlobStore>('POST', '/v1/blobs/scan'),
   listBlobs: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
     request<BlobPage>('GET', `/v1/projects/${enc(slug)}/blobs${qs(params)}`),
@@ -1768,6 +1773,7 @@ export const api = {
   reconnectNumber: (id: string) => request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/reconnect`),
   relinkNumber: (id: string) => request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/relink`),
   ingestRules: () => request<IngestRule[]>('GET', '/v1/ingest'),
+  projectIngestRules: (slug: string) => request<IngestRule[]>('GET', `/v1/projects/${slug}/ingest`),
   putIngestRule: (slug: string, name: string, body: PutIngestRule) =>
     request<IngestRule>('PUT', `/v1/projects/${enc(slug)}/ingest/${enc(name)}`, body),
   deleteIngestRule: (slug: string, name: string) =>
@@ -1775,6 +1781,7 @@ export const api = {
   backups: () => request<BackupStatus>('GET', '/v1/backups'),
   startBackup: (kind?: 'full' | 'diff') => request<BackupRun>('POST', '/v1/backups', { kind }),
   queues: () => request<QueueStats[]>('GET', '/v1/queues'),
+  projectQueues: (slug: string) => request<QueueStats[]>('GET', `/v1/projects/${slug}/queues`),
   listJobs: (slug: string, queue: string, params: { state?: JobState; limit?: number } = {}) =>
     request<Job[]>('GET', `/v1/projects/${enc(slug)}/queues/${enc(queue)}/jobs${qs(params)}`),
   retryJob: (slug: string, id: string) =>
@@ -1782,6 +1789,8 @@ export const api = {
   deleteJob: (slug: string, id: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/jobs/${enc(id)}`),
   cron: () => request<CronOverview>('GET', '/v1/cron'),
+  projectCron: (slug: string) =>
+    request<CronEntry[]>('GET', `/v1/projects/${slug}/cron`).then((entries): CronOverview => ({ entries, platform: [] })),
   putCron: (slug: string, name: string, body: PutCron) =>
     request<CronEntry>('PUT', `/v1/projects/${enc(slug)}/cron/${enc(name)}`, body),
   runCron: (slug: string, name: string) =>
