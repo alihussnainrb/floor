@@ -72,28 +72,6 @@ services:
       MP_SMTP_AUTH_ALLOW_INSECURE: "1"
     ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
 
-  openwa:
-    <<: *restart
-    # WhatsApp sidecar (rmyndharis/OpenWA, MIT) on its Baileys engine. Floor drives it over REST
-    # and gets its signed webhooks; it is never exposed beyond this machine. Linked phones'
-    # credentials live in the openwa-data volume, so restarts don't need a re-link.
-    image: ghcr.io/rmyndharis/openwa:0.30.0
-    environment:
-      NODE_ENV: production
-      ENGINE_TYPE: baileys
-      # DEV ONLY: floord's key for this OpenWA (production sets its own via the environment).
-      API_MASTER_KEY: floor-dev-openwa-key-change-me-0000
-      ENABLE_SWAGGER: "true"
-      SERVE_DASHBOARD: "false"
-      AUTO_START_SESSIONS: "true"
-      # Floor paces sends and runs the warm-up itself.
-      SEND_PACING_ENABLED: "false"
-      # floord runs on the host in development (or as the floord service with --profile app).
-      SSRF_ALLOWED_HOSTS: host.docker.internal,floord
-    volumes:
-      - "openwa-data:/app/data"
-    ports: ["127.0.0.1:2785:2785"]
-
   mediamtx:
     <<: *restart
     image: bluenviron/mediamtx:1.21.2
@@ -143,10 +121,6 @@ services:
       FLOORD_NOTIFY__SMTP_URL: smtp://mailpit:1025
       FLOORD_NOTIFY__RELAY: Mailpit (dev)
       FLOORD_NOTIFY__ENFORCE_DNS: "false"
-      FLOORD_NOTIFY__WHATSAPP__OPENWA_URL: http://openwa:2785
-      FLOORD_NOTIFY__WHATSAPP__API_KEY: floor-dev-openwa-key-change-me-0000
-      FLOORD_NOTIFY__WHATSAPP__WEBHOOK_SECRET: floor-dev-openwa-webhook-secret-0000
-      FLOORD_NOTIFY__WHATSAPP__CALLBACK_URL: http://floord:8080/v1/whatsapp/openwa-events
       FLOORD_DATA__BLOB__PROVIDER: Garage
       FLOORD_DATA__BLOB__ENDPOINT: http://garage:3900
       FLOORD_DATA__BLOB__PUBLIC_ENDPOINT: http://127.0.0.1:3900
@@ -224,7 +198,6 @@ services:
 
 volumes:
   pgdata:
-  openwa-data:
   pgbackrest-repo:
   garage-meta:
   garage-data:

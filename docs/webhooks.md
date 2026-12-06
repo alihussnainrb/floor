@@ -1,8 +1,8 @@
 # Webhooks
 
 Floor tells a product's backend what happened by posting signed JSON to URLs the project
-registers. Device events go out today; incoming WhatsApp messages, message status and alerts use
-the same channel as those modules ship.
+registers. Device events, message status (`message.status`, see [messaging.md](messaging.md)) and
+alerts go out this way.
 
 ## Events
 

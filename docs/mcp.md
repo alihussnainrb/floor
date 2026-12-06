@@ -37,8 +37,8 @@ floor tokens create "Claude Code on my laptop" --scope read --days 90
 
 The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
 
-- **`read`** tokens may only `GET` and `HEAD`. Reading database and cache passwords, and
-  linking a WhatsApp number, count as writes.
+- **`read`** tokens may only `GET` and `HEAD`. Reading database and cache passwords counts as
+  a write.
 - **`write`** tokens may do whatever their operator can, except manage people: users, invites,
   access tokens and sign-in clients need a signed-in operator.
 - **Areas:** a token can be limited to some parts of Floor, each read or write. In the console,
@@ -54,7 +54,7 @@ The secret (`flp_…`) is shown once. Floor keeps only its SHA-256.
   | `deploys` | deployments, bundles, build-env, repos, deploy-variables, backends |
   | `data` | database, cache, kv, blobs, queues, jobs, cron, secrets, webhooks, realtime, ingest |
   | `devices` | devices, claim-codes, releases, signing-keys, media, mqtt |
-  | `messages` | messages, whatsapp, email, templates, ai, ocr |
+  | `messages` | messages, messaging (providers), email, templates, ai, ocr |
   | `maps` | maps |
   | `watch` | logs, metrics, alerts, audit |
   | `platform` | everything else: projects, settings, gateway, backups, users |

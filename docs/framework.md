@@ -201,9 +201,9 @@ pub async fn send(cx: Cx, job: Job<Receipt>) -> Result<()> { … }
 #[device(online, offline)]
 pub async fn presence(cx: Cx, ev: DeviceEvent) -> Result<()> { … }
 
-// on/whatsapp.rs
-#[event("message.received")]                          // the project's events, as its webhooks get them
-pub async fn whatsapp(cx: Cx, e: Event<Incoming>) -> Result<()> { … }
+// on/messages.rs
+#[event("message.status")]                            // the project's events, as its webhooks get them
+pub async fn status(cx: Cx, e: Event<StatusChange>) -> Result<()> { … }
 
 #[background]                                         // in the live version, until it's drained
 pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
@@ -217,8 +217,8 @@ pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
     project) and the body;
   - `MqttRaw` gives the bytes;
   - `Job<T>` gives the job's id, its attempt and its body;
-  - `Event<T>` gives an event's type and its data (`message.received`, `message.status`,
-    `device.*`, `alert.*`). floord hands each event the webhooks module emits to the
+  - `Event<T>` gives an event's type and its data (`message.status`, `device.*`,
+    `alert.*`). floord hands each event the webhooks module emits to the
     project's live backend too (`WebhooksState::listen`).
 - **Tick names** are the file and function: `jobs/sweep.rs`'s `sweep` is `sweep.sweep`.
 - **Cron:** a `#[cron]` schedule (five fields, or `@hourly`, `@daily`, `@weekly`, `@monthly`)
@@ -239,7 +239,7 @@ pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
 | `kv_get`, `kv_set`, `kv_delete`, `kv_get_json`, `kv_set_json` | the project's KV |
 | `enqueue(queue, &payload)`, `enqueue_after(…, delay)` | a job |
 | `secret(name)` | a project secret |
-| `notify(Notification::email(to).template("visit-approved").var("plate", p))` | an email, WhatsApp message (`Notification::whatsapp`) or push (`Notification::push`); Floor queues it and retries |
+| `notify(Notification::email(to).template("visit-approved").var("plate", p))` | an email, SMS (`Notification::sms`) or push (`Notification::push`), through the project's providers; Floor queues it and retries |
 | `upload_url(Upload::new(key, size).content_type(t))`, `download_url(key, expires)`, `delete_blob(key)` | the project's blob storage, through signed URLs the caller uses directly |
 | `device_info(hw)` | one of the project's devices: online, last seen, health, firmware |
 | `set_device_config(hw, set, &remove)` | its desired config, saved and published retained |

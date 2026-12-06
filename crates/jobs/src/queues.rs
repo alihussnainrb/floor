@@ -17,7 +17,7 @@ const MAX_WAIT_SECS: u32 = 20;
 const KEEP_DONE_DAYS: i32 = 7;
 const KEEP_FAILED_DAYS: i32 = 30;
 
-/// Lowercase letters, digits, `.`, `_`, `-`; 1-64 chars (e.g. `schedules`, `notify.whatsapp`).
+/// Lowercase letters, digits, `.`, `_`, `-`; 1-64 chars (e.g. `schedules`, `notify.sms`).
 pub fn check_name(what: &str, s: &str) -> Result<()> {
     let ok = (1..=64).contains(&s.len())
         && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -594,7 +594,7 @@ mod tests {
     fn names() {
         for ok in [
             "schedules",
-            "notify.whatsapp",
+            "notify.sms",
             "ota_rollout",
             "a",
             "2fa-codes",

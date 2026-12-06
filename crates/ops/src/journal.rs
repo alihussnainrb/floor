@@ -97,7 +97,7 @@ pub fn line_of(e: &Map<String, Value>) -> Option<LogLine> {
     let mut fields = BTreeMap::new();
     let mut message = msg.clone();
     let mut level = String::new();
-    // JSON lines (floord's own, OpenWA, most apps) keep their fields; their own message is the
+    // JSON lines (floord's own, most apps) keep their fields; their own message is the
     // line's text.
     if msg.starts_with('{')
         && let Ok(Value::Object(parsed)) = serde_json::from_str::<Value>(&msg)
@@ -211,11 +211,11 @@ mod tests {
     fn containers_and_priorities() {
         let l = line(json!({
             "MESSAGE": "{\"level\":\"WARN\",\"message\":\"session closed\",\"session\":\"main\"}",
-            "CONTAINER_NAME": "systemd-openwa",
+            "CONTAINER_NAME": "systemd-garage",
             "SYSLOG_IDENTIFIER": "conmon",
             "PRIORITY": "6",
         }));
-        assert_eq!(l.source, "openwa");
+        assert_eq!(l.source, "garage");
         assert_eq!(l.level, "warn");
         assert_eq!(l.fields["session"], "main");
         let p = line(

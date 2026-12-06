@@ -36,7 +36,7 @@ pub trait Services: Send + Sync + 'static {
     /// there's no realtime hub.
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>>;
 
-    /// The project's events as they happen: (`message.received`, its data as JSON). `None`
+    /// The project's events as they happen: (`message.status`, its data as JSON). `None`
     /// when nothing emits them.
     fn project_events(&self, _project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
         None

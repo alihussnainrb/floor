@@ -1,23 +1,21 @@
 //! Notify routes, mounted by floord under `/v1`.
 
-use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use floor::api::{
-    AddSuppression, CreateEmailDomain, CreateEmailSender, CreateWhatsappNumber, EmailDomain,
-    EmailOverview, EmailSender, Message, MessageDetail, MessageStats, NumberLink, PairingCode,
-    PauseNumber, PushToken, PutTemplate, RegisterPushToken, RequestPairingCode, SendMessage,
-    StartWarmup, Suppression, Template, TestTemplate, UpdateWhatsappNumber, WhatsappNumber,
+    AddSuppression, CreateEmailDomain, CreateEmailSender, EmailDomain, EmailOverview,
+    EmailSender, Message, MessageDetail, MessageProvider, MessageStats, MessagingOverview,
+    PushToken, PutProvider, PutTemplate, RegisterPushToken, SendMessage, Suppression, Template,
+    TestProvider, TestTemplate,
 };
 use floor_core::Result;
 use floor_identity::Principal;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{NotifyState, email, messages, push, templates, whatsapp};
+use crate::{NotifyState, email, messages, providers, push, templates};
 
 /// Operator routes; floord wraps them in `require_operator`.
 pub fn operator_router(state: NotifyState) -> Router {
@@ -38,26 +36,6 @@ pub fn operator_router(state: NotifyState) -> Router {
             get(list_suppressions).post(add_suppression),
         )
         .route("/email/suppressions/{address}", delete(remove_suppression))
-        .route("/whatsapp/numbers", get(numbers).post(add_number))
-        .route(
-            "/whatsapp/numbers/{id}",
-            get(number).patch(update_number).delete(remove_number),
-        )
-        .route("/whatsapp/numbers/{id}/link", get(link_number))
-        .route("/whatsapp/numbers/{id}/pairing-code", post(pairing_code))
-        .route("/whatsapp/numbers/{id}/relink", post(relink_number))
-        .route("/whatsapp/numbers/{id}/reconnect", post(reconnect_number))
-        .route("/whatsapp/numbers/{id}/warmup", post(start_warmup))
-        .route("/whatsapp/numbers/{id}/skip-warmup", post(skip_warmup))
-        .route("/whatsapp/numbers/{id}/pause", post(pause_number))
-        .with_state(state)
-}
-
-/// OpenWA's events. No bearer token: the HMAC signature is the check, so floord merges this
-/// outside the auth layers.
-pub fn public_router(state: NotifyState) -> Router {
-    Router::new()
-        .route("/whatsapp/openwa-events", post(openwa_events))
         .with_state(state)
 }
 
@@ -77,7 +55,16 @@ pub fn project_router(state: NotifyState) -> Router {
             "/projects/{slug}/templates/{name}/test",
             post(test_template),
         )
-        .route("/projects/{slug}/whatsapp/numbers", get(project_numbers))
+        .route("/projects/{slug}/messaging", get(messaging))
+        .route("/projects/{slug}/messaging/providers", post(add_provider))
+        .route(
+            "/projects/{slug}/messaging/providers/{id}",
+            axum::routing::patch(change_provider).delete(remove_provider),
+        )
+        .route(
+            "/projects/{slug}/messaging/providers/{id}/test",
+            post(test_provider),
+        )
         .route(
             "/projects/{slug}/push/tokens",
             get(push_tokens).put(register_push_token),
@@ -305,120 +292,50 @@ async fn test_template(
     ))
 }
 
-async fn numbers(State(s): State<NotifyState>) -> Result<Json<Vec<WhatsappNumber>>> {
-    Ok(Json(whatsapp::list(&s, None).await?))
-}
-
-async fn project_numbers(
+async fn messaging(
     State(s): State<NotifyState>,
     Path(slug): Path<String>,
-) -> Result<Json<Vec<WhatsappNumber>>> {
-    Ok(Json(whatsapp::list(&s, Some(&slug)).await?))
+) -> Result<Json<MessagingOverview>> {
+    Ok(Json(providers::overview(&s, &slug).await?))
 }
 
-async fn number(
-    State(s): State<NotifyState>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::get(&s, id).await?))
-}
-
-async fn add_number(
+async fn add_provider(
     State(s): State<NotifyState>,
     Extension(p): Extension<Principal>,
-    Json(body): Json<CreateWhatsappNumber>,
-) -> Result<(StatusCode, Json<WhatsappNumber>)> {
+    Path(slug): Path<String>,
+    Json(body): Json<PutProvider>,
+) -> Result<(StatusCode, Json<MessageProvider>)> {
     Ok((
         StatusCode::CREATED,
-        Json(whatsapp::create(&s, body, &p.actor()).await?),
+        Json(providers::create(&s, &slug, body, &p.actor()).await?),
     ))
 }
 
-async fn update_number(
+async fn change_provider(
     State(s): State<NotifyState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<UpdateWhatsappNumber>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::update(&s, id, body).await?))
+    Path((slug, id)): Path<(String, Uuid)>,
+    Json(body): Json<PutProvider>,
+) -> Result<Json<MessageProvider>> {
+    Ok(Json(providers::update(&s, &slug, id, body).await?))
 }
 
-async fn remove_number(
+async fn remove_provider(
     State(s): State<NotifyState>,
-    Extension(p): Extension<Principal>,
-    Path(id): Path<Uuid>,
+    Path((slug, id)): Path<(String, Uuid)>,
 ) -> Result<StatusCode> {
-    whatsapp::delete(&s, id, &p.actor()).await?;
+    providers::delete(&s, &slug, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn link_number(
-    State(s): State<NotifyState>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<NumberLink>> {
-    Ok(Json(whatsapp::link(&s, id).await?))
-}
-
-async fn pairing_code(
-    State(s): State<NotifyState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<RequestPairingCode>,
-) -> Result<Json<PairingCode>> {
-    Ok(Json(PairingCode {
-        code: whatsapp::pairing_code(&s, id, &body.phone).await?,
-    }))
-}
-
-async fn relink_number(
-    State(s): State<NotifyState>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::relink(&s, id).await?))
-}
-
-async fn reconnect_number(
-    State(s): State<NotifyState>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::reconnect(&s, id).await?))
-}
-
-async fn start_warmup(
-    State(s): State<NotifyState>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<StartWarmup>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::start_warmup(&s, id, body).await?))
-}
-
-async fn skip_warmup(
+async fn test_provider(
     State(s): State<NotifyState>,
     Extension(p): Extension<Principal>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::skip_warmup(&s, id, &p.actor()).await?))
-}
-
-async fn pause_number(
-    State(s): State<NotifyState>,
-    Extension(p): Extension<Principal>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<PauseNumber>,
-) -> Result<Json<WhatsappNumber>> {
+    Path((slug, id)): Path<(String, Uuid)>,
+    Json(body): Json<TestProvider>,
+) -> Result<Json<Message>> {
     Ok(Json(
-        whatsapp::pause(&s, id, body.paused, &p.actor()).await?,
+        providers::test(&s, &slug, id, &body.to, &p.actor()).await?,
     ))
-}
-
-async fn openwa_events(
-    State(s): State<NotifyState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Result<StatusCode> {
-    let sig = headers
-        .get("x-openwa-signature")
-        .and_then(|v| v.to_str().ok());
-    whatsapp::openwa_event(&s, sig, &body).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]

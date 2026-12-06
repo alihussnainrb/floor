@@ -4,7 +4,7 @@
 use axum::extract::State;
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
-use floor::api::{NumberStatus, OperatorInfo, PlatformSettings, ServiceStatus, SetAdminToken};
+use floor::api::{OperatorInfo, PlatformSettings, ServiceStatus, SetAdminToken};
 use floor_core::{Error, Result};
 use floor_identity::{IdentityState, Principal};
 use sqlx::PgPool;
@@ -22,10 +22,8 @@ pub struct SettingsState {
     pub blob: Option<String>,
     /// e.g. `Mailpit (dev)`.
     pub email: Option<String>,
-    pub openwa_url: Option<String>,
     /// Days of metrics kept.
     pub metrics_days: i32,
-    pub notify: floor_notify::NotifyState,
     pub media: Option<floor_media::MediaState>,
     pub ai: floor_ai::AiState,
     pub data: floor_data::DataState,
@@ -92,38 +90,6 @@ async fn services(s: &SettingsState) -> Vec<ServiceStatus> {
         Some(e) => service("Email relay", e.clone(), "ok", None),
         None => service("Email relay", "not set up (notify.smtp_url)", "off", None),
     });
-
-    match &s.openwa_url {
-        None => out.push(service(
-            "WhatsApp",
-            "not set up (notify.whatsapp)",
-            "off",
-            None,
-        )),
-        Some(url) => {
-            let numbers = floor_notify::whatsapp::list(&s.notify, None)
-                .await
-                .unwrap_or_default();
-            let down = numbers
-                .iter()
-                .filter(|n| {
-                    matches!(
-                        n.status,
-                        NumberStatus::Reconnecting
-                            | NumberStatus::Disconnected
-                            | NumberStatus::LoggedOut
-                    )
-                })
-                .count();
-            out.push(service(
-                "WhatsApp",
-                format!("OpenWA · {url}"),
-                if down == 0 { "ok" } else { "degraded" },
-                (down > 0)
-                    .then(|| format!("{down} session{} down", if down == 1 { "" } else { "s" })),
-            ));
-        }
-    }
 
     match &s.media {
         None => out.push(service("MediaMTX", "not set up (media)", "off", None)),

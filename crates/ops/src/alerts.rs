@@ -245,9 +245,9 @@ fn alert(r: AlertRow) -> Alert {
 fn recipients(s: &OpsState) -> Vec<String> {
     let a = &s.config.alerts;
     let mut out: Vec<String> = a
-        .whatsapp_to
+        .sms_to
         .iter()
-        .map(|n| format!("WhatsApp {n}"))
+        .map(|n| format!("SMS {n}"))
         .collect();
     out.extend(a.email_to.iter().map(|e| {
         if a.email_critical_only {
@@ -623,9 +623,9 @@ async fn message_ops(s: &OpsState, r: &AlertRule, fired: Vec<String>, resolved: 
     let critical = r.severity == AlertSeverity::Critical;
     let cfg = &s.config.alerts;
     let mut sends: Vec<(Channel, &String)> = cfg
-        .whatsapp_to
+        .sms_to
         .iter()
-        .map(|n| (Channel::Whatsapp, n))
+        .map(|n| (Channel::Sms, n))
         .collect();
     if critical || !cfg.email_critical_only {
         sends.extend(cfg.email_to.iter().map(|e| (Channel::Email, e)));

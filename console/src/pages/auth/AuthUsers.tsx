@@ -156,7 +156,7 @@ function InviteDialog({ slug, open, onOpenChange }: { slug: string; open: boolea
             {!password ? (
               <label className="flex items-center gap-2 text-[15px]">
                 <Checkbox checked={send} onCheckedChange={(v) => setSend(v === true)} />
-                Send the invite to their email or WhatsApp
+                Send the invite to their email or phone (SMS)
               </label>
             ) : null}
             {create.error ? (

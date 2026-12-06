@@ -9,6 +9,7 @@ import {
   authApi,
   type AuthSettings,
   type CreateAuthUser,
+  type PutProvider,
   type RedirectUrl,
   type UpdateAuthUser,
   api,
@@ -35,7 +36,6 @@ import {
   type CreateProject,
   type CreateWebhook,
   type PutTemplate,
-  type StartWarmup,
   type StartRollout,
   type AuditParams,
   type LogParams,
@@ -86,8 +86,7 @@ export const keys = {
   templates: ['messaging', 'templates'] as const,
   email: ['messaging', 'email'] as const,
   suppressions: ['messaging', 'suppressions'] as const,
-  numbers: ['messaging', 'numbers'] as const,
-  numberLink: (id: string) => ['messaging', 'numbers', id, 'link'] as const,
+  providers: (slug: string) => ['messaging', 'providers', slug] as const,
   deliveries: (status: string, project = '') => ['webhooks', 'deliveries', status, project] as const,
   delivery: (id: string) => ['webhooks', 'delivery', id] as const,
 }
@@ -883,66 +882,33 @@ export function useRemoveSuppression() {
   return useDataMutation(keys.messaging, (address: string) => api.removeSuppression(address))
 }
 
-export function useNumbers(enabled = true, project?: string) {
+export function useMessaging(slug: string) {
   return useQuery({
-    queryKey: project ? [...keys.numbers, 'project', project] : keys.numbers,
-    queryFn: () => api.numbers(project),
-    refetchInterval: 10_000,
-    enabled,
+    queryKey: keys.providers(slug),
+    queryFn: () => api.messaging(slug),
+    refetchInterval: 30_000,
+    enabled: !!slug,
   })
 }
 
-/** Polled while linking: the QR code changes about every 20 seconds. */
-export function useNumberLink(id: string | undefined, enabled: boolean) {
-  return useQuery({
-    queryKey: keys.numberLink(id ?? ''),
-    queryFn: () => api.numberLink(id ?? ''),
-    enabled: !!id && enabled,
-    refetchInterval: 3_000,
-  })
+export function useAddProvider() {
+  return useDataMutation(keys.messaging, (v: { slug: string; body: PutProvider }) => api.addProvider(v.slug, v.body))
 }
 
-export function useAddNumber() {
-  return useDataMutation(keys.messaging, (v: { label: string; project?: string; purpose: string; role: 'primary' | 'backup' }) =>
-    api.addNumber(v),
+export function useUpdateProvider() {
+  return useDataMutation(keys.messaging, (v: { slug: string; id: string; body: PutProvider }) =>
+    api.updateProvider(v.slug, v.id, v.body),
   )
 }
 
-export function useUpdateNumber() {
-  return useDataMutation(keys.messaging, (v: { id: string; body: Parameters<typeof api.updateNumber>[1] }) =>
-    api.updateNumber(v.id, v.body),
-  )
+export function useRemoveProvider() {
+  return useDataMutation(keys.messaging, (v: { slug: string; id: string }) => api.removeProvider(v.slug, v.id))
 }
 
-export function useRemoveNumber() {
-  return useDataMutation(keys.messaging, (id: string) => api.removeNumber(id))
-}
-
-export function usePairingCode() {
-  return useMutation({ mutationFn: (v: { id: string; phone: string }) => api.pairingCode(v.id, v.phone) })
-}
-
-export function useStartWarmup() {
-  return useDataMutation(keys.messaging, (v: { id: string; body: StartWarmup }) => api.startWarmup(v.id, v.body))
-}
-
-export function useNumberAction() {
-  return useDataMutation(
-    keys.messaging,
-    (v: { id: string; action: 'skip' | 'pause' | 'resume' | 'reconnect' | 'relink' }) => {
-      switch (v.action) {
-        case 'skip':
-          return api.skipWarmup(v.id)
-        case 'pause':
-          return api.pauseNumber(v.id, true)
-        case 'resume':
-          return api.pauseNumber(v.id, false)
-        case 'reconnect':
-          return api.reconnectNumber(v.id)
-        case 'relink':
-          return api.relinkNumber(v.id)
-      }
-    },
+/** A test send: its result shows in the dialog, and the provider's check refreshes. */
+export function useTestProvider() {
+  return useDataMutation(keys.messaging, (v: { slug: string; id: string; to: string }) =>
+    api.testProvider(v.slug, v.id, v.to),
   )
 }
 

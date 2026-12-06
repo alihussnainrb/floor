@@ -229,10 +229,12 @@ impl Default for DeploysSection {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct AlertsConfig {
-    /// The project whose WhatsApp numbers and email senders send them; unset: alerts show in
-    /// the console and go to webhooks only.
+    /// The project whose SMS and email providers send them; unset: alerts show in the console
+    /// and go to webhooks only.
     pub project: Option<String>,
-    pub whatsapp_to: Vec<String>,
+    /// Phone numbers, e.g. `+923335550188`. (`whatsapp_to`, from before SMS, still reads.)
+    #[serde(alias = "whatsapp_to")]
+    pub sms_to: Vec<String>,
     pub email_to: Vec<String>,
     pub email_critical_only: bool,
     #[serde(with = "humantime_serde")]
@@ -243,7 +245,7 @@ impl Default for AlertsConfig {
     fn default() -> Self {
         Self {
             project: None,
-            whatsapp_to: Vec::new(),
+            sms_to: Vec::new(),
             email_to: Vec::new(),
             email_critical_only: true,
             every: Duration::from_secs(30),
@@ -474,7 +476,7 @@ impl Default for MqttSection {
     }
 }
 
-/// Messaging: email through an SMTP relay.
+/// Messaging: Floor's SMTP relay (its own email and projects' built-in email) and Expo.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct NotifyConfig {
@@ -489,9 +491,10 @@ pub struct NotifyConfig {
     pub spf_include: Option<String>,
     /// Where DMARC reports go, for the suggested DMARC record.
     pub dmarc_rua: Option<String>,
-    /// WhatsApp through the OpenWA sidecar; unset turns WhatsApp off.
-    pub whatsapp: Option<WhatsappConfig>,
-    /// Push notifications through Expo; unset turns push off.
+    /// Emails a month each project may send through the relay before adding an email provider
+    /// of its own; 0 makes every project bring its own.
+    pub builtin_monthly: i64,
+    /// Floor's own Expo access, for projects without an Expo provider; unset: projects add one.
     pub push: Option<PushConfig>,
 }
 
@@ -507,17 +510,6 @@ fn default_expo_url() -> String {
     "https://exp.host".into()
 }
 
-#[derive(Debug, Deserialize)]
-pub struct WhatsappConfig {
-    /// OpenWA's API, e.g. `http://openwa:2785`.
-    pub openwa_url: String,
-    pub api_key: Redacted,
-    /// Signs OpenWA's webhooks to floord; 16 characters or more.
-    pub webhook_secret: Redacted,
-    /// floord's events URL as OpenWA reaches it, e.g. `http://floord:8080/v1/whatsapp/openwa-events`.
-    pub callback_url: String,
-}
-
 impl Default for NotifyConfig {
     fn default() -> Self {
         Self {
@@ -526,7 +518,7 @@ impl Default for NotifyConfig {
             enforce_dns: true,
             spf_include: None,
             dmarc_rua: None,
-            whatsapp: None,
+            builtin_monthly: 1000,
             push: None,
         }
     }

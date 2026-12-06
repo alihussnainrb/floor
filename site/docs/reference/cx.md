@@ -526,8 +526,8 @@ let Some(key) = cx.secret("EXCISE_API_KEY").await? else {
 pub async fn notify(&self, message: Notification) -> Result<Sent>
 ```
 
-Sends an email, a WhatsApp message or a push notification through Floor, which queues it and
-retries. Returns the message as Floor took it, usually with status `queued`. See
+Sends an email, an SMS or a push notification through the project's providers. Floor queues it
+and retries. Returns the message as Floor took it, usually with status `queued`. See
 [`Notification`](#notification) and [Messages](/docs/services/messages).
 
 ```rust
@@ -537,7 +537,7 @@ cx.notify(
         .var("plate", "LEB-4821"),
 )
 .await?;
-cx.notify(Notification::whatsapp("+923001234567").text("Gate 3 is open")).await?;
+cx.notify(Notification::sms("+923001234567").text("Gate 3 is open")).await?;
 ```
 
 ## Files
@@ -629,7 +629,7 @@ Floor adds to its answers are ignored.
 
 ```rust
 pub struct Notification {
-    /// `email`, `whatsapp` or `push`.
+    /// `email`, `sms` or `push`.
     pub channel: Option<String>,
     /// An address, a phone number (E.164) or a push token, as the channel needs.
     pub to: String,
@@ -648,14 +648,14 @@ pub struct Notification {
 }
 ```
 
-A message to send. Start with `email`, `whatsapp` or `push`, then give a template or a text.
+A message to send. Start with `email`, `sms` or `push`, then give a template or a text.
 Each builder method takes `self` and returns it.
 
 | Method | Sets |
 |---|---|
 | `Notification::email(to: impl Into<String>) -> Self` | an email to an address |
-| `Notification::whatsapp(to: impl Into<String>) -> Self` | a WhatsApp message to a phone number in E.164 |
-| `Notification::push(to: impl Into<String>) -> Self` | a push notification to a push token |
+| `Notification::sms(to: impl Into<String>) -> Self` | an SMS to a phone number with its country code (`+923001234567`) |
+| `Notification::push(to: impl Into<String>) -> Self` | a push notification to `user:<id>` or one device's push token |
 | `.template(name: impl Into<String>)` | the template to send |
 | `.var(name: impl Into<String>, value: impl Serialize)` | one template variable |
 | `.lang(lang: impl Into<String>)` | the template's language, `en` or `ur` |

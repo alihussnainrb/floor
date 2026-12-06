@@ -1,20 +1,25 @@
-//! Floor notify module: one message API for every channel, templates in English and Urdu, and
-//! a message log. Email goes through an SMTP relay (any provider: SES, Brevo, Zoho, …) and is
-//! DKIM-signed by Floor per sending domain; WhatsApp (OpenWA) joins in Phase 4c.
+//! Floor notify module: one message API for three channels (email, SMS and push), templates in
+//! any language, and a message log.
+//!
+//! Each project sends through providers it adds (see [`providers`]): SMTP, Resend, Amazon SES or
+//! Postmark for email; Twilio, Vonage or its own endpoint for SMS; Expo, Firebase or Apple for
+//! push. Without an email provider a project gets Floor's built-in email (Floor's SMTP relay,
+//! DKIM-signed by Floor per sending domain), a small monthly allowance for getting started.
 //!
 //! A product calls `POST /v1/projects/{slug}/messages`; Floor renders the template, queues the
-//! message and a worker sends it, retrying transient failures. Each status change reaches the
-//! product as a `message.status` webhook.
+//! message and a worker sends it through the main provider, then the backup, retrying transient
+//! failures. Each status change reaches the product as a `message.status` webhook.
 
+pub mod drivers;
 pub mod email;
 pub mod http;
 pub mod messages;
-pub mod openwa;
+pub mod providers;
 pub mod push;
 pub mod templates;
-pub mod whatsapp;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use floor_core::SecretBox;
 use floor_webhooks::WebhooksState;
@@ -23,13 +28,12 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 
 pub use push::PushConfig;
-pub use whatsapp::WhatsappConfig;
 
-/// How floord reaches its SMTP relay.
-#[derive(Debug, Clone, Default)]
+/// How floord reaches its SMTP relay, Floor's own and the built-in email's.
+#[derive(Debug, Clone)]
 pub struct EmailConfig {
     /// `smtps://user:pass@host:465`, `smtp://user:pass@host:587?tls=required`, or for
-    /// development `smtp://127.0.0.1:1025` (Mailpit). None turns email off.
+    /// development `smtp://127.0.0.1:1025` (Mailpit). None turns Floor's own email off.
     pub smtp_url: Option<String>,
     /// How the relay is described in the console, e.g. `Amazon SES · ap-southeast-1`.
     pub relay: String,
@@ -40,6 +44,22 @@ pub struct EmailConfig {
     pub spf_include: Option<String>,
     /// Where DMARC reports go, for the suggested DMARC record.
     pub dmarc_rua: Option<String>,
+    /// Emails a month each project may send through the relay before it adds a provider of its
+    /// own; 0 makes projects bring their own.
+    pub builtin_monthly: i64,
+}
+
+impl Default for EmailConfig {
+    fn default() -> Self {
+        Self {
+            smtp_url: None,
+            relay: String::new(),
+            enforce_dns: false,
+            spf_include: None,
+            dmarc_rua: None,
+            builtin_monthly: 1000,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -49,26 +69,31 @@ pub struct NotifyState {
     pub email: Arc<EmailConfig>,
     mailer: Option<AsyncSmtpTransport<Tokio1Executor>>,
     webhooks: Option<WebhooksState>,
-    /// OpenWA, when WhatsApp is configured.
-    whatsapp: Option<Arc<whatsapp::Whatsapp>>,
-    /// Expo, when push is configured.
+    /// Floor's own Expo access, for projects without an Expo provider.
     push: Option<Arc<push::Push>>,
-    /// Wake the email and WhatsApp senders when messages are queued.
+    /// Providers' APIs, at fixed public hosts.
+    http: reqwest::Client,
+    /// Projects' own endpoints: public addresses only, unless `allow_private`.
+    hook_http: reqwest::Client,
+    allow_private: bool,
+    tokens: Arc<drivers::Tokens>,
+    /// Wake the email and SMS sender, and the push sender, when messages are queued.
     wake: Arc<Notify>,
-    wa_wake: Arc<Notify>,
     push_wake: Arc<Notify>,
 }
 
 impl NotifyState {
-    pub fn new(
-        db: PgPool,
-        secrets: SecretBox,
-        email: EmailConfig,
-        whatsapp: Option<WhatsappConfig>,
-    ) -> anyhow::Result<Self> {
+    pub fn new(db: PgPool, secrets: SecretBox, email: EmailConfig) -> anyhow::Result<Self> {
         let mailer = match &email.smtp_url {
             Some(url) => Some(AsyncSmtpTransport::<Tokio1Executor>::from_url(url)?.build()),
             None => None,
+        };
+        let client = || {
+            reqwest::Client::builder()
+                .user_agent("Floor/1")
+                .timeout(Duration::from_secs(30))
+                .connect_timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
         };
         Ok(Self {
             db,
@@ -76,18 +101,30 @@ impl NotifyState {
             email: Arc::new(email),
             mailer,
             webhooks: None,
-            whatsapp: whatsapp
-                .map(whatsapp::Whatsapp::new)
-                .transpose()?
-                .map(Arc::new),
-            wake: Arc::default(),
-            wa_wake: Arc::default(),
             push: None,
+            http: client().build()?,
+            hook_http: client()
+                .dns_resolver(Arc::new(floor_core::net::PublicResolver))
+                .build()?,
+            allow_private: false,
+            tokens: drivers::new_tokens(),
+            wake: Arc::default(),
             push_wake: Arc::default(),
         })
     }
 
-    /// Send push notifications through Expo.
+    /// Let projects' SMTP servers and endpoints be on private networks (development).
+    pub fn allowing_private_endpoints(mut self) -> anyhow::Result<Self> {
+        self.allow_private = true;
+        self.hook_http = reqwest::Client::builder()
+            .user_agent("Floor/1")
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(self)
+    }
+
+    /// Floor's own Expo access, for projects that haven't added an Expo provider.
     pub fn with_push(mut self, cfg: PushConfig) -> anyhow::Result<Self> {
         self.push = Some(Arc::new(push::Push::new(cfg)?));
         Ok(self)
@@ -101,11 +138,10 @@ impl NotifyState {
 
     pub fn spawn_workers(&self) {
         if self.mailer.is_none() {
-            tracing::info!("notify.smtp_url not set: email is off (messages stay queued)");
+            tracing::info!("notify.smtp_url not set: Floor's own email and the built-in email are off");
         }
         messages::spawn(self.clone());
         email::spawn_checks(self.clone());
-        whatsapp::spawn(self.clone());
         push::spawn(self.clone());
     }
 }

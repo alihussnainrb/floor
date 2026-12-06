@@ -40,8 +40,8 @@ export interface NavGroup {
 
 /**
  * The project pages a customer can open: those that read only the project's own API
- * (`/v1/projects/{slug}/…`). WhatsApp and email (Floor's numbers and domains), maps and Sign-in
- * and access stay super admins' for now.
+ * (`/v1/projects/{slug}/…`). Email domains (Floor's relay), maps and access stay super admins'
+ * for now.
  */
 const CUSTOMER_PAGES = new Set([
   '',
@@ -60,6 +60,7 @@ const CUSTOMER_PAGES = new Set([
   '/auth/signups',
   '/auth/messages',
   '/auth/keys',
+  '/messages',
   '/messages/templates',
   '/messages/log',
   '/messages/webhooks',
@@ -135,10 +136,10 @@ function allProjectGroups(slug: string, root: string): NavGroup[] {
       label: 'Messages',
       icon: MessageSquareIcon,
       items: [
-        { label: 'WhatsApp', to: paths.whatsapp(slug), end: true },
+        { label: 'Providers', to: paths.providers(slug), end: true },
         { label: 'Templates', to: paths.templates(slug) },
         { label: 'Message log', to: paths.messageLog(slug) },
-        { label: 'Email', to: paths.email(slug) },
+        { label: 'Email domains', to: paths.email(slug) },
         { label: 'Webhooks', to: paths.webhooks(slug) },
       ],
     },

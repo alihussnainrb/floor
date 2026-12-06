@@ -5,7 +5,7 @@ description: "Run floord and Postgres on your own Linux server: install it with 
 
 By the end of this page Floor runs on your own server at your own hostname, the same Floor as the hosted one: the API and console, the MQTT broker, telemetry, rules, metrics, logs, alerts and the gateway with its TLS certificates. You need a Linux server you can reach over SSH and a hostname you can point at it.
 
-Floor runs **without Docker**. floord, Postgres, Valkey and MediaMTX are systemd services; the few container images left (WhatsApp, routes, product apps) run on Podman, which has no daemon. With nothing connected the whole server uses a few hundred MB of memory.
+Floor runs **without Docker**. floord, Postgres, Valkey and MediaMTX are systemd services; the few container images left (routes, files, product apps) run on Podman, which has no daemon. With nothing connected the whole server uses a few hundred MB of memory.
 
 ## 1. A server
 
@@ -37,7 +37,7 @@ It downloads Floor's newest release from [GitHub](https://github.com/alihussnain
 4. writes `/etc/floor/floord.toml` with your hostname, and runs Garage for the projects' files at `files.<your hostname>`;
 5. starts everything, and starts it again at boot. Postgres backs up to pgBackRest on the same machine until you point it elsewhere.
 
-Put other settings after `sudo` the same way: `FLOORD_VERSION=0.2.0` installs that version instead of the newest, `FLOOR_FILES_HOST` moves the files' hostname, `PUBLIC_IP` sets the address WebRTC viewers reach, and `FLOOR_WHATSAPP=1` runs WhatsApp. To look before installing, save the script and run it with `--dry-run`: it downloads and checks the release, then prints what it would run.
+Put other settings after `sudo` the same way: `FLOORD_VERSION=0.2.0` installs that version instead of the newest, `FLOOR_FILES_HOST` moves the files' hostname, and `PUBLIC_IP` sets the address WebRTC viewers reach. To look before installing, save the script and run it with `--dry-run`: it downloads and checks the release, then prints what it would run.
 
 ## 3. Email
 

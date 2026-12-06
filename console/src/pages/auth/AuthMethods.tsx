@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { Link } from 'react-router'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
@@ -8,6 +9,8 @@ import { Label } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { errorMessage } from '@/lib/api'
+import { paths } from '@/lib/paths'
+import { useMessaging } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 
@@ -97,6 +100,8 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 export function AuthMethods() {
   const { project, loading } = useScopedProject()
   const d = useSettingsDraft(project?.slug ?? '')
+  const messaging = useMessaging(project?.slug ?? '')
+  const sms = messaging.data?.providers.some((p) => p.channel === 'sms' && p.role !== 'off')
   if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
   const s = d.current
   if (d.saved.error) return <p className="text-destructive">{errorMessage(d.saved.error)}</p>
@@ -194,16 +199,23 @@ export function AuthMethods() {
           on={m.phone_code.on}
           onChange={(v) => d.change((x) => ((x.methods.phone_code.on = v), x))}
         >
-          <Pills
-            label="Send by"
-            value={m.phone_code.channel}
-            onChange={(v) => d.change((x) => ((x.methods.phone_code.channel = v), x))}
-            options={[
-              { value: 'whatsapp', label: 'WhatsApp' },
-              { value: 'sms', label: 'SMS', disabled: 'Floor has no SMS provider yet' },
-            ]}
-          />
-          <span className="ml-auto self-center text-[14px] text-subtle">From the project&apos;s numbers in Messages</span>
+          {messaging.data && !sms ? (
+            <p className="m-0 text-[14px] text-warning-ink">
+              Codes go by SMS, and this project has no SMS provider yet.{' '}
+              <Link to={paths.providers(project.slug)} className="font-medium">
+                Add one in Providers
+              </Link>{' '}
+              before saving.
+            </p>
+          ) : (
+            <span className="text-[14px] text-subtle">
+              By SMS, through the project&apos;s{' '}
+              <Link to={paths.providers(project.slug)} className="font-medium">
+                SMS provider
+              </Link>
+              . Codes last 10 minutes; 5 tries.
+            </span>
+          )}
         </Method>
       </Group>
 

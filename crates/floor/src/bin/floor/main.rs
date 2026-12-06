@@ -19,8 +19,8 @@ mod releases;
 mod settings;
 mod storage;
 mod tokens;
+mod providers;
 mod webhooks;
-mod whatsapp;
 
 use std::io::{IsTerminal, Read};
 
@@ -52,7 +52,7 @@ use crate::releases::ReleasesCmd;
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
 use crate::webhooks::WebhooksCmd;
-use crate::whatsapp::WhatsappCmd;
+use crate::providers::ProvidersCmd;
 
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]
@@ -148,7 +148,7 @@ enum Command {
     /// Signed callbacks to each project's backend: endpoints, the delivery log, redelivery.
     #[command(subcommand, alias = "webhook")]
     Webhooks(WebhooksCmd),
-    /// Send email, and read the message log.
+    /// Send email, SMS and push, and read the message log.
     #[command(subcommand, alias = "message")]
     Messages(MessagesCmd),
     /// Message templates in English and Urdu.
@@ -157,9 +157,10 @@ enum Command {
     /// Sending domains (SPF, DKIM, DMARC), sender addresses and the suppression list.
     #[command(subcommand)]
     Email(EmailCmd),
-    /// WhatsApp numbers linked through OpenWA: link phones, warm-up, pause, reconnect.
-    #[command(subcommand, alias = "wa")]
-    Whatsapp(WhatsappCmd),
+    /// The services a project sends email, SMS and push through: SMTP, Resend, SES, Postmark,
+    /// Twilio, Vonage, its own endpoint, Expo, Firebase, Apple.
+    #[command(subcommand, alias = "provider")]
+    Providers(ProvidersCmd),
     /// Expo push tokens registered by a project's app.
     #[command(subcommand)]
     Push(PushCmd),
@@ -338,7 +339,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Messages(cmd) => messaging::messages(&client, cmd, cli.json).await,
         Command::Templates(cmd) => messaging::templates(&client, cmd, cli.json).await,
         Command::Email(cmd) => messaging::email(&client, cmd, cli.json).await,
-        Command::Whatsapp(cmd) => whatsapp::whatsapp(&client, cmd, cli.json).await,
+        Command::Providers(cmd) => providers::providers(&client, cmd, cli.json).await,
         Command::Push(cmd) => push::push(&client, cmd, cli.json).await,
         Command::Gateway(cmd) => gateway::gateway(&client, cmd, cli.json).await,
         Command::Deploy(args) => {

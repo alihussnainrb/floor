@@ -221,20 +221,17 @@ struct Row {
 }
 
 pub fn channel(s: &str) -> Channel {
-    if s == "push" {
-        return Channel::Push;
-    }
-    if s == "whatsapp" {
-        Channel::Whatsapp
-    } else {
-        Channel::Email
+    match s {
+        "push" => Channel::Push,
+        "sms" => Channel::Sms,
+        _ => Channel::Email,
     }
 }
 
 pub fn channel_str(c: Channel) -> &'static str {
     match c {
         Channel::Email => "email",
-        Channel::Whatsapp => "whatsapp",
+        Channel::Sms => "sms",
         Channel::Push => "push",
     }
 }

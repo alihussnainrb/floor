@@ -46,7 +46,8 @@ import { MapLayersTab } from '@/pages/maps/MapLayersTab'
 import { MediaCameras } from '@/pages/media/MediaCameras'
 import { EmailTab } from '@/pages/messaging/EmailTab'
 import { MessageLogTab } from '@/pages/messaging/MessageLogTab'
-import { NumbersTab } from '@/pages/messaging/NumbersTab'
+import { ProvidersTab } from '@/pages/messaging/ProvidersTab'
+import { ProviderForm, ProviderNew } from '@/pages/messaging/ProviderPage'
 import { TemplatesTab } from '@/pages/messaging/TemplatesTab'
 import { NotFound } from '@/pages/NotFound'
 import { Onboard } from '@/pages/Onboard'
@@ -267,7 +268,10 @@ export function App() {
           <Route path="auth/signups" element={<AuthSignups />} />
           <Route path="auth/messages" element={<AuthMessages />} />
           <Route path="auth/keys" element={<AuthKeys />} />
-          <Route path="messages" element={<NumbersTab />} />
+          <Route path="messages" element={<ProvidersTab />} />
+          <Route path="messages/providers/new" element={<ProviderNew />} />
+          <Route path="messages/providers/new/:kind" element={<ProviderForm />} />
+          <Route path="messages/providers/:id" element={<ProviderForm />} />
           <Route path="messages/templates" element={<TemplatesTab />} />
           <Route path="messages/log" element={<MessageLogTab />} />
           <Route path="messages/email" element={<EmailTab />} />

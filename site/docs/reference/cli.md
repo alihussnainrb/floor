@@ -188,15 +188,15 @@ See [Devices and MQTT](/docs/services/devices-and-mqtt).
 
 | Command | |
 |---|---|
-| `floor messages send <project> --to <to> (--template <name> [--var name=value]… \| [--subject <s>] --text <t>) [--whatsapp \| --push] [--lang en\|ur]` | Send an email, WhatsApp message or push notification. |
+| `floor messages send <project> --to <to> (--template <name> [--var name=value]… \| [--subject <s>] --text <t>) [--sms \| --push] [--lang en\|ur]` | Send an email, SMS or push notification through the project's providers. |
 | `floor messages list [--project <slug>] [--status <status>]` | The message log, newest first. |
 | `floor messages show <id>` | One message with its timeline and bodies. |
 | `floor messages retry <id>` | Send a failed message again. |
 | `floor messages stats [--project <slug>]` | Counts by status over 30 days. |
 | `floor templates list \| show \| put \| test \| delete` | Message templates in English and Urdu. `put <project> <name> --file <json>` saves the next version. |
-| `floor email …` | Sending domains (SPF, DKIM, DMARC), sender addresses and the suppression list: `status`, `add-domain`, `check-domain`, `remove-domain`, `add-sender`, `remove-sender`, `suppressions`, `suppress`, `unsuppress`. |
-| `floor whatsapp …` | WhatsApp numbers: `numbers`, `add`, `link`, `warmup`, `skip-warmup`, `pause`, `resume`, `reconnect`, `relink`, `update`, `remove`. |
-| `floor push tokens \| register \| unregister <project>` | Expo push tokens registered by a project's app. |
+| `floor email …` | Floor's own relay: sending domains (SPF, DKIM, DMARC), sender addresses and the suppression list: `status`, `add-domain`, `check-domain`, `remove-domain`, `add-sender`, `remove-sender`, `suppressions`, `suppress`, `unsuppress`. |
+| `floor providers list \| add \| update \| test \| remove <project> …` | The services a project sends through: `add <project> <kind> [--set name=value]… [--secret <name>]… [--secret-file name=path]… [--role main\|backup\|off]`. Secrets are asked for or read from stdin. |
+| `floor push tokens \| register \| unregister <project>` | Push tokens (Expo, Firebase, Apple) registered by a project's app; `register … --kind expo\|fcm\|apns`. |
 | `floor webhooks …` | Signed callbacks: `list`, `add`, `update`, `remove`, `rotate-secret`, `test`, `deliveries`, `delivery`, `redeliver`, `redeliver-failed`, and `receive`, a local endpoint that checks signatures and prints each event. |
 
 See [Messages](/docs/services/messages).

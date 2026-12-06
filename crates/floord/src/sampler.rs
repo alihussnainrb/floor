@@ -1,19 +1,17 @@
-//! Every 30 s: floord's own metrics, the platform's state (device last-seen times, WhatsApp
-//! number sessions, camera bitrates, the last good backup) and the machine, written to floord's
-//! metrics store for alerts and charts. A device or number that goes away simply stops
-//! appearing.
+//! Every 30 s: floord's own metrics, the platform's state (device last-seen times, camera
+//! bitrates, the last good backup) and the machine, written to floord's metrics store for alerts
+//! and charts. A device that goes away simply stops appearing.
 
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use floor::api::{CameraStatus, DeviceStatus, NumberStatus};
+use floor::api::{CameraStatus, DeviceStatus};
 use metrics_exporter_prometheus::PrometheusHandle;
 
 pub struct Sources {
     pub ops: floor_ops::OpsState,
     pub metrics: PrometheusHandle,
     pub db: sqlx::PgPool,
-    pub notify: floor_notify::NotifyState,
     pub media: Option<floor_media::MediaState>,
     pub data: floor_data::DataState,
 }
@@ -89,39 +87,6 @@ async fn sample(src: &Sources) -> String {
             }
         }
         Err(e) => tracing::debug!(error = %e, "sampling devices failed"),
-    }
-
-    match floor_notify::whatsapp::list(&src.notify, None).await {
-        Ok(numbers) => {
-            help(
-                &mut out,
-                "floor_whatsapp_number_connected",
-                "1 while a linked WhatsApp number has its session, 0 when it dropped.",
-            );
-            for n in numbers
-                .iter()
-                .filter(|n| n.status != NumberStatus::PendingLink)
-            {
-                let connected = !matches!(
-                    n.status,
-                    NumberStatus::Reconnecting
-                        | NumberStatus::Disconnected
-                        | NumberStatus::LoggedOut
-                );
-                line(
-                    &mut out,
-                    "floor_whatsapp_number_connected",
-                    &[
-                        ("project", n.project.as_deref().unwrap_or("")),
-                        ("number", n.phone.as_deref().unwrap_or("")),
-                        ("label", &n.label),
-                        ("status", &snake(&n.status).replace('_', " ")),
-                    ],
-                    if connected { 1.0 } else { 0.0 },
-                );
-            }
-        }
-        Err(e) => tracing::debug!(error = %e, "sampling WhatsApp numbers failed"),
     }
 
     if let Some(media) = &src.media {

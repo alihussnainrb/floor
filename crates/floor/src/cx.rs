@@ -221,7 +221,7 @@ impl Cx {
         }
     }
 
-    /// Sends an email, a WhatsApp message or a push notification through Floor, which queues
+    /// Sends an email, an SMS or a push notification through Floor, which queues
     /// it and retries; see [`crate::Notification`].
     pub async fn notify(&self, message: crate::Notification) -> Result<crate::services::Sent> {
         let json = serde_json::to_string(&message)?;

@@ -7,16 +7,17 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// A message to send: an email, a WhatsApp message or a push notification. Start with
-/// [`Notification::email`], [`Notification::whatsapp`] or [`Notification::push`], then a template or a text.
+/// A message to send: an email, an SMS or a push notification, through the project's providers.
+/// Start with [`Notification::email`], [`Notification::sms`] or [`Notification::push`], then a
+/// template or a text.
 ///
 /// ```ignore
 /// cx.notify(Notification::email("ali@example.com").template("visit-approved").var("plate", "LEB-4821")).await?;
-/// cx.notify(Notification::whatsapp("+923001234567").text("Gate 3 is open")).await?;
+/// cx.notify(Notification::sms("+923001234567").text("Gate 3 is open")).await?;
 /// ```
 #[derive(floor_macros::Type, Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Notification {
-    /// `email`, `whatsapp` or `push`.
+    /// `email`, `sms` or `push`.
     pub channel: Option<String>,
     /// An address, a phone number (E.164) or a push token, as the channel needs.
     pub to: String,
@@ -56,8 +57,8 @@ impl Notification {
         Self::on("email", to)
     }
 
-    pub fn whatsapp(to: impl Into<String>) -> Self {
-        Self::on("whatsapp", to)
+    pub fn sms(to: impl Into<String>) -> Self {
+        Self::on("sms", to)
     }
 
     pub fn push(to: impl Into<String>) -> Self {
@@ -77,8 +78,8 @@ impl Notification {
         self
     }
 
-    /// The sender: an address on one of the project's email domains, or a WhatsApp number's
-    /// label. Floor's default sender when unset.
+    /// Email only: the sender's address (the provider's own when unset). SMS goes out from the
+    /// provider's number.
     pub fn from(mut self, from: impl Into<String>) -> Self {
         self.from = Some(from.into());
         self

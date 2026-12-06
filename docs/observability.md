@@ -12,8 +12,7 @@ through the API. The parts:
   ([server.md](server.md#logs)). A laptop without a journal shows no logs.
 - **Metrics** are floord's own. Every 30 s it samples:
   - its counters (API, gateway, MQTT, AI);
-  - the platform's state: device last-seen times, WhatsApp number sessions, camera bitrates,
-    the last good backup;
+  - the platform's state: device last-seen times, camera bitrates, the last good backup;
   - the machine, from `/proc` and the cgroup tree: CPU, memory, disk, network, and each
     systemd service's memory and CPU.
 
@@ -50,7 +49,7 @@ GET /v1/projects/{slug}/logs/hits?…
   refreshes them less often for longer ranges.
 - **Every line has a `source` and usually a `level`:**
   - `floord.<module>` for floord itself (`floord.webhooks`, `floord.http`);
-  - the service's name for containers (`openwa`, `mediamtx`, `postgres`).
+  - the service's name for containers (`valhalla`, `mediamtx`, `postgres`).
 - **Levels** are `error`, `warn`, `info` or `debug`. A service's level comes from its JSON, or
   the first level word in a plain-text line, or (from the journal) its priority.
 
@@ -72,11 +71,10 @@ far as the metrics are kept. Floor's own series:
 | `floor_ai_requests_total`, `floor_ai_tokens_total` | | AI |
 | `floor_device_last_seen_timestamp_seconds` | project, device, kind | When an approved device last sent anything |
 | `floor_devices` | project, state (`online`/`offline`) | Approved devices |
-| `floor_whatsapp_number_connected` | project, number, label, status | 1 while a linked number has its session |
 | `floor_camera_bitrate_kbps` | project, camera | Publishing cameras |
 | `floor_cameras` | project, status | Cameras by status |
 | `floor_backup_last_success_timestamp_seconds` | | The newest finished backup |
-| `floor_service_memory_bytes`, `floor_service_cpu_seconds_total` | service | Each systemd service (`floord`, `postgresql@17-main`, `openwa`, …) |
+| `floor_service_memory_bytes`, `floor_service_cpu_seconds_total` | service | Each systemd service (`floord`, `postgresql@17-main`, `mediamtx`, …) |
 | `node_cpu_seconds_total` | cpu, mode | The machine's CPU, as the node exporter names it |
 | `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_memory_Swap*_bytes` | | Memory |
 | `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` | device, mountpoint, fstype | ext4, xfs, btrfs and vfat disks |
@@ -118,7 +116,6 @@ fires, no false resolves. Rules that ship with Floor (turn them off; they can't 
 
 | Rule | Query | For | Severity |
 |---|---|---|---|
-| WhatsApp number disconnected | `floor_whatsapp_number_connected == 0` | 5 min | critical |
 | Device offline | `time() - floor_device_last_seen_timestamp_seconds > 900` | | warning |
 | Camera bitrate low | `floor_camera_bitrate_kbps < 300` | 10 min | warning |
 | API slow | p99 of `floor_http_request_duration_seconds` > 80 ms | 10 min | warning |
@@ -129,7 +126,7 @@ fires, no false resolves. Rules that ship with Floor (turn them off; they can't 
   `{{value_pct}}`.
 - **Who hears about it:** when an alert fires or resolves, Floor:
   - messages the ops recipients (rules with `notify_ops`) through the `[alerts]` project's
-    WhatsApp numbers and email senders, with email for critical alerts only by default;
+    SMS and email providers, with email for critical alerts only by default;
   - sends `alert.fired` / `alert.resolved` webhooks to the project in the series' `project`
     label (rules with `notify_webhook`).
 - **Acknowledge and silence:** acknowledging records who is on it. Silencing (1 minute to 1 week)
@@ -173,7 +170,7 @@ Actions read like the route: `releases.rollout.pause`, `workers.set`, `signing-k
 
 `GET /v1/settings` covers:
 - the version, uptime, server and database;
-- the services Floor reaches (blob storage, backups, email relay, WhatsApp, MediaMTX, AI) and
+- the services Floor reaches (blob storage, backups, email relay, MediaMTX, AI) and
   whether they answer, and whether metrics are being sampled and logs can be read;
 - the token signing keys;
 - the operators.
@@ -204,8 +201,8 @@ PUT /v1/settings/admin-token   {"enabled": false}
 metrics_days = 7                       # 1 to 90
 
 [alerts]
-project = "ops"                        # its WhatsApp numbers and email senders send alerts
-whatsapp_to = ["+923335550188"]
+project = "ops"                        # its SMS and email providers send alerts
+sms_to = ["+923335550188"]
 email_to = ["ops@example.com"]
 email_critical_only = true
 every = "30s"

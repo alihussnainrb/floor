@@ -152,18 +152,17 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             enforce_dns: cfg.notify.enforce_dns,
             spf_include: cfg.notify.spf_include.clone(),
             dmarc_rua: cfg.notify.dmarc_rua.clone(),
+            builtin_monthly: cfg.notify.builtin_monthly,
         },
-        cfg.notify
-            .whatsapp
-            .as_ref()
-            .map(|w| floor_notify::WhatsappConfig {
-                openwa_url: w.openwa_url.clone(),
-                api_key: w.api_key.expose().to_owned(),
-                webhook_secret: w.webhook_secret.expose().to_owned(),
-                callback_url: w.callback_url.clone(),
-            }),
     )?
     .with_webhooks(webhooks.clone());
+    // Projects' own SMTP servers and SMS endpoints may be on private networks only where
+    // webhooks may (development).
+    let notify = if cfg.webhooks.allow_private_endpoints {
+        notify.allowing_private_endpoints()?
+    } else {
+        notify
+    };
     let notify = match &cfg.notify.push {
         Some(p) => notify.with_push(floor_notify::PushConfig {
             expo_url: p.expo_url.clone(),
@@ -440,7 +439,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             metrics_days: cfg.observability.metrics_days,
             alerts: floor_ops::AlertsConfig {
                 project: cfg.alerts.project.clone(),
-                whatsapp_to: cfg.alerts.whatsapp_to.clone(),
+                sms_to: cfg.alerts.sms_to.clone(),
                 email_to: cfg.alerts.email_to.clone(),
                 email_critical_only: cfg.alerts.email_critical_only,
                 every: cfg.alerts.every,
@@ -455,7 +454,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         ops: ops.clone(),
         metrics,
         db: db.clone(),
-        notify: notify.clone(),
         media: cfg.media.is_some().then(|| media.clone()),
         data: data.clone(),
     });
@@ -474,9 +472,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             .smtp_url
             .as_ref()
             .map(|_| cfg.notify.relay.clone()),
-        openwa_url: cfg.notify.whatsapp.as_ref().map(|w| w.openwa_url.clone()),
         metrics_days: cfg.observability.metrics_days,
-        notify: notify.clone(),
         media: cfg.media.is_some().then(|| media.clone()),
         ai: ai.clone(),
         data: data.clone(),

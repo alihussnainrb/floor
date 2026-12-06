@@ -1,7 +1,7 @@
-//! `floor push`: the Expo push tokens a project's app registered, per person.
+//! `floor push`: the push tokens (Expo, Firebase, Apple) a project's app registered, per person.
 
 use clap::Subcommand;
-use floor::api::{PushToken, RegisterPushToken};
+use floor::api::{PushKind, PushToken, RegisterPushToken};
 use reqwest::Method;
 use time::format_description::well_known::Rfc3339;
 
@@ -19,10 +19,14 @@ pub enum PushCmd {
     /// Register a device by hand (products do this from their backend).
     Register {
         project: String,
-        /// The Expo push token, `ExponentPushToken[…]`.
-        /// (Named expo_token: `token` would clash with the CLI's own --token for signing in.)
-        #[arg(value_name = "EXPO_TOKEN")]
-        expo_token: String,
+        /// The device's push token: `ExponentPushToken[…]`, a Firebase registration token or
+        /// an APNs device token. (Named push_token: `token` would clash with the CLI's own
+        /// --token for signing in.)
+        #[arg(value_name = "PUSH_TOKEN")]
+        push_token: String,
+        /// expo, fcm or apns; guessed from the token when left out.
+        #[arg(long)]
+        kind: Option<String>,
         #[arg(long)]
         user: String,
         /// `ios`, `android` or `web`.
@@ -34,8 +38,8 @@ pub enum PushCmd {
     /// Forget a device.
     Unregister {
         project: String,
-        #[arg(value_name = "EXPO_TOKEN")]
-        expo_token: String,
+        #[arg(value_name = "PUSH_TOKEN")]
+        push_token: String,
     },
 }
 
@@ -50,11 +54,15 @@ pub async fn push(client: &Client, cmd: PushCmd, json: bool) -> anyhow::Result<(
             if json {
                 return print_json(&list);
             }
-            let rows: Vec<[String; 5]> = list
+            let rows: Vec<[String; 6]> = list
                 .iter()
                 .map(|t| {
                     [
                         t.user.clone(),
+                        serde_json::to_value(t.kind)
+                            .ok()
+                            .and_then(|v| v.as_str().map(str::to_owned))
+                            .unwrap_or_default(),
                         t.token.clone(),
                         format!(
                             "{}{}",
@@ -72,21 +80,29 @@ pub async fn push(client: &Client, cmd: PushCmd, json: bool) -> anyhow::Result<(
                     ]
                 })
                 .collect();
-            print_table(["USER", "TOKEN", "DEVICE", "LAST SEEN", "STATE"], &rows);
+            print_table(["USER", "KIND", "TOKEN", "DEVICE", "LAST SEEN", "STATE"], &rows);
         }
         PushCmd::Register {
             project,
-            expo_token: token,
+            push_token: token,
+            kind,
             user,
             platform,
             device,
         } => {
+            let kind = kind
+                .map(|k| {
+                    serde_json::from_value::<PushKind>(serde_json::Value::String(k.clone()))
+                        .map_err(|_| anyhow::anyhow!("--kind is expo, fcm or apns, not {k:?}"))
+                })
+                .transpose()?;
             let t: PushToken = client
                 .call(
                     Method::PUT,
                     &format!("/v1/projects/{project}/push/tokens"),
                     &RegisterPushToken {
                         token,
+                        kind,
                         user,
                         platform,
                         device,
@@ -100,7 +116,7 @@ pub async fn push(client: &Client, cmd: PushCmd, json: bool) -> anyhow::Result<(
         }
         PushCmd::Unregister {
             project,
-            expo_token: token,
+            push_token: token,
         } => {
             client
                 .no_content::<()>(

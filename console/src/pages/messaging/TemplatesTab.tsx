@@ -47,7 +47,7 @@ import { cn, formatDate } from '@/lib/utils'
 import { useForgetGone } from '@/lib/picked'
 
 function channelName(c: Channel) {
-  return c === 'email' ? 'Email' : c === 'push' ? 'Push' : 'WhatsApp'
+  return c === 'email' ? 'Email' : c === 'push' ? 'Push' : 'SMS'
 }
 
 const LANGS = [
@@ -127,27 +127,38 @@ function PushPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars
   )
 }
 
-/** The message as it shows in WhatsApp, from the sample values. */
-function WhatsappPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars: Record<string, string> }) {
+// GSM-7 letters fit 160 to an SMS (153 when split); anything else, like Urdu, 70 (67).
+const GSM = /^[@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà^{}\\[~\]|€]*$/
+
+function segments(text: string) {
+  const gsm = GSM.test(text)
+  const n = [...text].length
+  const one = gsm ? 160 : 70
+  const part = gsm ? 153 : 67
+  return { n, parts: n <= one ? 1 : Math.ceil(n / part), gsm }
+}
+
+/** The message as an SMS, from the sample values, with how many parts it takes. */
+function SmsPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars: Record<string, string> }) {
   const ur = lang === 'ur'
-  // The bubble's time: now, fixed when it first shows.
-  const [time] = useState(() =>
-    new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Karachi' }).format(new Date()),
-  )
+  const text = fill(c.text, vars)
+  const s = segments(text)
   return (
-    <div
-      lang={ur ? 'ur' : undefined}
-      dir={ur ? 'rtl' : undefined}
-      className={cn(
-        'max-w-[92%] self-end px-2.5 py-2 text-[14px] break-words whitespace-pre-wrap text-[#111B21]',
-        'bg-[#D9FDD3]',
-        ur ? 'rounded-[10px_10px_10px_2px] font-urdu text-[14px] leading-[2.1]' : 'rounded-[10px_10px_2px_10px]',
-      )}
-    >
-      {fill(c.text, vars) || '(empty)'}
-      <div dir="ltr" className="text-right font-sans text-[12px] text-subtle">
-        {time} ✓✓
+    <div className="flex flex-col gap-1.5">
+      <div
+        lang={ur ? 'ur' : undefined}
+        dir={ur ? 'rtl' : undefined}
+        className={cn(
+          'max-w-[92%] self-start bg-muted px-3 py-2 text-[14px] break-words whitespace-pre-wrap text-heading',
+          ur ? 'rounded-[14px_14px_14px_4px] font-urdu leading-[2.1]' : 'rounded-[14px_14px_14px_4px]',
+        )}
+      >
+        {text || '(empty)'}
       </div>
+      <span className="text-[13px] text-muted-foreground">
+        {s.n} characters · {s.parts} SMS{s.parts === 1 ? '' : ' parts'}
+        {s.gsm ? '' : ' (Unicode: 70 to an SMS)'}
+      </span>
     </div>
   )
 }
@@ -238,7 +249,7 @@ function LanguageEditor({
       ) : pushed ? (
         <PushPreview c={c} lang={code} vars={vars} />
       ) : (
-        <WhatsappPreview c={c} lang={code} vars={vars} />
+        <SmsPreview c={c} lang={code} vars={vars} />
       )}
     </div>
   )
@@ -602,7 +613,7 @@ function NewTemplateDialog({
   const scoped = useProjectSlug()
   const [chosen, setProject] = useState('')
   const project = scoped ?? chosen
-  const [channel, setChannel] = useState<Channel>('whatsapp')
+  const [channel, setChannel] = useState<Channel>('email')
   const [name, setName] = useState('')
   const [subject, setSubject] = useState('')
   const [text, setText] = useState('')
@@ -619,8 +630,8 @@ function NewTemplateDialog({
         body: {
           channel,
           description: '',
-          content: { en: channel === 'whatsapp' || !subject.trim() ? { text } : { subject, text } },
-          variables: markers(channel === 'whatsapp' ? '' : subject, text).map((n) => ({ name: n, required: true, sample: '' })),
+          content: { en: channel === 'sms' || !subject.trim() ? { text } : { subject, text } },
+          variables: markers(channel === 'sms' ? '' : subject, text).map((n) => ({ name: n, required: true, sample: '' })),
         },
       })
       .catch(() => null)
@@ -662,13 +673,13 @@ function NewTemplateDialog({
               value={channel}
               onValueChange={(v) => setChannel(v as Channel)}
               options={[
-                { value: 'whatsapp', label: 'WhatsApp' },
-                { value: 'push', label: 'Push notification' },
                 { value: 'email', label: 'Email' },
+                { value: 'sms', label: 'SMS' },
+                { value: 'push', label: 'Push notification' },
               ]}
             />
           </Field>
-          {channel !== 'whatsapp' ? (
+          {channel !== 'sms' ? (
             <Field label={channel === 'push' ? 'Title' : 'Subject'} htmlFor="nt-subject">
               <Input id="nt-subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Fault at {{device}}" />
             </Field>

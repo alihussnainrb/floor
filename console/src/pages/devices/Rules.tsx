@@ -106,7 +106,7 @@ function conditionText(def: RuleDefinition, unit?: string | null) {
 function actionTitle(a: RuleAction) {
   if (a.type === 'open_alert') return 'Open alert'
   if (a.type === 'notify') {
-    const ch = a.channel === 'whatsapp' ? 'WhatsApp' : a.channel === 'email' ? 'email' : 'push'
+    const ch = a.channel === 'sms' ? 'SMS' : a.channel === 'email' ? 'email' : 'push'
     return `Notify ${a.to} on ${ch}`
   }
   return 'Call webhooks'
@@ -865,8 +865,8 @@ function NodeEditor({
               value={a.channel}
               onValueChange={(v) => setAction({ ...a, channel: v as typeof a.channel })}
               options={[
-                { value: 'whatsapp', label: 'WhatsApp' },
                 { value: 'email', label: 'Email' },
+                { value: 'sms', label: 'SMS' },
                 { value: 'push', label: 'Push' },
               ]}
             />
@@ -1276,7 +1276,7 @@ function RuleView({ name }: { name: string }) {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem onSelect={() => addAction({ type: 'open_alert', title: '' })}>Open alert</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => addAction({ type: 'notify', channel: 'whatsapp', to: '' })}>
+                  <DropdownMenuItem onSelect={() => addAction({ type: 'notify', channel: 'email', to: '' })}>
                     Send a message
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => addAction({ type: 'webhook', event: 'rule.fired' })}>

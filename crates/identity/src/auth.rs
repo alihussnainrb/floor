@@ -163,15 +163,10 @@ pub enum Access {
 
 impl Access {
     /// What a request does. GETs that hand out write credentials (database and cache
-    /// passwords) or start something (a WhatsApp pairing) count as writes: a read-only token
-    /// mustn't get there.
+    /// passwords) count as writes: a read-only token mustn't get there.
     pub fn of_request(req: &Request) -> Self {
         let path = req.uri().path();
-        if path.ends_with("/database/connection")
-            || path.ends_with("/cache/connection")
-            || (path.starts_with("/v1/whatsapp/numbers/") || path.starts_with("/whatsapp/numbers/"))
-                && path.ends_with("/link")
-        {
+        if path.ends_with("/database/connection") || path.ends_with("/cache/connection") {
             return Self::Write;
         }
         Self::of(req.method())

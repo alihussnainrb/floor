@@ -470,7 +470,7 @@ async fn project_events_arrive_for_the_types_asked_for() {
         .unwrap();
     tx.send((
         "message.received".into(),
-        r#"{"channel":"whatsapp","text":"hi"}"#.into(),
+        r#"{"channel":"sms","text":"hi"}"#.into(),
     ))
     .unwrap();
     let Incoming::Trigger { trigger, .. } = next(&mut rx).await else {
@@ -480,7 +480,7 @@ async fn project_events_arrive_for_the_types_asked_for() {
         trigger,
         Trigger::Event {
             kind: "message.received".into(),
-            json: r#"{"channel":"whatsapp","text":"hi"}"#.into()
+            json: r#"{"channel":"sms","text":"hi"}"#.into()
         }
     );
     nothing(&mut rx).await;

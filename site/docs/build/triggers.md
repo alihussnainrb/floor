@@ -90,29 +90,35 @@ pub async fn presence(cx: Cx, ev: DeviceEvent) -> Result<()> {
 
 ## The project's events: `#[event]`
 
-The events a project's webhooks get also reach its backend: a WhatsApp message coming in, a
-message delivered or failed, an alert going off.
+The events a project's webhooks get also reach its backend: a message sent or failed, a device
+going offline, an alert going off.
 
 ```rust
-// on/whatsapp.rs: a guard texts "open gate-3" to the project's WhatsApp number.
+// on/failed.rs: an SMS to a guard didn't go, so email the site's office instead.
 use floor::prelude::*;
 
 #[derive(Deserialize)]
-pub struct Incoming {
-    pub from: String,
-    pub text: String,
+pub struct Status {
+    pub channel: String,
+    pub status: String,
+    pub to: String,
 }
 
-#[event("message.received")]
-pub async fn whatsapp(cx: Cx, e: Event<Incoming>) -> Result<()> {
-    if let Some(gate) = e.body.text.strip_prefix("open ") {
-        cx.command(gate, "open_gate", &serde_json::json!({ "by": e.body.from })).await?;
+#[event("message.status")]
+pub async fn failed(cx: Cx, e: Event<Status>) -> Result<()> {
+    if e.body.channel == "sms" && e.body.status == "failed" {
+        cx.notify(
+            Notification::email("office@example.com")
+                .subject("A text didn't reach a guard")
+                .text(format!("The SMS to {} failed.", e.body.to)),
+        )
+        .await?;
     }
     Ok(())
 }
 ```
 
-- **Types:** `message.received` (a WhatsApp message came in: `from`, `from_name`, `text`, `type`, `media`, `number`, `received_at`), `message.status` (one of the project's messages was sent, delivered, read or failed), `device.online`, `device.offline`, `device.command`, `alert.fired` and `alert.resolved`.
+- **Types:** `message.status` (one of the project's messages was sent, delivered or failed), `device.online`, `device.offline`, `device.command`, `alert.fired` and `alert.resolved`.
 - **Patterns:** an exact type, a prefix such as `"message.*"`, or `"*"`. `#[event]` with none takes every type.
 - **`Event<T>`** has `kind` (the type) and `body`, the event's data parsed into `T` (`serde_json::Value` by default). It's the same `data` a webhook's body carries.
 - **Every matching handler runs**, in turn. Events arrive while a version is live; one that comes during a swap waits for the next version, like other triggers.

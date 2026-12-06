@@ -2,7 +2,7 @@
 //!
 //! Each goes through Floor's messages in the project's name. A project that has a template
 //! named `auth_<kind>` (`auth_email_code`, `auth_confirm`, `auth_reset`, `auth_invite`, and
-//! `auth_phone_code` for WhatsApp) gets it, filled with `code`, `link`, `name` and `product`;
+//! `auth_phone_code` by SMS) gets it, filled with `code`, `link`, `name` and `product`;
 //! otherwise Floor's own wording is sent.
 
 use std::sync::{Arc, Mutex};
@@ -143,7 +143,7 @@ pub(crate) async fn send(s: &AuthState, project: &Project, m: Message<'_>) -> Re
             let template = m.kind.template();
             let channel_name = match m.channel {
                 Channel::Email => "email",
-                Channel::Whatsapp => "whatsapp",
+                Channel::Sms => "sms",
                 Channel::Push => {
                     return Err(Error::invalid("sign-in messages aren't push notifications"));
                 }

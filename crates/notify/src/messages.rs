@@ -1,5 +1,6 @@
-//! The message log and the sender: products queue messages, a worker hands them to the relay,
-//! retrying transient failures; every change is a `message.status` webhook.
+//! The message log and the sender: products queue messages, a worker hands them to the
+//! channel's main provider (then its backup, or Floor's relay for built-in email), retrying
+//! transient failures; every change is a `message.status` webhook.
 
 use std::error::Error as _;
 use std::time::Duration;
@@ -14,8 +15,10 @@ use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::drivers::{self, Failure};
 use crate::email::{self, Outgoing};
-use crate::{NotifyState, push, templates, whatsapp};
+use crate::providers::{self, Provider};
+use crate::{NotifyState, push, templates};
 
 /// Wait before attempt n+1 after a transient failure; 6 attempts over about 4 hours.
 const BACKOFF: [u64; 5] = [60, 300, 900, 3600, 10_800];
@@ -63,7 +66,9 @@ struct Row {
     next_attempt_at: Option<OffsetDateTime>,
     error: Option<String>,
     provider_ref: Option<String>,
-    number_id: Option<Uuid>,
+    project_id: Option<Uuid>,
+    provider: Option<String>,
+    builtin: bool,
     data: Option<Json<Value>>,
     events: Json<Vec<MessageEvent>>,
     created_at: OffsetDateTime,
@@ -97,7 +102,7 @@ impl Row {
             next_attempt_at: self.next_attempt_at,
             sent_by: self.sent_by.clone(),
             idempotency_key: self.idempotency_key.clone(),
-            number_id: self.number_id,
+            provider: self.provider.clone(),
             created_at: self.created_at,
             updated_at: self.updated_at,
             events: self.events.0.clone(),
@@ -108,8 +113,10 @@ impl Row {
 const SELECT: &str = "SELECT m.id, p.slug AS project, m.channel, m.direction, m.status, m.to_addr,
         m.from_addr, m.from_name, m.template, m.template_version, m.lang, m.subject, m.body_text,
         m.body_html, m.idempotency_key, m.sent_by, m.attempts, m.next_attempt_at, m.error,
-        m.provider_ref, m.number_id, m.data, m.events, m.created_at, m.updated_at
-     FROM notify.messages m LEFT JOIN core.projects p ON p.id = m.project_id";
+        m.provider_ref, m.project_id, pr.name AS provider, m.builtin, m.data, m.events,
+        m.created_at, m.updated_at
+     FROM notify.messages m LEFT JOIN core.projects p ON p.id = m.project_id
+     LEFT JOIN notify.providers pr ON pr.id = m.provider_id";
 
 async fn row(s: &NotifyState, id: Uuid) -> Result<Row> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE m.id = $1")))
@@ -132,51 +139,175 @@ pub async fn send(
         if key.is_empty() || key.len() > 200 {
             return Err(Error::invalid("idempotency_key is 1 to 200 characters"));
         }
-        let earlier: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM notify.messages WHERE project_id = $1 AND idempotency_key = $2",
-        )
-        .bind(project_id)
-        .bind(key)
-        .fetch_optional(&s.db)
-        .await?;
-        if let Some(id) = earlier {
+        if let Some(id) = earlier(s, project_id, key).await? {
             return Ok((row(s, id).await?.message(), false));
         }
     }
-    if input.channel == Some(Channel::Whatsapp) {
-        return send_whatsapp(s, slug, project_id, input, actor).await;
+    match input.channel.unwrap_or(Channel::Email) {
+        Channel::Push => send_push(s, slug, project_id, input, actor).await,
+        Channel::Sms => send_sms(s, slug, project_id, input, actor).await,
+        Channel::Email => send_email(s, slug, project_id, input, actor).await,
     }
-    if input.channel == Some(Channel::Push) {
-        return send_push(s, slug, project_id, input, actor).await;
-    }
-    let (to, _) = email::parse_address(&input.to)?;
+}
 
-    // A template, or a subject and text.
-    let (template, rendered) = match &input.template {
+async fn earlier(s: &NotifyState, project_id: Uuid, key: &str) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM notify.messages WHERE project_id = $1 AND idempotency_key = $2",
+    )
+    .bind(project_id)
+    .bind(key)
+    .fetch_optional(&s.db)
+    .await?)
+}
+
+/// A template of `channel`, rendered, or the text (and subject) sent.
+async fn content(
+    s: &NotifyState,
+    slug: &str,
+    input: &SendMessage,
+    channel: Channel,
+    need_subject: bool,
+) -> Result<(Option<(String, i32)>, templates::Rendered)> {
+    match &input.template {
         Some(name) => {
             let t = templates::get(s, slug, name).await?;
-            if t.channel != Channel::Email {
-                return Err(Error::invalid(format!("{name} is a WhatsApp template")));
+            if t.channel != channel {
+                return Err(Error::invalid(format!(
+                    "{name} is a{} {} template",
+                    if t.channel == Channel::Email { "n" } else { "" },
+                    templates::channel_str(t.channel)
+                )));
             }
             let r =
                 templates::render(&t.content, &t.variables, input.lang.as_deref(), &input.vars)?;
-            (Some((t.name, t.version)), r)
+            Ok((Some((t.name, t.version)), r))
         }
         None => {
             let subject = input.subject.clone().filter(|x| !x.trim().is_empty());
             let text = input.text.clone().filter(|x| !x.trim().is_empty());
-            let (Some(subject), Some(text)) = (subject, text) else {
+            let Some(text) = text else {
+                return Err(Error::invalid(if need_subject {
+                    "send a template, or a subject and text"
+                } else {
+                    "send a template, or text"
+                }));
+            };
+            if need_subject && subject.is_none() {
                 return Err(Error::invalid("send a template, or a subject and text"));
-            };
-            let r = templates::Rendered {
-                lang: input.lang.clone().unwrap_or_else(|| "en".into()),
-                subject: Some(subject),
-                text,
-                html: input.html.clone(),
-            };
-            (None, r)
+            }
+            Ok((
+                None,
+                templates::Rendered {
+                    lang: input.lang.clone().unwrap_or_else(|| "en".into()),
+                    subject,
+                    text,
+                    html: input.html.clone().filter(|_| channel == Channel::Email),
+                },
+            ))
         }
+    }
+}
+
+/// One outgoing message, as queued.
+struct Queued<'a> {
+    project_id: Uuid,
+    channel: Channel,
+    status: MessageStatus,
+    to: &'a str,
+    from: &'a str,
+    from_name: &'a str,
+    template: Option<(String, i32)>,
+    rendered: &'a templates::Rendered,
+    data: Option<&'a Value>,
+    idempotency_key: Option<&'a str>,
+    actor: &'a str,
+    error: Option<String>,
+    events: Value,
+    builtin: bool,
+}
+
+/// Put it in the log (and the queue, unless it already failed). None: the same idempotency key
+/// raced in from another request, whose message this returns.
+async fn insert(s: &NotifyState, q: Queued<'_>) -> Result<(Message, bool)> {
+    let id = Uuid::now_v7();
+    let inserted = sqlx::query(
+        "INSERT INTO notify.messages
+            (id, project_id, channel, status, to_addr, from_addr, from_name, template,
+             template_version, lang, subject, body_text, body_html, data, idempotency_key,
+             sent_by, next_attempt_at, error, events, builtin)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+                 CASE WHEN $4 = 'queued' THEN now() END, $17, $18, $19)
+         ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING",
+    )
+    .bind(id)
+    .bind(q.project_id)
+    .bind(templates::channel_str(q.channel))
+    .bind(status_str(q.status))
+    .bind(q.to)
+    .bind(q.from)
+    .bind(q.from_name)
+    .bind(q.template.as_ref().map(|t| t.0.clone()))
+    .bind(q.template.as_ref().map(|t| t.1))
+    .bind(&q.rendered.lang)
+    .bind(&q.rendered.subject)
+    .bind(&q.rendered.text)
+    .bind(&q.rendered.html)
+    .bind(q.data.map(Json))
+    .bind(q.idempotency_key)
+    .bind(q.actor)
+    .bind(&q.error)
+    .bind(Json(&q.events))
+    .bind(q.builtin)
+    .execute(&s.db)
+    .await?;
+    if inserted.rows_affected() == 0 {
+        let first = earlier(s, q.project_id, q.idempotency_key.unwrap_or_default())
+            .await?
+            .ok_or_else(|| Error::conflict("that idempotency key is being used right now"))?;
+        return Ok((row(s, first).await?.message(), false));
+    }
+    let message = row(s, id).await?.message();
+    match q.status {
+        MessageStatus::Failed => announce(s, &message),
+        _ if q.channel == Channel::Push => s.push_wake.notify_one(),
+        _ => s.wake.notify_one(),
+    }
+    Ok((message, true))
+}
+
+fn queued_event(key: Option<&String>) -> Value {
+    event(MessageStatus::Queued, key.map(|k| format!("idempotency key {k}")))
+}
+
+/// The sender an email goes out as through a provider: the address asked for when it's on the
+/// provider's domain, else the provider's own.
+fn provider_sender(p: &Provider, asked: Option<&str>) -> Result<(String, String)> {
+    let own = p.s("from_email");
+    let name = p.s("from_name");
+    let Some(asked) = asked else {
+        return Ok((own, name));
     };
+    let (address, asked_name) = email::parse_address(asked)?;
+    let domain = |a: &str| a.rsplit('@').next().unwrap_or_default().to_ascii_lowercase();
+    if domain(&address) != domain(&own) {
+        return Err(Error::invalid(format!(
+            "{address} isn't on {}'s domain ({}); send from an address there",
+            p.name,
+            domain(&own)
+        )));
+    }
+    Ok((address, if asked_name.is_empty() { name } else { asked_name }))
+}
+
+async fn send_email(
+    s: &NotifyState,
+    slug: &str,
+    project_id: Uuid,
+    input: SendMessage,
+    actor: &str,
+) -> Result<(Message, bool)> {
+    let (to, _) = email::parse_address(&input.to)?;
+    let (template, rendered) = content(s, slug, &input, Channel::Email, true).await?;
     if rendered
         .subject
         .as_deref()
@@ -194,78 +325,175 @@ pub async fn send(
             "the email is too large (256 KB of text, 1 MB of HTML)",
         ));
     }
-    let (from, from_name) = email::pick_sender(s, Some(project_id), input.from.as_deref()).await?;
+    // The project's own provider, or Floor's built-in email while it has none.
+    let routes = providers::route(s, project_id, Channel::Email).await?;
+    let builtin = routes.is_empty();
+    let (from, from_name) = match routes.first() {
+        Some(p) => provider_sender(p, input.from.as_deref())?,
+        None => {
+            providers::builtin_allowance(s, project_id).await?;
+            email::pick_sender(s, Some(project_id), input.from.as_deref()).await?
+        }
+    };
 
     let blocked = email::suppressed(s, &to).await?;
-    let (st, note, err) = match &blocked {
-        Some(reason) => (
-            MessageStatus::Failed,
-            Some(format!(
-                "not sent: {to} is on the suppression list ({reason})"
-            )),
-            Some(format!("{to} is on the suppression list ({reason})")),
-        ),
-        None => (MessageStatus::Queued, None, None),
+    let mut events = queued_event(input.idempotency_key.as_ref());
+    let (status, error) = match &blocked {
+        Some(reason) => {
+            let why = format!("{to} is on the suppression list ({reason})");
+            if let (Value::Array(a), Value::Array(b)) = (
+                &mut events,
+                event(MessageStatus::Failed, Some(format!("not sent: {why}"))),
+            ) {
+                a.extend(b);
+            }
+            (MessageStatus::Failed, Some(why))
+        }
+        None => (MessageStatus::Queued, None),
     };
-    let mut events = event(
-        MessageStatus::Queued,
-        input
-            .idempotency_key
-            .as_ref()
-            .map(|k| format!("idempotency key {k}")),
-    );
-    if blocked.is_some()
-        && let (Value::Array(a), Value::Array(b)) =
-            (&mut events, event(MessageStatus::Failed, note))
-    {
-        a.extend(b);
-    }
-    let id = Uuid::now_v7();
-    let inserted = sqlx::query(
-        "INSERT INTO notify.messages
-            (id, project_id, channel, status, to_addr, from_addr, from_name, template,
-             template_version, lang, subject, body_text, body_html, idempotency_key, sent_by,
-             next_attempt_at, error, events)
-         VALUES ($1, $2, 'email', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 CASE WHEN $3 = 'queued' THEN now() END, $15, $16)
-         ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING",
+    insert(
+        s,
+        Queued {
+            project_id,
+            channel: Channel::Email,
+            status,
+            to: &to,
+            from: &from,
+            from_name: &from_name,
+            template,
+            rendered: &rendered,
+            data: None,
+            idempotency_key: input.idempotency_key.as_deref(),
+            actor,
+            error,
+            events,
+            builtin,
+        },
     )
-    .bind(id)
-    .bind(project_id)
-    .bind(status_str(st))
-    .bind(&to)
-    .bind(&from)
-    .bind(&from_name)
-    .bind(template.as_ref().map(|t| t.0.clone()))
-    .bind(template.as_ref().map(|t| t.1))
-    .bind(&rendered.lang)
-    .bind(&rendered.subject)
-    .bind(&rendered.text)
-    .bind(&rendered.html)
-    .bind(&input.idempotency_key)
-    .bind(actor)
-    .bind(&err)
-    .bind(Json(&events))
-    .execute(&s.db)
+    .await
+}
+
+/// SMS is at most 10 parts of 160 characters (or 70 outside GSM's alphabet).
+const SMS_MAX_CHARS: usize = 1600;
+
+async fn send_sms(
+    s: &NotifyState,
+    slug: &str,
+    project_id: Uuid,
+    input: SendMessage,
+    actor: &str,
+) -> Result<(Message, bool)> {
+    let to = drivers::phone(&input.to)?;
+    if providers::route(s, project_id, Channel::Sms)
+        .await?
+        .is_empty()
+    {
+        return Err(Error::invalid(format!(
+            "{slug} has no SMS provider: add Twilio, Vonage or your own endpoint under \
+             Messages → Providers"
+        )));
+    }
+    let (template, rendered) = content(s, slug, &input, Channel::Sms, false).await?;
+    if rendered.text.chars().count() > SMS_MAX_CHARS {
+        return Err(Error::invalid(format!(
+            "an SMS is at most {SMS_MAX_CHARS} characters"
+        )));
+    }
+    insert(
+        s,
+        Queued {
+            project_id,
+            channel: Channel::Sms,
+            status: MessageStatus::Queued,
+            to: &to,
+            from: "",
+            from_name: "",
+            template,
+            rendered: &rendered,
+            data: None,
+            idempotency_key: input.idempotency_key.as_deref(),
+            actor,
+            error: None,
+            events: queued_event(input.idempotency_key.as_ref()),
+            builtin: false,
+        },
+    )
+    .await
+}
+
+/// Send a test through one provider now, whatever its role, and log it.
+pub(crate) async fn send_test(
+    s: &NotifyState,
+    slug: &str,
+    p: &Provider,
+    to: &str,
+    actor: &str,
+) -> Result<Message> {
+    let channel = p.kind.channel();
+    let product: Option<String> =
+        sqlx::query_scalar("SELECT name FROM core.projects WHERE id = $1")
+            .bind(p.project_id)
+            .fetch_optional(&s.db)
+            .await?;
+    let product = product.unwrap_or_else(|| slug.to_owned());
+    let text = match channel {
+        Channel::Email => format!(
+            "This is a test from Floor. {product} can send email through {}.",
+            p.name
+        ),
+        Channel::Sms => format!("Floor test: {product} can send SMS through {}.", p.name),
+        Channel::Push => format!("{product} can send push notifications through {}.", p.name),
+    };
+    let rendered = templates::Rendered {
+        lang: "en".into(),
+        subject: (channel != Channel::Sms).then(|| match channel {
+            Channel::Email => format!("Test email from {product}"),
+            _ => "Floor test".into(),
+        }),
+        text,
+        html: None,
+    };
+    let (to, from, from_name) = match channel {
+        Channel::Email => {
+            let (to, _) = email::parse_address(to)?;
+            let (from, name) = provider_sender(p, None)?;
+            (to, from, name)
+        }
+        Channel::Sms => (drivers::phone(to)?, String::new(), String::new()),
+        Channel::Push => {
+            push::check_recipient(s, p.project_id, to.trim()).await?;
+            (to.trim().to_owned(), String::new(), String::new())
+        }
+    };
+    let actor = format!("{actor} (test of {})", p.name);
+    let (m, _) = insert(
+        s,
+        Queued {
+            project_id: p.project_id,
+            channel,
+            // Sent now, below, rather than by the worker.
+            status: MessageStatus::Sending,
+            to: &to,
+            from: &from,
+            from_name: &from_name,
+            template: None,
+            rendered: &rendered,
+            data: None,
+            idempotency_key: None,
+            actor: &actor,
+            error: None,
+            events: event(MessageStatus::Queued, Some(format!("a test of {}", p.name))),
+            builtin: false,
+        },
+    )
     .await?;
-    if inserted.rows_affected() == 0 {
-        // The same key raced in from another request.
-        let earlier: Uuid = sqlx::query_scalar(
-            "SELECT id FROM notify.messages WHERE project_id = $1 AND idempotency_key = $2",
-        )
-        .bind(project_id)
-        .bind(&input.idempotency_key)
-        .fetch_one(&s.db)
-        .await?;
-        return Ok((row(s, earlier).await?.message(), false));
-    }
-    let message = row(s, id).await?.message();
-    if st == MessageStatus::Failed {
-        announce(s, &message);
+    if channel == Channel::Push {
+        push::send_now(s, m.id, Some(p)).await?;
     } else {
-        s.wake.notify_one();
+        let r = row(s, m.id).await?;
+        deliver(s, &r, std::slice::from_ref(p), false).await?;
     }
-    Ok((message, true))
+    Ok(row(s, m.id).await?.message())
 }
 
 /// Whether Floor itself can send email: SMTP is set, and Floor has a sender of its own (one
@@ -376,7 +604,7 @@ pub async fn send_platform_email(
     }
 }
 
-/// Queue a push notification for a person's devices (`user:<id>`) or one Expo token.
+/// Queue a push notification for a person's devices (`user:<id>`) or one token.
 async fn send_push(
     s: &NotifyState,
     slug: &str,
@@ -386,35 +614,7 @@ async fn send_push(
 ) -> Result<(Message, bool)> {
     let to = input.to.trim().to_owned();
     push::check_recipient(s, project_id, &to).await?;
-    let (template, rendered) = match &input.template {
-        Some(name) => {
-            let t = templates::get(s, slug, name).await?;
-            if t.channel != Channel::Push {
-                return Err(Error::invalid(format!("{name} isn't a push template")));
-            }
-            let r =
-                templates::render(&t.content, &t.variables, input.lang.as_deref(), &input.vars)?;
-            (Some((t.name, t.version)), r)
-        }
-        None => {
-            let Some(text) = input.text.clone().filter(|x| !x.trim().is_empty()) else {
-                return Err(Error::invalid(
-                    "send a template, or text (and a subject for the title)",
-                ));
-            };
-            let lang = input.lang.clone().unwrap_or_else(|| "en".into());
-            let subject = input.subject.clone().filter(|x| !x.trim().is_empty());
-            (
-                None,
-                templates::Rendered {
-                    lang,
-                    subject,
-                    text,
-                    html: None,
-                },
-            )
-        }
-    };
+    let (template, rendered) = content(s, slug, &input, Channel::Push, false).await?;
     let size = rendered.text.len()
         + rendered.subject.as_ref().map_or(0, String::len)
         + input.data.as_ref().map_or(0, |d| d.to_string().len());
@@ -426,133 +626,26 @@ async fn send_push(
     if input.data.as_ref().is_some_and(|d| !d.is_object()) {
         return Err(Error::invalid("data must be a JSON object"));
     }
-    let id = Uuid::now_v7();
-    let events = event(
-        MessageStatus::Queued,
-        input
-            .idempotency_key
-            .as_ref()
-            .map(|k| format!("idempotency key {k}")),
-    );
-    let inserted = sqlx::query(
-        "INSERT INTO notify.messages
-            (id, project_id, channel, status, to_addr, from_addr, template, template_version, lang,
-             subject, body_text, data, idempotency_key, sent_by, next_attempt_at, events)
-         VALUES ($1, $2, 'push', 'queued', $3, '', $4, $5, $6, $7, $8, $9, $10, $11, now(), $12)
-         ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING",
+    insert(
+        s,
+        Queued {
+            project_id,
+            channel: Channel::Push,
+            status: MessageStatus::Queued,
+            to: &to,
+            from: "",
+            from_name: "",
+            template,
+            rendered: &rendered,
+            data: input.data.as_ref(),
+            idempotency_key: input.idempotency_key.as_deref(),
+            actor,
+            error: None,
+            events: queued_event(input.idempotency_key.as_ref()),
+            builtin: false,
+        },
     )
-    .bind(id)
-    .bind(project_id)
-    .bind(&to)
-    .bind(template.as_ref().map(|t| t.0.clone()))
-    .bind(template.as_ref().map(|t| t.1))
-    .bind(&rendered.lang)
-    .bind(&rendered.subject)
-    .bind(&rendered.text)
-    .bind(input.data.as_ref().map(Json))
-    .bind(&input.idempotency_key)
-    .bind(actor)
-    .bind(Json(&events))
-    .execute(&s.db)
-    .await?;
-    if inserted.rows_affected() == 0 {
-        let earlier: Uuid = sqlx::query_scalar(
-            "SELECT id FROM notify.messages WHERE project_id = $1 AND idempotency_key = $2",
-        )
-        .bind(project_id)
-        .bind(&input.idempotency_key)
-        .fetch_one(&s.db)
-        .await?;
-        return Ok((row(s, earlier).await?.message(), false));
-    }
-    s.push_wake.notify_one();
-    Ok((row(s, id).await?.message(), true))
-}
-
-/// Queue a WhatsApp message; the sender picks the number when it goes out.
-async fn send_whatsapp(
-    s: &NotifyState,
-    slug: &str,
-    project_id: Uuid,
-    input: SendMessage,
-    actor: &str,
-) -> Result<(Message, bool)> {
-    let to = format!("+{}", whatsapp::normalize_phone(&input.to)?);
-    if !whatsapp::has_numbers(s, project_id).await? {
-        return Err(Error::invalid(format!(
-            "no WhatsApp number is assigned to {slug}; add one under Messaging → Numbers"
-        )));
-    }
-    let (template, rendered) = match &input.template {
-        Some(name) => {
-            let t = templates::get(s, slug, name).await?;
-            if t.channel != Channel::Whatsapp {
-                return Err(Error::invalid(format!("{name} is an email template")));
-            }
-            let r =
-                templates::render(&t.content, &t.variables, input.lang.as_deref(), &input.vars)?;
-            (Some((t.name, t.version)), r)
-        }
-        None => {
-            let Some(text) = input.text.clone().filter(|x| !x.trim().is_empty()) else {
-                return Err(Error::invalid("send a template, or text"));
-            };
-            let lang = input.lang.clone().unwrap_or_else(|| "en".into());
-            (
-                None,
-                templates::Rendered {
-                    lang,
-                    subject: None,
-                    text,
-                    html: None,
-                },
-            )
-        }
-    };
-    if rendered.text.chars().count() > 4096 {
-        return Err(Error::invalid(
-            "a WhatsApp message is at most 4,096 characters",
-        ));
-    }
-    let id = Uuid::now_v7();
-    let events = event(
-        MessageStatus::Queued,
-        input
-            .idempotency_key
-            .as_ref()
-            .map(|k| format!("idempotency key {k}")),
-    );
-    let inserted = sqlx::query(
-        "INSERT INTO notify.messages
-            (id, project_id, channel, status, to_addr, from_addr, template, template_version, lang,
-             body_text, idempotency_key, sent_by, next_attempt_at, events)
-         VALUES ($1, $2, 'whatsapp', 'queued', $3, '', $4, $5, $6, $7, $8, $9, now(), $10)
-         ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING",
-    )
-    .bind(id)
-    .bind(project_id)
-    .bind(&to)
-    .bind(template.as_ref().map(|t| t.0.clone()))
-    .bind(template.as_ref().map(|t| t.1))
-    .bind(&rendered.lang)
-    .bind(&rendered.text)
-    .bind(&input.idempotency_key)
-    .bind(actor)
-    .bind(Json(&events))
-    .execute(&s.db)
-    .await?;
-    if inserted.rows_affected() == 0 {
-        let earlier: Uuid = sqlx::query_scalar(
-            "SELECT id FROM notify.messages WHERE project_id = $1 AND idempotency_key = $2",
-        )
-        .bind(project_id)
-        .bind(&input.idempotency_key)
-        .fetch_one(&s.db)
-        .await?;
-        return Ok((row(s, earlier).await?.message(), false));
-    }
-    s.wa_wake.notify_one();
-    Ok((row(s, id).await?.message(), true))
+    .await
 }
 
 /// Tell the project's backend (`message.status`).
@@ -612,6 +705,196 @@ fn describe(e: &lettre::transport::smtp::Error) -> String {
 }
 
 async fn attempt(s: &NotifyState, r: Row) -> Result<()> {
+    let channel = templates::channel(&r.channel);
+    let Some(project_id) = r.project_id.filter(|_| !r.builtin) else {
+        return attempt_builtin(s, r).await;
+    };
+    let routes = providers::route(s, project_id, channel).await?;
+    if routes.is_empty() {
+        let why = format!(
+            "the project has no {} provider any more",
+            templates::channel_str(channel)
+        );
+        record(
+            s,
+            r.id,
+            MessageStatus::Failed,
+            Some(why.clone()),
+            None,
+            Some(why),
+            None,
+            false,
+        )
+        .await?;
+        return finish(s, r.id).await;
+    }
+    deliver(s, &r, &routes, true).await
+}
+
+/// The address an email goes out as through `p`: the message's when it's on the provider's
+/// domain (it was queued while that provider was the main one), else the provider's own.
+fn sender_for(p: &Provider, from: &str, from_name: &str) -> (String, String) {
+    let domain = |a: &str| a.rsplit('@').next().unwrap_or_default().to_ascii_lowercase();
+    let own = p.s("from_email");
+    if !from.is_empty() && domain(from) == domain(&own) {
+        (from.to_owned(), from_name.to_owned())
+    } else {
+        (own, p.s("from_name"))
+    }
+}
+
+/// Through each provider in turn until one takes it. A provider that can't be reached hands
+/// over to the next; one that refuses the message itself fails it. When the last can't be
+/// reached, `retry` puts the message back in the queue (the worker), else it fails now (a test).
+async fn deliver(s: &NotifyState, r: &Row, routes: &[Provider], retry: bool) -> Result<()> {
+    let channel = templates::channel(&r.channel);
+    let mut tried: Vec<String> = Vec::new();
+    for (i, p) in routes.iter().enumerate() {
+        let sent = match channel {
+            Channel::Email => {
+                let (from, from_name) = sender_for(p, &r.from_addr, &r.from_name);
+                drivers::send_email(
+                    s,
+                    p,
+                    &drivers::Email {
+                        id: r.id,
+                        from: &from,
+                        from_name: &from_name,
+                        to: &r.to_addr,
+                        subject: r.subject.as_deref().unwrap_or_default(),
+                        text: &r.body_text,
+                        html: r.body_html.as_deref(),
+                    },
+                )
+                .await
+            }
+            Channel::Sms => {
+                drivers::send_sms(
+                    s,
+                    p,
+                    &drivers::Sms {
+                        id: r.id,
+                        project: r.project.as_deref().unwrap_or_default(),
+                        to: &r.to_addr,
+                        text: &r.body_text,
+                    },
+                )
+                .await
+            }
+            Channel::Push => return Err(Error::Internal(anyhow::anyhow!("push goes through push::"))),
+        };
+        match sent {
+            Ok(a) => {
+                let note = if tried.is_empty() {
+                    a.note
+                } else {
+                    format!("{} (after {})", a.note, tried.join("; "))
+                };
+                return sent_through(s, r.id, p.id, note, a.reference).await;
+            }
+            Err(Failure::Transient(why)) => {
+                tried.push(format!("{}: {why}", p.name));
+                if i + 1 < routes.len() {
+                    continue;
+                }
+                let why = tried.join("; ");
+                if retry {
+                    return later(s, r, &why).await;
+                }
+                record(s, r.id, MessageStatus::Failed, Some(why.clone()), None, Some(why), None, true)
+                    .await?;
+            }
+            Err(Failure::Bounce(why)) => {
+                if channel == Channel::Email {
+                    email::suppress(s, &r.to_addr, "bounce", &why, &p.name).await?;
+                }
+                record(s, r.id, MessageStatus::Failed, Some(why.clone()), None, Some(why), None, true)
+                    .await?;
+            }
+            Err(Failure::Permanent(why) | Failure::Gone(why)) => {
+                let why = format!("{}: {why}", p.name);
+                record(s, r.id, MessageStatus::Failed, Some(why.clone()), None, Some(why), None, true)
+                    .await?;
+            }
+        }
+        return finish(s, r.id).await;
+    }
+    Ok(())
+}
+
+/// Sent: never let a failed write put it back in the queue (it would go out twice). Ride out a
+/// database blip instead.
+async fn sent_through(
+    s: &NotifyState,
+    id: Uuid,
+    provider: Uuid,
+    note: String,
+    reference: Option<String>,
+) -> Result<()> {
+    let mut tries = 0;
+    loop {
+        let done = sqlx::query(
+            "UPDATE notify.messages SET status = 'sent', next_attempt_at = NULL, error = NULL,
+                    provider_id = $2, provider_ref = coalesce($3, provider_ref), sent_at = now(),
+                    attempts = attempts + 1, events = events || $4, updated_at = now()
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(provider)
+        .bind(reference.as_ref().map(|p| p.chars().take(300).collect::<String>()))
+        .bind(Json(event(MessageStatus::Sent, Some(note.clone()))))
+        .execute(&s.db)
+        .await;
+        match done {
+            Ok(_) => return finish(s, id).await,
+            Err(e) if tries < 5 => {
+                tries += 1;
+                tracing::warn!(message = %id, error = %e, "recording a sent message failed; retrying");
+                tokio::time::sleep(Duration::from_secs(2u64 << tries)).await;
+            }
+            Err(e) => {
+                tracing::error!(message = %id, error = %e, "a sent message could not be recorded as sent");
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Back in the queue after a wait, or failed once it has had its attempts.
+async fn later(s: &NotifyState, r: &Row, why: &str) -> Result<()> {
+    let attempt_no = r.attempts + 1;
+    if attempt_no >= MAX_ATTEMPTS {
+        record(
+            s,
+            r.id,
+            MessageStatus::Failed,
+            Some(format!("gave up after {attempt_no} attempts: {why}")),
+            None,
+            Some(why.to_owned()),
+            None,
+            true,
+        )
+        .await?;
+        return finish(s, r.id).await;
+    }
+    let wait = BACKOFF[usize::try_from(attempt_no - 1)
+        .unwrap_or(0)
+        .min(BACKOFF.len() - 1)];
+    sqlx::query(
+        "UPDATE notify.messages SET status = 'queued', attempts = attempts + 1,
+                next_attempt_at = now() + make_interval(secs => $2), error = $3, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(r.id)
+    .bind(wait as f64)
+    .bind(why.chars().take(500).collect::<String>())
+    .execute(&s.db)
+    .await?;
+    Ok(())
+}
+
+/// A project's email through Floor's relay, or Floor's own.
+async fn attempt_builtin(s: &NotifyState, r: Row) -> Result<()> {
     let Some(mailer) = &s.mailer else {
         return Ok(());
     };
@@ -759,19 +1042,19 @@ pub(crate) async fn finish(s: &NotifyState, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Hand due email to the relay; returns how many were tried.
+/// Hand due email and SMS to their providers (or the relay); returns how many were tried.
+/// Built-in email waits while Floor has no relay.
 pub async fn run_due(s: &NotifyState) -> Result<usize> {
-    if s.mailer.is_none() {
-        return Ok(0);
-    }
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE notify.messages SET status = 'sending', updated_at = now()
          WHERE id IN (SELECT id FROM notify.messages
-                      WHERE status = 'queued' AND channel = 'email' AND next_attempt_at <= now()
+                      WHERE status = 'queued' AND channel IN ('email', 'sms')
+                        AND next_attempt_at <= now() AND (NOT builtin OR $2)
                       ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED)
          RETURNING id",
     )
     .bind(BATCH)
+    .bind(s.mailer.is_some())
     .fetch_all(&s.db)
     .await?;
     let n = ids.len();
@@ -803,8 +1086,8 @@ pub async fn run_due(s: &NotifyState) -> Result<usize> {
     Ok(n)
 }
 
-/// How long a message may wait to be sent (no number to send it from, its domain not passing
-/// SPF and DKIM): after that it would only arrive when it no longer means anything.
+/// How long a message may wait to be sent (no provider to send it through, its domain not
+/// passing SPF and DKIM): after that it would only arrive when it no longer means anything.
 pub const GIVE_UP_AFTER_HOURS: i32 = 48;
 
 async fn recover(s: &NotifyState) -> Result<()> {
@@ -938,7 +1221,9 @@ pub async fn retry(s: &NotifyState, slug: Option<&str>, id: Uuid, actor: &str) -
     if status(&r.status) != MessageStatus::Failed {
         return Err(Error::conflict("only failed messages can be retried"));
     }
-    if let Some(reason) = email::suppressed(s, &r.to_addr).await? {
+    if r.channel == "email"
+        && let Some(reason) = email::suppressed(s, &r.to_addr).await?
+    {
         return Err(Error::conflict(format!(
             "{} is on the suppression list ({reason}); remove it there first",
             r.to_addr
@@ -956,7 +1241,11 @@ pub async fn retry(s: &NotifyState, slug: Option<&str>, id: Uuid, actor: &str) -
     )))
     .execute(&s.db)
     .await?;
-    s.wake.notify_one();
+    if r.channel == "push" {
+        s.push_wake.notify_one();
+    } else {
+        s.wake.notify_one();
+    }
     Ok(row(s, id).await?.message())
 }
 

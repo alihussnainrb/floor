@@ -28,7 +28,7 @@
 #                   FLOOR_RELEASES_DIR  where releases are unpacked (the last 5 kept),
 #                                     default /var/lib/floor-releases, as floor-deploy's
 # install.sh reads the rest from the environment: FLOOR_HOST (needed the first time),
-# FLOOR_FILES_HOST, PUBLIC_IP, FLOOR_WHATSAPP. With sudo, set them after `sudo`, as above.
+# FLOOR_FILES_HOST, PUBLIC_IP. With sudo, set them after `sudo`, as above.
 set -eu
 
 repo="${FLOOR_REPO:-alihussnainrb/floor}"

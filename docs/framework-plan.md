@@ -36,7 +36,7 @@ Read from the three backends (`sac-floor` on its `floor` branch, `street-lights`
 | Auth | Better Auth + Floor OIDC; 4 roles; ~15 resources × actions | own HS256 JWTs; 3 roles, ~17 capabilities; org scoping checked at boot | own JWTs, ranked roles, wardens scoped to junctions; separate responder tokens |
 | Devices | MQTT client in the API: events → ingest under an advisory lock → decide → `open_gate`; retained config; OTA; JPEG previews at ~2 fps | MQTT client with a Redis leader lease; LoRa child pairing and keys; a separate ingest process | MQTT client feeding a 914-line signals service; separate ingest |
 | Realtime | own WebSocket: lane cards (JSON) and preview frames (binary) | own WebSocket, Redis pub/sub between replicas | socket.io rooms per junction, commands over the socket |
-| Background | `setInterval` every 2 s / 30 s / 12 h; OCR sweep; WhatsApp bot with an LLM | 60 s schedule loop container; alert evaluator; liveness sweep | **1 Hz** priority arbiter sending signed leases every 2 s; trip sweep |
+| Background | `setInterval` every 2 s / 30 s / 12 h; OCR sweep; a chat bot with an LLM | 60 s schedule loop container; alert evaluator; liveness sweep | **1 Hz** priority arbiter sending signed leases every 2 s; trip sweep |
 | Prod memory | `memory_mb = 512` for the one Bun process | API 200–300 MB (its deploy doc) | API, ingest and a 512 MB sim |
 
 What this means for the design:
@@ -69,7 +69,7 @@ What this means for the design:
 - **Everything around it in floord**: the gateway (TLS, routes, rate limits, path routing), the
   MQTT broker, device tokens and presence, config and commands with acks, ingest into Timescale,
   the realtime hub (`devices`, `mqtt:`, `app:` channels over SSE/WebSocket), job queues and cron,
-  webhooks, notify (email, WhatsApp, push), blob storage, AI and OCR, OIDC with ES256 tokens and
+  webhooks, notify (email, SMS, push), blob storage, AI and OCR, OIDC with ES256 tokens and
   JWKS, a Postgres database and role per project, `floor db migrate` (sqlx-style files), deploys
   from GitHub with environments.
 - **Wasm workers** (`crates/runtime`, Wasmtime 50, `wit/floor.wit`): small functions with KV,
@@ -322,7 +322,7 @@ and STS go away with no framework code.
 | `devices()`, `mqtt()` | desired config, commands with acks, presence, revoke; raw publish within the prefix | Floor link |
 | `kv()`, `blob()` | KV with TTLs (nonces, leases); presigned upload and download URLs | Floor link |
 | `queue()` | enqueue, delay | Floor link |
-| `notify()`, `ai()` | email, WhatsApp, push, templates; chat and OCR | Floor link |
+| `notify()`, `ai()` | email, SMS, push, templates; chat and OCR | Floor link |
 | `config()`, `secret()` | the environment's variables and secrets | Floor link at start |
 | `http()` | outbound HTTP to the hosts listed in `floor.toml` | a shared client |
 | `tracing` | log lines, spans per request and trigger | the journal |
@@ -545,11 +545,11 @@ accepted; the F-numbers are for this plan.
 | **F5 Dev loop** | **Built (2026-11-16, [framework.md](framework.md#floor-dev)):** `floor new` (a backend, and `route`, `job`, `mqtt` handlers), `floor dev` (polls the files, builds, rewrites the TS client, restarts with migrations, waits for `/_floor/health`, streams each request and trigger, `--web` for the dashboard), a dev link token per machine, the link over a WebSocket at `/v1/link` for a floord elsewhere, `<name>_dev` databases | an edit to a route answered in 3.2-3.4 s (build about 2.6 s) on the gate; Windows: the CLI and the framework build there, and their tests that need no database pass (2026-11-16) |
 | **F6 SAC on the framework** | a rewrite of SAC's backend, cut over one area at a time behind its hostname: the MQTT ingest and gate decision first, then directory, visits, devices, groups, edge API; Better Auth replaced by Floor OIDC; then the Bun process goes. **First slice built (2026-11-16, sac-floor branch `rust-backend`, `backend/`, `docs/rust-backend.md`):** the gate path. Edge events over MQTT or `POST /api/edge/events` become visits and decisions; it includes ingest, the same-road resolver, decisions, quota, charge, alerts and plate variants. `open_gate` goes out on `<hw>/cmd`, and lane cards on the `lanes` channel. It shares SAC's database, and Drizzle keeps the schema. The shared plate and access vectors pass, as do `access.test.ts`'s scenarios with Bun's answers. The framework gained `#[post(device)]` (Floor device tokens, `cx.device()`). **Second slice built (2026-11-16):** the device link: status, heartbeats, update reports, the retained config and update, open commands, and every HTTPS fallback. Bun's content-hash versions are kept, so a cutover restarts no pipeline, and what was sent is kept in Floor KV | SAC runs with no Bun process; memory and latency compared with F0 |
 | **F7 TS handlers** | **Taken out (2026-11-16): backends are Rust only for now; the code is in git at `9491978`.** It was built (2026-11-16, [framework.md](framework.md#typescript-handlers)):** `api/**/*.ts` in a V8 isolate (`deno_core` 0.413) on its own thread inside the backend, `floor:app` (`route`, `cx.db`, `publish`, `kv`, `can`, `HttpError`, `status`) with its calls run on the backend's runtime and pool, types stripped by `deno_ast` in the build step, routes and auth read from `route({…})`, `floor-app.d.ts` for editors, `floor new route --ts`; behind the `js`/`ts` features | in the notes sample a TS route and a Rust route share a table and a channel; the isolate costs ~19 MB idle (29.7 against 11.0 MB) and V8 ~49 MB of binary (56 against 6.7 MB) |
-| **F8 The rest of Floor, from Rust** | **Built (2026-11-16, [framework.md](framework.md#floor-through-cx), [engine.md](engine.md#calls)):** `cx.notify` (email, WhatsApp, push), `upload_url` / `download_url` / `delete_blob`, `device_info`, `set_device_config`, `chat` and `ocr` as Floor link calls into floord's modules; `#[cron]` (the live version's schedules become the project's cron entries `floor.<name>`, each run a job on `floor.cron.<name>`); `floor new job --cron`, `floor test`; the fake Floor answers them all; the framework crates at 0.2.0; the CLI and framework build on Windows | on a scratch floord the gate's nightly prune became a cron entry, ran as a job on the deployed backend (5.1 ms) and went with a version that dropped it; each new call reached its module |
+| **F8 The rest of Floor, from Rust** | **Built (2026-11-16, [framework.md](framework.md#floor-through-cx), [engine.md](engine.md#calls)):** `cx.notify` (every messaging channel), `upload_url` / `download_url` / `delete_blob`, `device_info`, `set_device_config`, `chat` and `ocr` as Floor link calls into floord's modules; `#[cron]` (the live version's schedules become the project's cron entries `floor.<name>`, each run a job on `floor.cron.<name>`); `floor new job --cron`, `floor test`; the fake Floor answers them all; the framework crates at 0.2.0; the CLI and framework build on Windows | on a scratch floord the gate's nightly prune became a cron entry, ran as a job on the deployed backend (5.1 ms) and went with a version that dropped it; each new call reached its module |
 | **Later** | street-lights (when 8c resumes) and STS (its arbiter as `#[background]`) rewritten on the framework; Hyperlight micro-VMs if the server gets KVM | |
 
 **The first product is SAC.** It's moving to Floor now and uses almost every Floor service
-(devices, MQTT, realtime, files, OCR, WhatsApp, AI, OIDC). Its hot path, an event leading to a
+(devices, MQTT, realtime, files, OCR, messaging, AI, OIDC). Its hot path, an event leading to a
 gate decision, shows what triggers delivered by floord are worth. Its dashboard already relies
 on a typed client, so it shows whether the generated one is good enough. Most of its Floor gaps
 disappear: a backend fed by floord never signs in to the broker, and path-mounted targets are

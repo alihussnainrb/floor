@@ -37,8 +37,8 @@ const KINDS: Kind[] = [
   {
     name: 'auth_phone_code',
     title: 'Phone code',
-    when: 'Sent by WhatsApp when they ask for a code',
-    channel: 'whatsapp',
+    when: 'Sent by SMS when they ask for a code',
+    channel: 'sms',
     subject: '',
     text: "{{code}} is your {{product}} code. It works for 10 minutes. Don't share it with anyone.",
     on: (s) => s.methods.phone_code.on,
@@ -94,7 +94,7 @@ function Editor({ slug, kind, saved }: { slug: string; kind: Kind; saved: Messag
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="m-0 text-[14px] text-subtle">
-          {email ? 'An email from the project’s own address' : 'A WhatsApp message from the project’s number'}, in English, and
+          {email ? 'An email from the project’s own address' : 'An SMS through the project’s SMS provider'}, in English, and
           in Urdu for people who chose it.
         </p>
         {email ? (

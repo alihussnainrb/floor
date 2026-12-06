@@ -15,7 +15,7 @@ async fn nightly(cx: Cx) -> Result<()> {
             .chat(Chat::new("Gate 3's relay is stuck").system("One line"))
             .await?;
         cx.notify(
-            Notification::whatsapp("+923001234567")
+            Notification::sms("+923001234567")
                 .template("gate-alert")
                 .var("gate", &gate.name)
                 .var("summary", &summary.text)
@@ -85,7 +85,7 @@ async fn cron_schedules_are_announced_and_run_as_jobs() {
 
     let sent = t.sent();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].channel.as_deref(), Some("whatsapp"));
+    assert_eq!(sent[0].channel.as_deref(), Some("sms"));
     assert_eq!(sent[0].template.as_deref(), Some("gate-alert"));
     assert_eq!(
         sent[0].vars["summary"],
@@ -145,14 +145,12 @@ fn floor_queues_are_reserved() {
     assert!(a.check().unwrap_err().contains("two cron handlers"));
 }
 
-/// A WhatsApp message comes in: answer it, and approve the gate it names.
-async fn whatsapp_in(cx: Cx, e: floor::Event<Value>) -> Result<()> {
-    let text = e.body["text"].as_str().unwrap_or_default();
-    if let Some(gate) = text.strip_prefix("approve ") {
+/// A gate asks to join: approve it, and text the installer who set it up.
+async fn gate_pending(cx: Cx, e: floor::Event<Value>) -> Result<()> {
+    if let Some(gate) = e.body["hardware_id"].as_str() {
         let d = cx.approve_device(gate, None).await?;
         cx.notify(
-            Notification::whatsapp(e.body["from"].as_str().unwrap_or_default())
-                .from("support")
+            Notification::sms(e.body["installer"].as_str().unwrap_or_default())
                 .text(format!("{} is {}", d.name, d.status)),
         )
         .await?;
@@ -192,22 +190,22 @@ async fn admin(cx: Cx) -> Result<Json<Value>> {
 #[tokio::test]
 async fn events_reach_event_handlers_and_admin_calls_reach_floor() {
     let mut a = App::new("admin", "0.1.0");
-    a.event(&["message.received"], whatsapp_in);
+    a.event(&["device.pending"], gate_pending);
     a.route(Method::GET, "/api/admin", Auth::SignedIn, admin);
     a.permissions(floor::Permissions::new(&[
         ("gates:open", &["guard", "warden"]),
         ("people:invite", &["warden"]),
     ]));
     assert!(a.triggers().contains(&TriggerSpec::Event {
-        patterns: vec!["message.received".into()],
+        patterns: vec!["device.pending".into()],
     }));
-    assert_eq!(a.describe()["events"], json!([["message.received"]]));
+    assert_eq!(a.describe()["events"], json!([["device.pending"]]));
 
     let t = TestApp::start(a).await;
     t.add_pending_device("gate-7");
     t.event(
-        "message.received",
-        json!({ "channel": "whatsapp", "from": "+923001234567", "text": "approve gate-7" }),
+        "device.pending",
+        json!({ "hardware_id": "gate-7", "installer": "+923001234567" }),
     )
     .await
     .unwrap();
@@ -216,7 +214,7 @@ async fn events_reach_event_handlers_and_admin_calls_reach_floor() {
     let sent = t.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].text.as_deref(), Some("gate-7 is active"));
-    assert_eq!(sent[0].from.as_deref(), Some("support"));
+    assert_eq!(sent[0].channel.as_deref(), Some("sms"));
 
     t.add_pending_device("gate-8");
     t.add_camera("gate-1-entry", "Gate 1 entry");

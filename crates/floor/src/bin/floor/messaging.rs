@@ -20,17 +20,18 @@ use crate::{print_json, print_table};
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)] // parsed once from the command line
 pub enum MessagesCmd {
-    /// Send an email, WhatsApp message or push notification: a template with variables, or
-    /// (a subject and) text.
+    /// Send an email, SMS or push notification: a template with variables, or (a subject and)
+    /// text. Goes through the project's providers (`floor providers`).
     Send {
         project: String,
-        /// An email address, or a phone number with --whatsapp.
+        /// An email address, or a phone number (`+…`) with --sms.
         #[arg(long)]
         to: String,
-        /// Send on WhatsApp instead of email.
+        /// Send an SMS instead of an email.
         #[arg(long, conflicts_with = "push")]
-        whatsapp: bool,
-        /// Send a push notification: --to user:<id> or an Expo push token; --subject is the title.
+        sms: bool,
+        /// Send a push notification: --to user:<id> or a device's push token; --subject is the
+        /// title.
         #[arg(long)]
         push: bool,
         /// Push only: JSON data for the app.
@@ -51,7 +52,7 @@ pub enum MessagesCmd {
         /// A file with the HTML body.
         #[arg(long)]
         html_file: Option<PathBuf>,
-        /// A sender address of the project; defaults to its first.
+        /// Email only: a sender address; defaults to the provider's (or the project's first).
         #[arg(long)]
         from: Option<String>,
         #[arg(long)]
@@ -61,7 +62,7 @@ pub enum MessagesCmd {
     List {
         #[arg(long)]
         project: Option<String>,
-        /// queued, sent, delivered, read, failed or received.
+        /// queued, sent, delivered or failed.
         #[arg(long)]
         status: Option<String>,
         #[arg(long, default_value_t = 50)]
@@ -208,7 +209,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
         MessagesCmd::Send {
             project,
             to,
-            whatsapp,
+            sms,
             push,
             data,
             template,
@@ -232,8 +233,8 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
                     Method::POST,
                     &format!("/v1/projects/{project}/messages"),
                     &SendMessage {
-                        channel: Some(if whatsapp {
-                            Channel::Whatsapp
+                        channel: Some(if sms {
+                            Channel::Sms
                         } else if push {
                             Channel::Push
                         } else {
@@ -307,12 +308,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             }
             println!("Sent by   {}", m.sent_by);
             if let Some(r) = &d.provider_ref {
-                let what = if m.channel == Channel::Whatsapp {
-                    "WhatsApp"
-                } else {
-                    "Relay"
-                };
-                println!("{what:<10}{r}");
+                println!("{:<10}{r}", m.provider.as_deref().unwrap_or("Relay"));
             }
             println!();
             for e in &m.events {

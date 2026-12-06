@@ -22,13 +22,11 @@ const FILTERS: { value: string; label: string; count: (s: MessageStats) => numbe
   { value: 'queued', label: 'Queued', count: (s) => s.queued },
   { value: 'sent', label: 'Sent', count: (s) => s.sent },
   { value: 'delivered', label: 'Delivered', count: (s) => s.delivered },
-  { value: 'read', label: 'Read', count: (s) => s.read },
   { value: 'failed', label: 'Failed', count: (s) => s.failed },
-  { value: 'received', label: 'Received', count: (s) => s.received },
 ]
 
 function channelLabel(m: Message) {
-  return m.channel === 'email' ? 'Email' : m.channel === 'push' ? 'Push' : 'WhatsApp'
+  return m.channel === 'email' ? 'Email' : m.channel === 'push' ? 'Push' : 'SMS'
 }
 
 /** "↑ sl_fault_alert · Urdu → crew@…" */
@@ -84,6 +82,10 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
         </dd>
         <dt className="text-muted-foreground">Sent by</dt>
         <dd className="m-0 break-words">{m.sent_by}</dd>
+        <dt className="text-muted-foreground">Through</dt>
+        <dd className="m-0 break-words">
+          {m.provider ?? (m.channel === 'email' ? 'Floor’s built-in email' : m.channel === 'push' ? 'Floor’s Expo access' : '—')}
+        </dd>
         {m.template ? (
           <>
             <dt className="text-muted-foreground">Template</dt>
@@ -111,7 +113,7 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
                 e.status === 'failed' ? 'text-destructive' : 'text-heading',
               )}
             >
-              {e.status === 'sent' && m.channel === 'email' ? 'Handed to the relay' : e.status.charAt(0).toUpperCase() + e.status.slice(1)}
+              {e.status === 'sent' ? `Handed to ${m.provider ?? (m.channel === 'email' ? 'the relay' : 'Expo')}` : e.status.charAt(0).toUpperCase() + e.status.slice(1)}
             </div>
             <div className="break-words text-muted-foreground">
               {formatClock(e.at)}
@@ -228,8 +230,8 @@ export function MessageLogTab() {
         title="Message log"
         description={
           scoped
-            ? 'Every message Floor queued, sent or received for this project. Kept 30 days.'
-            : 'Every WhatsApp and email message Floor queued, sent or received for a product. Kept 30 days.'
+            ? 'Every email, SMS and push message Floor queued or sent for this project. Kept 30 days.'
+            : 'Every email, SMS and push message Floor queued or sent for a product. Kept 30 days.'
         }
       />
 

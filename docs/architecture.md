@@ -19,15 +19,15 @@ Products stay on their current servers until Floor is ready for them, then move 
                 │  media · notify                                │
                 └──┬──────┬──────┬───────┬──────┬───────┬───────┘
                    │      │      │       │      │       │
-              Postgres  Valkey  MediaMTX  OpenWA  S3 (R2 / Garage)
-            (Timescale,                            │
+              Postgres  Valkey  MediaMTX  Valhalla  S3 (R2 / Garage)
+            (Timescale,                              │
              PostGIS,          ai worker (Rust + ONNX)
              pgvector)
 ```
 
 - **floord** holds every Floor module in one process, which keeps memory small (about
   100–200 MB) and deploys simple.
-- **Reused daemons**: Postgres, Valkey, MediaMTX and OpenWA. (EMQX and Photon were replaced by
+- **Reused daemons**: Postgres, Valkey, MediaMTX and Valhalla. (EMQX and Photon were replaced by
   an MQTT broker and place search inside floord, which uses about 80 MB idle; see
   [mqtt.md](mqtt.md) and [maps.md](maps.md).) Floor wraps each with a Rust
   control plane instead of rewriting it.
@@ -62,8 +62,7 @@ Each module owns one Postgres schema in Floor's own database (`core`, `identity`
 | Users and login | Accounts, passwords, MFA, sessions, SSO, invites and resets, API keys, service accounts, signing keys (JWKS) | Domain permissions (which junctions a warden sees, which person a SAC user is) |
 | Edge devices | Registry, claim and onboarding, device keys and tokens, MQTT/MediaMTX auth, config, commands, presence and health | Device app logic; what the telemetry means |
 | Firmware and model updates | Artifact storage, signature check, channels, staged rollout, per-device status | Building and signing firmware in CI; the install mechanism on the device |
-| Email | Sending, templates, queue and retries, bounce list | What to send and when |
-| WhatsApp | Numbers, onboarding, OpenWA sessions, pacing, send/receive, message log | Conversation and bot logic |
+| Email, SMS and push | Each project's providers (main and backup), built-in email, templates, queue and retries, bounce list, push devices, message log | What to send and when; its accounts with the providers |
 
 ## Identity (`identity`, Phase 1)
 
@@ -171,61 +170,34 @@ One API for every channel:
 ```
 POST /v1/projects/{project}/messages
 {
-  "channel": "whatsapp" | "email",
-  "to": "+923001234567",
-  "text": "…" | "template": { "name": "visitor_pass", "vars": { … } } | "media": { … },
+  "channel": "email" | "sms" | "push",
+  "to": "ops@example.com" | "+923001234567" | "user:42",
+  "template": "visitor_pass", "vars": { … }   (or "subject" and "text"),
   "idempotency_key": "…"
 }
 → 202 { "id": "…", "status": "queued" }
 ```
 
-Floor queues the message, sends it, and tracks it through
-`queued → sent → delivered → read`, or `failed`. Products get status changes as
-`message.status` webhooks and inbound messages as `message.received`.
+Floor queues the message and sends it through the project's **provider** for the channel:
 
-### WhatsApp through OpenWA
+- **Email**: SMTP, Resend, Amazon SES or Postmark. A project without one sends through Floor's
+  own SMTP relay (`lettre`), from Floor's sending domain, up to a monthly allowance.
+- **SMS**: Twilio, Vonage, or the project's own HTTPS endpoint (signed JSON).
+- **Push**: Expo, Firebase Cloud Messaging or Apple, by the kind of each device's token.
 
-OpenWA runs as an internal sidecar on its Baileys engine (about 30–80 MB per connected number).
-It is never exposed to the internet. Floor drives it through its REST API and receives its
-HMAC-signed webhooks.
-
-**Number onboarding** (Floor console, or a product through the API):
-
-1. "Add number": choose the project, a label and the purpose (alerts, OTP, bot).
-2. Floor creates an OpenWA session and shows the QR code or pairing code live in the console.
-3. The phone owner links it under WhatsApp → Linked devices.
-4. The number moves through its lifecycle:
-
-```
-pending_link → connected → warming → active
-                              │         │
-                              └─────────┴──→ disconnected (auto-reconnect, alert)
-                                        └──→ logged_out / banned (alert, fail over to backup)
-```
-
-- **Warming**: the daily send cap starts low and ramps up over about two weeks.
-- **Pacing**: random gaps between sends per number, and per-recipient limits.
-- **Backup numbers**: a project can have a primary and backups; Floor fails over when the
-  primary is banned or logged out.
-- **Session state** (Baileys credentials) is persisted and backed up, so restarts don't need a
-  re-link.
-
-**Receiving**: OpenWA → Floor (signature checked) → the project that owns the number →
-`message.received` webhook. Inbound media is stored in object storage and handed over as a
-short-lived URL.
-
-**Risk**: unofficial clients break WhatsApp's terms, so numbers can be banned. Dedicated
-numbers, warm-up, pacing, opted-in recipients and backup numbers keep that risk down. Products
-only see Floor's API, so OpenWA can later be swapped (for a Rust client or Meta's official API)
-without product changes.
+Email and SMS go through the channel's main provider, then its backup when the main can't be
+reached. Settings are stored as JSON; secrets are sealed under the master key and never
+returned. A message moves `queued → sent` (push: `→ delivered`), or `failed`, and products get
+each change as a `message.status` webhook ([docs/messaging.md](messaging.md),
+[docs/push.md](push.md)).
 
 ### Email
 
-- Sent through an SMTP relay (`lettre`), so the provider can be swapped (SES, Brevo, Zoho, …).
-- Each project gets its own sender domain with SPF, DKIM and DMARC; Floor signs with the
-  domain's DKIM key and holds mail until SPF and DKIM pass ([docs/messaging.md](messaging.md)).
+- Through the project's provider, or Floor's relay as built-in email.
+- The relay's domains (Floor's own, or a project's added by a super admin) have SPF, DKIM and
+  DMARC; Floor signs with the domain's DKIM key and holds mail until SPF and DKIM pass.
 - Templates are HTML plus plain text, in English and Urdu.
-- Retries with backoff, and a suppression list for bounces and complaints.
+- Retries with backoff, and a suppression list for bounces.
 - `identity` uses it for invites, password resets and MFA codes.
 
 ## Webhooks to products (`webhooks`)
@@ -258,9 +230,9 @@ Operators sign in with their Floor account (email and password); the floord admi
   read by floord when the console asks. Metrics are floord's own: it samples itself, the
   platform's state and the machine every 30 s into Postgres, and answers PromQL. No metrics or
   log server runs.
-- **No Docker in production.** The daemons are systemd services; OpenWA, Valhalla, apps and
+- **No Docker in production.** The daemons are systemd services; Valhalla, Garage, apps and
   previews run on Podman, which has no daemon ([server.md](server.md)).
-- Alert rules notify through `notify` (WhatsApp, email).
+- Alert rules notify through `notify` (SMS, email).
 
 ## Phase status
 
@@ -280,8 +252,9 @@ Operators sign in with their Floor account (email and password); the floord admi
 | 3c | `ingest`: rules that write device messages into a project's own database (table created owned by the project's role, hypertable and retention with TimescaleDB), batched every second, with row and rejection counts ([docs/ingest.md](ingest.md)) | Done |
 | 4a | `webhooks`: per-project endpoints and event filters, signed deliveries retried for 24 hours, delivery log and redelivery; device presence and command results go out as events ([docs/webhooks.md](webhooks.md)) | Done |
 | 4b | `notify` email: one send API, templates in English and Urdu with versions, DKIM-signed mail through any SMTP relay, sending domains with SPF/DKIM/DMARC checks (mail held until they pass), retries, suppression list, message log, `message.status` webhooks; Messaging console tabs ([docs/messaging.md](messaging.md)) | Done |
-| 4c | `notify` WhatsApp through OpenWA (Baileys): numbers linked by QR or pairing code, followed every 15 s (reconnects, logouts, bans), 14-day warm-up and daily caps, pacing, quiet hours, failure guard, primary/backup failover, the same send API and log as email, acks and replies as `message.status` / `message.received` webhooks; Numbers console tab ([docs/whatsapp.md](whatsapp.md)) | Done |
+| 4c | `notify` messaging through a self-hosted chat-app sidecar, with numbers, warm-up and pacing | Done; retired 2026-12-07 (projects' SMS providers took its place, 4e) |
 | 4d | Expo push: devices registered per person by the product's backend, `"channel": "push"` on the same send API (to a person's devices or one token), Expo tickets and receipts per device, devices retired when the app is gone, push templates ([docs/push.md](push.md)) | Done |
+| 4e | Providers: each project's email (SMTP, Resend, Amazon SES, Postmark), SMS (Twilio, Vonage, its own endpoint) and push (Expo, Firebase, Apple) services, main and backup for email and SMS, Floor's built-in email with a monthly allowance, phone sign-in codes and ops alerts by SMS; Messages › Providers and Email domains in the console ([docs/messaging.md](messaging.md)) | Done |
 | 5 | `gateway` in floord (hyper + rustls; Pingora's rustls backend can't pick certificates per hostname): HTTPS with per-hostname Let's Encrypt certificates (ACME HTTP-01, renewed 30 days ahead; self-signed in development), routes by hostname and path to upstreams, floord, MediaMTX (WHEP) or redirects, MQTTS on 8883 to EMQX, per-client rate limits, access log, recent requests and per-route traffic ([docs/gateway.md](gateway.md)) | Done |
 | 6 | `runtime`: workers as WASI 0.2 components on Wasmtime embedded in floord (chosen over Spin): `inlights:floor` WIT (log, KV, config and secrets, realtime, queues, a jobs export), `floor-sdk` for Rust, HTTP through gateway `worker` routes, queue and cron jobs, memory, time and concurrency limits, private addresses refused for outbound HTTP, numbered versions with hot swap and rollback, `floor deploy` from `floor.toml`, invocations and logs kept 7 days | Done; retired 2026-11-16 (product code runs as framework backends, [framework.md](framework.md)) |
 | 7a | `media`: cameras over MediaMTX, viewer leases that make on-demand cameras push only while watched (through each device's `media.push` desired config), read-only viewer tokens for WHEP, MediaMTX locked to Floor tokens, live status and bitrate, snapshots through ffmpeg, recording uploaded to blob storage with retention ([docs/media.md](media.md)) | Done |
@@ -298,4 +271,4 @@ Operators sign in with their Floor account (email and password); the floord admi
 | 10b | Maps daemons and data: Valhalla and Photon in compose (the `maps` profile), map data versions fetched from blob storage, unpacked, switched and the daemons restarted (`floor maps use`), `floord maps-import` from mapsd's database (keys keep their hashes), live values from devices over MQTT, and the move from maps.example.com: the maps API on Floor's own hostname under `/maps` (2026-11-16) | Done |
 | 10c | Console Map section: the live map of every layer (MapLibre on the maps API with the operator's token, live changes as feature state, search, a thing's live value and history), layers and their style, keys and usage, owners linked to projects, map data versions and the signals ([docs/maps.md](maps.md)) | Done |
 | 13 | Fewer daemons: place search inside floord on tantivy, from the same Photon dump, with Photon's API (Photon's 1 GB heap gone; [maps.md](maps.md)); an MQTT broker inside floord, with device tokens, EMQX-format ACLs, retained messages in Postgres, last will, MQTT over WebSocket and kick-on-revoke ([mqtt.md](mqtt.md)), in place of EMQX; Grafana opt-in | Done |
-| 14 | A lean server: floord samples its metrics, the platform's state and the machine (`/proc`, cgroups) into Postgres every 30 s and answers PromQL itself, and the log explorer reads the journal, in place of VictoriaMetrics, VictoriaLogs and the node exporter; OpenWA only where WhatsApp is sent, at most half a core; Ubuntu's extras off ([observability.md](observability.md), [server.md](server.md)) | Done |
+| 14 | A lean server: floord samples its metrics, the platform's state and the machine (`/proc`, cgroups) into Postgres every 30 s and answers PromQL itself, and the log explorer reads the journal, in place of VictoriaMetrics, VictoriaLogs and the node exporter; Ubuntu's extras off ([observability.md](observability.md), [server.md](server.md)) | Done |

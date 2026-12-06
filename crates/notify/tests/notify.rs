@@ -150,8 +150,8 @@ async fn setup(db: &PgPool, enforce_dns: bool) -> (Router, NotifyState, Arc<Rela
             enforce_dns,
             spf_include: Some("relay.example".into()),
             dmarc_rua: None,
+            builtin_monthly: 1000,
         },
-        None,
     )
     .unwrap()
     .with_webhooks(
@@ -492,7 +492,6 @@ async fn bounces_retries_and_paused_domains(db: PgPool) {
             enforce_dns: true,
             ..Default::default()
         },
-        None,
     )
     .unwrap();
     let (_, m) = call(
@@ -631,6 +630,7 @@ async fn customers_see_only_their_teams_messages(db: PgPool) {
     for (method, path) in [
         (Method::GET, "/v1/projects/sl/messages".to_owned()),
         (Method::GET, "/v1/projects/sl/messages/stats".to_owned()),
+        (Method::GET, "/v1/projects/sl/messaging".to_owned()),
         (Method::GET, format!("/v1/projects/sl/messages/{theirs}")),
         (Method::GET, format!("/v1/projects/wt/messages/{theirs}")),
         (
@@ -646,7 +646,6 @@ async fn customers_see_only_their_teams_messages(db: PgPool) {
         "/v1/messages/stats".to_owned(),
         "/v1/templates".to_owned(),
         format!("/v1/messages/{theirs}"),
-        "/v1/whatsapp/numbers".to_owned(),
         "/v1/email".to_owned(),
     ] {
         let (status, _) = call_as(&app, Method::GET, &path, &kim).await;

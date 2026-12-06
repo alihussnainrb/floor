@@ -861,7 +861,7 @@ pub(crate) fn check_specs(project: &str, specs: Vec<TriggerSpec>) -> Result<Vec<
                     .find(|p| !floor::link::valid_event_pattern(p))
                 {
                     return Err(format!(
-                        "{bad:?} isn't an event type like message.received, a prefix like message.*, or *"
+                        "{bad:?} isn't an event type like message.status, a prefix like message.*, or *"
                     ));
                 }
                 Spec::Event(patterns)

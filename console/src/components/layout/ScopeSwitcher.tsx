@@ -38,6 +38,12 @@ export function envName(e: string) {
   return e.charAt(0).toUpperCase() + e.slice(1)
 }
 
+/** A few letters for the rail: Prod, Stg, Dev, Prev, or the name's first four. */
+export function envShort(e: string) {
+  const known: Record<string, string> = { production: 'Prod', staging: 'Stg', development: 'Dev', preview: 'Prev', testing: 'Test' }
+  return known[e] ?? envName(e).slice(0, 4)
+}
+
 /**
  * Which project (or Floor itself) you're in, and a list to switch. `project` is the project
  * itself, not an environment of it; `trigger` is the button that opens the list.

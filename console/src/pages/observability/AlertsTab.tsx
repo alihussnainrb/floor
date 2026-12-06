@@ -200,7 +200,7 @@ function RuleDialog({
           <div className="flex flex-col gap-3 text-[14px]">
             {(
               [
-                ['notify_ops', 'Message ops', 'WhatsApp and email to the recipients in floord’s [alerts] config.'],
+                ['notify_ops', 'Message ops', 'SMS and email to the recipients in floord’s [alerts] config.'],
                 ['notify_webhook', 'Project webhook', 'alert.fired and alert.resolved to the project in the series’ project label.'],
                 ['enabled', 'On', 'Off ends its alerts quietly.'],
               ] as const
@@ -393,12 +393,12 @@ export function AlertsTab() {
             o.recipients.map((r) => (
               <div key={r} className="rounded-[10px] border border-divider px-3 py-2.5 text-[14px]">
                 <div className="font-medium text-heading">{r}</div>
-                <div className="text-muted-foreground">sent by the {o.notify_project} project's senders</div>
+                <div className="text-muted-foreground">sent through the {o.notify_project} project's providers</div>
               </div>
             ))
           ) : (
             <div className="rounded-[10px] border border-warning-border bg-warning-bg px-3 py-2.5 text-[14px] text-warning-ink">
-              No ops recipients yet: set <span className="font-mono">[alerts]</span> project, whatsapp_to and email_to in
+              No ops recipients yet: set <span className="font-mono">[alerts]</span> project, sms_to and email_to in
               floord's config.
             </div>
           )}

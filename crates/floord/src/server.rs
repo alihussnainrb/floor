@@ -140,8 +140,6 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_realtime::http::router(parts.realtime.clone()))
         .merge(floor_identity::http::public_router(identity.clone()))
         .merge(floor_devices::http::device_router(identity))
-        // OpenWA's events carry an HMAC signature instead of a token.
-        .merge(floor_notify::http::public_router(parts.notify))
         // Every change made through the API, whoever made it (auth hands the caller back).
         .layer(middleware::from_fn_with_state(
             db.clone(),

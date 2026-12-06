@@ -1,19 +1,65 @@
 ---
-title: "Email, WhatsApp and push"
-description: "Send email, WhatsApp messages and push notifications from a backend with one call, using templates in English and Urdu."
+title: "Email, SMS and push"
+description: "Send email, SMS and push notifications from a backend with one call, through the providers the project adds: SMTP, Resend, SES, Postmark, Twilio, Vonage, Expo, Firebase and Apple."
 ---
 
-This page shows how a backend sends a message through Floor, how templates work, and what has to be set up first for each channel. You need a backend (see [Your first backend](/docs/start/first-backend)) and, for each channel, the setup in its section below.
+This page shows how a backend sends a message through Floor, how the project's providers carry it, and how templates work. You need a backend (see [Your first backend](/docs/start/first-backend)) and, for SMS and native push, a provider of the project's own.
 
-Floor sends every message for the product: it fills the template, queues the message, retries what can be retried, and keeps a log for 30 days. One call covers all three channels:
+Floor sends every message for the product: it fills the template, queues the message, sends it through the project's provider for that channel, retries what can be retried, and keeps a log for 30 days. One call covers all three channels:
 
 | Channel | Goes through | `to` |
 |---|---|---|
-| Email | Amazon SES's SMTP relay, signed with the sending domain's DKIM key by Floor | an address |
-| WhatsApp | a phone number linked to Floor through OpenWA | a phone number |
-| Push | Expo's push service, to Apple and Google | `user:<id>`, or one Expo push token |
+| Email | the project's email provider: SMTP, Resend, Amazon SES or Postmark. Without one, Floor's built-in email, for getting started | an address |
+| SMS | the project's SMS provider: Twilio, Vonage, or its own HTTPS endpoint | a phone number with its country code, `+923001234567` |
+| Push | Expo, Firebase Cloud Messaging or Apple, by the kind of each device's token | `user:<id>`, or one device's push token |
 
-## 1. Write a template
+## 1. Add the project's providers
+
+Each channel sends through its **main** provider. Email and SMS can have a **backup** too: when the main can't be reached (it times out, or answers that it's busy or down), the message goes through the backup instead. A provider can also be **off**: kept, but sending nothing.
+
+In the console: the project's **Messages › Providers**, a section per channel. **Add provider**, choose the service, fill in its settings, then **Send test** to check it works. Keys are kept encrypted and are never shown again; to change one, type the new value.
+
+From the command line, secrets are asked for (or read from stdin), never given as arguments:
+
+```bash
+floor providers add sl resend --set from_email=alerts@street-lights.example.com --set "from_name=Street Lights" --secret api_key
+floor providers add sl twilio --set account_sid=AC… --set from=+15017122661 --secret auth_token
+floor providers add sl fcm --secret-file service_account=firebase-key.json
+floor providers list sl
+floor providers test sl <id> --to you@example.com
+floor providers update sl <id> --role backup
+```
+
+A new provider becomes the channel's main if it has none, else its backup if it has none, else it's added off; `--role` (or the role in the console) chooses otherwise. Removing the main makes the backup the main. A channel with a backup but no main sends through the backup alone.
+
+| Service | Settings | Secret |
+|---|---|---|
+| `smtp` | `host`, `port`, `security` (`starttls`, `tls` or `none`), `username`, `from_email`, `from_name`, `reply_to` | `password` |
+| `resend` | `from_email`, `from_name`, `reply_to` | `api_key` |
+| `ses` | `region`, `access_key_id`, `from_email`, `from_name`, `reply_to`, `configuration_set` | `secret_access_key` |
+| `postmark` | `from_email`, `from_name`, `reply_to`, `message_stream` | `server_token` |
+| `twilio` | `account_sid`, and `from` (a Twilio number) or `messaging_service_sid` | `auth_token` |
+| `vonage` | `api_key`, `from` | `api_secret` |
+| `webhook` | `url` (HTTPS) | `signing_secret` |
+| `expo` | | `access_token`, only with Expo's enhanced push security on |
+| `fcm` | (read from the key) | `service_account`: the service account's JSON key |
+| `apns` | `team_id`, `key_id`, `bundle_id`, `environment` (`production` or `sandbox`) | `private_key`: the `.p8` auth key |
+
+**Email without a provider.** A new project's email goes out through Floor's built-in email, from Floor's own sending domain, up to 1,000 messages a month (the operator sets the number with `notify.builtin_monthly`). It's for getting started: add a provider before the product goes live. Once the project has an email provider, the built-in email isn't used.
+
+**SMS through your own endpoint.** For a gateway Floor doesn't know, choose **Your own endpoint**. Floor posts each SMS to the URL as JSON:
+
+```http
+POST https://sms.example.com/floor
+Floor-Signature: t=1765100000,v1=5f0c…
+Content-Type: application/json
+
+{ "id": "0193…", "project": "sl", "channel": "sms", "to": "+923001234567", "text": "Your code is 123456" }
+```
+
+`v1` is the hex HMAC-SHA256 of `t`, a dot and the body, keyed with the signing secret; check it, and refuse a `t` more than five minutes old. Answer 2xx to say the SMS was taken, optionally with `{"id": "…"}`, your own reference, which the log keeps. Answer 4xx to fail it, 5xx or 429 to have it retried.
+
+## 2. Write a template
 
 Templates belong to a project and keep the wording out of your code. Each has an English and an Urdu version (or one of them), and `{{name}}` variables. For street-lights' fault alert, `sl_fault_alert.json`:
 
@@ -38,14 +84,15 @@ floor templates put sl sl_fault_alert --file sl_fault_alert.json
 floor templates test sl sl_fault_alert --to you@example.com      # sends it with the sample values
 ```
 
-- **`channel`** is `email`, `whatsapp` or `push`, and a template is sent only on its own channel. An email version needs a `subject`; a WhatsApp one only `text`; a push one uses `subject` as the title.
+- **`channel`** is `email`, `sms` or `push`, and a template is sent only on its own channel. An email version needs a `subject`; an SMS one only `text`; a push one uses `subject` as the title.
+- **SMS length.** An SMS is at most 1,600 characters. Plain Latin text fits 160 characters in one SMS (153 a part when longer); Urdu and other scripts fit 70 (67), and providers charge per part. The template editor counts them.
 - **Variables.** Values are HTML-escaped in the HTML body. A required variable must be present and non-empty; an unknown name becomes empty.
 - **HTML.** Without an `html` version the email is plain text; with one, it's sent with both.
 - **Versions.** Each save is the next version, and every message records the version it used.
 
 In the console: the project's **Messages › Templates**, with English and Urdu side by side, a preview from the sample values, and send test.
 
-## 2. Send it from the backend
+## 3. Send it from the backend
 
 ```rust
 use floor::prelude::*;
@@ -66,11 +113,10 @@ let sent = cx
 `cx.notify` returns once Floor has queued the message, not when it's delivered. The other forms:
 
 ```rust
-// WhatsApp: any common form of the number; local Pakistani numbers get +92.
-// The template must be a WhatsApp one ("channel": "whatsapp").
+// SMS: the number with its country code (+92…, or 0092…).
 cx.notify(
-    Notification::whatsapp("+92 300 1234567")
-        .template("sl_fault_whatsapp")
+    Notification::sms("+923001234567")
+        .template("sl_fault_sms")
         .var("device", "SL-GW-0217")
         .var("switch", 3),
 )
@@ -96,77 +142,39 @@ cx.notify(
 
 | Builder | |
 |---|---|
-| `Notification::email(to)`, `::whatsapp(to)`, `::push(to)` | the channel and recipient |
+| `Notification::email(to)`, `::sms(to)`, `::push(to)` | the channel and recipient |
 | `.template(name)`, `.var(name, value)` | a template and its variables |
 | `.lang("en" \| "ur")` | the version; English by default, else the template's only one |
 | `.subject(s)`, `.text(s)`, `.html(s)` | a message without a template |
+| `.from(address)` | email only: the From address, instead of the provider's |
 | `.data(json)` | push only: JSON for the app |
 | `.idempotency_key(k)` | sending the same key again returns the first message and sends nothing new |
 
 **Idempotency.** Triggers are delivered at least once, so a handler can run twice for one fault. Give each message a key made from what it's about (`fault-SL-GW-0217-3`): the same key within 30 days returns the first message instead of sending another.
 
-**When Floor refuses.** An unknown template, a missing required variable, a From address the project may not use, a project with no WhatsApp number, or a person with no push device: nothing is queued, and `cx.notify` returns an error. Returned from a route with `?`, it answers 502.
+**When Floor refuses.** An unknown template, a missing required variable, an SMS for a project with no SMS provider, a project past its built-in email allowance, a phone number without its country code, or a person with no push device: nothing is queued, and `cx.notify` returns an error. Returned from a route with `?`, it answers 502.
 
-## 3. Follow what happened
+## 4. Follow what happened
 
 ```bash
 floor messages list --project sl --status failed
-floor messages show <id>             # its timeline and bodies
+floor messages show <id>             # its timeline, the provider and the bodies
 floor messages retry <id>            # a failed one, with fresh attempts
 ```
 
-In the console: **Messages › Message log**, filtered by status, with each message's timeline and a retry button.
+In the console: **Messages › Message log**, filtered by status, with each message's timeline, the provider it went through, and a retry button.
 
-Statuses only move forward:
+Statuses only move forward: `queued` → `sent` (the provider took it), or `failed`. Push goes on to `delivered` when Apple or Google took it from Expo.
 
-- **Email:** `queued` → `sent` (the relay took it), or `failed`.
-- **WhatsApp:** `queued` → `sent` → `delivered` → `read`, or `failed`.
-- **Push:** `queued` → `sent` (Expo took it) → `delivered` (Apple or Google took it), or `failed`.
+- **Retries.** When a provider can't be reached or says it's busy, Floor tries the backup at once, then both again after 1 min, 5 min, 15 min, 1 h and 3 h; after that the message fails. A refusal that won't change (a bad address, a number that can't get SMS) fails at once. Keys the provider rejects count as a problem to retry, so fixing them in time lets the message go.
+- **Suppressions.** When an email bounces because the address doesn't exist, the address goes on the suppression list and later mail to it fails without being sent. `floor email suppressions` lists them; `floor email unsuppress <address>` lifts one.
+- **Push devices.** When Expo, Firebase or Apple says the app is gone from a device, Floor stops sending to it until the app registers again.
 
 Each change is also posted to the project's webhooks as `message.status`.
 
-## Email setup
+## Push: register devices
 
-Each product sends from its own subdomain, such as `street-lights.example.com`. A Floor operator adds the domain and a sender once:
-
-```bash
-floor email add-domain street-lights.example.com --project sl     # prints the DNS records
-floor email add-sender alerts@street-lights.example.com --name "Street Lights" --project sl
-floor email check-domain street-lights.example.com
-```
-
-- **DNS.** Adding a domain makes a 2048-bit DKIM key and prints three TXT records: SPF (allowing Amazon SES), DKIM at `floor._domainkey.<domain>`, and DMARC at `_dmarc.<domain>`.
-- **Until SPF and DKIM pass,** mail from the domain waits in the queue, then goes out on its own. Floor checks the records every 10 minutes.
-- **The From address.** `from` is one of the project's senders; without it, the project's first sender.
-- **Retries.** Temporary refusals (4xx) and connection problems are retried after 1 min, 5 min, 15 min, 1 h and 3 h, then the message fails. Permanent refusals (5xx) fail at once.
-- **Suppressions.** When the relay says a recipient doesn't exist (550, 551, 553), the address goes on the suppression list and later mail to it fails without being sent. Lift it once the address works again: `floor email unsuppress <address>`. `floor email suppressions` lists them.
-
-In the console: **Messages › Email** shows the relay, today's sends and failures, suppressions, domains with their DNS state, and senders.
-
-## WhatsApp setup
-
-WhatsApp goes through phone numbers linked to Floor with OpenWA, an unofficial client: WhatsApp can restrict a number that uses it. Use dedicated SIMs, message people who expect it, and keep a backup number.
-
-A Floor operator adds and links a number for the project:
-
-```bash
-floor whatsapp add --label "SL fault alerts" --project sl --purpose "Fault alerts and crew replies" --role primary
-floor whatsapp link <id>                  # saves the QR code to whatsapp-qr.png
-floor whatsapp warmup <id> --start midnight
-```
-
-What Floor enforces for each number, which shapes how fast messages go out:
-
-- **Warm-up.** A new number's daily cap rises over 14 days from 20 to its full cap (1,000 by default). Extra messages wait for the next day.
-- **Pacing.** 4 to 10 seconds, at random, between two sends.
-- **Quiet hours** (on by default). Sends only between 08:00 and 22:00 Pakistan time.
-- **Failover.** A project's numbers are tried primary first; a backup is used only when the ones before it can't send.
-
-A number that isn't on WhatsApp fails at once. Replies to the project's numbers are kept in the message log and posted to the project's webhooks as `message.received`. In the console: **Messages › WhatsApp**.
-
-## Push setup
-
-Push is for products with an Expo (React Native) app. The app gets its Expo push token (`Notifications.getExpoPushTokenAsync()`) and the product registers it with Floor for the signed-in person. `Cx` has no call for this yet, so register tokens with Floor's HTTP API and a service client's token ([Sign-in](/docs/services/sign-in#service-clients)):
+The app gets its device's push token and the product registers it with Floor for the signed-in person: an Expo token (`Notifications.getExpoPushTokenAsync()`), a Firebase registration token, or an iOS device token for Apple. Expo tokens work without a provider of the project's own, through Floor's Expo access; Firebase and Apple tokens need the project's `fcm` or `apns` provider. `Cx` has no call for this yet, so register tokens with Floor's HTTP API and a service client's token ([Sign-in](/docs/services/sign-in#service-clients)):
 
 ```http
 PUT /v1/projects/sl/push/tokens
@@ -174,9 +182,9 @@ PUT /v1/projects/sl/push/tokens
   "platform": "android", "device": "Pixel 8" }
 ```
 
+- **`kind`** is `expo`, `fcm` or `apns`. Floor tells Expo tokens by their shape; give `kind` for the other two.
 - **`user`** is the product's own id for the person; one person can have several devices. Send to all of them with `to: "user:42"`.
-- **On sign-out,** remove the device: `DELETE /v1/projects/sl/push/tokens/ExponentPushToken[…]`.
-- **Retired devices.** When Expo says the app is gone from a device, Floor stops sending to it until the app registers again.
+- **On sign-out,** remove the device: `DELETE /v1/projects/sl/push/tokens/<token>`.
 - **Size.** Title, text and data together are at most about 4 KB.
 
 `floor push tokens sl --user 42` lists a person's devices.

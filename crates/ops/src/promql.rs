@@ -1371,7 +1371,7 @@ mod tests {
             r#"100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])))"#,
             r#"max by (device)(1 - node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"}) > 0.8"#,
             "time() - floor_backup_last_success_timestamp_seconds > 93600",
-            "floor_whatsapp_number_connected == 0",
+            "floor_device_connected == 0",
             "count(node_cpu_seconds_total{mode=\"idle\"})",
             "sum without (instance) (x) or vector(0)",
             "topk(3, x)",

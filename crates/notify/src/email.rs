@@ -544,7 +544,7 @@ pub(crate) async fn pick_sender(
     .fetch_optional(&s.db)
     .await?;
     found.ok_or_else(|| {
-        Error::invalid("no email sender yet: add a sending domain and a sender under Messaging → Email senders")
+        Error::invalid("no email sender yet: add a sending domain and a sender under Messages → Email domains")
     })
 }
 

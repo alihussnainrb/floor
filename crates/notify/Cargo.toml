@@ -21,9 +21,10 @@ hex.workspace = true
 hickory-resolver.workspace = true
 hmac.workspace = true
 lettre.workspace = true
+p256 = { workspace = true, features = ["pkcs8", "pem"] }
 rand_core.workspace = true
-reqwest.workspace = true
-rsa.workspace = true
+reqwest = { workspace = true, features = ["form", "query"] }
+rsa = { workspace = true, features = ["sha2"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

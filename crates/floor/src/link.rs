@@ -172,7 +172,7 @@ pub enum Call {
     VerifyUser {
         token: String,
     },
-    /// Send an email, WhatsApp message or push notification; `json` is the body of
+    /// Send an email, SMS or push notification; `json` is the body of
     /// `POST /v1/projects/{slug}/messages`. Replies with the message as JSON.
     Notify {
         json: String,

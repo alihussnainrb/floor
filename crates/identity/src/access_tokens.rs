@@ -52,7 +52,7 @@ pub enum Area {
     Data,
     /// Devices, claim codes, firmware releases, signing keys, cameras, MQTT.
     Devices,
-    /// WhatsApp, email, templates, AI and OCR.
+    /// Messaging (email, SMS, push and their providers), templates, AI and OCR.
     Messages,
     /// Floor Maps: layers, keys, things.
     Maps,
@@ -126,7 +126,7 @@ impl Area {
             | "certificate-authorities"
             | "quarantine"
             | "enrollments" => Area::Devices,
-            "messages" | "whatsapp" | "email" | "templates" | "ai" | "ocr" => Area::Messages,
+            "messages" | "messaging" | "email" | "templates" | "ai" | "ocr" => Area::Messages,
             "maps" => Area::Maps,
             "logs" | "metrics" | "alerts" | "audit" | "rules" => Area::Watch,
             _ => Area::Platform,
@@ -469,7 +469,7 @@ mod tests {
                 Some("sac"),
             ),
             ("/v1/projects/sac/claim-codes", Area::Devices, Some("sac")),
-            ("/v1/projects/sac/whatsapp", Area::Messages, Some("sac")),
+            ("/v1/projects/sac/messaging", Area::Messages, Some("sac")),
             ("/v1/projects/sac", Area::Platform, Some("sac")),
             ("/v1/projects/sac/roles", Area::Platform, Some("sac")),
             ("/v1/projects", Area::Platform, None),

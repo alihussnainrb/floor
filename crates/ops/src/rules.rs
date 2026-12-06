@@ -213,7 +213,7 @@ fn severity_text(s: AlertSeverity) -> &'static str {
 fn channel_text(c: Channel) -> &'static str {
     match c {
         Channel::Email => "email",
-        Channel::Whatsapp => "whatsapp",
+        Channel::Sms => "sms",
         Channel::Push => "push",
     }
 }
@@ -338,12 +338,12 @@ fn action(v: &Toml, i: usize) -> Result<RuleAction> {
         },
         "notify" => RuleAction::Notify {
             channel: match get_str(t, "channel", &what)?.as_deref() {
-                Some("whatsapp") => Channel::Whatsapp,
+                Some("sms") => Channel::Sms,
                 Some("email") => Channel::Email,
                 Some("push") => Channel::Push,
                 _ => {
                     return Err(Error::invalid(format!(
-                        "{what}.channel is whatsapp, email or push"
+                        "{what}.channel is sms, email or push"
                     )));
                 }
             },
@@ -1424,7 +1424,7 @@ severity = "critical"
 title    = "Pole {pole} lamp drawing {power_w} W"
 [[action]]
 type     = "notify"
-channel  = "whatsapp"
+channel  = "sms"
 to       = "+923001234567"
 template = "floor_alert_v2"
 [[action]]

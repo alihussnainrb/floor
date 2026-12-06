@@ -139,7 +139,6 @@ async fn tokens_send_receipts_and_dead_devices(db: PgPool) {
         db.clone(),
         SecretBox::from_base64(KEY).unwrap(),
         EmailConfig::default(),
-        None,
     )
     .unwrap()
     .with_push(PushConfig {
@@ -235,7 +234,7 @@ async fn tokens_send_receipts_and_dead_devices(db: PgPool) {
     )
     .await;
     assert_eq!(d["status"], "sent", "{d}");
-    assert_eq!(d["events"][1]["note"], "Expo took it for 2 devices");
+    assert_eq!(d["events"][1]["note"], "sent to 2 devices");
     assert_eq!(d["data"]["device"], "SL-GW-0217");
     // Expo says user 7's app is gone: the message fails and the device is retired.
     let (_, d7) = call(

@@ -1,6 +1,6 @@
 //! A project's Auth settings: the methods it turned on, who may sign up, sessions.
 
-use floor::api::{AuthMethods, AuthSettings, PhoneChannel, SignupMode};
+use floor::api::{AuthMethods, AuthSettings, SignupMode};
 use floor_core::{Error, Result};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -54,11 +54,6 @@ fn check(s: &AuthSettings) -> Result<()> {
     if !(6..=128).contains(&m.email_password.min_length) {
         return Err(Error::invalid(
             "the shortest password is 6 to 128 characters",
-        ));
-    }
-    if m.phone_code.on && m.phone_code.channel == PhoneChannel::Sms {
-        return Err(Error::invalid(
-            "phone codes can't go by SMS yet: Floor has no SMS provider; choose WhatsApp",
         ));
     }
     if s.signup == SignupMode::Domains {
@@ -116,6 +111,21 @@ pub async fn put(
         .filter(|d| !d.is_empty())
         .collect();
     check(&s)?;
+    // Phone codes go by SMS, through the project's own provider.
+    if s.methods.phone_code.on {
+        let sms: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM notify.providers
+                            WHERE project_id = $1 AND channel = 'sms' AND role <> 'off')",
+        )
+        .bind(project)
+        .fetch_one(db)
+        .await?;
+        if !sms {
+            return Err(Error::invalid(
+                "phone codes go by SMS: add an SMS provider first (Messages → Providers)",
+            ));
+        }
+    }
     if let Some(role) = &s.signup_role {
         crate::users::check_role(db, project, role).await?;
     }
@@ -181,9 +191,7 @@ mod tests {
         let mut s = AuthSettings::default();
         assert!(check(&s).is_ok());
         s.methods.phone_code.on = true;
-        s.methods.phone_code.channel = PhoneChannel::Sms;
-        assert!(check(&s).unwrap_err().to_string().contains("SMS"));
-        s.methods.phone_code.channel = PhoneChannel::Whatsapp;
+        assert!(check(&s).is_ok(), "phone codes go by SMS");
         s.signup = SignupMode::Domains;
         assert!(check(&s).is_err(), "no domains named");
         s.signup_domains = vec!["gulbergresidency.pk".into()];

@@ -13,7 +13,7 @@ import {
   useDeployments,
   useDevices,
   useMessages,
-  useNumbers,
+  useMessaging,
   useReleases,
   useRepos,
 } from '@/lib/queries'
@@ -103,7 +103,7 @@ export function ProjectHome() {
   const on = !!slug
   const devices = useDevices(on, slug)
   const cameras = useCameras(on, slug)
-  const numbers = useNumbers(on, slug)
+  const messaging = useMessaging(slug)
   const deploys = useDeployments(on, slug)
   const releases = useReleases(on, slug)
   const messages = useMessages('', slug, on)
@@ -116,14 +116,13 @@ export function ProjectHome() {
     return {
       devices: own(devices.data).filter((d) => d.status !== 'revoked'),
       cameras: own(cameras.data),
-      numbers: own(numbers.data),
       deploys: own(deploys.data),
       releases: own(releases.data),
       messages: own(messages.data),
       alerts: (alerts.data?.active ?? []).filter((a) => a.state === 'firing' && a.labels.project === slug),
       repo: own(repos.data)[0],
     }
-  }, [slug, devices.data, cameras.data, numbers.data, deploys.data, releases.data, messages.data, alerts.data, repos.data])
+  }, [slug, devices.data, cameras.data, deploys.data, releases.data, messages.data, alerts.data, repos.data])
 
   const active = mine.devices.filter((d) => d.status === 'active')
   const online = active.filter((d) => d.online)
@@ -131,8 +130,9 @@ export function ProjectHome() {
   const pending = mine.devices.filter((d) => d.status === 'pending')
   const live = mine.cameras.filter((c) => c.status === 'live' || c.status === 'weak')
   const watching = mine.cameras.reduce((n, c) => n + c.readers, 0)
-  const sending = mine.numbers.filter((n) => n.status === 'active' || n.status === 'warming')
-  const troubled = mine.numbers.filter((n) => ['paused', 'disconnected', 'logged_out', 'banned'].includes(n.status))
+  const providers = messaging.data?.providers ?? []
+  const troubled = providers.filter((p) => p.role !== 'off' && p.check_error)
+  const channels = (['email', 'sms', 'push'] as const).filter((c) => providers.some((p) => p.channel === c && p.role !== 'off'))
   const [today] = useState(() => new Date().toDateString())
   const sentToday = mine.messages.filter((m) => m.direction === 'out' && new Date(m.created_at).toDateString() === today)
 
@@ -162,7 +162,7 @@ export function ProjectHome() {
       out.push({ at: a.fired_at ?? a.started_at, tone: 'bad', text: a.summary, to: paths.alerts(slug) })
     }
     for (const m of mine.messages.filter((x) => x.status === 'failed').slice(0, 3)) {
-      out.push({ at: m.updated_at, tone: 'bad', text: `A ${m.channel === 'whatsapp' ? 'WhatsApp message' : m.channel} failed`, sub: m.error ?? m.template ?? undefined, to: paths.messageLog(slug) })
+      out.push({ at: m.updated_at, tone: 'bad', text: `A${m.channel === 'sms' ? 'n SMS' : m.channel === 'email' ? 'n email' : ' push message'} failed`, sub: m.error ?? m.template ?? undefined, to: paths.messageLog(slug) })
     }
     if (sentToday.length) {
       out.push({
@@ -205,8 +205,8 @@ export function ProjectHome() {
       to: paths.release(slug, r.id),
       action: 'Continue',
     })
-  for (const n of troubled)
-    needs.push({ key: n.id, text: `WhatsApp number ${n.label} needs attention`, sub: n.status.replace('_', ' '), to: paths.whatsapp(slug), action: 'Look' })
+  for (const p of troubled)
+    needs.push({ key: p.id, text: `${p.name} failed its last test`, sub: p.check_error ?? undefined, to: paths.providers(slug), action: 'Look' })
 
   return (
     <>
@@ -232,20 +232,17 @@ export function ProjectHome() {
           {live.length} <Small>live</Small>
         </Tile>
         <Tile
-          to={paths.whatsapp(slug)}
-          label="WhatsApp"
-          foot={mine.numbers.length ? `${mine.numbers.length} ${mine.numbers.length === 1 ? 'number' : 'numbers'}` : 'No number yet'}
+          to={paths.providers(slug)}
+          label="Messages"
+          foot={
+            troubled.length
+              ? `${troubled.length} provider${troubled.length === 1 ? '' : 's'} failing`
+              : channels.length
+                ? `Through its own ${channels.map((c) => (c === 'sms' ? 'SMS' : c)).join(', ')} providers`
+                : 'No providers yet'
+          }
         >
-          {sending.length ? (
-            <span className="flex items-center gap-2 text-lg text-success">
-              <span aria-hidden="true" className="size-2.5 rounded-full bg-[#12b76a]" />
-              Sending
-            </span>
-          ) : troubled.length ? (
-            <span className="text-lg text-warning">Needs attention</span>
-          ) : (
-            <span className="text-lg text-subtle">Not sending</span>
-          )}
+          {sentToday.length} <Small>sent today</Small>
         </Tile>
       </section>
 

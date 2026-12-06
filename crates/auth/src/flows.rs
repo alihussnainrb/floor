@@ -2,7 +2,7 @@
 
 use floor::api::{
     AcceptInvite, AuthSession, AuthSettings, Channel, CodeSend, CreateAuthUser, CreatedAuthUser,
-    PhoneChannel, Recover, ResetPassword, SendCode, SignUp, SignedUp, UpdateMe, VerifyCode,
+    Recover, ResetPassword, SendCode, SignUp, SignedUp, UpdateMe, VerifyCode,
 };
 use floor_core::{Error, Result};
 use floor_identity::{password, tokens};
@@ -545,11 +545,8 @@ pub async fn send_code(
             if !m.phone_code.on {
                 return Err(off("the phone code"));
             }
-            if m.phone_code.channel == PhoneChannel::Sms {
-                return Err(Error::invalid("phone codes by SMS aren't available yet"));
-            }
             let p = users::phone(p)?;
-            (Ident::Phone(""), p, Channel::Whatsapp, Kind::PhoneCode)
+            (Ident::Phone(""), p, Channel::Sms, Kind::PhoneCode)
         }
         (None, None) => return Err(Error::invalid("give an email or a phone number")),
     };
@@ -600,7 +597,7 @@ pub async fn send_code(
             channel: if channel == Channel::Email {
                 "email"
             } else {
-                "whatsapp"
+                "sms"
             },
             destination: &destination,
             code: code.as_deref(),
@@ -631,7 +628,7 @@ pub async fn send_code(
         if channel == Channel::Email {
             "email"
         } else {
-            "whatsapp"
+            "sms"
         },
         client.ip.as_deref(),
     )
@@ -849,7 +846,7 @@ pub async fn create(
     let token = tokens::generate(LINK_PREFIX).map_err(Error::Internal)?;
     let (channel, destination) = match (&email, &phone) {
         (Some(e), _) => ("email", e.clone()),
-        (None, Some(p)) => ("whatsapp", p.clone()),
+        (None, Some(p)) => ("sms", p.clone()),
         (None, None) => ("none", user.username.clone().unwrap_or_default()),
     };
     challenge(
@@ -877,7 +874,7 @@ pub async fn create(
                 channel: if channel == "email" {
                     Channel::Email
                 } else {
-                    Channel::Whatsapp
+                    Channel::Sms
                 },
                 to: &destination,
                 name: &user.name,

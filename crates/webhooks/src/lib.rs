@@ -1,7 +1,7 @@
 //! Floor webhooks module: signed HTTP callbacks from Floor to products.
 //!
 //! Other modules call [`WebhooksState::emit`] when something happens (a device goes offline, a
-//! command is answered, a WhatsApp message arrives). The event is stored, one delivery is queued
+//! command is answered, a message bounces). The event is stored, one delivery is queued
 //! for every enabled endpoint of the project whose filter matches, and a worker posts them:
 //!
 //! ```text

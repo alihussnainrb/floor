@@ -14,9 +14,8 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/realtime.md](docs/realtime.md) for realtime channels and device presence,
 [docs/ingest.md](docs/ingest.md) for writing device telemetry into project databases,
 [docs/webhooks.md](docs/webhooks.md) for signed events to product backends,
-[docs/messaging.md](docs/messaging.md) for email (templates, sending domains, the message log),
-[docs/whatsapp.md](docs/whatsapp.md) for WhatsApp numbers through OpenWA,
-[docs/push.md](docs/push.md) for push notifications through Expo,
+[docs/messaging.md](docs/messaging.md) for email, SMS and push and their providers (templates, sending domains, the message log),
+[docs/push.md](docs/push.md) for push notifications through Expo, Firebase and Apple,
 [docs/gateway.md](docs/gateway.md) for HTTPS, routes, certificates and MQTTS,
 [docs/framework.md](docs/framework.md) for writing a product backend with the Floor framework,
 [docs/engine.md](docs/engine.md) for how floord runs backends over the Floor link,
@@ -188,7 +187,7 @@ variables, with `__` between sections:
 | `mqtt.listen` | `FLOORD_MQTT__LISTEN` | `127.0.0.1:1883`: floord's MQTT broker (see [docs/mqtt.md](docs/mqtt.md)) |
 | `notify.smtp_url` | `FLOORD_NOTIFY__SMTP_URL` | none (email off, messages stay queued); see [docs/messaging.md](docs/messaging.md) |
 | `notify.relay`, `…spf_include`, `…dmarc_rua`, `…enforce_dns` | `FLOORD_NOTIFY__RELAY`, … | how the relay is shown; the SPF include and DMARC address for suggested records; `enforce_dns` defaults to true |
-| `notify.whatsapp.*` | `FLOORD_NOTIFY__WHATSAPP__OPENWA_URL`, `…__API_KEY`, `…__WEBHOOK_SECRET`, `…__CALLBACK_URL` | none (WhatsApp off); see [docs/whatsapp.md](docs/whatsapp.md) |
+| `notify.builtin_monthly` | `FLOORD_NOTIFY__BUILTIN_MONTHLY` | 1000: messages a month each project may send through Floor's built-in email before it adds a provider |
 | `notify.push.*` | `FLOORD_NOTIFY__PUSH__EXPO_URL`, `…__ACCESS_TOKEN` | none (push off); see [docs/push.md](docs/push.md) |
 | `gateway.http`, `…https`, `…mqtts` | `FLOORD_GATEWAY__HTTP`, `…__HTTPS`, `…__MQTTS` | none (gateway off, API listener only); production `0.0.0.0:80`, `:443`, `:8883`; see [docs/gateway.md](docs/gateway.md) |
 | `gateway.media_upstream`, `…mqtt_upstream`, `…floor_upstream` | `FLOORD_GATEWAY__MEDIA_UPSTREAM`, … | none, none, `server.listen`; where `media`, `mqtt` and `floor` routes go |

@@ -1100,7 +1100,7 @@ export interface WebhookDeliveryDetail extends WebhookDelivery {
 
 // Messaging -----------------------------------------------------------------------------------
 
-export type Channel = 'email' | 'whatsapp' | 'push'
+export type Channel = 'email' | 'sms' | 'push'
 export type MessageStatus = 'queued' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'received'
 
 export interface MessageEvent {
@@ -1128,7 +1128,8 @@ export interface Message {
   next_attempt_at?: string | null
   sent_by: string
   idempotency_key?: string | null
-  number_id?: string | null
+  /** The provider it went out through; none for Floor's built-in email and push. */
+  provider?: string | null
   created_at: string
   updated_at: string
   events: MessageEvent[]
@@ -1140,7 +1141,7 @@ export interface MessageDetail extends Message {
   provider_ref?: string | null
   data?: Record<string, unknown> | null
   /** Push: each device it went to. */
-  devices?: { token: string; device: string; platform?: string | null; status: 'sent' | 'delivered' | 'failed'; error?: string | null }[]
+  devices?: { token: string; kind: PushKind; device: string; platform?: string | null; status: 'sent' | 'delivered' | 'failed'; error?: string | null }[]
 }
 
 export interface MessageStats {
@@ -1236,62 +1237,50 @@ export interface EmailOverview {
   senders: EmailSender[]
 }
 
-export type NumberStatus =
-  | 'pending_link'
-  | 'connected'
-  | 'warming'
-  | 'active'
-  | 'paused'
-  | 'reconnecting'
-  | 'disconnected'
-  | 'logged_out'
-  | 'banned'
+export type PushKind = 'expo' | 'fcm' | 'apns'
+export type ProviderKind =
+  | 'smtp'
+  | 'resend'
+  | 'ses'
+  | 'postmark'
+  | 'twilio'
+  | 'vonage'
+  | 'webhook'
+  | 'expo'
+  | 'fcm'
+  | 'apns'
+export type ProviderRole = 'main' | 'backup' | 'off'
 
-export interface WhatsappNumber {
+/** One of a project's providers. Secrets are never returned: `secrets` names the ones set. */
+export interface MessageProvider {
   id: string
-  project?: string | null
-  label: string
-  purpose: string
-  role: 'primary' | 'backup'
-  phone?: string | null
-  push_name?: string | null
-  status: NumberStatus
-  link_status: string
-  session: string
-  last_error?: string | null
-  paused_reason?: string | null
-  linked_at?: string | null
-  disconnected_at?: string | null
-  reconnect_attempts: number
-  warmup_starts_at?: string | null
-  warmup_day?: number | null
-  warmup_days: number
-  cap_today: number
-  sent_today: number
-  full_cap: number
-  quiet_hours: boolean
-  pause_on_failures: boolean
-  sent_7d: number
-  delivered_7d: number
-  replies_7d: number
-  failed_7d: number
-  last_activity_at?: string | null
+  project: string
+  channel: Channel
+  kind: ProviderKind
+  name: string
+  role: ProviderRole
+  settings: Record<string, string | number>
+  secrets: string[]
+  checked_at?: string | null
+  check_error?: string | null
   created_at: string
+  updated_at: string
 }
 
-export interface NumberLink {
-  status: NumberStatus
-  link_status: string
-  qr?: string | null
-  phone?: string | null
-  last_error?: string | null
+/** Add a provider (`kind` set) or change one. Secrets left out stay; settings replace the old. */
+export interface PutProvider {
+  kind?: ProviderKind
+  name?: string
+  role?: ProviderRole
+  settings?: Record<string, string | number>
+  secrets?: Record<string, string>
 }
 
-export interface StartWarmup {
-  start: 'midnight' | 'now'
-  quiet_hours: boolean
-  pause_on_failures: boolean
-  role: 'primary' | 'backup'
+export interface MessagingOverview {
+  providers: MessageProvider[]
+  builtin_email: { available: boolean; from?: string | null; used_this_month: number; monthly_limit: number }
+  /** Expo push without a provider of the project's own. */
+  builtin_push: boolean
 }
 
 export class ApiError extends Error {
@@ -1753,25 +1742,15 @@ export const api = {
     request<void>('POST', '/v1/email/suppressions', body),
   removeSuppression: (address: string) =>
     request<void>('DELETE', `/v1/email/suppressions/${enc(address)}`),
-  numbers: (project?: string) =>
-    request<WhatsappNumber[]>('GET', project ? `/v1/projects/${enc(project)}/whatsapp/numbers` : '/v1/whatsapp/numbers'),
-  addNumber: (body: { label: string; project?: string; purpose: string; role: 'primary' | 'backup' }) =>
-    request<WhatsappNumber>('POST', '/v1/whatsapp/numbers', body),
-  updateNumber: (
-    id: string,
-    body: Partial<{ label: string; purpose: string; project: string; role: string; quiet_hours: boolean; pause_on_failures: boolean; full_cap: number }>,
-  ) => request<WhatsappNumber>('PATCH', `/v1/whatsapp/numbers/${enc(id)}`, body),
-  removeNumber: (id: string) => request<void>('DELETE', `/v1/whatsapp/numbers/${enc(id)}`),
-  numberLink: (id: string) => request<NumberLink>('GET', `/v1/whatsapp/numbers/${enc(id)}/link`),
-  pairingCode: (id: string, phone: string) =>
-    request<{ code: string }>('POST', `/v1/whatsapp/numbers/${enc(id)}/pairing-code`, { phone }),
-  startWarmup: (id: string, body: StartWarmup) =>
-    request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/warmup`, body),
-  skipWarmup: (id: string) => request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/skip-warmup`),
-  pauseNumber: (id: string, paused: boolean) =>
-    request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/pause`, { paused }),
-  reconnectNumber: (id: string) => request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/reconnect`),
-  relinkNumber: (id: string) => request<WhatsappNumber>('POST', `/v1/whatsapp/numbers/${enc(id)}/relink`),
+  messaging: (slug: string) => request<MessagingOverview>('GET', `/v1/projects/${enc(slug)}/messaging`),
+  addProvider: (slug: string, body: PutProvider) =>
+    request<MessageProvider>('POST', `/v1/projects/${enc(slug)}/messaging/providers`, body),
+  updateProvider: (slug: string, id: string, body: PutProvider) =>
+    request<MessageProvider>('PATCH', `/v1/projects/${enc(slug)}/messaging/providers/${enc(id)}`, body),
+  removeProvider: (slug: string, id: string) =>
+    request<void>('DELETE', `/v1/projects/${enc(slug)}/messaging/providers/${enc(id)}`),
+  testProvider: (slug: string, id: string, to: string) =>
+    request<Message>('POST', `/v1/projects/${enc(slug)}/messaging/providers/${enc(id)}/test`, { to }),
   ingestRules: () => request<IngestRule[]>('GET', '/v1/ingest'),
   projectIngestRules: (slug: string) => request<IngestRule[]>('GET', `/v1/projects/${slug}/ingest`),
   putIngestRule: (slug: string, name: string, body: PutIngestRule) =>
@@ -2696,7 +2675,7 @@ export interface AuthMethods {
   email_password: { on: boolean; confirm_email: boolean; min_length: number }
   username_password: { on: boolean }
   email_code: { on: boolean; send: 'code' | 'link' | 'both' }
-  phone_code: { on: boolean; channel: 'whatsapp' | 'sms' }
+  phone_code: { on: boolean; channel: 'sms' }
 }
 
 export type SignupMode = 'invite' | 'open' | 'domains'

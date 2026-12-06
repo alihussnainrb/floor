@@ -55,7 +55,7 @@ visible part of each event's CPU cost.
 | `KvGet`, `KvSet { ttl_secs }`, `KvDelete` | The project's KV |
 | `Enqueue { queue, json, delay_secs }` | Adds a job to one of the project's queues |
 | `Secret { name }` | One of the project's secrets |
-| `Notify { json }` | Sends an email, WhatsApp message or push notification, as `POST /v1/projects/{slug}/messages`; replies with the message |
+| `Notify { json }` | Sends an email, SMS or push notification, as `POST /v1/projects/{slug}/messages`; replies with the message |
 | `BlobUploadUrl { json }`, `BlobDownloadUrl { json }`, `BlobDelete { key }` | Signed URLs for the project's blob storage (the upload's size counts toward its quota), and deleting an object |
 | `DeviceGet { device }` | One of the project's devices by hardware id, with its presence and health |
 | `DeviceConfig { device, json }` | Changes its desired config (`set`, `remove`): saved, published retained, announced on `devices` |

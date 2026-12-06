@@ -453,8 +453,8 @@ pub struct DeviceEvent {
     pub data: serde_json::Value,
 }
 
-/// One of the project's events, the ones its webhooks get: `message.received` (a WhatsApp
-/// message came in), `message.status`, `device.online`, `alert.fired`, … `body` is the event's
+/// One of the project's events, the ones its webhooks get: `message.status` (an email, SMS or
+/// push was sent or failed), `device.online`, `alert.fired`, … `body` is the event's
 /// data, as a webhook's `data` carries it.
 #[derive(Debug, Clone)]
 pub struct Event<T = serde_json::Value> {

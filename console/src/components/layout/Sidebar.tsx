@@ -15,7 +15,7 @@ import { type CSSProperties, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 
 import { FloorLogo, FloorMark } from '@/components/brand/FloorLogo'
-import { EnvSwitcher, ScopeSwitcher, envDot, envName } from '@/components/layout/ScopeSwitcher'
+import { EnvSwitcher, ScopeSwitcher, envDot, envName, envShort } from '@/components/layout/ScopeSwitcher'
 import { Sparkle } from '@/components/assistant/Sparkle'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Project } from '@/lib/api'
@@ -461,8 +461,23 @@ export function CapsuleRail({
             environments={environments}
             side="right"
             trigger={
-              <button type="button" title={envName(project.environment)} className={railButton}>
-                <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: envDot(project.environment) }} />
+              <button
+                type="button"
+                title={`${envName(project.environment)}: switch environment`}
+                className="group flex h-8 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'inline-flex h-[22px] min-w-[38px] items-center justify-center rounded-full border px-1.5 text-[11px] leading-none font-semibold tracking-[0.01em] transition-colors',
+                    project.environment === 'production'
+                      ? 'border-success-border bg-success-bg text-success group-hover:border-success'
+                      : 'border-warning-border bg-warning-bg text-warning-ink group-hover:border-warning',
+                    'group-data-[state=open]:ring-2 group-data-[state=open]:ring-ring/30',
+                  )}
+                >
+                  {envShort(project.environment)}
+                </span>
                 <span className="sr-only">Environment: {envName(project.environment)}, switch</span>
               </button>
             }

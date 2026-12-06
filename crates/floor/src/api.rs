@@ -1375,7 +1375,7 @@ pub struct RuleFiring {
     pub fired_at: OffsetDateTime,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub cleared_at: Option<OffsetDateTime>,
-    /// What each action did, e.g. `alert opened`, `whatsapp sent`, `webhook: 2 endpoints`.
+    /// What each action did, e.g. `alert opened`, `sms sent`, `webhook: 2 endpoints`.
     pub actions: Vec<String>,
     /// Labels of the device (its site, area…).
     pub labels: serde_json::Map<String, serde_json::Value>,
@@ -1868,8 +1868,8 @@ pub struct WebhookDeliveryDetail {
 #[serde(rename_all = "snake_case")]
 pub enum Channel {
     Email,
-    Whatsapp,
-    /// Expo push notifications to a person's devices.
+    Sms,
+    /// Push notifications to a person's devices (Expo, Firebase or Apple).
     Push,
 }
 
@@ -1878,7 +1878,7 @@ pub enum Channel {
 pub enum MessageStatus {
     Queued,
     Sending,
-    /// The relay (or WhatsApp) accepted it.
+    /// The provider accepted it.
     Sent,
     Delivered,
     Read,
@@ -1950,8 +1950,9 @@ pub struct Message {
     pub next_attempt_at: Option<OffsetDateTime>,
     pub sent_by: String,
     pub idempotency_key: Option<String>,
-    /// The WhatsApp number it went out on or came in to.
-    pub number_id: Option<Uuid>,
+    /// The provider it went out through; None for Floor's built-in email and push.
+    #[serde(default)]
+    pub provider: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -1975,11 +1976,13 @@ pub struct MessageDetail {
     pub devices: Vec<PushDelivery>,
 }
 
-/// A push message on one device: `sent` (Expo took it), `delivered` (Apple or Google took it
-/// from Expo) or `failed`.
+/// A push message on one device: `sent` (the provider took it), `delivered` (Apple or Google
+/// took it from Expo) or `failed`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PushDelivery {
     pub token: String,
+    #[serde(default)]
+    pub kind: PushKind,
     pub device: String,
     pub platform: Option<String>,
     pub status: String,
@@ -1991,8 +1994,10 @@ pub struct PushDelivery {
 pub struct PushToken {
     pub id: Uuid,
     pub project: String,
-    /// `ExponentPushToken[…]`.
+    /// `ExponentPushToken[…]`, a Firebase registration token or an Apple device token.
     pub token: String,
+    #[serde(default)]
+    pub kind: PushKind,
     /// The product's id for the person; send to `user:<user>`.
     pub user: String,
     pub platform: Option<String>,
@@ -2010,6 +2015,9 @@ pub struct PushToken {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegisterPushToken {
     pub token: String,
+    /// Which service the token is for; Expo tokens are recognised without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PushKind>,
     pub user: String,
     /// `ios`, `android` or `web`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2181,146 +2189,162 @@ pub struct EmailOverview {
     pub senders: Vec<EmailSender>,
 }
 
-/// A WhatsApp number's state as the console shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+// --- notify: providers ------------------------------------------------------------------------
+
+/// Which service a push token belongs to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum NumberStatus {
-    /// Waiting for the phone to scan the QR code or type the pairing code.
-    PendingLink,
-    /// Linked; warm-up not started yet (sends up to the first day's cap).
-    Connected,
-    Warming,
-    Active,
-    /// Linked, but sending is paused (by hand, or after too many failures).
-    Paused,
-    /// The phone dropped off; Floor is reconnecting (up to 5 tries).
-    Reconnecting,
-    /// Reconnecting gave up; check the phone, then reconnect.
-    Disconnected,
-    /// WhatsApp unlinked Floor; link the phone again.
-    LoggedOut,
-    /// WhatsApp restricted the number.
-    Banned,
+pub enum PushKind {
+    #[default]
+    Expo,
+    /// Firebase Cloud Messaging (Android, and iOS through Firebase).
+    Fcm,
+    /// Apple Push Notification service, with the app's own device tokens.
+    Apns,
 }
 
+/// A service a project sends through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    Smtp,
+    Resend,
+    Ses,
+    Postmark,
+    Twilio,
+    Vonage,
+    /// The project's own HTTPS endpoint, for any SMS gateway.
+    Webhook,
+    Expo,
+    Fcm,
+    Apns,
+}
+
+impl ProviderKind {
+    pub const ALL: [ProviderKind; 10] = [
+        Self::Smtp,
+        Self::Resend,
+        Self::Ses,
+        Self::Postmark,
+        Self::Twilio,
+        Self::Vonage,
+        Self::Webhook,
+        Self::Expo,
+        Self::Fcm,
+        Self::Apns,
+    ];
+
+    pub fn channel(self) -> Channel {
+        match self {
+            Self::Smtp | Self::Resend | Self::Ses | Self::Postmark => Channel::Email,
+            Self::Twilio | Self::Vonage | Self::Webhook => Channel::Sms,
+            Self::Expo | Self::Fcm | Self::Apns => Channel::Push,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Smtp => "smtp",
+            Self::Resend => "resend",
+            Self::Ses => "ses",
+            Self::Postmark => "postmark",
+            Self::Twilio => "twilio",
+            Self::Vonage => "vonage",
+            Self::Webhook => "webhook",
+            Self::Expo => "expo",
+            Self::Fcm => "fcm",
+            Self::Apns => "apns",
+        }
+    }
+
+    /// The push tokens a push provider sends to.
+    pub fn push_kind(self) -> Option<PushKind> {
+        match self {
+            Self::Expo => Some(PushKind::Expo),
+            Self::Fcm => Some(PushKind::Fcm),
+            Self::Apns => Some(PushKind::Apns),
+            _ => None,
+        }
+    }
+}
+
+/// What a provider does for its channel. Email and SMS go through the main provider and, when
+/// it can't be reached, the backup; push sends each token through its service's provider.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderRole {
+    #[default]
+    Main,
+    Backup,
+    /// Kept, but sends nothing.
+    Off,
+}
+
+/// One of a project's providers. Secrets are never returned: `secrets` names the ones set.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WhatsappNumber {
+pub struct MessageProvider {
     pub id: Uuid,
-    /// None until it's assigned to a project.
-    pub project: Option<String>,
-    pub label: String,
-    pub purpose: String,
-    /// `primary` or `backup`.
-    pub role: String,
-    /// `+923455550977` once linked.
-    pub phone: Option<String>,
-    pub push_name: Option<String>,
-    pub status: NumberStatus,
-    /// OpenWA's own session status.
-    pub link_status: String,
-    pub session: String,
-    pub last_error: Option<String>,
-    pub paused_reason: Option<String>,
+    pub project: String,
+    pub channel: Channel,
+    pub kind: ProviderKind,
+    pub name: String,
+    pub role: ProviderRole,
+    /// The settings that aren't secret, e.g. `from_email`, `host`, `account_sid`.
+    pub settings: serde_json::Map<String, serde_json::Value>,
+    /// The secret settings that are set, e.g. `["api_key"]`.
+    pub secrets: Vec<String>,
+    /// When Floor last checked it could use the provider, and what went wrong if it couldn't.
     #[serde(default, with = "time::serde::rfc3339::option")]
-    pub linked_at: Option<OffsetDateTime>,
-    #[serde(default, with = "time::serde::rfc3339::option")]
-    pub disconnected_at: Option<OffsetDateTime>,
-    pub reconnect_attempts: i32,
-    #[serde(default, with = "time::serde::rfc3339::option")]
-    pub warmup_starts_at: Option<OffsetDateTime>,
-    /// Day of the 14-day warm-up (1-based), while warming.
-    pub warmup_day: Option<i32>,
-    pub warmup_days: i32,
-    /// Today's cap (Pakistan time), and what's been sent against it.
-    pub cap_today: i32,
-    pub sent_today: i64,
-    pub full_cap: i32,
-    /// Only 08:00 to 22:00 Pakistan time.
-    pub quiet_hours: bool,
-    /// Pause when more than 2% of a day's sends fail.
-    pub pause_on_failures: bool,
-    /// Over 7 days: sends, how many were delivered (or read), replies received, failures.
-    pub sent_7d: i64,
-    pub delivered_7d: i64,
-    pub replies_7d: i64,
-    pub failed_7d: i64,
-    #[serde(default, with = "time::serde::rfc3339::option")]
-    pub last_activity_at: Option<OffsetDateTime>,
+    pub checked_at: Option<OffsetDateTime>,
+    pub check_error: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateWhatsappNumber {
-    pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
-    #[serde(default)]
-    pub purpose: String,
-    /// `primary` (default) or `backup`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
-}
-
+/// Add a provider (`kind` set) or change one (`kind` left out). Secrets left out stay as they
+/// are; settings replace the old ones.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct UpdateWhatsappNumber {
+pub struct PutProvider {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
+    pub kind: Option<ProviderKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<String>,
-    /// A project slug, or "" to unassign.
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
+    pub role: Option<ProviderRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quiet_hours: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pause_on_failures: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub full_cap: Option<i32>,
+    pub settings: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub secrets: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Where linking stands, polled by the console while the QR code is up.
+/// `POST …/providers/{id}/test`: send one message through this provider now.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NumberLink {
-    pub status: NumberStatus,
-    pub link_status: String,
-    /// A PNG data URL while OpenWA has a code to scan.
-    pub qr: Option<String>,
-    pub phone: Option<String>,
-    pub last_error: Option<String>,
+pub struct TestProvider {
+    /// An address, a phone number (`+…`), or for push `user:<id>` or a token.
+    pub to: String,
 }
 
+/// Floor's own email for projects without an email provider: for getting started.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RequestPairingCode {
-    /// The number on the SIM, e.g. `+92 345 5550977`.
-    pub phone: String,
+pub struct BuiltinEmail {
+    /// Floor has an SMTP relay and a sender of its own.
+    pub available: bool,
+    /// The address it sends from, when it can.
+    pub from: Option<String>,
+    pub used_this_month: i64,
+    /// 0: projects need their own provider.
+    pub monthly_limit: i64,
 }
 
+/// A project's messaging: its providers by channel, and what Floor sends when it has none.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PairingCode {
-    /// Eight characters, typed on the phone.
-    pub code: String,
-}
-
-/// Step 3 of adding a number.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StartWarmup {
-    /// `midnight` (tonight at 00:00 Pakistan time, the default) or `now`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quiet_hours: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pause_on_failures: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PauseNumber {
-    pub paused: bool,
+pub struct MessagingOverview {
+    pub providers: Vec<MessageProvider>,
+    pub builtin_email: BuiltinEmail,
+    /// Expo push without a provider of the project's own.
+    pub builtin_push: bool,
 }
 
 // --- data: telemetry ingest ----------------------------------------------------------------
@@ -3471,7 +3495,7 @@ pub struct AlertsOverview {
     /// Resolved in the last 24 hours, newest first.
     pub recent: Vec<Alert>,
     pub rules: Vec<AlertRule>,
-    /// Who the ops messages go to, e.g. `WhatsApp +92 333 5550188`, `email ops@example.com`.
+    /// Who the ops messages go to, e.g. `SMS +92 333 5550188`, `email ops@example.com`.
     pub recipients: Vec<String>,
     /// The project whose senders send them; `None` means alerts show here and in webhooks only.
     pub notify_project: Option<String>,
@@ -3998,8 +4022,10 @@ pub struct EmailCodeMethod {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhoneChannel {
+    /// Through the project's SMS provider. (Settings saved when WhatsApp was the other choice
+    /// read as SMS.)
     #[default]
-    Whatsapp,
+    #[serde(alias = "whatsapp")]
     Sms,
 }
 
@@ -4274,7 +4300,7 @@ pub struct CreateAuthUser {
     /// Set now (a username account on a shared device); otherwise they're invited.
     #[serde(default)]
     pub password: Option<String>,
-    /// Send the invite (email or WhatsApp). Off: the answer's `invite_url` is for the caller.
+    /// Send the invite (email or SMS). Off: the answer's `invite_url` is for the caller.
     #[serde(default = "yes")]
     pub send_invite: bool,
     #[serde(default)]

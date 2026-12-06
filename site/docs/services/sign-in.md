@@ -25,9 +25,9 @@ Every method is off until the project turns it on, in the console under the proj
 | Email and password | an email and a password; "Forgot password" emails a reset link. Optionally the email is confirmed first |
 | Username and password | a name unique in the project, no email: good for people who share a device, like a shop's tablet. The password is reset from the console |
 | Email code | a 6-digit code, a link to tap, or both, sent to their email |
-| Phone code | a 6-digit code sent to their phone by WhatsApp |
+| Phone code | a 6-digit code sent to their phone by SMS, through the project's SMS provider ([Messages](/docs/services/messages)) |
 
-**Auth › Sign-ups and sessions** says who may make an account (only invited people, anyone, or anyone at given email domains), the role a new account gets, how long people stay signed in, and whether signing in on a new device signs them out elsewhere. **Auth › Messages** holds the wording of the emails and WhatsApp messages, in English and Urdu, sent in the product's name from its own address or number.
+**Auth › Sign-ups and sessions** says who may make an account (only invited people, anyone, or anyone at given email domains), the role a new account gets, how long people stay signed in, and whether signing in on a new device signs them out elsewhere. **Auth › Messages** holds the wording of the emails and SMS, in English and Urdu, sent in the product's name through its own providers.
 
 ## 3. Get the key and the redirect URLs
 

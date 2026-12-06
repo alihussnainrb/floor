@@ -56,14 +56,6 @@ smtp_url = "smtp://127.0.0.1:1025"
 relay = "Mailpit (dev)"
 enforce_dns = false
 
-# WhatsApp through the dev OpenWA container (deploy/compose.yml). OpenWA reaches floord on the
-# host through host.docker.internal. DEV ONLY values.
-[notify.whatsapp]
-openwa_url = "http://127.0.0.1:2785"
-api_key = "floor-dev-openwa-key-change-me-0000"
-webhook_secret = "floor-dev-openwa-webhook-secret-0000"
-callback_url = "http://host.docker.internal:8080/v1/whatsapp/openwa-events"
-
 # Push notifications through Expo's service (nothing is sent until a product registers a
 # device token and sends to it).
 [notify.push]
@@ -128,11 +120,11 @@ ocr_token = "floor-dev-ai-token"
 [observability]
 metrics_days = 7
 
-# Who alerts are sent to, from this project's WhatsApp numbers and email senders. Unset, alerts
-# show in the console and go to project webhooks only.
+# Who alerts are sent to, through this project's SMS and email providers. Unset, alerts show in
+# the console and go to project webhooks only.
 [alerts]
 # project = "ops"
-# whatsapp_to = ["+923335550188"]
+# sms_to = ["+923335550188"]
 # email_to = ["ops@inlights.ai"]
 
 # Operators' other ways into the console. Browsers refuse passkeys on an IP address, so they

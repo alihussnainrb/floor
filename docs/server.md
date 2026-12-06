@@ -3,7 +3,7 @@
 A production Floor server runs **no Docker**. The daemons are systemd services from Debian's
 packages or pinned release binaries. The few container images left run on **Podman**, which
 has no daemon:
-- OpenWA and Valhalla, as quadlets;
+- Valhalla and Garage, as quadlets;
 - product apps, in production and each environment, which floord starts.
 
 Everything is in [`deploy/server/`](../deploy/server). `deploy/compose.yml` stays for
@@ -18,7 +18,6 @@ MemoryCurrent`):
 |---|---|---|
 | floord (API, gateway, MQTT broker, place search, the engine for backends) | `floord.service` | 13–60 MB |
 | Postgres 17 + TimescaleDB + PostGIS + pgvector | Debian package, `postgresql@17-main` | 134 MB |
-| OpenWA (WhatsApp), only with `FLOOR_WHATSAPP=1`, at most half a core | Podman quadlet `openwa.service` | 75 MB |
 | MediaMTX | `mediamtx.service`, pinned binary | 42 MB |
 | Valkey | Debian package | 5 MB |
 | Podman's API | `podman.socket`: started when floord connects, exits when idle | 0–14 MB |
@@ -67,7 +66,7 @@ script from it (`site/docs/ship/self-host.md`).
    - under 6 GB, a 2 GB swap file is added.
 4. **Secrets:** once, into `/etc/floor/floord.env` (mode 0600). They are:
    - the master key and the admin token;
-   - the Postgres, Valkey and OpenWA passwords;
+   - the Postgres and Valkey passwords;
    - pgBackRest's encryption passphrase.
 5. **The `floor` role:** a Postgres superuser, since floord creates each project's database
    and role.
@@ -77,7 +76,7 @@ script from it (`site/docs/ship/self-host.md`).
    - Valkey listens on this machine only, with a password, 128 MB and no persistence;
    - Podman's socket is open to the `floor` group only.
 7. **Start:** every service starts, and starts again at boot. `FLOOR_HOST` goes into
-   `server.public_url`, the media URL and OpenWA's callback.
+   `server.public_url` and the media URL.
 
 **Fill in what it can't know:**
 - **SMTP:** in `/etc/floor/floord.env`, the SMTP URL (Amazon SES's, [messaging.md](messaging.md)).
@@ -144,8 +143,8 @@ admin token still works for the first sign-in.
   Floor to a new hostname means everyone adds theirs again. Each operator adds passkeys under
   **Settings → Sign-in**, from a session (not an access token or the admin token).
 - **A link by email** works once, for 15 minutes. It needs `[notify] smtp_url` and an email
-  sender for all projects (**Messaging → Email senders**). Floor sends it straight away and
-  keeps a copy without the link.
+  sender for all projects (a project's **Messages › Email domains**, or `floor email`). Floor
+  sends it straight away and keeps a copy without the link.
 - **GitHub** needs a GitHub OAuth app with the callback URL
   `https://<your Floor>/v1/auth/github/callback`. Set the app in `[sign_in.github]`
   (`client_id`, and `client_secret` in `FLOORD_SIGN_IN__GITHUB__CLIENT_SECRET`). The first
@@ -156,14 +155,14 @@ When the console runs somewhere else too, add that origin to `[sign_in] console_
 
 ## Logs
 
-Everything logs to the journal (`journalctl -u floord`, `journalctl -u openwa`).
+Everything logs to the journal (`journalctl -u floord`, `journalctl -u mediamtx`).
 
 The journal is the only log store: the console's log explorer reads it with `journalctl` when
 asked (floord is in the `systemd-journal` group). Nothing ships logs anywhere. journald keeps
 1 GB and 14 days at most (`/etc/systemd/journald.conf.d/floor.conf`).
 
 Each entry gets the fields the console filters on:
-- **`source`:** the container's name, else the service's (`postgres`, `mediamtx`, `openwa`). For
+- **`source`:** the container's name, else the service's (`postgres`, `mediamtx`, `valhalla`). For
   floord's own lines it's the module (`floord.webhooks`);
 - **`level`:** from a JSON line's own level, else the first level word in the line, else the
   journal's priority.
@@ -180,22 +179,8 @@ others, so floord never needs root. The sandbox:
 - `MemoryMax` (floor.toml's `memory_mb`), a CPU cap and 256 tasks;
 - the engine's socket, `/run/floor/link.sock`, for framework backends.
 
-Podman stays only for OpenWA and Valhalla, the two images Floor runs but doesn't build
+Podman stays only for Valhalla and Garage, the two images Floor runs but doesn't build
 ([deploys.md](deploys.md)).
-
-## OpenWA, only where WhatsApp is sent
-
-`install.sh` installs OpenWA's quadlet but leaves it stopped, since it costs 75 MB and some CPU
-even with no number linked. Run it with `FLOOR_WHATSAPP=1` to start OpenWA and keep it on at
-boot; later runs keep it on. It runs with `CPUQuota=50%`, so it can never take more than half a
-core.
-
-## OpenWA's events
-
-floord's API listens on 127.0.0.1, which containers can't reach. OpenWA sends its events to
-floord's own hostname instead. Its quadlet maps that hostname to this machine, so events come
-in through the gateway, with TLS and the real certificate. `install.sh` takes the hostname from
-`server.public_url`, and the hostname needs its gateway route to floord, as it does anyway.
 
 ## Hardening
 
@@ -234,6 +219,6 @@ container. These worked:
 - every service started;
 - TimescaleDB 2.32 (with its policies), PostGIS 3.5 and pgvector 0.8;
 - floord's migrations, and the gateway on 80, 443 and 8883;
-- the OpenWA quadlet, and a restart through Podman's API, which floord uses for Valhalla;
+- a quadlet, and a restart through Podman's API, which floord uses for Valhalla;
 - journal lines from Postgres, MediaMTX, Valkey and Podman, with their source and level;
 - only the four public ports listening beyond 127.0.0.1.

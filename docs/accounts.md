@@ -28,7 +28,7 @@ returns the same rows for that project only, and the console calls that one insi
 | `/messages`, `/messages/stats`, `/messages/{id}` | `/projects/{slug}/messages`, `…/messages/stats`, `…/messages/{id}` |
 | `/logs`, `/logs/hits` | `/projects/{slug}/logs`, `…/logs/hits` (the project filter always applies) |
 | `/alerts` | `/projects/{slug}/alerts`: its alerts and Floor's rules, without Floor's on-call contacts |
-| `/deployments`, `/repos`, `/releases`, `/templates`, `/webhooks`, `/media/cameras`, `/whatsapp/numbers` | `/projects/{slug}/…` of the same name |
+| `/deployments`, `/repos`, `/releases`, `/templates`, `/webhooks`, `/media/cameras` | `/projects/{slug}/…` of the same name |
 
 A customer may link a repository to a project only if their team has it linked already (a new
 environment's branch): Floor's GitHub App reads every repository it was given, so super admins link a
@@ -72,8 +72,8 @@ no projects.
 
 ## What customers can't do yet
 
-- Open a project's Data pages (they show Floor's database and cache servers), WhatsApp and
-  Email (Floor's numbers and domains), Map, or Sign-in and access.
+- Open a project's Data pages (they show Floor's database and cache servers), Email domains
+  (Floor's relay), Map, or Sign-in and access.
 - Silence or acknowledge an alert (that's Floor's on-call), or change alert rules.
 - Link a repository their team hasn't linked yet.
 - Invite others to their team.

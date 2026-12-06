@@ -55,7 +55,7 @@ impl Project {
     pub fn realtime(&self) -> Realtime<'_> {
         Realtime(self)
     }
-    /// WhatsApp, email and push messages; push tokens.
+    /// Email, SMS and push messages; push tokens.
     pub fn messages(&self) -> Messages<'_> {
         Messages(self)
     }

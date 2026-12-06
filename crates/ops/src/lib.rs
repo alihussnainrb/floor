@@ -38,12 +38,12 @@ impl Default for OpsConfig {
 /// Who ops alerts go to.
 #[derive(Debug, Clone, Default)]
 pub struct AlertsConfig {
-    /// The project whose senders send ops alerts (its WhatsApp numbers and email senders).
+    /// The project whose providers send ops alerts (its SMS and email providers).
     pub project: Option<String>,
-    /// WhatsApp numbers, e.g. `+923335550188`.
-    pub whatsapp_to: Vec<String>,
+    /// Phone numbers texted by SMS, e.g. `+923335550188`.
+    pub sms_to: Vec<String>,
     pub email_to: Vec<String>,
-    /// Email only critical alerts (WhatsApp gets both).
+    /// Email only critical alerts (SMS gets both).
     pub email_critical_only: bool,
     /// How often rules are evaluated.
     pub every: Duration,

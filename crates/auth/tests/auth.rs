@@ -189,7 +189,7 @@ async fn methods_are_off_until_turned_on(db: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "invite only");
-    // SMS isn't there to choose.
+    // Phone codes need an SMS provider, and this project has none.
     let (status, _) = t
         .admin(
             Method::PUT,

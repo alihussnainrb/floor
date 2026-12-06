@@ -76,11 +76,9 @@ relay = "Amazon SES"
 # client_id = "..."
 # client_secret: FLOORD_SIGN_IN__GITHUB__CLIENT_SECRET
 
-[notify.whatsapp]
-openwa_url = "http://127.0.0.1:2785"
-# Through the gateway: OpenWA's container maps this hostname to this machine.
-callback_url = "https://FLOOR_HOST/v1/whatsapp/openwa-events"
-# api_key, webhook_secret: FLOORD_NOTIFY__WHATSAPP__*
+# Projects send through their own providers (Messaging -> Providers). Until a project adds an
+# email provider, its email goes through the relay above, this many a month (0: none).
+# builtin_monthly = 1000
 
 [notify.push]
 expo_url = "https://exp.host"

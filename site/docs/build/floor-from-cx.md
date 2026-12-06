@@ -16,7 +16,7 @@ Every handler gets `cx: Cx` first. It's the handle to the caller, the project's 
 | `kv_get`, `kv_set`, `kv_delete`, `kv_get_json`, `kv_set_json` | The project's key-value store |
 | `enqueue(queue, &payload)`, `enqueue_after(queue, &payload, delay)` | Queue jobs |
 | `secret(name)` | A project secret |
-| `notify(Notification::…)` | Email, WhatsApp or push |
+| `notify(Notification::…)` | Email, SMS or push |
 | `upload_url(Upload::…)`, `download_url(key, expires)`, `delete_blob(key)` | Files in blob storage |
 | `chat(Chat::…)`, `ocr(image)` | Floor's AI module |
 
@@ -153,15 +153,15 @@ It's `None` when the project doesn't have it. Secrets are set with `floor secret
 
 ## Messages
 
-Send an email from a template, a WhatsApp message, or a push notification. Floor queues it and retries:
+Send an email from a template, an SMS, or a push notification, through the project's providers. Floor queues it and retries:
 
 ```rust
 cx.notify(Notification::email("guard@example.com").template("visit-approved").var("plate", "LEB-4821")).await?;
-cx.notify(Notification::whatsapp("+923001234567").text("Gate 3 is open").lang("en")).await?;
-cx.notify(Notification::push(expo_token).text("A visitor is at the gate").data(serde_json::json!({ "visit": 42 }))).await?;
+cx.notify(Notification::sms("+923001234567").text("Gate 3 is open")).await?;
+cx.notify(Notification::push("user:42").text("A visitor is at the gate").data(serde_json::json!({ "visit": 42 }))).await?;
 ```
 
-- Start with `email(to)`, `whatsapp(phone)` or `push(token)`, then a `template` with `var`s, or `subject`, `text` and `html`.
+- Start with `email(to)`, `sms(phone)` or `push("user:<id>" or a token)`, then a `template` with `var`s, or `subject`, `text` and `html`.
 - `lang("ur")` picks a template's Urdu version.
 - `idempotency_key(k)`: the same key again within 30 days sends nothing new and returns the first message.
 

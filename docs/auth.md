@@ -15,7 +15,7 @@ Each method is off until the project turns it on (`PUT /v1/projects/{slug}/auth/
 | Email and password | `email_password` | `confirm_email` (a link before the first sign-in), `min_length` |
 | Username and password | `username_password` | none: no email, an admin resets it |
 | Email code or link | `email_code` | `send`: `code`, `link` or `both` |
-| Phone code | `phone_code` | `channel`: `whatsapp` (SMS once Floor has a provider) |
+| Phone code | `phone_code` | `channel`: `sms`, through the project's SMS provider. Turning it on is refused until the project has one. |
 
 The auth API refuses a method that's off (403, "… isn't turned on for this project").
 
@@ -62,7 +62,7 @@ A project's apps call `/auth/v1/{project}/…` with its publishable key in an `a
 
 ## Messages
 
-Codes, links and invites go through Floor's messages, in the project's name. A project's template named `auth_email_code`, `auth_phone_code`, `auth_confirm`, `auth_reset` or `auth_invite` is used when it has one, filled with `code`, `link`, `name` and `product`. Otherwise Floor sends its own wording.
+Codes, links and invites go through Floor's messages, in the project's name. Email goes through the project's email provider (or Floor's built-in email), phone codes by SMS through its SMS provider ([messaging.md](messaging.md)). A project's template named `auth_email_code`, `auth_phone_code`, `auth_confirm`, `auth_reset` or `auth_invite` is used when it has one, filled with `code`, `link`, `name` and `product`. Otherwise Floor sends its own wording.
 
 ## The console's API
 
@@ -103,6 +103,6 @@ A deployed site's hostname passes `/auth/v1/<its project>/…` to the auth API, 
 
 ## Not yet
 
-- SMS, Google, Microsoft, Apple and other OpenID Connect providers.
+- Google, Microsoft, Apple and other OpenID Connect providers.
 - Taking away the old product sign-in through Floor's OpenID Connect pages, once products have moved.
 - `@usefloor/floor-ui`, a drop-in sign-in form, comes later. Each product draws its own pages.

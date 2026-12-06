@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
 # Sets up a Floor server with no Docker: the daemons run as systemd services, and the few
-# container images (OpenWA, Valhalla, product apps, previews) run on Podman, which has no
+# container images (Valhalla, Garage, product apps, previews) run on Podman, which has no
 # daemon. Debian 13 (trixie) or Ubuntu 24.04 (noble), amd64. Safe to run again: it never
 # overwrites secrets or data. See docs/server.md.
 #
 #   sudo FLOOR_HOST=floor.inlights.ai FLOORD_BIN=./floord CONSOLE_DIR=./console/dist ./install.sh
 #
-#   FLOOR_HOST   floord's public hostname (server.public_url; OpenWA calls back through it).
+#   FLOOR_HOST   floord's public hostname (server.public_url).
 #                Needed the first time; later runs read it from /etc/floor/floord.toml.
 #   FLOORD_BIN, CONSOLE_DIR, DOCS_DIR
 #                install or upgrade floord, the console and the docs site (optional). DOCS_DIR
 #                defaults to the release's docs/ when install.sh runs from a release.
 #   PUBLIC_IP    what WebRTC viewers reach MediaMTX at (default: this machine's public address).
-#   FLOOR_WHATSAPP=1
-#                run OpenWA (WhatsApp) and start it at boot. Without it OpenWA is installed but
-#                stays stopped; once set, later runs keep it on.
 #   FLOOR_UPGRADE=1
 #                only floord, the console and floord's unit: what a deploy changes. floord is
 #                restarted and checked; if it doesn't come up, the previous one goes back.
@@ -208,17 +205,14 @@ install_floord
 
 say "Secrets (generated once)"
 if [ ! -f /etc/floor/floord.env ]; then
-    pg_pass="$(secret)"; kv_pass="$(secret)"; openwa_key="$(secret)"
+    pg_pass="$(secret)"; kv_pass="$(secret)"
     master_key="$(head -c 32 /dev/urandom | base64)"
     umask 077
     sed -e "s|^FLOORD_SECURITY__MASTER_KEY=.*|FLOORD_SECURITY__MASTER_KEY=$master_key|" \
         -e "s|^FLOORD_SECURITY__ADMIN_TOKEN=.*|FLOORD_SECURITY__ADMIN_TOKEN=$(secret 48)|" \
         -e "s|PASSWORD@127.0.0.1:5432|$pg_pass@127.0.0.1:5432|" \
         -e "s|:PASSWORD@127.0.0.1:6379|:$kv_pass@127.0.0.1:6379|" \
-        -e "s|^FLOORD_NOTIFY__WHATSAPP__API_KEY=.*|FLOORD_NOTIFY__WHATSAPP__API_KEY=$openwa_key|" \
-        -e "s|^FLOORD_NOTIFY__WHATSAPP__WEBHOOK_SECRET=.*|FLOORD_NOTIFY__WHATSAPP__WEBHOOK_SECRET=$(secret)|" \
         "$here/config/floord.env.example" > /etc/floor/floord.env
-    printf 'API_MASTER_KEY=%s\n' "$openwa_key" > /etc/floor/openwa.env
     printf 'requirepass %s\n' "$kv_pass" > /etc/floor/kv-secret.conf
     printf '%s' "$pg_pass" > /etc/floor/.pg-pass
     printf 'repo1-cipher-pass=%s\n' "$(secret 64)" > /etc/floor/pgbackrest-secret.conf
@@ -231,7 +225,7 @@ if [ ! -f /etc/floor/garage.env ]; then
         "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" "$(secret 48)" > /etc/floor/garage.env
     umask 022
 fi
-chmod 0600 /etc/floor/floord.env /etc/floor/openwa.env /etc/floor/garage.env
+chmod 0600 /etc/floor/floord.env /etc/floor/garage.env
 
 say "Configuration"
 if [ ! -f /etc/floor/floord.toml ]; then
@@ -312,23 +306,15 @@ fi
 rm -rf /var/lib/private/victoriametrics /var/lib/private/victorialogs /var/lib/victoriametrics \
     /var/lib/victorialogs
 
-say "Podman: the API on demand for floord, and the OpenWA and Valhalla quadlets"
+say "Podman: the API on demand for floord, and the Valhalla and Garage quadlets"
 install -d -m 0755 /etc/containers/containers.conf.d /etc/containers/systemd /etc/systemd/system/podman.socket.d
 install -m 0644 "$here/podman/containers.conf" /etc/containers/containers.conf.d/floor.conf
 install -m 0644 "$here/podman/podman.socket.d-floor.conf" /etc/systemd/system/podman.socket.d/floor.conf
-# OpenWA calls floord back at floord's own hostname, through the gateway, which also listens on
-# the container network's gateway address.
-gateway_ip="$(podman network inspect podman --format '{{range .Subnets}}{{.Gateway}}{{end}}' 2>/dev/null || true)"
-[ -n "$gateway_ip" ] || gateway_ip=10.88.0.1
-# OpenWA runs only where WhatsApp is wanted: FLOOR_WHATSAPP=1, or it already started at boot.
-whatsapp="${FLOOR_WHATSAPP:-}"
-if [ -z "$whatsapp" ] && grep -q '^WantedBy=' /etc/containers/systemd/openwa.container 2>/dev/null; then
-    whatsapp=1
-fi
-sed -e "s|FLOOR_HOST|$floor_host|g" -e "s|FLOOR_GATEWAY|$gateway_ip|g" "$here/quadlets/openwa.container" \
-    > /etc/containers/systemd/openwa.container
-if [ "$whatsapp" = 1 ]; then
-    printf '\n[Install]\nWantedBy=multi-user.target\n' >> /etc/containers/systemd/openwa.container
+# WhatsApp through OpenWA is gone (projects add SMS providers instead): stop it where an
+# earlier install ran it. Its volume (openwa-data) is left; `podman volume rm openwa-data`.
+if [ -f /etc/containers/systemd/openwa.container ]; then
+    systemctl stop openwa 2>/dev/null || true
+    rm -f /etc/containers/systemd/openwa.container /etc/floor/openwa.env
 fi
 install -m 0644 "$here/quadlets/valhalla.container" /etc/containers/systemd/valhalla.container
 install -m 0644 "$here/quadlets/garage.container" /etc/containers/systemd/garage.container
@@ -337,12 +323,6 @@ say "systemd services"
 install -m 0644 "$here/systemd/mediamtx.service" /etc/systemd/system/mediamtx.service
 systemctl daemon-reload
 systemctl enable --now podman.socket
-if [ "$whatsapp" = 1 ]; then
-    systemctl start openwa || echo "OpenWA didn't start yet (its image pull can take a while): systemctl status openwa"
-else
-    systemctl stop openwa 2>/dev/null || true
-    echo "OpenWA stays off (no WhatsApp on this server): run again with FLOOR_WHATSAPP=1 to send WhatsApp"
-fi
 # Valhalla needs map data first (floor maps use <version>); it starts once that is there.
 [ -e /var/lib/floor/maps/current ] && systemctl start valhalla || true
 systemctl enable mediamtx
