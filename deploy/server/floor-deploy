@@ -46,6 +46,8 @@ fi
 echo "$files_sum" > "$releases/server-files.sha256"
 cp "$rel/REVISION" "$releases/current" 2>/dev/null || true
 
-# Keep the last 5.
-ls -1dt "$releases"/*/ 2>/dev/null | tail -n +6 | xargs -r rm -rf
+# Keep the last 5, by name: each starts with when it was installed (tar sets a folder's time to
+# the release's, so the folders' own times can't tell).
+for d in "$releases"/*/; do [ -d "$d" ] && printf '%s\n' "$d"; done | sort -r | tail -n +6 |
+    while IFS= read -r d; do rm -rf "$d"; done
 echo "deployed"
