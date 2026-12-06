@@ -121,10 +121,20 @@ async fn serve(router: Router) -> String {
 }
 
 async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Bytes) {
+    call_as(app, method, uri, ADMIN, body).await
+}
+
+async fn call_as(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    token: &str,
+    body: Option<Value>,
+) -> (StatusCode, Bytes) {
     let mut req = Request::builder()
         .method(method)
         .uri(uri)
-        .header("authorization", format!("Bearer {ADMIN}"));
+        .header("authorization", format!("Bearer {token}"));
     if body.is_some() {
         req = req.header("content-type", "application/json");
     }
@@ -465,5 +475,161 @@ fn labels_read_like_the_design() {
     assert_eq!(
         assistant::label("read_api", &a(json!({"path": "/v1/projects/sl/devices"}))),
         "Looked at /projects/sl/devices"
+    );
+}
+
+/// A customer owning `projects` in team `org`, signed in to the console.
+async fn customer(db: &PgPool, org: &str, projects: &[&str]) -> String {
+    let org_id = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO identity.orgs (id, slug, name) VALUES ($1, $2, $2)")
+        .bind(org_id)
+        .bind(org)
+        .execute(db)
+        .await
+        .unwrap();
+    let user_id = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.users (id, email, name, org_id, customer, team_role)
+         VALUES ($1, $2, 'Owner', $3, true, 'owner')",
+    )
+    .bind(user_id)
+    .bind(format!("owner@{org}.example.com"))
+    .bind(org_id)
+    .execute(db)
+    .await
+    .unwrap();
+    let projects: Vec<String> = projects.iter().map(|p| p.to_string()).collect();
+    sqlx::query("UPDATE core.projects SET org_id = $1 WHERE slug = ANY($2)")
+        .bind(org_id)
+        .bind(&projects)
+        .execute(db)
+        .await
+        .unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    floor_identity::sessions::create(
+        &mut conn,
+        user_id,
+        floor_identity::sessions::Kind::Console,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .token
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn customers_ask_about_their_own_projects(db: PgPool) {
+    let fake = Arc::new(Fake::default());
+    let url = serve(
+        Router::new()
+            .route("/v1/messages", post(messages))
+            .with_state(fake.clone()),
+    )
+    .await;
+    let secrets = SecretBox::from_base64(KEY).unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        secrets.clone(),
+        "http://floor.test",
+    );
+    let v1 = floor_core::http::router(CoreState {
+        db: db.clone(),
+        secrets,
+    })
+    .layer(axum::middleware::from_fn_with_state(
+        identity.clone(),
+        require_operator,
+    ));
+    let api = Router::new().nest("/v1", v1);
+    let app = assistant::router(
+        identity,
+        api.clone(),
+        AssistantConfig {
+            api_key: Some("sk-ant-platform".into()),
+            base_url: url,
+            model: "claude-opus-5-5".into(),
+            fallbacks: true,
+        },
+    )
+    .merge(api);
+    for (slug, name) in [("sl", "Street Lights"), ("wt", "Water Tanks")] {
+        let (s, _) = call(
+            &app,
+            Method::POST,
+            "/v1/projects",
+            Some(json!({"slug": slug, "name": name, "hostnames": []})),
+        )
+        .await;
+        assert!(s.is_success());
+    }
+    let kim = customer(&db, "water", &["wt"]).await;
+    let (status, _) = call_as(&app, Method::GET, "/v1/assistant", &kim, None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // She asks; the model looks at her project and at another team's, which isn't there for her.
+    *fake.script.lock().unwrap() = vec![
+        (
+            vec![
+                Block::Tool("toolu_1", "get_project", json!({"project": "wt"})),
+                Block::Tool("toolu_2", "get_project", json!({"project": "sl"})),
+            ],
+            "tool_use",
+        ),
+        (vec![Block::Text("You have one project, `wt`.")], "end_turn"),
+    ];
+    let (status, bytes) = call_as(
+        &app,
+        Method::POST,
+        "/v1/assistant/conversations",
+        &kim,
+        Some(json!({
+            "project": "wt",
+            "page": {"path": "/p/wt", "title": "Home"},
+            "message": "What projects do I have?"
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let (system, tools) = {
+        let seen = fake.seen.lock().unwrap();
+        let first = &seen[0].1;
+        let tools: Vec<String> = first["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect();
+        (first["system"].to_string(), tools)
+    };
+    assert!(system.contains("customer"), "{system}");
+    assert!(tools.contains(&"project_alerts".to_owned()), "{tools:?}");
+    assert!(!tools.contains(&"audit_log".to_owned()), "{tools:?}");
+    let r = results(&fake, 1);
+    assert_eq!(r.len(), 2);
+    assert!(
+        result_text(&r[0]).contains("Water Tanks"),
+        "{}",
+        result_text(&r[0])
+    );
+    assert!(
+        !result_text(&r[1]).contains("Street Lights"),
+        "{}",
+        result_text(&r[1])
+    );
+
+    // Her conversations are hers: super admins' list doesn't have them, and hers does.
+    let (_, mine) = call_as(&app, Method::GET, "/v1/assistant/conversations", &kim, None).await;
+    let mine: Value = serde_json::from_slice(&mine).unwrap();
+    assert_eq!(
+        mine["conversations"].as_array().map(Vec::len),
+        Some(1),
+        "{mine}"
     );
 }

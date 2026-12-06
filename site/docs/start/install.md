@@ -39,7 +39,7 @@ To upgrade, run the install command again. For a given version: `curl -fsSL http
 floor login --endpoint https://usefloor.dev
 ```
 
-It shows a code and opens the console. Sign in there if you aren't already, type the code and approve. The CLI gets an access token of its own (listed under **Tokens and the CLI** in the console, where you can revoke it; it lasts 90 days) and saves the endpoint and the token in `floor/credentials.toml` under your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows). Later commands use them. Check who you are:
+It shows a code and opens the console. Sign in there if you aren't already, type the code and approve. The CLI gets an access token of its own (listed under **Tokens** in the console, where you can revoke it; it lasts 90 days) and saves the endpoint and the token in `floor/credentials.toml` under your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows). Later commands use them. Check who you are:
 
 ```bash
 floor whoami

@@ -136,8 +136,9 @@ export function AppShell() {
   const [folded, setFolded] = useFolded()
   const [sheet, setSheet] = useState(false)
   const top = root ?? project
-  // The assistant works with super admins' tools: customers don't get it (yet).
-  const withAssistant = superAdmin === true
+  // Everyone signed in gets the assistant: its reads and the changes they approve go through
+  // the API as them, so a customer's reach no further than their team's projects.
+  const withAssistant = superAdmin !== undefined
   const assistant = useAssistant(
     missing ? null : (slug ?? null),
     { path: pathname, title: group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined },

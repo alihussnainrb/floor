@@ -168,6 +168,31 @@ pub struct LogsParam {
     /// How far back, in minutes (default 60).
     pub minutes: Option<u32>,
     pub limit: Option<u32>,
+    /// Only this project's lines (a customer must name one of their team's projects).
+    pub project: Option<String>,
+}
+
+/// `/v1/logs` with the query, or one project's logs.
+pub(crate) fn logs_path(p: LogsParam) -> String {
+    let q = qs(&[
+        ("query", p.query),
+        ("levels", p.levels),
+        ("minutes", Some(p.minutes.unwrap_or(60).to_string())),
+        ("limit", Some(p.limit.unwrap_or(200).to_string())),
+    ]);
+    match p.project {
+        Some(slug) => format!("/v1/projects/{}/logs{q}", enc(&slug)),
+        None => format!("/v1/logs{q}"),
+    }
+}
+
+/// Deployments, all or one project's (the project route works for customers too).
+pub(crate) fn deployments_path(p: DeploymentsParam) -> String {
+    let limit = qs(&[("limit", Some(p.limit.unwrap_or(25).to_string()))]);
+    match p.project {
+        Some(slug) => format!("/v1/projects/{}/deployments{limit}", enc(&slug)),
+        None => format!("/v1/deployments{limit}"),
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -416,13 +441,7 @@ impl FloorMcp {
         Extension(parts): Extension<http::request::Parts>,
         Parameters(p): Parameters<DeploymentsParam>,
     ) -> Result<CallToolResult, ErrorData> {
-        let path = format!(
-            "/v1/deployments{}",
-            qs(&[
-                ("project", p.project),
-                ("limit", Some(p.limit.unwrap_or(25).to_string())),
-            ])
-        );
+        let path = deployments_path(p);
         self.call(&parts, Method::GET, &path, None).await
     }
 
@@ -452,15 +471,7 @@ impl FloorMcp {
         Extension(parts): Extension<http::request::Parts>,
         Parameters(p): Parameters<LogsParam>,
     ) -> Result<CallToolResult, ErrorData> {
-        let path = format!(
-            "/v1/logs{}",
-            qs(&[
-                ("query", p.query),
-                ("levels", p.levels),
-                ("minutes", Some(p.minutes.unwrap_or(60).to_string())),
-                ("limit", Some(p.limit.unwrap_or(200).to_string())),
-            ])
-        );
+        let path = logs_path(p);
         self.call(&parts, Method::GET, &path, None).await
     }
 

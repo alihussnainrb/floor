@@ -94,6 +94,17 @@ units) in backticks. No headings, tables or bold.
 - Each question starts with a <context> note: the console page the operator is on. \"Here\" and \
 \"this project\" mean that one.";
 
+/// Added for a customer: someone on a team, who sees only their team's projects.
+const CUSTOMER: &str = "\n\nThe person you're talking to is a customer: they work in a team and see \
+only their team's projects (list_projects lists them). Floor-wide endpoints, without \
+/projects/{slug}/ in the path, answer 403 for them: use the project ones, such as \
+/v1/projects/{slug}/logs, /v1/projects/{slug}/alerts and /v1/projects/{slug}/deployments, and \
+name the project in search_logs and list_deployments. Speak of them as \"you\", never as an \
+operator or admin.";
+
+/// Questions a customer may ask a day: the assistant runs on Floor's model key.
+const CUSTOMER_QUESTIONS_PER_DAY: i64 = 100;
+
 /// What floord's config gives the assistant (`ai.*`).
 #[derive(Clone, Debug)]
 pub struct AssistantConfig {
@@ -276,8 +287,18 @@ fn no_args() -> Value {
 }
 
 /// The tools, always in this order (it keeps the prompt cache warm).
-fn tools() -> Vec<ToolDefinition> {
-    let defs: Vec<(&str, &str, Value)> = vec![
+/// Floor-wide tools a customer can't use (their API answers 403): they get the project ones.
+const FLOOR_WIDE: &[&str] = &[
+    "query_metrics",
+    "alerts",
+    "audit_log",
+    "list_releases",
+    "queues",
+    "maps_status",
+];
+
+fn tools(customer: bool) -> Vec<ToolDefinition> {
+    let mut defs: Vec<(&str, &str, Value)> = vec![
         (
             "search_docs",
             "Search Floor's docs (guides, the API, the floor crate): pages that match, with a snippet. Read one with read_doc.",
@@ -359,6 +380,14 @@ fn tools() -> Vec<ToolDefinition> {
             schema::<ProposeParam>(),
         ),
     ];
+    if customer {
+        defs.retain(|(name, ..)| !FLOOR_WIDE.contains(name));
+        defs.push((
+            "project_alerts",
+            "Alerts about one project, firing now and recently, and the rules that watch it.",
+            schema::<ProjectParam>(),
+        ));
+    }
     defs.into_iter()
         .filter_map(|(name, description, params)| {
             ToolName::new(name)
@@ -434,6 +463,7 @@ pub fn label(name: &str, a: &Map<String, Value>) -> String {
             short(str_arg(a, "query").unwrap_or(""), 60)
         ),
         "alerts" => "Looked at alerts".into(),
+        "project_alerts" => format!("Looked at {}'s alerts", project.unwrap_or("?")),
         "audit_log" => "Looked at the audit log".into(),
         "list_releases" => "Looked at releases".into(),
         "queues" => "Looked at job queues".into(),
@@ -481,15 +511,10 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
             let p: ProjectParam = args(a)?;
             format!("/v1/projects/{}", enc(&p.project))
         }
-        "list_deployments" => {
-            let p: DeploymentsParam = args(a)?;
-            format!(
-                "/v1/deployments{}",
-                qs(&[
-                    ("project", p.project),
-                    ("limit", Some(p.limit.unwrap_or(25).to_string())),
-                ])
-            )
+        "list_deployments" => crate::deployments_path(args(a)?),
+        "project_alerts" => {
+            let p: ProjectParam = args(a)?;
+            format!("/v1/projects/{}/alerts", enc(&p.project))
         }
         "get_deployment" => {
             let p: DeploymentParam = args(a)?;
@@ -499,18 +524,7 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
                 enc(&p.id)
             )
         }
-        "search_logs" => {
-            let p: LogsParam = args(a)?;
-            format!(
-                "/v1/logs{}",
-                qs(&[
-                    ("query", p.query),
-                    ("levels", p.levels),
-                    ("minutes", Some(p.minutes.unwrap_or(60).to_string())),
-                    ("limit", Some(p.limit.unwrap_or(200).to_string())),
-                ])
-            )
-        }
+        "search_logs" => crate::logs_path(args(a)?),
         "query_metrics" => {
             let p: MetricsParam = args(a)?;
             match p.minutes {
@@ -646,7 +660,7 @@ pub fn items(messages: &[Message], proposals: &HashMap<String, Proposal>) -> Vec
 /// The signed-in operator; `None` is the admin token.
 fn owner(p: &Principal) -> Option<Uuid> {
     match p {
-        Principal::Operator { user_id, .. } => Some(*user_id),
+        Principal::Operator { user_id, .. } | Principal::Member { user_id, .. } => Some(*user_id),
         _ => None,
     }
 }
@@ -956,6 +970,12 @@ impl Assistant {
             config = config.with_beta(SERVER_SIDE_FALLBACK_BETA);
         }
         let client = config.client().completion(&model);
+        let customer = matches!(self.caller(headers).await?, Principal::Member { .. });
+        let preamble = if customer {
+            format!("{SYSTEM}{CUSTOMER}")
+        } else {
+            SYSTEM.to_owned()
+        };
         for _ in 0..MAX_STEPS {
             let history = self.messages(conv).await?;
             let Some((last, before)) = history.split_last() else {
@@ -963,8 +983,8 @@ impl Assistant {
             };
             let mut req = CompletionRequest::new(last.clone())
                 .messages(before.iter().cloned())
-                .preamble(SYSTEM)
-                .tools(tools())
+                .preamble(preamble.clone())
+                .tools(tools(customer))
                 .max_tokens(MAX_TOKENS)
                 .reasoning(Reasoning::Effort(Effort::Medium))
                 .cache(CacheRetention::Short);
@@ -1232,6 +1252,23 @@ async fn start(
     let p = s.caller(&headers).await?;
     s.key()?;
     check_question(&body.message)?;
+    if let Principal::Member { user_id, .. } = &p {
+        let asked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM assistant.messages m \
+               JOIN assistant.conversations c ON c.id = m.conversation_id \
+              WHERE c.user_id = $1 AND m.role = 'user' AND m.at > now() - interval '1 day' \
+                AND m.content::text LIKE $2",
+        )
+        .bind(user_id)
+        .bind(format!("%{CONTEXT}%"))
+        .fetch_one(&s.db)
+        .await?;
+        if asked >= CUSTOMER_QUESTIONS_PER_DAY {
+            return Err(Error::TooManyRequests(format!(
+                "that's {CUSTOMER_QUESTIONS_PER_DAY} questions today; ask again tomorrow"
+            )));
+        }
+    }
     let project = body.project.filter(|p| !p.is_empty());
     let id = Uuid::now_v7();
     let title = short(body.message.trim().lines().next().unwrap_or(""), 60);

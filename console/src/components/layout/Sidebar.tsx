@@ -160,7 +160,7 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
         {me.data?.kind === 'user' && !me.data.user.operator ? (
           <DropdownMenuItem asChild>
             <Link to={paths.tokens} className="no-underline">
-              Tokens and the CLI
+              Tokens, the CLI and AI tools
             </Link>
           </DropdownMenuItem>
         ) : (

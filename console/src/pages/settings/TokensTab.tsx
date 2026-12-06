@@ -71,11 +71,13 @@ function setup(tool: Tool, url: string): { browser: string; browserNote: React.R
   }
 }
 
-function ConnectCard() {
-  const settings = useSettings()
+/**
+ * Floor's MCP server. Super admins can sign an AI tool in from its browser flow; a customer
+ * (no password for that sign-in) connects one with a token, which reaches only their team's projects.
+ */
+function ConnectCard({ endpoint, customer }: { endpoint: string; customer: boolean }) {
   const [tool, setTool] = useState<Tool>('claude')
-  const base = (settings.data?.public_url ?? window.location.origin).replace(/\/$/, '')
-  const url = `${base}/mcp`
+  const url = `${endpoint}/mcp`
   const s = setup(tool, url)
   return (
     <Card>
@@ -83,7 +85,7 @@ function ConnectCard() {
         <div className="min-w-0 flex-[1_1_420px]">
           <CardTitle>Connect an AI tool</CardTitle>
           <CardDescription>
-            Floor's MCP server lets an agent read status, deployments, logs and devices, and (with a
+            Floor's MCP server lets an agent read {customer ? 'your projects’' : 'status,'} deployments, logs and devices, and (with a
             read-write token) change things the way you would. Everything it does is in the audit
             log under your name.
           </CardDescription>
@@ -110,18 +112,20 @@ function ConnectCard() {
           ))}
         </div>
         <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))]">
-          <div className="flex flex-col gap-2">
-            <div className="font-medium text-heading">
-              Sign in with your browser <Badge tone="success">Recommended</Badge>
+          {customer ? null : (
+            <div className="flex flex-col gap-2">
+              <div className="font-medium text-heading">
+                Sign in with your browser <Badge tone="success">Recommended</Badge>
+              </div>
+              <CopyBlock text={s.browser} label="browser sign-in setup" />
+              <p className="m-0 text-[14px] text-muted-foreground">
+                {s.browserNote} Only super admins with a password can finish this sign-in; the token it gets shows up
+                below.
+              </p>
             </div>
-            <CopyBlock text={s.browser} label="browser sign-in setup" />
-            <p className="m-0 text-[14px] text-muted-foreground">
-              {s.browserNote} Only operators can finish Floor's sign-in; the token it gets shows up
-              below.
-            </p>
-          </div>
+          )}
           <div className="flex flex-col gap-2">
-            <div className="font-medium text-heading">Or with a token</div>
+            <div className="font-medium text-heading">{customer ? 'With a token' : 'Or with a token'}</div>
             <CopyBlock text={s.token} label="token setup" />
             <p className="m-0 text-[14px] text-muted-foreground">
               Make a Look only token unless the agent should change things.{' '}
@@ -568,7 +572,7 @@ function useCustomer() {
 export function TokensPage() {
   const customer = useCustomer()
   return (
-    <Titled title={customer ? 'Tokens and the CLI' : 'Tokens and AI tools'}>
+    <Titled title={customer ? 'Tokens, the CLI and AI tools' : 'Tokens and AI tools'}>
       <TokensTab />
     </Titled>
   )
@@ -610,7 +614,7 @@ export function TokensTab() {
   return (
     <div className="flex flex-col gap-5">
       <CliCard endpoint={endpoint} />
-      {customer ? null : <ConnectCard />}
+      <ConnectCard endpoint={endpoint} customer={customer} />
       <Card>
         <CardHeader className="flex-wrap items-center justify-between gap-3">
           <div>

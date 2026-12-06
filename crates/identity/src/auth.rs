@@ -386,7 +386,10 @@ async fn member(
                 Err(Error::not_found(format!("project {slug:?} not found")))
             }
         }
-        Reach::To { project: None, .. } | Reach::Any => Err(Error::forbidden(
+        // The MCP server and the console's assistant: every call they then make is checked
+        // again with the same token, so a customer reaches only their team's projects there too.
+        Reach::Any => Ok(principal),
+        Reach::To { project: None, .. } => Err(Error::forbidden(
             "this part of Floor is for Floor's super admins",
         )),
     }
