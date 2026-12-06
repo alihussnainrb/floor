@@ -1847,9 +1847,11 @@ export const api = {
   putAlertRule: (name: string, body: PutAlertRule) =>
     request<AlertRule>('PUT', `/v1/alerts/rules/${enc(name)}`, body),
   deleteAlertRule: (name: string) => request<void>('DELETE', `/v1/alerts/rules/${enc(name)}`),
-  acknowledgeAlert: (id: string) => request<Alert>('POST', `/v1/alerts/${enc(id)}/acknowledge`),
-  silenceAlert: (id: string, minutes: number) =>
-    request<Alert>('POST', `/v1/alerts/${enc(id)}/silence`, { minutes }),
+  /** From a project's page, through the project (its team may answer its own alerts). */
+  acknowledgeAlert: (id: string, project?: string) =>
+    request<Alert>('POST', `${project ? `/v1/projects/${enc(project)}` : '/v1'}/alerts/${enc(id)}/acknowledge`),
+  silenceAlert: (id: string, minutes: number, project?: string) =>
+    request<Alert>('POST', `${project ? `/v1/projects/${enc(project)}` : '/v1'}/alerts/${enc(id)}/silence`, { minutes }),
   deployments: ({ project, ...params }: { limit?: number; target?: string; project?: string } = {}) =>
     request<Deployment[]>(
       'GET',

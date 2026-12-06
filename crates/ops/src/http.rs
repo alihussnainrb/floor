@@ -33,6 +33,14 @@ pub fn operator_router(state: OpsState) -> Router {
         .route("/projects/{slug}/logs", get(project_logs))
         .route("/projects/{slug}/logs/hits", get(project_log_hits))
         .route("/projects/{slug}/alerts", get(project_alerts))
+        .route(
+            "/projects/{slug}/alerts/{id}/acknowledge",
+            post(project_alert_ack),
+        )
+        .route(
+            "/projects/{slug}/alerts/{id}/silence",
+            post(project_alert_silence),
+        )
         .route("/projects/{slug}/rules", get(device_rules))
         .route("/projects/{slug}/rules/check", post(device_rule_check))
         .route("/projects/{slug}/rules/test", post(device_rule_test))
@@ -229,6 +237,25 @@ async fn alert_ack(
     Extension(who): Extension<Principal>,
 ) -> Result<Json<Alert>> {
     Ok(Json(alerts::acknowledge(&s, id, &who.actor()).await?))
+}
+
+/// A project's team acknowledges its own alerts (the project route is what lets them in).
+async fn project_alert_ack(
+    State(s): State<OpsState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Extension(who): Extension<Principal>,
+) -> Result<Json<Alert>> {
+    alerts::of_project(&s, id, &slug).await?;
+    Ok(Json(alerts::acknowledge(&s, id, &who.actor()).await?))
+}
+
+async fn project_alert_silence(
+    State(s): State<OpsState>,
+    Path((slug, id)): Path<(String, Uuid)>,
+    Json(body): Json<SilenceAlert>,
+) -> Result<Json<Alert>> {
+    alerts::of_project(&s, id, &slug).await?;
+    Ok(Json(alerts::silence(&s, id, body.minutes).await?))
 }
 
 async fn alert_silence(

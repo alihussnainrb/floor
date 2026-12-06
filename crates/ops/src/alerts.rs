@@ -318,6 +318,16 @@ pub async fn silence(s: &OpsState, id: Uuid, minutes: i64) -> Result<Alert> {
     get(s, id).await
 }
 
+/// An alert about project `slug` (its `project` label): another project's, or Floor's own, is
+/// "not found" to that project's team.
+pub async fn of_project(s: &OpsState, id: Uuid, slug: &str) -> Result<Alert> {
+    let a = get(s, id).await?;
+    if a.labels.get("project").map(String::as_str) != Some(slug) {
+        return Err(Error::not_found("no such alert"));
+    }
+    Ok(a)
+}
+
 async fn get(s: &OpsState, id: Uuid) -> Result<Alert> {
     let row: AlertRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{ALERT_SELECT} WHERE a.id = $1"

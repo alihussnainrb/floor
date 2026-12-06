@@ -32,10 +32,12 @@ function labelLine(a: Alert) {
     .join(' · ')
 }
 
-function ActiveAlert({ alert }: { alert: Alert }) {
+function ActiveAlert({ alert, project }: { alert: Alert; project?: string }) {
   const act = useAlertAction()
-  // Silencing and acknowledging change what Floor's on-call sees: super admins only.
+  // Floor-wide, answering an alert is super admins' (it changes what Floor's on-call sees); on a
+  // project's page its team answers its own alerts.
   const superAdmin = useSuperAdmin() === true
+  const canAnswer = superAdmin || !!project
   const critical = alert.severity === 'critical'
   const silenced = alert.silenced_until !== null && secondsSince(alert.silenced_until) === 0
   const since = alert.fired_at ?? alert.started_at
@@ -63,19 +65,19 @@ function ActiveAlert({ alert }: { alert: Alert }) {
         </div>
         {act.error ? <div className="text-[14px] text-destructive">{errorMessage(act.error)}</div> : null}
       </div>
-      <div className={superAdmin ? 'flex gap-2' : 'hidden'}>
+      <div className={canAnswer ? 'flex gap-2' : 'hidden'}>
         {!silenced ? (
           <Button
             size="sm"
             variant="secondary"
             disabled={act.isPending}
-            onClick={() => act.mutate({ id: alert.id, action: 'silence', minutes: 60 })}
+            onClick={() => act.mutate({ id: alert.id, action: 'silence', minutes: 60, project })}
           >
             Silence 1 h
           </Button>
         ) : null}
         {!alert.acknowledged_by ? (
-          <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ id: alert.id, action: 'acknowledge' })}>
+          <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ id: alert.id, action: 'acknowledge', project })}>
             Acknowledge
           </Button>
         ) : null}
@@ -297,7 +299,7 @@ export function AlertsTab() {
         {active.length === 0 ? (
           <Card className="px-4 py-3.5 text-[14px] text-subtle">Nothing is firing.</Card>
         ) : (
-          active.map((a) => <ActiveAlert key={a.id} alert={a} />)
+          active.map((a) => <ActiveAlert key={a.id} alert={a} project={slug || undefined} />)
         )}
       </section>
 

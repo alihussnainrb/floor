@@ -498,4 +498,31 @@ async fn customers_see_only_their_projects_alerts(db: PgPool) {
         let (status, _) = call_as(&app, method.clone(), &path, &kim).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
     }
+
+    // Their own project's alert they acknowledge from the project; another project's they can't.
+    let sl_alert = all["active"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["labels"]["project"] == "sl")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for path in [
+        format!("/v1/projects/wt/alerts/{sl_alert}/acknowledge"),
+        format!("/v1/projects/sl/alerts/{sl_alert}/acknowledge"),
+    ] {
+        let (status, _) = call_as(&app, Method::POST, &path, &kim).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    let (status, a) = call_as(
+        &app,
+        Method::POST,
+        &format!("/v1/projects/wt/alerts/{wt_alert}/acknowledge"),
+        &kim,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{a}");
+    assert!(a["acknowledged_by"].as_str().unwrap().contains('@'), "{a}");
 }
