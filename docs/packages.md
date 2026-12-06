@@ -1,4 +1,4 @@
-# Packages: Floor's crates, npm package and CLI releases
+# Packages: Floor's crates, npm package and releases
 
 Floor's code is public, so its packages go where everyone else's do:
 
@@ -7,10 +7,13 @@ Floor's code is public, so its packages go where everyone else's do:
 | The Rust crate `usefloor` (library `floor`) and `usefloor-macros` | crates.io | `cli-release` on a `cli-v*` tag (`CARGO_REGISTRY_TOKEN` secret) |
 | The TypeScript SDK `@usefloor/floor` | npmjs | `sdk-release` on an `sdk-v*` tag (`NPM_TOKEN` secret) |
 | The floor CLI's builds | floord, at `/packages/binaries/floor/` | `cli-release`, with GitHub's OIDC token |
+| floord's releases, for self-hosting | GitHub releases, and floord at `/packages/binaries/floord/` | `floord-release` on a `floord-v*` tag, with GitHub's OIDC token |
 | The CLI's installers | floord, at `/install.sh` and `/install.ps1` | built into floord |
 
-Only the CLI stays on Floor, so `curl -fsSL https://usefloor.dev/install.sh | sh` works on a
-new machine with nothing else set up. floord used to host Cargo and npm registries too; they
+Only built programs stay on Floor, so `curl -fsSL https://usefloor.dev/install.sh | sh` works on a
+new machine with nothing else set up. floord's releases go there too, next to the GitHub
+release that `deploy/install-floord.sh` downloads from by default (`FLOOR_URL` points it at a
+Floor's packages instead). floord used to host Cargo and npm registries too; they
 were removed on 2026-12-05 (migration `20261205000005`), with what they held.
 
 **Floor in Rust is one crate**, as Next.js is `next`. On crates.io it's `usefloor` (`floor`
@@ -54,15 +57,20 @@ curl -fsS -X PUT --data-binary @floor.tar -H "Authorization: Bearer $FLOOR_TOKEN
 
 The floor CLI's `cli-release` workflow does that on every `cli-v*` tag, with no secret: it
 sends GitHub's own OIDC token (audience: Floor's URL), and Floor takes it because the workflow
-is a **trusted publisher** of `binaries/floor`. GitHub's signature is checked as for deploys, and
+is a **trusted publisher** of `binaries/floor` (and `floord-release` of `binaries/floord`). GitHub's signature is checked as for deploys, and
 the token's `repository` and `job_workflow_ref` must name the workflow. Trusted publishers are
 set in floord's config, and a publisher may only publish, not yank or delete:
 
 ```toml
-[[packages.trusted_publishers]]       # the default
+[[packages.trusted_publishers]]       # the defaults
 repository = "alihussnainrb/floor"
 workflow = ".github/workflows/cli-release.yml"
 packages = ["binaries/floor"]         # registry/name
+
+[[packages.trusted_publishers]]
+repository = "alihussnainrb/floor"
+workflow = ".github/workflows/floord-release.yml"
+packages = ["binaries/floord"]
 ```
 
 A version is 400 MB at most, a file 150 MB. Yanking one (the

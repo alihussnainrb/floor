@@ -1,9 +1,9 @@
 ---
 title: "Self-host Floor"
-description: "Run floord and Postgres on your own Linux server: build it, install it with one script, sign in, and upgrade."
+description: "Run floord and Postgres on your own Linux server: install it with one command, sign in, and upgrade."
 ---
 
-By the end of this page Floor runs on your own server at your own hostname, the same Floor as the hosted one: the API and console, the MQTT broker, telemetry, rules, metrics, logs, alerts and the gateway with its TLS certificates. You need a Linux server you can reach over SSH, a hostname you can point at it, and a machine with Rust and Bun to build on.
+By the end of this page Floor runs on your own server at your own hostname, the same Floor as the hosted one: the API and console, the MQTT broker, telemetry, rules, metrics, logs, alerts and the gateway with its TLS certificates. You need a Linux server you can reach over SSH and a hostname you can point at it.
 
 Floor runs **without Docker**. floord, Postgres, Valkey and MediaMTX are systemd services; the few container images left (WhatsApp, routes, product apps) run on Podman, which has no daemon. With nothing connected the whole server uses a few hundred MB of memory.
 
@@ -21,31 +21,15 @@ Floor runs **without Docker**. floord, Postgres, Valkey and MediaMTX are systemd
 | 8890/udp | SRT, for cameras |
 | 8189/udp | WebRTC, for people watching cameras |
 
-## 2. Build floord and the console
+## 2. Install
 
-Floor's source is on [GitHub](https://github.com/alihussnainrb/floor). Build on the same OS as the server (or on the server itself), so floord links against the same system libraries:
-
-```bash
-git clone https://github.com/alihussnainrb/floor.git
-cd floor
-cargo build --release -p floord
-(cd console && bun install && bun run build)
-```
-
-That gives you `target/release/floord` and the console in `console/dist`.
-
-## 3. Install
-
-Copy the checkout (or just `target/release/floord`, `console/dist` and `deploy/server/`) to the server and run the install script as root:
+On the server, with your hostname:
 
 ```bash
-sudo FLOOR_HOST=floor.example.com \
-  FLOORD_BIN=target/release/floord \
-  CONSOLE_DIR=console/dist \
-  deploy/server/install.sh
+curl -fsSL https://raw.githubusercontent.com/alihussnainrb/floor/main/deploy/install-floord.sh | sudo FLOOR_HOST=floor.example.com bash
 ```
 
-It's safe to run again; it never overwrites secrets or data. It:
+It downloads Floor's newest release from [GitHub](https://github.com/alihussnainrb/floor/releases) (floord, the console, these docs and the install files, built by the repository's `floord-release` workflow), checks it against the release's `SHA256SUMS`, unpacks it in `/var/lib/floor-releases` and runs the install script in it. That script is safe to run again; it never overwrites secrets or data. It:
 
 1. installs Postgres 17 with TimescaleDB, PostGIS and pgvector, Valkey (Redis 7 on Ubuntu), pgBackRest, Podman and ffmpeg, plus MediaMTX checked against a pinned SHA-256;
 2. sizes Postgres for the machine's memory, and adds a swap file under 6 GB;
@@ -53,7 +37,9 @@ It's safe to run again; it never overwrites secrets or data. It:
 4. writes `/etc/floor/floord.toml` with your hostname, and runs Garage for the projects' files at `files.<your hostname>`;
 5. starts everything, and starts it again at boot. Postgres backs up to pgBackRest on the same machine until you point it elsewhere.
 
-## 4. Email
+Put other settings after `sudo` the same way: `FLOORD_VERSION=0.2.0` installs that version instead of the newest, `FLOOR_FILES_HOST` moves the files' hostname, `PUBLIC_IP` sets the address WebRTC viewers reach, and `FLOOR_WHATSAPP=1` runs WhatsApp. To look before installing, save the script and run it with `--dry-run`: it downloads and checks the release, then prints what it would run.
+
+## 3. Email
 
 Sign-in links, invitations and your products' messages need an SMTP relay. Uncomment and fill in the line in `/etc/floor/floord.env` (an empty `FLOORD_…=` line still counts as set, and floord won't start):
 
@@ -70,7 +56,7 @@ sudo systemctl restart floord
 
 In the console, add your sending domain and a sender for all projects under **Messages → Email**. Floor's own domains send straight away, since your relay verifies them; a project's domain sends once its SPF and DKIM records are in DNS.
 
-## 5. Sign in
+## 4. Sign in
 
 Open `https://floor.example.com` and sign in with the **admin token**, from `/etc/floor/floord.env`:
 
@@ -80,18 +66,39 @@ sudo grep ADMIN_TOKEN /etc/floor/floord.env
 
 Then add yourself as a super admin under **Accounts → People**, sign in as yourself (a passkey, a link by email, GitHub, or a password), and turn the admin token off under **Settings**.
 
-## 6. Upgrade
+## 5. Upgrade
 
-Pull, build again, and run the install script with `FLOOR_UPGRADE=1`. It replaces floord and the console only, restarts floord and checks it; if the new floord doesn't come up, the previous one goes back. Migrations run when floord starts.
+Run the same command with `FLOOR_UPGRADE=1`. It replaces floord, the console and the docs only, restarts floord and checks it; if the new floord doesn't come up, the previous one goes back. If the release's install files changed since your last install, the whole install runs again instead. Migrations run when floord starts.
 
 ```bash
-git pull
-cargo build --release -p floord
-(cd console && bun run build)
-sudo FLOOR_UPGRADE=1 FLOORD_BIN=target/release/floord CONSOLE_DIR=console/dist deploy/server/install.sh
+curl -fsSL https://raw.githubusercontent.com/alihussnainrb/floor/main/deploy/install-floord.sh | sudo FLOOR_UPGRADE=1 bash
 ```
 
 To upgrade from GitHub on every push instead, the repository's `deploy` workflow builds a release and sends it over SSH to a deploy user that can only run `floor-deploy`; see `docs/server.md` in the repository.
+
+## Build from source instead
+
+For a change of your own, or a machine the releases don't cover. Build on the same OS as the server (or on the server itself), so floord links against the same system libraries; you need Rust and Bun:
+
+```bash
+git clone https://github.com/alihussnainrb/floor.git
+cd floor
+cargo build --release -p floord
+(cd console && bun install && bun run build)
+(cd site/app && bun install && bun run build)
+```
+
+Copy `target/release/floord`, `console/dist`, `site/app/out` and `deploy/server/` to the server and run the install script as root, from the checkout's folder:
+
+```bash
+sudo FLOOR_HOST=floor.example.com \
+  FLOORD_BIN=target/release/floord \
+  CONSOLE_DIR=console/dist \
+  DOCS_DIR=site/app/out \
+  deploy/server/install.sh
+```
+
+To upgrade, pull, build again, and run it with `FLOOR_UPGRADE=1` in place of `FLOOR_HOST`.
 
 ## What's next
 

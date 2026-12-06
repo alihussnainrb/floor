@@ -49,6 +49,11 @@ On a fresh **Debian 13 (trixie) or Ubuntu 24.04 (noble)**, amd64:
 sudo FLOOR_HOST=usefloor.dev deploy/server/install.sh
 ```
 
+A self-hosted server usually gets it from a release instead: `deploy/install-floord.sh`
+downloads floord's newest GitHub release (`.github/workflows/floord-release.yml`: floord, the
+console, the docs site and `deploy/server/` in one tarball), checks its SHA-256 and runs this
+script from it (`site/docs/ship/self-host.md`).
+
 **What it does** (and it's safe to run again):
 1. **Packages:**
    - TimescaleDB's apt repository, then Postgres 17 and its extensions;

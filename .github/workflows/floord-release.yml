@@ -1,0 +1,186 @@
+name: floord-release
+
+# Floor's server as a ready-made release, for self-hosting. On a floord-v* tag (or by hand),
+# build floord, the console (console/dist) and the docs site (site/app/out), pack them with
+# deploy/server/ into one tarball, attach it with deploy/install-floord.sh and SHA256SUMS to the
+# tag's GitHub release, and publish the same files to Floor (/packages/binaries/floord/).
+# deploy/install-floord.sh downloads it on a server and runs deploy/server/install.sh
+# (site/docs/ship/self-host.md).
+#
+# Linux amd64 only, like install.sh (MediaMTX and the server's packages are pinned for amd64).
+# Built on Ubuntu 24.04, so floord needs glibc 2.39 or newer: Ubuntu 24.04 and Debian 13, the
+# two systems install.sh sets up.
+#
+# The tarball holds what deploy.yml sends the hosted Floor, so floor-deploy installs it too:
+#   floord  console/  docs/  deploy/server/  REVISION  VERSION
+#
+# Floor takes the files with GitHub's OIDC token when this workflow is a trusted publisher of
+# binaries/floord there (floord's default since this workflow was added; docs/packages.md). A
+# Floor that doesn't take them yet only leaves a warning: the GitHub release is what servers
+# download by default.
+#
+# Release: set the workspace version in Cargo.toml, merge, then
+#   git tag floord-v0.2.0 && git push origin floord-v0.2.0
+# By hand (Actions › floord-release › Run workflow): give the tag. If it doesn't exist yet, it's
+# made on the commit the run was started from. A version with a dash (floord-v0.2.0-rc.1) is a
+# prerelease, which the installer skips unless asked for it by name.
+
+on:
+  push:
+    tags: ["floord-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. floord-v0.2.0 (must match floord's version)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: floord-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  TARGET: x86_64-unknown-linux-gnu
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check the tag against floord's version
+        id: check
+        run: |
+          case "$TAG" in
+            floord-v[0-9]*) ;;
+            *) echo "::error::The tag must look like floord-v1.2.3, not '$TAG'"; exit 1 ;;
+          esac
+          version="${TAG#floord-v}"
+          crate=$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.name == "floord") | .version')
+          if [ "$version" != "$crate" ]; then
+            echo "::error::$TAG says $version, but floord is $crate (the workspace version in Cargo.toml)"
+            exit 1
+          fi
+          # Build the tag's commit if it exists; otherwise the commit this run started from (the
+          # release step makes the tag there).
+          if sha=$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}"); then :; else sha="$GITHUB_SHA"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "floord $version from $sha"
+
+  build:
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      SHA: ${{ needs.version.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+      - name: Build floord
+        run: cargo build --release --locked -p floord
+      - name: Check it runs
+        run: |
+          out=$(target/release/floord --version)
+          echo "$out"
+          [ "$out" = "floord $VERSION" ] || { echo "::error::expected 'floord $VERSION'"; exit 1; }
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build the console
+        working-directory: console
+        run: bun install --frozen-lockfile && bun run build
+      - name: Build the docs site
+        working-directory: site/app
+        run: |
+          bun install --frozen-lockfile && bun run build
+          test -f out/docs.html
+      - name: Pack
+        run: |
+          name="floord-$VERSION-$TARGET"
+          mkdir -p "out/$name/deploy" dist
+          cp target/release/floord "out/$name/floord"
+          cp -r console/dist "out/$name/console"
+          cp -r site/app/out "out/$name/docs"
+          cp -r deploy/server "out/$name/deploy/server"
+          echo "$SHA" > "out/$name/REVISION"
+          echo "$VERSION" > "out/$name/VERSION"
+          tar -czf "dist/$name.tar.gz" --owner=0 --group=0 -C "out/$name" .
+          cp deploy/install-floord.sh dist/install-floord.sh
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: floord-release
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # GitHub's OIDC token, which Floor takes from this workflow to publish floord.
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      SHA: ${{ needs.version.outputs.sha }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: floord-release
+          path: dist
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum floord-*.tar.gz install-floord.sh > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish the release
+        run: |
+          install="curl -fsSL https://raw.githubusercontent.com/$GH_REPO/main/deploy/install-floord.sh | sudo FLOOR_HOST=floor.example.com bash"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A re-run: replace the files, keep the notes.
+            gh release upload "$TAG" dist/* --clobber
+          else
+            pre=()
+            case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+            # Not GitHub's "latest": that stays the floor CLI's, and the installer finds floord's
+            # newest release by its tag.
+            gh release create "$TAG" dist/* "${pre[@]}" --latest=false --target "$SHA" \
+              --title "floord $VERSION" \
+              --notes "Floor's server, $VERSION: floord, the console and the docs site, with the install files, for Debian 13 and Ubuntu 24.04 (amd64). Install it on a fresh server with: $install. Upgrade with the same command and FLOOR_UPGRADE=1. See https://usefloor.dev/docs/ship/self-host."
+          fi
+      - name: Publish to Floor's packages
+        env:
+          FLOOR_URL: https://usefloor.dev
+        run: |
+          # GitHub's OIDC token, minted for Floor (its URL is the audience).
+          FLOOR_TOKEN=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$FLOOR_URL" | jq -r .value)
+          echo "::add-mask::$FLOOR_TOKEN"
+          tar -cf floord.tar -C dist .
+          code=$(curl -sS -o answer.json -w '%{http_code}' -X PUT --data-binary @floord.tar \
+            -H "Authorization: Bearer $FLOOR_TOKEN" -H "Content-Type: application/x-tar" \
+            "$FLOOR_URL/packages/binaries/floord/$VERSION?description=Floor%27s%20server%20for%20self-hosting" || true)
+          cat answer.json 2>/dev/null; echo
+          case "$code" in
+            201) echo "Published floord $VERSION: $FLOOR_URL/packages/view/binaries/floord" ;;
+            409) echo "::notice::Floor already has floord $VERSION; it stays as it was" ;;
+            *) echo "::warning::Floor answered ${code:-nothing}: floord $VERSION is on GitHub only" ;;
+          esac

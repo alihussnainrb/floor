@@ -141,23 +141,31 @@ pub struct ContainersSection {
     pub socket: Option<String>,
 }
 
-/// The floor CLI's releases at /packages/binaries/, with its installers at /install.sh.
+/// Built programs at /packages/binaries/ (the floor CLI, floord), with the CLI's installers at
+/// /install.sh.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct PackagesSection {
     /// GitHub Actions workflows that may publish their packages with GitHub's OIDC token, no
-    /// secret kept: by default, Floor's own CLI release publishes the floor CLI.
+    /// secret kept: by default, Floor's own releases publish the floor CLI and floord.
     pub trusted_publishers: Vec<floor_packages::TrustedPublisher>,
 }
 
 impl Default for PackagesSection {
     fn default() -> Self {
         Self {
-            trusted_publishers: vec![floor_packages::TrustedPublisher {
-                repository: "alihussnainrb/floor".into(),
-                workflow: ".github/workflows/cli-release.yml".into(),
-                packages: vec!["binaries/floor".into()],
-            }],
+            trusted_publishers: vec![
+                floor_packages::TrustedPublisher {
+                    repository: "alihussnainrb/floor".into(),
+                    workflow: ".github/workflows/cli-release.yml".into(),
+                    packages: vec!["binaries/floor".into()],
+                },
+                floor_packages::TrustedPublisher {
+                    repository: "alihussnainrb/floor".into(),
+                    workflow: ".github/workflows/floord-release.yml".into(),
+                    packages: vec!["binaries/floord".into()],
+                },
+            ],
         }
     }
 }
