@@ -216,6 +216,7 @@ export const floorGroups: NavGroup[] = [
 /** A customer's console outside a project: their team's projects. Floor itself is its super admins'. */
 export const teamGroups: NavGroup[] = [
   { id: 'home', label: 'Projects', icon: HouseIcon, items: [{ label: 'Projects', to: paths.home, end: true }] },
+  { id: 'team', label: 'Team', icon: UsersIcon, items: [{ label: 'Team', to: paths.team }] },
 ]
 
 /** The groups outside a project for this person. */

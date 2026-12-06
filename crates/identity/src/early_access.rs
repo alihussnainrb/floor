@@ -22,7 +22,7 @@ use crate::http::{open_session, signed_in_as, throttle_address};
 use crate::{IdentityState, events, orgs, tokens, validate};
 
 /// How long the link in the approval email works.
-const ONBOARD_DAYS: i64 = 7;
+pub(crate) const ONBOARD_DAYS: i64 = 7;
 /// Requests one email may send in the limiter's window (it updates the waiting one).
 const ASKS_PER_EMAIL: u32 = 5;
 
@@ -41,7 +41,7 @@ pub fn public_router(state: IdentityState) -> Router {
         .with_state(state)
 }
 
-/// Super admins: the requests and the setting. Customers: make their team (`/team`).
+/// Super admins: the requests and the setting. (A customer makes their team in [`crate::team`].)
 pub fn operator_router(state: IdentityState) -> Router {
     Router::new()
         .route("/early-access/requests", get(list))
@@ -49,7 +49,6 @@ pub fn operator_router(state: IdentityState) -> Router {
         .route("/early-access/requests/{id}/decline", post(decline))
         .route("/early-access/requests/{id}/resend", post(resend))
         .route("/early-access/mode", put(set_mode))
-        .route("/team", post(create_team))
         .with_state(state)
 }
 
@@ -212,7 +211,13 @@ async fn ask(
 }
 
 /// Send if this Floor can email; otherwise say why not.
-async fn send(s: &IdentityState, to: &str, subject: &str, text: &str, kept: &str) -> Result<()> {
+pub(crate) async fn send(
+    s: &IdentityState,
+    to: &str,
+    subject: &str,
+    text: &str,
+    kept: &str,
+) -> Result<()> {
     let Some(mailer) = &s.mailer else {
         return Err(Error::invalid("this Floor can't send email"));
     };
@@ -423,7 +428,7 @@ async fn approve_request(
 }
 
 /// A one-time onboarding link for `user_id`; any earlier one stops working.
-async fn new_onboard_link(
+pub(crate) async fn new_onboard_link(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
     actor: &str,
@@ -699,7 +704,7 @@ async fn redeem(
 // --- a customer's team -------------------------------------------------------------------------
 
 #[derive(Deserialize)]
-struct NewTeam {
+pub(crate) struct NewTeam {
     name: String,
     slug: String,
     /// Their own name, if they want to change it.
@@ -707,7 +712,7 @@ struct NewTeam {
     your_name: Option<String>,
 }
 
-async fn create_team(
+pub(crate) async fn create_team(
     State(s): State<IdentityState>,
     Extension(p): Extension<Principal>,
     Json(body): Json<NewTeam>,

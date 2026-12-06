@@ -2,6 +2,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 
 import {
   type Approved,
+  type TeamRole,
   type RequestStatus,
   type AccountsMode,
   authApi,
@@ -50,6 +51,7 @@ import {
 export const keys = {
   ready: ['ready'] as const,
   me: ['me'] as const,
+  team: ['team'] as const,
   projects: ['projects'] as const,
   project: (slug: string) => ['projects', slug] as const,
   secrets: (slug: string) => ['projects', slug, 'secrets'] as const,
@@ -346,6 +348,33 @@ export function useInvite() {
         qc.invalidateQueries({ queryKey: keys.orgs }),
       ]),
   })
+}
+
+// A customer's team ------------------------------------------------------------------------------
+
+export function useTeam() {
+  return useQuery({ queryKey: keys.team, queryFn: api.team })
+}
+
+function useTeamMutation<V, R>(fn: (vars: V) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: fn, onSuccess: () => qc.invalidateQueries({ queryKey: keys.team }) })
+}
+
+export function useInviteToTeam() {
+  return useTeamMutation(api.inviteToTeam)
+}
+
+export function useSetTeamRole() {
+  return useTeamMutation(({ id, role }: { id: string; role: TeamRole }) => api.setTeamRole(id, role))
+}
+
+export function useRemoveFromTeam() {
+  return useTeamMutation(api.removeFromTeam)
+}
+
+export function useResendTeamInvite() {
+  return useTeamMutation(api.resendTeamInvite)
 }
 
 // Sign-in clients -----------------------------------------------------------------------------

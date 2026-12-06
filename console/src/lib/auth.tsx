@@ -68,10 +68,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     forget()
   }, [token, forget])
 
-  const signIn = useCallback((next: string, remember: boolean) => {
-    writeStored(next, remember)
-    setToken(next)
-  }, [])
+  const signIn = useCallback(
+    (next: string, remember: boolean) => {
+      writeStored(next, remember)
+      setToken(next)
+      // Someone else signing in on this browser (an invite link opened while signed in) mustn't
+      // see what was cached for the last person.
+      queryClient.clear()
+    },
+    [queryClient],
+  )
 
   useEffect(() => writeHint(token !== null), [token])
 

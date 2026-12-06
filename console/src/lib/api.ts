@@ -199,6 +199,37 @@ export interface LoginResponse {
 
 export type Me = { kind: 'admin_token' } | { kind: 'user'; user: User }
 
+/** Someone in a customer's team. */
+export interface TeamMember {
+  id: string
+  name: string
+  email: string
+  role: TeamRole
+  /** `invited` until they use their link. */
+  status: 'invited' | 'active'
+  last_sign_in_at: string | null
+  created_at: string
+}
+
+export type TeamRole = 'owner' | 'developer'
+
+/** A customer's team, as its people see it. */
+export interface Team {
+  slug: string
+  name: string
+  /** The caller's own role. */
+  role: TeamRole
+  you: string
+  members: TeamMember[]
+}
+
+/** An invite: the link comes back only when Floor couldn't email it. */
+export interface TeamInvited {
+  member: TeamMember
+  emailed: boolean
+  link?: string
+}
+
 export interface SessionInfo {
   id: string
   kind: 'console' | 'sso'
@@ -1449,6 +1480,13 @@ export const api = {
   onboardRedeem: (linkToken: string, remember: boolean) =>
     request<LoginResponse>('POST', '/v1/auth/onboard/redeem', { token: linkToken, remember }, { anonymous: true }),
   createTeam: (body: { name: string; slug: string; your_name?: string }) => request<Org>('POST', '/v1/team', body),
+  team: () => request<Team>('GET', '/v1/team'),
+  inviteToTeam: (body: { email: string; name?: string; role: TeamRole }) =>
+    request<TeamInvited>('POST', '/v1/team/members', body),
+  setTeamRole: (id: string, role: TeamRole) =>
+    request<TeamMember>('PATCH', `/v1/team/members/${enc(id)}`, { role }),
+  removeFromTeam: (id: string) => request<void>('DELETE', `/v1/team/members/${enc(id)}`),
+  resendTeamInvite: (id: string) => request<TeamInvited>('POST', `/v1/team/members/${enc(id)}/resend`),
   deleteOrg: (slug: string) => request<void>('DELETE', `/v1/orgs/${enc(slug)}`),
 
   listUsers: () => request<User[]>('GET', '/v1/users'),

@@ -29,6 +29,7 @@ import { Gateway } from '@/pages/floor/Gateway'
 import { NewProject } from '@/pages/floor/NewProject'
 import { People } from '@/pages/floor/People'
 import { Server } from '@/pages/floor/Server'
+import { Team } from '@/pages/floor/Team'
 import { TeamHome } from '@/pages/floor/TeamHome'
 import { OrgsTab } from '@/pages/identity/OrgsTab'
 import { UserDetail } from '@/pages/identity/UserDetail'
@@ -88,7 +89,7 @@ function SignedIn({ children }: { children: React.ReactNode }) {
     // A customer without a team finishes onboarding first; Floor's own pages are its super admins'.
     if (!user.org) return <Navigate to={paths.onboard} replace />
     const theirs =
-      [paths.home, paths.newProject, paths.signIn].includes(location.pathname) || location.pathname.startsWith('/p/')
+      [paths.home, paths.newProject, paths.signIn, paths.team].includes(location.pathname) || location.pathname.startsWith('/p/')
     if (!theirs) return <Navigate to={paths.home} replace />
   }
   return children
@@ -146,6 +147,7 @@ export function App() {
         {/* Floor itself */}
         <Route index element={<Home />} />
         <Route path="new" element={<NewProject />} />
+        <Route path="team" element={<Team />} />
         <Route path="server" element={<Server />} />
         <Route path="gateway" element={<Gateway />} />
         <Route path="people" element={<People />} />

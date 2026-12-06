@@ -18,6 +18,7 @@ pub mod password;
 pub mod roles;
 pub mod sessions;
 pub mod signin;
+pub mod team;
 pub mod tokens;
 pub mod users;
 pub mod validate;

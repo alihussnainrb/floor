@@ -103,7 +103,8 @@ pub fn operator_router(state: IdentityState) -> Router {
         .merge(crate::signin::operator_routes())
         .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state.clone())
-        .merge(crate::early_access::operator_router(state))
+        .merge(crate::early_access::operator_router(state.clone()))
+        .merge(crate::team::router(state))
 }
 
 // --- personal access tokens -----------------------------------------------------------------

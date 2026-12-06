@@ -14,6 +14,8 @@ export const paths = {
   orgs: '/people/orgs',
   earlyAccess: '/people/early-access',
   onboard: '/onboard',
+  /** A customer's own team. */
+  team: '/team',
   person: (id: string) => `/people/${e(id)}`,
   backups: '/backups',
   jobs: '/jobs',

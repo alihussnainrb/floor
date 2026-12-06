@@ -42,6 +42,7 @@ export function Onboard() {
   const { token, signIn } = useAuth()
   const [linkToken] = useState(readToken)
   const [linkError, setLinkError] = useState<string | null>(null)
+  const [redeemed, setRedeemed] = useState(false)
   const started = useRef(false)
 
   // Trade the link for a session once, on arrival, and take it out of the address.
@@ -50,12 +51,15 @@ export function Onboard() {
     if (started.current || !linkToken) return
     started.current = true
     api.onboardRedeem(linkToken, true).then(
-      (res) => signIn(res.token, true),
+      (res) => {
+        signIn(res.token, true)
+        setRedeemed(true)
+      },
       (err) => setLinkError(errorMessage(err)),
     )
   }, [linkToken, signIn])
 
-  if (linkError && !token) {
+  if (linkError) {
     return (
       <Shell>
         <div className="flex flex-col gap-3">
@@ -68,8 +72,9 @@ export function Onboard() {
       </Shell>
     )
   }
-  if (!token) {
-    if (linkToken) {
+  // Someone already signed in here opened a link: wait for it, then it's the link's account.
+  if (!token || (linkToken && !redeemed && !linkError)) {
+    if (linkToken && !linkError) {
       return (
         <Shell>
           <p className="m-0 text-muted-foreground">Checking your link…</p>
@@ -85,6 +90,7 @@ function Steps() {
   const me = useMe()
   const user = me.data?.kind === 'user' ? me.data.user : null
   const [step, setStep] = useState<number | null>(null)
+  const navigate = useNavigate()
 
   if (me.isPending) {
     return (
@@ -93,11 +99,23 @@ function Steps() {
       </Shell>
     )
   }
-  // Super admins, and customers with a team already, have nothing to set up.
+  // Super admins have nothing to set up.
   if (!user || !user.customer) return <Navigate to={paths.home} replace />
   const signInSet = user.passkeys > 0 || user.github !== null
-  const at = step ?? (user.org ? 2 : signInSet ? 1 : 0)
-  if (user.org && at < 2) return <Navigate to={paths.home} replace />
+  // Someone invited into a team only picks how they'll sign in; the team and its projects are there.
+  if (user.org && step === null) {
+    if (signInSet) return <Navigate to={paths.home} replace />
+    return (
+      <Shell email={user.email}>
+        <SignInStep
+          email={user.email}
+          heading={`Welcome to ${user.org.name}`}
+          onDone={() => void navigate(paths.home, { replace: true })}
+        />
+      </Shell>
+    )
+  }
+  const at = step ?? (signInSet ? 1 : 0)
 
   return (
     <Shell email={user.email} step={at}>
@@ -162,7 +180,7 @@ function Heading({ title, body }: { title: string; body: string }) {
 
 type Way = 'passkey' | 'github' | 'email'
 
-function SignInStep({ email, onDone }: { email: string; onDone: () => void }) {
+function SignInStep({ email, heading, onDone }: { email: string; heading?: string; onDone: () => void }) {
   const qc = useQueryClient()
   const methods = useQuery({ queryKey: ['sign-in-methods'], queryFn: api.signInMethods, staleTime: 60_000 })
   const canPasskey = passkeysSupported() && methods.data?.passkey !== false
@@ -212,7 +230,14 @@ function SignInStep({ email, onDone }: { email: string; onDone: () => void }) {
 
   return (
     <>
-      <Heading title="How will you sign in?" body="Floor has no passwords. Pick one now; you can add the others later." />
+      <Heading
+        title={heading ?? 'How will you sign in?'}
+        body={
+          heading
+            ? 'Pick how you’ll sign in to Floor. It has no passwords; you can add other ways later.'
+            : 'Floor has no passwords. Pick one now; you can add the others later.'
+        }
+      />
       <div role="radiogroup" aria-label="Sign in with" className="flex flex-col gap-2.5">
         {ways
           .filter((w) => w.show)

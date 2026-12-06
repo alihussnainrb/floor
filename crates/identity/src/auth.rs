@@ -379,6 +379,7 @@ pub fn member_path(path: &str) -> bool {
             | "/auth/passkeys"
             | "/auth/passkeys/options"
     ) || path.starts_with("/auth/passkeys/")
+        || path.starts_with("/team/")
 }
 
 /// A product token: a service token whose client still exists and still belongs to its project,
