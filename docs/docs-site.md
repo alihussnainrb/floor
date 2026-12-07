@@ -24,11 +24,11 @@ Agents connected to Floor's MCP server also get `search_docs` and `read_doc`. Wi
 site (`docs_dir` unset or missing), the `.md` pages, llms.txt and MCP search still work and the
 pages say how to build it.
 
-The site's own `index.html` is also Floor's landing page, shown at `/` to anyone not signed in
-only where `server.landing = "site"`: Floor's hosted service. Self-hosted Floor has no landing
-page: `landing` defaults to `"console"`, so `/` is the console and visitors land on its sign-in
-page. `landing = "https://…"` sends them to a landing page elsewhere instead. The install
-script sets it from `FLOOR_LANDING`.
+floord serves no landing page: `/` is the console, which sends anyone not signed in to its
+sign-in page. Floor's landing page and the docs people read live on Floor's own site; their
+addresses are constants in the code (`floor_docs::FLOOR_SITE`, `FLOOR_DOCS`, and the console's
+`lib/floor.ts`), not settings, so the console's Docs links and docs search lead there from any
+Floor.
 
 Pages are sent with `Cache-Control: no-cache` (revalidated by Last-Modified, so a deploy shows
 at once); Next's hashed `_next/static` files are kept for a year. Responses are gzipped.
@@ -68,13 +68,9 @@ The docs are public: no secrets, server addresses or customer data.
 
 ## The landing page (`/`)
 
-The same app builds the landing page, `site/app/app/(home)/page.tsx`, to `out/index.html`. floord
-gives it to `GET /` from anyone not signed in to the console (`floor_docs::landing`); everyone
-else gets the console there. The console's sign-in is a token in the browser's storage, which
-floord can't see, so the console sets a cookie, `floor_console=1`, while someone is signed in
-(`console/src/lib/auth.tsx`). It's only a hint: it picks the page, and the console still needs
-its token. `/` varies by that cookie and is checked on every visit, so neither page is kept in
-place of the other.
+The same app builds the landing page, `site/app/app/(home)/page.tsx`, which Floor's own site
+serves (`floor_docs::FLOOR_SITE`). floord doesn't: a Floor installed anywhere has no landing
+page, and its `/` is the console.
 
 The page was built from the approved design (artifact H6MFY79v6tR6jrXXy7UyCK): its sections are
 in `components/landing/` (`sections.tsx` and `mocks.tsx` came from the design's HTML; `nav.tsx`,

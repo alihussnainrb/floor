@@ -22,6 +22,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Project } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colors'
+import { FLOOR_DOCS } from '@/lib/floor'
 import { type NavGroup, activeGroup } from '@/lib/nav'
 import { paths } from '@/lib/paths'
 import { useAlerts, useHomeName, useMe, usePendingDevices, useSuperAdmin } from '@/lib/queries'
@@ -345,8 +346,8 @@ function GroupList({
   )
 }
 
-/** Floor's docs (served by floord at /docs, outside the console), in a new tab. */
-const DOCS = '/docs'
+/** Floor's docs, on Floor's own site, in a new tab. */
+const DOCS = FLOOR_DOCS
 
 function DocsRow() {
   return (

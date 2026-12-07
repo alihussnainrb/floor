@@ -36,8 +36,7 @@
 #                    FLOOR_REPO          the GitHub repository, default alihussnainrb/floor
 #                    FLOOR_RELEASES_DIR  where releases are unpacked (the last 5 kept),
 #                                        default /var/lib/floor-releases, as floor-deploy's
-# install.sh reads the rest from the environment: FLOOR_FILES_HOST, PUBLIC_IP, FLOOR_LANDING
-# (your landing page's https:// URL for visitors at /, instead of the sign-in page).
+# install.sh reads the rest from the environment: FLOOR_FILES_HOST, PUBLIC_IP.
 # Without a terminal to ask in (no `sudo` prompt, CI), give the hostname and, for a super admin,
 # FLOOR_ADMIN_EMAIL and FLOOR_ADMIN_PASSWORD.
 set -eu

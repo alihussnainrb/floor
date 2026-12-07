@@ -468,8 +468,8 @@ pub fn search(query: &str, limit: usize) -> Vec<Hit> {
             Hit {
                 path: p.path.clone(),
                 url: match heading {
-                    Some(h) => format!("/docs/{}#{}", p.path, h.id),
-                    None => format!("/docs/{}", p.path),
+                    Some(h) => format!("{}/{}#{}", crate::FLOOR_DOCS, p.path, h.id),
+                    None => format!("{}/{}", crate::FLOOR_DOCS, p.path),
                 },
                 title: p.title.clone(),
                 section: p.section.clone(),

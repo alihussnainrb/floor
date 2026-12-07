@@ -458,11 +458,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             core: CoreState { db, secrets },
             console_dir: cfg.server.console_dir.clone(),
             docs_dir: cfg.server.docs_dir.clone(),
-            landing: floor_docs::Landing::from_setting(
-                &cfg.server.landing,
-                cfg.server.docs_dir.clone(),
-            )
-            .map_err(|e| anyhow::anyhow!("server.landing: {e}"))?,
             cors_origins: cfg.server.cors_origins.clone(),
         },
         cfg.server.request_timeout,

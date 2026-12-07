@@ -180,7 +180,6 @@ variables, with `__` between sections:
 | `server.public_url` | `FLOORD_SERVER__PUBLIC_URL` | `http://127.0.0.1:8080`; the OIDC issuer |
 | `server.console_dir` | `FLOORD_SERVER__CONSOLE_DIR` | none (the image sets `/usr/share/floor/console`) |
 | `server.docs_dir` | `FLOORD_SERVER__DOCS_DIR` | none (the server sets `/usr/share/floor/docs`): the built docs site, `site/app/out` |
-| `server.landing` | `FLOORD_SERVER__LANDING` | `console`: what `/` shows people who aren't signed in. `console` sends them to the sign-in page; `site` shows the docs site's landing page (Floor's hosted service); a URL (`https://example.com`) sends them to your own |
 | `data.postgres_url` | `FLOORD_DATA__POSTGRES_URL` | `database.url`; server for project databases (superuser) |
 | `data.postgres_host` | `FLOORD_DATA__POSTGRES_HOST` | the URL's host; what products connect to |
 | `data.valkey_url` | `FLOORD_DATA__VALKEY_URL` | none (project caches off) |

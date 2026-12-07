@@ -377,10 +377,6 @@ pub struct ServerConfig {
     /// Built docs site (`site/app/out`) to serve at `/docs`. `None`: the docs' Markdown and
     /// llms.txt still answer; pages say how to build it.
     pub docs_dir: Option<PathBuf>,
-    /// What `/` shows people who aren't signed in: `console` (the default: the console, which
-    /// sends them to its sign-in page), `site` (the docs site's landing page, for Floor's hosted
-    /// service), or the `https://` URL of a landing page elsewhere to send them to.
-    pub landing: String,
     /// The URL people and products reach floord at, e.g. `https://usefloor.dev`. It is the
     /// OIDC issuer, so changing it invalidates tokens already issued.
     pub public_url: String,
@@ -397,7 +393,6 @@ impl Default for ServerConfig {
             shutdown_grace: Duration::from_secs(20),
             console_dir: None,
             docs_dir: None,
-            landing: "console".into(),
             public_url: "http://127.0.0.1:8080".into(),
             cors_origins: Vec::new(),
         }
@@ -633,9 +628,6 @@ impl Config {
     fn check(&self) -> anyhow::Result<()> {
         if self.security.admin_token.expose().len() < MIN_ADMIN_TOKEN_LEN {
             bail!("security.admin_token must be at least {MIN_ADMIN_TOKEN_LEN} characters");
-        }
-        if let Err(e) = floor_docs::Landing::from_setting(&self.server.landing, None) {
-            bail!("server.landing: {e}");
         }
         for o in &self.server.cors_origins {
             let ok = reqwest::Url::parse(o).is_ok_and(|u| {

@@ -11,11 +11,6 @@
 #                install or upgrade floord, the console and the docs site (optional). DOCS_DIR
 #                defaults to the release's docs/ when install.sh runs from a release.
 #   PUBLIC_IP    what WebRTC viewers reach MediaMTX at (default: this machine's public address).
-#   FLOOR_LANDING
-#                what / shows people who aren't signed in (server.landing): console (the default:
-#                the sign-in page), the https:// URL of your own landing page, or site (Floor's
-#                landing page, for Floor's hosted service).
-#                Kept in /etc/floor/floord.toml, so upgrades leave it as set.
 #   FLOOR_UPGRADE=1
 #                only floord, the console and floord's unit: what a deploy changes. floord is
 #                restarted and checked; if it doesn't come up, the previous one goes back.
@@ -155,27 +150,8 @@ make_admin() {
     rm -f "$answer"
 }
 
-# server.landing in floord.toml, when FLOOR_LANDING asks for it: replaced, or added under [server].
-set_landing() {
-    local landing="${FLOOR_LANDING:-}"
-    [ -n "$landing" ] || return 0
-    case "$landing" in
-        site | console) ;;
-        https://?* | http://?*)
-            case "$landing" in *[[:space:]\"\\\|]*) die "FLOOR_LANDING: $landing isn't a URL" ;; esac ;;
-        *) die "FLOOR_LANDING is site, console or a landing page's https:// URL, not $landing" ;;
-    esac
-    if grep -q '^landing *=' /etc/floor/floord.toml; then
-        sed -i -E "s|^landing *=.*|landing = \"${landing//&/\\&}\"|" /etc/floor/floord.toml
-    else
-        sed -i -E "/^\[server\]/a landing = \"$landing\"" /etc/floor/floord.toml
-    fi
-    echo "floord.toml: / shows ${landing} to visitors"
-}
-
 if [ "${FLOOR_UPGRADE:-}" = 1 ]; then
     [ -f /etc/floor/floord.toml ] || die "not installed yet: run install.sh without FLOOR_UPGRADE first"
-    set_landing
     install -d -m 0755 /usr/share/floor
     install_floord
     restart_floord || exit 1
@@ -301,7 +277,6 @@ if [ ! -f /etc/floor/floord.toml ]; then
     sed "s|FLOOR_HOST|$floor_host|g" "$here/config/floord.toml" > /etc/floor/floord.toml
     chmod 0644 /etc/floor/floord.toml
 fi
-set_landing
 # Keys of the metrics and log servers floord no longer uses.
 sed -i -E '/^(metrics_listen|victoriametrics_url|victorialogs_url|grafana_url|journal|journal_units|journal_cursor|ship_logs) *=/d' \
     /etc/floor/floord.toml

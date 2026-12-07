@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { type Channel, errorMessage, type MessageProvider, type ProviderKind, type ProviderRole } from '@/lib/api'
+import { FLOOR_DOCS } from '@/lib/floor'
 import { paths } from '@/lib/paths'
 import { CHANNELS, isKind, KINDS, kindsOf, newSigningSecret, type Setting } from '@/lib/providers'
 import { useAddProvider, useMessaging, useUpdateProvider } from '@/lib/queries'
@@ -343,7 +344,7 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
             <span>
               Keys are encrypted with Floor&apos;s master key and never shown again, here or through the API. Once it&apos;s saved,
               send a test to check it works.{' '}
-              <a href="/docs/services/messages" className="font-medium">
+              <a href={`${FLOOR_DOCS}/services/messages`} target="_blank" rel="noopener" className="font-medium">
                 How sending works
               </a>
             </span>
