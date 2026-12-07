@@ -60,6 +60,30 @@ exists and renewed 30 days before it expires:
   point at this server and port 80 must be open.
 - **Development** (no `[gateway.acme]`): self-signed, 90 days.
 
+**DNS first.** Before asking Let's Encrypt, floord looks the hostname up in public DNS (A,
+AAAA, CNAME, and the zone's NS records) and compares it with this server: its public addresses
+(`gateway.public_ips`, else what `server.public_url`'s hostname resolves to) and floord's own
+hostname. Each address is then one of:
+
+- `valid`: its records point here; the certificate is requested.
+- `pending_dns`: no records yet.
+- `wrong_records`: they point elsewhere, or an AAAA record does while the A record is right
+  (Let's Encrypt tries IPv6 first).
+- `proxied`: Cloudflare's proxy answers for it. Set the record to DNS only.
+- `unknown`: the lookup failed, or this server's address isn't known; the certificate is tried
+  anyway.
+
+For an address that isn't connected, `GET /v1/gateway/domains` gives the records to add: a CNAME
+to floord's hostname for a subdomain (with A records as the other way), A (and AAAA) records for
+a zone's apex. It also gives the records to remove and the DNS provider, read from the
+nameservers. The console's Gateway page shows them with copy buttons.
+
+Certificates wait for DNS, so a hostname that doesn't point here never uses up Let's Encrypt's
+failed-validation limit. Addresses not yet connected are checked again every minute for their
+first hour, then every 10 minutes. The certificate is requested the moment one points here;
+`POST /v1/gateway/domains/<hostname>/check` checks it now. Let's Encrypt's errors are shown in
+plain words, with its own message under "Details".
+
 Keys are sealed under the master key in `gateway.certificates`; new certificates are served at
 once, without a restart. A failed request is retried after 5 min, 30 min, 2 h, 6 h, then daily
 (Let's Encrypt allows 5 failed validations per hostname per hour). A failing renewal keeps the
@@ -162,11 +186,17 @@ mqtt_proxy_protocol = true                   # devices' addresses to the broker 
 # redirect_http = true
 # upstream_timeout = "60s"
 trusted_proxies = ["cloudflare"]
+# public_ips = ["203.0.113.10"]              # this server's public addresses; default: what
+                                             # server.public_url's hostname resolves to
 
 [gateway.acme]
 contact = ["mailto:ops@example.com"]
 # directory = "https://acme-staging-v02.api.letsencrypt.org/directory"   # default: production
+# check_dns = true                           # wait for DNS to point here before asking
 ```
+
+Set `public_ips` when floord's own hostname is behind a proxy (Cloudflare's orange cloud): Floor
+can't learn the server's address from it then.
 
 Without `[gateway]` floord serves only its API listener; routes can still be prepared. Binding
 80 and 443 as a non-root user needs `CAP_NET_BIND_SERVICE` (systemd `AmbientCapabilities`).
@@ -179,8 +209,9 @@ self-signed certificates.
 - To try real ACME issuance, run Pebble (Let's Encrypt's test CA) with
   `docker compose -f deploy/compose.yml --profile acme up -d pebble`. Then start floord with
   `FLOORD_GATEWAY__ACME__DIRECTORY=https://127.0.0.1:14000/dir` and
-  `FLOORD_GATEWAY__ACME__CA_PEM=deploy/pebble/pebble.minica.pem`. Pebble validates against the
-  gateway's port 8081.
+  `FLOORD_GATEWAY__ACME__CA_PEM=deploy/pebble/pebble.minica.pem` and
+  `FLOORD_GATEWAY__ACME__CHECK_DNS=false` (public DNS doesn't know Pebble's names). Pebble
+  validates against the gateway's port 8081.
 
 ## Why not Pingora
 

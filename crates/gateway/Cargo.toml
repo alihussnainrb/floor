@@ -15,6 +15,7 @@ floor-identity.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 bytes.workspace = true
+hickory-resolver.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true

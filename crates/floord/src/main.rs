@@ -514,6 +514,7 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
                     floor_gateway::dns::DnsProvider::Challtestsrv { url: url.clone() }
                 }
             }),
+            check_dns: a.check_dns,
         }),
         // Every preview hostname is one label under the preview domain: one certificate.
         wildcards: cfg
@@ -522,6 +523,8 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
             .iter()
             .map(|d| format!("*.{}", d.trim_start_matches("*.")))
             .collect(),
+        server_hostname: floor_gateway::domains::hostname_of(&cfg.server.public_url),
+        public_ips: g.public_ips.clone(),
     })
 }
 

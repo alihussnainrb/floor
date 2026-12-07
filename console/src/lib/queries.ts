@@ -942,6 +942,15 @@ export function useRenewCertificate() {
   return useGatewayMutation((hostname: string) => api.renewCertificate(hostname))
 }
 
+export function useGatewayDomains() {
+  return useQuery({ queryKey: ['gateway', 'domains'], queryFn: api.gatewayDomains, refetchInterval: 30_000 })
+}
+
+/** Look an address up in DNS again now. */
+export function useCheckDomain() {
+  return useGatewayMutation((hostname: string) => api.checkDomain(hostname))
+}
+
 export function useCronEntries() {
   return useQuery({ queryKey: keys.cron, queryFn: api.cron, staleTime: 30_000 })
 }

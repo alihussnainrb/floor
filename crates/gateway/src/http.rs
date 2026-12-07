@@ -5,14 +5,14 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use floor::api::{
-    Certificate, CreateRoute, GatewayOverview, GatewayRequest, GatewayRoute, RouteTraffic,
-    UpdateRoute,
+    Certificate, CreateRoute, DomainCheck, GatewayDomains, GatewayOverview, GatewayRequest,
+    GatewayRoute, RouteTraffic, UpdateRoute,
 };
 use floor_core::Result;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{GatewayState, certs, routes, traffic};
+use crate::{GatewayState, certs, domains, routes, traffic};
 
 /// Operator routes; floord wraps them in `require_operator`.
 pub fn operator_router(state: GatewayState) -> Router {
@@ -28,6 +28,8 @@ pub fn operator_router(state: GatewayState) -> Router {
             "/gateway/certificates/{hostname}/renew",
             post(renew_certificate),
         )
+        .route("/gateway/domains", get(domain_list))
+        .route("/gateway/domains/{hostname}/check", post(check_domain))
         .route("/gateway/requests", get(requests))
         .route("/gateway/traffic", get(traffic_series))
         .with_state(state)
@@ -86,6 +88,19 @@ async fn renew_certificate(
 ) -> Result<StatusCode> {
     certs::renew(&s, &hostname.to_ascii_lowercase()).await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// Each address's DNS: connected, or which records to add.
+async fn domain_list(State(s): State<GatewayState>) -> Result<Json<GatewayDomains>> {
+    Ok(Json(domains::list(&s).await?))
+}
+
+/// Look an address up again now; requests its certificate once it points here.
+async fn check_domain(
+    State(s): State<GatewayState>,
+    Path(hostname): Path<String>,
+) -> Result<Json<DomainCheck>> {
+    Ok(Json(domains::check_now(&s, &hostname).await?))
 }
 
 #[derive(Debug, Deserialize)]

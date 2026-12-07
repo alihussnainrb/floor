@@ -337,6 +337,10 @@ pub struct GatewayConfig {
     pub upstream_timeout: Duration,
     /// Certificates from Let's Encrypt (or another ACME CA). Unset: self-signed, for development.
     pub acme: Option<AcmeConfig>,
+    /// This server's public addresses, e.g. `["203.0.113.10"]`: what an address's A (and AAAA)
+    /// records should hold. Empty: what `server.public_url`'s hostname resolves to.
+    #[serde(default)]
+    pub public_ips: Vec<std::net::IpAddr>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -351,6 +355,10 @@ pub struct AcmeConfig {
     pub ca_pem: Option<PathBuf>,
     /// DNS-01 for wildcard certificates (previews): where challenge records are written.
     pub dns: Option<DnsSection>,
+    /// Check each address's DNS in public DNS before asking for its certificate. Turn off for a
+    /// private CA whose names public DNS doesn't know (Pebble).
+    #[serde(default = "default_true")]
+    pub check_dns: bool,
 }
 
 #[derive(Debug, Deserialize)]

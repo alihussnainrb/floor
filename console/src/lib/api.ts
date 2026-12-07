@@ -1942,6 +1942,8 @@ export const api = {
   deleteRoute: (id: string) => request<void>('DELETE', `/v1/gateway/routes/${enc(id)}`),
   renewCertificate: (hostname: string) =>
     request<Certificate>('POST', `/v1/gateway/certificates/${enc(hostname)}/renew`),
+  gatewayDomains: () => request<GatewayDomains>('GET', '/v1/gateway/domains'),
+  checkDomain: (hostname: string) => request<DomainCheck>('POST', `/v1/gateway/domains/${enc(hostname)}/check`),
 
   mediaOverview: () => request<MediaOverview>('GET', '/v1/media'),
   cameras: (project?: string) =>
@@ -2092,7 +2094,45 @@ export interface Certificate {
   next_attempt_at: string | null
   attempts: number
   last_error: string | null
+  /** `last_error` in plain words, with what to do. */
+  error_summary?: string | null
   routes: number
+}
+
+export type DomainState = 'valid' | 'pending_dns' | 'wrong_records' | 'proxied' | 'unknown'
+
+export interface DomainRecord {
+  /** `A`, `AAAA` or `CNAME`. */
+  kind: string
+  /** Relative to the zone: `@` for the zone itself. */
+  name: string
+  value: string
+}
+
+/** What public DNS says about one address, and what to change. */
+export interface DomainCheck {
+  hostname: string
+  state: DomainState
+  zone: string | null
+  apex: boolean
+  /** Who hosts the zone's DNS, e.g. `Cloudflare`. */
+  provider: string | null
+  nameservers: string[]
+  found: DomainRecord[]
+  records: DomainRecord[]
+  alternative: DomainRecord[]
+  remove: DomainRecord[]
+  message: string
+  error: string | null
+  checked_at: string
+}
+
+export interface GatewayDomains {
+  /** floord's own hostname: subdomains can CNAME to it. */
+  hostname: string | null
+  addresses: string[]
+  checks_dns: boolean
+  domains: DomainCheck[]
 }
 
 export interface GatewayOverview {

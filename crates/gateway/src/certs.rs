@@ -230,9 +230,96 @@ pub(crate) async fn run_due(state: &GatewayState) -> anyhow::Result<()> {
     .fetch_all(&state.db)
     .await?;
     for hostname in due {
-        issue(state, &hostname).await?;
+        if crate::domains::ready_for_certificate(state, &hostname).await {
+            issue(state, &hostname).await?;
+        } else {
+            wait_for_dns(state, &hostname).await?;
+        }
     }
     Ok(())
+}
+
+/// The address doesn't point here yet: don't ask the certificate authority (it would fail and
+/// count against its limits). The DNS checker asks again as soon as it does; until then look
+/// every few minutes. A certificate never issued isn't failing, it's waiting.
+async fn wait_for_dns(state: &GatewayState, hostname: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE gateway.certificates
+            SET next_attempt_at = now() + interval '5 minutes',
+                status = CASE WHEN chain_pem IS NULL THEN 'pending' ELSE status END,
+                attempts = CASE WHEN chain_pem IS NULL THEN 0 ELSE attempts END,
+                last_error = CASE WHEN chain_pem IS NULL THEN NULL ELSE last_error END,
+                updated_at = now()
+          WHERE hostname = $1",
+    )
+    .bind(hostname)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
+/// These addresses now point here: request their certificates at once, with a fresh backoff,
+/// unless they hold a working one.
+pub(crate) async fn retry_now(state: &GatewayState, hostnames: &[String]) -> anyhow::Result<()> {
+    let done = sqlx::query(
+        "UPDATE gateway.certificates
+            SET next_attempt_at = now(), attempts = 0, updated_at = now()
+          WHERE hostname = ANY($1) AND (status <> 'active' OR last_error IS NOT NULL)
+            AND next_attempt_at > now()",
+    )
+    .bind(hostnames)
+    .execute(&state.db)
+    .await?;
+    if done.rows_affected() > 0 {
+        state.wake.notify_one();
+    }
+    Ok(())
+}
+
+/// The certificate authority's error in plain words, with what to do. The raw message stays in
+/// `last_error` for the details.
+pub fn explain(raw: &str) -> String {
+    let r = raw.to_ascii_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|n| r.contains(n));
+    if has(&["caa record", ":caa", "caa "]) {
+        "The domain's CAA records don't allow Let's Encrypt. Add a CAA record 0 issue \"letsencrypt.org\", or remove the CAA records."
+            .into()
+    } else if has(&["ratelimited", "rate limit", "too many"]) {
+        "Let's Encrypt's rate limit for this domain was reached. Floor tries again later on its own."
+            .into()
+    } else if has(&["timeout during connect", "firewall"]) {
+        "Let's Encrypt couldn't reach this server on port 80. Check that the address points here and that port 80 is open to the internet (a firewall or cloud security group may block it)."
+            .into()
+    } else if has(&["connection refused"]) {
+        "Nothing answered on port 80 at the address the domain points to. Check that it points at this server."
+            .into()
+    } else if has(&[
+        "nxdomain",
+        "no valid a records",
+        "no valid ip addresses",
+        "dns problem",
+    ]) {
+        if has(&["servfail", "timeout"]) {
+            "The domain's DNS servers didn't answer Let's Encrypt. Check the domain's nameservers at its registrar."
+                .into()
+        } else {
+            "Let's Encrypt found no DNS records for this address. Add the record shown and try again."
+                .into()
+        }
+    } else if has(&["invalid response", "404", "unauthorized", "incorrect"]) {
+        "Let's Encrypt reached a server for this address, but not this one. Check the records point here and that no proxy or other server answers for it."
+            .into()
+    } else if has(&["tls", "certificate"]) && has(&["redirect"]) {
+        "Port 80 redirects somewhere Let's Encrypt can't follow. Make sure plain HTTP for this address reaches this server."
+            .into()
+    } else if has(&["wildcard certificate needs"]) {
+        "A wildcard certificate needs DNS access: set gateway.acme.dns in floord's config.".into()
+    } else if has(&["calling", "connect", "error sending request", "dns error"]) {
+        "Floor couldn't reach Let's Encrypt. Check this server's outbound internet access.".into()
+    } else {
+        "Let's Encrypt didn't issue a certificate. Floor tries again on its own; the details say why."
+            .into()
+    }
 }
 
 /// Request a certificate for `hostname` now and store the outcome.
@@ -535,6 +622,7 @@ pub async fn list(state: &GatewayState) -> Result<Vec<Certificate>> {
             not_before: r.not_before,
             not_after: r.not_after,
             attempts: r.attempts,
+            error_summary: r.last_error.as_deref().map(explain),
             last_error: r.last_error,
             routes: r.routes,
         })
@@ -565,6 +653,27 @@ pub async fn renew(state: &GatewayState, hostname: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acme_errors_read_plainly() {
+        let firewall = "validation failed: 18.138.97.107: Fetching http://sac.example.com/.well-known/acme-challenge/x: Timeout during connect (likely firewall problem)";
+        assert!(explain(firewall).contains("port 80"));
+        assert!(
+            explain("validation failed: DNS problem: NXDOMAIN looking up A for sac.example.com")
+                .contains("no DNS records")
+        );
+        assert!(
+            explain("validation failed: DNS problem: SERVFAIL looking up A")
+                .contains("DNS servers")
+        );
+        assert!(explain("validation failed: 1.2.3.4: Invalid response from http://x/.well-known/acme-challenge/y: 404").contains("not this one"));
+        assert!(
+            explain("urn:ietf:params:acme:error:rateLimited: too many failed authorizations")
+                .contains("rate limit")
+        );
+        assert!(explain("CAA record for example.com prevents issuance").contains("CAA"));
+        assert!(explain("something new").contains("details"));
+    }
 
     #[test]
     fn self_signed_loads_and_reads_back() {

@@ -1,4 +1,4 @@
-import { EllipsisIcon, PlusIcon } from 'lucide-react'
+import { CheckIcon, ChevronDownIcon, CircleCheckIcon, CopyIcon, EllipsisIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type * as React from 'react'
 
@@ -26,24 +26,29 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   type Certificate,
   type CreateRoute,
+  type DomainCheck,
+  type DomainRecord,
   errorMessage,
   type GatewayRoute,
   type RouteKind,
 } from '@/lib/api'
 import {
   useCertificates,
+  useCheckDomain,
   useCreateRoute,
   useDeleteRoute,
+  useGatewayDomains,
   useGatewayOverview,
   useGatewayRoutes,
   useProjects,
   useRenewCertificate,
   useUpdateRoute,
 } from '@/lib/queries'
-import { formatDate, formatWhen } from '@/lib/utils'
+import { cn, formatDate, formatWhen } from '@/lib/utils'
 import { hostnameError } from '@/lib/validate'
 
 const KINDS: { value: RouteKind; label: string; needsProject: boolean }[] = [
@@ -83,6 +88,215 @@ function certBadge(c: Certificate | undefined, selfSigned: boolean) {
     case 'expired':
       return <Badge tone="danger">Certificate expired</Badge>
   }
+}
+
+/** The address's DNS, in a word. */
+function dnsBadge(d: DomainCheck | undefined) {
+  if (!d) return <Badge tone="neutral">Checking DNS…</Badge>
+  switch (d.state) {
+    case 'valid':
+      return (
+        <Badge tone="success">
+          <CircleCheckIcon className="size-3.5" aria-hidden="true" />
+          Valid configuration
+        </Badge>
+      )
+    case 'pending_dns':
+      return <Badge tone="warning">Pending DNS</Badge>
+    case 'wrong_records':
+      return <Badge tone="danger">Invalid configuration</Badge>
+    case 'proxied':
+      return <Badge tone="warning">Behind Cloudflare&apos;s proxy</Badge>
+    case 'unknown':
+      return <Badge tone="neutral">Can&apos;t check DNS</Badge>
+  }
+}
+
+/** DNS no longer stands in the way of its certificate. */
+function dnsReady(d: DomainCheck | undefined) {
+  return !d || d.state === 'valid' || d.state === 'proxied' || d.state === 'unknown'
+}
+
+function CopyValue({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-7 shrink-0 text-muted-foreground"
+      aria-label={copied ? 'Copied' : `Copy ${label}`}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text)
+          setCopied(true)
+          setTimeout(() => setCopied(false), 2000)
+        } catch {
+          // clipboard blocked: the value is selectable
+        }
+      }}
+    >
+      {copied ? <CheckIcon className="size-3.5 text-success" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
+    </Button>
+  )
+}
+
+function Records({ records, cloudflare, tone }: { records: DomainRecord[]; cloudflare: boolean; tone?: 'remove' }) {
+  return (
+    <div className={cn('overflow-hidden rounded-xl border bg-white', tone === 'remove' ? 'border-destructive-border' : 'border-border')}>
+      <Table stackBelow={cloudflare ? 600 : 480} className="text-[14px]">
+        <TableHeader className={tone === 'remove' ? 'bg-destructive-bg' : undefined}>
+          <TableRow>
+            <TableHead>Type</TableHead>
+            <TableHead>Name</TableHead>
+            <TableHead>Value</TableHead>
+            {cloudflare ? <TableHead>Proxy</TableHead> : null}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {records.map((r) => (
+            <TableRow key={`${r.kind} ${r.name} ${r.value}`}>
+              <TableCell className="font-mono text-heading">{r.kind}</TableCell>
+              <TableCell>
+                <span className="inline-flex max-w-full items-center gap-1">
+                  <span className="font-mono break-all text-heading select-all">{r.name}</span>
+                  {tone === 'remove' ? null : <CopyValue text={r.name} label={`name ${r.name}`} />}
+                </span>
+              </TableCell>
+              <TableCell>
+                <span className="inline-flex max-w-full items-center gap-1">
+                  <span className="font-mono break-all text-heading select-all">{r.value}</span>
+                  {tone === 'remove' ? null : <CopyValue text={r.value} label={`value ${r.value}`} />}
+                </span>
+              </TableCell>
+              {cloudflare ? <TableCell className="text-subtle">{tone === 'remove' ? '—' : 'DNS only'}</TableCell> : null}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  )
+}
+
+/** How to connect the address: the records to add (and remove) at its DNS provider. */
+function DnsPanel({ d }: { d: DomainCheck }) {
+  const check = useCheckDomain()
+  const [other, setOther] = useState(false)
+  const at = d.provider ?? 'your DNS provider'
+  const cloudflare = d.provider === 'Cloudflare'
+  const valid = d.state === 'valid'
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-border px-4 py-3.5 text-[14px]">
+      <p className="m-0 text-foreground">{d.message}</p>
+      {!valid && d.remove.length ? (
+        <div className="flex flex-col gap-2">
+          <h3 className="m-0 text-[14px] font-medium text-heading">Remove {d.remove.length === 1 ? 'this record' : 'these records'} at {at}</h3>
+          <Records records={d.remove} cloudflare={false} tone="remove" />
+        </div>
+      ) : null}
+      {!valid && d.records.length ? (
+        <div className="flex flex-col gap-2">
+          <h3 className="m-0 text-[14px] font-medium text-heading">
+            {d.remove.length ? 'Then add' : 'Add'} {d.records.length === 1 ? 'this record' : 'these records'} at {at}
+          </h3>
+          <Records records={d.records} cloudflare={cloudflare} />
+          {d.alternative.length ? (
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                className="flex w-fit cursor-pointer items-center gap-1 text-[14px] text-subtle hover:text-heading"
+                aria-expanded={other}
+                onClick={() => setOther((o) => !o)}
+              >
+                <ChevronDownIcon className={cn('size-4 transition-transform', other ? 'rotate-180' : '')} aria-hidden="true" />
+                {d.records[0]?.kind === 'CNAME' ? 'Or point it by address (A record)' : 'Another way'}
+              </button>
+              {other ? (
+                <>
+                  <p className="m-0 text-subtle">
+                    Use this if {at} can&apos;t add a CNAME here. A CNAME follows this server if its address changes; an A
+                    record doesn&apos;t.
+                  </p>
+                  <Records records={d.alternative} cloudflare={cloudflare} />
+                </>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {d.found.length && (valid || !d.remove.length) ? (
+        <p className="m-0 text-subtle">
+          DNS answers now:{' '}
+          {d.found.map((r, i) => (
+            <span key={`${r.kind}${r.value}`}>
+              {i ? ', ' : ''}
+              <span className="font-mono text-foreground">
+                {r.kind} {r.value}
+              </span>
+            </span>
+          ))}
+        </p>
+      ) : null}
+      {d.nameservers.length ? (
+        <p className="m-0 text-subtle">
+          {d.zone}&apos;s DNS is at {d.provider ?? d.nameservers.slice(0, 2).join(', ')}
+          {d.provider ? <span className="text-muted-foreground"> ({d.nameservers.slice(0, 2).join(', ')})</span> : null}.
+        </p>
+      ) : null}
+      {d.error ? <p className="m-0 text-subtle">The last lookup didn&apos;t finish: {d.error}</p> : null}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-divider pt-3">
+        <span className="min-w-0 flex-[1_1_260px] text-muted-foreground">
+          {valid
+            ? `Checked ${formatWhen(d.checked_at)}.`
+            : `DNS changes can take a few minutes to reach everyone, longer with a high TTL. Floor checks again every minute and gets the certificate once it points here. Checked ${formatWhen(d.checked_at)}.`}
+        </span>
+        <Button size="sm" variant="secondary" disabled={check.isPending} onClick={() => check.mutate(d.hostname)}>
+          <RefreshCwIcon className={cn('size-4', check.isPending ? 'animate-spin' : '')} aria-hidden="true" />
+          {check.isPending ? 'Checking…' : 'Check again'}
+        </Button>
+      </div>
+      {check.error ? (
+        <p className="m-0 text-destructive" role="alert">
+          {errorMessage(check.error)}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/** The certificate, once DNS is right: when it ends, or why it failed in plain words. */
+function CertLine({ c }: { c: Certificate | undefined }) {
+  const renew = useRenewCertificate()
+  const [details, setDetails] = useState(false)
+  if (!c) return <span className="text-[14px] text-muted-foreground">Certificate requested next</span>
+  if (c.status === 'active' && c.not_after && !c.last_error)
+    return <span className="text-[14px] text-muted-foreground">Certificate until {formatDate(c.not_after)}</span>
+  if (c.status === 'pending' || c.status === 'issuing')
+    return <span className="text-[14px] text-info">Getting a certificate…</span>
+  if (!c.last_error)
+    return <span className="text-[14px] text-muted-foreground">{c.not_after ? `Certificate until ${formatDate(c.not_after)}` : 'No certificate yet'}</span>
+  return (
+    <span className="flex flex-col items-start gap-1 text-[14px]">
+      <span className="text-destructive">
+        {c.status === 'active' ? 'Renewal failing: ' : c.status === 'expired' ? 'Certificate expired: ' : 'No certificate: '}
+        {c.error_summary ?? c.last_error}
+      </span>
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+        {c.next_attempt_at ? <span>Tries again {formatWhen(c.next_attempt_at)}</span> : null}
+        <button type="button" className="cursor-pointer underline-offset-2 hover:text-heading hover:underline" aria-expanded={details} onClick={() => setDetails((o) => !o)}>
+          {details ? 'Hide details' : 'Details'}
+        </button>
+        <button type="button" className="cursor-pointer underline-offset-2 hover:text-heading hover:underline disabled:opacity-50" disabled={renew.isPending} onClick={() => renew.mutate(c.hostname)}>
+          Try now
+        </button>
+      </span>
+      {details ? <span className="font-mono text-[12.5px] break-all text-subtle select-all">{c.last_error}</span> : null}
+      {renew.error ? (
+        <span className="text-destructive" role="alert">
+          {errorMessage(renew.error)}
+        </span>
+      ) : null}
+    </span>
+  )
 }
 
 function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -141,8 +355,8 @@ function AddAddressDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         <DialogHeader>
           <DialogTitle>Add an address</DialogTitle>
           <DialogDescription>
-            Where requests for this address go. Floor gets its certificate once the address&apos;s DNS points at this
-            server and port 80 is open.
+            Where requests for this address go. Once it&apos;s added, Floor shows the DNS record to create and gets the
+            certificate as soon as the address points here.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
@@ -206,14 +420,30 @@ interface Host {
   hostname: string
   routes: GatewayRoute[]
   cert?: Certificate
+  dns?: DomainCheck
 }
 
-function HostRow({ h, selfSigned, onRemove }: { h: Host; selfSigned: boolean; onRemove: (r: GatewayRoute) => void }) {
+function HostRow({
+  h,
+  selfSigned,
+  checksDns,
+  onRemove,
+}: {
+  h: Host
+  selfSigned: boolean
+  checksDns: boolean
+  onRemove: (r: GatewayRoute) => void
+}) {
   const update = useUpdateRoute()
+  // Open by default while the address isn't connected; the person's choice wins after.
+  const [opened, setOpened] = useState<boolean | null>(null)
   const owner = h.routes.find((r) => r.project)?.project ?? null
   const isFloor = h.routes.some((r) => r.kind === 'floor')
+  const ready = dnsReady(h.dns)
+  const open = checksDns && !!h.dns && (opened ?? (h.dns.state === 'pending_dns' || h.dns.state === 'wrong_records'))
+  const panelId = `dns-${h.hostname}`
   return (
-    <li className="flex flex-col gap-2 border-t border-divider px-5 py-4 first:border-t-0">
+    <li className="flex flex-col gap-2.5 border-t border-divider px-5 py-4 first:border-t-0">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <span className="flex min-w-0 flex-[2_1_240px] items-center gap-3">
           {owner ? <ProjectDot slug={owner} size={26} /> : isFloor ? <FloorMark size={26} /> : null}
@@ -222,15 +452,39 @@ function HostRow({ h, selfSigned, onRemove }: { h: Host; selfSigned: boolean; on
             <span className="text-[14px] text-subtle">{owner ?? (isFloor ? 'Floor itself' : 'No project')}</span>
           </span>
         </span>
-        <span className="flex flex-[1_1_200px] flex-col items-start gap-0.5">
-          {certBadge(h.cert, selfSigned)}
-          {h.cert?.status === 'active' && h.cert.not_after ? (
-            <span className="text-[14px] text-muted-foreground">until {formatDate(h.cert.not_after)}</span>
-          ) : h.cert?.last_error ? (
-            <span className="text-[14px] text-destructive">{h.cert.last_error}</span>
+        <span className="flex min-w-0 flex-[1_1_240px] items-start justify-between gap-2">
+          <span className="flex min-w-0 flex-col items-start gap-1">
+            {checksDns ? (
+              <>
+                {dnsBadge(h.dns)}
+                {ready ? <CertLine c={h.cert} /> : null}
+              </>
+            ) : (
+              <>
+                {certBadge(h.cert, selfSigned)}
+                {!selfSigned ? <CertLine c={h.cert} /> : null}
+              </>
+            )}
+          </span>
+          {checksDns && h.dns ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-expanded={open}
+              aria-controls={panelId}
+              aria-label={open ? `Hide DNS for ${h.hostname}` : `Show DNS for ${h.hostname}`}
+              onClick={() => setOpened(!open)}
+            >
+              <ChevronDownIcon className={cn('size-[18px] transition-transform', open ? 'rotate-180' : '')} aria-hidden="true" />
+            </Button>
           ) : null}
         </span>
       </div>
+      {open && h.dns ? (
+        <div id={panelId} className="sm:pl-[38px]">
+          <DnsPanel d={h.dns} />
+        </div>
+      ) : null}
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0 pl-0 sm:pl-[38px]">
         {h.routes.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[10px] bg-background px-3 py-2 text-[14px]">
@@ -274,12 +528,14 @@ export function Gateway() {
   const overview = useGatewayOverview()
   const routes = useGatewayRoutes()
   const certs = useCertificates()
+  const domains = useGatewayDomains()
   const remove = useDeleteRoute()
   const renew = useRenewCertificate()
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<GatewayRoute | null>(null)
   const o = overview.data
   const selfSigned = o?.certificates === 'self_signed'
+  const checksDns = !!domains.data?.checks_dns
 
   const hosts = useMemo<Host[]>(() => {
     const by = new Map<string, Host>()
@@ -292,9 +548,13 @@ export function Gateway() {
       const h = by.get(c.hostname)
       if (h) h.cert = c
     }
+    for (const d of domains.data?.domains ?? []) {
+      const h = by.get(d.hostname)
+      if (h) h.dns = d
+    }
     for (const h of by.values()) h.routes.sort((a, b) => b.path_prefix.length - a.path_prefix.length)
     return [...by.values()].sort((a, b) => a.hostname.localeCompare(b.hostname))
-  }, [routes.data, certs.data])
+  }, [routes.data, certs.data, domains.data])
   const orphans = (certs.data ?? []).filter((c) => c.routes === 0)
 
   return (
@@ -325,7 +585,7 @@ export function Gateway() {
           ) : (
             <ul className="m-0 flex list-none flex-col p-0">
               {hosts.map((h) => (
-                <HostRow key={h.hostname} h={h} selfSigned={selfSigned} onRemove={setRemoving} />
+                <HostRow key={h.hostname} h={h} selfSigned={selfSigned} checksDns={checksDns} onRemove={setRemoving} />
               ))}
             </ul>
           )}
@@ -355,7 +615,8 @@ export function Gateway() {
               </dl>
             ) : null}
             {(certs.data ?? [])
-              .filter((c) => c.status === 'failed' || c.status === 'expired')
+              .filter((c) => c.routes > 0 && (c.status === 'failed' || c.status === 'expired'))
+              .filter((c) => !checksDns || dnsReady(hosts.find((h) => h.hostname === c.hostname)?.dns))
               .map((c) => (
                 <div key={c.hostname} className="flex flex-wrap items-center justify-between gap-2 border-t border-divider pt-2.5 text-[14px]">
                   <span className="min-w-0 break-all">
@@ -378,6 +639,32 @@ export function Gateway() {
               </p>
             ) : null}
           </Card>
+          {checksDns && (domains.data?.hostname || domains.data?.addresses.length) ? (
+            <Card aria-labelledby="gw-target" className="flex flex-col gap-2 px-5 py-[18px] text-[14px]">
+              <h2 id="gw-target" className="m-0 text-base font-medium text-heading">
+                Point addresses here
+              </h2>
+              <p className="m-0 text-subtle">A subdomain can be a CNAME to this server&apos;s name; a domain itself takes an A record.</p>
+              {domains.data.hostname ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">CNAME</span>
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="font-mono break-all text-heading select-all">{domains.data.hostname}</span>
+                    <CopyValue text={domains.data.hostname} label="this server's name" />
+                  </span>
+                </div>
+              ) : null}
+              {domains.data.addresses.map((a) => (
+                <div key={a} className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">{a.includes(':') ? 'AAAA' : 'A'}</span>
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="font-mono break-all text-heading select-all">{a}</span>
+                    <CopyValue text={a} label={`address ${a}`} />
+                  </span>
+                </div>
+              ))}
+            </Card>
+          ) : null}
           <Card aria-labelledby="gw-ports" className="flex flex-col gap-2 px-5 py-[18px] text-[14px]">
             <h2 id="gw-ports" className="m-0 text-base font-medium text-heading">
               Listening on

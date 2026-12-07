@@ -8,7 +8,8 @@
 //! - **MQTTS (8883)** ends TLS for MQTT hostnames and passes the connection to floord's broker.
 //!
 //! Certificates come from Let's Encrypt (any ACME CA) over HTTP-01, or are self-signed when no
-//! ACME directory is configured (development). Routes can carry a per-client rate limit. Every
+//! ACME directory is configured (development). An address's certificate is requested once its
+//! DNS points here (see [`domains`]). Routes can carry a per-client rate limit. Every
 //! request goes to the access log, metrics, the recent-requests list and per-minute traffic.
 //!
 //! Built on hyper and rustls inside floord rather than Pingora: Pingora 0.8's rustls backend
@@ -18,6 +19,7 @@
 pub mod certs;
 mod conns;
 pub mod dns;
+pub mod domains;
 pub mod http;
 mod limit;
 mod mqtts;
@@ -84,6 +86,12 @@ pub struct GatewayConfig {
     /// are served with it instead of a certificate of their own. With ACME they need
     /// `acme.dns`; without it each hostname still gets its own.
     pub wildcards: Vec<String>,
+    /// floord's own hostname (from `server.public_url`). Subdomains are told to CNAME to it,
+    /// and what it resolves to is taken as this server's address unless `public_ips` says.
+    pub server_hostname: Option<String>,
+    /// This server's public addresses, which addresses' A and AAAA records should hold. Empty:
+    /// what `server_hostname` resolves to.
+    pub public_ips: Vec<IpAddr>,
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +104,9 @@ pub struct AcmeConfig {
     pub ca_pem: Option<PathBuf>,
     /// Where DNS-01 records go; needed for wildcard certificates.
     pub dns: Option<dns::DnsProvider>,
+    /// Look each address up in public DNS first, and ask for its certificate only once it
+    /// points here. Off for a private CA whose names public DNS doesn't know (Pebble).
+    pub check_dns: bool,
 }
 
 pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
@@ -176,6 +187,8 @@ impl GatewayConfig {
             upstream_timeout: Duration::from_secs(60),
             acme: None,
             wildcards: vec![],
+            server_hostname: None,
+            public_ips: vec![],
         }
     }
 
@@ -201,6 +214,8 @@ pub struct GatewayState {
     health: Arc<RwLock<HashMap<String, bool>>>,
     /// Wakes the certificate worker.
     wake: Arc<Notify>,
+    /// Each address's last DNS check.
+    domains: Arc<domains::Domains>,
     /// The fingerprint of the routes the table was last built from.
     loaded: Arc<std::sync::atomic::AtomicU64>,
     acme_account: Arc<tokio::sync::Mutex<Option<instant_acme::Account>>>,
@@ -259,6 +274,7 @@ impl GatewayState {
             limiter: Arc::default(),
             health: Arc::default(),
             wake: Arc::default(),
+            domains: Arc::default(),
             loaded: Arc::default(),
             acme_account: Arc::default(),
             mqtt_open: Arc::default(),
@@ -343,6 +359,9 @@ impl GatewayState {
             return;
         }
         certs::spawn(self.clone());
+        if self.config.acme.as_ref().is_some_and(|a| a.check_dns) {
+            domains::spawn(self.clone());
+        }
         let state = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(10));

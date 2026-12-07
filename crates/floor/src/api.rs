@@ -3088,10 +3088,82 @@ pub struct Certificate {
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub next_attempt_at: Option<OffsetDateTime>,
     pub attempts: i32,
-    /// The last failure; on an active certificate, a renewal that is failing.
+    /// The last failure; on an active certificate, a renewal that is failing. The certificate
+    /// authority's own words.
     pub last_error: Option<String>,
+    /// `last_error` in plain words: what went wrong and what to do.
+    #[serde(default)]
+    pub error_summary: Option<String>,
     /// Routes using the hostname; 0 means the certificate is no longer needed.
     pub routes: i64,
+}
+
+/// Whether an address's DNS sends visitors to this server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DomainState {
+    /// Its records point here.
+    Valid,
+    /// No A, AAAA or CNAME record yet.
+    PendingDns,
+    /// Its records point somewhere else (or partly: an AAAA record elsewhere).
+    WrongRecords,
+    /// Cloudflare's proxy answers for it (the orange cloud), so it can't be checked and
+    /// certificates over HTTP may fail.
+    Proxied,
+    /// The records couldn't be compared: the lookup failed, or this server's public address
+    /// isn't known.
+    Unknown,
+}
+
+/// One DNS record of an address, found or to add.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainRecord {
+    /// `A`, `AAAA` or `CNAME`.
+    pub kind: String,
+    /// Relative to the zone: `@` for the zone itself, `app` for `app.example.com`.
+    pub name: String,
+    pub value: String,
+}
+
+/// What public DNS says about one address, and what to change.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DomainCheck {
+    pub hostname: String,
+    pub state: DomainState,
+    /// The DNS zone it lives in (`example.com`), from its NS records.
+    pub zone: Option<String>,
+    /// It is the zone itself, so it can't take a CNAME.
+    pub apex: bool,
+    /// Who hosts the zone's DNS (`Cloudflare`, `Amazon Route 53`), from its nameservers.
+    pub provider: Option<String>,
+    pub nameservers: Vec<String>,
+    /// What DNS answers now.
+    pub found: Vec<DomainRecord>,
+    /// The records to add.
+    pub records: Vec<DomainRecord>,
+    /// Another way to connect it (A records for a subdomain told to use a CNAME).
+    pub alternative: Vec<DomainRecord>,
+    /// Records to remove: they send visitors somewhere else.
+    pub remove: Vec<DomainRecord>,
+    /// One or two sentences: what is wrong and what to do.
+    pub message: String,
+    /// Why the lookup failed, when it did.
+    pub error: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub checked_at: OffsetDateTime,
+}
+
+/// Every address's DNS, and what they should point at.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GatewayDomains {
+    /// floord's own hostname (from `server.public_url`): subdomains can CNAME to it.
+    pub hostname: Option<String>,
+    /// This server's public addresses, as far as Floor knows.
+    pub addresses: Vec<String>,
+    /// Floor checks DNS before asking for a certificate.
+    pub checks_dns: bool,
+    pub domains: Vec<DomainCheck>,
 }
 
 /// One request through the gateway (the most recent ones are kept in memory).
