@@ -228,11 +228,12 @@ else
   else
     if [ -z "$version" ]; then
       # floord's releases are tagged floord-v<version>; the newest without a dash (a dash is a
-      # prerelease). GitHub's "latest" release is the floor CLI's, so it's found by tag.
-      tags=$(get "https://api.github.com/repos/$repo/releases?per_page=100") ||
-        die "can't list $repo's releases on GitHub"
-      version=$(printf '%s\n' "$tags" |
-        sed -n 's/.*"tag_name": *"floord-v\([0-9][0-9A-Za-z.]*\)".*/\1/p' | sort -V | tail -n 1)
+      # prerelease). GitHub's "latest" release is the floor CLI's, so it's found by tag, from
+      # git's own list of the repository's refs (GitHub's API allows 60 anonymous calls an hour).
+      refs=$(get "https://github.com/$repo.git/info/refs?service=git-upload-pack" | tr -c '[:print:]' '\n') ||
+        die "can't list $repo's tags on GitHub"
+      version=$(printf '%s\n' "$refs" |
+        sed -n 's#.*refs/tags/floord-v\([0-9][0-9A-Za-z.]*\)$#\1#p' | sort -uV | tail -n 1)
       [ -n "$version" ] || die "$repo has no floord release yet"
     fi
     base="https://github.com/$repo/releases/download/floord-v$version"

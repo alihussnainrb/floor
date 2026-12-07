@@ -178,7 +178,7 @@ jobs:
           code=$(curl -sS -o answer.json -w '%{http_code}' -X PUT --data-binary @floord.tar \
             -H "Authorization: Bearer $FLOOR_TOKEN" -H "Content-Type: application/x-tar" \
             "$FLOOR_URL/packages/binaries/floord/$VERSION?description=Floor%27s%20server%20for%20self-hosting" || true)
-          cat answer.json 2>/dev/null; echo
+          cat answer.json 2>/dev/null || true; echo
           case "$code" in
             201) echo "Published floord $VERSION: $FLOOR_URL/packages/view/binaries/floord" ;;
             409) echo "::notice::Floor already has floord $VERSION; it stays as it was" ;;
