@@ -264,7 +264,10 @@ async fn route(
                 }
             }
         }
-        RouteKind::Floor => state.floor.clone(),
+        RouteKind::Floor => match &state.media {
+            Some(m) if is_webrtc_path(path) => m.clone(),
+            _ => state.floor.clone(),
+        },
         RouteKind::Upstream => {
             // An app stopped for being idle starts again before its request goes on.
             if let Some(hook) = state.activity() {
@@ -287,6 +290,22 @@ async fn route(
 /// As long as floord allows a deploy upload.
 const DEPLOY_UPLOAD_TIMEOUT: Duration = Duration::from_secs(900);
 
+/// MediaMTX's WebRTC endpoints on Floor's own hostname, so `media.whep_base` can be floord's
+/// public URL: `/<path…>/whep` and `/<path…>/whip`, and the session a WHEP or WHIP answer's
+/// `Location` names (`/<path…>/whep/<id>`). Browsers on a product's site call them; MediaMTX
+/// answers their CORS preflight itself. floord's API (`/v1/…`) is never one.
+fn is_webrtc_path(path: &str) -> bool {
+    if path.starts_with("/v1/") {
+        return false;
+    }
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let n = segments.len();
+    segments
+        .iter()
+        .enumerate()
+        .any(|(i, s)| i > 0 && i + 2 >= n && matches!(*s, "whep" | "whip"))
+}
+
 fn is_deploy_upload(method: &http::Method, path: &str) -> bool {
     (method == http::Method::PUT && path.contains("/deployments/") && path.ends_with("/site"))
         || (method == http::Method::POST && path.ends_with("/bundles"))
@@ -304,6 +323,7 @@ async fn forward(
     mut req: Request<Incoming>,
 ) -> Response<ProxyBody> {
     log.entry.upstream = Some(match route.kind {
+        RouteKind::Floor if up.url != state.floor.url => "mediamtx".into(),
         RouteKind::Floor => "floord".into(),
         RouteKind::Media => "mediamtx".into(),
         _ => up.url.clone(),
@@ -634,6 +654,31 @@ where
     let mut a = crate::conns::IdleIo::new(a, idle);
     let mut b = crate::conns::IdleIo::new(b, idle);
     let _ = tokio::io::copy_bidirectional(&mut a, &mut b).await;
+}
+
+#[cfg(test)]
+mod webrtc_tests {
+    #[test]
+    fn webrtc_paths() {
+        for media in [
+            "/sac/908eaa2f34ed80cf/gate1_cam1/whep",
+            "/sac/gate1/whip",
+            "/sac/gate1/whep/3f2a9c",
+            "/sac/gate1/whep/",
+        ] {
+            assert!(super::is_webrtc_path(media), "{media}");
+        }
+        for floord in [
+            "/",
+            "/whep",
+            "/v1/projects/sac/whep",
+            "/admin/people",
+            "/sac/whep/a/b",
+            "/sac/gate1/whepx",
+        ] {
+            assert!(!super::is_webrtc_path(floord), "{floord}");
+        }
+    }
 }
 
 #[cfg(test)]

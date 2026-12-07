@@ -85,8 +85,11 @@ floor media watch stc parc-n1 parc-n2     # opens, prints URLs and token, renews
 floor media leases
 ```
 
-For the WHEP URLs, route a hostname to MediaMTX through the gateway
-(`floor gateway add media.example.com --kind media`) and set `whep_base` to it.
+**WHEP URLs.** `whep_base` is floord's public URL by default (`install.sh` sets it). On
+floord's own hostname the gateway sends WebRTC paths (`/<path>/whep`, `/<path>/whip` and the
+session a `Location` names) to MediaMTX, and everything else to floord. A product's site plays
+them from its own origin: MediaMTX answers the CORS preflight. A separate media hostname works
+too: `floor gateway add media.example.com --kind media`, with `whep_base` set to it.
 
 ## Snapshots
 
@@ -118,7 +121,7 @@ fMP4) under its recordings folder.
 ```toml
 [media]
 api_url = "http://127.0.0.1:9997"             # MediaMTX's API
-whep_base = "https://media.example.com"       # what viewers reach (a gateway media route)
+whep_base = "https://floor.example.com"       # what viewers reach: floord's public URL, or a media route
 rtsp_url = "rtsp://127.0.0.1:8554"            # for snapshots
 ffmpeg = "ffmpeg"                             # unset: no snapshots
 mtx_recordings_path = "/recordings"           # the recordings folder as MediaMTX sees it

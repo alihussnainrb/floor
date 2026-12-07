@@ -84,6 +84,21 @@ async fn upstream() -> String {
     url
 }
 
+/// A "MediaMTX" that says so, with the path it got.
+async fn mediamtx() -> String {
+    async fn answer(req: Request<Body>) -> String {
+        format!("mediamtx {}", req.uri().path())
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().fallback(answer))
+            .await
+            .unwrap()
+    });
+    url
+}
+
 /// A "broker" that echoes bytes back.
 async fn tcp_echo() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -166,6 +181,7 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
     config.https = Some(ports.https);
     config.mqtts = Some(ports.mqtts);
     config.mqtt_upstream = Some(broker);
+    config.media_upstream = Some(mediamtx().await);
     config.upstream_timeout = Duration::from_secs(5);
     let gw = GatewayState::new(db.clone(), SecretBox::from_base64(KEY).unwrap(), config).unwrap();
     let app = api(db.clone(), gw.clone());
@@ -316,6 +332,18 @@ async fn routes_tls_limits_and_mqtts(db: PgPool) {
             .status(),
         StatusCode::OK
     );
+    // On Floor's own hostname, WebRTC (WHEP, WHIP and their sessions) goes to MediaMTX, so a
+    // product's site can play `whep_base` = floord's public URL.
+    for path in ["/sl/gate-1/whep", "/sl/gate-1/whip", "/sl/gate-1/whep/abc"] {
+        let res = c.post(https("floor.test", path)).send().await.unwrap();
+        assert_eq!(res.text().await.unwrap(), format!("mediamtx {path}"));
+    }
+    let res = c
+        .post(https("floor.test", "/v1/sl/whep"))
+        .send()
+        .await
+        .unwrap();
+    assert!(!res.text().await.unwrap().starts_with("mediamtx"));
     assert!(
         c.get(https("nowhere.test", "/")).send().await.is_err(),
         "no certificate, no TLS"
