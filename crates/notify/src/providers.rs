@@ -427,10 +427,9 @@ fn merge(
     let mut secrets = old_secrets.clone();
     for field in spec {
         let value = if field.secret {
-            match secrets_in.get(field.name) {
-                Some(v) => Some(text(Some(v)).trim().to_owned()),
-                None => None,
-            }
+            secrets_in
+                .get(field.name)
+                .map(|v| text(Some(v)).trim().to_owned())
         } else {
             let src = settings_in.unwrap_or(old_settings);
             Some(text(src.get(field.name)).trim().to_owned())

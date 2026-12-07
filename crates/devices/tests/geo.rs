@@ -315,7 +315,7 @@ async fn positions_trails_and_geofences(db: PgPool) {
     assert_eq!(harbour["inside"], 1);
     let north = fences.iter().find(|g| g["name"] == "north-depot").unwrap();
     assert_eq!(north["inside"], 0);
-    assert_eq!(north["crossings_today"].as_i64().unwrap() <= 1, true);
+    assert!(north["crossings_today"].as_i64().unwrap() <= 1);
     assert_eq!(map["settings"]["basemap"], "openfreemap");
 
     // Moving the depot over the truck puts it inside without a crossing.

@@ -818,7 +818,9 @@ pub async fn check_receipts(s: &NotifyState) -> Result<usize> {
         .push
         .as_ref()
         .map_or(15.0 * 60.0, |p| p.cfg.receipt_after.as_secs_f64());
-    let pending: Vec<(Uuid, Uuid, Option<Uuid>, String, Option<Uuid>)> = sqlx::query_as(
+    // id, message, token, ticket, provider.
+    type Pending = (Uuid, Uuid, Option<Uuid>, String, Option<Uuid>);
+    let pending: Vec<Pending> = sqlx::query_as(
         "SELECT id, message_id, token_id, ticket_id, provider_id FROM notify.push_deliveries
          WHERE status = 'sent' AND ticket_id IS NOT NULL
            AND created_at <= now() - make_interval(secs => $1)
