@@ -28,8 +28,8 @@ const DEVICES = [
 type Mode = 'closed' | 'early_access' | 'open';
 
 export function EarlyAccess() {
-  // Closed until Floor's hosted service says otherwise: self-hosted Floors (floor.inlights.ai
-  // included) have no early access, and answer the status with 404.
+  // Closed until Floor's hosted service says otherwise (a Floor without `[server] hosted` answers
+  // the status with 404).
   const [mode, setMode] = useState<Mode>('closed');
   const [form, setForm] = useState({ name: '', email: '', company: '', devices: 'unknown', building: '', heard: '', website: '' });
   const [busy, setBusy] = useState(false);

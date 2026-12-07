@@ -177,7 +177,7 @@ jobs:
           cat SHA256SUMS
       - name: Publish to Floor's packages
         env:
-          FLOOR_URL: https://floor.inlights.ai
+          FLOOR_URL: https://app.floor.yarrel.com
         run: |
           # GitHub's OIDC token, minted for Floor (its URL is the audience).
           FLOOR_TOKEN=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$FLOOR_URL" | jq -r .value)
@@ -202,7 +202,7 @@ jobs:
             case "$VERSION" in *-*) pre=(--prerelease) ;; esac
             gh release create "$TAG" dist/* "${pre[@]}" --target "$SHA" \
               --title "floor CLI $VERSION" \
-              --notes "The floor command-line tool, $VERSION. Install or upgrade it with: curl -fsSL https://floor.inlights.ai/install.sh | sh (Linux, macOS), or irm https://floor.inlights.ai/install.ps1 | iex (Windows)."
+              --notes "The floor command-line tool, $VERSION. Install or upgrade it with: curl -fsSL https://floor.yarrel.com/install.sh | sh (Linux, macOS), or irm https://floor.yarrel.com/install.ps1 | iex (Windows)."
           fi
 
   crates:

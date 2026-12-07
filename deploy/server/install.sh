@@ -3,7 +3,7 @@
 # services, and the one container image (Garage) runs on Podman, which has no daemon. Debian 13 (trixie) or Ubuntu 24.04 (noble), amd64. Safe to run again: it never
 # overwrites secrets or data. See docs/server.md.
 #
-#   sudo FLOOR_HOST=floor.inlights.ai FLOORD_BIN=./floord CONSOLE_DIR=./console/dist ./install.sh
+#   sudo FLOOR_HOST=app.floor.yarrel.com FLOORD_BIN=./floord CONSOLE_DIR=./console/dist ./install.sh
 #
 #   FLOOR_HOST   floord's public hostname (server.public_url).
 #                Needed the first time; later runs read it from /etc/floor/floord.toml.
@@ -154,7 +154,7 @@ if [ -z "$floor_host" ] && [ -f /etc/floor/floord.toml ]; then
 fi
 [ -n "$floor_host" ] || die "set FLOOR_HOST (floord's public hostname) the first time"
 # Where clients upload and download the projects' files (signed URLs to Garage, through the
-# gateway): files.<floord's hostname> (files.floor.inlights.ai, covered by a *.floor DNS record)
+# gateway): files.<floord's hostname> (files.app.floor.yarrel.com, covered by a *.app.floor DNS record)
 # unless FLOOR_FILES_HOST says otherwise. Its own hostname, so a stored file can never act as
 # the console.
 files_host="${FLOOR_FILES_HOST:-files.$floor_host}"

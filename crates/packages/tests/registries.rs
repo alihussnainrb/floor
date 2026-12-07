@@ -217,7 +217,7 @@ async fn binaries_registry(db: PgPool) {
         assert_eq!(status, StatusCode::OK);
         let body = String::from_utf8(body).unwrap();
         assert!(body.contains("http://floor.test"), "{script}");
-        assert!(!body.contains("https://floor.inlights.ai"), "{script}");
+        assert!(!body.contains("https://app.floor.yarrel.com"), "{script}");
     }
 
     // The console's view lists each version's files.

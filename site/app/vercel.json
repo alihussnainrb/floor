@@ -1,9 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "redirects": [
-    { "source": "/login", "destination": "https://floor.inlights.ai/login", "permanent": false },
-    { "source": "/new", "destination": "https://floor.inlights.ai/new", "permanent": false },
-    { "source": "/onboard", "destination": "https://floor.inlights.ai/onboard", "permanent": false }
+    { "source": "/login", "destination": "https://app.floor.yarrel.com/login", "permanent": false },
+    { "source": "/new", "destination": "https://app.floor.yarrel.com/new", "permanent": false },
+    { "source": "/onboard", "destination": "https://app.floor.yarrel.com/onboard", "permanent": false }
   ],
   "rewrites": [
     { "source": "/docs/_next/:path*", "destination": "/_next/:path*" }

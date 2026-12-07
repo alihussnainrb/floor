@@ -1,7 +1,7 @@
 //! Programs as built binaries at `/packages/binaries/`, one file per platform: the floor CLI's
 //! releases. Unlike Cargo's and npm's registries, downloads are public: the binaries hold no
 //! secrets and do nothing without a Floor sign-in, so a new machine installs with
-//! `curl -fsSL https://floor.inlights.ai/install.sh | sh`.
+//! `curl -fsSL https://floor.yarrel.com/install.sh | sh`.
 //! - `GET /install.sh`, `GET /install.ps1`: the floor CLI's installers (deploy/install-floor.*);
 //! - `GET /packages/binaries/{name}/latest`: the newest version that isn't yanked, as text;
 //! - `GET /packages/binaries/{name}/{version}/SHA256SUMS`: every file's sum, as `sha256sum`
@@ -34,7 +34,7 @@ pub const MAX_FILE: usize = 150 * 1024 * 1024;
 const INSTALL_SH: &str = include_str!("../../../deploy/install-floor.sh");
 const INSTALL_PS1: &str = include_str!("../../../deploy/install-floor.ps1");
 /// Where the installers download from; floord serves them with its own public URL instead.
-const INSTALLERS_URL: &str = "https://floor.inlights.ai";
+const INSTALLERS_URL: &str = "https://app.floor.yarrel.com";
 
 pub fn router(state: PackagesState) -> Router {
     Router::new()

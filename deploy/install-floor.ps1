@@ -8,8 +8,8 @@ packages (/packages/binaries/floor/, no sign-in needed), checks it against the v
 SHA256SUMS, puts it in %LOCALAPPDATA%\Programs\floor and adds that folder to your user PATH.
 floord serves this script at /install.ps1:
 
-  irm https://floor.inlights.ai/install.ps1 | iex
-  $env:FLOOR_VERSION = '0.2.0'; irm https://floor.inlights.ai/install.ps1 | iex
+  irm https://floor.yarrel.com/install.ps1 | iex
+  $env:FLOOR_VERSION = '0.2.0'; irm https://floor.yarrel.com/install.ps1 | iex
 
 Options also come from the environment: FLOOR_VERSION, FLOOR_INSTALL_DIR,
 FLOOR_NO_MODIFY_PATH (any value) and FLOOR_URL (the Floor to download from).
@@ -67,7 +67,7 @@ function Add-ToUserPath([string]$Folder, [string]$KeyName = 'Environment') {
 if ($env:FLOOR_NO_MODIFY_PATH) { $NoModifyPath = [switch]$true }
 if (-not $Dir) { $Dir = Join-Path $env:LOCALAPPDATA 'Programs\floor' }
 $Version = ([string]$Version) -replace '^cli-', '' -replace '^v', ''
-$Url = if ($env:FLOOR_URL) { $env:FLOOR_URL.TrimEnd('/') } else { 'https://floor.inlights.ai' }
+$Url = if ($env:FLOOR_URL) { $env:FLOOR_URL.TrimEnd('/') } else { 'https://app.floor.yarrel.com' }
 
 $arch = $env:PROCESSOR_ARCHITECTURE
 if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }

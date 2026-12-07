@@ -23,7 +23,7 @@
 #                      FLOOR_URL             the Floor to download from
 set -eu
 
-url="${FLOOR_URL:-https://floor.inlights.ai}"
+url="${FLOOR_URL:-https://app.floor.yarrel.com}"
 url="${url%/}"
 version="${FLOOR_VERSION:-}"
 dir="${FLOOR_INSTALL_DIR:-${HOME:?}/.local/bin}"
