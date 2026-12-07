@@ -276,7 +276,10 @@ async fn insert(s: &NotifyState, q: Queued<'_>) -> Result<(Message, bool)> {
 }
 
 fn queued_event(key: Option<&String>) -> Value {
-    event(MessageStatus::Queued, key.map(|k| format!("idempotency key {k}")))
+    event(
+        MessageStatus::Queued,
+        key.map(|k| format!("idempotency key {k}")),
+    )
 }
 
 /// The sender an email goes out as through a provider: the address asked for when it's on the
@@ -288,7 +291,12 @@ fn provider_sender(p: &Provider, asked: Option<&str>) -> Result<(String, String)
         return Ok((own, name));
     };
     let (address, asked_name) = email::parse_address(asked)?;
-    let domain = |a: &str| a.rsplit('@').next().unwrap_or_default().to_ascii_lowercase();
+    let domain = |a: &str| {
+        a.rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
     if domain(&address) != domain(&own) {
         return Err(Error::invalid(format!(
             "{address} isn't on {}'s domain ({}); send from an address there",
@@ -296,7 +304,14 @@ fn provider_sender(p: &Provider, asked: Option<&str>) -> Result<(String, String)
             domain(&own)
         )));
     }
-    Ok((address, if asked_name.is_empty() { name } else { asked_name }))
+    Ok((
+        address,
+        if asked_name.is_empty() {
+            name
+        } else {
+            asked_name
+        },
+    ))
 }
 
 async fn send_email(
@@ -734,7 +749,12 @@ async fn attempt(s: &NotifyState, r: Row) -> Result<()> {
 /// The address an email goes out as through `p`: the message's when it's on the provider's
 /// domain (it was queued while that provider was the main one), else the provider's own.
 fn sender_for(p: &Provider, from: &str, from_name: &str) -> (String, String) {
-    let domain = |a: &str| a.rsplit('@').next().unwrap_or_default().to_ascii_lowercase();
+    let domain = |a: &str| {
+        a.rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
     let own = p.s("from_email");
     if !from.is_empty() && domain(from) == domain(&own) {
         (from.to_owned(), from_name.to_owned())
@@ -781,7 +801,9 @@ async fn deliver(s: &NotifyState, r: &Row, routes: &[Provider], retry: bool) -> 
                 )
                 .await
             }
-            Channel::Push => return Err(Error::Internal(anyhow::anyhow!("push goes through push::"))),
+            Channel::Push => {
+                return Err(Error::Internal(anyhow::anyhow!("push goes through push::")));
+            }
         };
         match sent {
             Ok(a) => {
@@ -801,20 +823,47 @@ async fn deliver(s: &NotifyState, r: &Row, routes: &[Provider], retry: bool) -> 
                 if retry {
                     return later(s, r, &why).await;
                 }
-                record(s, r.id, MessageStatus::Failed, Some(why.clone()), None, Some(why), None, true)
-                    .await?;
+                record(
+                    s,
+                    r.id,
+                    MessageStatus::Failed,
+                    Some(why.clone()),
+                    None,
+                    Some(why),
+                    None,
+                    true,
+                )
+                .await?;
             }
             Err(Failure::Bounce(why)) => {
                 if channel == Channel::Email {
                     email::suppress(s, &r.to_addr, "bounce", &why, &p.name).await?;
                 }
-                record(s, r.id, MessageStatus::Failed, Some(why.clone()), None, Some(why), None, true)
-                    .await?;
+                record(
+                    s,
+                    r.id,
+                    MessageStatus::Failed,
+                    Some(why.clone()),
+                    None,
+                    Some(why),
+                    None,
+                    true,
+                )
+                .await?;
             }
             Err(Failure::Permanent(why) | Failure::Gone(why)) => {
                 let why = format!("{}: {why}", p.name);
-                record(s, r.id, MessageStatus::Failed, Some(why.clone()), None, Some(why), None, true)
-                    .await?;
+                record(
+                    s,
+                    r.id,
+                    MessageStatus::Failed,
+                    Some(why.clone()),
+                    None,
+                    Some(why),
+                    None,
+                    true,
+                )
+                .await?;
             }
         }
         return finish(s, r.id).await;
@@ -841,7 +890,11 @@ async fn sent_through(
         )
         .bind(id)
         .bind(provider)
-        .bind(reference.as_ref().map(|p| p.chars().take(300).collect::<String>()))
+        .bind(
+            reference
+                .as_ref()
+                .map(|p| p.chars().take(300).collect::<String>()),
+        )
         .bind(Json(event(MessageStatus::Sent, Some(note.clone()))))
         .execute(&s.db)
         .await;

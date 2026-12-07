@@ -244,11 +244,7 @@ fn alert(r: AlertRow) -> Alert {
 
 fn recipients(s: &OpsState) -> Vec<String> {
     let a = &s.config.alerts;
-    let mut out: Vec<String> = a
-        .sms_to
-        .iter()
-        .map(|n| format!("SMS {n}"))
-        .collect();
+    let mut out: Vec<String> = a.sms_to.iter().map(|n| format!("SMS {n}")).collect();
     out.extend(a.email_to.iter().map(|e| {
         if a.email_critical_only {
             format!("email {e} (critical only)")
@@ -622,11 +618,7 @@ async fn message_ops(s: &OpsState, r: &AlertRule, fired: Vec<String>, resolved: 
     let text = ops_text(r, &fired, &resolved);
     let critical = r.severity == AlertSeverity::Critical;
     let cfg = &s.config.alerts;
-    let mut sends: Vec<(Channel, &String)> = cfg
-        .sms_to
-        .iter()
-        .map(|n| (Channel::Sms, n))
-        .collect();
+    let mut sends: Vec<(Channel, &String)> = cfg.sms_to.iter().map(|n| (Channel::Sms, n)).collect();
     if critical || !cfg.email_critical_only {
         sends.extend(cfg.email_to.iter().map(|e| (Channel::Email, e)));
     }

@@ -80,7 +80,10 @@ pub async fn push(client: &Client, cmd: PushCmd, json: bool) -> anyhow::Result<(
                     ]
                 })
                 .collect();
-            print_table(["USER", "KIND", "TOKEN", "DEVICE", "LAST SEEN", "STATE"], &rows);
+            print_table(
+                ["USER", "KIND", "TOKEN", "DEVICE", "LAST SEEN", "STATE"],
+                &rows,
+            );
         }
         PushCmd::Register {
             project,

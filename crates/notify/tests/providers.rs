@@ -188,9 +188,7 @@ async fn providers_send_email_and_sms(db: PgPool) {
     .allowing_private_endpoints()
     .unwrap();
     let app = app(db.clone(), notify.clone());
-    let email = |subject: &'static str| {
-        json!({ "to": "kim@acme.test", "subject": subject, "text": "Gate 3 is open" })
-    };
+    let email = |subject: &'static str| json!({ "to": "kim@acme.test", "subject": subject, "text": "Gate 3 is open" });
 
     // Without an SMS provider, SMS is refused.
     let (status, e) = call(
@@ -250,7 +248,13 @@ async fn providers_send_email_and_sms(db: PgPool) {
     assert!(dead["check_error"].is_string(), "{dead}");
     let mut fake = smtp("Fake relay", &relay_port);
     fake["secrets"] = json!({ "password": "pw-never-shown" });
-    let (status, good) = call(&app, Method::POST, "/v1/projects/sl/messaging/providers", fake).await;
+    let (status, good) = call(
+        &app,
+        Method::POST,
+        "/v1/projects/sl/messaging/providers",
+        fake,
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED, "{good}");
     assert_eq!(good["role"], "backup");
     assert_eq!(good["secrets"], json!(["password"]));
@@ -258,7 +262,13 @@ async fn providers_send_email_and_sms(db: PgPool) {
     let (_, o) = call(&app, Method::GET, "/v1/projects/sl/messaging", json!(null)).await;
     assert!(!o.to_string().contains("pw-never-shown"), "{o}");
 
-    let (status, m) = call(&app, Method::POST, "/v1/projects/sl/messages", email("Three")).await;
+    let (status, m) = call(
+        &app,
+        Method::POST,
+        "/v1/projects/sl/messages",
+        email("Three"),
+    )
+    .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{m}");
     assert_eq!(m["from"], "hi@acme.test");
     assert_eq!(messages::run_due(&notify).await.unwrap(), 1);
@@ -306,7 +316,11 @@ async fn providers_send_email_and_sms(db: PgPool) {
     {
         let got = gw.got.lock().unwrap();
         assert_eq!(got.len(), 1);
-        assert!(got[0].0.starts_with("t=") && got[0].0.contains(",v1="), "{}", got[0].0);
+        assert!(
+            got[0].0.starts_with("t=") && got[0].0.contains(",v1="),
+            "{}",
+            got[0].0
+        );
         assert_eq!(got[0].1["to"], "+447700900123");
         assert_eq!(got[0].1["text"], "Gate 3 is open");
         assert_eq!(got[0].1["project"], "sl");
@@ -365,7 +379,13 @@ async fn providers_send_email_and_sms(db: PgPool) {
     )
     .await;
     assert_eq!(t["status"], "sent", "{t}");
-    assert!(t["sent_by"].as_str().unwrap().contains("test of Fake relay"), "{t}");
+    assert!(
+        t["sent_by"]
+            .as_str()
+            .unwrap()
+            .contains("test of Fake relay"),
+        "{t}"
+    );
 
     // Unknown settings, and a push provider as a backup, are refused.
     let (status, _) = call(

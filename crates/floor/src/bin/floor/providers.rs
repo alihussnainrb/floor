@@ -21,7 +21,9 @@ use crate::{print_json, print_table, read_secret};
 #[derive(Subcommand)]
 pub enum ProvidersCmd {
     /// A project's providers by channel, and Floor's built-in email allowance.
-    List { project: String },
+    List {
+        project: String,
+    },
     /// Add a provider. Kinds: smtp, resend, ses, postmark (email); twilio, vonage, webhook
     /// (SMS); expo, fcm, apns (push). Without --role it becomes the channel's main provider if
     /// it has none, else its backup if it has none, else it's added off.
@@ -67,7 +69,10 @@ pub enum ProvidersCmd {
         #[arg(long)]
         to: String,
     },
-    Remove { project: String, id: String },
+    Remove {
+        project: String,
+        id: String,
+    },
 }
 
 fn parse_pair(s: &str) -> Result<(String, String), String> {
@@ -106,7 +111,10 @@ fn settings(pairs: Vec<(String, String)>) -> Map<String, Value> {
         .collect()
 }
 
-fn secrets(names: Vec<String>, files: Vec<(String, PathBuf)>) -> anyhow::Result<Map<String, Value>> {
+fn secrets(
+    names: Vec<String>,
+    files: Vec<(String, PathBuf)>,
+) -> anyhow::Result<Map<String, Value>> {
     let mut out = Map::new();
     for name in names {
         let v = read_secret(&format!("{name}: "))?;
@@ -124,9 +132,18 @@ fn secrets(names: Vec<String>, files: Vec<(String, PathBuf)>) -> anyhow::Result<
 }
 
 fn show(p: &MessageProvider) {
-    println!("{} {} · {} · {}", p.id, p.name, word(&p.kind), word(&p.role));
+    println!(
+        "{} {} · {} · {}",
+        p.id,
+        p.name,
+        word(&p.kind),
+        word(&p.role)
+    );
     for (k, v) in &p.settings {
-        let v = v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string());
+        let v = v
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| v.to_string());
         println!("  {k:<18}{v}");
     }
     for s in &p.secrets {

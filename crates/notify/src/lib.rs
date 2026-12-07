@@ -138,7 +138,9 @@ impl NotifyState {
 
     pub fn spawn_workers(&self) {
         if self.mailer.is_none() {
-            tracing::info!("notify.smtp_url not set: Floor's own email and the built-in email are off");
+            tracing::info!(
+                "notify.smtp_url not set: Floor's own email and the built-in email are off"
+            );
         }
         messages::spawn(self.clone());
         email::spawn_checks(self.clone());

@@ -12,13 +12,13 @@ mod ingest;
 mod jobs;
 mod media;
 mod messaging;
+mod providers;
 mod push;
 mod realtime;
 mod releases;
 mod settings;
 mod storage;
 mod tokens;
-mod providers;
 mod webhooks;
 
 use std::io::{IsTerminal, Read};
@@ -44,13 +44,13 @@ use crate::ingest::IngestCmd;
 use crate::jobs::{CronCmd, JobsCmd};
 use crate::media::MediaCmd;
 use crate::messaging::{EmailCmd, MessagesCmd, TemplatesCmd};
+use crate::providers::ProvidersCmd;
 use crate::push::PushCmd;
 use crate::realtime::RealtimeCmd;
 use crate::releases::ReleasesCmd;
 use crate::settings::{Credentials, DEFAULT_ENDPOINT};
 use crate::storage::{BlobCmd, KvCmd};
 use crate::webhooks::WebhooksCmd;
-use crate::providers::ProvidersCmd;
 
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]

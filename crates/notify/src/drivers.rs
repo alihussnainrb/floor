@@ -127,7 +127,8 @@ async fn answer(
     res: std::result::Result<reqwest::Response, reqwest::Error>,
     error_of: impl Fn(&Value) -> Option<String>,
 ) -> std::result::Result<Value, Failure> {
-    let res = res.map_err(|e| Failure::Transient(format!("couldn't reach {who}: {}", chain(&e))))?;
+    let res =
+        res.map_err(|e| Failure::Transient(format!("couldn't reach {who}: {}", chain(&e))))?;
     let status = res.status();
     let body = res.text().await.unwrap_or_default();
     let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
@@ -139,7 +140,9 @@ async fn answer(
         .unwrap_or_else(|| body.chars().take(200).collect());
     let why = format!("{who} answered {}: {why}", status.as_u16());
     Err(
-        if status.as_u16() == 429 || status.is_server_error() || [401, 403].contains(&status.as_u16())
+        if status.as_u16() == 429
+            || status.is_server_error()
+            || [401, 403].contains(&status.as_u16())
         {
             Failure::Transient(why)
         } else {
@@ -235,7 +238,11 @@ pub(crate) async fn send_email(s: &NotifyState, p: &Provider, m: &Email<'_>) -> 
                 .json(&body)
                 .send()
                 .await;
-            match answer("Postmark", res, |v| v["Message"].as_str().map(str::to_owned)).await {
+            match answer("Postmark", res, |v| {
+                v["Message"].as_str().map(str::to_owned)
+            })
+            .await
+            {
                 Ok(v) => {
                     let id = v["MessageID"].as_str().map(str::to_owned);
                     Ok(Accepted {
@@ -244,7 +251,9 @@ pub(crate) async fn send_email(s: &NotifyState, p: &Provider, m: &Email<'_>) -> 
                     })
                 }
                 // 406: the address bounced or complained before; Postmark won't send to it.
-                Err(Failure::Permanent(why)) if why.contains("inactive") => Err(Failure::Bounce(why)),
+                Err(Failure::Permanent(why)) if why.contains("inactive") => {
+                    Err(Failure::Bounce(why))
+                }
                 Err(f) => Err(f),
             }
         }
@@ -399,7 +408,9 @@ async fn smtp_transport(
     let builder = match p.s("security").as_str() {
         "tls" => AsyncSmtpTransport::<Tokio1Executor>::relay(&host),
         "starttls" => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&host),
-        _ => Ok(AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host)),
+        _ => Ok(AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(
+            &host,
+        )),
     }
     .map_err(|e| Failure::Permanent(format!("SMTP server {host}: {}", chain(&e))))?;
     let mut builder = builder.port(port).timeout(Some(Duration::from_secs(20)));
@@ -523,7 +534,10 @@ pub(crate) async fn send_sms(s: &NotifyState, p: &Provider, m: &Sms<'_>) -> Sent
                 .form(&form)
                 .send()
                 .await;
-            let v = answer("Vonage", res, |v| v["error-text"].as_str().map(str::to_owned)).await?;
+            let v = answer("Vonage", res, |v| {
+                v["error-text"].as_str().map(str::to_owned)
+            })
+            .await?;
             let first = &v["messages"][0];
             match first["status"].as_str().unwrap_or("") {
                 "0" => {
@@ -694,7 +708,8 @@ pub(crate) async fn send_fcm(s: &NotifyState, p: &Provider, m: &Push<'_>) -> Sen
             .is_some_and(|d| d.iter().any(|x| x["errorCode"] == "UNREGISTERED"))
             || v["error"]["status"] == "NOT_FOUND"
     };
-    let res = res.map_err(|e| Failure::Transient(format!("couldn't reach Firebase: {}", chain(&e))))?;
+    let res =
+        res.map_err(|e| Failure::Transient(format!("couldn't reach Firebase: {}", chain(&e))))?;
     let status = res.status();
     let v: Value = res.json().await.unwrap_or(Value::Null);
     if status.is_success() {
@@ -715,7 +730,9 @@ pub(crate) async fn send_fcm(s: &NotifyState, p: &Provider, m: &Push<'_>) -> Sen
     }
     forget_if_auth(s, p, status);
     Err(
-        if status.as_u16() == 429 || status.is_server_error() || [401, 403].contains(&status.as_u16())
+        if status.as_u16() == 429
+            || status.is_server_error()
+            || [401, 403].contains(&status.as_u16())
         {
             Failure::Transient(why)
         } else {
@@ -734,9 +751,7 @@ fn forget_if_auth(s: &NotifyState, p: &Provider, status: reqwest::StatusCode) {
 pub(crate) fn apns_key(pem: &str) -> Result<p256::ecdsa::SigningKey> {
     use p256::pkcs8::DecodePrivateKey;
     p256::ecdsa::SigningKey::from_pkcs8_pem(pem.trim()).map_err(|_| {
-        Error::invalid(
-            "private_key is the .p8 key file from Apple (-----BEGIN PRIVATE KEY----- …)",
-        )
+        Error::invalid("private_key is the .p8 key file from Apple (-----BEGIN PRIVATE KEY----- …)")
     })
 }
 
@@ -868,10 +883,12 @@ pub(crate) async fn check(s: &NotifyState, p: &Provider) -> std::result::Result<
                 .header("x-postmark-server-token", p.secret("server_token"))
                 .send()
                 .await;
-            answer("Postmark", res, |v| v["Message"].as_str().map(str::to_owned))
-                .await
-                .map(|_| ())
-                .map_err(why)
+            answer("Postmark", res, |v| {
+                v["Message"].as_str().map(str::to_owned)
+            })
+            .await
+            .map(|_| ())
+            .map_err(why)
         }
         ProviderKind::Ses => ses(s, p, "GET", "/v2/email/account", "")
             .await
@@ -902,10 +919,12 @@ pub(crate) async fn check(s: &NotifyState, p: &Provider) -> std::result::Result<
                 ])
                 .send()
                 .await;
-            answer("Vonage", res, |v| v["error-code-label"].as_str().map(str::to_owned))
-                .await
-                .map(|_| ())
-                .map_err(why)
+            answer("Vonage", res, |v| {
+                v["error-code-label"].as_str().map(str::to_owned)
+            })
+            .await
+            .map(|_| ())
+            .map_err(why)
         }
         ProviderKind::Fcm => {
             forget(s, p.id);
@@ -960,13 +979,22 @@ mod tests {
         use floor::api::PushKind;
         assert!(valid_device_token(PushKind::Apns, &"ab".repeat(32)));
         assert!(!valid_device_token(PushKind::Apns, "xyz"));
-        assert!(valid_device_token(PushKind::Fcm, "dGVzdA:APA91bH-abc_DEF.123456789"));
-        assert!(!valid_device_token(PushKind::Fcm, "has space in it, which isn't a token"));
+        assert!(valid_device_token(
+            PushKind::Fcm,
+            "dGVzdA:APA91bH-abc_DEF.123456789"
+        ));
+        assert!(!valid_device_token(
+            PushKind::Fcm,
+            "has space in it, which isn't a token"
+        ));
     }
 
     #[test]
     fn mailboxes() {
         assert_eq!(mailbox("", "a@b.co"), "a@b.co");
-        assert_eq!(mailbox("Acme \"Ops\"", "a@b.co"), "\"Acme \\\"Ops\\\"\" <a@b.co>");
+        assert_eq!(
+            mailbox("Acme \"Ops\"", "a@b.co"),
+            "\"Acme \\\"Ops\\\"\" <a@b.co>"
+        );
     }
 }

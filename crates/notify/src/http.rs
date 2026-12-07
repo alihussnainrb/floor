@@ -5,10 +5,10 @@ use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use floor::api::{
-    AddSuppression, CreateEmailDomain, CreateEmailSender, EmailDomain, EmailOverview,
-    EmailSender, Message, MessageDetail, MessageProvider, MessageStats, MessagingOverview,
-    PushToken, PutProvider, PutTemplate, RegisterPushToken, SendMessage, Suppression, Template,
-    TestProvider, TestTemplate,
+    AddSuppression, CreateEmailDomain, CreateEmailSender, EmailDomain, EmailOverview, EmailSender,
+    Message, MessageDetail, MessageProvider, MessageStats, MessagingOverview, PushToken,
+    PutProvider, PutTemplate, RegisterPushToken, SendMessage, Suppression, Template, TestProvider,
+    TestTemplate,
 };
 use floor_core::Result;
 use floor_identity::Principal;

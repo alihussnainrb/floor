@@ -11,8 +11,8 @@
 use std::collections::HashMap;
 
 use floor::api::{
-    BuiltinEmail, Channel, Message, MessageProvider, MessagingOverview, ProviderKind,
-    ProviderRole, PushKind, PutProvider,
+    BuiltinEmail, Channel, Message, MessageProvider, MessagingOverview, ProviderKind, ProviderRole,
+    PushKind, PutProvider,
 };
 use floor_core::crypto::Sealed;
 use floor_core::{Error, Result, projects};
@@ -554,9 +554,7 @@ fn check_values(
         ProviderKind::Fcm => {
             let raw = get(secrets, "service_account");
             let account: Value = serde_json::from_str(&raw).map_err(|_| {
-                Error::invalid(
-                    "service_account is the JSON key file of a Firebase service account",
-                )
+                Error::invalid("service_account is the JSON key file of a Firebase service account")
             })?;
             let (Some(project), Some(client), Some(_)) = (
                 account["project_id"].as_str(),
@@ -852,13 +850,7 @@ pub async fn delete(s: &NotifyState, slug: &str, id: Uuid) -> Result<()> {
 }
 
 /// Send one message through this provider now, whatever its role, and log it.
-pub async fn test(
-    s: &NotifyState,
-    slug: &str,
-    id: Uuid,
-    to: &str,
-    actor: &str,
-) -> Result<Message> {
+pub async fn test(s: &NotifyState, slug: &str, id: Uuid, to: &str, actor: &str) -> Result<Message> {
     let r = row(s, slug, id).await?;
     let p = r.provider(s)?;
     let message = crate::messages::send_test(s, slug, &p, to, actor).await?;
@@ -927,7 +919,9 @@ mod tests {
         );
         let err = merge(
             ProviderKind::Smtp,
-            Some(&m(json!({"host": "h", "port": 465, "security": "ssl", "from_email": "a@b.co"}))),
+            Some(&m(
+                json!({"host": "h", "port": 465, "security": "ssl", "from_email": "a@b.co"}),
+            )),
             &Map::new(),
             &Map::new(),
             &Map::new(),

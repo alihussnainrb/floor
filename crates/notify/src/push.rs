@@ -14,10 +14,10 @@ use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::NotifyState;
 use crate::drivers::{self, Failure};
 use crate::messages::{self, event, status_str};
 use crate::providers::{self, Provider};
-use crate::NotifyState;
 
 /// Floor's own Expo access, for projects without an Expo provider.
 #[derive(Debug, Clone)]
@@ -263,7 +263,11 @@ pub(crate) async fn check_recipient(s: &NotifyState, project_id: Uuid, to: &str)
 }
 
 /// A token registered in the project: its id and service.
-async fn registered(s: &NotifyState, project_id: Uuid, token: &str) -> Result<Option<(Uuid, String)>> {
+async fn registered(
+    s: &NotifyState,
+    project_id: Uuid,
+    token: &str,
+) -> Result<Option<(Uuid, String)>> {
     Ok(sqlx::query_as(
         "SELECT id, kind FROM notify.push_tokens WHERE project_id = $1 AND token = $2",
     )
@@ -505,8 +509,12 @@ async fn through_expo(
             .await?;
             if failed {
                 if not_registered(&ticket.details) {
-                    disable(s, *token_id, &format!("{NOT_ON_DEVICE} (DeviceNotRegistered)"))
-                        .await?;
+                    disable(
+                        s,
+                        *token_id,
+                        &format!("{NOT_ON_DEVICE} (DeviceNotRegistered)"),
+                    )
+                    .await?;
                 }
                 t.errors.push(error.unwrap_or_default());
             } else {
@@ -539,14 +547,33 @@ async fn through_device_service(
         match sent {
             // Apple and Google have it: as far as Floor can know, delivered.
             Ok(a) => {
-                delivered(s, m.id, *token_id, token, Some(p.id), a.reference.as_deref(), "delivered", None)
-                    .await?;
+                delivered(
+                    s,
+                    m.id,
+                    *token_id,
+                    token,
+                    Some(p.id),
+                    a.reference.as_deref(),
+                    "delivered",
+                    None,
+                )
+                .await?;
                 t.ok += 1;
             }
             Err(Failure::Transient(why)) => t.transient.push(why),
             Err(f) => {
                 let why = f.why().to_owned();
-                delivered(s, m.id, *token_id, token, Some(p.id), None, "failed", Some(&why)).await?;
+                delivered(
+                    s,
+                    m.id,
+                    *token_id,
+                    token,
+                    Some(p.id),
+                    None,
+                    "failed",
+                    Some(&why),
+                )
+                .await?;
                 if matches!(f, Failure::Gone(_)) {
                     disable(s, *token_id, &format!("{NOT_ON_DEVICE} ({why})")).await?;
                 }
@@ -591,7 +618,12 @@ async fn attempt(s: &NotifyState, m: &Pending, only: Option<&Provider>) -> Resul
         return Ok(Outcome::Done);
     }
     let routes = match only {
-        Some(p) => p.kind.push_kind().map(|k| (k, p.clone())).into_iter().collect(),
+        Some(p) => p
+            .kind
+            .push_kind()
+            .map(|k| (k, p.clone()))
+            .into_iter()
+            .collect(),
         None => providers::push_routes(s, project_id).await?,
     };
     let mut t = Tally::default();
@@ -611,15 +643,19 @@ async fn attempt(s: &NotifyState, m: &Pending, only: Option<&Provider>) -> Resul
         match kind {
             PushKind::Expo => match expo(s, provider) {
                 Some(e) => through_expo(s, &e, m, &these, &mut t).await?,
-                None => t.errors.push(
-                    "no Expo provider: add one under Messages → Providers".to_owned(),
-                ),
+                None => t
+                    .errors
+                    .push("no Expo provider: add one under Messages → Providers".to_owned()),
             },
             _ => match provider {
                 Some(p) => through_device_service(s, p, m, &these, &mut t).await?,
                 None => t.errors.push(format!(
                     "no {} provider for {} device{}: add one under Messages → Providers",
-                    if kind == PushKind::Fcm { "Firebase" } else { "Apple" },
+                    if kind == PushKind::Fcm {
+                        "Firebase"
+                    } else {
+                        "Apple"
+                    },
                     these.len(),
                     if these.len() == 1 { "" } else { "s" }
                 )),
@@ -643,7 +679,11 @@ async fn attempt(s: &NotifyState, m: &Pending, only: Option<&Provider>) -> Resul
     let mut problems = t.errors;
     problems.extend(t.transient);
     let note = if problems.is_empty() {
-        format!("sent to {} device{}", t.ok, if t.ok == 1 { "" } else { "s" })
+        format!(
+            "sent to {} device{}",
+            t.ok,
+            if t.ok == 1 { "" } else { "s" }
+        )
     } else {
         format!(
             "sent to {} of {total} devices; {}",
@@ -826,7 +866,12 @@ pub async fn check_receipts(s: &NotifyState) -> Result<usize> {
                 .execute(&s.db)
                 .await?;
             if !ok && not_registered(&r.details) {
-                disable(s, *token_id, &format!("{NOT_ON_DEVICE} (DeviceNotRegistered)")).await?;
+                disable(
+                    s,
+                    *token_id,
+                    &format!("{NOT_ON_DEVICE} (DeviceNotRegistered)"),
+                )
+                .await?;
             }
             touched.insert(*message);
         }

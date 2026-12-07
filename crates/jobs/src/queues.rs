@@ -592,13 +592,7 @@ mod tests {
 
     #[test]
     fn names() {
-        for ok in [
-            "schedules",
-            "notify.sms",
-            "ota_rollout",
-            "a",
-            "2fa-codes",
-        ] {
+        for ok in ["schedules", "notify.sms", "ota_rollout", "a", "2fa-codes"] {
             assert!(check_name("queue", ok).is_ok(), "{ok}");
         }
         for bad in ["", "Upper", "-x", "a b", "a/b", &"q".repeat(65)] {
