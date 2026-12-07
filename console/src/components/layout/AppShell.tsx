@@ -7,6 +7,7 @@ import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
 import { FolderTabs } from '@/components/layout/FolderTabs'
 import { CapsuleRail, MobileBar, ScopeCrumb } from '@/components/layout/Sidebar'
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { FLOOR_COLOR, projectColor } from '@/lib/colors'
 import { useMediaQuery } from '@/lib/media'
 import { type NavItem, activeGroup, homeGroups, projectGroups, under } from '@/lib/nav'
@@ -128,6 +129,13 @@ export function AppShell() {
   const { pathname } = useLocation()
   const group = missing ? undefined : activeGroup(groups, pathname)
   const tab = group ? currentTab(group.items, pathname) : -1
+  // On wide screens the page scrolls in a ScrollArea, not the window. A click in the page
+  // focuses its viewport (tabindex -1: out of the tab order), so Page Down, Space and the
+  // arrow keys scroll it as they did the window.
+  const pageScroll = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    pageScroll.current?.querySelector(':scope > [data-slot=scroll-area-viewport]')?.setAttribute('tabindex', '-1')
+  }, [wide])
 
   // The assistant: a column of its own from xl, a sheet below that.
   const xl = useMediaQuery('(min-width: 1280px)')
@@ -151,7 +159,7 @@ export function AppShell() {
   }, [xl, folded, setFolded])
   const assistantSheet = withAssistant && (
     <Dialog open={!xl && sheet} onOpenChange={setSheet}>
-      <SheetContent aria-describedby={undefined} className="max-w-[420px] gap-0 p-[18px]">
+      <SheetContent aria-describedby={undefined} className="max-w-[420px]" bodyClassName="h-full gap-0 p-[18px]">
         <DialogTitle className="sr-only">Assistant</DialogTitle>
         <AssistantPanel state={assistant} name={name} accent={accent} path={pathname} sheet />
       </SheetContent>
@@ -186,30 +194,37 @@ export function AppShell() {
   }
 
   return (
-    <div className="flex min-h-screen gap-3 p-3">
+    // The window doesn't scroll: the rail and the assistant stand still and the page column
+    // scrolls in a ScrollArea, so it gets Floor's scrollbar instead of the browser's.
+    <div className="flex h-dvh gap-3 p-3">
       <CapsuleRail
         key={slug ?? 'floor'}
         scope={scope}
         onSearch={openPalette}
         assistant={withAssistant ? { open: xl ? column : sheet, toggle: toggleAssistant } : undefined}
       />
-      <div className="flex min-w-0 flex-1 flex-col">
-        {group ? (
-          <FolderTabs label={group.label} items={group.items} current={tab} after={<ScopeCrumb scope={scope} />} />
-        ) : (
-          <div className="flex">
-            <ScopeCrumb scope={scope} />
+      <ScrollArea
+        ref={pageScroll}
+        className="min-w-0 flex-1 [&>[data-slot=scroll-area-viewport]]:focus-visible:ring-0"
+      >
+        <div className="flex min-h-[calc(100dvh-1.5rem)] flex-col">
+          {group ? (
+            <FolderTabs label={group.label} items={group.items} current={tab} after={<ScopeCrumb scope={scope} />} />
+          ) : (
+            <div className="flex">
+              <ScopeCrumb scope={scope} />
+            </div>
+          )}
+          {/* The panel: borderless and white, so the current tab runs into it. */}
+          <div className={cn('flex-1 rounded-[22px] bg-card px-8 pt-7 pb-12', group && tab === 0 && 'rounded-tl-none')}>
+            <div className="mx-auto w-full max-w-[1240px]">{page}</div>
           </div>
-        )}
-        {/* The panel: borderless and white, so the current tab runs into it. */}
-        <div className={cn('flex-1 rounded-[22px] bg-card px-8 pt-7 pb-12', group && tab === 0 && 'rounded-tl-none')}>
-          <div className="mx-auto w-full max-w-[1240px]">{page}</div>
         </div>
-      </div>
+      </ScrollArea>
       {column ? (
         <aside
           aria-label="Floor assistant"
-          className="sticky top-3 flex h-[calc(100vh-1.5rem)] w-[340px] shrink-0 flex-col rounded-[22px] border border-border bg-card p-[18px]"
+          className="flex w-[340px] shrink-0 flex-col rounded-[22px] border border-border bg-card p-[18px]"
         >
           <AssistantPanel state={assistant} name={name} accent={accent} path={pathname} onFold={() => setFolded(true)} />
         </aside>

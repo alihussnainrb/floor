@@ -433,9 +433,9 @@ export function CapsuleRail({
   const badges = useBadges(project)
   const color = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
   return (
-    <ScrollArea className="sticky top-3 z-30 h-[calc(100vh-1.5rem)] w-14 shrink-0">
+    <ScrollArea className="z-30 w-14 shrink-0">
       {/* At least the rail's height, so the last capsule (mt-auto) sits at the bottom. */}
-      <aside className="flex min-h-[calc(100vh-1.5rem)] flex-col gap-3">
+      <aside className="flex min-h-[calc(100dvh-1.5rem)] flex-col gap-3">
         <div className={capsule}>
           <Link to={paths.home} title="Floor" className={railButton}>
             <FloorMark size={22} tone="ink" light={color} />
