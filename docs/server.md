@@ -144,12 +144,13 @@ for the new memory.
 
 ## Signing in to the console
 
-Operators sign in with a passkey, a link by email, GitHub, or their email and password. The
-admin token still works for the first sign-in.
+Operators sign in with their email and password, and with a passkey, a link by email or GitHub
+once each is set up. The admin token still works for the first sign-in.
 
-- **Passkeys** need nothing set up. They're made for `server.public_url`'s hostname, so moving
-  Floor to a new hostname means everyone adds theirs again. Each operator adds passkeys under
-  **Settings → Sign-in**, from a session (not an access token or the admin token).
+- **Passkeys** are off until `[sign_in] passkeys = true`. They're made for
+  `server.public_url`'s hostname, so moving Floor to a new hostname means everyone adds theirs
+  again. Each operator adds passkeys under **Settings → Sign-in**, from a session (not an access
+  token or the admin token).
 - **A link by email** works once, for 15 minutes. It needs `[notify] smtp_url` and an email
   sender for all projects (a project's **Messages › Email domains**, or `floor email`). Floor
   sends it straight away and keeps a copy without the link.

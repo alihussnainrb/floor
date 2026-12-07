@@ -59,9 +59,11 @@ segment = "5m"
 relay = "Amazon SES"
 # smtp_url: FLOORD_NOTIFY__SMTP_URL
 
-# Passkeys and "Email me a link" need nothing here (the link needs a Floor-wide email
-# sender). "Continue with GitHub": a GitHub OAuth app with the callback URL
-# https://FLOOR_HOST/v1/auth/github/callback.
+# Sign-in is email and password until more is set up. Passkeys: `passkeys = true` under
+# [sign_in]. "Email me a link": a Floor-wide email sender. "Continue with GitHub": a GitHub app
+# with the callback URL https://FLOOR_HOST/v1/auth/github/callback.
+# [sign_in]
+# passkeys = true
 # [sign_in.github]
 # client_id = "..."
 # client_secret: FLOORD_SIGN_IN__GITHUB__CLIENT_SECRET
