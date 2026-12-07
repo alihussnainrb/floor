@@ -100,7 +100,7 @@ if [ "$dry_run" = 0 ]; then
 fi
 
 tmp=$(mktemp -d)
-trap 'stty echo 2>/dev/null </dev/tty; rm -rf "$tmp"' EXIT
+trap '{ stty echo </dev/tty; } 2>/dev/null || true; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
 # ------------------------------------------------------------------------ what it asks for
