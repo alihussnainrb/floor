@@ -24,6 +24,12 @@ Agents connected to Floor's MCP server also get `search_docs` and `read_doc`. Wi
 site (`docs_dir` unset or missing), the `.md` pages, llms.txt and MCP search still work and the
 pages say how to build it.
 
+The site's own `index.html` is also Floor's landing page, shown at `/` to anyone not signed in
+only where `server.landing = "site"`: Floor's hosted service. Self-hosted Floor has no landing
+page: `landing` defaults to `"console"`, so `/` is the console and visitors land on its sign-in
+page. `landing = "https://…"` sends them to a landing page elsewhere instead. The install
+script sets it from `FLOOR_LANDING`.
+
 Pages are sent with `Cache-Control: no-cache` (revalidated by Last-Modified, so a deploy shows
 at once); Next's hashed `_next/static` files are kept for a year. Responses are gzipped.
 

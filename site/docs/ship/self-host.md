@@ -47,7 +47,7 @@ It then downloads Floor's newest release from [GitHub](https://github.com/alihus
 4. writes `/etc/floor/floord.toml` with your hostname, and runs Garage for the projects' files at `files.<your hostname>`;
 5. starts everything, and starts it again at boot. Postgres backs up to pgBackRest on the same machine until you point it elsewhere.
 
-Put other settings after `sudo`: `FLOORD_VERSION=0.2.0` installs that version instead of the newest, `FLOOR_FILES_HOST` moves the files' hostname, and `PUBLIC_IP` sets the address WebRTC viewers reach. To look before installing, save the script and run it with `--dry-run`: it downloads and checks the release, then prints what it would run.
+Put other settings after `sudo`: `FLOORD_VERSION=0.2.0` installs that version instead of the newest, `FLOOR_FILES_HOST` moves the files' hostname, `PUBLIC_IP` sets the address WebRTC viewers reach, and `FLOOR_LANDING=https://example.com` sends people who aren't signed in from `/` to your own landing page instead of the sign-in page. To look before installing, save the script and run it with `--dry-run`: it downloads and checks the release, then prints what it would run.
 
 ## 3. Email
 

@@ -67,6 +67,8 @@ pub struct AppParts {
     pub console_dir: Option<PathBuf>,
     /// The built docs site (`server.docs_dir`).
     pub docs_dir: Option<PathBuf>,
+    /// What `/` shows people who aren't signed in (`server.landing`).
+    pub landing: floor_docs::Landing,
     /// Origins allowed to call the API from browsers elsewhere (`server.cors_origins`).
     pub cors_origins: Vec<String>,
 }
@@ -236,7 +238,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     };
     // Visitors who aren't signed in to the console see the landing page at / instead.
     let router = router.layer(middleware::from_fn_with_state(
-        parts.docs_dir.clone().map(std::sync::Arc::new),
+        parts.landing.clone(),
         floor_docs::landing,
     ));
     // A deployed site's hostname is answered before anything else sees the request.
