@@ -4,6 +4,8 @@ import type * as React from 'react'
 
 import { FloorArt } from '@/components/brand/FloorArt'
 import { FloorLogo } from '@/components/brand/FloorLogo'
+import { FLOOR_SITE } from '@/lib/floor'
+import { useEarlyAccessOn } from '@/lib/queries'
 
 /** What Floor holds, as chips under the panel's words. */
 const FEATURES = [
@@ -14,6 +16,38 @@ const FEATURES = [
   { label: 'Backends', icon: CodeXmlIcon },
   { label: 'Releases', icon: UploadIcon },
 ]
+
+/**
+ * Under the card, what this Floor is. Floor's hosted service points newcomers to early access; a
+ * self-hosted Floor says whose it is and who signs in. Nothing until floord has said which.
+ */
+export function ServerFooter({ lockedOut = false }: { lockedOut?: boolean }) {
+  const hosted = useEarlyAccessOn()
+  if (hosted === undefined) return null
+  if (hosted) {
+    return (
+      <span>
+        New to Floor?{' '}
+        <a href={`${FLOOR_SITE}/#start`} className="font-medium text-primary hover:text-primary-hover">
+          Ask for early access
+        </a>
+      </span>
+    )
+  }
+  return (
+    <>
+      <span>
+        Self-hosted at <span className="font-mono text-foreground">{window.location.host}</span>
+      </span>
+      <span>For Floor super admins and invited members only</span>
+      {lockedOut ? (
+        <span>
+          Locked out? <span className="text-foreground">Ask a super admin to reset your password</span>
+        </span>
+      ) : null}
+    </>
+  )
+}
 
 /**
  * Sign-in and the invite / reset page: the form in a white card on the ground, and beside it (on
@@ -46,14 +80,7 @@ export function AuthLayout({
           {children}
         </div>
         <div className="flex w-full max-w-[400px] flex-col gap-1 text-center text-[13px] text-muted-foreground">
-          {footer ?? (
-            <>
-              <span>
-                Self-hosted at <span className="font-mono text-foreground">{window.location.host}</span>
-              </span>
-              <span>For Floor super admins and invited members only</span>
-            </>
-          )}
+          {footer ?? <ServerFooter />}
         </div>
       </section>
       <aside

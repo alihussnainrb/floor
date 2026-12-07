@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 
-import { AuthLayout, PasswordInput } from '@/components/AuthLayout'
+import { AuthLayout, PasswordInput, ServerFooter } from '@/components/AuthLayout'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input, Label } from '@/components/ui/input'
 import { ApiError, type LoginResponse, api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { passkeyError, passkeysSupported, signInWithPasskey, usedPasskeyHere } from '@/lib/passkeys'
+import { useEarlyAccessOn } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 
 type Mode = 'password' | 'link' | 'sent' | 'finishing' | 'token'
@@ -95,6 +96,8 @@ export function Login() {
   const methods = useQuery({ queryKey: ['auth', 'methods'], queryFn: api.signInMethods, staleTime: 60_000 })
   const [hash] = useState(readHash)
   const [mode, setMode] = useState<Mode>(() => (hash.link || hash.github ? 'finishing' : 'password'))
+  // Floor's hosted service has no admin-token sign-in on its page; a self-hosted Floor does.
+  const hosted = useEarlyAccessOn()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [adminToken, setAdminToken] = useState('')
@@ -247,17 +250,7 @@ export function Login() {
   }
   const linkButton = 'cursor-pointer border-0 bg-transparent p-0 text-[14px] font-medium text-primary hover:text-primary-hover'
 
-  const footer = (
-    <>
-      <span>
-        Self-hosted at <span className="font-mono text-foreground">{window.location.host}</span>
-      </span>
-      <span>For Floor super admins and invited members only</span>
-      <span>
-        Locked out? <span className="text-foreground">Ask a super admin to reset your password</span>
-      </span>
-    </>
-  )
+  const footer = <ServerFooter lockedOut />
 
   if (mode === 'finishing') {
     return (
@@ -366,11 +359,13 @@ export function Login() {
               ) : null}
             </>
           ) : null}
-          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-divider pt-4">
-            <button type="button" className={linkButton} onClick={switchTo(mode === 'password' ? 'token' : 'password')}>
-              {mode === 'password' ? 'Use the admin token' : 'Use a password'}
-            </button>
-          </div>
+          {hosted === false || mode === 'token' ? (
+            <div className="flex flex-wrap items-center justify-end gap-3 border-t border-divider pt-4">
+              <button type="button" className={linkButton} onClick={switchTo(mode === 'password' ? 'token' : 'password')}>
+                {mode === 'password' ? 'Use the admin token' : 'Use a password'}
+              </button>
+            </div>
+          ) : null}
         </form>
       </AuthLayout>
     )
