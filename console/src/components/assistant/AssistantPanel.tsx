@@ -261,8 +261,8 @@ export function AssistantPanel({
   if (state.enabled === false) {
     body = (
       <p className="m-0 text-[14px] text-muted-foreground">
-        The assistant needs an Anthropic API key. Set <code className="font-mono text-[13px] text-foreground">ai.anthropic_api_key</code> in floord's
-        config (or <code className="font-mono text-[13px] text-foreground">FLOORD_AI__ANTHROPIC_API_KEY</code>) and restart it.
+        {state.reason ??
+          'The assistant needs a model key. Set FLOORD_AI__ANTHROPIC_API_KEY (or FLOORD_AI__OPENAI_API_KEY with an openai/<model> default model) in /etc/floor/floord.env and restart floord.'}
       </p>
     )
   } else if (items.length === 0) {

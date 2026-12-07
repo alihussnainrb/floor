@@ -3517,8 +3517,8 @@ pub struct ChatMessage {
 /// One request to a hosted model through Floor (the project's key, limits and usage log).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatRequest {
-    /// `claude-opus-5-5` (the default), another Claude model, or `openai/<model>` for an
-    /// OpenAI-compatible provider.
+    /// `claude-opus-5-5` (the default), another Claude model, `anthropic/<model>` for an
+    /// Anthropic-compatible provider, or `openai/<model>` for an OpenAI-compatible one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -20,7 +20,7 @@ pub enum AiCmd {
     Ask {
         project: String,
         prompt: String,
-        /// `claude-…` (default claude-opus-5-5) or `openai/<model>`.
+        /// `claude-…` (default claude-opus-5-5), `anthropic/<model>` or `openai/<model>`.
         #[arg(long)]
         model: Option<String>,
         #[arg(long)]

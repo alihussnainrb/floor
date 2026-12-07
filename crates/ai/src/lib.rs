@@ -238,15 +238,20 @@ impl AiState {
             .model
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
-        let (provider, name) = match model.strip_prefix("openai/") {
-            Some(m) => ("openai", m.to_owned()),
-            None if model.starts_with("claude-") => ("anthropic", model.clone()),
-            None => {
-                return Err(Error::invalid(format!(
-                    "{model:?}: use a Claude model (claude-…) or openai/<model>"
-                )));
-            }
+        let (provider, name) = if let Some(m) = model.strip_prefix("openai/") {
+            ("openai", m.to_owned())
+        } else if let Some(m) = model.strip_prefix("anthropic/") {
+            ("anthropic", m.to_owned())
+        } else if model.starts_with("claude-") {
+            ("anthropic", model.clone())
+        } else {
+            ("", String::new())
         };
+        if provider.is_empty() || name.trim().is_empty() {
+            return Err(Error::invalid(format!(
+                "{model:?}: use a Claude model (claude-…), anthropic/<model> or openai/<model>"
+            )));
+        }
         // Reserve the most this call can use, so parallel calls can't all pass the check.
         let estimate = i64::from(max_tokens)
             + req

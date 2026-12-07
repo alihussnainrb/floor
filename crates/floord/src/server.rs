@@ -162,14 +162,21 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             .collect(),
     );
 
-    // The console's assistant asks Claude, whose reads (and the changes the operator approves)
-    // are calls to the same API with the operator's token.
+    // The console's assistant asks the default model (Anthropic's API or an OpenAI-compatible
+    // one, by its name), whose reads (and the changes the operator approves) are calls to the
+    // same API with the operator's token.
     let assistant = floor_mcp::assistant::router(
         identity_root.clone(),
         Router::new().nest("/v1", v1.clone()),
         floor_mcp::assistant::AssistantConfig {
-            api_key: ai.anthropic.api_key.clone(),
-            base_url: ai.anthropic.base_url.clone(),
+            anthropic: floor_mcp::assistant::Endpoint {
+                api_key: ai.anthropic.api_key.clone(),
+                base_url: ai.anthropic.base_url.clone(),
+            },
+            openai: floor_mcp::assistant::Endpoint {
+                api_key: ai.openai.api_key.clone(),
+                base_url: ai.openai.base_url.clone(),
+            },
             model: ai.default_model.clone(),
             fallbacks: ai.fallbacks,
         },

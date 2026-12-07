@@ -1,13 +1,20 @@
 //! The console's assistant, at `/v1/assistant`: an operator asks about Floor in plain words, and
-//! Claude (through Rig) looks things up with Floor's own API and answers.
+//! a model (through Rig) looks things up with Floor's own API and answers.
+//!
+//! - **The model** is `ai.default_model`, named the way projects' AI names models: `claude-…` or
+//!   `anthropic/<model>` goes to the Anthropic Messages API at `ai.anthropic_base_url` (Anthropic,
+//!   or any endpoint that speaks that API), `openai/<model>` to the OpenAI-compatible Chat
+//!   Completions endpoint at `ai.openai_base_url` (OpenAI, Groq, OpenRouter, Ollama, vLLM, …).
+//!   Tools and streaming work on both; refusal fallbacks, extended thinking and prompt caching are
+//!   asked for only on Anthropic.
 //!
 //! - **Reads** are the MCP server's tools, called in-process with the operator's own token, so
 //!   the assistant sees exactly what they may see.
 //! - **Changes** are never made on the model's say-so. A change is a proposal (`propose_change`)
 //!   that the console shows as a card. Only when the operator approves it does the call run, with
 //!   their token, so it lands in the audit log under their name (client `floor-assistant`).
-//! - **Conversations** are kept per operator: Rig's messages unchanged (Claude's thinking blocks
-//!   included), and the proposals with what became of them.
+//! - **Conversations** are kept per operator: Rig's messages unchanged (the model's thinking
+//!   blocks included), and the proposals with what became of them.
 //!
 //! Each POST answers with server-sent events while the turn runs: `conversation`, `item` (a
 //! question, a "looked at" line, an answer or a proposal), `text` (an answer as it streams),
@@ -28,18 +35,20 @@ use floor_core::{Error, Result};
 use floor_identity::IdentityState;
 use floor_identity::auth::{self, Access, Principal, Reach};
 use futures_util::StreamExt;
-use rig_core::ProviderError;
 use rig_core::completion::options::{Effort, Reasoning};
 use rig_core::completion::{CacheRetention, CompletionRequest, ToolDefinition};
 use rig_core::message::{
     AssistantContent, Message, StopReason, ToolCall, ToolName, ToolResult, ToolResultContent,
     UserContent,
 };
+use rig_core::operation::Completion;
 use rig_core::providers::anthropic::AnthropicConfig;
 use rig_core::providers::anthropic::extension::{
     AnthropicOptions, Fallbacks, SERVER_SIDE_FALLBACK_BETA,
 };
+use rig_core::providers::openai::OpenAIConfig;
 use rig_core::streaming::{Item as StreamItem, StreamEvent};
+use rig_core::{DynModel, ProviderError};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -105,15 +114,185 @@ operator or admin.";
 /// Questions a customer may ask a day: the assistant runs on Floor's model key.
 const CUSTOMER_QUESTIONS_PER_DAY: i64 = 100;
 
+/// Which API the assistant's model answers through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Provider {
+    /// The Anthropic Messages API: Anthropic's own, or an endpoint that speaks it.
+    #[serde(rename = "anthropic")]
+    Anthropic,
+    /// An OpenAI-compatible Chat Completions endpoint.
+    #[serde(rename = "openai")]
+    OpenAi,
+}
+
+impl Provider {
+    /// The provider in an error message.
+    fn name(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "Anthropic",
+            Provider::OpenAi => "the OpenAI-compatible endpoint",
+        }
+    }
+
+    /// Where floord's key for it is set: the `[ai]` setting, and its variable in floord.env.
+    fn key_setting(self) -> (&'static str, &'static str) {
+        match self {
+            Provider::Anthropic => ("ai.anthropic_api_key", "FLOORD_AI__ANTHROPIC_API_KEY"),
+            Provider::OpenAi => ("ai.openai_api_key", "FLOORD_AI__OPENAI_API_KEY"),
+        }
+    }
+
+    fn url_setting(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "ai.anthropic_base_url",
+            Provider::OpenAi => "ai.openai_base_url",
+        }
+    }
+}
+
+/// The provider a model name goes to, and the name that provider knows it by, as projects' AI
+/// reads them: `openai/<model>` and `anthropic/<model>` say so, and a bare `claude-…` is
+/// Anthropic's.
+pub fn route(model: &str) -> std::result::Result<(Provider, &str), String> {
+    let (provider, name) = if let Some(m) = model.strip_prefix("openai/") {
+        (Provider::OpenAi, m)
+    } else if let Some(m) = model.strip_prefix("anthropic/") {
+        (Provider::Anthropic, m)
+    } else if model.starts_with("claude-") {
+        (Provider::Anthropic, model)
+    } else {
+        (Provider::Anthropic, "")
+    };
+    if name.trim().is_empty() {
+        return Err(format!(
+            "the assistant's model (ai.default_model) is {model:?}: name a Claude model \
+             (claude-…), anthropic/<model> for an Anthropic-compatible endpoint, or \
+             openai/<model> for an OpenAI-compatible one"
+        ));
+    }
+    Ok((provider, name))
+}
+
+/// One provider's settings in floord's config.
+#[derive(Clone, Debug)]
+pub struct Endpoint {
+    /// floord's key for it.
+    pub api_key: Option<String>,
+    pub base_url: String,
+}
+
 /// What floord's config gives the assistant (`ai.*`).
 #[derive(Clone, Debug)]
 pub struct AssistantConfig {
-    /// Floor's Anthropic key; without one the assistant is off.
-    pub api_key: Option<String>,
-    pub base_url: String,
+    /// The Anthropic Messages API: `ai.anthropic_api_key` and `ai.anthropic_base_url`.
+    pub anthropic: Endpoint,
+    /// An OpenAI-compatible endpoint: `ai.openai_api_key` and `ai.openai_base_url`.
+    pub openai: Endpoint,
+    /// `ai.default_model`; [`route`] says which provider answers.
     pub model: String,
     /// Ask Anthropic to answer with another model when one declines.
     pub fallbacks: bool,
+}
+
+/// The model the assistant asks, with what it takes to reach it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Backend {
+    pub provider: Provider,
+    /// The name the provider knows the model by (without `openai/` or `anthropic/`).
+    pub model: String,
+    pub api_key: String,
+    pub base_url: String,
+    /// Refusal fallbacks: on Anthropic, for the Claude models that take them.
+    pub fallbacks: bool,
+}
+
+impl AssistantConfig {
+    /// The provider, model and key the assistant uses, or which setting is missing (never the
+    /// key itself).
+    pub fn backend(&self) -> std::result::Result<Backend, String> {
+        let (provider, model) = route(&self.model)?;
+        let end = match provider {
+            Provider::Anthropic => &self.anthropic,
+            Provider::OpenAi => &self.openai,
+        };
+        let (key_setting, key_env) = provider.key_setting();
+        let url_setting = provider.url_setting();
+        let base_url = end.base_url.trim();
+        if base_url.is_empty() {
+            return Err(format!(
+                "the assistant's model {} goes to {}, whose address isn't set: set {url_setting} \
+                 in floord.toml",
+                self.model,
+                provider.name(),
+            ));
+        }
+        let Some(api_key) = end.api_key.as_deref().filter(|k| !k.trim().is_empty()) else {
+            let other = match provider {
+                Provider::Anthropic => {
+                    " To use an OpenAI-compatible endpoint instead, set ai.default_model to \
+                     openai/<model> and FLOORD_AI__OPENAI_API_KEY."
+                }
+                Provider::OpenAi => "",
+            };
+            return Err(format!(
+                "the assistant's model {} goes to {} at {base_url} ({url_setting}), and floord \
+                 has no key for it: set {key_env} in /etc/floor/floord.env (or {key_setting}) and \
+                 restart floord.{other}",
+                self.model,
+                provider.name(),
+            ));
+        };
+        Ok(Backend {
+            provider,
+            model: model.to_owned(),
+            api_key: api_key.to_owned(),
+            base_url: base_url.to_owned(),
+            fallbacks: provider == Provider::Anthropic
+                && self.fallbacks
+                && FALLBACK_MODELS.contains(&model),
+        })
+    }
+}
+
+impl Backend {
+    /// The model as Rig's streaming client: Anthropic's Messages API, or Chat Completions (the
+    /// one every OpenAI-compatible endpoint serves).
+    fn client(&self) -> DynModel<Completion> {
+        match self.provider {
+            Provider::Anthropic => {
+                let mut config =
+                    AnthropicConfig::new(self.api_key.clone()).with_base_url(&self.base_url);
+                if self.fallbacks {
+                    config = config.with_beta(SERVER_SIDE_FALLBACK_BETA);
+                }
+                config.client().completion(&self.model).erase()
+            }
+            Provider::OpenAi => OpenAIConfig::new(self.api_key.clone())
+                .with_base_url(&self.base_url)
+                .client()
+                .chat(&self.model)
+                .erase(),
+        }
+    }
+
+    /// One model call: Anthropic also gets thinking, prompt caching and, for the models that
+    /// take them, refusal fallbacks. OpenAI-compatible endpoints get the plain request, which
+    /// every one of them accepts.
+    fn request(&self, req: CompletionRequest) -> CompletionRequest {
+        match self.provider {
+            Provider::Anthropic => {
+                let req = req
+                    .reasoning(Reasoning::Effort(Effort::Medium))
+                    .cache(CacheRetention::Short);
+                if self.fallbacks {
+                    req.provider_option(AnthropicOptions::default().fallbacks(Fallbacks::Default))
+                } else {
+                    req
+                }
+            }
+            Provider::OpenAi => req,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -193,6 +372,11 @@ pub struct Proposal {
 struct Status {
     enabled: bool,
     model: String,
+    /// `anthropic` or `openai`; none when the model's name says neither.
+    provider: Option<Provider>,
+    /// Why the assistant is off: which setting to fill in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -670,12 +854,8 @@ impl Assistant {
         auth::operator(&self.identity, token, Access::Read, Reach::Any).await
     }
 
-    fn key(&self) -> Result<&str> {
-        self.config.api_key.as_deref().ok_or_else(|| {
-            Error::invalid(
-                "the assistant needs an Anthropic key in floord's config (ai.anthropic_api_key)",
-            )
-        })
+    fn backend(&self) -> Result<Backend> {
+        self.config.backend().map_err(Error::invalid)
     }
 
     /// The conversation's project, if the caller owns it.
@@ -931,7 +1111,7 @@ fn question(project: Option<&str>, page: &Page, text: &str) -> Message {
 }
 
 /// What the provider said went wrong, as Floor's error.
-fn provider_error(e: ProviderError) -> Error {
+fn provider_error(provider: Provider, e: ProviderError) -> Error {
     let (status, body) = match &e {
         ProviderError::ProviderResponse(r) | ProviderError::InvalidAuthentication(r) => {
             (r.status.map(|s| s.as_u16()), r.body.clone())
@@ -940,32 +1120,36 @@ fn provider_error(e: ProviderError) -> Error {
     };
     let message: String = serde_json::from_str::<Value>(&body)
         .ok()
-        .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
+        .and_then(|v| {
+            v["error"]["message"]
+                .as_str()
+                .or_else(|| v["message"].as_str())
+                .map(str::to_owned)
+        })
         .unwrap_or(body)
         .chars()
         .take(300)
         .collect();
+    let name = provider.name();
     match (status, &e) {
-        (Some(429), _) => Error::TooManyRequests(format!("Anthropic is rate limiting: {message}")),
+        (Some(429), _) => Error::TooManyRequests(format!("{name} is rate limiting: {message}")),
         (_, ProviderError::InvalidAuthentication(_)) | (Some(401 | 403), _) => {
-            Error::invalid("Anthropic refused floord's API key; check ai.anthropic_api_key")
+            let (setting, env) = provider.key_setting();
+            Error::invalid(format!(
+                "{name} refused floord's API key; check {env} in /etc/floor/floord.env ({setting})"
+            ))
         }
-        (Some(s), _) => Error::Upstream(format!("Anthropic answered {s}: {message}")),
-        (None, _) => Error::Upstream(format!("Anthropic: {message}")),
+        (Some(s), _) => Error::Upstream(format!("{name} answered {s}: {message}")),
+        (None, _) => Error::Upstream(format!("{name}: {message}")),
     }
 }
 
 impl Assistant {
     /// Run the model until it answers, stops for the operator, or runs out of steps.
     async fn turn(&self, conv: Uuid, headers: &HeaderMap, tx: &Tx) -> Result<()> {
-        let key = self.key()?.to_owned();
-        let model = self.config.model.clone();
-        let fallbacks = self.config.fallbacks && FALLBACK_MODELS.contains(&model.as_str());
-        let mut config = AnthropicConfig::new(key).with_base_url(&self.config.base_url);
-        if fallbacks {
-            config = config.with_beta(SERVER_SIDE_FALLBACK_BETA);
-        }
-        let client = config.client().completion(&model);
+        let backend = self.backend()?;
+        let provider = backend.provider;
+        let client = backend.client();
         let customer = matches!(self.caller(headers).await?, Principal::Member { .. });
         let preamble = if customer {
             format!("{SYSTEM}{CUSTOMER}")
@@ -977,18 +1161,16 @@ impl Assistant {
             let Some((last, before)) = history.split_last() else {
                 return Ok(());
             };
-            let mut req = CompletionRequest::new(last.clone())
-                .messages(before.iter().cloned())
-                .preamble(preamble.clone())
-                .tools(tools(customer))
-                .max_tokens(MAX_TOKENS)
-                .reasoning(Reasoning::Effort(Effort::Medium))
-                .cache(CacheRetention::Short);
-            if fallbacks {
-                req =
-                    req.provider_option(AnthropicOptions::default().fallbacks(Fallbacks::Default));
-            }
-            let mut stream = client.stream(req).map_err(provider_error)?;
+            let req = backend.request(
+                CompletionRequest::new(last.clone())
+                    .messages(before.iter().cloned())
+                    .preamble(preamble.clone())
+                    .tools(tools(customer))
+                    .max_tokens(MAX_TOKENS),
+            );
+            let mut stream = client
+                .stream(req)
+                .map_err(|e| provider_error(provider, e))?;
             while let Some(item) = stream.next().await {
                 match item {
                     Ok(StreamItem::Event(StreamEvent::Text { text, .. })) => {
@@ -1003,7 +1185,10 @@ impl Assistant {
                     Err(_) => break,
                 }
             }
-            let resp = stream.finish().await.map_err(provider_error)?;
+            let resp = stream
+                .finish()
+                .await
+                .map_err(|e| provider_error(provider, e))?;
             sqlx::query(
                 "UPDATE assistant.conversations SET input_tokens = input_tokens + $2, \
                  output_tokens = output_tokens + $3 WHERE id = $1",
@@ -1160,9 +1345,12 @@ type Events = Sse<
 
 async fn status(State(s): State<Assistant>, headers: HeaderMap) -> Result<Json<Status>> {
     s.caller(&headers).await?;
+    let backend = s.config.backend();
     Ok(Json(Status {
-        enabled: s.config.api_key.is_some(),
+        enabled: backend.is_ok(),
         model: s.config.model.clone(),
+        provider: route(&s.config.model).ok().map(|(p, _)| p),
+        reason: backend.err(),
     }))
 }
 
@@ -1246,7 +1434,7 @@ async fn start(
     Json(body): Json<StartBody>,
 ) -> Result<Events> {
     let p = s.caller(&headers).await?;
-    s.key()?;
+    s.backend()?;
     check_question(&body.message)?;
     if let Principal::Member { user_id, .. } = &p {
         let asked: i64 = sqlx::query_scalar(
@@ -1297,7 +1485,7 @@ async fn ask(
     Json(body): Json<AskBody>,
 ) -> Result<Events> {
     let p = s.caller(&headers).await?;
-    s.key()?;
+    s.backend()?;
     check_question(&body.message)?;
     let (_, project) = s.owned(id, owner(&p)).await?;
     let busy = s.take(id)?;
@@ -1403,4 +1591,118 @@ async fn decide(
         w.push(id, Message::User { content: waiting }).await?;
         w.turn(id, &headers, &tx).await
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(model: &str, anthropic: Option<&str>, openai: Option<&str>) -> AssistantConfig {
+        AssistantConfig {
+            anthropic: Endpoint {
+                api_key: anthropic.map(str::to_owned),
+                base_url: "https://api.anthropic.com".into(),
+            },
+            openai: Endpoint {
+                api_key: openai.map(str::to_owned),
+                base_url: "https://api.openai.com/v1".into(),
+            },
+            model: model.into(),
+            fallbacks: true,
+        }
+    }
+
+    #[test]
+    fn the_model_name_picks_the_provider() {
+        assert_eq!(
+            route("claude-opus-5-5"),
+            Ok((Provider::Anthropic, "claude-opus-5-5"))
+        );
+        assert_eq!(
+            route("anthropic/kimi-k2"),
+            Ok((Provider::Anthropic, "kimi-k2"))
+        );
+        assert_eq!(route("openai/gpt-5"), Ok((Provider::OpenAi, "gpt-5")));
+        // A local model's name keeps its own slashes and colons.
+        assert_eq!(
+            route("openai/meta-llama/llama-3.3-70b:free"),
+            Ok((Provider::OpenAi, "meta-llama/llama-3.3-70b:free"))
+        );
+        for bad in ["gpt-5", "openai/", "anthropic/ ", ""] {
+            let e = route(bad).unwrap_err();
+            assert!(e.contains("openai/<model>"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn anthropic_with_fallbacks_for_the_models_that_take_them() {
+        let b = config("claude-opus-5-5", Some("sk-ant"), None)
+            .backend()
+            .unwrap();
+        assert_eq!(b.provider, Provider::Anthropic);
+        assert_eq!(b.model, "claude-opus-5-5");
+        assert_eq!(b.base_url, "https://api.anthropic.com");
+        assert!(b.fallbacks);
+
+        let b = config("claude-haiku-5-5", Some("sk-ant"), None)
+            .backend()
+            .unwrap();
+        assert!(!b.fallbacks);
+
+        let mut off = config("claude-opus-5-5", Some("sk-ant"), None);
+        off.fallbacks = false;
+        assert!(!off.backend().unwrap().fallbacks);
+
+        // An Anthropic-compatible endpoint serving another model.
+        let mut compat = config("anthropic/kimi-k2", Some("sk-other"), None);
+        compat.anthropic.base_url = "https://api.moonshot.ai/anthropic".into();
+        let b = compat.backend().unwrap();
+        assert_eq!(b.model, "kimi-k2");
+        assert_eq!(b.base_url, "https://api.moonshot.ai/anthropic");
+        assert!(!b.fallbacks);
+    }
+
+    #[test]
+    fn openai_compatible_never_gets_anthropic_extras() {
+        let mut c = config("openai/claude-opus-5-5", None, Some("sk-openai"));
+        c.openai.base_url = "http://127.0.0.1:11434/v1".into();
+        let b = c.backend().unwrap();
+        assert_eq!(b.provider, Provider::OpenAi);
+        assert_eq!(b.model, "claude-opus-5-5");
+        assert_eq!(b.api_key, "sk-openai");
+        assert_eq!(b.base_url, "http://127.0.0.1:11434/v1");
+        assert!(!b.fallbacks);
+        let req = b.request(CompletionRequest::new(Message::user("hi")));
+        assert!(req.options.reasoning.is_none());
+        assert!(req.options.cache.is_none());
+    }
+
+    #[test]
+    fn a_missing_key_names_the_setting_and_never_the_other_key() {
+        let e = config("openai/gpt-5", Some("sk-ant-secret"), None)
+            .backend()
+            .unwrap_err();
+        assert!(e.contains("FLOORD_AI__OPENAI_API_KEY"), "{e}");
+        assert!(e.contains("ai.openai_base_url"), "{e}");
+        assert!(e.contains("https://api.openai.com/v1"), "{e}");
+        assert!(!e.contains("sk-ant-secret"), "{e}");
+
+        let e = config("claude-opus-5-5", None, Some("sk-openai"))
+            .backend()
+            .unwrap_err();
+        assert!(e.contains("FLOORD_AI__ANTHROPIC_API_KEY"), "{e}");
+        assert!(e.contains("ai.anthropic_base_url"), "{e}");
+        assert!(e.contains("openai/<model>"), "{e}");
+
+        // An empty key line counts as none.
+        let e = config("claude-opus-5-5", Some(" "), None)
+            .backend()
+            .unwrap_err();
+        assert!(e.contains("FLOORD_AI__ANTHROPIC_API_KEY"), "{e}");
+
+        let mut c = config("openai/gpt-5", None, Some("sk-openai"));
+        c.openai.base_url = String::new();
+        let e = c.backend().unwrap_err();
+        assert!(e.contains("ai.openai_base_url"), "{e}");
+    }
 }

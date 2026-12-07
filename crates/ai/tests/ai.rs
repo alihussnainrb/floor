@@ -292,12 +292,29 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
             .contains("slow down"),
         "{e}"
     );
-    let (status, _) = chat(
+    for bad in ["gpt-9", "anthropic/", "openai/"] {
+        let (status, _) = chat(
+            &app,
+            json!({"model": bad, "messages": [{"role": "user", "content": "x"}]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    // anthropic/<model>: the Anthropic API under that name (an Anthropic-compatible endpoint),
+    // without Claude's fallbacks.
+    let (status, r) = chat(
         &app,
-        json!({"model": "gpt-9", "messages": [{"role": "user", "content": "x"}]}),
+        json!({"model": "anthropic/kimi-k2", "messages": [{"role": "user", "content": "x"}]}),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["provider"], "anthropic");
+    {
+        let seen = anthropic.seen.lock().unwrap();
+        let (_, body) = seen.last().unwrap();
+        assert_eq!(body["model"], "kimi-k2");
+        assert!(body.get("fallbacks").is_none(), "{body}");
+    }
     let (status, _) = chat(
         &app,
         json!({"messages": [{"role": "system", "content": "x"}]}),
@@ -356,12 +373,13 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
         "application/json",
     )
     .await;
-    // Recorded: two Claude answers, the 429, the OpenAI-compatible answer and the image.
-    // Requests refused before reaching a provider (bad model, role, no key) aren't usage.
-    assert_eq!(u["requests"], 5, "{u}");
+    // Recorded: two Claude answers, the 429, the anthropic/kimi-k2 answer, the
+    // OpenAI-compatible answer and the image. Requests refused before reaching a provider (bad
+    // model, role, no key) aren't usage.
+    assert_eq!(u["requests"], 6, "{u}");
     assert_eq!(u["failed"], 1, "{u}");
     assert_eq!(u["images"], 1);
-    assert_eq!(u["month_tokens"], 42 + 11 + 42 + 11 + 7 + 2);
+    assert_eq!(u["month_tokens"], 42 + 11 + 42 + 11 + 42 + 11 + 7 + 2);
     let (status, l) = call(
         &app,
         Method::PUT,
@@ -403,5 +421,5 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
     .await;
     assert_eq!(ov["providers"], json!(["anthropic"]));
     assert_eq!(ov["default_model"], "claude-opus-5-5");
-    assert_eq!(ov["requests_24h"], 5);
+    assert_eq!(ov["requests_24h"], 6);
 }

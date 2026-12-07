@@ -27,8 +27,10 @@ floor ai ask sac "Summarise yesterday's gate faults" --effort low
 - **Models**:
   - `claude-opus-5-5` is the default (`[ai] default_model`); any `claude-…` model goes to
     Anthropic.
-  - `openai/<model>` goes to the OpenAI-compatible endpoint in `[ai] openai_base_url` (OpenAI,
-    Groq, a local Ollama…).
+  - `anthropic/<model>` goes to the Anthropic Messages API in `[ai] anthropic_base_url` under
+    that name: an Anthropic-compatible endpoint serving another model.
+  - `openai/<model>` goes to the OpenAI-compatible Chat Completions endpoint in
+    `[ai] openai_base_url` (OpenAI, Groq, OpenRouter, a local Ollama or vLLM…).
 - **Messages**: `user` and `assistant` turns in order. Instructions go in `system`.
 - **`effort`** (Claude): `low`, `medium`, `high`, `xhigh`, `max`. It trades depth against
   tokens; left out, the model's own default applies. `max_tokens` defaults to 4096 (at most
@@ -102,18 +104,60 @@ floor ai status
 - **Limits.** They count per calendar month (UTC). Once one is reached, requests answer `429`.
 - **Metrics.** `floor_ai_requests_total{kind,model,ok}` and `floor_ai_tokens_total{model}`.
 
-## Configuration
+## The console's assistant
+
+The console's assistant answers with `[ai] default_model` on floord's own key (projects' keys
+never pay for it). The model's name picks the API, as above:
+
+| `default_model` | API | Key (in `/etc/floor/floord.env`) | Address (`[ai]` in `floord.toml`) |
+|---|---|---|---|
+| `claude-opus-5-5`, any `claude-…` | Anthropic Messages | `FLOORD_AI__ANTHROPIC_API_KEY` | `anthropic_base_url` |
+| `anthropic/<model>` | Anthropic Messages | `FLOORD_AI__ANTHROPIC_API_KEY` | `anthropic_base_url` |
+| `openai/<model>` | OpenAI Chat Completions | `FLOORD_AI__OPENAI_API_KEY` | `openai_base_url` |
+
+- **Tools and streaming** work on both APIs: the endpoint must support tool (function) calling
+  and streamed replies.
+- **Anthropic only:** extended thinking (medium effort), prompt caching and refusal fallbacks are
+  asked for only on the Anthropic API. OpenAI-compatible endpoints get a plain request.
+- **No key:** the console says which variable to set and the address it would call;
+  `GET /v1/assistant` answers `enabled`, `model`, `provider` (`anthropic` or `openai`) and, when
+  it's off, `reason`.
+
+For example, OpenAI's own API, or a local Ollama:
+
+```bash
+# /etc/floor/floord.env
+FLOORD_AI__OPENAI_API_KEY=sk-…
+```
 
 ```toml
+# /etc/floor/floord.toml
 [ai]
-anthropic_api_key = "…"        # or FLOORD_AI__ANTHROPIC_API_KEY
+default_model = "openai/gpt-5"
+# openai_base_url = "http://127.0.0.1:11434/v1"   # Ollama; any key works
+```
+
+Then `sudo systemctl restart floord`.
+
+## Configuration
+
+Keys are secrets: put them in `/etc/floor/floord.env`, not in `floord.toml`.
+
+```bash
+# /etc/floor/floord.env
+FLOORD_AI__ANTHROPIC_API_KEY=sk-ant-…
+# FLOORD_AI__OPENAI_API_KEY=sk-…
+```
+
+```toml
+# /etc/floor/floord.toml
+[ai]
 # anthropic_base_url = "https://api.anthropic.com"
-# openai_api_key = "…"
 # openai_base_url = "https://api.groq.com/openai/v1"
-# default_model = "claude-opus-5-5"
+# default_model = "claude-opus-5-5"     # or anthropic/<model>, openai/<model>
 # fallbacks = true
 ocr_url = "http://127.0.0.1:8090"
-ocr_token = "…"                # the worker's FLOOR_AI_TOKEN
+ocr_token = "…"                # the worker's FLOOR_AI_TOKEN (FLOORD_AI__OCR_TOKEN)
 ```
 
 ## Not built yet

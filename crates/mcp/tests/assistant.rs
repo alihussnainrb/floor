@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use floor_core::{CoreState, MIGRATOR, SecretBox};
 use floor_identity::{AdminToken, IdentityState, require_operator};
-use floor_mcp::assistant::{self, AssistantConfig};
+use floor_mcp::assistant::{self, AssistantConfig, Endpoint};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -224,8 +224,14 @@ async fn reads_proposes_and_waits_for_the_operator(db: PgPool) {
         identity,
         api.clone(),
         AssistantConfig {
-            api_key: Some("sk-ant-platform".into()),
-            base_url: url,
+            anthropic: Endpoint {
+                api_key: Some("sk-ant-platform".into()),
+                base_url: url,
+            },
+            openai: Endpoint {
+                api_key: None,
+                base_url: "https://api.openai.com/v1".into(),
+            },
             model: "claude-opus-5-5".into(),
             fallbacks: true,
         },
@@ -547,8 +553,14 @@ async fn customers_ask_about_their_own_projects(db: PgPool) {
         identity,
         api.clone(),
         AssistantConfig {
-            api_key: Some("sk-ant-platform".into()),
-            base_url: url,
+            anthropic: Endpoint {
+                api_key: Some("sk-ant-platform".into()),
+                base_url: url,
+            },
+            openai: Endpoint {
+                api_key: None,
+                base_url: "https://api.openai.com/v1".into(),
+            },
             model: "claude-opus-5-5".into(),
             fallbacks: true,
         },
@@ -632,4 +644,232 @@ async fn customers_ask_about_their_own_projects(db: PgPool) {
         Some(1),
         "{mine}"
     );
+}
+
+/// What the fake OpenAI-compatible endpoint saw: the path and headers, and the body.
+#[derive(Default)]
+struct FakeChat {
+    seen: Mutex<Vec<(String, HeaderMap, Value)>>,
+    /// The replies, in order, as Chat Completions chunks.
+    script: Mutex<Vec<Vec<Value>>>,
+}
+
+fn chunk(delta: Value, finish: Option<&str>) -> Value {
+    json!({
+        "id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-5",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]
+    })
+}
+
+fn usage() -> Value {
+    json!({
+        "id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-5",
+        "choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": 7, "total_tokens": 57}
+    })
+}
+
+async fn chat(
+    State(f): State<Arc<FakeChat>>,
+    uri: axum::http::Uri,
+    h: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    f.seen.lock().unwrap().push((uri.path().to_owned(), h, v));
+    let chunks = {
+        let mut s = f.script.lock().unwrap();
+        assert!(
+            !s.is_empty(),
+            "the model was asked more often than scripted"
+        );
+        s.remove(0)
+    };
+    let mut out: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+    out += "data: [DONE]\n\n";
+    ([(header::CONTENT_TYPE, "text/event-stream")], out).into_response()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_openai_compatible_model_reads_with_tools_and_streams(db: PgPool) {
+    let fake = Arc::new(FakeChat::default());
+    let url = serve(
+        Router::new()
+            .route("/v1/chat/completions", post(chat))
+            .with_state(fake.clone()),
+    )
+    .await;
+    let secrets = SecretBox::from_base64(KEY).unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        secrets.clone(),
+        "http://floor.test",
+    );
+    let v1 = floor_core::http::router(CoreState {
+        db: db.clone(),
+        secrets,
+    })
+    .layer(axum::middleware::from_fn_with_state(
+        identity.clone(),
+        require_operator,
+    ));
+    let api = Router::new().nest("/v1", v1);
+    let app = assistant::router(
+        identity,
+        api.clone(),
+        AssistantConfig {
+            // No Anthropic key: the model's name sends it to the OpenAI-compatible endpoint.
+            anthropic: Endpoint {
+                api_key: None,
+                base_url: "https://api.anthropic.com".into(),
+            },
+            openai: Endpoint {
+                api_key: Some("sk-openai-platform".into()),
+                base_url: format!("{url}/v1"),
+            },
+            model: "openai/gpt-5".into(),
+            fallbacks: true,
+        },
+    )
+    .merge(api);
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        "/v1/projects",
+        Some(json!({"slug": "sl", "name": "Street Lights", "hostnames": []})),
+    )
+    .await;
+    assert!(s.is_success());
+
+    let status = json(&app, "/v1/assistant").await;
+    assert_eq!(status["enabled"], true, "{status}");
+    assert_eq!(status["provider"], "openai");
+    assert_eq!(status["model"], "openai/gpt-5");
+    assert!(status.get("reason").is_none());
+
+    // A tool call streamed in pieces, then the answer streamed in two.
+    *fake.script.lock().unwrap() = vec![
+        vec![
+            chunk(
+                json!({"role": "assistant", "content": null, "tool_calls": [{
+                    "index": 0, "id": "call_1", "type": "function",
+                    "function": {"name": "list_projects", "arguments": ""}
+                }]}),
+                None,
+            ),
+            chunk(
+                json!({"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}),
+                None,
+            ),
+            chunk(json!({}), Some("tool_calls")),
+            usage(),
+        ],
+        vec![
+            chunk(
+                json!({"role": "assistant", "content": "There is one "}),
+                None,
+            ),
+            chunk(json!({"content": "project, `sl`."}), None),
+            chunk(json!({}), Some("stop")),
+            usage(),
+        ],
+    ];
+    let evs = events(
+        &app,
+        "/v1/assistant/conversations",
+        json!({"project": "sl", "message": "Which projects are there?"}),
+    )
+    .await;
+    let k = kinds(&evs);
+    assert_eq!(
+        k.first().map(String::as_str),
+        Some("conversation"),
+        "{evs:#?}"
+    );
+    assert_eq!(k.last().map(String::as_str), Some("done"), "{evs:#?}");
+    assert!(k.contains(&"item:looked".to_owned()), "{evs:#?}");
+    assert!(k.contains(&"text_end".to_owned()), "{evs:#?}");
+    assert!(!k.contains(&"error".to_owned()), "{evs:#?}");
+    let streamed: String = evs
+        .iter()
+        .filter(|e| e["type"] == "text")
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    assert_eq!(streamed, "There is one project, `sl`.");
+
+    let id = evs[0]["id"].as_str().unwrap().to_owned();
+    let conv = json(&app, &format!("/v1/assistant/conversations/{id}")).await;
+    let items = conv["items"].as_array().unwrap();
+    assert_eq!(items.last().unwrap()["kind"], "answer", "{conv:#}");
+    assert_eq!(items.last().unwrap()["text"], "There is one project, `sl`.");
+
+    let seen = fake.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    let (path, h, first) = &seen[0];
+    assert_eq!(path, "/v1/chat/completions");
+    assert_eq!(h["authorization"], "Bearer sk-openai-platform");
+    assert_eq!(first["model"], "gpt-5");
+    assert_eq!(first["stream"], true);
+    assert!(first.to_string().contains("propose_change"), "{first}");
+    // Anthropic's extras stay with Anthropic.
+    assert!(first.get("reasoning_effort").is_none(), "{first}");
+    assert!(first.get("fallbacks").is_none(), "{first}");
+    // The second request carries the call and Floor's answer to it.
+    let msgs = seen[1].2["messages"].as_array().unwrap();
+    let tool = msgs
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .unwrap_or_else(|| panic!("{msgs:#?}"));
+    assert_eq!(tool["tool_call_id"], "call_1");
+    assert!(
+        tool["content"].to_string().contains("Street Lights"),
+        "{tool}"
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn without_the_models_key_the_assistant_says_which_to_set(db: PgPool) {
+    let secrets = SecretBox::from_base64(KEY).unwrap();
+    let identity = IdentityState::new(db, AdminToken::new(ADMIN), secrets, "http://floor.test");
+    let app = assistant::router(
+        identity,
+        Router::new(),
+        AssistantConfig {
+            anthropic: Endpoint {
+                api_key: Some("sk-ant-unused".into()),
+                base_url: "https://api.anthropic.com".into(),
+            },
+            openai: Endpoint {
+                api_key: None,
+                base_url: "https://api.groq.com/openai/v1".into(),
+            },
+            model: "openai/llama-3.3-70b".into(),
+            fallbacks: true,
+        },
+    );
+    let status = json(&app, "/v1/assistant").await;
+    assert_eq!(status["enabled"], false);
+    assert_eq!(status["provider"], "openai");
+    let reason = status["reason"].as_str().unwrap();
+    assert!(reason.contains("FLOORD_AI__OPENAI_API_KEY"), "{reason}");
+    assert!(
+        reason.contains("https://api.groq.com/openai/v1"),
+        "{reason}"
+    );
+    assert!(!reason.contains("sk-ant-unused"), "{reason}");
+
+    let (s, body) = call(
+        &app,
+        Method::POST,
+        "/v1/assistant/conversations",
+        Some(json!({"message": "hi"})),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(String::from_utf8_lossy(&body).contains("FLOORD_AI__OPENAI_API_KEY"));
 }

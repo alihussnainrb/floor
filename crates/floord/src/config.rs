@@ -227,9 +227,13 @@ pub struct AiConfig {
     /// (env FLOORD_AI__ANTHROPIC_API_KEY).
     pub anthropic_api_key: Option<Redacted>,
     pub anthropic_base_url: String,
-    /// An OpenAI-compatible endpoint for `openai/<model>`, and floord's key for it.
+    /// An OpenAI-compatible endpoint for `openai/<model>`, and floord's key for it
+    /// (env FLOORD_AI__OPENAI_API_KEY).
     pub openai_api_key: Option<Redacted>,
     pub openai_base_url: String,
+    /// The model projects get by default, and the one the console's assistant answers with:
+    /// `claude-…` or `anthropic/<model>` (the Anthropic Messages API at `anthropic_base_url`), or
+    /// `openai/<model>` (Chat Completions at `openai_base_url`).
     pub default_model: String,
     /// Let Anthropic answer with another model when one declines.
     pub fallbacks: bool,

@@ -27,7 +27,11 @@ export type AssistantItem =
 
 export interface AssistantStatus {
   enabled: boolean
+  /** ai.default_model: `claude-…`, `anthropic/<model>` or `openai/<model>`. */
   model: string
+  provider: 'anthropic' | 'openai' | null
+  /** Why the assistant is off: which setting to fill in. */
+  reason?: string
 }
 
 export interface ConversationSummary {

@@ -91,8 +91,10 @@ ffmpeg = "ffmpeg"
 recordings_dir = "deploy/.data/recordings"
 segment = "1m"
 
-# Hosted models: give floord a key with FLOORD_AI__ANTHROPIC_API_KEY (or a project its own
-# ANTHROPIC_API_KEY secret). OCR runs in the floor-ai worker:
+# Hosted models and the console's assistant: give floord a key with FLOORD_AI__ANTHROPIC_API_KEY,
+# or FLOORD_AI__OPENAI_API_KEY with default_model = "openai/<model>" (and openai_base_url for
+# another OpenAI-compatible API). A project can bring its own ANTHROPIC_API_KEY or OPENAI_API_KEY
+# secret. OCR runs in the floor-ai worker:
 #   sh deploy/models/fetch-ocr.sh
 #   cargo run -p floor-ai-worker -- serve --models deploy/.data/models/ocr --token floor-dev-ai-token
 [ai]

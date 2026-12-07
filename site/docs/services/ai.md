@@ -83,7 +83,8 @@ OCR runs in Floor's own OCR service (PaddleOCR models), not at a model provider.
 ## Models
 
 - **`claude-opus-5-5`** is Floor's default. Any `claude-…` model goes to Anthropic.
-- **`openai/<model>`** goes to the OpenAI-compatible endpoint Floor is set up with.
+- **`anthropic/<model>`** goes to the Anthropic-compatible endpoint Floor is set up with, under that name.
+- **`openai/<model>`** goes to the OpenAI-compatible endpoint Floor is set up with (OpenAI, Groq, OpenRouter, Ollama, vLLM…).
 - **Fallbacks.** When a Claude model declines a request, Anthropic may answer with another model; `answer.model` names the one that did.
 
 Floor answers in one piece: streaming replies, tools and structured output aren't built yet.

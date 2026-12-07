@@ -66,6 +66,27 @@ sudo systemctl restart floord
 
 In the console, add your sending domain and a sender for all projects under **Messages → Email**. Floor's own domains send straight away, since your relay verifies them; a project's domain sends once its SPF and DKIM records are in DNS.
 
+## The console's assistant (optional)
+
+The console's assistant needs a model key. It works with Anthropic's API, any OpenAI-compatible API (OpenAI, Groq, OpenRouter, Ollama, vLLM…) and any Anthropic-compatible one. Put the key in `/etc/floor/floord.env`:
+
+```bash
+FLOORD_AI__ANTHROPIC_API_KEY=sk-ant-…
+# or, for an OpenAI-compatible API:
+FLOORD_AI__OPENAI_API_KEY=sk-…
+```
+
+Choose the model, and the address if it isn't the provider's own, under `[ai]` in `/etc/floor/floord.toml`. The model's name picks the API: `claude-…` (the default is `claude-opus-5-5`) or `anthropic/<model>` uses the Anthropic API, `openai/<model>` the OpenAI-compatible one.
+
+```toml
+[ai]
+default_model = "openai/gpt-5"
+# openai_base_url = "https://api.openai.com/v1"         # the default
+# anthropic_base_url = "https://api.anthropic.com"      # the default
+```
+
+Then `sudo systemctl restart floord`. Projects' own AI calls use the same settings; see [AI](/docs/services/ai).
+
 ## 4. Sign in
 
 Open `https://floor.example.com` and sign in with the super admin's email and password. Add a passkey or GitHub under your account if you like, and turn the admin token off under **Settings**.

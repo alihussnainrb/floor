@@ -25,6 +25,8 @@ function remember(project: string | null, id: string | null) {
 
 export interface AssistantState {
   enabled: boolean | undefined
+  /** Why the assistant is off, from floord: which setting to fill in. */
+  reason: string | undefined
   project: string | null
   id: string | null
   items: AssistantItem[]
@@ -185,5 +187,5 @@ export function useAssistant(project: string | null, page: PageContext, enabled 
       .finally(() => void queryClient.invalidateQueries({ queryKey: ['assistant', 'conversations'] }))
   }, [id, fresh, queryClient])
 
-  return { enabled: status.data?.enabled, project, id, items, running, ask, decide, fresh, open, remove }
+  return { enabled: status.data?.enabled, reason: status.data?.reason, project, id, items, running, ask, decide, fresh, open, remove }
 }
