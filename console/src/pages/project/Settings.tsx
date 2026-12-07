@@ -60,20 +60,24 @@ function ProjectCard({ project }: { project: Project }) {
         <CardTitle id="ps-project">The project</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <form onSubmit={save} className="flex flex-wrap items-end gap-3" noValidate>
-          <div className="min-w-0 flex-[2_1_240px]">
+        {/* Both fields start at the top, whatever line sits under either; Save sits beside the
+            name it saves. */}
+        <form onSubmit={save} className="flex flex-wrap items-start gap-x-4 gap-y-3" noValidate>
+          <div className="min-w-0 flex-[2_1_300px]">
             <Field label="Name" htmlFor="ps-name" error={nameError}>
-              <Input id="ps-name" value={name} onChange={(e) => setName(e.target.value)} />
+              <div className="flex items-center gap-2">
+                <Input id="ps-name" className="min-w-0 flex-1" value={name} onChange={(e) => setName(e.target.value)} />
+                <Button type="submit" variant="secondary" className="shrink-0" disabled={!changed || !!nameError || update.isPending}>
+                  {update.isPending && changed ? 'Saving…' : 'Save'}
+                </Button>
+              </div>
             </Field>
           </div>
-          <div className="min-w-0 flex-[1_1_140px]">
+          <div className="min-w-0 flex-[1_1_160px]">
             <Field label="Short name" htmlFor="ps-slug" hint="Can't change">
               <Input id="ps-slug" value={project.slug} readOnly className="bg-background font-mono text-subtle" />
             </Field>
           </div>
-          <Button type="submit" variant="secondary" disabled={!changed || !!nameError || update.isPending}>
-            {update.isPending && changed ? 'Saving…' : 'Save'}
-          </Button>
         </form>
         <div className="flex flex-col gap-2">
           <span id="ps-color" className="text-[14px] font-medium text-heading">

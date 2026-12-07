@@ -51,7 +51,9 @@ function ToggleGroupItem({
       data-size={context.size || size}
       className={cn(
         toggleVariants({ variant: context.variant || variant, size: context.size || size }),
-        'min-w-0 flex-1 shrink-0 focus:z-10 focus-visible:z-10',
+        // A segment is as wide as its label (equal widths cut "Like the console" off); a
+        // stretched group shares its extra room among them.
+        'min-w-0 flex-1 shrink-0 focus:z-10 focus-visible:z-10 data-[variant=segment]:min-w-fit data-[variant=segment]:flex-auto',
         className,
       )}
       {...props}
