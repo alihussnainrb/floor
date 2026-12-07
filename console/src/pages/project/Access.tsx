@@ -81,7 +81,7 @@ function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) 
         <p className="m-0 text-[14px] text-muted-foreground">
           Floor&apos;s operators can open every project. They&apos;re under{' '}
           <Link to={paths.people} className="font-medium no-underline">
-            Floor itself › People
+            Admin › People
           </Link>
           .
         </p>

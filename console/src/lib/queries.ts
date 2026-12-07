@@ -1,5 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMatch } from 'react-router'
+import { useLocation, useMatch } from 'react-router'
+
+import { inAdmin } from '@/lib/nav'
 
 import {
   type Approved,
@@ -106,12 +108,14 @@ export function useSuperAdmin(): boolean | undefined {
   return me.data.kind === 'admin_token' || me.data.user.operator
 }
 
-/** What the console calls the place outside a project: Floor itself for super admins, a customer's team. */
+/** What the console calls the place outside a project: a customer's team; for super admins,
+ * Admin in the admin panel and Projects elsewhere. */
 export function useHomeName(): string {
   const me = useMe()
+  const { pathname } = useLocation()
   const user = me.data?.kind === 'user' ? me.data.user : null
   if (user && !user.operator && user.customer) return user.org?.name ?? 'Your team'
-  return 'Floor itself'
+  return inAdmin(pathname) ? 'Admin' : 'Projects'
 }
 
 /** Early access is on Floor's own hosted service only; a self-hosted Floor never shows it.

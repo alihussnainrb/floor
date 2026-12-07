@@ -17,6 +17,7 @@ import {
   PackageIcon,
   ScrollTextIcon,
   ServerIcon,
+  ShieldIcon,
   SlidersHorizontalIcon,
   UsersIcon,
 } from 'lucide-react'
@@ -168,8 +169,9 @@ function allProjectGroups(slug: string, root: string): NavGroup[] {
   ]
 }
 
+/** The admin panel (/admin): Floor itself, for its super admins. */
 export const floorGroups: NavGroup[] = [
-  { id: 'home', label: 'Home', icon: HouseIcon, items: [{ label: 'Home', to: paths.home, end: true }] },
+  { id: 'home', label: 'Overview', icon: HouseIcon, items: [{ label: 'Overview', to: paths.admin, end: true }] },
   { id: 'server', label: 'Server', icon: ServerIcon, items: [{ label: 'Server', to: paths.server }] },
   { id: 'gateway', label: 'Gateway', icon: GlobeIcon, items: [{ label: 'Gateway', to: paths.gateway }] },
   {
@@ -201,10 +203,14 @@ export const floorGroups: NavGroup[] = [
     icon: SlidersHorizontalIcon,
     items: [
       { label: 'Platform', to: paths.settings, end: true },
-      { label: 'Tokens and AI tools', to: paths.tokens },
-      { label: 'Sign-in', to: paths.signIn },
     ],
   },
+]
+
+/** A super admin's console outside a project: every project, and the way into the admin panel. */
+export const consoleGroups: NavGroup[] = [
+  { id: 'home', label: 'Projects', icon: HouseIcon, items: [{ label: 'Projects', to: paths.home, end: true }] },
+  { id: 'admin', label: 'Admin', icon: ShieldIcon, items: [{ label: 'Admin', to: paths.admin }] },
 ]
 
 /** A customer's console outside a project: their team's projects. Floor itself is its super admins'. */
@@ -213,11 +219,21 @@ export const teamGroups: NavGroup[] = [
   { id: 'team', label: 'Team', icon: UsersIcon, items: [{ label: 'Team', to: paths.team }] },
 ]
 
-/** The groups outside a project for this person. Early access is on Floor's hosted service only. */
-export function homeGroups(superAdmin: boolean | undefined, earlyAccess = false): NavGroup[] {
-  if (superAdmin === false) return teamGroups
+/** Whether `pathname` is in the admin panel. */
+export function inAdmin(pathname: string) {
+  return pathname === paths.admin || pathname.startsWith(`${paths.admin}/`)
+}
+
+/** The admin panel's groups. Early access is on Floor's hosted service only. */
+export function adminGroups(earlyAccess = false): NavGroup[] {
   if (earlyAccess) return floorGroups
   return floorGroups.map((g) => (g.id === 'people' ? { ...g, items: g.items.filter((it) => it.to !== paths.earlyAccess) } : g))
+}
+
+/** The groups outside a project for this person: the admin panel's inside it, else the console's. */
+export function homeGroups(superAdmin: boolean | undefined, earlyAccess = false, pathname = '/'): NavGroup[] {
+  if (superAdmin === false) return teamGroups
+  return inAdmin(pathname) ? adminGroups(earlyAccess) : consoleGroups
 }
 
 /** Whether `pathname` is this page or below it. */

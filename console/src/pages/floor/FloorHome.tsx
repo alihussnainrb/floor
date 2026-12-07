@@ -278,7 +278,7 @@ export function FloorHome() {
   return (
     <>
       <PageHeader
-        title="Floor itself"
+        title="Admin"
         description={settings.data ? `${settings.data.public_url.replace(/^https?:\/\//, '')} · ${settings.data.host} · ${settings.data.version}` : undefined}
       />
       {failing.length > 0 ? (

@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import type * as React from 'react'
-import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router'
 
 import { AuthLayout } from '@/components/AuthLayout'
 import { AppShell } from '@/components/layout/AppShell'
@@ -9,7 +9,7 @@ import { ApiError } from '@/lib/api'
 import { Titled } from '@/components/layout/Titled'
 import { useAuth } from '@/lib/auth'
 import { paths } from '@/lib/paths'
-import { useMe } from '@/lib/queries'
+import { useMe, useSuperAdmin } from '@/lib/queries'
 import { DatabasesTab } from '@/pages/data/DatabasesTab'
 import { FilesTab, JobsTab, QueuesTab } from '@/pages/data/StorageTab'
 import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
@@ -110,11 +110,25 @@ function Refused({ message }: { message: string }) {
   )
 }
 
-/** Floor itself for super admins; a customer's team for them. */
+/** The console's home: the projects (a customer's team's, or every one for super admins). */
 function Home() {
-  const me = useMe()
-  if (me.data?.kind === 'user' && !me.data.user.operator && me.data.user.customer) return <TeamHome />
-  return <FloorHome />
+  return <TeamHome />
+}
+
+/** The admin panel is its super admins'. */
+function RequireSuperAdmin() {
+  const superAdmin = useSuperAdmin()
+  if (superAdmin === undefined) return null
+  if (!superAdmin) return <Navigate to={paths.home} replace />
+  return <Outlet />
+}
+
+/** Floor's pages before the admin panel, at the top: /server, /people/…, /watch/alerts. */
+const OLD_FLOOR_PAGES = ['/server', '/gateway', '/people', '/backups', '/jobs', '/packages', '/watch', '/audit']
+
+function ToAdmin() {
+  const location = useLocation()
+  return <Navigate to={`${paths.admin}${location.pathname}${location.search}`} replace />
 }
 
 /** Old links (before projects had their own pages) go to the closest new page. */
@@ -138,66 +152,10 @@ export function App() {
           </RequireAuth>
         }
       >
-        {/* Floor itself */}
+        {/* The console: projects */}
         <Route index element={<Home />} />
         <Route path="new" element={<NewProject />} />
         <Route path="team" element={<Team />} />
-        <Route path="server" element={<Server />} />
-        <Route path="gateway" element={<Gateway />} />
-        <Route path="people" element={<People />} />
-        <Route path="people/early-access" element={<EarlyAccess />} />
-        <Route
-          path="people/orgs"
-          element={
-            <Titled title="Teams" description="Each customer works in a team: its people, projects and usage. Super admins can open any of them.">
-              <OrgsTab />
-            </Titled>
-          }
-        />
-        <Route path="people/:id" element={<UserDetail />} />
-        <Route path="backups" element={<Backups />} />
-        <Route path="packages" element={<Packages />} />
-        <Route path="packages/view/:registry/:name" element={<PackageDetailPage />} />
-        <Route
-          path="jobs"
-          element={
-            <Titled title="Jobs" description="What Floor does on its own, and how every project's queues are doing.">
-              <JobsTab />
-            </Titled>
-          }
-        />
-        <Route
-          path="watch"
-          element={
-            <Titled title="Logs" description="From Floor itself and every project.">
-              <LogsTab />
-            </Titled>
-          }
-        />
-        <Route
-          path="watch/alerts"
-          element={
-            <Titled title="Alerts" description="Who hears about it when something goes wrong.">
-              <AlertsTab />
-            </Titled>
-          }
-        />
-        <Route
-          path="audit"
-          element={
-            <Titled title="Audit log" description="Every change anyone made, and every change Floor refused.">
-              <AuditTab />
-            </Titled>
-          }
-        />
-        <Route
-          path="settings"
-          element={
-            <Titled title="Settings">
-              <PlatformTab />
-            </Titled>
-          }
-        />
         <Route
           path="settings/sign-in"
           element={
@@ -208,6 +166,71 @@ export function App() {
         />
         <Route path="settings/tokens" element={<TokensPage />} />
         <Route path="cli" element={<CliApprove />} />
+
+        {/* The admin panel: Floor itself, for its super admins */}
+        <Route path="admin" element={<RequireSuperAdmin />}>
+          <Route index element={<FloorHome />} />
+          <Route path="server" element={<Server />} />
+          <Route path="gateway" element={<Gateway />} />
+          <Route path="people" element={<People />} />
+          <Route path="people/early-access" element={<EarlyAccess />} />
+          <Route
+            path="people/orgs"
+            element={
+              <Titled title="Teams" description="Each customer works in a team: its people, projects and usage. Super admins can open any of them.">
+                <OrgsTab />
+              </Titled>
+            }
+          />
+          <Route path="people/:id" element={<UserDetail />} />
+          <Route path="backups" element={<Backups />} />
+          <Route path="packages" element={<Packages />} />
+          <Route path="packages/view/:registry/:name" element={<PackageDetailPage />} />
+          <Route
+            path="jobs"
+            element={
+              <Titled title="Jobs" description="What Floor does on its own, and how every project's queues are doing.">
+                <JobsTab />
+              </Titled>
+            }
+          />
+          <Route
+            path="watch"
+            element={
+              <Titled title="Logs" description="From Floor itself and every project.">
+                <LogsTab />
+              </Titled>
+            }
+          />
+          <Route
+            path="watch/alerts"
+            element={
+              <Titled title="Alerts" description="Who hears about it when something goes wrong.">
+                <AlertsTab />
+              </Titled>
+            }
+          />
+          <Route
+            path="audit"
+            element={
+              <Titled title="Audit log" description="Every change anyone made, and every change Floor refused.">
+                <AuditTab />
+              </Titled>
+            }
+          />
+          <Route
+            path="settings"
+            element={
+              <Titled title="Settings">
+                <PlatformTab />
+              </Titled>
+            }
+          />
+        </Route>
+        {/* Floor's pages from before the admin panel */}
+        {OLD_FLOOR_PAGES.map((path) => (
+          <Route key={path} path={`${path}/*`} element={<ToAdmin />} />
+        ))}
 
         {/* A project */}
         <Route path="p/:slug">
@@ -299,6 +322,7 @@ export function App() {
         <Route path="projects/:slug" element={<OldProjectLink />} />
         <Route path="identity/*" element={<Navigate to={paths.people} replace />} />
         <Route path="observability/*" element={<Navigate to={paths.watch} replace />} />
+        <Route path="settings" element={<Navigate to={paths.settings} replace />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

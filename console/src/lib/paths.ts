@@ -1,36 +1,40 @@
-// Where every console page lives. A project's pages sit under /p/<slug>; Floor's own pages
-// sit at the top. Pages link with these instead of writing paths out.
+// Where every console page lives. A project's pages sit under /p/<slug>; Floor's own pages (its
+// super admins') sit in the admin panel under /admin, like GitLab's. Pages link with these
+// instead of writing paths out.
 
 const p = (slug: string) => `/p/${encodeURIComponent(slug)}`
 const e = encodeURIComponent
 
 export const paths = {
-  // Floor itself
+  // The console: projects
   home: '/',
   newProject: '/new',
-  server: '/server',
-  gateway: '/gateway',
-  people: '/people',
-  orgs: '/people/orgs',
-  earlyAccess: '/people/early-access',
   onboard: '/onboard',
   /** A customer's own team. */
   team: '/team',
   /** Approving a `floor login`. */
   cli: '/cli',
-  person: (id: string) => `/people/${e(id)}`,
-  backups: '/backups',
-  jobs: '/jobs',
-  // A program's page sits under /packages/view: /packages/binaries/… are the downloads
-  // themselves, served by floord.
-  packages: '/packages',
-  package: (registry: string, name: string) => `/packages/view/${e(registry)}/${e(name)}`,
-  watch: '/watch',
-  watchAlerts: '/watch/alerts',
-  audit: '/audit',
-  settings: '/settings',
+  // Your own account: everyone's, not the admin panel's.
   tokens: '/settings/tokens',
   signIn: '/settings/sign-in',
+
+  // The admin panel: Floor itself, for its super admins
+  admin: '/admin',
+  server: '/admin/server',
+  gateway: '/admin/gateway',
+  people: '/admin/people',
+  orgs: '/admin/people/orgs',
+  earlyAccess: '/admin/people/early-access',
+  person: (id: string) => `/admin/people/${e(id)}`,
+  backups: '/admin/backups',
+  jobs: '/admin/jobs',
+  // floord serves the CLI's downloads at /packages/binaries/…; their page is the panel's.
+  packages: '/admin/packages',
+  package: (registry: string, name: string) => `/admin/packages/view/${e(registry)}/${e(name)}`,
+  watch: '/admin/watch',
+  watchAlerts: '/admin/watch/alerts',
+  audit: '/admin/audit',
+  settings: '/admin/settings',
 
   // A project
   project: (slug: string) => p(slug),

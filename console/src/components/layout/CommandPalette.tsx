@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router'
 
 import { Dialog, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { homeGroups, projectGroups } from '@/lib/nav'
+import { adminGroups, consoleGroups, projectGroups, teamGroups } from '@/lib/nav'
 import { paths } from '@/lib/paths'
 import { useDevices, useEarlyAccessOn, useProjects, useSuperAdmin, useUsers } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
@@ -73,7 +73,11 @@ function Results({
     const here = slug ? projects.data?.find((p) => p.slug === slug) : undefined
     const pages = [
       ...(slug ? projectGroups(slug, slug, superAdmin === false).map((g) => ({ g, where: here?.name ?? slug })) : []),
-      ...homeGroups(superAdmin, earlyAccess === true).map((g) => ({ g, where: superAdmin === false ? 'Your team' : 'Floor itself' })),
+      ...(superAdmin === false ? teamGroups : consoleGroups.filter((g) => g.id !== 'admin')).map((g) => ({
+        g,
+        where: superAdmin === false ? 'Your team' : 'Projects',
+      })),
+      ...(superAdmin === true ? adminGroups(earlyAccess === true).map((g) => ({ g, where: 'Admin' })) : []),
     ]
     for (const { g, where } of pages) {
       for (const it of g.items) {

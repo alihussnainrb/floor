@@ -10,7 +10,7 @@ import { paths } from '@/lib/paths'
 import { useMe, useProjects } from '@/lib/queries'
 import { formatWhen } from '@/lib/utils'
 
-/** A customer's home: their team's projects. */
+/** The console's home: a customer's team's projects, or every project for super admins. */
 export function TeamHome() {
   const me = useMe()
   const projects = useProjects()
@@ -21,7 +21,7 @@ export function TeamHome() {
   return (
     <>
       <PageHeader
-        title={user?.org?.name ?? 'Your team'}
+        title={user && !user.operator && user.customer ? (user.org?.name ?? 'Your team') : 'Projects'}
         description="Each product gets a project: its own devices, data, sign-in and deploys."
         actions={
           <Button asChild>

@@ -121,13 +121,13 @@ export function AppShell() {
   const { slug, project, root, environments, missing } = useScopedProject()
   const superAdmin = useSuperAdmin()
   const earlyAccess = useEarlyAccessOn(superAdmin === true)
-  const groups = slug ? projectGroups(slug, root?.slug, superAdmin === false) : homeGroups(superAdmin, earlyAccess === true)
+  const { pathname } = useLocation()
+  const groups = slug ? projectGroups(slug, root?.slug, superAdmin === false) : homeGroups(superAdmin, earlyAccess === true, pathname)
   const scope = { project, root, environments: environments ?? [], groups }
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openPalette = useCallback(() => setPaletteOpen(true), [])
   useShortcuts(openPalette, slug)
   const wide = useMediaQuery('(min-width: 1024px)')
-  const { pathname } = useLocation()
   const group = missing ? undefined : activeGroup(groups, pathname)
   const tab = group ? currentTab(group.items, pathname) : -1
   // On wide screens the page scrolls in a ScrollArea, not the window. A click in the page
