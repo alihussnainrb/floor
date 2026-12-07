@@ -203,24 +203,29 @@ export function AppShell() {
         onSearch={openPalette}
         assistant={withAssistant ? { open: xl ? column : sheet, toggle: toggleAssistant } : undefined}
       />
-      <ScrollArea
-        ref={pageScroll}
-        className="min-w-0 flex-1 [&>[data-slot=scroll-area-viewport]]:focus-visible:ring-0"
-      >
-        <div className="flex min-h-[calc(100dvh-1.5rem)] flex-col">
-          {group ? (
-            <FolderTabs label={group.label} items={group.items} current={tab} after={<ScopeCrumb scope={scope} />} />
-          ) : (
-            <div className="flex">
-              <ScopeCrumb scope={scope} />
-            </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {group ? (
+          <FolderTabs label={group.label} items={group.items} current={tab} after={<ScopeCrumb scope={scope} />} />
+        ) : (
+          <div className="flex">
+            <ScopeCrumb scope={scope} />
+          </div>
+        )}
+        {/* The panel: borderless and white, so the current tab runs into it. It is the page's
+            scroller: the tabs stay put and the scrollbar runs inside its rounded edge. */}
+        <ScrollArea
+          ref={pageScroll}
+          className={cn(
+            'min-h-0 flex-1 overflow-hidden rounded-[22px] bg-card',
+            '[&>[data-slot=scroll-area-viewport]]:focus-visible:ring-0 [&>[data-slot=scroll-area-scrollbar]]:py-4 [&>[data-slot=scroll-area-scrollbar]]:pr-1',
+            group && tab === 0 && 'rounded-tl-none',
           )}
-          {/* The panel: borderless and white, so the current tab runs into it. */}
-          <div className={cn('flex-1 rounded-[22px] bg-card px-8 pt-7 pb-12', group && tab === 0 && 'rounded-tl-none')}>
+        >
+          <div className="px-8 pt-7 pb-12">
             <div className="mx-auto w-full max-w-[1240px]">{page}</div>
           </div>
-        </div>
-      </ScrollArea>
+        </ScrollArea>
+      </div>
       {column ? (
         <aside
           aria-label="Floor assistant"
