@@ -50,10 +50,12 @@ On a fresh **Debian 13 (trixie) or Ubuntu 24.04 (noble)**, amd64:
 sudo FLOOR_HOST=usefloor.dev deploy/server/install.sh
 ```
 
-A self-hosted server usually gets it from a release instead: `deploy/install-floord.sh`
-downloads floord's newest GitHub release (`.github/workflows/floord-release.yml`: floord, the
+A self-hosted server usually gets it from a release instead: `deploy/install-server.sh`
+(`curl -fsSL https://floor.yarrel.com/install-server.sh | sudo bash`) asks for the hostname
+and the first super admin, downloads floord's newest GitHub release (`.github/workflows/floord-release.yml`: floord, the
 console, the docs site and `deploy/server/` in one tarball), checks its SHA-256 and runs this
-script from it (`site/docs/ship/self-host.md`).
+script from it, which makes that super admin (`FLOOR_ADMIN_EMAIL`, `FLOOR_ADMIN_PASSWORD`,
+`FLOOR_ADMIN_NAME`) once floord is up (`site/docs/ship/self-host.md`).
 
 **What it does** (and it's safe to run again):
 1. **Packages:**

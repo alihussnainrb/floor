@@ -23,13 +23,23 @@ Floor runs **without Docker**. floord, Postgres, Valkey, MediaMTX and your apps 
 
 ## 2. Install
 
-On the server, with your hostname:
+On the server:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alihussnainrb/floor/main/deploy/install-floord.sh | sudo FLOOR_HOST=floor.example.com bash
+curl -fsSL https://floor.yarrel.com/install-server.sh | sudo bash
 ```
 
-It downloads Floor's newest release from [GitHub](https://github.com/alihussnainrb/floor/releases) (floord, the console, these docs and the install files, built by the repository's `floord-release` workflow), checks it against the release's `SHA256SUMS`, unpacks it in `/var/lib/floor-releases` and runs the install script in it. That script is safe to run again; it never overwrites secrets or data. It:
+This installs the server. The `floor` command-line tool you use from your own machine has its own installer, `/install.sh`; see [the CLI](/docs/reference/cli).
+
+It asks for your hostname and for the first **super admin** (email, name and a password of 10 characters or more), whom it makes once floord is up, so you can sign in to the console straight away. Press Enter at the email to skip that and sign in with the admin token instead (step 4). To answer up front, put them on the command line; it then asks only for the password:
+
+```bash
+curl -fsSL https://floor.yarrel.com/install-server.sh | sudo bash -s -- --host floor.example.com --admin-email you@example.com --admin-name "Your Name"
+```
+
+With no terminal to ask in (a provisioning script), set `FLOOR_HOST`, `FLOOR_ADMIN_EMAIL` and `FLOOR_ADMIN_PASSWORD` after `sudo` instead.
+
+It then downloads Floor's newest release from [GitHub](https://github.com/alihussnainrb/floor/releases) (floord, the console, these docs and the install files, built by the repository's `floord-release` workflow), checks it against the release's `SHA256SUMS`, unpacks it in `/var/lib/floor-releases` and runs the install script in it. That script is safe to run again; it never overwrites secrets or data. It:
 
 1. installs Postgres 17 with TimescaleDB, PostGIS and pgvector, Valkey (Redis 7 on Ubuntu), pgBackRest, Podman and ffmpeg, plus MediaMTX checked against a pinned SHA-256;
 2. sizes Postgres for the machine's memory, and adds a swap file under 6 GB;
@@ -37,7 +47,7 @@ It downloads Floor's newest release from [GitHub](https://github.com/alihussnain
 4. writes `/etc/floor/floord.toml` with your hostname, and runs Garage for the projects' files at `files.<your hostname>`;
 5. starts everything, and starts it again at boot. Postgres backs up to pgBackRest on the same machine until you point it elsewhere.
 
-Put other settings after `sudo` the same way: `FLOORD_VERSION=0.2.0` installs that version instead of the newest, `FLOOR_FILES_HOST` moves the files' hostname, and `PUBLIC_IP` sets the address WebRTC viewers reach. To look before installing, save the script and run it with `--dry-run`: it downloads and checks the release, then prints what it would run.
+Put other settings after `sudo`: `FLOORD_VERSION=0.2.0` installs that version instead of the newest, `FLOOR_FILES_HOST` moves the files' hostname, and `PUBLIC_IP` sets the address WebRTC viewers reach. To look before installing, save the script and run it with `--dry-run`: it downloads and checks the release, then prints what it would run.
 
 ## 3. Email
 
@@ -58,20 +68,20 @@ In the console, add your sending domain and a sender for all projects under **Me
 
 ## 4. Sign in
 
-Open `https://floor.example.com` and sign in with the **admin token**, from `/etc/floor/floord.env`:
+Open `https://floor.example.com` and sign in with the super admin's email and password. Add a passkey or GitHub under your account if you like, and turn the admin token off under **Settings**.
+
+If you skipped the super admin, sign in with the **admin token** from `/etc/floor/floord.env` instead, add yourself under **Accounts → People**, and sign in as yourself:
 
 ```bash
 sudo grep ADMIN_TOKEN /etc/floor/floord.env
 ```
 
-Then add yourself as a super admin under **Accounts → People**, sign in as yourself (a passkey, a link by email, GitHub, or a password), and turn the admin token off under **Settings**.
-
 ## 5. Upgrade
 
-Run the same command with `FLOOR_UPGRADE=1`. It replaces floord, the console and the docs only, restarts floord and checks it; if the new floord doesn't come up, the previous one goes back. If the release's install files changed since your last install, the whole install runs again instead. Migrations run when floord starts.
+Run the same command with `FLOOR_UPGRADE=1`; it asks nothing. It replaces floord, the console and the docs only, restarts floord and checks it; if the new floord doesn't come up, the previous one goes back. If the release's install files changed since your last install, the whole install runs again instead. Migrations run when floord starts.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alihussnainrb/floor/main/deploy/install-floord.sh | sudo FLOOR_UPGRADE=1 bash
+curl -fsSL https://floor.yarrel.com/install-server.sh | sudo FLOOR_UPGRADE=1 bash
 ```
 
 To upgrade from GitHub on every push instead, the repository's `deploy` workflow builds a release and sends it over SSH to a deploy user that can only run `floor-deploy`; see `docs/server.md` in the repository.
@@ -95,6 +105,7 @@ sudo FLOOR_HOST=floor.example.com \
   FLOORD_BIN=target/release/floord \
   CONSOLE_DIR=console/dist \
   DOCS_DIR=site/app/out \
+  FLOOR_ADMIN_EMAIL=you@example.com FLOOR_ADMIN_PASSWORD='a long password' \
   deploy/server/install.sh
 ```
 

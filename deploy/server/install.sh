@@ -14,7 +14,16 @@
 #   FLOOR_UPGRADE=1
 #                only floord, the console and floord's unit: what a deploy changes. floord is
 #                restarted and checked; if it doesn't come up, the previous one goes back.
+#   FLOOR_ADMIN_EMAIL, FLOOR_ADMIN_PASSWORD, FLOOR_ADMIN_NAME
+#                make this super admin once floord is up (a password of 10 characters or more;
+#                the name defaults to the email's part before @). Already there: left as it is.
 set -euo pipefail
+
+# The super admin to make, kept from the programs this script runs (su keeps the environment).
+admin_email="${FLOOR_ADMIN_EMAIL:-}"
+admin_name="${FLOOR_ADMIN_NAME:-}"
+admin_password="${FLOOR_ADMIN_PASSWORD:-}"
+unset FLOOR_ADMIN_EMAIL FLOOR_ADMIN_NAME FLOOR_ADMIN_PASSWORD
 
 here="$(cd "$(dirname "$0")" && pwd)"
 
@@ -105,12 +114,49 @@ restart_floord() {
     return 1
 }
 
+# A JSON string, for the bodies sent to floord.
+json_str() {
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\t'/\\t}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\r'/\\r}
+    printf '"%s"' "$s"
+}
+
+# The first super admin (FLOOR_ADMIN_EMAIL…), through floord's API with the admin token.
+make_admin() {
+    [ -n "$admin_email" ] || return 0
+    say "The super admin"
+    if [ -z "$admin_password" ]; then
+        echo "FLOOR_ADMIN_EMAIL without FLOOR_ADMIN_PASSWORD: no super admin made"
+        return 0
+    fi
+    local token body code answer host
+    token="$(sed -n 's/^FLOORD_SECURITY__ADMIN_TOKEN=//p' /etc/floor/floord.env)"
+    body="{\"email\": $(json_str "$admin_email"), \"name\": $(json_str "${admin_name:-${admin_email%%@*}}"), \"operator\": true, \"password\": $(json_str "$admin_password")}"
+    answer="$(mktemp)"
+    # The body on standard input: a password on curl's command line would show in ps.
+    code="$(printf '%s' "$body" | curl -s -o "$answer" -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/users \
+        -H "authorization: Bearer $token" -H 'content-type: application/json' --data-binary @- || true)"
+    host="$(sed -n -E 's#^public_url = "(https?://[^"]+)".*#\1#p' /etc/floor/floord.toml | head -n 1)"
+    case "$code" in
+        201) echo "super admin $admin_email made: sign in with it at ${host:-this Floor}" ;;
+        409) echo "$admin_email has an account already: left as it is" ;;
+        *) echo "couldn't make the super admin $admin_email (HTTP $code): $(cat "$answer")"
+           echo "sign in with the admin token instead (grep ADMIN_TOKEN /etc/floor/floord.env) and add people under Accounts" ;;
+    esac
+    rm -f "$answer"
+}
+
 if [ "${FLOOR_UPGRADE:-}" = 1 ]; then
     [ -f /etc/floor/floord.toml ] || die "not installed yet: run install.sh without FLOOR_UPGRADE first"
     install -d -m 0755 /usr/share/floor
     install_floord
-    restart_floord
-    exit $?
+    restart_floord || exit 1
+    make_admin
+    exit 0
 fi
 
 # ------------------------------------------------------------------------------- the whole server
@@ -414,6 +460,7 @@ if [ -x /usr/local/bin/floord ]; then
         409) echo "gateway route for $files_host already there" ;;
         *) echo "couldn't make the gateway route for $files_host (HTTP $code)" ;;
     esac
+    make_admin
 else
     echo "floord isn't installed yet: run again with FLOORD_BIN=… (then it starts)"
 fi

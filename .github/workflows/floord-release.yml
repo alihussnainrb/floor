@@ -2,9 +2,9 @@ name: floord-release
 
 # Floor's server as a ready-made release, for self-hosting. On a floord-v* tag (or by hand),
 # build floord, the console (console/dist) and the docs site (site/app/out), pack them with
-# deploy/server/ into one tarball, attach it with deploy/install-floord.sh and SHA256SUMS to the
+# deploy/server/ into one tarball, attach it with deploy/install-server.sh and SHA256SUMS to the
 # tag's GitHub release, and publish the same files to Floor (/packages/binaries/floord/).
-# deploy/install-floord.sh downloads it on a server and runs deploy/server/install.sh
+# deploy/install-server.sh downloads it on a server and runs deploy/server/install.sh
 # (site/docs/ship/self-host.md).
 #
 # Linux amd64 only, like install.sh (MediaMTX and the server's packages are pinned for amd64).
@@ -121,7 +121,7 @@ jobs:
           echo "$SHA" > "out/$name/REVISION"
           echo "$VERSION" > "out/$name/VERSION"
           tar -czf "dist/$name.tar.gz" --owner=0 --group=0 -C "out/$name" .
-          cp deploy/install-floord.sh dist/install-floord.sh
+          cp deploy/install-server.sh dist/install-server.sh
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
@@ -149,11 +149,11 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
-          sha256sum floord-*.tar.gz install-floord.sh > SHA256SUMS
+          sha256sum floord-*.tar.gz install-server.sh > SHA256SUMS
           cat SHA256SUMS
       - name: Publish the release
         run: |
-          install="curl -fsSL https://raw.githubusercontent.com/$GH_REPO/main/deploy/install-floord.sh | sudo FLOOR_HOST=floor.example.com bash"
+          install="curl -fsSL https://floor.yarrel.com/install-server.sh | sudo bash"
           if gh release view "$TAG" >/dev/null 2>&1; then
             # A re-run: replace the files, keep the notes.
             gh release upload "$TAG" dist/* --clobber
@@ -164,7 +164,7 @@ jobs:
             # newest release by its tag.
             gh release create "$TAG" dist/* "${pre[@]}" --latest=false --target "$SHA" \
               --title "floord $VERSION" \
-              --notes "Floor's server, $VERSION: floord, the console and the docs site, with the install files, for Debian 13 and Ubuntu 24.04 (amd64). Install it on a fresh server with: $install. Upgrade with the same command and FLOOR_UPGRADE=1. See https://usefloor.dev/docs/ship/self-host."
+              --notes "Floor's server, $VERSION: floord, the console and the docs site, with the install files, for Debian 13 and Ubuntu 24.04 (amd64). Install it on a fresh server with: $install (it asks for the hostname and the first super admin). Upgrade with the same command and FLOOR_UPGRADE=1. See https://usefloor.dev/docs/ship/self-host."
           fi
       - name: Publish to Floor's packages
         env:

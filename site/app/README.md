@@ -24,6 +24,10 @@ are `../docs`) builds this same export, so `/docs` is served from there too. `ve
   the landing page's domain);
 - sends `/login`, `/new` and `/onboard` to the Floor host, where the console is.
 
+It also serves Floor's server installer at `/install-server.sh` (`curl -fsSL
+https://floor.yarrel.com/install-server.sh | sudo bash`): `app/install-server.sh/route.ts` writes
+`deploy/install-server.sh` into the export at build time.
+
 The early-access form (`components/landing/early-access.tsx`) posts straight to the Floor host's
 API (`FLOOR_ORIGIN` in `data.ts`), which lets any site send it.
 
