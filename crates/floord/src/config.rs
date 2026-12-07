@@ -241,6 +241,10 @@ pub struct AiConfig {
     pub default_model: String,
     /// Let Anthropic answer with another model when one declines.
     pub fallbacks: bool,
+    /// The most the console's assistant may write in one reply, reasoning included (its
+    /// `max_tokens`). Models that always reason, such as SubQ Savant, want more than the default;
+    /// some older OpenAI-compatible ones refuse more than about 16,000.
+    pub assistant_max_tokens: u64,
     /// The floor-ai worker, e.g. `http://127.0.0.1:8090`; unset turns OCR off.
     pub ocr_url: Option<String>,
     /// The token the worker expects (its FLOOR_AI_TOKEN).
@@ -256,6 +260,7 @@ impl Default for AiConfig {
             openai_base_url: "https://api.openai.com/v1".into(),
             default_model: "claude-opus-5-5".into(),
             fallbacks: true,
+            assistant_max_tokens: 16_000,
             ocr_url: None,
             ocr_token: None,
         }

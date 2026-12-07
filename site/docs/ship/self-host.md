@@ -109,7 +109,7 @@ Or edit the files by hand and run `sudo systemctl restart floord`:
 - **Email**: `FLOORD_NOTIFY__SMTP_URL=…` in `floord.env`, and `relay = "Resend"` under `[notify]` (what the console shows). Add your sending domain and a sender for all projects under **Messages → Email**. Floor's own domain sends straight away, since your relay checks it; a project's domain sends once its SPF and DKIM records are in DNS.
 - **Passkeys**: `passkeys = true` under `[sign_in]`.
 - **GitHub**: `client_id` under `[sign_in.github]`, and `FLOORD_SIGN_IN__GITHUB__CLIENT_SECRET=…` in `floord.env`.
-- **AI**: `FLOORD_AI__ANTHROPIC_API_KEY=…` or `FLOORD_AI__OPENAI_API_KEY=…` in `floord.env`. Under `[ai]`, the model's name picks the API: `claude-…` (the default is `claude-opus-5-5`) or `anthropic/<model>` uses the Anthropic API, `openai/<model>` the OpenAI-compatible one. Set `anthropic_base_url` or `openai_base_url` when it isn't the provider's own address. Projects' own AI calls use the same settings; see [AI](/docs/services/ai).
+- **AI**: `FLOORD_AI__ANTHROPIC_API_KEY=…` or `FLOORD_AI__OPENAI_API_KEY=…` in `floord.env`. Under `[ai]`, the model's name picks the API: `claude-…` (the default is `claude-opus-5-5`) or `anthropic/<model>` uses the Anthropic API, `openai/<model>` the OpenAI-compatible one. Set `anthropic_base_url` or `openai_base_url` when it isn't the provider's own address. The assistant's replies may use `assistant_max_tokens` tokens each (16,000 unless set), reasoning included: raise it for a model that always reasons, such as SubQ Savant (64000). Projects' own AI calls use the same settings; see [AI](/docs/services/ai).
 
 ## 4. Sign in
 

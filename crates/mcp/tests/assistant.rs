@@ -234,6 +234,7 @@ async fn reads_proposes_and_waits_for_the_operator(db: PgPool) {
             },
             model: "claude-opus-5-5".into(),
             fallbacks: true,
+            max_tokens: 16_000,
         },
     )
     .merge(api);
@@ -563,6 +564,7 @@ async fn customers_ask_about_their_own_projects(db: PgPool) {
             },
             model: "claude-opus-5-5".into(),
             fallbacks: true,
+            max_tokens: 16_000,
         },
     )
     .merge(api);
@@ -729,6 +731,7 @@ async fn an_openai_compatible_model_reads_with_tools_and_streams(db: PgPool) {
             },
             model: "openai/gpt-5".into(),
             fallbacks: true,
+            max_tokens: 16_000,
         },
     )
     .merge(api);
@@ -845,6 +848,7 @@ async fn without_the_models_key_the_assistant_says_which_to_set(db: PgPool) {
             },
             model: "openai/llama-3.3-70b".into(),
             fallbacks: true,
+            max_tokens: 16_000,
         },
     );
     let status = json(&app, "/v1/assistant").await;

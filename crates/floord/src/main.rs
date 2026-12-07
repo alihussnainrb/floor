@@ -186,6 +186,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             },
             default_model: cfg.ai.default_model.clone(),
             fallbacks: cfg.ai.fallbacks,
+            assistant_max_tokens: cfg.ai.assistant_max_tokens,
             ocr_url: cfg.ai.ocr_url.clone(),
             ocr_token: cfg.ai.ocr_token.as_ref().map(|k| k.expose().to_owned()),
         },

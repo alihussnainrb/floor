@@ -179,6 +179,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             },
             model: ai.default_model.clone(),
             fallbacks: ai.fallbacks,
+            max_tokens: ai.assistant_max_tokens,
         },
     );
 

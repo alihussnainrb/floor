@@ -68,7 +68,6 @@ const AGENT: &str = "floor-assistant";
 const MAX_RESULT: usize = 30_000;
 /// Model calls in one turn, before it stops and says so.
 const MAX_STEPS: usize = 12;
-const MAX_TOKENS: u64 = 16_000;
 const MAX_QUESTION: usize = 8_000;
 /// The tool that proposes a change instead of making it.
 const PROPOSE: &str = "propose_change";
@@ -192,6 +191,8 @@ pub struct AssistantConfig {
     pub model: String,
     /// Ask Anthropic to answer with another model when one declines.
     pub fallbacks: bool,
+    /// `ai.assistant_max_tokens`: the most of one reply, reasoning included.
+    pub max_tokens: u64,
 }
 
 /// The model the assistant asks, with what it takes to reach it.
@@ -1166,7 +1167,7 @@ impl Assistant {
                     .messages(before.iter().cloned())
                     .preamble(preamble.clone())
                     .tools(tools(customer))
-                    .max_tokens(MAX_TOKENS),
+                    .max_tokens(self.config.max_tokens),
             );
             let mut stream = client
                 .stream(req)
@@ -1609,6 +1610,7 @@ mod tests {
             },
             model: model.into(),
             fallbacks: true,
+            max_tokens: 16_000,
         }
     }
 

@@ -119,6 +119,10 @@ never pay for it). The model's name picks the API, as above:
   and streamed replies.
 - **Anthropic only:** extended thinking (medium effort), prompt caching and refusal fallbacks are
   asked for only on the Anthropic API. OpenAI-compatible endpoints get a plain request.
+- **Reply length:** each reply may use `[ai] assistant_max_tokens` tokens (16,000 unless set),
+  reasoning included. A model that always reasons first wants more: with SubQ Savant, a reply
+  that runs out returns cut off or empty. Some older OpenAI-compatible models refuse more than
+  about 16,000.
 - **No key:** the console says which variable to set and the address it would call;
   `GET /v1/assistant` answers `enabled`, `model`, `provider` (`anthropic` or `openai`) and, when
   it's off, `reason`.
@@ -135,6 +139,15 @@ FLOORD_AI__OPENAI_API_KEY=sk-…
 [ai]
 default_model = "openai/gpt-5"
 # openai_base_url = "http://127.0.0.1:11434/v1"   # Ollama; any key works
+```
+
+SubQ Savant, which always reasons before it answers:
+
+```toml
+[ai]
+openai_base_url = "https://api.subq.ai/v1"
+default_model = "openai/subq-savant-latest"
+assistant_max_tokens = 64000
 ```
 
 Then `sudo systemctl restart floord`.
@@ -156,6 +169,7 @@ FLOORD_AI__ANTHROPIC_API_KEY=sk-ant-…
 # openai_base_url = "https://api.groq.com/openai/v1"
 # default_model = "claude-opus-5-5"     # or anthropic/<model>, openai/<model>
 # fallbacks = true
+# assistant_max_tokens = 16000         # the assistant's reply, reasoning included
 ocr_url = "http://127.0.0.1:8090"
 ocr_token = "…"                # the worker's FLOOR_AI_TOKEN (FLOORD_AI__OCR_TOKEN)
 ```

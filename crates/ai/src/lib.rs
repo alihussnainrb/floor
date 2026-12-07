@@ -37,6 +37,8 @@ pub struct AiConfig {
     pub default_model: String,
     /// Ask Anthropic to answer with another model when one declines (refusal fallbacks).
     pub fallbacks: bool,
+    /// The most the console's assistant may write in one reply, reasoning included.
+    pub assistant_max_tokens: u64,
     /// The `floor-ai` worker, e.g. `http://127.0.0.1:8090`; `None` turns OCR off.
     pub ocr_url: Option<String>,
     pub ocr_token: Option<String>,
@@ -55,6 +57,7 @@ impl Default for AiConfig {
             },
             default_model: DEFAULT_MODEL.into(),
             fallbacks: true,
+            assistant_max_tokens: 16_000,
             ocr_url: None,
             ocr_token: None,
         }
