@@ -544,7 +544,7 @@ export function CapsuleRail({
  * Where you are, at the right of the folder tabs: Floor / the project, and the environment as a
  * pill that switches.
  */
-export function ScopeCrumb({ scope }: { scope: Scope }) {
+export function ScopeCrumb({ scope, assistant }: { scope: Scope; assistant?: { open: boolean; toggle: () => void } }) {
   const home = useHomeName()
   const { project, root, environments } = scope
   const top = root ?? project
@@ -583,6 +583,21 @@ export function ScopeCrumb({ scope }: { scope: Scope }) {
             </button>
           }
         />
+      ) : null}
+      {assistant ? (
+        <button
+          type="button"
+          onClick={assistant.toggle}
+          aria-pressed={assistant.open}
+          title={assistant.open ? 'Fold the assistant' : 'Open the assistant'}
+          className={cn(
+            'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium',
+            assistant.open ? 'border-transparent bg-active text-ink' : 'border-border bg-white/70 text-foreground hover:bg-white',
+          )}
+        >
+          <Sparkle className="size-4" />
+          Assistant
+        </button>
       ) : null}
     </div>
   )

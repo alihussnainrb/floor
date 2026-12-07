@@ -157,6 +157,7 @@ export function AppShell() {
     if (xl) setFolded(!folded)
     else setSheet((o) => !o)
   }, [xl, folded, setFolded])
+  const assistantButton = withAssistant ? { open: xl ? column : sheet, toggle: toggleAssistant } : undefined
   const assistantSheet = withAssistant && (
     <Dialog open={!xl && sheet} onOpenChange={setSheet}>
       <SheetContent aria-describedby={undefined} className="max-w-[420px]" bodyClassName="h-full gap-0 p-[18px]">
@@ -201,14 +202,14 @@ export function AppShell() {
         key={slug ?? 'floor'}
         scope={scope}
         onSearch={openPalette}
-        assistant={withAssistant ? { open: xl ? column : sheet, toggle: toggleAssistant } : undefined}
+        assistant={assistantButton}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         {group ? (
-          <FolderTabs label={group.label} items={group.items} current={tab} after={<ScopeCrumb scope={scope} />} />
+          <FolderTabs label={group.label} items={group.items} current={tab} after={<ScopeCrumb scope={scope} assistant={assistantButton} />} />
         ) : (
           <div className="flex">
-            <ScopeCrumb scope={scope} />
+            <ScopeCrumb scope={scope} assistant={assistantButton} />
           </div>
         )}
         {/* The panel: borderless and white, so the current tab runs into it. It is the page's
@@ -221,9 +222,8 @@ export function AppShell() {
             group && tab === 0 && 'rounded-tl-none',
           )}
         >
-          <div className="px-8 pt-7 pb-12">
-            <div className="mx-auto w-full max-w-[1240px]">{page}</div>
-          </div>
+          {/* The page uses the card's width; only long text and forms cap their own. */}
+          <div className="px-7 pt-7 pb-12">{page}</div>
         </ScrollArea>
       </div>
       {column ? (
