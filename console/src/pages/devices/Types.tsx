@@ -29,6 +29,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   type DeviceType,
@@ -129,20 +130,22 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 function Diff({ a, b }: { a: string; b: string }) {
   const lines = useMemo(() => lineDiff(a, b), [a, b])
   return (
-    <pre className="m-0 max-h-[420px] overflow-y-auto rounded-xl bg-[#F6F8F6] p-3 font-mono text-[12.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap">
-      {lines.map((l, i) => (
-        <div
-          key={i}
-          className={cn(
-            l.kind === '-' && 'bg-destructive-bg text-destructive',
-            l.kind === '+' && 'bg-success-bg text-success',
-          )}
-        >
-          {l.kind === ' ' ? '  ' : `${l.kind} `}
-          {l.text}
-        </div>
-      ))}
-    </pre>
+    <ScrollArea className="rounded-xl bg-[#F6F8F6] [&>[data-slot=scroll-area-viewport]]:max-h-[420px]">
+      <pre className="m-0 p-3 font-mono text-[12.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap">
+        {lines.map((l, i) => (
+          <div
+            key={i}
+            className={cn(
+              l.kind === '-' && 'bg-destructive-bg text-destructive',
+              l.kind === '+' && 'bg-success-bg text-success',
+            )}
+          >
+            {l.kind === ' ' ? '  ' : `${l.kind} `}
+            {l.text}
+          </div>
+        ))}
+      </pre>
+    </ScrollArea>
   )
 }
 
@@ -512,9 +515,11 @@ function Detail({ kind }: { kind: string }) {
             </span>
           </CardHeader>
           <div className="flex flex-col gap-2 rounded-xl bg-card p-3">
-            <pre className="m-0 max-h-[360px] overflow-y-auto rounded-lg bg-[#F6F8F6] p-3 font-mono text-[12.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap text-heading">
-              {d.source}
-            </pre>
+            <ScrollArea className="rounded-lg bg-[#F6F8F6] [&>[data-slot=scroll-area-viewport]]:max-h-[360px]">
+              <pre className="m-0 p-3 font-mono text-[12.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap text-heading">
+                {d.source}
+              </pre>
+            </ScrollArea>
             <p className="m-0 text-[13px] text-muted-foreground">
               Keep it in your repo. Edit definition publishes the next version after Floor checks it;
               published versions never change.

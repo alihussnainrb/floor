@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
 import { errorMessage, type JobState, type QueueStats } from '@/lib/api'
 import { describeCron } from '@/lib/cron'
@@ -90,7 +91,7 @@ export function QueueJobsDialog({
             {errorMessage(error)}
           </p>
         ) : null}
-        <div className="max-h-96 min-h-40 overflow-y-auto rounded-md border border-border">
+        <ScrollArea className="min-h-40 rounded-md border border-border [&>[data-slot=scroll-area-viewport]]:max-h-96">
           {jobs.error ? (
             <p className="m-0 p-3 text-destructive">{errorMessage(jobs.error)}</p>
           ) : list.length === 0 && !jobs.isPending ? (
@@ -108,7 +109,7 @@ export function QueueJobsDialog({
                       </span>
                     </div>
                     {j.last_error ? (
-                      <div className="text-[14px] text-destructive">{j.last_error}</div>
+                      <div className="text-[14px] [overflow-wrap:anywhere] text-destructive">{j.last_error}</div>
                     ) : null}
                     <code className="block truncate font-mono text-[12px] text-subtle">
                       {JSON.stringify(j.payload)}
@@ -150,7 +151,7 @@ export function QueueJobsDialog({
               ))}
             </ul>
           )}
-        </div>
+        </ScrollArea>
         <DialogFooter>
           <Button onClick={() => close(false)}>Done</Button>
         </DialogFooter>

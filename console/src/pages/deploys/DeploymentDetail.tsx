@@ -9,6 +9,7 @@ import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { type Deployment, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useScopedProject } from '@/lib/scope'
@@ -233,16 +234,18 @@ export function DeploymentDetail() {
           <CardTitle id="dd-log">Deploy log</CardTitle>
         </CardHeader>
         <CardContent>
-          <pre className="m-0 max-h-[420px] overflow-y-auto rounded-lg bg-navy px-3.5 py-3 font-mono text-xs leading-[1.8] break-words whitespace-pre-wrap text-[#E4E8E4]">
-            {d.events.map((e, i) => (
-              <div key={`${e.at}${i}`}>
-                <span className="text-[#8FA0AC]">{formatClock(e.at)}</span>{' '}
-                <span className={e.level === 'error' ? 'text-[#FCA5A5]' : e.level === 'warn' ? 'text-[#FCD34D]' : e.message === 'Ready' ? 'text-[#86EFAC]' : ''}>
-                  {e.message}
-                </span>
-              </div>
-            ))}
-          </pre>
+          <ScrollArea className="rounded-lg bg-navy [&>[data-slot=scroll-area-viewport]]:max-h-[420px]">
+            <pre className="m-0 px-3.5 py-3 font-mono text-xs leading-[1.8] break-words whitespace-pre-wrap text-[#E4E8E4]">
+              {d.events.map((e, i) => (
+                <div key={`${e.at}${i}`}>
+                  <span className="text-[#8FA0AC]">{formatClock(e.at)}</span>{' '}
+                  <span className={e.level === 'error' ? 'text-[#FCA5A5]' : e.level === 'warn' ? 'text-[#FCD34D]' : e.message === 'Ready' ? 'text-[#86EFAC]' : ''}>
+                    {e.message}
+                  </span>
+                </div>
+              ))}
+            </pre>
+          </ScrollArea>
         </CardContent>
       </Card>
 

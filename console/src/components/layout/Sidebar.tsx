@@ -18,6 +18,7 @@ import { FloorLogo, FloorMark } from '@/components/brand/FloorLogo'
 import { EnvSwitcher, ScopeSwitcher, envDot, envName, envShort } from '@/components/layout/ScopeSwitcher'
 import { Sparkle } from '@/components/assistant/Sparkle'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Project } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colors'
@@ -281,64 +282,66 @@ function GroupList({
   }
 
   return (
-    <nav aria-label={scope.project ? scope.project.name : home} className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto pt-2.5">
-      {scope.groups.map((g) => {
-        const Icon = g.icon
-        const on = g === current
-        const badge = badges[g.id]
-        if (g.items.length === 1) {
+    <ScrollArea className="min-h-0 flex-1">
+      <nav aria-label={scope.project ? scope.project.name : home} className="flex flex-col gap-px pt-2.5">
+        {scope.groups.map((g) => {
+          const Icon = g.icon
+          const on = g === current
+          const badge = badges[g.id]
+          if (g.items.length === 1) {
+            return (
+              <Link
+                key={g.id}
+                to={g.items[0].to}
+                onClick={onNavigate}
+                aria-current={on ? 'page' : undefined}
+                className={row}
+                style={on ? look.active : undefined}
+              >
+                <Icon className="size-[18px] shrink-0" aria-hidden="true" />
+                <span className="flex-1">{g.label}</span>
+                {badge ? <Badge badge={badge} /> : null}
+              </Link>
+            )
+          }
+          const open = opened[g.id] ?? on
           return (
-            <Link
-              key={g.id}
-              to={g.items[0].to}
-              onClick={onNavigate}
-              aria-current={on ? 'page' : undefined}
-              className={row}
-              style={on ? look.active : undefined}
-            >
-              <Icon className="size-[18px] shrink-0" aria-hidden="true" />
-              <span className="flex-1">{g.label}</span>
-              {badge ? <Badge badge={badge} /> : null}
-            </Link>
+            <div key={g.id} className="flex flex-col">
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpened((o) => ({ ...o, [g.id]: !open }))}
+                className={cn(row, 'w-full cursor-pointer border-0 bg-transparent text-left', on && 'font-medium text-ink')}
+              >
+                <Icon className="size-[18px] shrink-0" aria-hidden="true" />
+                <span className="flex-1">{g.label}</span>
+                {badge ? <Badge badge={badge} /> : null}
+                <ChevronRightIcon
+                  className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
+                  aria-hidden="true"
+                />
+              </button>
+              {open ? (
+                <div className="mt-px mb-1.5 ml-[18px] flex flex-col gap-px border-l-2 border-divider pl-2.5">
+                  {g.items.map((it) => (
+                    <NavLink
+                      key={it.to}
+                      to={it.to}
+                      end={it.end}
+                      onClick={onNavigate}
+                      className="flex min-h-8 items-center rounded-[9px] px-2.5 text-[14.5px] font-medium text-foreground no-underline hover:bg-muted hover:text-ink"
+                      style={({ isActive }) => (isActive ? look.active : undefined)}
+                    >
+                      {it.label}
+                    </NavLink>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           )
-        }
-        const open = opened[g.id] ?? on
-        return (
-          <div key={g.id} className="flex flex-col">
-            <button
-              type="button"
-              aria-expanded={open}
-              onClick={() => setOpened((o) => ({ ...o, [g.id]: !open }))}
-              className={cn(row, 'w-full cursor-pointer border-0 bg-transparent text-left', on && 'font-medium text-ink')}
-            >
-              <Icon className="size-[18px] shrink-0" aria-hidden="true" />
-              <span className="flex-1">{g.label}</span>
-              {badge ? <Badge badge={badge} /> : null}
-              <ChevronRightIcon
-                className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
-                aria-hidden="true"
-              />
-            </button>
-            {open ? (
-              <div className="mt-px mb-1.5 ml-[18px] flex flex-col gap-px border-l-2 border-divider pl-2.5">
-                {g.items.map((it) => (
-                  <NavLink
-                    key={it.to}
-                    to={it.to}
-                    end={it.end}
-                    onClick={onNavigate}
-                    className="flex min-h-8 items-center rounded-[9px] px-2.5 text-[14.5px] font-medium text-foreground no-underline hover:bg-muted hover:text-ink"
-                    style={({ isActive }) => (isActive ? look.active : undefined)}
-                  >
-                    {it.label}
-                  </NavLink>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        )
-      })}
-    </nav>
+        })}
+      </nav>
+    </ScrollArea>
   )
 }
 
@@ -430,106 +433,109 @@ export function CapsuleRail({
   const badges = useBadges(project)
   const color = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
   return (
-    <aside className="sticky top-3 z-30 flex h-[calc(100vh-1.5rem)] w-14 shrink-0 flex-col gap-3 overflow-y-auto [scrollbar-width:none]">
-      <div className={capsule}>
-        <Link to={paths.home} title="Floor" className={railButton}>
-          <FloorMark size={22} tone="ink" light={color} />
-          <span className="sr-only">Floor, all projects</span>
-        </Link>
-        <ScopeSwitcher
-          project={top}
-          side="right"
-          trigger={
-            <button
-              type="button"
-              title={top ? `${top.name}: switch` : 'Switch to a project'}
-              className={cn(railButton, 'transition-none', top ? 'text-[13px] font-medium text-white uppercase hover:text-white' : 'bg-active text-ink')}
-              style={top ? { background: look.band } : undefined}
-            >
-              {top ? top.slug.slice(0, 2) : <ChevronsUpDownIcon className="size-[18px]" aria-hidden="true" />}
-              {look.striped ? (
-                <span aria-hidden="true" className="absolute -top-px -right-px size-[11px] rounded-full border-2 border-white bg-[#f79009]" />
-              ) : null}
-              <span className="sr-only">{top ? `${top.name}, switch project` : `${home}, switch to a project`}</span>
-            </button>
-          }
-        />
-        {project && root ? (
-          <EnvSwitcher
-            project={project}
-            root={root}
-            environments={environments}
+    <ScrollArea className="sticky top-3 z-30 h-[calc(100vh-1.5rem)] w-14 shrink-0">
+      {/* At least the rail's height, so the last capsule (mt-auto) sits at the bottom. */}
+      <aside className="flex min-h-[calc(100vh-1.5rem)] flex-col gap-3">
+        <div className={capsule}>
+          <Link to={paths.home} title="Floor" className={railButton}>
+            <FloorMark size={22} tone="ink" light={color} />
+            <span className="sr-only">Floor, all projects</span>
+          </Link>
+          <ScopeSwitcher
+            project={top}
             side="right"
             trigger={
               <button
                 type="button"
-                title={`${envName(project.environment)}: switch environment`}
-                className="group flex h-8 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0"
+                title={top ? `${top.name}: switch` : 'Switch to a project'}
+                className={cn(railButton, 'transition-none', top ? 'text-[13px] font-medium text-white uppercase hover:text-white' : 'bg-active text-ink')}
+                style={top ? { background: look.band } : undefined}
               >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'inline-flex h-[22px] min-w-[38px] items-center justify-center rounded-full border px-1.5 text-[11px] leading-none font-semibold tracking-[0.01em] transition-colors',
-                    project.environment === 'production'
-                      ? 'border-success-border bg-success-bg text-success group-hover:border-success'
-                      : 'border-warning-border bg-warning-bg text-warning-ink group-hover:border-warning',
-                    'group-data-[state=open]:ring-2 group-data-[state=open]:ring-ring/30',
-                  )}
-                >
-                  {envShort(project.environment)}
-                </span>
-                <span className="sr-only">Environment: {envName(project.environment)}, switch</span>
+                {top ? top.slug.slice(0, 2) : <ChevronsUpDownIcon className="size-[18px]" aria-hidden="true" />}
+                {look.striped ? (
+                  <span aria-hidden="true" className="absolute -top-px -right-px size-[11px] rounded-full border-2 border-white bg-[#f79009]" />
+                ) : null}
+                <span className="sr-only">{top ? `${top.name}, switch project` : `${home}, switch to a project`}</span>
               </button>
             }
           />
-        ) : null}
-      </div>
-      <nav aria-label={project ? project.name : home} className={capsule}>
-        {groups.map((g) => {
-          const Icon = g.icon
-          const on = g === current
-          const badge = badges[g.id]
-          return (
-            <Link
-              key={g.id}
-              to={g.items[0].to}
-              title={g.label}
-              aria-current={on ? 'page' : undefined}
-              className={cn(railButton, on && 'bg-active text-ink')}
-            >
-              <Icon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
-              {badge ? (
-                <span aria-hidden="true" className="absolute top-[7px] right-[7px] size-2 rounded-full border-[1.5px] border-white bg-[#f79009]" />
-              ) : null}
-              <span className="sr-only">{`${g.label}${badge ? `, ${badge.label}` : ''}`}</span>
-            </Link>
-          )
-        })}
-      </nav>
-      <div className={cn(capsule, 'mt-auto')}>
-        <a href={DOCS} target="_blank" rel="noopener" title="Docs" className={railButton}>
-          <BookOpenIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
-          <span className="sr-only">Docs, opens in a new tab</span>
-        </a>
-        <button type="button" onClick={onSearch} title="Search (Ctrl K)" className={railButton}>
-          <SearchIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
-          <span className="sr-only">Search (Ctrl K)</span>
-        </button>
-        {assistant ? (
-          <button
-            type="button"
-            onClick={assistant.toggle}
-            aria-pressed={assistant.open}
-            title={assistant.open ? 'Fold the assistant' : 'Assistant'}
-            className={cn(railButton, assistant.open && 'bg-active text-ink')}
-          >
-            <Sparkle className="size-[19px]" />
-            <span className="sr-only">Assistant</span>
+          {project && root ? (
+            <EnvSwitcher
+              project={project}
+              root={root}
+              environments={environments}
+              side="right"
+              trigger={
+                <button
+                  type="button"
+                  title={`${envName(project.environment)}: switch environment`}
+                  className="group flex h-8 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'inline-flex h-[22px] min-w-[38px] items-center justify-center rounded-full border px-1.5 text-[11px] leading-none font-semibold tracking-[0.01em] transition-colors',
+                      project.environment === 'production'
+                        ? 'border-success-border bg-success-bg text-success group-hover:border-success'
+                        : 'border-warning-border bg-warning-bg text-warning-ink group-hover:border-warning',
+                      'group-data-[state=open]:ring-2 group-data-[state=open]:ring-ring/30',
+                    )}
+                  >
+                    {envShort(project.environment)}
+                  </span>
+                  <span className="sr-only">Environment: {envName(project.environment)}, switch</span>
+                </button>
+              }
+            />
+          ) : null}
+        </div>
+        <nav aria-label={project ? project.name : home} className={capsule}>
+          {groups.map((g) => {
+            const Icon = g.icon
+            const on = g === current
+            const badge = badges[g.id]
+            return (
+              <Link
+                key={g.id}
+                to={g.items[0].to}
+                title={g.label}
+                aria-current={on ? 'page' : undefined}
+                className={cn(railButton, on && 'bg-active text-ink')}
+              >
+                <Icon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
+                {badge ? (
+                  <span aria-hidden="true" className="absolute top-[7px] right-[7px] size-2 rounded-full border-[1.5px] border-white bg-[#f79009]" />
+                ) : null}
+                <span className="sr-only">{`${g.label}${badge ? `, ${badge.label}` : ''}`}</span>
+              </Link>
+            )
+          })}
+        </nav>
+        <div className={cn(capsule, 'mt-auto')}>
+          <a href={DOCS} target="_blank" rel="noopener" title="Docs" className={railButton}>
+            <BookOpenIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
+            <span className="sr-only">Docs, opens in a new tab</span>
+          </a>
+          <button type="button" onClick={onSearch} title="Search (Ctrl K)" className={railButton}>
+            <SearchIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
+            <span className="sr-only">Search (Ctrl K)</span>
           </button>
-        ) : null}
-        <AccountMenu variant="icon" />
-      </div>
-    </aside>
+          {assistant ? (
+            <button
+              type="button"
+              onClick={assistant.toggle}
+              aria-pressed={assistant.open}
+              title={assistant.open ? 'Fold the assistant' : 'Assistant'}
+              className={cn(railButton, assistant.open && 'bg-active text-ink')}
+            >
+              <Sparkle className="size-[19px]" />
+              <span className="sr-only">Assistant</span>
+            </button>
+          ) : null}
+          <AccountMenu variant="icon" />
+        </div>
+      </aside>
+    </ScrollArea>
   )
 }
 

@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { api, errorMessage, type KvKey } from '@/lib/api'
 import { useDeleteKv, useKvKeys } from '@/lib/queries'
 import { cn, formatBytes, formatWhen } from '@/lib/utils'
@@ -44,9 +45,11 @@ function ValuePreview({ slug, entry }: { slug: string; entry: KvKey }) {
     }
   }
   return (
-    <pre className="m-0 max-h-64 overflow-auto rounded-md border border-border bg-background p-3 font-mono text-[12.5px] whitespace-pre-wrap break-all text-heading">
-      {text}
-    </pre>
+    <ScrollArea className="rounded-md border border-border bg-background [&>[data-slot=scroll-area-viewport]]:max-h-64">
+      <pre className="m-0 p-3 font-mono text-[12.5px] whitespace-pre-wrap break-all text-heading">
+        {text}
+      </pre>
+    </ScrollArea>
   )
 }
 
@@ -102,7 +105,7 @@ export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; o
           className="font-mono"
         />
         <div className="grid min-h-72 grid-cols-1 gap-3 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-          <div className="max-h-80 overflow-y-auto rounded-md border border-border">
+          <ScrollArea className="rounded-md border border-border [&>[data-slot=scroll-area-viewport]]:max-h-80">
             {keys.error ? (
               <p className="m-0 p-3 text-destructive">{errorMessage(keys.error)}</p>
             ) : keys.isPending ? (
@@ -138,7 +141,7 @@ export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; o
                 ) : null}
               </ul>
             )}
-          </div>
+          </ScrollArea>
           <div className="flex min-w-0 flex-col gap-3 rounded-md border border-border p-3">
             {selected && slug ? (
               <>

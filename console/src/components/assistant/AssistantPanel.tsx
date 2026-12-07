@@ -5,6 +5,7 @@ import { type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState }
 import { Sparkle } from '@/components/assistant/Sparkle'
 import type { AssistantState } from '@/components/assistant/useAssistant'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { type AssistantItem, type Proposal, assistantApi } from '@/lib/assistant'
 import { deepColor } from '@/lib/colors'
 import { cn } from '@/lib/utils'
@@ -87,9 +88,11 @@ function ProposalCard({
         </span>
       </button>
       {details && p.body !== undefined ? (
-        <pre className="m-0 max-h-48 overflow-auto rounded-[10px] border border-border bg-white p-2.5 font-mono text-[12px] whitespace-pre-wrap break-all text-subtle">
-          {JSON.stringify(p.body, null, 2)}
-        </pre>
+        <ScrollArea className="rounded-[10px] border border-border bg-white [&>[data-slot=scroll-area-viewport]]:max-h-48">
+          <pre className="m-0 p-2.5 font-mono text-[12px] whitespace-pre-wrap break-all text-subtle">
+            {JSON.stringify(p.body, null, 2)}
+          </pre>
+        </ScrollArea>
       ) : null}
       {pending ? (
         <span className="flex flex-wrap gap-2 pt-0.5">
@@ -241,7 +244,8 @@ export function AssistantPanel({
   const tail = items[count - 1]
   const tailText = tail?.kind === 'answer' ? tail.text.length : 0
   useEffect(() => {
-    const el = scroller.current
+    // The ScrollArea's viewport is what scrolls, not the list inside it.
+    const el = scroller.current?.closest('[data-slot=scroll-area-viewport]')
     if (el) el.scrollTop = el.scrollHeight
   }, [count, tailText, running])
 
@@ -338,9 +342,11 @@ export function AssistantPanel({
         </span>
       </div>
 
-      <div ref={scroller} aria-live="polite" className="-mr-2 flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto pr-2">
-        {body}
-      </div>
+      <ScrollArea className="-mr-2 min-h-0 flex-1">
+        <div ref={scroller} aria-live="polite" className="flex flex-col gap-3 pr-2">
+          {body}
+        </div>
+      </ScrollArea>
 
       {state.enabled ? (
         <>

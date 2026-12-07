@@ -38,6 +38,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Field, Input, Textarea } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -1253,20 +1254,22 @@ function VersionDialog({ d, version, onClose }: { d: RuleDetail; version: number
         ) : !q.data ? (
           <p className="m-0 text-muted-foreground">Loading…</p>
         ) : (
-          <pre className="m-0 max-h-[60vh] overflow-y-auto rounded-xl border border-border bg-[#F6F8F6] p-3 font-mono text-[12.5px] leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap">
-            {lines.map((l, i) => (
-              <div
-                key={i}
-                className={cn(
-                  l.kind === '+' && 'bg-success-bg text-success',
-                  l.kind === '-' && 'bg-destructive-bg text-destructive',
-                  l.kind === ' ' && 'text-muted-foreground',
-                )}
-              >
-                {l.kind} {l.text}
-              </div>
-            ))}
-          </pre>
+          <ScrollArea className="rounded-xl border border-border bg-[#F6F8F6] [&>[data-slot=scroll-area-viewport]]:max-h-[60vh]">
+            <pre className="m-0 p-3 font-mono text-[12.5px] leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap">
+              {lines.map((l, i) => (
+                <div
+                  key={i}
+                  className={cn(
+                    l.kind === '+' && 'bg-success-bg text-success',
+                    l.kind === '-' && 'bg-destructive-bg text-destructive',
+                    l.kind === ' ' && 'text-muted-foreground',
+                  )}
+                >
+                  {l.kind} {l.text}
+                </div>
+              ))}
+            </pre>
+          </ScrollArea>
         )}
         <DialogFooter>
           <Button variant="secondary" onClick={onClose}>

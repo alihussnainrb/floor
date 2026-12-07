@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
 import { errorMessage } from '@/lib/api'
 import { useCreateClaimCodes, useProjects } from '@/lib/queries'
@@ -86,11 +87,13 @@ export function ClaimCodesDialog({
         </DialogHeader>
         {codes ? (
           <>
-            <div className="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto rounded-md border border-border bg-background p-3 font-mono text-[13px] text-heading select-all sm:grid-cols-3">
-              {codes.map((c) => (
-                <span key={c}>{c}</span>
-              ))}
-            </div>
+            <ScrollArea className="rounded-md border border-border bg-background [&>[data-slot=scroll-area-viewport]]:max-h-72">
+              <div className="grid grid-cols-2 gap-2 p-3 font-mono text-[13px] text-heading select-all sm:grid-cols-3">
+                {codes.map((c) => (
+                  <span key={c}>{c}</span>
+                ))}
+              </div>
+            </ScrollArea>
             <DialogFooter>
               <Button
                 variant="secondary"

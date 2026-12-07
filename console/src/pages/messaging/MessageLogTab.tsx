@@ -9,6 +9,7 @@ import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { errorMessage, type Message, type MessageStats } from '@/lib/api'
 import { paths } from '@/lib/paths'
@@ -134,9 +135,11 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
 
       <div>
         <div className="mb-1 text-[14px] font-medium text-heading">Text</div>
-        <div className="max-h-[220px] overflow-y-auto rounded-lg border border-border bg-background px-3 py-2.5 text-[14px] whitespace-pre-wrap break-words text-heading">
-          {full ? <LangText lang={m.lang}>{full.text}</LangText> : 'Loading…'}
-        </div>
+        <ScrollArea className="rounded-lg border border-border bg-background [&>[data-slot=scroll-area-viewport]]:max-h-[220px]">
+          <div className="px-3 py-2.5 text-[14px] whitespace-pre-wrap break-words text-heading">
+            {full ? <LangText lang={m.lang}>{full.text}</LangText> : 'Loading…'}
+          </div>
+        </ScrollArea>
       </div>
 
       {full?.devices?.length ? (

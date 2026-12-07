@@ -10,6 +10,7 @@ import { Alert } from '@/components/ui/alert'
 import { buttonVariants } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
@@ -97,9 +98,11 @@ function SqlCard({ sql }: { sql: string }) {
         </button>
       </CardHeader>
       <div className="flex flex-col gap-2 rounded-xl bg-card p-3">
-        <pre className="m-0 max-h-[320px] overflow-y-auto rounded-lg bg-[#F6F8F6] p-3 font-mono text-[12.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap text-heading">
-          {sql}
-        </pre>
+        <ScrollArea className="rounded-lg bg-[#F6F8F6] [&>[data-slot=scroll-area-viewport]]:max-h-[320px]">
+          <pre className="m-0 p-3 font-mono text-[12.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap text-heading">
+            {sql}
+          </pre>
+        </ScrollArea>
         <p className="m-0 text-[13px] text-muted-foreground">
           Runs against Floor's telemetry tables, limited to this project's devices.
         </p>

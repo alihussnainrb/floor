@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { Dialog, DialogTitle } from '@/components/ui/dialog'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { homeGroups, projectGroups } from '@/lib/nav'
 import { paths } from '@/lib/paths'
 import { useDevices, useProjects, useSuperAdmin, useUsers } from '@/lib/queries'
@@ -141,49 +142,51 @@ function Results({
   }
   let lastGroup = ''
   return (
-    <div
-      role="listbox"
-      aria-label="Results"
-      id="cp-results"
-      className="max-h-[min(380px,60vh)] overflow-y-auto p-1.5"
-    >
-      {items.map((it, i) => {
-        const head = it.group !== lastGroup
-        lastGroup = it.group
-        return (
-          <div key={it.id}>
-            {head ? (
-              <div className="px-2.5 pt-2 pb-1 text-[13px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
-                {it.group}
-              </div>
-            ) : null}
-            <div
-              id={`cp-${it.id}`}
-              role="option"
-              aria-selected={i === active}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => onPick(it)}
-              className={cn(
-                'flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2',
-                i === active ? 'bg-accent' : '',
-              )}
-            >
-              <span className="min-w-0 truncate">
-                <span className="font-medium text-heading">{it.label}</span>
-                {it.hint ? <span className="text-subtle"> · {it.hint}</span> : null}
-              </span>
-              {it.keys ? (
-                <kbd className="shrink-0 font-mono text-xs text-muted-foreground">{it.keys}</kbd>
-              ) : i === active ? (
-                <span className="shrink-0 font-medium text-accent-foreground" aria-hidden="true">
-                  ↵
-                </span>
+    <ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-[min(380px,60vh)]">
+      <div
+        role="listbox"
+        aria-label="Results"
+        id="cp-results"
+        className="p-1.5"
+      >
+        {items.map((it, i) => {
+          const head = it.group !== lastGroup
+          lastGroup = it.group
+          return (
+            <div key={it.id}>
+              {head ? (
+                <div className="px-2.5 pt-2 pb-1 text-[13px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+                  {it.group}
+                </div>
               ) : null}
+              <div
+                id={`cp-${it.id}`}
+                role="option"
+                aria-selected={i === active}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => onPick(it)}
+                className={cn(
+                  'flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2',
+                  i === active ? 'bg-accent' : '',
+                )}
+              >
+                <span className="min-w-0 truncate">
+                  <span className="font-medium text-heading">{it.label}</span>
+                  {it.hint ? <span className="text-subtle"> · {it.hint}</span> : null}
+                </span>
+                {it.keys ? (
+                  <kbd className="shrink-0 font-mono text-xs text-muted-foreground">{it.keys}</kbd>
+                ) : i === active ? (
+                  <span className="shrink-0 font-medium text-accent-foreground" aria-hidden="true">
+                    ↵
+                  </span>
+                ) : null}
+              </div>
             </div>
-          </div>
-        )
-      })}
-    </div>
+          )
+        })}
+      </div>
+    </ScrollArea>
   )
 }
 

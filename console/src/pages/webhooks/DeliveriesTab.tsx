@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { useConfirm } from '@/components/Confirm'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { toast } from '@/components/ui/toast'
 import { MasterDetail } from '@/components/layout/MasterDetail'
 import { DeliveryBadge, WebhooksHeader, shortUrl } from '@/components/webhooks/shared'
@@ -107,9 +108,11 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
 
       <div>
         <div className="mb-1 text-[14px] font-medium text-heading">Payload</div>
-        <pre className="m-0 max-h-[320px] overflow-auto rounded-lg bg-[#1E2621] px-3 py-2.5 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E4E8E4]">
-          {full ? JSON.stringify(full.body, null, 2) : detail.error ? errorMessage(detail.error) : 'Loading…'}
-        </pre>
+        <ScrollArea className="rounded-lg bg-[#1E2621] [&>[data-slot=scroll-area-viewport]]:max-h-[320px]">
+          <pre className="m-0 px-3 py-2.5 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E4E8E4]">
+            {full ? JSON.stringify(full.body, null, 2) : detail.error ? errorMessage(detail.error) : 'Loading…'}
+          </pre>
+        </ScrollArea>
       </div>
 
       <div>
@@ -117,28 +120,28 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
           {answered ? `Last response · attempt ${d.attempts} of ${MAX_ATTEMPTS}` : 'Last response'}
         </div>
         {answered ? (
-          <pre
+          <ScrollArea
             className={cn(
-              'm-0 max-h-[200px] overflow-auto rounded-lg border px-3 py-2.5 font-mono text-[12px] whitespace-pre-wrap',
-              ok
-                ? 'border-success-border bg-success-bg text-heading'
-                : 'border-destructive-border bg-[#FFFBFA] text-[#7A271A]',
+              'rounded-lg border [&>[data-slot=scroll-area-viewport]]:max-h-[200px]',
+              ok ? 'border-success-border bg-success-bg text-heading' : 'border-destructive-border bg-[#FFFBFA] text-[#7A271A]',
             )}
           >
-            {[
-              [
-                d.last_status_code ? `HTTP ${d.last_status_code}` : d.last_error,
-                d.last_latency_ms !== null && d.last_latency_ms !== undefined
-                  ? `${d.last_latency_ms} ms`
-                  : null,
+            <pre className="m-0 px-3 py-2.5 font-mono text-[12px] break-all whitespace-pre-wrap">
+              {[
+                [
+                  d.last_status_code ? `HTTP ${d.last_status_code}` : d.last_error,
+                  d.last_latency_ms !== null && d.last_latency_ms !== undefined
+                    ? `${d.last_latency_ms} ms`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+                full?.last_response || null,
               ]
                 .filter(Boolean)
-                .join(' · '),
-              full?.last_response || null,
-            ]
-              .filter(Boolean)
-              .join('\n')}
-          </pre>
+                .join('\n')}
+            </pre>
+          </ScrollArea>
         ) : (
           <p className="m-0 text-[14px] text-muted-foreground">Not sent yet.</p>
         )}

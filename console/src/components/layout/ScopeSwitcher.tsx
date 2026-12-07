@@ -4,6 +4,7 @@ import { type ReactElement, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 
 import { FloorMark } from '@/components/brand/FloorLogo'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Project } from '@/lib/api'
 import { projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
@@ -120,30 +121,32 @@ export function ScopeSwitcher({
               {q ? 'No project matches.' : 'No projects yet.'}
             </p>
           ) : null}
-          <div className="flex max-h-[50vh] flex-col gap-0.5 overflow-y-auto">
-            {list.map((p) => {
-              const here = p.slug === project?.slug
-              return (
-                <Link
-                  key={p.slug}
-                  to={switchTarget(pathname, p.slug)}
-                  onClick={() => setOpen(false)}
-                  aria-current={here ? 'true' : undefined}
-                  className={cn(
-                    'flex min-h-[52px] items-center gap-3 rounded-[10px] px-2.5 py-2 text-heading no-underline hover:bg-muted',
-                    here && 'bg-accent',
-                  )}
-                >
-                  <ProjectDot slug={p.slug} color={p.color} />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[15px] font-medium">{p.name}</span>
-                    <span className="truncate text-[13px] text-muted-foreground">{p.hostnames[0] ?? p.slug}</span>
-                  </span>
-                  {here ? <CheckIcon className="size-4 text-primary" aria-hidden="true" /> : null}
-                </Link>
-              )
-            })}
-          </div>
+          <ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-[50vh]">
+            <div className="flex flex-col gap-0.5">
+              {list.map((p) => {
+                const here = p.slug === project?.slug
+                return (
+                  <Link
+                    key={p.slug}
+                    to={switchTarget(pathname, p.slug)}
+                    onClick={() => setOpen(false)}
+                    aria-current={here ? 'true' : undefined}
+                    className={cn(
+                      'flex min-h-[52px] items-center gap-3 rounded-[10px] px-2.5 py-2 text-heading no-underline hover:bg-muted',
+                      here && 'bg-accent',
+                    )}
+                  >
+                    <ProjectDot slug={p.slug} color={p.color} />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-[15px] font-medium">{p.name}</span>
+                      <span className="truncate text-[13px] text-muted-foreground">{p.hostnames[0] ?? p.slug}</span>
+                    </span>
+                    {here ? <CheckIcon className="size-4 text-primary" aria-hidden="true" /> : null}
+                  </Link>
+                )
+              })}
+            </div>
+          </ScrollArea>
           <Link
             to={paths.newProject}
             onClick={() => setOpen(false)}

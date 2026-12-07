@@ -6,6 +6,7 @@ import { Link } from 'react-router'
 import { ProjectDot } from '@/components/layout/ScopeSwitcher'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
 import type { GithubAccount, GithubRepository } from '@/lib/api'
 import { errorMessage } from '@/lib/api'
@@ -92,54 +93,56 @@ function Repos({
           className="h-full border-0 bg-transparent px-0 py-0 outline-none focus-visible:outline-none"
         />
       </label>
-      <div className="flex max-h-[440px] flex-col gap-1 overflow-y-auto">
-        {free.length ? (
-          <RadioGroup.Root
-            aria-label="Repository"
-            value={picked && picked.links.length === 0 ? picked.full_name : ''}
-            onValueChange={(v) => {
-              const r = account.repositories.find((x) => x.full_name === v)
-              if (r) onPick(r)
-            }}
-            className="flex flex-col gap-1"
-          >
-            {free.map((r) => (
-              <RadioGroup.Item
-                key={r.full_name}
-                value={r.full_name}
-                className={cn(
-                  'group flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-[12px] border border-transparent px-3 py-2.5 text-left hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-                  'data-[state=checked]:border-brand data-[state=checked]:bg-accent',
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className="flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-[#B4BEC6] group-data-[state=checked]:border-brand"
+      <ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-[440px]">
+        <div className="flex flex-col gap-1">
+          {free.length ? (
+            <RadioGroup.Root
+              aria-label="Repository"
+              value={picked && picked.links.length === 0 ? picked.full_name : ''}
+              onValueChange={(v) => {
+                const r = account.repositories.find((x) => x.full_name === v)
+                if (r) onPick(r)
+              }}
+              className="flex flex-col gap-1"
+            >
+              {free.map((r) => (
+                <RadioGroup.Item
+                  key={r.full_name}
+                  value={r.full_name}
+                  className={cn(
+                    'group flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-[12px] border border-transparent px-3 py-2.5 text-left hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                    'data-[state=checked]:border-brand data-[state=checked]:bg-accent',
+                  )}
                 >
-                  <RadioGroup.Indicator className="size-2 rounded-full bg-brand" />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="flex items-center gap-1.5 text-[15px] font-medium text-ink">
-                    <span className="truncate">{r.full_name.split('/')[1]}</span>
-                    {r.private ? <LockIcon className="size-3 shrink-0 text-subtle" aria-hidden="true" /> : null}
+                  <span
+                    aria-hidden="true"
+                    className="flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-[#B4BEC6] group-data-[state=checked]:border-brand"
+                  >
+                    <RadioGroup.Indicator className="size-2 rounded-full bg-brand" />
                   </span>
-                  <span className="text-[13px] text-subtle">{pushed(r)}</span>
-                </span>
-              </RadioGroup.Item>
-            ))}
-          </RadioGroup.Root>
-        ) : null}
-        {taken.length ? (
-          <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Already in a project">
-            {taken.map((r) => (
-              <Taken key={r.full_name} repo={r} />
-            ))}
-          </ul>
-        ) : null}
-        {shown.length === 0 ? (
-          <p className="m-0 px-3 py-2.5 text-[14px] text-subtle">No repository matches “{search.trim()}”.</p>
-        ) : null}
-      </div>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="flex items-center gap-1.5 text-[15px] font-medium text-ink">
+                      <span className="truncate">{r.full_name.split('/')[1]}</span>
+                      {r.private ? <LockIcon className="size-3 shrink-0 text-subtle" aria-hidden="true" /> : null}
+                    </span>
+                    <span className="text-[13px] text-subtle">{pushed(r)}</span>
+                  </span>
+                </RadioGroup.Item>
+              ))}
+            </RadioGroup.Root>
+          ) : null}
+          {taken.length ? (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Already in a project">
+              {taken.map((r) => (
+                <Taken key={r.full_name} repo={r} />
+              ))}
+            </ul>
+          ) : null}
+          {shown.length === 0 ? (
+            <p className="m-0 px-3 py-2.5 text-[14px] text-subtle">No repository matches “{search.trim()}”.</p>
+          ) : null}
+        </div>
+      </ScrollArea>
     </>
   )
 }

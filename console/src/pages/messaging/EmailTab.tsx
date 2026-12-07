@@ -24,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type DnsRecord, type EmailDomain, type EmailSender, errorMessage } from '@/lib/api'
@@ -281,7 +282,7 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           <Button type="submit" variant="secondary" disabled={!valid || add.isPending}>Suppress</Button>
         </form>
         {add.error || remove.error ? <Alert tone="danger">{errorMessage(add.error ?? remove.error)}</Alert> : null}
-        <div className="max-h-[320px] overflow-y-auto">
+        <ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-[320px]">
           {list.data?.length ? (
             <ul className="m-0 list-none p-0 text-[14px]">
               {list.data.map((s) => (
@@ -303,7 +304,7 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           ) : (
             <p className="m-0 text-[14px] text-subtle">{list.isLoading ? 'Loading…' : 'No suppressed addresses.'}</p>
           )}
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )

@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { api, type BlobPrefix, type BlobRule, errorMessage } from '@/lib/api'
 import { useBlobObjects, useDeleteBlob, useSetBlobRules } from '@/lib/queries'
 import { formatBytes, formatWhen } from '@/lib/utils'
@@ -89,7 +90,7 @@ export function BlobBrowserDialog({
             {error}
           </p>
         ) : null}
-        <div className="max-h-96 min-h-48 overflow-y-auto rounded-md border border-border">
+        <ScrollArea className="min-h-48 rounded-md border border-border [&>[data-slot=scroll-area-viewport]]:max-h-96">
           {objects.error ? (
             <p className="m-0 p-3 text-destructive">{errorMessage(objects.error)}</p>
           ) : objects.isPending ? (
@@ -139,7 +140,7 @@ export function BlobBrowserDialog({
               ) : null}
             </ul>
           )}
-        </div>
+        </ScrollArea>
         <DialogFooter>
           <Button onClick={() => close(false)}>Done</Button>
         </DialogFooter>
