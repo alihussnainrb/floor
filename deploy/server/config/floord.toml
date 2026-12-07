@@ -33,7 +33,8 @@ mqtt_upstream = "127.0.0.1:1883"
 trusted_proxies = ["cloudflare"]
 
 [gateway.acme]
-contact = ["mailto:ops@inlights.ai"]
+# Let's Encrypt's notices about the certificates: `floor server install` sets the super admin.
+contact = []
 
 # Framework backends connect here (docs/engine.md).
 [engine]

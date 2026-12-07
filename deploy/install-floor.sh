@@ -1,9 +1,11 @@
 #!/bin/sh
-# Installs (or upgrades) the floor CLI, for Linux (x86_64, aarch64; glibc 2.35+) and macOS
-# (Apple silicon). Windows: install.ps1. floord serves this script at /install.sh:
+# Floor's one installer: the floor CLI, for Linux (x86_64, aarch64; glibc 2.35+) and macOS
+# (Apple silicon), and with --server a whole Floor server on this machine (`floor server
+# install`). Windows: install.ps1. Floor's site serves this script at /install.sh (floord too):
 #
-#   curl -fsSL https://floor.inlights.ai/install.sh | sh
-#   curl -fsSL https://floor.inlights.ai/install.sh | sh -s -- --version 0.2.0
+#   curl -fsSL https://floor.yarrel.com/install.sh | sh
+#   curl -fsSL https://floor.yarrel.com/install.sh | sh -s -- --version 0.2.0
+#   curl -fsSL https://floor.yarrel.com/install.sh | sh -s -- --server     # then sets up a server
 #
 # It downloads the build for this machine from Floor's packages (/packages/binaries/floor/, no
 # sign-in needed), checks it against the version's SHA256SUMS and puts `floor` in ~/.local/bin,
@@ -15,6 +17,9 @@
 #   --from DIR                               install from a folder holding a version's files
 #                                            (the archive and SHA256SUMS) instead of Floor
 #   --no-modify-path   FLOOR_NO_MODIFY_PATH  (any value) leave shell profiles alone
+#   --server [ARGS]                          then run `floor server install ARGS` (every
+#                                            option after --server is its), which asks for
+#                                            what the server needs and uses sudo
 #                      FLOOR_URL             the Floor to download from
 set -eu
 
@@ -24,6 +29,7 @@ version="${FLOOR_VERSION:-}"
 dir="${FLOOR_INSTALL_DIR:-${HOME:?}/.local/bin}"
 from=""
 modify_path=1
+server=0
 [ -z "${FLOOR_NO_MODIFY_PATH:-}" ] || modify_path=0
 
 say() { printf 'floor-install: %s\n' "$*" >&2; }
@@ -38,6 +44,7 @@ while [ $# -gt 0 ]; do
     --from) from="${2:?--from needs a folder}"; shift 2 ;;
     --from=*) from="${1#*=}"; shift ;;
     --no-modify-path) modify_path=0; shift ;;
+    --server) server=1; shift; break ;;
     -h | --help) sed -n '2,/^set -eu/p' "$0" 2>/dev/null | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
   esac
@@ -127,30 +134,41 @@ mv -f "$dir/.floor.new" "$dir/floor"
 say "installed $("$dir/floor" --version 2>/dev/null || echo "floor $version") to $dir/floor"
 
 # On the PATH?
-case ":$PATH:" in
-  *":$dir:"*) exit 0 ;;
-esac
-if [ "$modify_path" = 0 ]; then
-  say "$dir isn't on your PATH; add it to use floor by name"
-  exit 0
+add_to_path() {
+  case ":$PATH:" in
+    *":$dir:"*) return 0 ;;
+  esac
+  if [ "$modify_path" = 0 ]; then
+    say "$dir isn't on your PATH; add it to use floor by name"
+    return 0
+  fi
+  case "$dir" in
+    "$HOME"/*) shown="\$HOME/${dir#"$HOME"/}" ;;
+    *) shown="$dir" ;;
+  esac
+  case "${SHELL:-}" in
+    */zsh) profile="${ZDOTDIR:-$HOME}/.zshrc"; line="export PATH=\"$shown:\$PATH\"" ;;
+    */bash)
+      if [ "$os" = Darwin ]; then profile="$HOME/.bash_profile"; else profile="$HOME/.bashrc"; fi
+      line="export PATH=\"$shown:\$PATH\"" ;;
+    */fish) profile="$HOME/.config/fish/conf.d/floor.fish"; line="fish_add_path \"$dir\"" ;;
+    *) profile="$HOME/.profile"; line="export PATH=\"$shown:\$PATH\"" ;;
+  esac
+  if [ -f "$profile" ] && grep -qF "$line" "$profile"; then
+    :
+  else
+    mkdir -p "$(dirname "$profile")"
+    printf '\n# floor CLI\n%s\n' "$line" >> "$profile"
+    say "added $dir to the PATH in $profile"
+  fi
+  say "open a new shell (or run: $line) to use floor"
+}
+add_to_path
+
+# A server: floor sets it up, asking on the terminal (this script itself came in on standard input).
+if [ "$server" = 1 ]; then
+  if (: </dev/tty) 2>/dev/null; then
+    exec "$dir/floor" server install "$@" </dev/tty
+  fi
+  exec "$dir/floor" server install "$@"
 fi
-case "$dir" in
-  "$HOME"/*) shown="\$HOME/${dir#"$HOME"/}" ;;
-  *) shown="$dir" ;;
-esac
-case "${SHELL:-}" in
-  */zsh) profile="${ZDOTDIR:-$HOME}/.zshrc"; line="export PATH=\"$shown:\$PATH\"" ;;
-  */bash)
-    if [ "$os" = Darwin ]; then profile="$HOME/.bash_profile"; else profile="$HOME/.bashrc"; fi
-    line="export PATH=\"$shown:\$PATH\"" ;;
-  */fish) profile="$HOME/.config/fish/conf.d/floor.fish"; line="fish_add_path \"$dir\"" ;;
-  *) profile="$HOME/.profile"; line="export PATH=\"$shown:\$PATH\"" ;;
-esac
-if [ -f "$profile" ] && grep -qF "$line" "$profile"; then
-  :
-else
-  mkdir -p "$(dirname "$profile")"
-  printf '\n# floor CLI\n%s\n' "$line" >> "$profile"
-  say "added $dir to the PATH in $profile"
-fi
-say "open a new shell (or run: $line) to use floor"

@@ -12,7 +12,7 @@ import { useAuth } from '@/lib/auth'
 import { passkeyError, passkeysSupported, signInWithPasskey, usedPasskeyHere } from '@/lib/passkeys'
 import { cn } from '@/lib/utils'
 
-type Mode = 'choose' | 'sent' | 'finishing' | 'password' | 'token'
+type Mode = 'password' | 'link' | 'sent' | 'finishing' | 'token'
 
 const REMEMBER = 'floor.signin.remember'
 const FROM = 'floor.signin.from'
@@ -94,7 +94,7 @@ export function Login() {
   const location = useLocation()
   const methods = useQuery({ queryKey: ['auth', 'methods'], queryFn: api.signInMethods, staleTime: 60_000 })
   const [hash] = useState(readHash)
-  const [mode, setMode] = useState<Mode>(() => (hash.link || hash.github ? 'finishing' : 'choose'))
+  const [mode, setMode] = useState<Mode>(() => (hash.link || hash.github ? 'finishing' : 'password'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [adminToken, setAdminToken] = useState('')
@@ -127,7 +127,7 @@ export function Login() {
       (res) => done(res, keep),
       (err) => {
         setError(errorMessage(err))
-        setMode('choose')
+        setMode('password')
       },
     )
     // Once, on arrival.
@@ -218,18 +218,13 @@ export function Login() {
     }
   }
 
+  // Email and password always; the rest only once this Floor has them set up (passkeys turned
+  // on, email it can send, a GitHub app).
   const m = methods.data
-  const canPasskey = passkeysSupported() && m?.passkey !== false
+  const canPasskey = passkeysSupported() && m?.passkey === true
   const canLink = !!m?.email_link
   const canGithub = !!m?.github
-  const intro =
-    canPasskey && canLink
-      ? "Use the passkey on this device, or we'll email you a link that works for 15 minutes."
-      : canPasskey
-        ? 'Use the passkey on this device, or your email and password.'
-        : canLink
-          ? "We'll email you a link that works for 15 minutes."
-          : 'Use your Floor operator account.'
+  const others = canPasskey || canLink || canGithub
 
   const alert = error ? (
     <p className="m-0 text-[14px] text-destructive" role="alert">
@@ -259,7 +254,7 @@ export function Login() {
       </span>
       <span>For Floor super admins and invited members only</span>
       <span>
-        Lost your passkey? <span className="text-foreground">Ask a Floor owner for a new invite</span>
+        Locked out? <span className="text-foreground">Ask a super admin to reset your password</span>
       </span>
     </>
   )
@@ -287,14 +282,14 @@ export function Login() {
             link to sign in is on its way. It works once, in the next 15 minutes, in any browser.
           </p>
         </div>
-        <Button variant="ghost" className={cn(big, 'min-h-11 bg-active hover:bg-border')} onClick={switchTo('choose')}>
+        <Button variant="ghost" className={cn(big, 'min-h-11 bg-active hover:bg-border')} onClick={switchTo('password')}>
           Use another way
         </Button>
       </AuthLayout>
     )
   }
 
-  if (mode === 'password' || mode === 'token') {
+  if (mode !== 'link') {
     return (
       <AuthLayout logo footer={footer}>
         <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
@@ -341,12 +336,37 @@ export function Login() {
           {alert}
           {remembered}
           <Button type="submit" className={cn(big, 'min-h-12')} disabled={!!busy}>
-            {busy ? 'Signing in…' : 'Sign in'}
+            {busy === 'password' ? 'Signing in…' : 'Sign in'}
           </Button>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider pt-4">
-            <button type="button" className={linkButton} onClick={switchTo('choose')}>
-              Other ways to sign in
-            </button>
+          {mode === 'password' && others ? (
+            <>
+              <Or />
+              {canPasskey ? (
+                <div className="flex flex-col gap-2">
+                  <Button type="button" variant="ghost" className={cn(big, 'min-h-11 bg-active hover:bg-border')} onClick={passkey} disabled={!!busy}>
+                    <PasskeyIcon />
+                    {busy === 'passkey' ? 'Waiting for your passkey…' : 'Sign in with a passkey'}
+                  </Button>
+                  {usedPasskeyHere() ? (
+                    <span className="text-center text-[13px] text-muted-foreground">You used a passkey on this device last time.</span>
+                  ) : null}
+                </div>
+              ) : null}
+              {canLink ? (
+                <Button type="button" variant="ghost" className={cn(big, 'min-h-11 bg-active hover:bg-border')} onClick={switchTo('link')} disabled={!!busy}>
+                  <MailIcon />
+                  Email me a link
+                </Button>
+              ) : null}
+              {canGithub ? (
+                <Button type="button" variant="ghost" className={cn(big, 'min-h-11 border border-input hover:bg-inner')} onClick={github} disabled={!!busy}>
+                  <GitIcon />
+                  {busy === 'github' ? 'Going to GitHub…' : 'Continue with GitHub'}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-divider pt-4">
             <button type="button" className={linkButton} onClick={switchTo(mode === 'password' ? 'token' : 'password')}>
               {mode === 'password' ? 'Use the admin token' : 'Use a password'}
             </button>
@@ -358,61 +378,36 @@ export function Login() {
 
   return (
     <AuthLayout logo footer={footer}>
-      <div className="flex flex-col gap-1.5">
-        <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">Sign in to Floor</h1>
-        <p className="m-0 text-[14px] text-subtle">{intro}</p>
-      </div>
-
-      {canPasskey ? (
-        <div className="flex flex-col gap-2">
-          <Button className={cn(big, 'min-h-12')} onClick={passkey} disabled={!!busy}>
-            <PasskeyIcon />
-            {busy === 'passkey' ? 'Waiting for your passkey…' : 'Continue with passkey'}
-          </Button>
-          {usedPasskeyHere() ? (
-            <span className="text-center text-[13px] text-muted-foreground">You used a passkey on this device last time.</span>
-          ) : null}
+      <form onSubmit={emailLink} className="flex flex-col gap-5" noValidate>
+        <div className="flex flex-col gap-1.5">
+          <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">Sign in to Floor</h1>
+          <p className="m-0 text-[14px] text-subtle">We'll email you a link that works once, for 15 minutes.</p>
         </div>
-      ) : null}
-
-      {canPasskey && (canLink || canGithub) ? <Or /> : null}
-
-      {canLink ? (
-        <form onSubmit={emailLink} className="flex flex-col gap-3" noValidate>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="signin-email">Work email</Label>
-            <Input
-              id="signin-email"
-              type="email"
-              autoComplete="email"
-              placeholder="you@company.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="h-11 rounded-[16px] bg-inner text-[15px]"
-            />
-          </div>
-          <Button type="submit" variant="ghost" className={cn(big, 'min-h-11 bg-active hover:bg-border')} disabled={!!busy}>
-            <MailIcon />
-            {busy === 'link' ? 'Sending…' : 'Email me a link'}
-          </Button>
-        </form>
-      ) : null}
-
-      {canGithub ? (
-        <Button variant="ghost" className={cn(big, 'min-h-11 border border-input hover:bg-inner')} onClick={github} disabled={!!busy}>
-          <GitIcon />
-          {busy === 'github' ? 'Going to GitHub…' : 'Continue with GitHub'}
-        </Button>
-      ) : null}
-
-      {alert}
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider pt-4">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="signin-email">Work email</Label>
+          <Input
+            id="signin-email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@company.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="h-11 rounded-[16px] bg-inner text-[15px]"
+            autoFocus
+          />
+        </div>
+        {alert}
         {remembered}
-        <button type="button" className={linkButton} onClick={switchTo('password')}>
-          Use a password
-        </button>
-      </div>
+        <Button type="submit" className={cn(big, 'min-h-12')} disabled={!!busy}>
+          <MailIcon />
+          {busy === 'link' ? 'Sending…' : 'Email me a link'}
+        </Button>
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-divider pt-4">
+          <button type="button" className={linkButton} onClick={switchTo('password')}>
+            Use a password
+          </button>
+        </div>
+      </form>
     </AuthLayout>
   )
 }

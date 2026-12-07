@@ -12,8 +12,7 @@ Floor's code is public, so its packages go where everyone else's do:
 
 Only built programs stay on Floor, so `curl -fsSL https://usefloor.dev/install.sh | sh` works on a
 new machine with nothing else set up. floord's releases go there too, next to the GitHub
-release that `deploy/install-server.sh` downloads from by default (`FLOOR_URL` points it at a
-Floor's packages instead). floord used to host Cargo and npm registries too; they
+release that `floor server install` downloads from. floord used to host Cargo and npm registries too; they
 were removed on 2026-12-05 (migration `20261205000005`), with what they held.
 
 **Floor in Rust is one crate**, as Next.js is `next`. On crates.io it's `usefloor` (`floor`

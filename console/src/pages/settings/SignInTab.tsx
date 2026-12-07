@@ -86,6 +86,7 @@ export function SignInTab() {
   const confirm = useConfirm()
   const [adding, setAdding] = useState(false)
   const supported = passkeysSupported()
+  const passkeysOn = methods.data?.passkey === true
 
   function remove(p: Passkey) {
     void confirm({
@@ -111,16 +112,18 @@ export function SignInTab() {
               Sign in with your device’s PIN, fingerprint or face instead of a password. Each one works only on this Floor.
             </CardDescription>
           </div>
-          <Button onClick={() => setAdding(true)} disabled={!isUser || !supported} aria-describedby={isUser && supported ? undefined : 'pk-why'}>
+          <Button onClick={() => setAdding(true)} disabled={!isUser || !supported || !passkeysOn} aria-describedby={isUser && supported && passkeysOn ? undefined : 'pk-why'}>
             <PlusIcon className="size-4" aria-hidden="true" />
             Add a passkey
           </Button>
         </CardHeader>
-        {me.data && (!isUser || !supported) ? (
+        {me.data && methods.data && (!isUser || !supported || !passkeysOn) ? (
           <p id="pk-why" className="m-0 px-5 pb-3 text-[14px] text-muted-foreground">
-            {!isUser
-              ? 'Passkeys belong to an account: sign in with your own to add one. The admin token belongs to no one.'
-              : 'This browser can’t make passkeys.'}
+            {!passkeysOn
+              ? 'Passkeys are off on this Floor. A super admin turns them on with passkeys = true under [sign_in] in floord.toml.'
+              : !isUser
+                ? 'Passkeys belong to an account: sign in with your own to add one. The admin token belongs to no one.'
+                : 'This browser can’t make passkeys.'}
           </p>
         ) : null}
         {!isUser ? null : passkeys.isPending ? (

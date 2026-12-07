@@ -432,7 +432,7 @@ pub async fn templates(client: &Client, cmd: TemplatesCmd, json: bool) -> anyhow
     Ok(())
 }
 
-fn print_domain(d: &EmailDomain) {
+pub(crate) fn print_domain(d: &EmailDomain) {
     println!(
         "{} ({}) · SPF {} · DKIM {} · DMARC {}{}",
         d.domain,
@@ -453,7 +453,7 @@ fn print_domain(d: &EmailDomain) {
     }
 }
 
-async fn domain_id(client: &Client, domain: &str) -> anyhow::Result<uuid::Uuid> {
+pub(crate) async fn domain_id(client: &Client, domain: &str) -> anyhow::Result<uuid::Uuid> {
     let o: EmailOverview = client.get("/v1/email").await?;
     o.domains
         .iter()

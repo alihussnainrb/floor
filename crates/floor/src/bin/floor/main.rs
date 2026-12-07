@@ -16,6 +16,7 @@ mod providers;
 mod push;
 mod realtime;
 mod releases;
+mod server;
 mod settings;
 mod storage;
 mod tokens;
@@ -184,6 +185,10 @@ enum Command {
     /// Ask hosted models, read text in images, and see AI use and limits.
     #[command(subcommand)]
     Ai(AiCmd),
+    /// Floor on your own server: `floor server install` sets it up (asking for what it needs),
+    /// `upgrade` moves it to a newer release, `status` shows what runs.
+    #[command(subcommand)]
+    Server(server::ServerCmd),
     /// Make a backend on the Floor framework, or add a route, job or MQTT handler to one.
     New(dev::NewArgs),
     /// Run the backend in this folder against Floor: rebuild, restart and regenerate its
@@ -270,6 +275,10 @@ async fn main() {
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
+    // The server's own commands use no saved sign-in (they often run as root).
+    if let Command::Server(cmd) = cli.command {
+        return server::server(cmd).await;
+    }
     let saved = Credentials::load()?;
     let endpoint = cli
         .endpoint
@@ -308,7 +317,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Login { .. } => unreachable!(),
         Command::Whoami => identity::whoami(&client, cli.json).await,
         Command::Tokens(cmd) => tokens::tokens(&client, cmd, cli.json).await,
-        Command::Mcp(_) | Command::New(_) | Command::Prepare(_) | Command::Test(_) => {
+        Command::Mcp(_)
+        | Command::Server(_)
+        | Command::New(_)
+        | Command::Prepare(_)
+        | Command::Test(_) => {
             unreachable!()
         }
         Command::Dev(args) => dev::dev(&client, &endpoint, args).await,

@@ -559,6 +559,7 @@ fn sign_in_config(cfg: &Config) -> floor_identity::signin::SignInConfig {
             c.origins.push(o);
         }
     }
+    c.passkeys = cfg.sign_in.passkeys;
     if let Some(rp) = &cfg.sign_in.passkey_rp_id {
         c.rp_id = rp.clone();
     }

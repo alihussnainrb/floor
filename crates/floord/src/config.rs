@@ -52,11 +52,15 @@ pub struct Config {
     pub log: LogConfig,
 }
 
-/// Passkeys need nothing set when the console runs at `server.public_url`. A link by email
-/// needs `[notify] smtp_url` and a Floor-wide email sender.
+/// Email and password always work. The rest is off until set up: passkeys with `passkeys =
+/// true` (nothing else needed when the console runs at `server.public_url`), a link by email
+/// once `[notify] smtp_url` and a Floor-wide email sender are set, GitHub with `[sign_in.github]`.
+/// `floor server install` asks for each.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct SignInSection {
+    /// Let operators add passkeys and sign in with them. Off by default.
+    pub passkeys: bool,
     /// The passkeys' hostname. Default: `server.public_url`'s. Changing it means everyone adds
     /// their passkeys again.
     pub passkey_rp_id: Option<String>,

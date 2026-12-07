@@ -40,8 +40,13 @@ impl Mailer for Outbox {
 }
 
 fn app(db: PgPool, outbox: Arc<Outbox>, github: Option<String>) -> Router {
+    app_with(db, outbox, github, true)
+}
+
+fn app_with(db: PgPool, outbox: Arc<Outbox>, github: Option<String>, passkeys: bool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let mut config = SignInConfig::for_issuer(ISSUER);
+    config.passkeys = passkeys;
     config.github = github.map(|url| GithubSignIn {
         client_id: "gh-client".into(),
         client_secret: "gh-secret".into(),
@@ -284,6 +289,33 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
         ev.iter()
             .any(|(k, d)| k == "signed_in" && d.contains("link by email"))
     );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn passkeys_stay_off_until_turned_on(db: PgPool) {
+    let app = app_with(db, Arc::new(Outbox::default()), None, false);
+    seed(&app, "ayesha@example.com", true).await;
+    let r = call(&app, Method::GET, "/auth/methods", None, Value::Null).await;
+    assert_eq!(r.json["passkey"], false);
+    let r = call(
+        &app,
+        Method::POST,
+        "/auth/passkey/options",
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.json);
+    let session = password_session(&app, "ayesha@example.com").await;
+    let r = call(
+        &app,
+        Method::POST,
+        "/auth/passkeys/options",
+        Some(&session),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.json);
 }
 
 // --- passkeys: a software authenticator ---------------------------------------------------

@@ -1,9 +1,11 @@
-//! More ways for operators to sign in to the console, beside email and password:
+//! More ways for operators to sign in to the console, beside email and password, each off
+//! until it's set up (a self-hosted Floor signs in with email and password alone):
 //!
-//! - **Passkeys.** An operator adds one from their account (it's discoverable, so signing in
+//! - **Passkeys**, once `[sign_in] passkeys = true`. An operator adds one from their account (it's discoverable, so signing in
 //!   needs no email), then signs in with the device's PIN or biometrics. Checked by
 //!   [`crate::webauthn`].
-//! - **A link by email.** It works once, for 15 minutes. Unknown addresses get the same answer
+//! - **A link by email**, once Floor can send email (`[notify] smtp_url` and a Floor-wide
+//!   sender). It works once, for 15 minutes. Unknown addresses get the same answer
 //!   as known ones, and no email.
 //! - **GitHub.** An OAuth app (`[sign_in.github]`). The first time, the GitHub account is
 //!   linked to the operator whose email matches one of its verified emails; after that, the
@@ -54,6 +56,8 @@ pub struct SignInConfig {
     /// Where the console runs (`https://usefloor.dev`): passkeys are accepted from these
     /// pages only, and emailed links and GitHub send people back to them.
     pub origins: Vec<String>,
+    /// Passkeys may be added and used. Off unless the server says so.
+    pub passkeys: bool,
     pub github: Option<GithubSignIn>,
 }
 
@@ -70,12 +74,14 @@ pub struct GithubSignIn {
 }
 
 impl SignInConfig {
-    /// Passkeys on the issuer's hostname, the console at the issuer, no GitHub.
+    /// The console at the issuer, passkeys (when turned on) on its hostname; no passkeys, no
+    /// GitHub.
     pub fn for_issuer(issuer: &str) -> Self {
         let origin = origin_of(issuer);
         Self {
             rp_id: hostname(&origin),
             origins: vec![origin],
+            passkeys: false,
             github: None,
         }
     }
@@ -265,7 +271,7 @@ async fn methods(State(s): State<IdentityState>) -> Json<Methods> {
     };
     Json(Methods {
         password: true,
-        passkey: true,
+        passkey: s.sign_in.passkeys,
         email_link,
         github: s.sign_in.github.is_some(),
     })
@@ -416,10 +422,22 @@ fn party(s: &IdentityState) -> Party<'_> {
 }
 
 /// `PublicKeyCredentialRequestOptions`, with binary fields as base64url.
+/// Passkeys are turned on for this Floor.
+fn passkeys_on(s: &IdentityState) -> Result<()> {
+    if s.sign_in.passkeys {
+        Ok(())
+    } else {
+        Err(Error::invalid(
+            "passkeys are off on this Floor: sign in with your email and password",
+        ))
+    }
+}
+
 async fn passkey_options(
     State(s): State<IdentityState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
+    passkeys_on(&s)?;
     if let Some(ip) = crate::http::client_address(&headers) {
         s.limiter
             .begin(&format!("prompt:{ip}"), PROMPTS_PER_WINDOW)?;
@@ -469,6 +487,7 @@ async fn passkey_sign_in(
     headers: &HeaderMap,
     body: PasskeyLogin,
 ) -> Result<(String, LoginResponse)> {
+    passkeys_on(s)?;
     throttle_address(s, headers)?;
     let unb = |v: &str| unb64(v).map_err(Error::invalid);
     let client_data = unb(&body.client_data_json)?;
@@ -587,6 +606,7 @@ async fn passkey_creation(
     State(s): State<IdentityState>,
     Extension(p): Extension<Principal>,
 ) -> Result<Json<Value>> {
+    passkeys_on(&s)?;
     let (user_id, email) = session_operator(&p)?;
     let user = users::get(&s.db, user_id).await?;
     let existing: Vec<(Vec<u8>, Vec<String>)> = sqlx::query_as(
@@ -643,6 +663,7 @@ async fn add_passkey(
     Extension(p): Extension<Principal>,
     Json(body): Json<AddPasskey>,
 ) -> Result<(StatusCode, Json<Passkey>)> {
+    passkeys_on(&s)?;
     let (user_id, email) = session_operator(&p)?;
     let unb = |v: &str| unb64(v).map_err(Error::invalid);
     let client_data = unb(&body.client_data_json)?;

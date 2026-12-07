@@ -22,9 +22,10 @@ Directory `site/app` (and "Include files outside the Root Directory" on, since t
 - serves Next's assets, which pages ask for under `/docs/_next`;
 - sends `/login`, `/new` and `/onboard` to the Floor host, where the console is.
 
-It also serves Floor's server installer at `/install-server.sh` (`curl -fsSL
-https://floor.yarrel.com/install-server.sh | sudo bash`): `app/install-server.sh/route.ts` writes
-`deploy/install-server.sh` into the export at build time.
+It also serves Floor's one installer at `/install.sh` (`curl -fsSL https://floor.yarrel.com/install.sh
+| sh`, with `-s -- --server` for a whole server through `floor server install`) and the Windows one
+at `/install.ps1`: `app/install.sh/route.ts` and `app/install.ps1/route.ts` write
+`deploy/install-floor.sh` and `.ps1` into the export at build time.
 
 The early-access form (`components/landing/early-access.tsx`) posts straight to the Floor host's
 API (`FLOOR_ORIGIN` in `data.ts`), which lets any site send it.
