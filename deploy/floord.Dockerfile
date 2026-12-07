@@ -15,6 +15,8 @@ WORKDIR /site/app
 COPY site/app/package.json site/app/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY site/ /site/
+# The server installer the site serves at /install-server.sh (app/install-server.sh/route.ts).
+COPY deploy/install-server.sh /deploy/install-server.sh
 RUN bun run build
 
 FROM rust:1.99-slim-trixie AS build
