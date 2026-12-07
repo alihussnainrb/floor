@@ -7,9 +7,8 @@
 #
 #   FLOOR_HOST   floord's public hostname (server.public_url).
 #                Needed the first time; later runs read it from /etc/floor/floord.toml.
-#   FLOORD_BIN, CONSOLE_DIR, DOCS_DIR
-#                install or upgrade floord, the console and the docs site (optional). DOCS_DIR
-#                defaults to the release's docs/ when install.sh runs from a release.
+#   FLOORD_BIN, CONSOLE_DIR
+#                install or upgrade floord and the console (optional).
 #   PUBLIC_IP    what WebRTC viewers reach MediaMTX at (default: this machine's public address).
 #   FLOOR_UPGRADE=1
 #                only floord, the console and floord's unit: what a deploy changes. floord is
@@ -60,16 +59,8 @@ install_floord() {
         [ -d /usr/share/floor/console ] && mv /usr/share/floor/console /usr/share/floor/console.prev
         mv /usr/share/floor/console.new /usr/share/floor/console
     fi
-    # The docs site (site/app/out), served at /docs: a release carries it next to the console.
-    local docs="${DOCS_DIR:-}"
-    if [ -z "$docs" ] && [ -f "$here/../../docs/docs.html" ]; then docs="$here/../../docs"; fi
-    if [ -n "$docs" ] && [ -f "$docs/docs.html" ]; then
-        rm -rf /usr/share/floor/docs.new
-        cp -r "$docs" /usr/share/floor/docs.new
-        rm -rf /usr/share/floor/docs.prev
-        [ -d /usr/share/floor/docs ] && mv /usr/share/floor/docs /usr/share/floor/docs.prev
-        mv /usr/share/floor/docs.new /usr/share/floor/docs
-    fi
+    # floord serves no docs (they're on Floor's own site): the folder earlier releases put here goes.
+    rm -rf /usr/share/floor/docs /usr/share/floor/docs.prev /usr/share/floor/docs.new
     install -m 0644 "$here/systemd/floord.service" /etc/systemd/system/floord.service
     install -m 0755 "$here/floor-deploy" /usr/local/sbin/floor-deploy
     # Apps: each deployment a sandboxed floor-app@ instance, which floord (as floor) may start
@@ -105,9 +96,6 @@ restart_floord() {
         cp -p /usr/local/bin/floord.prev /usr/local/bin/floord
         if [ -d /usr/share/floor/console.prev ]; then
             rm -rf /usr/share/floor/console && cp -r /usr/share/floor/console.prev /usr/share/floor/console
-        fi
-        if [ -d /usr/share/floor/docs.prev ]; then
-            rm -rf /usr/share/floor/docs && cp -r /usr/share/floor/docs.prev /usr/share/floor/docs
         fi
         systemctl restart floord
     fi

@@ -1,7 +1,7 @@
 name: floord-release
 
 # Floor's server as a ready-made release, for self-hosting. On a floord-v* tag (or by hand),
-# build floord, the console (console/dist) and the docs site (site/app/out), pack them with
+# build floord and the console (console/dist), pack them with
 # deploy/server/ into one tarball, attach it with deploy/install-server.sh and SHA256SUMS to the
 # tag's GitHub release, and publish the same files to Floor (/packages/binaries/floord/).
 # deploy/install-server.sh downloads it on a server and runs deploy/server/install.sh
@@ -12,7 +12,7 @@ name: floord-release
 # two systems install.sh sets up.
 #
 # The tarball holds what deploy.yml sends the hosted Floor, so floor-deploy installs it too:
-#   floord  console/  docs/  deploy/server/  REVISION  VERSION
+#   floord  console/  deploy/server/  REVISION  VERSION
 #
 # Floor takes the files with GitHub's OIDC token when this workflow is a trusted publisher of
 # binaries/floord there (floord's default since this workflow was added; docs/packages.md). A
@@ -105,18 +105,12 @@ jobs:
       - name: Build the console
         working-directory: console
         run: bun install --frozen-lockfile && bun run build
-      - name: Build the docs site
-        working-directory: site/app
-        run: |
-          bun install --frozen-lockfile && bun run build
-          test -f out/docs.html
       - name: Pack
         run: |
           name="floord-$VERSION-$TARGET"
           mkdir -p "out/$name/deploy" dist
           cp target/release/floord "out/$name/floord"
           cp -r console/dist "out/$name/console"
-          cp -r site/app/out "out/$name/docs"
           cp -r deploy/server "out/$name/deploy/server"
           echo "$SHA" > "out/$name/REVISION"
           echo "$VERSION" > "out/$name/VERSION"
@@ -164,7 +158,7 @@ jobs:
             # newest release by its tag.
             gh release create "$TAG" dist/* "${pre[@]}" --latest=false --target "$SHA" \
               --title "floord $VERSION" \
-              --notes "Floor's server, $VERSION: floord, the console and the docs site, with the install files, for Debian 13 and Ubuntu 24.04 (amd64). Install it on a fresh server with: $install (it asks for the hostname and the first super admin). Upgrade with the same command and FLOOR_UPGRADE=1. See https://usefloor.dev/docs/ship/self-host."
+              --notes "Floor's server, $VERSION: floord and the console, with the install files, for Debian 13 and Ubuntu 24.04 (amd64). Install it on a fresh server with: $install (it asks for the hostname and the first super admin). Upgrade with the same command and FLOOR_UPGRADE=1. See https://usefloor.dev/docs/ship/self-host."
           fi
       - name: Publish to Floor's packages
         env:

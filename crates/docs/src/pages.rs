@@ -1,34 +1,36 @@
-//! The pages: read once from the embedded files (`site/docs`), indexed for search and served as
-//! Markdown. People read the same pages on the Fumadocs site (`site/app`), which floord serves
-//! as files; the sidebar for both is `site/docs/meta.json`.
+//! The pages, as Floor's site publishes them for agents (`/docs/pages.json`, written by
+//! `site/app/scripts/agent-docs.mjs`): fetched from [`crate::FLOOR_DOCS`] when floord starts and
+//! again every hour, and indexed for the MCP tools' docs search. floord holds no docs itself.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::OnceLock;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
-mod files {
-    include!(concat!(env!("OUT_DIR"), "/files.rs"));
-}
-
-/// `site/docs/meta.json`, Fumadocs' sidebar: `"index"`, then `"---Section---"` separators each
-/// followed by its pages as `"./start/install"`.
+/// `/docs/pages.json`: the sidebar's sections and every page's Markdown body.
 #[derive(Deserialize)]
-struct Meta {
-    #[serde(default)]
-    pages: Vec<String>,
+struct Index {
+    sections: Vec<Section>,
+    pages: Vec<IndexPage>,
 }
 
-#[derive(Default)]
-struct Front {
+#[derive(Deserialize)]
+struct IndexPage {
+    path: String,
     title: String,
+    #[serde(default)]
     description: String,
+    #[serde(default)]
+    section: String,
+    body: String,
 }
 
+#[derive(Deserialize)]
 pub struct Section {
-    pub title: String,
+    /// The section's pages in order (its title is on each page).
     pub pages: Vec<String>,
 }
 
@@ -45,7 +47,7 @@ pub struct Page {
     pub description: String,
     /// The section's title, `""` for the home page.
     pub section: String,
-    /// The Markdown after the front matter.
+    /// The Markdown after the title and description.
     pub body: String,
     pub headings: Vec<Heading>,
     /// Plain text, for search.
@@ -69,210 +71,59 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// Every page, parsed on first use.
-pub fn docs() -> &'static Docs {
-    static DOCS: OnceLock<Docs> = OnceLock::new();
-    DOCS.get_or_init(load)
+static DOCS: RwLock<Option<Arc<Docs>>> = RwLock::new(None);
+
+/// The pages last fetched from Floor's site; none until the first fetch works.
+fn current() -> Option<Arc<Docs>> {
+    DOCS.read().ok().and_then(|d| d.clone())
 }
 
-fn load() -> Docs {
-    let meta: Meta = files::FILES
-        .iter()
-        .find(|(p, _)| *p == "meta.json")
-        .and_then(|(_, t)| serde_json::from_str(t).ok())
-        .unwrap_or(Meta { pages: vec![] });
-    let mut nav: Vec<Section> = Vec::new();
-    for item in &meta.pages {
-        if let Some(title) = item.strip_prefix("---").and_then(|t| t.strip_suffix("---")) {
-            nav.push(Section {
-                title: title.to_owned(),
-                pages: vec![],
-            });
-        } else if let Some(section) = nav.last_mut()
-            && !item.starts_with('[')
-            && !item.starts_with("...")
-        {
-            section.pages.push(item.trim_start_matches("./").to_owned());
-        }
+fn set(docs: Docs) {
+    if let Ok(mut d) = DOCS.write() {
+        *d = Some(Arc::new(docs));
     }
-    let mut section_of = HashMap::new();
-    for s in &nav {
-        for p in &s.pages {
-            section_of.insert(p.clone(), s.title.clone());
-        }
-    }
-    let mut pages = HashMap::new();
-    for (file, text) in files::FILES {
-        let (path, mdx) = match (file.strip_suffix(".md"), file.strip_suffix(".mdx")) {
-            (Some(p), _) => (p, false),
-            (_, Some(p)) => (p, true),
-            _ => continue,
-        };
-        let (front, body) = split_front(text);
-        let body = if mdx {
-            mdx_to_markdown(body)
-        } else {
-            body.trim().to_owned()
-        };
-        let (headings, plain) = outline(&body);
-        pages.insert(
-            path.to_owned(),
-            Page {
-                path: path.to_owned(),
-                title: if front.title.is_empty() {
-                    path.rsplit('/').next().unwrap_or(path).replace('-', " ")
-                } else {
-                    front.title
-                },
-                description: front.description,
-                section: section_of.get(path).cloned().unwrap_or_default(),
-                body,
-                headings,
-                text: plain,
-            },
-        );
-    }
-    // Only pages that exist stay in the sidebar (a page still being written isn't a dead link).
-    let sections = nav
-        .into_iter()
-        .map(|s| Section {
-            title: s.title,
-            pages: s
-                .pages
-                .into_iter()
-                .filter(|p| pages.contains_key(p))
-                .collect(),
-        })
-        .filter(|s| !s.pages.is_empty())
-        .collect();
-    Docs { sections, pages }
 }
 
-/// `---\ntitle: "…"\ndescription: "…"\n---\nbody` → the front matter and the body. Values are
-/// YAML scalars as the pages write them: in double quotes (JSON's escapes) or bare.
-fn split_front(text: &str) -> (Front, &str) {
-    let text = text.trim_start_matches('\u{feff}');
-    let Some(rest) = text
-        .strip_prefix("---\n")
-        .or_else(|| text.strip_prefix("---\r\n"))
-    else {
-        return (Front::default(), text);
-    };
-    let Some(end) = rest.find("\n---") else {
-        return (Front::default(), text);
-    };
-    let mut front = Front::default();
-    for line in rest[..end].lines() {
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
+/// Fetches the pages from Floor's site now and every hour after (every five minutes while it
+/// fails), so docs search answers without asking the site each time. Call it once, inside
+/// floord's runtime.
+pub fn refresh_in_background() {
+    tokio::spawn(async {
+        let url = format!("{}/pages.json", crate::FLOOR_DOCS);
+        let Ok(http) = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent(concat!("floord/", env!("CARGO_PKG_VERSION")))
+            .build()
+        else {
+            return;
         };
-        let value = value.trim();
-        let value = if value.starts_with('"') {
-            serde_json::from_str::<String>(value).unwrap_or_default()
-        } else {
-            value.trim_matches('\'').to_owned()
-        };
-        match key.trim() {
-            "title" => front.title = value,
-            "description" => front.description = value,
-            _ => {}
+        loop {
+            let fetched = async {
+                let res = http.get(&url).send().await?.error_for_status()?;
+                res.json::<Index>().await
+            }
+            .await;
+            let wait = match fetched {
+                Ok(index) => {
+                    let docs = Docs::from_index(index);
+                    tracing::debug!(pages = docs.pages.len(), "fetched Floor's docs");
+                    set(docs);
+                    Duration::from_secs(3600)
+                }
+                Err(e) => {
+                    tracing::warn!(%url, error = %e, "couldn't fetch Floor's docs; docs search waits for them");
+                    Duration::from_secs(300)
+                }
+            };
+            tokio::time::sleep(wait).await;
         }
-    }
-    let body = rest[end + 4..].trim_start_matches(['\r', '\n']);
-    (front, body)
+    });
 }
 
-/// An MDX page's body as plain Markdown, for agents and search: `<Card title href>text</Card>`
-/// becomes a link in a list, a `<Callout>`'s lines a quote, and other tags go.
-fn mdx_to_markdown(body: &str) -> String {
-    fn attr(tag: &str, name: &str) -> Option<String> {
-        let start = tag.find(&format!("{name}=\""))? + name.len() + 2;
-        let len = tag[start..].find('"')?;
-        Some(tag[start..start + len].to_owned())
-    }
-    let mut out = String::new();
-    let mut callout = false;
-    let mut fenced = false;
-    for line in body.trim().lines() {
-        let t = line.trim();
-        if t.starts_with("```") {
-            fenced = !fenced;
-        }
-        if fenced || t.starts_with("```") {
-            out.push_str(line);
-            out.push('\n');
-            continue;
-        }
-        if t.starts_with("import ") || t.starts_with("export ") {
-            continue;
-        }
-        if t.starts_with("<Card ") {
-            // The opening tag ends at the first `>` outside quotes and `{…}` (an
-            // `icon={<Cpu />}` has its own).
-            let (mut depth, mut quoted, mut end) = (0usize, false, None);
-            for (i, c) in t.char_indices() {
-                match c {
-                    '"' if depth == 0 => quoted = !quoted,
-                    '{' if !quoted => depth += 1,
-                    '}' if !quoted => depth = depth.saturating_sub(1),
-                    '>' if !quoted && depth == 0 => {
-                        end = Some(i);
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            let (tag, rest) = end.map_or((t, ""), |i| (&t[..i], &t[i + 1..]));
-            let title = attr(tag, "title").unwrap_or_default();
-            let href = attr(tag, "href").unwrap_or_default();
-            let text = Some(rest.trim_end_matches("</Card>").trim())
-                .filter(|r| !r.is_empty() && !tag.ends_with('/'));
-            match text {
-                Some(text) => {
-                    let _ = writeln!(out, "- [{title}]({href}): {text}");
-                }
-                None => {
-                    let _ = writeln!(out, "- [{title}]({href})");
-                }
-            }
-            continue;
-        }
-        if t.starts_with("<Callout") {
-            callout = true;
-            continue;
-        }
-        if t == "</Callout>" {
-            callout = false;
-            out.push('\n');
-            continue;
-        }
-        if t.starts_with('<') && t.ends_with('>') && !t.contains(' ') {
-            // <Cards>, </Cards> and the like.
-            continue;
-        }
-        if callout {
-            let _ = writeln!(out, "> {t}");
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    // Collapse the blank lines the dropped tags leave.
-    let mut tidy = String::new();
-    let mut blank = 0;
-    for line in out.lines() {
-        if line.trim().is_empty() {
-            blank += 1;
-            if blank > 1 {
-                continue;
-            }
-        } else {
-            blank = 0;
-        }
-        tidy.push_str(line);
-        tidy.push('\n');
-    }
-    tidy.trim().to_owned()
+/// A page as Markdown, by its path from search (`index` for the home page). None while the
+/// docs haven't been fetched, or for a page there isn't.
+pub fn page_markdown(path: &str) -> Option<String> {
+    current()?.markdown(path.trim_start_matches("/docs/").trim_end_matches(".md"))
 }
 
 /// A heading's anchor, as Fumadocs makes it (github-slugger): lower case, letters, digits, `-`
@@ -345,9 +196,28 @@ fn outline(body: &str) -> (Vec<Heading>, String) {
 }
 
 impl Docs {
-    #[cfg(test)]
-    pub fn get(&self, path: &str) -> Option<&Page> {
-        self.pages.get(path)
+    fn from_index(index: Index) -> Self {
+        let pages = index
+            .pages
+            .into_iter()
+            .map(|p| {
+                let (headings, text) = outline(&p.body);
+                let page = Page {
+                    path: p.path.clone(),
+                    title: p.title,
+                    description: p.description,
+                    section: p.section,
+                    body: p.body,
+                    headings,
+                    text,
+                };
+                (p.path, page)
+            })
+            .collect();
+        Self {
+            sections: index.sections,
+            pages,
+        }
     }
 
     /// The home page (`site/docs/index.md`), when there is one.
@@ -363,7 +233,8 @@ impl Docs {
             .filter_map(|p| self.pages.get(p))
     }
 
-    /// A page as Markdown: its title as `#`, its description, then its body.
+    /// A page as Markdown, as the site serves it at `/docs/<path>.md`: its title as `#`, its
+    /// description, then its body.
     pub fn markdown(&self, path: &str) -> Option<String> {
         let p = self.pages.get(path)?;
         let mut out = format!("# {}\n\n", p.title);
@@ -373,44 +244,6 @@ impl Docs {
         out.push_str(&p.body);
         out.push('\n');
         Some(out)
-    }
-
-    /// llms.txt: what Floor is, then every page with its link (as Markdown) and description.
-    pub fn llms_txt(&self) -> String {
-        let mut out = String::from(
-            "# Floor\n\n> An open platform for connected products: product backends in Rust (the `floor` crate), devices and MQTT, files, messages, sign-in, deploys. These are its public docs; every page is also Markdown at its URL plus `.md`.\n\n",
-        );
-        if let Some(h) = self.home() {
-            let _ = write!(
-                out,
-                "- [{}](/docs/index.md): {}\n\n",
-                h.title, h.description
-            );
-        }
-        for s in &self.sections {
-            let _ = writeln!(out, "## {}\n", s.title);
-            for p in s.pages.iter().filter_map(|p| self.pages.get(p)) {
-                let _ = writeln!(
-                    out,
-                    "- [{}](/docs/{}.md): {}",
-                    p.title, p.path, p.description
-                );
-            }
-            out.push('\n');
-        }
-        out
-    }
-
-    /// Every page in one Markdown file, in sidebar order.
-    pub fn llms_full(&self) -> String {
-        let mut out = String::from("# Floor docs\n\n");
-        let pages = self.home().into_iter().chain(self.ordered());
-        for p in pages {
-            let _ = write!(out, "---\n\nSource: /docs/{}\n\n", p.path);
-            out.push_str(&self.markdown(&p.path).unwrap_or_default());
-            out.push('\n');
-        }
-        out
     }
 }
 
@@ -425,7 +258,9 @@ pub fn search(query: &str, limit: usize) -> Vec<Hit> {
     if words.is_empty() {
         return vec![];
     }
-    let docs = docs();
+    let Some(docs) = current() else {
+        return vec![];
+    };
     let mut scored: Vec<(u32, Hit)> = Vec::new();
     for p in docs.home().into_iter().chain(docs.ordered()) {
         let title = p.title.to_lowercase();
@@ -517,16 +352,25 @@ fn snippet(text: &str, word: &str) -> String {
 mod tests {
     use super::*;
 
+    fn fixture() -> Docs {
+        let index = serde_json::json!({
+            "sections": [{"title": "Start", "pages": ["start/install"]}],
+            "pages": [
+                {"path": "index", "title": "Floor", "description": "What it is", "body": "Intro."},
+                {
+                    "path": "start/install",
+                    "title": "Install",
+                    "description": "Get the CLI",
+                    "section": "Start",
+                    "body": "## Get the gate\n\nThe gate opens when a known plate arrives."
+                }
+            ]
+        });
+        Docs::from_index(serde_json::from_value(index).unwrap())
+    }
+
     #[test]
-    fn front_matter_and_anchors() {
-        let (f, body) = split_front(
-            "---\ntitle: \"Hello \\\"you\\\"\"\ndescription: D\n---\n\n## 1. Make it\ntext",
-        );
-        assert_eq!(
-            (f.title.as_str(), f.description.as_str()),
-            ("Hello \"you\"", "D")
-        );
-        assert!(body.starts_with("## 1. Make it"));
+    fn anchors_as_fumadocs_makes_them() {
         let (headings, plain) = outline(
             "## 1. Make the `crate`\n\nSome text.\n\n## Make the crate\n\n## Make the crate\n",
         );
@@ -540,22 +384,27 @@ mod tests {
     }
 
     #[test]
-    fn mdx_pages_read_as_markdown() {
-        let md = mdx_to_markdown(
-            "Intro.\n\n<Cards>\n<Card title=\"Install\" href=\"/docs/start/install\">Get the CLI.</Card>\n<Card title=\"Rules\" href=\"/docs/rules\" />\n<Card icon={<Cpu className=\"x\" />} title=\"Devices\" href=\"/docs/devices\">Hear them.</Card>\n</Cards>\n\n<Callout title=\"For agents\">\nRead llms.txt.\n</Callout>\n\n```tsx\n<Card title=\"kept\" />\n```",
-        );
-        assert!(md.contains("- [Install](/docs/start/install): Get the CLI."));
-        assert!(md.contains("- [Rules](/docs/rules)\n"));
+    fn search_and_read_the_fetched_pages() {
         assert!(
-            md.contains("- [Devices](/docs/devices): Hear them.\n"),
-            "{md}"
+            search("plate", 5).is_empty(),
+            "nothing before the first fetch"
         );
-        assert!(md.contains("> Read llms.txt."));
-        assert!(!md.contains("<Cards>") && !md.contains("Callout"));
-        assert!(
-            md.contains("<Card title=\"kept\" />"),
-            "code stays as written"
+        set(fixture());
+        let hits = search("known plate", 5);
+        assert_eq!(hits[0].path, "start/install");
+        assert_eq!(hits[0].url, format!("{}/start/install", crate::FLOOR_DOCS));
+        assert!(hits[0].snippet.contains("known plate"));
+        // A word in a heading points at it.
+        let hits = search("gate", 5);
+        assert_eq!(
+            hits[0].url,
+            format!("{}/start/install#get-the-gate", crate::FLOOR_DOCS)
         );
+        assert_eq!(
+            page_markdown("/docs/start/install.md").unwrap(),
+            "# Install\n\n> Get the CLI\n\n## Get the gate\n\nThe gate opens when a known plate arrives.\n"
+        );
+        assert!(page_markdown("nope").is_none());
     }
 
     #[test]

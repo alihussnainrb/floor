@@ -1,37 +1,33 @@
 # The public site: the landing page and the docs (usefloor.dev)
 
-Floor's guides and reference for product developers and their AI agents, public, served by
-floord itself. Two parts read the same pages:
+Floor's guides and reference for product developers and their AI agents, public, on Floor's own
+site (`floor_docs::FLOOR_SITE`, today https://floor.yarrel.com, on Vercel). floord serves no
+docs and no landing page: `/` on any Floor is the console, which sends anyone not signed in to
+its sign-in page, and the console's Docs links lead to Floor's site. Its parts:
 
 - **`site/docs/`**: the pages, Markdown (`.md`) or MDX (`.mdx`), each with a YAML front matter,
   and `meta.json`, which orders them into the sidebar's sections.
-- **`site/app/`**: the site people read, built with [Fumadocs](https://fumadocs.dev) (Next.js,
-  static export). `bun run build` writes `site/app/out`, which floord serves at `/docs` from
-  `server.docs_dir`. Releases ship it next to the console (`/usr/share/floor/docs`).
-- **`crates/docs`** (`floor-docs`, built into floord): serves those files, and from the
-  Markdown it embeds at build time, everything agents read.
+- **`site/app/`**: the site, built with [Fumadocs](https://fumadocs.dev) (Next.js, static
+  export). `bun run build` first runs `scripts/agent-docs.mjs`, which writes the docs for agents
+  into `public/docs/` (and stops the build if a link between pages is broken), then exports
+  everything to `site/app/out`.
+- **`crates/docs`** (`floor-docs`, in floord): Floor's site and docs addresses as constants
+  (`FLOOR_SITE`, `FLOOR_DOCS`; the console has the same in `src/lib/floor.ts`), and the MCP
+  tools `search_docs` and `read_doc`, which answer from the site's `pages.json`, fetched when
+  floord starts and every hour after.
 
-| Address | What |
+| Address on Floor's site | What |
 |---|---|
 | `/docs` | The Introduction (`site/docs/index.mdx`) |
 | `/docs/<path>` | A page, e.g. `/docs/build/triggers` from `site/docs/build/triggers.md` |
 | `/docs/<path>.md` | The same page as Markdown (title, description, body); MDX cards become a list |
 | `/docs/llms.txt` | Every page's title, link and description, for agents |
 | `/docs/llms-full.txt` | Every page in one Markdown file |
+| `/docs/pages.json` | Every page's Markdown with the sidebar's sections, for floord's docs search |
 | `/docs/search.json` | The search index the site's search box (Ctrl K) reads, built by Fumadocs |
 
-Agents connected to Floor's MCP server also get `search_docs` and `read_doc`. Without a built
-site (`docs_dir` unset or missing), the `.md` pages, llms.txt and MCP search still work and the
-pages say how to build it.
-
-floord serves no landing page: `/` is the console, which sends anyone not signed in to its
-sign-in page. Floor's landing page and the docs people read live on Floor's own site; their
-addresses are constants in the code (`floor_docs::FLOOR_SITE`, `FLOOR_DOCS`, and the console's
-`lib/floor.ts`), not settings, so the console's Docs links and docs search lead there from any
-Floor.
-
-Pages are sent with `Cache-Control: no-cache` (revalidated by Last-Modified, so a deploy shows
-at once); Next's hashed `_next/static` files are kept for a year. Responses are gzipped.
+Floor's addresses are in the code, not settings: no floord.toml key or environment variable
+changes them; only an install's own address (`server.public_url`) differs.
 
 ## Adding or changing a page
 
@@ -48,12 +44,10 @@ at once); Next's hashed `_next/static` files are kept for a year. Responses are 
    separator, in reading order. A page that isn't there isn't in the sidebar, llms.txt or MCP
    search.
 3. Preview: `cd site/app && bun install && bun run dev`, then http://localhost:3000/docs (it
-   reloads as you edit). To see it the way floord serves it: `bun run build`, then run floord
-   with `deploy/floord.dev.toml` (its `docs_dir` is `site/app/out`) and open
-   http://localhost:8080/docs.
-4. `cargo test -p floor-docs` checks that every page in the sidebar serves as Markdown and that
-   every link between pages reaches a page and its heading. Anchors are Fumadocs' (GitHub's):
-   `## 1. Make the crate` is `#1-make-the-crate`, a repeat gets `-1`.
+   reloads as you edit; the `.md` versions and llms.txt are written when it starts).
+4. `bun run build` (CI runs it) checks that every link between pages reaches a page and its
+   heading. Anchors are Fumadocs' (GitHub's): `## 1. Make the crate` is `#1-make-the-crate`, a
+   repeat gets `-1`.
 
 Guides are step by step (numbered `##` steps, each with its command or code and what you should
 see); reference pages give each item a `###` heading and its signature. Link pages as

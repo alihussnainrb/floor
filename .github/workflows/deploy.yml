@@ -48,15 +48,11 @@ jobs:
       - name: Build the console
         working-directory: console
         run: bun install --frozen-lockfile && bun run build
-      - name: Build the docs site
-        working-directory: site/app
-        run: bun install --frozen-lockfile && bun run build
       - name: Pack the release
         run: |
           mkdir -p out/deploy
           cp target/release/floord out/floord
           cp -r console/dist out/console
-          cp -r site/app/out out/docs
           cp -r deploy/server out/deploy/server
           echo "$REVISION" > out/REVISION
           tar -czf floor-release.tgz -C out .

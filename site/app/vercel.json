@@ -6,9 +6,6 @@
     { "source": "/onboard", "destination": "https://floor.inlights.ai/onboard", "permanent": false }
   ],
   "rewrites": [
-    { "source": "/docs/_next/:path*", "destination": "/_next/:path*" },
-    { "source": "/docs/llms.txt", "destination": "https://floor.inlights.ai/docs/llms.txt" },
-    { "source": "/docs/llms-full.txt", "destination": "https://floor.inlights.ai/docs/llms-full.txt" },
-    { "source": "/docs/:path(.*\\.md)", "destination": "https://floor.inlights.ai/docs/:path" }
+    { "source": "/docs/_next/:path*", "destination": "/_next/:path*" }
   ]
 }

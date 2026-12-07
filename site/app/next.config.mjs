@@ -3,8 +3,8 @@ import { createMDX } from 'fumadocs-mdx/next';
 
 const withMDX = createMDX();
 
-// Floor's docs are static files that floord serves at /docs (server.docs_dir): every page lives
-// under app/docs, and Next's own assets are asked for under /docs/_next too.
+// Floor's site (landing page and docs) as static files: every docs page lives under app/docs, and
+// Next's own assets are asked for under /docs/_next (vercel.json maps them back to /_next).
 /** @type {import('next').NextConfig} */
 const config = {
   output: 'export',

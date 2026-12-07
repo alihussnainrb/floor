@@ -418,6 +418,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         data: data.clone(),
     };
 
+    // The MCP tools' docs search reads the pages from Floor's site, not from floord.
+    floor_docs::refresh_in_background();
     let app = server::app(
         server::AppParts {
             packages: floor_packages::PackagesState {
@@ -457,7 +459,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             identity,
             core: CoreState { db, secrets },
             console_dir: cfg.server.console_dir.clone(),
-            docs_dir: cfg.server.docs_dir.clone(),
             cors_origins: cfg.server.cors_origins.clone(),
         },
         cfg.server.request_timeout,

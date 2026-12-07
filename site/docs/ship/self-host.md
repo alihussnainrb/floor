@@ -95,16 +95,14 @@ git clone https://github.com/alihussnainrb/floor.git
 cd floor
 cargo build --release -p floord
 (cd console && bun install && bun run build)
-(cd site/app && bun install && bun run build)
 ```
 
-Copy `target/release/floord`, `console/dist`, `site/app/out` and `deploy/server/` to the server and run the install script as root, from the checkout's folder:
+Copy `target/release/floord`, `console/dist` and `deploy/server/` to the server and run the install script as root, from the checkout's folder:
 
 ```bash
 sudo FLOOR_HOST=floor.example.com \
   FLOORD_BIN=target/release/floord \
   CONSOLE_DIR=console/dist \
-  DOCS_DIR=site/app/out \
   FLOOR_ADMIN_EMAIL=you@example.com FLOOR_ADMIN_PASSWORD='a long password' \
   deploy/server/install.sh
 ```

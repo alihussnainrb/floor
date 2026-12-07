@@ -5,10 +5,10 @@
 #
 # It asks for what it needs and wasn't given: floord's public hostname, and the first super
 # admin (email, name, password), whom it makes so you can sign in to the console straight away.
-# Then it downloads floord's newest release (floord, the console, the docs site and the install
-# files; .github/workflows/floord-release.yml) from GitHub, checks it against the release's
+# Then it downloads floord's newest release (floord, the console and the install files;
+# .github/workflows/floord-release.yml) from GitHub, checks it against the release's
 # SHA256SUMS, unpacks it in /var/lib/floor-releases and runs its deploy/server/install.sh with
-# FLOORD_BIN, CONSOLE_DIR and DOCS_DIR set. Safe to run again: install.sh never overwrites
+# FLOORD_BIN and CONSOLE_DIR set. Safe to run again: install.sh never overwrites
 # secrets or data.
 #
 # Upgrade: the same command with FLOOR_UPGRADE=1 (it asks nothing). install.sh then replaces
@@ -262,7 +262,7 @@ else
 fi
 mkdir "$rel"
 tar -xzf "$tmp/$archive" -C "$rel" --no-same-owner
-for f in floord console docs/docs.html deploy/server/install.sh deploy/server/floor-deploy; do
+for f in floord console deploy/server/install.sh deploy/server/floor-deploy; do
   [ -e "$rel/$f" ] || die "$archive has no $f"
 done
 chmod 0755 "$rel/floord" "$rel/deploy/server/install.sh" "$rel/deploy/server/floor-deploy"
@@ -276,7 +276,7 @@ if [ -n "$upgrade" ] && [ "$files_sum" != "$last_sum" ]; then
   upgrade=""
 fi
 
-set -- env -u FLOOR_UPGRADE FLOORD_BIN="$rel/floord" CONSOLE_DIR="$rel/console" DOCS_DIR="$rel/docs"
+set -- env -u FLOOR_UPGRADE FLOORD_BIN="$rel/floord" CONSOLE_DIR="$rel/console"
 [ -z "$upgrade" ] || set -- "$@" FLOOR_UPGRADE=1
 set -- "$@" bash "$rel/deploy/server/install.sh"
 

@@ -78,7 +78,8 @@ jobs:
       - run: bun run lint
       - run: bun run build
 
-  # The public docs (Fumadocs, static export served by floord at /docs).
+  # Floor's site: the landing page and the docs (Fumadocs, static export on Vercel), with the
+  # docs for agents (.md pages, llms.txt, pages.json for floord's docs search).
   docs-site:
     runs-on: ubuntu-latest
     defaults:
@@ -92,11 +93,11 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run types:check
       - run: bun run build
-      - run: test -f out/docs.html && test -f out/docs/search.json && test -d out/_next/static
+      - run: test -f out/docs.html && test -f out/docs/search.json && test -d out/_next/static && test -f out/docs/llms.txt && test -f out/docs/pages.json && test -f out/docs/start/install.md
 
   image:
     runs-on: ubuntu-latest
-    needs: [check, console, docs-site]
+    needs: [check, console]
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3

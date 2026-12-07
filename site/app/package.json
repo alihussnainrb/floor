@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "build": "next build",
-    "dev": "next dev",
+    "build": "node scripts/agent-docs.mjs && next build",
+    "dev": "node scripts/agent-docs.mjs && next dev",
     "start": "serve out",
     "types:check": "next typegen && tsc --noEmit"
   },

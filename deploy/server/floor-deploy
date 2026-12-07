@@ -4,7 +4,6 @@
 # gzipped tarball on standard input:
 #   floord            the server binary
 #   console/          the built console
-#   docs/             the built docs site (site/app/out)
 #   deploy/server/    this release's install files
 #   REVISION          the commit it was built from
 #
@@ -39,9 +38,9 @@ if [ "$mode" = upgrade ] && [ "$files_sum" != "$last_sum" ]; then
 fi
 
 if [ "$mode" = full ]; then
-    FLOORD_BIN="$rel/floord" CONSOLE_DIR="$rel/console" DOCS_DIR="$rel/docs" bash "$rel/deploy/server/install.sh"
+    FLOORD_BIN="$rel/floord" CONSOLE_DIR="$rel/console" bash "$rel/deploy/server/install.sh"
 else
-    FLOOR_UPGRADE=1 FLOORD_BIN="$rel/floord" CONSOLE_DIR="$rel/console" DOCS_DIR="$rel/docs" bash "$rel/deploy/server/install.sh"
+    FLOOR_UPGRADE=1 FLOORD_BIN="$rel/floord" CONSOLE_DIR="$rel/console" bash "$rel/deploy/server/install.sh"
 fi
 echo "$files_sum" > "$releases/server-files.sha256"
 cp "$rel/REVISION" "$releases/current" 2>/dev/null || true

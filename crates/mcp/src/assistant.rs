@@ -493,7 +493,11 @@ fn read_request(name: &str, a: &Map<String, Value>) -> std::result::Result<Read,
             return Ok(match floor_docs::page_markdown(&p.path) {
                 Some(md) => Read::Answer(md, true),
                 None => Read::Answer(
-                    format!("no docs page {:?}: search_docs gives the paths", p.path),
+                    format!(
+                        "no docs page {:?}: search_docs gives the paths, and every page is at {}",
+                        p.path,
+                        floor_docs::FLOOR_DOCS
+                    ),
                     false,
                 ),
             });

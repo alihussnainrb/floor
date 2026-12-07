@@ -391,8 +391,9 @@ impl FloorMcp {
         Ok(match floor_docs::page_markdown(&p.path) {
             Some(md) => CallToolResult::success(vec![ContentBlock::text(md)]),
             None => CallToolResult::error(vec![ContentBlock::text(format!(
-                "no docs page {:?}: search_docs gives the paths",
-                p.path
+                "no docs page {:?}: search_docs gives the paths, and every page is at {}",
+                p.path,
+                floor_docs::FLOOR_DOCS
             ))]),
         })
     }
