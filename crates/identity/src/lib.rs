@@ -82,6 +82,9 @@ pub struct IdentityState {
     pub sign_in: Arc<signin::SignInConfig>,
     /// Sends sign-in links; none, and "Email me a link" is off.
     mailer: Option<Arc<dyn signin::Mailer>>,
+    /// Floor's own hosted service (`[server] hosted`): only it takes early-access requests from
+    /// the landing page. A self-hosted Floor's people are the ones its super admins add.
+    pub hosted: bool,
 }
 
 impl IdentityState {
@@ -95,6 +98,7 @@ impl IdentityState {
             issuer,
             limiter: Arc::default(),
             mailer: None,
+            hosted: false,
         }
     }
 
@@ -105,6 +109,12 @@ impl IdentityState {
 
     pub fn with_mailer(mut self, mailer: Arc<dyn signin::Mailer>) -> Self {
         self.mailer = Some(mailer);
+        self
+    }
+
+    /// Floor's own hosted service: early access on.
+    pub fn hosted(mut self, hosted: bool) -> Self {
+        self.hosted = hosted;
         self
     }
 }

@@ -1,5 +1,6 @@
-//! Early access. People ask for a Floor account from the landing page; super admins approve them in the
-//! console. An approval makes a customer account and emails a one-time link (7 days) to
+//! Early access, on Floor's own hosted service only (`[server] hosted`): a self-hosted Floor has
+//! no landing page and no strangers asking in, so its routes aren't there. People ask for a Floor
+//! account from the landing page; super admins approve them in the console. An approval makes a customer account and emails a one-time link (7 days) to
 //! onboarding, where they name their team and make its first project.
 //!
 //! What new people may do is one setting: `closed` (nobody new), `early_access` (super admins approve
@@ -29,20 +30,29 @@ const ASKS_PER_EMAIL: u32 = 5;
 const MODES: [&str; 3] = ["closed", "early_access", "open"];
 const DEVICES: [&str; 5] = ["unknown", "under_100", "100_500", "500_2000", "over_2000"];
 
-/// Anyone: ask for early access, see whether Floor takes new people, and use the link from the
-/// approval email.
+/// Anyone: use an onboarding link (from an approval or a team invite) and, on the hosted service,
+/// ask for early access and see whether Floor takes new people.
 pub fn public_router(state: IdentityState) -> Router {
-    Router::new()
-        .route("/early-access", post(ask))
-        .route("/early-access/status", get(status))
+    let router = Router::new()
         // The token travels in the body, never the path: paths end up in access logs.
         .route("/auth/onboard/info", post(onboard_info))
-        .route("/auth/onboard/redeem", post(onboard_redeem))
-        .with_state(state)
+        .route("/auth/onboard/redeem", post(onboard_redeem));
+    let router = if state.hosted {
+        router
+            .route("/early-access", post(ask))
+            .route("/early-access/status", get(status))
+    } else {
+        router
+    };
+    router.with_state(state)
 }
 
-/// Super admins: the requests and the setting. (A customer makes their team in [`crate::team`].)
+/// Super admins, on the hosted service: the requests and the setting. (A customer makes their
+/// team in [`crate::team`].)
 pub fn operator_router(state: IdentityState) -> Router {
+    if !state.hosted {
+        return Router::new();
+    }
     Router::new()
         .route("/early-access/requests", get(list))
         .route("/early-access/requests/{id}/approve", post(approve))

@@ -6,7 +6,7 @@ import { Dialog, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { homeGroups, projectGroups } from '@/lib/nav'
 import { paths } from '@/lib/paths'
-import { useDevices, useProjects, useSuperAdmin, useUsers } from '@/lib/queries'
+import { useDevices, useEarlyAccessOn, useProjects, useSuperAdmin, useUsers } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 import { Dialog as DialogPrimitive } from 'radix-ui'
@@ -61,6 +61,7 @@ function Results({
   const slug = useProjectSlug()
   const projects = useProjects()
   const superAdmin = useSuperAdmin()
+  const earlyAccess = useEarlyAccessOn(superAdmin === true)
   // Devices and people across Floor are for super admins to search.
   const devices = useDevices(superAdmin === true)
   const users = useUsers(superAdmin === true)
@@ -72,7 +73,7 @@ function Results({
     const here = slug ? projects.data?.find((p) => p.slug === slug) : undefined
     const pages = [
       ...(slug ? projectGroups(slug, slug, superAdmin === false).map((g) => ({ g, where: here?.name ?? slug })) : []),
-      ...homeGroups(superAdmin).map((g) => ({ g, where: superAdmin === false ? 'Your team' : 'Floor itself' })),
+      ...homeGroups(superAdmin, earlyAccess === true).map((g) => ({ g, where: superAdmin === false ? 'Your team' : 'Floor itself' })),
     ]
     for (const { g, where } of pages) {
       for (const it of g.items) {
@@ -112,7 +113,7 @@ function Results({
       }
     }
     return out.slice(0, 40)
-  }, [q, slug, superAdmin, projects.data, devices.data, users.data])
+  }, [q, slug, superAdmin, earlyAccess, projects.data, devices.data, users.data])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

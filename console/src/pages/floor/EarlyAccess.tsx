@@ -1,6 +1,6 @@
 import type * as React from 'react'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, Navigate } from 'react-router'
 
 import { CopyBlock } from '@/components/CopyBlock'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -12,7 +12,7 @@ import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { type AccessRequest, errorMessage, type RequestStatus, type AccountsMode } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useAccessRequests, useDecideRequest, useResendOnboardLink, useSetSignupMode } from '@/lib/queries'
+import { useAccessRequests, useDecideRequest, useEarlyAccessOn, useResendOnboardLink, useSetSignupMode } from '@/lib/queries'
 import { cn, formatDate, formatWhen, initials } from '@/lib/utils'
 
 const DEVICES: Record<AccessRequest['devices'], string> = {
@@ -39,6 +39,13 @@ type Filter = RequestStatus | 'all'
 const asked = (iso: string) => `asked ${formatWhen(iso).replace(/^(Today|Yesterday)/, (w) => w.toLowerCase())}`
 
 export function EarlyAccess() {
+  const on = useEarlyAccessOn()
+  // Floor's own hosted service only: a self-hosted Floor's people are the ones its super admins add.
+  if (on === false) return <Navigate to={paths.people} replace />
+  return on ? <Requests /> : null
+}
+
+function Requests() {
   const [filter, setFilter] = useState<Filter>('waiting')
   const [query, setQuery] = useState('')
   // An approval this Floor couldn't email: its link, to send by hand. Kept here, since the

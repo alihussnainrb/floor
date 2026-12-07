@@ -114,6 +114,13 @@ export function useHomeName(): string {
   return 'Floor itself'
 }
 
+/** Early access is on Floor's own hosted service only; a self-hosted Floor never shows it.
+ * `undefined` until floord has said. */
+export function useEarlyAccessOn(enabled = true): boolean | undefined {
+  const q = useQuery({ queryKey: ['early-access-on'], queryFn: api.earlyAccessOn, enabled, staleTime: Infinity, retry: false })
+  return q.isError ? false : q.data
+}
+
 export function useAccessRequests(status: RequestStatus | 'all') {
   return useQuery({ queryKey: keys.accessRequests(status), queryFn: () => api.accessRequests(status) })
 }

@@ -990,9 +990,14 @@ async fn github_user(
     .fetch_optional(&s.db)
     .await?;
     let Some((user_id, email)) = found else {
+        let ask = if s.hosted {
+            "or ask for early access with that email"
+        } else {
+            "or ask a super admin to add you with that email"
+        };
         return Err(Error::forbidden(format!(
             "No Floor account has a verified email of the GitHub account {}. Sign in another way, \
-             or ask for early access with that email",
+             {ask}",
             me.login
         )));
     };

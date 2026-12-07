@@ -3,8 +3,8 @@
 Floor's console has two kinds of people:
 
 - **Super admins** (`users.operator`): the people who run this Floor, on its own team (`floor`).
-  They see everything: the server, every project, every team, and **Accounts** (Early access,
-  People, Teams). Like PocketBase's superusers or InsForge's root admin.
+  They see everything: the server, every project, every team, and **Accounts** (People, Teams,
+  and Early access on Floor's hosted service). Like PocketBase's superusers or InsForge's root admin.
 - **Customers** (`users.customer`): people from a team (an organization). They see only their
   team's projects (`core.projects.org_id`), and only the project pages that use the project's
   own API (`/v1/projects/{slug}/…`). Their role in the team is `users.team_role`: `owner` or
@@ -36,7 +36,14 @@ team's first one.
 
 ## Early access
 
-New accounts are set in **Accounts › Early access › New accounts** (`identity.signup_settings`):
+Early access is for Floor's own hosted service only, which sets `hosted = true` under `[server]`.
+A self-hosted Floor has no landing page and no strangers asking in: its routes aren't there
+(`/v1/early-access…` answers 404), the console has no Early access tab, and its people are the ones
+its super admins add under **People** and **Teams**. This follows how platforms that are both
+hosted and self-hosted split them: Supabase's `IS_PLATFORM`, Sentry's single-organization default,
+Plausible's invite-only registration.
+
+On the hosted service, new accounts are set in **Accounts › Early access › New accounts** (`identity.signup_settings`):
 
 | Mode | What the landing page's form does |
 | --- | --- |

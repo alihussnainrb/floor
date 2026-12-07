@@ -213,9 +213,11 @@ export const teamGroups: NavGroup[] = [
   { id: 'team', label: 'Team', icon: UsersIcon, items: [{ label: 'Team', to: paths.team }] },
 ]
 
-/** The groups outside a project for this person. */
-export function homeGroups(superAdmin: boolean | undefined): NavGroup[] {
-  return superAdmin === false ? teamGroups : floorGroups
+/** The groups outside a project for this person. Early access is on Floor's hosted service only. */
+export function homeGroups(superAdmin: boolean | undefined, earlyAccess = false): NavGroup[] {
+  if (superAdmin === false) return teamGroups
+  if (earlyAccess) return floorGroups
+  return floorGroups.map((g) => (g.id === 'people' ? { ...g, items: g.items.filter((it) => it.to !== paths.earlyAccess) } : g))
 }
 
 /** Whether `pathname` is this page or below it. */

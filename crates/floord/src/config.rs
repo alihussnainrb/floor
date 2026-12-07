@@ -401,6 +401,9 @@ pub struct ServerConfig {
     /// Browser origins (e.g. `https://dash.example.com`) allowed to call the API from another
     /// origin with a bearer token. Empty: only same-origin pages (the console) can.
     pub cors_origins: Vec<String>,
+    /// Floor's own hosted service: early access from the landing page, approved by super admins.
+    /// Off on every self-hosted Floor, whose people are the ones its super admins add.
+    pub hosted: bool,
 }
 
 impl Default for ServerConfig {
@@ -412,6 +415,7 @@ impl Default for ServerConfig {
             console_dir: None,
             public_url: "http://127.0.0.1:8080".into(),
             cors_origins: Vec::new(),
+            hosted: false,
         }
     }
 }

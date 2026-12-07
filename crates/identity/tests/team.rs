@@ -22,7 +22,8 @@ fn app(db: PgPool) -> Router {
         AdminToken::new(ADMIN),
         secrets.clone(),
         "http://floor.test",
-    );
+    )
+    .hosted(true);
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
         .merge(floor_identity::http::operator_router(identity.clone()))

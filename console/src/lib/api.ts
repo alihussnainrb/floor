@@ -1594,6 +1594,14 @@ export const api = {
     request<Org>('PATCH', `/v1/orgs/${enc(slug)}`, body),
   getOrg: (slug: string) => request<Org>('GET', `/v1/orgs/${enc(slug)}`),
 
+  /** Whether this Floor takes early-access requests: only Floor's own hosted service does (404 elsewhere). */
+  earlyAccessOn: async () => {
+    const r = await request<{ mode?: AccountsMode }>('GET', '/v1/early-access/status', undefined, {
+      anonymous: true,
+      acceptStatus: [404],
+    })
+    return typeof r?.mode === 'string'
+  },
   accessRequests: (status?: RequestStatus | 'all') =>
     request<AccessRequests>('GET', `/v1/early-access/requests${status ? `?status=${enc(status)}` : ''}`),
   approveRequest: (id: string, note: string) =>

@@ -12,7 +12,7 @@ import { FLOOR_COLOR, projectColor } from '@/lib/colors'
 import { useMediaQuery } from '@/lib/media'
 import { type NavItem, activeGroup, homeGroups, projectGroups, under } from '@/lib/nav'
 import { paths } from '@/lib/paths'
-import { useSuperAdmin } from '@/lib/queries'
+import { useEarlyAccessOn, useSuperAdmin } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 
@@ -120,7 +120,8 @@ function currentTab(items: NavItem[], pathname: string) {
 export function AppShell() {
   const { slug, project, root, environments, missing } = useScopedProject()
   const superAdmin = useSuperAdmin()
-  const groups = slug ? projectGroups(slug, root?.slug, superAdmin === false) : homeGroups(superAdmin)
+  const earlyAccess = useEarlyAccessOn(superAdmin === true)
+  const groups = slug ? projectGroups(slug, root?.slug, superAdmin === false) : homeGroups(superAdmin, earlyAccess === true)
   const scope = { project, root, environments: environments ?? [], groups }
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openPalette = useCallback(() => setPaletteOpen(true), [])

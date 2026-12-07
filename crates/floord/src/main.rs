@@ -156,6 +156,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     // Operators' other ways in: passkeys, links by email (sent through notify), GitHub.
     let identity = identity
         .with_sign_in(sign_in_config(&cfg))
+        .hosted(cfg.server.hosted)
         .with_mailer(std::sync::Arc::new(mailer::NotifyMailer(notify.clone())));
     // Typed telemetry: devices' `telemetry` messages, read through their type.
     let telemetry = floor_devices::telemetry::Telemetry::new(db.clone());

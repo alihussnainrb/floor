@@ -15,13 +15,18 @@ use tower::ServiceExt;
 const ADMIN: &str = "test-admin-token-test-admin-token-0000";
 
 fn app(db: PgPool) -> Router {
+    app_with(db, true)
+}
+
+fn app_with(db: PgPool, hosted: bool) -> Router {
     let secrets = SecretBox::from_base64("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
     let identity = IdentityState::new(
         db.clone(),
         AdminToken::new(ADMIN),
         secrets.clone(),
         "http://floor.test",
-    );
+    )
+    .hosted(hosted);
     let core = CoreState { db, secrets };
     floor_core::http::router(core)
         .merge(floor_identity::http::operator_router(identity.clone()))
@@ -436,4 +441,41 @@ async fn closed_and_open_sign_ups(db: PgPool) {
     .await;
     assert_eq!(body["waiting"], 0);
     assert_eq!(body["declined"], 1);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_self_hosted_floor_takes_no_requests(db: PgPool) {
+    let app = app_with(db, false);
+    // No routes at all, so an empty 404 (a handler's 404 carries an error body).
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/early-access",
+        None,
+        Some(ask("maya@kestrel.example")),
+    )
+    .await;
+    assert_eq!((status, body), (StatusCode::NOT_FOUND, Value::Null));
+    let (status, body) = call(&app, Method::GET, "/early-access/status", None, None).await;
+    assert_eq!((status, body), (StatusCode::NOT_FOUND, Value::Null));
+    let (status, body) = call(
+        &app,
+        Method::GET,
+        "/early-access/requests",
+        Some(ADMIN),
+        None,
+    )
+    .await;
+    assert_eq!((status, body), (StatusCode::NOT_FOUND, Value::Null));
+    // Onboarding links stay: team invites use them too.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/auth/onboard/info",
+        None,
+        Some(json!({ "token": "nope" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.get("error").is_some(), "{body}");
 }
