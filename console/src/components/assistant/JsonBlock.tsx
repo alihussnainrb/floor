@@ -2,20 +2,8 @@ import { CheckIcon, CopyIcon } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { pretty } from '@/lib/pretty'
 import { cn } from '@/lib/utils'
-
-/** A value as the model saw it: parsed and indented when it is JSON, as it is when it isn't. */
-export function pretty(text: string): { text: string; json: boolean } {
-  const t = text.trim()
-  if (t.startsWith('{') || t.startsWith('[')) {
-    try {
-      return { text: JSON.stringify(JSON.parse(t), null, 2), json: true }
-    } catch {
-      // cut short: shown as it came
-    }
-  }
-  return { text, json: false }
-}
 
 const TOKEN = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g
 

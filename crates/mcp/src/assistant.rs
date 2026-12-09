@@ -1259,7 +1259,7 @@ impl Assistant {
                     label,
                     input,
                     status,
-                    result: result.map(|r| short(&r, 300)),
+                    result: result.map(|r| short(&r, 1500)),
                 };
                 (id, a)
             })
