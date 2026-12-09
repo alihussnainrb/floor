@@ -22,15 +22,20 @@ import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type AccessToken, type NewAccessToken, type TokenArea, type TokenLevel, errorMessage } from '@/lib/api'
+import { FLOOR_DOCS } from '@/lib/floor'
 import { useAccessTokens, useCreateAccessToken, useMe, useProjects, useRevokeAccessToken, useSettings } from '@/lib/queries'
 import { cn, formatDate, formatWhen } from '@/lib/utils'
 
-type Tool = 'claude' | 'codex' | 'cursor' | 'other'
+type Tool = 'claude' | 'codex' | 'cursor' | 'vscode' | 'opencode' | 'gemini' | 'windsurf' | 'other'
 
 const TOOLS: { id: Tool; label: string }[] = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'cursor', label: 'Cursor' },
+  { id: 'vscode', label: 'VS Code' },
+  { id: 'opencode', label: 'OpenCode' },
+  { id: 'gemini', label: 'Gemini CLI' },
+  { id: 'windsurf', label: 'Windsurf' },
   { id: 'other', label: 'Other' },
 ]
 
@@ -61,6 +66,38 @@ function setup(tool: Tool, url: string): { browser: string; browserNote: React.R
         browser: `// ~/.cursor/mcp.json\n{ "mcpServers": { "floor": { "url": "${url}" } } }`,
         browserNote: 'Cursor opens the sign-in when it first connects.',
         token: `// ~/.cursor/mcp.json\n{ "mcpServers": { "floor": { "url": "${url}",\n  "headers": { "Authorization": "Bearer \${env:FLOOR_TOKEN}" } } } }`,
+      }
+    case 'vscode':
+      return {
+        browser: `// .vscode/mcp.json\n{ "servers": { "floor": { "type": "http", "url": "${url}" } } }`,
+        browserNote: 'VS Code asks you to sign in when the server starts.',
+        token: `// .vscode/mcp.json\n{ "servers": { "floor": { "type": "http", "url": "${url}",\n  "headers": { "Authorization": "Bearer \${env:FLOOR_TOKEN}" } } } }`,
+      }
+    case 'opencode':
+      return {
+        browser: `// opencode.json\n{ "mcp": { "floor": { "type": "remote", "url": "${url}", "enabled": true } } }`,
+        browserNote: (
+          <>
+            Then run <code className="font-mono">opencode mcp auth floor</code>.
+          </>
+        ),
+        token: `// opencode.json\n{ "mcp": { "floor": { "type": "remote", "url": "${url}", "enabled": true,\n  "headers": { "Authorization": "Bearer \${env:FLOOR_TOKEN}" } } } }`,
+      }
+    case 'gemini':
+      return {
+        browser: `// ~/.gemini/settings.json\n{ "mcpServers": { "floor": { "httpUrl": "${url}" } } }`,
+        browserNote: (
+          <>
+            Then run <code className="font-mono">/mcp auth floor</code> in Gemini CLI.
+          </>
+        ),
+        token: `// ~/.gemini/settings.json\n{ "mcpServers": { "floor": { "httpUrl": "${url}",\n  "headers": { "Authorization": "Bearer \${env:FLOOR_TOKEN}" } } } }`,
+      }
+    case 'windsurf':
+      return {
+        browser: `// ~/.codeium/windsurf/mcp_config.json\n{ "mcpServers": { "floor": {\n  "command": "npx", "args": ["-y", "mcp-remote", "${url}"] } } }`,
+        browserNote: 'Windsurf has no remote HTTP MCP of its own: mcp-remote bridges it.',
+        token: `// ~/.codeium/windsurf/mcp_config.json\n{ "mcpServers": { "floor": {\n  "command": "npx", "args": ["-y", "mcp-remote", "${url}",\n    "--header", "Authorization: Bearer \${FLOOR_TOKEN}"] } } }`,
       }
     case 'other':
       return {
@@ -133,6 +170,19 @@ function ConnectCard({ endpoint, customer }: { endpoint: string; customer: boole
             </p>
           </div>
         </div>
+        <p className="m-0 text-[14px] text-muted-foreground">
+          To check it works, ask the agent to call <code className="font-mono">whoami</code>. The full
+          guide, client by client, is at{' '}
+          <a
+            className="font-medium text-primary hover:text-primary-hover"
+            href={`${FLOOR_DOCS}/build/mcp`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Floor's docs
+          </a>
+          .
+        </p>
       </div>
     </Card>
   )
@@ -315,18 +365,10 @@ function NewTokenDialog({
     })
 
   return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent
-        className="max-w-[760px]"
-        // While the new token shows, only Done (or the close button) closes: a stray Esc or
-        // click outside would lose a secret Floor can't show again.
-        onEscapeKeyDown={(e) => {
-          if (made) e.preventDefault()
-        }}
-        onInteractOutside={(e) => {
-          if (made) e.preventDefault()
-        }}
-      >
+    // While the new token shows, only Done (or the close button) closes: a stray Esc or click
+    // outside would lose a secret Floor can't show again.
+    <Dialog open={open} onOpenChange={close} dismissible={!made}>
+      <DialogContent className="max-w-[760px]">
         <DialogHeader>
           <DialogTitle>{made ? 'Copy your token' : 'New access token'}</DialogTitle>
           <DialogDescription>

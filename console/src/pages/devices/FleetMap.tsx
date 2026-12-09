@@ -489,41 +489,38 @@ function TopBar({
   }
   return (
     <div className="absolute top-3 right-[60px] left-3 z-10 flex flex-wrap items-center gap-2">
-      <Popover open={open && !!needle} onOpenChange={setOpen}>
-        <PopoverAnchor asChild>
-          <div className="relative min-w-0 flex-[0_1_320px]">
-            <label className="flex h-10 items-center gap-2 rounded-full bg-white/96 px-3.5 shadow-[0_0_0_1px_var(--border)]">
-              <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="sr-only">Find a device</span>
-              <input
-                type="search"
-                value={q}
-                placeholder="Find a device"
-                onChange={(e) => {
-                  setQ(e.target.value)
-                  setOpen(true)
-                }}
-                onFocus={() => setOpen(true)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && found[0]) choose(found[0])
-                  if (e.key === 'Escape') setQ('')
-                }}
-                className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground"
-              />
-            </label>
-          </div>
+      <Popover
+        open={open && !!needle}
+        onOpenChange={(next, details) => {
+          // Clicks in the search field keep the results open.
+          const t = details.event?.target
+          const inField = t instanceof Element && t.closest('[data-slot=popover-anchor]')
+          if (!next && inField && details.reason !== 'escape-key') return details.cancel()
+          setOpen(next)
+        }}
+      >
+        <PopoverAnchor className="relative min-w-0 flex-[0_1_320px]">
+          <label className="flex h-10 items-center gap-2 rounded-full bg-white/96 px-3.5 shadow-[0_0_0_1px_var(--border)]">
+            <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="sr-only">Find a device</span>
+            <input
+              type="search"
+              value={q}
+              placeholder="Find a device"
+              onChange={(e) => {
+                setQ(e.target.value)
+                setOpen(true)
+              }}
+              onFocus={() => setOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && found[0]) choose(found[0])
+                if (e.key === 'Escape') setQ('')
+              }}
+              className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground"
+            />
+          </label>
         </PopoverAnchor>
-        <PopoverContent
-          align="start"
-          sideOffset={6}
-          className="w-(--radix-popover-trigger-width) p-1.5"
-          onOpenAutoFocus={(e) => e.preventDefault()}
-          onInteractOutside={(e) => {
-            // Clicks in the search field keep the results open.
-            const t = e.detail.originalEvent.target
-            if (t instanceof Element && t.closest('[data-slot=popover-anchor]')) e.preventDefault()
-          }}
-        >
+        <PopoverContent align="start" sideOffset={6} className="w-(--anchor-width) p-1.5" initialFocus="none">
           {found.length ? (
             found.map((d) => (
               <button
@@ -604,14 +601,11 @@ function Layers({
   )
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="Map layers"
-          className={cn(MAP_BUTTON, 'mt-1.5 data-[state=open]:border-heading data-[state=open]:bg-white')}
-        >
-          <LayersIcon className="size-4" aria-hidden="true" />
-        </button>
+      <PopoverTrigger
+        aria-label="Map layers"
+        className={cn(MAP_BUTTON, 'mt-1.5 data-open:border-heading data-open:bg-white')}
+      >
+        <LayersIcon className="size-4" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent
         side="left"

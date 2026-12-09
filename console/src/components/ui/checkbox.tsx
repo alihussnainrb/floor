@@ -1,24 +1,26 @@
+import { CheckboxIndicator, Checkbox as CheckboxPrimitive } from '@ui-sdk/react/checkbox'
 import { CheckIcon } from 'lucide-react'
-import { Checkbox as CheckboxPrimitive } from 'radix-ui'
 import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
-/** Designed checkbox (Radix) in Floor's theme. Pair with a `<label htmlFor>`. */
-function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
+/** Designed checkbox (UI SDK) in Floor's theme. Pair with a `<label htmlFor>`. */
+function Checkbox({
+  className,
+  ...props
+}: Omit<React.ComponentProps<typeof CheckboxPrimitive>, 'className'> & { className?: string }) {
   return (
-    <CheckboxPrimitive.Root
-      data-slot="checkbox"
+    <CheckboxPrimitive
       className={cn(
-        'inline-flex size-[18px] shrink-0 cursor-pointer items-center justify-center rounded-[5px] border border-input bg-white text-white transition-colors hover:border-[#A9B2AC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary',
+        'inline-flex size-[18px] shrink-0 cursor-pointer items-center justify-center rounded-[5px] border border-input bg-white text-white transition-colors hover:border-[#A9B2AC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-disabled:cursor-not-allowed data-disabled:opacity-50 data-checked:border-primary data-checked:bg-primary',
         className,
       )}
       {...props}
     >
-      <CheckboxPrimitive.Indicator>
+      <CheckboxIndicator>
         <CheckIcon className="size-3.5" strokeWidth={3} aria-hidden="true" />
-      </CheckboxPrimitive.Indicator>
-    </CheckboxPrimitive.Root>
+      </CheckboxIndicator>
+    </CheckboxPrimitive>
   )
 }
 

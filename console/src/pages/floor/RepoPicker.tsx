@@ -1,11 +1,12 @@
+import { Radio, RadioIndicator } from '@ui-sdk/react/radio'
 import { ExternalLinkIcon, LockIcon, SearchIcon } from 'lucide-react'
-import { RadioGroup } from 'radix-ui'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { ProjectDot } from '@/components/layout/ScopeSwitcher'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { RadioGroup } from '@/components/ui/radio-group'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
 import type { GithubAccount, GithubRepository } from '@/lib/api'
@@ -96,9 +97,9 @@ function Repos({
       <ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-[440px]">
         <div className="flex flex-col gap-1">
           {free.length ? (
-            <RadioGroup.Root
+            <RadioGroup
               aria-label="Repository"
-              value={picked && picked.links.length === 0 ? picked.full_name : ''}
+              value={picked && picked.links.length === 0 ? picked.full_name : null}
               onValueChange={(v) => {
                 const r = account.repositories.find((x) => x.full_name === v)
                 if (r) onPick(r)
@@ -106,19 +107,19 @@ function Repos({
               className="flex flex-col gap-1"
             >
               {free.map((r) => (
-                <RadioGroup.Item
+                <Radio
                   key={r.full_name}
                   value={r.full_name}
                   className={cn(
                     'group flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-[12px] border border-transparent px-3 py-2.5 text-left hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-                    'data-[state=checked]:border-brand data-[state=checked]:bg-accent',
+                    'data-checked:border-brand data-checked:bg-accent',
                   )}
                 >
                   <span
                     aria-hidden="true"
-                    className="flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-[#B4BEC6] group-data-[state=checked]:border-brand"
+                    className="flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-[#B4BEC6] group-data-checked:border-brand"
                   >
-                    <RadioGroup.Indicator className="size-2 rounded-full bg-brand" />
+                    <RadioIndicator className="size-2 rounded-full bg-brand" />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex items-center gap-1.5 text-[15px] font-medium text-ink">
@@ -127,9 +128,9 @@ function Repos({
                     </span>
                     <span className="text-[13px] text-subtle">{pushed(r)}</span>
                   </span>
-                </RadioGroup.Item>
+                </Radio>
               ))}
-            </RadioGroup.Root>
+            </RadioGroup>
           ) : null}
           {taken.length ? (
             <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Already in a project">

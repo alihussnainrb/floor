@@ -4,6 +4,7 @@
 // since EventSource can't send the Authorization header.
 
 import { ApiError, currentToken } from '@/lib/api'
+import type { UiOutcome, UiTool } from '@/lib/agent'
 
 export interface Proposal {
   /** The model's tool call id: what is approved or declined. */
@@ -18,11 +19,36 @@ export interface Proposal {
   result?: string
 }
 
+/** A read the assistant made in Floor (docs, the API, logs…), with what came back. */
+export interface Looked {
+  id?: string
+  tool?: string
+  label: string
+  input?: unknown
+  /** Whether Floor answered it; unknown while it runs. */
+  ok?: boolean
+  /** What Floor answered, as the model read it (cut short). */
+  result?: string
+}
+
+/** Something the assistant does on the page itself (navigate, fill a field, press a button). */
+export interface Action {
+  /** The model's tool call id. */
+  id: string
+  tool: string
+  /** The line shown for it, e.g. `Set “Project name” to “Atlas”`. */
+  label: string
+  input: unknown
+  status: 'pending' | 'done' | 'failed' | 'cancelled'
+  result?: string
+}
+
 export type AssistantItem =
   | { kind: 'question'; text: string }
-  | { kind: 'looked'; label: string }
+  | ({ kind: 'looked' } & Looked)
   | { kind: 'answer'; text: string }
   | ({ kind: 'proposal' } & Proposal)
+  | ({ kind: 'action' } & Action)
   | { kind: 'note'; text: string }
 
 export interface AssistantStatus {
@@ -151,12 +177,28 @@ export const assistantApi = {
   get: (id: string) => json<Conversation>('GET', `/v1/assistant/conversations/${enc(id)}`),
   remove: (id: string) => json<void>('DELETE', `/v1/assistant/conversations/${enc(id)}`),
   start: (
-    body: { project: string | null; page: PageContext; message: string },
+    body: { project: string | null; page: PageContext; message: string; ui_tools?: UiTool[] },
     on: (e: AssistantEvent) => void,
     signal?: AbortSignal,
   ) => stream('/v1/assistant/conversations', body, on, signal),
-  ask: (id: string, body: { page: PageContext; message: string }, on: (e: AssistantEvent) => void, signal?: AbortSignal) =>
-    stream(`/v1/assistant/conversations/${enc(id)}/messages`, body, on, signal),
+  ask: (
+    id: string,
+    body: { page: PageContext; message: string; ui_tools?: UiTool[] },
+    on: (e: AssistantEvent) => void,
+    signal?: AbortSignal,
+  ) => stream(`/v1/assistant/conversations/${enc(id)}/messages`, body, on, signal),
+  /** What a page tool did here: the turn goes on with it. */
+  uiResult: (id: string, call: string, out: UiOutcome, on: (e: AssistantEvent) => void, signal?: AbortSignal) =>
+    stream(`/v1/assistant/conversations/${enc(id)}/ui-calls/${enc(call)}`, out, on, signal),
+  /** Tell Floor a page tool won't run (the operator stopped it), without waiting for the rest of the turn. */
+  uiCancel: async (id: string, call: string) => {
+    const res = await send('POST', `/v1/assistant/conversations/${enc(id)}/ui-calls/${enc(call)}`, {
+      ok: false,
+      cancelled: true,
+      result: 'The operator stopped this before it ran.',
+    })
+    await res.body?.cancel()
+  },
   decide: (id: string, call: string, approve: boolean, on: (e: AssistantEvent) => void, signal?: AbortSignal) =>
     stream(`/v1/assistant/conversations/${enc(id)}/proposals/${enc(call)}`, { approve }, on, signal),
 }
@@ -169,8 +211,8 @@ export function applyEvent(items: AssistantItem[], open: boolean, e: AssistantEv
   switch (e.type) {
     case 'item': {
       const item = e.item
-      if (item.kind === 'proposal') {
-        const at = items.findIndex((i) => i.kind === 'proposal' && i.id === item.id)
+      if (item.kind === 'proposal' || item.kind === 'action') {
+        const at = items.findIndex((i) => i.kind === item.kind && i.id === item.id)
         if (at >= 0) return [items.map((i, k) => (k === at ? item : i)), open]
       }
       return [[...items, item], false]

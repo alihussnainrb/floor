@@ -2,15 +2,17 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { AssistantPanel } from '@/components/assistant/AssistantPanel'
-import { useAssistant } from '@/components/assistant/useAssistant'
+import { type UiHost, useAssistant } from '@/components/assistant/useAssistant'
 import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
 import { FolderTabs } from '@/components/layout/FolderTabs'
 import { CapsuleRail, MobileBar, ScopeCrumb } from '@/components/layout/Sidebar'
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import type { UiOutcome } from '@/lib/agent'
 import { FLOOR_COLOR, projectColor } from '@/lib/colors'
 import { useMediaQuery } from '@/lib/media'
 import { type NavItem, activeGroup, homeGroups, projectGroups, under } from '@/lib/nav'
+import { pagesOf, resolvePage } from '@/lib/pages'
 import { paths } from '@/lib/paths'
 import { useEarlyAccessOn, useSuperAdmin } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
@@ -30,7 +32,7 @@ function typing(e: KeyboardEvent) {
  */
 function overlayOpen(exceptMenu = false) {
   const open = document.querySelectorAll(
-    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]',
+    '[role="dialog"][data-open], [role="alertdialog"][data-open], [role="menu"][data-open], [role="listbox"][data-open]',
   )
   return Array.from(open).some((el) => !(exceptMenu && el.id === 'main-menu'))
 }
@@ -117,6 +119,16 @@ function currentTab(items: NavItem[], pathname: string) {
   return best
 }
 
+/** Resolves once the console is showing `path` (and has had a moment to load what's on it). */
+async function arrived(path: string) {
+  const target = path.split('#')[0]
+  const here = () => window.location.pathname + window.location.search
+  for (let waited = 0; waited < 3000 && here() !== target && window.location.pathname !== target.split('?')[0]; waited += 50) {
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  await new Promise((r) => setTimeout(r, 700))
+}
+
 export function AppShell() {
   const { slug, project, root, environments, missing } = useScopedProject()
   const superAdmin = useSuperAdmin()
@@ -146,10 +158,25 @@ export function AppShell() {
   // Everyone signed in gets the assistant: its reads and the changes they approve go through
   // the API as them, so a customer's reach no further than their team's projects.
   const withAssistant = superAdmin !== undefined
+  // What the assistant may do on the page itself: go to the pages of this scope, and work what's there.
+  const pages = pagesOf(groups)
+  const routeTo = useNavigate()
+  const ui: UiHost = {
+    pages,
+    navigate: async (to): Promise<UiOutcome> => {
+      const found = resolvePage(to, pages)
+      if ('error' in found) return { ok: false, result: found.error }
+      routeTo(found.path)
+      await arrived(found.path)
+      const page = pages.find((p) => p.path === found.path.split('?')[0])
+      return { ok: true, result: { opened: found.path, page: page?.label ?? null, next: 'Use snapshot to see what is on it.' } }
+    },
+  }
   const assistant = useAssistant(
     missing ? null : (slug ?? null),
     { path: pathname, title: group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined },
     withAssistant,
+    ui,
   )
   const name = project?.name ?? 'Floor'
   const accent = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
@@ -159,11 +186,28 @@ export function AppShell() {
     else setSheet((o) => !o)
   }, [xl, folded, setFolded])
   const assistantButton = withAssistant ? { open: xl ? column : sheet, toggle: toggleAssistant } : undefined
+  const phone = !useMediaQuery('(min-width: 640px)')
+  // Not modal: the page behind stays live, so the assistant can work it while you watch (a phone
+  // gets a bottom sheet, and the page shows above it).
   const assistantSheet = withAssistant && (
-    <Dialog open={!xl && sheet} onOpenChange={setSheet}>
-      <SheetContent aria-describedby={undefined} className="max-w-[420px]" bodyClassName="h-full gap-0 p-[18px]">
+    <Dialog
+      open={!xl && sheet}
+      onOpenChange={(o, details) => {
+        // A press on the page (or on the button that opens it) isn't a way to close it.
+        if (!o && details.reason === 'outside-press') details.cancel()
+        else setSheet(o)
+      }}
+      modal={false}
+    >
+      <SheetContent
+        side={phone ? 'bottom' : 'right'}
+        backdrop={false}
+        aria-describedby={undefined}
+        className={phone ? 'max-w-none' : 'max-w-[420px]'}
+        bodyClassName={phone ? 'h-[60dvh] gap-0 p-[18px]' : 'h-full gap-0 p-[18px]'}
+      >
         <DialogTitle className="sr-only">Assistant</DialogTitle>
-        <AssistantPanel state={assistant} name={name} accent={accent} path={pathname} sheet />
+        <AssistantPanel state={assistant} name={name} accent={accent} path={pathname} title={group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined} sheet />
       </SheetContent>
     </Dialog>
   )
@@ -232,7 +276,7 @@ export function AppShell() {
           aria-label="Floor assistant"
           className="flex w-[340px] shrink-0 flex-col rounded-[22px] border border-border bg-card p-[18px]"
         >
-          <AssistantPanel state={assistant} name={name} accent={accent} path={pathname} onFold={() => setFolded(true)} />
+          <AssistantPanel state={assistant} name={name} accent={accent} path={pathname} title={group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined} onFold={() => setFolded(true)} />
         </aside>
       ) : null}
       {assistantSheet}

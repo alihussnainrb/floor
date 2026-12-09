@@ -1,32 +1,44 @@
-import { ScrollArea as ScrollAreaPrimitive } from 'radix-ui'
+import {
+  ScrollAreaContent,
+  ScrollAreaCorner,
+  ScrollArea as ScrollAreaPrimitive,
+  ScrollAreaScrollToEnd,
+  ScrollAreaScrollbar,
+  ScrollAreaThumb,
+  ScrollAreaViewport,
+} from '@ui-sdk/react/scroll-area'
+import { ArrowDownIcon } from 'lucide-react'
 import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
-/** shadcn/ui ScrollArea: a designed scrollbar in place of the browser's. */
+/** shadcn/ui ScrollArea on the UI SDK's: a designed scrollbar in place of the browser's. */
 function ScrollArea({
   className,
   children,
+  toEnd,
   ...props
-}: React.ComponentProps<typeof ScrollAreaPrimitive.Root>) {
+}: Omit<React.ComponentProps<typeof ScrollAreaPrimitive>, 'className'> & {
+  className?: string
+  /** A button that returns to the end when you've scrolled away (a conversation). */
+  toEnd?: boolean
+}) {
   return (
-    <ScrollAreaPrimitive.Root
-      data-slot="scroll-area"
-      className={cn('relative', className)}
-      {...props}
-    >
-      {/* Floor's one change to shadcn's source: Radix wraps the content in a
-          `display: table` div, which grows to its widest line, so `truncate`
-          and long words never wrap. Floor scrolls vertically only, so a block. */}
-      <ScrollAreaPrimitive.Viewport
-        data-slot="scroll-area-viewport"
-        className="size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 [&>div]:block!"
-      >
-        {children}
-      </ScrollAreaPrimitive.Viewport>
+    <ScrollAreaPrimitive className={cn('relative', className)} {...props}>
+      <ScrollAreaViewport className="size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1">
+        <ScrollAreaContent>{children}</ScrollAreaContent>
+      </ScrollAreaViewport>
       <ScrollBar />
-      <ScrollAreaPrimitive.Corner />
-    </ScrollAreaPrimitive.Root>
+      {toEnd ? (
+        <ScrollAreaScrollToEnd
+          aria-label="Scroll to the latest"
+          className="absolute bottom-2 left-1/2 flex size-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-subtle opacity-0 shadow-sm transition-opacity hover:text-ink data-visible:opacity-100"
+        >
+          <ArrowDownIcon className="size-4" aria-hidden="true" />
+        </ScrollAreaScrollToEnd>
+      ) : null}
+      <ScrollAreaCorner />
+    </ScrollAreaPrimitive>
   )
 }
 
@@ -34,24 +46,20 @@ function ScrollBar({
   className,
   orientation = 'vertical',
   ...props
-}: React.ComponentProps<typeof ScrollAreaPrimitive.ScrollAreaScrollbar>) {
+}: Omit<React.ComponentProps<typeof ScrollAreaScrollbar>, 'className'> & { className?: string }) {
   return (
-    <ScrollAreaPrimitive.ScrollAreaScrollbar
-      data-slot="scroll-area-scrollbar"
+    <ScrollAreaScrollbar
       orientation={orientation}
       className={cn(
-        'flex touch-none p-px transition-colors select-none',
+        'flex touch-none p-px opacity-0 transition-[opacity,colors] select-none data-visible:opacity-100',
         orientation === 'vertical' && 'h-full w-2.5 border-l border-l-transparent',
         orientation === 'horizontal' && 'h-2.5 flex-col border-t border-t-transparent',
         className,
       )}
       {...props}
     >
-      <ScrollAreaPrimitive.ScrollAreaThumb
-        data-slot="scroll-area-thumb"
-        className="relative flex-1 rounded-full bg-border"
-      />
-    </ScrollAreaPrimitive.ScrollAreaScrollbar>
+      <ScrollAreaThumb className="relative flex-1 rounded-full bg-border" />
+    </ScrollAreaScrollbar>
   )
 }
 

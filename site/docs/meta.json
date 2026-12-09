@@ -17,6 +17,7 @@
     "./build/dashboard-client",
     "./build/dev-loop",
     "./build/testing",
+    "./build/mcp",
     "---Ship---",
     "./ship/deploy",
     "./ship/environments",

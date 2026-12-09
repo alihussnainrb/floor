@@ -27,7 +27,7 @@ export function LinkResult({ link, email }: { link: Link; email: string }) {
           ? `Send this invite link to ${email}. They'll choose a password and their account becomes active.`
           : `Send this password-reset link to ${email}. Their current sessions end when they use it.`}
       </p>
-      <div className="flex items-stretch overflow-hidden rounded-md border border-input">
+      <div data-agent-secret="" className="flex items-stretch overflow-hidden rounded-md border border-input">
         <code className="min-w-0 flex-1 bg-background px-3 py-2.5 font-mono text-[13px] break-all text-heading select-all">
           {url}
         </code>

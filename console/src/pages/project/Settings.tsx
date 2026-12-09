@@ -66,7 +66,7 @@ function ProjectCard({ project }: { project: Project }) {
           <div className="min-w-0 flex-[2_1_300px]">
             <Field label="Name" htmlFor="ps-name" error={nameError}>
               <div className="flex items-center gap-2">
-                <Input id="ps-name" className="min-w-0 flex-1" value={name} onChange={(e) => setName(e.target.value)} />
+                <Input id="ps-name" aria-label="Project name" className="min-w-0 flex-1" value={name} onChange={(e) => setName(e.target.value)} />
                 <Button type="submit" variant="secondary" className="shrink-0" disabled={!changed || !!nameError || update.isPending}>
                   {update.isPending && changed ? 'Saving…' : 'Save'}
                 </Button>

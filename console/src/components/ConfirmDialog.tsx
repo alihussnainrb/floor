@@ -67,12 +67,11 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent>
+      {/* The assistant may fill this in, but a person presses the button: it can't be undone. */}
+      <DialogContent {...(destructive ? { 'data-agent-confirm': title } : {})}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription asChild>
-            <div>{description}</div>
-          </DialogDescription>
+          <DialogDescription render={<div />}>{description}</DialogDescription>
         </DialogHeader>
         <form onSubmit={confirm} className="flex flex-col gap-4">
           {typeToConfirm ? (

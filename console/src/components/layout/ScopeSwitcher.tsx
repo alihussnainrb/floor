@@ -1,9 +1,9 @@
 import { CheckIcon, PlusIcon, SearchIcon } from 'lucide-react'
-import { Popover } from 'radix-ui'
 import { type ReactElement, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 
 import { FloorMark } from '@/components/brand/FloorLogo'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Project } from '@/lib/api'
 import { projectColor } from '@/lib/colors'
@@ -72,94 +72,92 @@ export function ScopeSwitcher({
   }, [projects.data, q])
 
   return (
-    <Popover.Root
+    <Popover
       open={open}
       onOpenChange={(o) => {
         setOpen(o)
         if (!o) setQ('')
       }}
     >
-      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          align="start"
-          side={side}
-          sideOffset={side === 'right' ? 16 : 8}
-          collisionPadding={12}
-          className="z-[60] flex w-[360px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[18px] border border-border bg-white p-2.5 shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+      <PopoverTrigger render={trigger} />
+      <PopoverContent
+        align="start"
+        side={side}
+        sideOffset={side === 'right' ? 16 : 8}
+        collisionPadding={12}
+        className="flex w-[360px] max-w-[calc(100vw-24px)] flex-col gap-0.5 bg-white p-2.5"
+      >
+        <label className="mb-1 flex h-10 items-center gap-2 border-b border-divider px-2.5 text-muted-foreground">
+          <SearchIcon className="size-4" aria-hidden="true" />
+          <span className="sr-only">Find a project</span>
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Find a project…"
+            className="min-w-0 flex-1 border-0 bg-transparent text-[15px] text-heading outline-none"
+          />
+        </label>
+        <Link
+          to={paths.home}
+          onClick={() => setOpen(false)}
+          className={cn(
+            'flex min-h-[52px] items-center gap-3 rounded-[10px] px-2.5 py-2 text-heading no-underline hover:bg-muted',
+            !project && 'bg-accent',
+          )}
         >
-          <label className="mb-1 flex h-10 items-center gap-2 border-b border-divider px-2.5 text-muted-foreground">
-            <SearchIcon className="size-4" aria-hidden="true" />
-            <span className="sr-only">Find a project</span>
-            <input
-              type="search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Find a project…"
-              className="min-w-0 flex-1 border-0 bg-transparent text-[15px] text-heading outline-none"
-            />
-          </label>
-          <Link
-            to={paths.home}
-            onClick={() => setOpen(false)}
-            className={cn(
-              'flex min-h-[52px] items-center gap-3 rounded-[10px] px-2.5 py-2 text-heading no-underline hover:bg-muted',
-              !project && 'bg-accent',
-            )}
-          >
-            <FloorMark />
-            <span className="flex flex-1 flex-col">
-              <span className="text-[15px] font-medium">{home}</span>
-              <span className="text-[13px] text-muted-foreground">{superAdmin ? 'Server, gateway, people, backups' : 'Your projects'}</span>
-            </span>
-            {!project ? <CheckIcon className="size-4 text-primary" aria-hidden="true" /> : null}
-          </Link>
-          <span aria-hidden="true" className="mx-1 my-1.5 h-px bg-divider" />
-          {projects.isPending ? <p className="m-0 px-2.5 py-2 text-[15px] text-muted-foreground">Loading projects…</p> : null}
-          {!projects.isPending && list.length === 0 ? (
-            <p className="m-0 px-2.5 py-2 text-[15px] text-muted-foreground">
-              {q ? 'No project matches.' : 'No projects yet.'}
-            </p>
-          ) : null}
-          <ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-[50vh]">
-            <div className="flex flex-col gap-0.5">
-              {list.map((p) => {
-                const here = p.slug === project?.slug
-                return (
-                  <Link
-                    key={p.slug}
-                    to={switchTarget(pathname, p.slug)}
-                    onClick={() => setOpen(false)}
-                    aria-current={here ? 'true' : undefined}
-                    className={cn(
-                      'flex min-h-[52px] items-center gap-3 rounded-[10px] px-2.5 py-2 text-heading no-underline hover:bg-muted',
-                      here && 'bg-accent',
-                    )}
-                  >
-                    <ProjectDot slug={p.slug} color={p.color} />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-[15px] font-medium">{p.name}</span>
-                      <span className="truncate text-[13px] text-muted-foreground">{p.hostnames[0] ?? p.slug}</span>
-                    </span>
-                    {here ? <CheckIcon className="size-4 text-primary" aria-hidden="true" /> : null}
-                  </Link>
-                )
-              })}
-            </div>
-          </ScrollArea>
-          <Link
-            to={paths.newProject}
-            onClick={() => setOpen(false)}
-            className="mt-1 flex min-h-[48px] items-center gap-3 rounded-[10px] px-2.5 text-[15px] font-medium text-primary no-underline hover:bg-muted"
-          >
-            <span className="flex size-[34px] items-center justify-center rounded-full border border-dashed border-input">
-              <PlusIcon className="size-4" aria-hidden="true" />
-            </span>
-            New project
-          </Link>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+          <FloorMark />
+          <span className="flex flex-1 flex-col">
+            <span className="text-[15px] font-medium">{home}</span>
+            <span className="text-[13px] text-muted-foreground">{superAdmin ? 'Server, gateway, people, backups' : 'Your projects'}</span>
+          </span>
+          {!project ? <CheckIcon className="size-4 text-primary" aria-hidden="true" /> : null}
+        </Link>
+        <span aria-hidden="true" className="mx-1 my-1.5 h-px bg-divider" />
+        {projects.isPending ? <p className="m-0 px-2.5 py-2 text-[15px] text-muted-foreground">Loading projects…</p> : null}
+        {!projects.isPending && list.length === 0 ? (
+          <p className="m-0 px-2.5 py-2 text-[15px] text-muted-foreground">
+            {q ? 'No project matches.' : 'No projects yet.'}
+          </p>
+        ) : null}
+        <ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-[50vh]">
+          <div className="flex flex-col gap-0.5">
+            {list.map((p) => {
+              const here = p.slug === project?.slug
+              return (
+                <Link
+                  key={p.slug}
+                  to={switchTarget(pathname, p.slug)}
+                  onClick={() => setOpen(false)}
+                  aria-current={here ? 'true' : undefined}
+                  className={cn(
+                    'flex min-h-[52px] items-center gap-3 rounded-[10px] px-2.5 py-2 text-heading no-underline hover:bg-muted',
+                    here && 'bg-accent',
+                  )}
+                >
+                  <ProjectDot slug={p.slug} color={p.color} />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-[15px] font-medium">{p.name}</span>
+                    <span className="truncate text-[13px] text-muted-foreground">{p.hostnames[0] ?? p.slug}</span>
+                  </span>
+                  {here ? <CheckIcon className="size-4 text-primary" aria-hidden="true" /> : null}
+                </Link>
+              )
+            })}
+          </div>
+        </ScrollArea>
+        <Link
+          to={paths.newProject}
+          onClick={() => setOpen(false)}
+          className="mt-1 flex min-h-[48px] items-center gap-3 rounded-[10px] px-2.5 text-[15px] font-medium text-primary no-underline hover:bg-muted"
+        >
+          <span className="flex size-[34px] items-center justify-center rounded-full border border-dashed border-input">
+            <PlusIcon className="size-4" aria-hidden="true" />
+          </span>
+          New project
+        </Link>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -188,50 +186,48 @@ export function EnvSwitcher({
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          align="start"
-          side={side}
-          sideOffset={side === 'right' ? 16 : 8}
-          collisionPadding={12}
-          className="z-[60] flex w-[380px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[18px] border border-border bg-white p-2.5 shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={trigger} />
+      <PopoverContent
+        align="start"
+        side={side}
+        sideOffset={side === 'right' ? 16 : 8}
+        collisionPadding={12}
+        className="flex w-[380px] max-w-[calc(100vw-24px)] flex-col gap-0.5 bg-white p-2.5"
+      >
+        <span className="px-3 pt-1.5 pb-1 text-[12px] font-medium tracking-[0.06em] text-muted-foreground uppercase">{root.name}</span>
+        {environments.map((e) => {
+          const on = e.slug === project.slug
+          const isProd = e.environment === 'production'
+          return (
+            <Link
+              key={e.slug}
+              to={switchTarget(pathname, e.slug)}
+              onClick={() => setOpen(false)}
+              aria-current={on ? 'true' : undefined}
+              className={cn(
+                'flex min-h-14 items-center gap-3 rounded-xl px-3 py-2 text-heading no-underline hover:bg-muted',
+                on && (isProd ? 'bg-accent' : 'bg-warning-bg'),
+              )}
+            >
+              <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: envDot(e.environment) }} />
+              <span className="flex min-w-0 flex-1 flex-col gap-px">
+                <span className="text-[15px] font-medium">{envName(e.environment)}</span>
+                <span className="truncate text-[13px] text-subtle">{e.hostnames[0] ?? e.slug}</span>
+              </span>
+              {on ? <CheckIcon className={cn('size-4', isProd ? 'text-primary' : 'text-warning')} aria-hidden="true" /> : null}
+            </Link>
+          )
+        })}
+        <Link
+          to={paths.environments(root.slug)}
+          onClick={() => setOpen(false)}
+          className="mt-1 flex min-h-12 items-center gap-3 rounded-xl border-t border-divider px-3 text-[15px] font-medium text-primary no-underline hover:bg-muted"
         >
-          <span className="px-3 pt-1.5 pb-1 text-[12px] font-medium tracking-[0.06em] text-muted-foreground uppercase">{root.name}</span>
-          {environments.map((e) => {
-            const on = e.slug === project.slug
-            const isProd = e.environment === 'production'
-            return (
-              <Link
-                key={e.slug}
-                to={switchTarget(pathname, e.slug)}
-                onClick={() => setOpen(false)}
-                aria-current={on ? 'true' : undefined}
-                className={cn(
-                  'flex min-h-14 items-center gap-3 rounded-xl px-3 py-2 text-heading no-underline hover:bg-muted',
-                  on && (isProd ? 'bg-accent' : 'bg-warning-bg'),
-                )}
-              >
-                <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: envDot(e.environment) }} />
-                <span className="flex min-w-0 flex-1 flex-col gap-px">
-                  <span className="text-[15px] font-medium">{envName(e.environment)}</span>
-                  <span className="truncate text-[13px] text-subtle">{e.hostnames[0] ?? e.slug}</span>
-                </span>
-                {on ? <CheckIcon className={cn('size-4', isProd ? 'text-primary' : 'text-warning')} aria-hidden="true" /> : null}
-              </Link>
-            )
-          })}
-          <Link
-            to={paths.environments(root.slug)}
-            onClick={() => setOpen(false)}
-            className="mt-1 flex min-h-12 items-center gap-3 rounded-xl border-t border-divider px-3 text-[15px] font-medium text-primary no-underline hover:bg-muted"
-          >
-            <PlusIcon className="size-[18px]" aria-hidden="true" />
-            Add an environment
-          </Link>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+          <PlusIcon className="size-[18px]" aria-hidden="true" />
+          Add an environment
+        </Link>
+      </PopoverContent>
+    </Popover>
   )
 }

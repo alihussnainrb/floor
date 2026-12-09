@@ -1,5 +1,5 @@
+import { ToggleGroup as ToggleGroupPrimitive, Toggle as TogglePrimitive } from '@ui-sdk/react/toggle'
 import type { VariantProps } from 'class-variance-authority'
-import { ToggleGroup as ToggleGroupPrimitive } from 'radix-ui'
 import * as React from 'react'
 
 import { toggleVariants } from '@/components/ui/toggle'
@@ -10,19 +10,44 @@ const ToggleGroupContext = React.createContext<VariantProps<typeof toggleVariant
   variant: 'default',
 })
 
+/**
+ * Radix's value shape, over the UI SDK's list: `type="single"` takes and gives a string (`''`
+ * when nothing is pressed), `type="multiple"` an array.
+ */
+type ToggleGroupValue =
+  | { type: 'single'; value?: string; defaultValue?: string; onValueChange?: (value: string) => void }
+  | { type: 'multiple'; value?: string[]; defaultValue?: string[]; onValueChange?: (value: string[]) => void }
+
+const toList = (v: string | string[]) => (Array.isArray(v) ? v : v ? [v] : [])
+
 /** shadcn/ui ToggleGroup. With `variant="segment"` it's a pill-shaped row with the pick raised. */
 function ToggleGroup({
   className,
   variant,
   size,
   children,
+  type,
+  value,
+  defaultValue,
+  onValueChange,
   ...props
-}: React.ComponentProps<typeof ToggleGroupPrimitive.Root> & VariantProps<typeof toggleVariants>) {
+}: Omit<
+  React.ComponentProps<typeof ToggleGroupPrimitive>,
+  'className' | 'children' | 'value' | 'defaultValue' | 'onValueChange' | 'multiple'
+> & { className?: string; children?: React.ReactNode } & VariantProps<typeof toggleVariants> &
+  ToggleGroupValue) {
+  const multiple = type === 'multiple'
   return (
-    <ToggleGroupPrimitive.Root
-      data-slot="toggle-group"
+    <ToggleGroupPrimitive
       data-variant={variant}
       data-size={size}
+      multiple={multiple}
+      {...(value !== undefined && { value: toList(value) })}
+      {...(defaultValue !== undefined && { defaultValue: toList(defaultValue) })}
+      onValueChange={(next) => {
+        if (multiple) (onValueChange as ((v: string[]) => void) | undefined)?.(next)
+        else (onValueChange as ((v: string) => void) | undefined)?.(next[0] ?? '')
+      }}
       className={cn(
         'group/toggle-group flex w-fit items-center gap-0.5 rounded-full data-[variant=segment]:bg-muted data-[variant=segment]:p-1',
         className,
@@ -32,7 +57,7 @@ function ToggleGroup({
       <ToggleGroupContext.Provider value={{ variant, size }}>
         {children}
       </ToggleGroupContext.Provider>
-    </ToggleGroupPrimitive.Root>
+    </ToggleGroupPrimitive>
   )
 }
 
@@ -42,11 +67,12 @@ function ToggleGroupItem({
   variant,
   size,
   ...props
-}: React.ComponentProps<typeof ToggleGroupPrimitive.Item> & VariantProps<typeof toggleVariants>) {
+}: Omit<React.ComponentProps<typeof TogglePrimitive>, 'className'> & {
+  className?: string
+} & VariantProps<typeof toggleVariants>) {
   const context = React.useContext(ToggleGroupContext)
   return (
-    <ToggleGroupPrimitive.Item
-      data-slot="toggle-group-item"
+    <TogglePrimitive
       data-variant={context.variant || variant}
       data-size={context.size || size}
       className={cn(
@@ -59,7 +85,7 @@ function ToggleGroupItem({
       {...props}
     >
       {children}
-    </ToggleGroupPrimitive.Item>
+    </TogglePrimitive>
   )
 }
 

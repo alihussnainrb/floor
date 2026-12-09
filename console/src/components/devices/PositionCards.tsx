@@ -384,7 +384,7 @@ function ChoiceCard({
   children?: React.ReactNode
 }) {
   return (
-    <div className="rounded-[16px] border border-border bg-[#FAFBFA] has-[[data-slot=radio-group-item][data-state=checked]]:border-heading has-[[data-slot=radio-group-item][data-state=checked]]:bg-white">
+    <div className="rounded-[16px] border border-border bg-[#FAFBFA] has-[[data-slot=radio][data-checked]]:border-heading has-[[data-slot=radio][data-checked]]:bg-white">
       <Label htmlFor={id} className="cursor-pointer items-start gap-3 px-[18px] py-4 leading-normal font-normal">
         <RadioGroupItem value={value} id={id} className="mt-0.5" />
         <span className="flex flex-col gap-0.5">

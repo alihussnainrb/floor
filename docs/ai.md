@@ -127,6 +127,29 @@ never pay for it). The model's name picks the API, as above:
   `GET /v1/assistant` answers `enabled`, `model`, `provider` (`anthropic` or `openai`) and, when
   it's off, `reason`.
 
+### Working in the console
+
+Besides looking things up, the assistant works the console itself, in the operator's own
+browser, as them. The console gives it three page tools from the UI SDK's agent bridge
+(`snapshot`, `query` and `act`: read the page's controls, find a control or a list's items, fill
+and press controls by their label), `navigate` (go to a page by its name or path) and
+`ask_questions` (a questionnaire the operator answers, for a decision or a missing detail). The
+console sends their definitions with each question (`ui_tools` on `POST /v1/assistant/conversations`
+and `…/messages`); floord keeps only those five names, and the model asks for them like any tool.
+
+- **Where they run.** In the page. The turn waits while the console runs a call (`done` with
+  `waiting: true`), then the console posts what happened to
+  `POST /v1/assistant/conversations/{id}/ui-calls/{call}` (`{ ok, result, cancelled? }`), which
+  streams the rest of the turn. A call needs the console open: if it closes, the call stays
+  pending, and the next question cancels it.
+- **What needs the operator.** Moving around and filling fields don't. Pressing a button that saves,
+  creates, deletes or sends, or turning a switch, shows an approval card in the panel first; a
+  control marked `data-agent-confirm` always does. `data-agent-secret` keeps a value from the
+  assistant, and `data-agent-hidden` keeps a part of the page from it. Changes land in the audit log
+  as the operator's own, from the console.
+- **Stored.** Each call is kept with its input and result in `assistant.ui_calls`, and shows in
+  the conversation as a line ("Set “Project name” to “Atlas”").
+
 For example, OpenAI's own API, or a local Ollama:
 
 ```bash

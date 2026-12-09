@@ -1,4 +1,6 @@
 import './index.css'
+// The assistant's bridge to the page's components exists before the first one renders.
+import '@/lib/agent'
 
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'

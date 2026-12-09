@@ -1,40 +1,40 @@
+import {
+  Dialog as DialogPrimitive,
+  DialogBackdrop,
+  DialogClose as DialogClosePrimitive,
+  DialogContent as DialogContentPrimitive,
+  DialogDescription as DialogDescriptionPrimitive,
+  DialogTitle as DialogTitlePrimitive,
+  DialogTrigger as DialogTriggerPrimitive,
+} from '@ui-sdk/react/dialog'
 import { XIcon } from 'lucide-react'
-import { Dialog as DialogPrimitive } from 'radix-ui'
 import type * as React from 'react'
 
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 
-/** A click on a toast isn't a click outside the dialog: it mustn't close it. */
-function keepForToasts<E extends { target: EventTarget | null; preventDefault(): void }>(
-  handler?: (e: E) => void,
-) {
-  return (e: E) => {
-    if (e.target instanceof Element && e.target.closest('[data-toaster]')) e.preventDefault()
-    handler?.(e)
-  }
-}
+type ClassName = { className?: string }
 
-const Dialog = DialogPrimitive.Root
-const DialogTrigger = DialogPrimitive.Trigger
-const DialogClose = DialogPrimitive.Close
+// A toast stays usable over a dialog, and a press on it isn't a press outside the dialog.
+const TOASTS = ['[data-toaster]']
+
+function Dialog(props: React.ComponentProps<typeof DialogPrimitive>) {
+  return <DialogPrimitive persistentElements={TOASTS} {...props} />
+}
+const DialogTrigger = DialogTriggerPrimitive
+const DialogClose = DialogClosePrimitive
 
 function DialogContent({
   className,
   children,
-  onInteractOutside,
-  onPointerDownOutside,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content>) {
+}: Omit<React.ComponentProps<typeof DialogContentPrimitive>, 'className' | 'children'> & ClassName & { children?: React.ReactNode }) {
   return (
-    <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-navy/40 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
-      <DialogPrimitive.Content
-        data-slot="dialog-content"
-        onInteractOutside={keepForToasts(onInteractOutside)}
-        onPointerDownOutside={keepForToasts(onPointerDownOutside)}
+    <>
+      <DialogBackdrop className="fixed inset-0 z-50 bg-navy/40 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards" />
+      <DialogContentPrimitive
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-white shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
+          'fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-white p-0 shadow-xl outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards',
           className,
         )}
         {...props}
@@ -45,12 +45,12 @@ function DialogContent({
             {children}
           </div>
         </ScrollArea>
-        <DialogPrimitive.Close className="absolute top-4 right-4 cursor-pointer rounded-sm p-1 text-muted-foreground hover:bg-muted hover:text-heading">
-          <XIcon className="size-5" />
+        <DialogClosePrimitive className="absolute top-4 right-4 cursor-pointer rounded-sm p-1 text-muted-foreground hover:bg-muted hover:text-heading">
+          <XIcon className="size-5" aria-hidden="true" />
           <span className="sr-only">Close</span>
-        </DialogPrimitive.Close>
-      </DialogPrimitive.Content>
-    </DialogPrimitive.Portal>
+        </DialogClosePrimitive>
+      </DialogContentPrimitive>
+    </>
   )
 }
 
@@ -64,21 +64,21 @@ function SheetContent({
   bodyClassName,
   children,
   side = 'right',
-  onInteractOutside,
-  onPointerDownOutside,
+  backdrop = true,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content> & { side?: 'right' | 'bottom'; bodyClassName?: string }) {
+}: Omit<React.ComponentProps<typeof DialogContentPrimitive>, 'className' | 'children'> &
+  ClassName & { side?: 'right' | 'bottom'; bodyClassName?: string; children?: React.ReactNode; backdrop?: boolean }) {
   return (
-    <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-navy/30 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
-      <DialogPrimitive.Content
-        data-slot="sheet-content"
-        onInteractOutside={keepForToasts(onInteractOutside)}
-        onPointerDownOutside={keepForToasts(onPointerDownOutside)}
+    <>
+      {backdrop ? (
+        <DialogBackdrop className="fixed inset-0 z-50 bg-navy/30 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+      ) : null}
+      <DialogContentPrimitive
+        data-side={side}
         className={cn(
           side === 'right'
-            ? 'fixed inset-y-0 right-0 z-50 flex w-full max-w-[480px] flex-col bg-white shadow-[-12px_0_32px_rgba(5,9,25,0.16)] data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right'
-            : 'fixed inset-x-0 bottom-0 z-50 flex flex-col overflow-hidden rounded-t-2xl bg-white shadow-[0_-8px_24px_rgba(16,24,40,0.2)] data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom',
+            ? 'fixed inset-y-0 right-0 left-auto z-50 m-0 flex h-full max-h-none w-full max-w-[480px] flex-col border-0 bg-white p-0 shadow-[-12px_0_32px_rgba(5,9,25,0.16)] outline-none transition duration-200 data-ending-style:translate-x-full data-starting-style:translate-x-full'
+            : 'fixed inset-x-0 bottom-0 top-auto z-50 m-0 flex max-h-none w-full max-w-none flex-col overflow-hidden rounded-t-2xl border-0 bg-white p-0 shadow-[0_-8px_24px_rgba(16,24,40,0.2)] outline-none transition duration-200 data-ending-style:translate-y-full data-starting-style:translate-y-full',
           className,
         )}
         {...props}
@@ -104,12 +104,12 @@ function SheetContent({
             {children}
           </div>
         </ScrollArea>
-        <DialogPrimitive.Close className="absolute top-3 right-3 cursor-pointer rounded-sm p-2 text-subtle hover:bg-muted hover:text-heading sm:top-5 sm:right-5">
-          <XIcon className="size-5" />
+        <DialogClosePrimitive className="absolute top-3 right-3 cursor-pointer rounded-sm p-2 text-subtle hover:bg-muted hover:text-heading sm:top-5 sm:right-5">
+          <XIcon className="size-5" aria-hidden="true" />
           <span className="sr-only">Close</span>
-        </DialogPrimitive.Close>
-      </DialogPrimitive.Content>
-    </DialogPrimitive.Portal>
+        </DialogClosePrimitive>
+      </DialogContentPrimitive>
+    </>
   )
 }
 
@@ -123,20 +123,15 @@ function DialogFooter({ className, ...props }: React.ComponentProps<'div'>) {
   )
 }
 
-function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {
-  return (
-    <DialogPrimitive.Title
-      className={cn('m-0 text-xl font-medium text-heading', className)}
-      {...props}
-    />
-  )
+function DialogTitle({ className, ...props }: Omit<React.ComponentProps<typeof DialogTitlePrimitive>, 'className'> & ClassName) {
+  return <DialogTitlePrimitive className={cn('m-0 text-xl font-medium text-heading', className)} {...props} />
 }
 
 function DialogDescription({
   className,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Description>) {
-  return <DialogPrimitive.Description className={cn('m-0 text-subtle', className)} {...props} />
+}: Omit<React.ComponentProps<typeof DialogDescriptionPrimitive>, 'className'> & ClassName) {
+  return <DialogDescriptionPrimitive className={cn('m-0 text-subtle', className)} {...props} />
 }
 
 export {

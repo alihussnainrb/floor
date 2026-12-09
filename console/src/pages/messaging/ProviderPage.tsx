@@ -120,6 +120,7 @@ function SettingInput({
         <div className="flex flex-col gap-2">
           <Textarea
             id={id}
+            data-agent-secret={s.secret ? '' : undefined}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder={kept ? placeholder : `Paste the ${s.file} file, or choose it.`}

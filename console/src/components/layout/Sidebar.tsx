@@ -10,13 +10,14 @@ import {
   UserIcon,
   XIcon,
 } from 'lucide-react'
-import { Dialog as DialogPrimitive } from 'radix-ui'
+import { DialogBackdrop, DialogContent, DialogTrigger } from '@ui-sdk/react/dialog'
 import { type CSSProperties, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 
 import { FloorLogo, FloorMark } from '@/components/brand/FloorLogo'
 import { EnvSwitcher, ScopeSwitcher, envDot, envName, envShort } from '@/components/layout/ScopeSwitcher'
 import { Sparkle } from '@/components/assistant/Sparkle'
+import { Dialog, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Project } from '@/lib/api'
@@ -479,7 +480,7 @@ export function CapsuleRail({
                       project.environment === 'production'
                         ? 'border-success-border bg-success-bg text-success group-hover:border-success'
                         : 'border-warning-border bg-warning-bg text-warning-ink group-hover:border-warning',
-                      'group-data-[state=open]:ring-2 group-data-[state=open]:ring-ring/30',
+                      'group-data-open:ring-2 group-data-open:ring-ring/30',
                     )}
                   >
                     {envShort(project.environment)}
@@ -629,42 +630,39 @@ export function MobileBar({
   const where = [project ? envName(project.environment) : null, current?.label].filter(Boolean).join(' · ')
   return (
     <header className="sticky top-0 z-30 flex min-h-16 items-center gap-2.5 border-b border-border bg-capsule px-3 py-2.5 backdrop-blur-md">
-      <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
-        <DialogPrimitive.Trigger asChild>
-          <button
-            ref={button}
-            type="button"
-            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
-          >
-            <MenuIcon className="size-[18px]" aria-hidden="true" />
-            <span className="sr-only">Menu</span>
-          </button>
-        </DialogPrimitive.Trigger>
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-navy/45 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-          <DialogPrimitive.Content
-            id="main-menu"
-            aria-describedby={undefined}
-            onCloseAutoFocus={(e) => {
-              e.preventDefault()
-              button.current?.focus()
-            }}
-            className="fixed inset-y-0 left-0 z-50 flex w-[300px] max-w-[85vw] flex-col bg-white px-2.5 pt-2.5 pb-3 shadow-xl data-[state=open]:animate-in data-[state=open]:slide-in-from-left"
-          >
-            <DialogPrimitive.Title className="sr-only">Menu</DialogPrimitive.Title>
-            <OpenMenu
-              scope={scope}
-              look={look}
-              close={{ label: 'Close the menu', onClick: () => setOpen(false) }}
-              onSearch={() => {
-                setOpen(false)
-                onSearch()
-              }}
-              onNavigate={() => setOpen(false)}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger
+          render={
+            <button
+              ref={button}
+              type="button"
+              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
             />
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
+          }
+        >
+          <MenuIcon className="size-[18px]" aria-hidden="true" />
+          <span className="sr-only">Menu</span>
+        </DialogTrigger>
+        <DialogBackdrop className="fixed inset-0 z-40 bg-navy/45 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards" />
+        <DialogContent
+          id="main-menu"
+          aria-describedby={undefined}
+          finalFocus={() => button.current}
+          className="fixed inset-y-0 left-0 z-50 m-0 flex h-full max-h-none w-[300px] max-w-[85vw] flex-col border-0 bg-white px-2.5 pt-2.5 pb-3 shadow-xl outline-none data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left data-closed:fill-mode-forwards"
+        >
+          <DialogTitle className="sr-only">Menu</DialogTitle>
+          <OpenMenu
+            scope={scope}
+            look={look}
+            close={{ label: 'Close the menu', onClick: () => setOpen(false) }}
+            onSearch={() => {
+              setOpen(false)
+              onSearch()
+            }}
+            onNavigate={() => setOpen(false)}
+          />
+        </DialogContent>
+      </Dialog>
       {root ?? project ? (
         <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full text-[13px] font-medium text-white uppercase" style={{ background: look.band }}>
           {(root ?? project)?.slug.slice(0, 2)}

@@ -306,6 +306,12 @@ async fn reads_proposes_and_waits_for_the_operator(db: PgPool) {
     );
     let id = evs[0]["id"].as_str().unwrap().to_owned();
     assert_eq!(evs[2]["item"]["label"], "Looked at the projects");
+    let looked = &evs[2]["item"];
+    assert_eq!(looked["id"], "toolu_1");
+    assert_eq!(looked["tool"], "list_projects");
+    assert_eq!(looked["input"], json!({}));
+    assert_eq!(looked["ok"], true);
+    assert!(looked["result"].as_str().unwrap().contains("Street Lights"));
     let proposal = &evs[6]["item"];
     assert_eq!(proposal["method"], "POST");
     assert_eq!(proposal["status"], "pending");
@@ -395,6 +401,11 @@ async fn reads_proposes_and_waits_for_the_operator(db: PgPool) {
     );
     assert_eq!(c["items"][3]["status"], "approved");
     assert_eq!(c["busy"], false);
+    let looked = &c["items"][1];
+    assert_eq!(looked["id"], "toolu_1");
+    assert_eq!(looked["tool"], "list_projects");
+    assert_eq!(looked["ok"], true);
+    assert!(looked["result"].as_str().unwrap().contains("Street Lights"));
 
     // Another proposal, left undecided: the next question sets it aside.
     *fake.script.lock().unwrap() = vec![
@@ -876,4 +887,705 @@ async fn without_the_models_key_the_assistant_says_which_to_set(db: PgPool) {
         String::from_utf8_lossy(&body)
     );
     assert!(String::from_utf8_lossy(&body).contains("FLOORD_AI__OPENAI_API_KEY"));
+}
+
+/// The assistant over Floor's API and a fake Anthropic endpoint, with the project `sl`.
+async fn assistant_app(db: &PgPool) -> (Router, Arc<Fake>) {
+    let fake = Arc::new(Fake::default());
+    let url = serve(
+        Router::new()
+            .route("/v1/messages", post(messages))
+            .with_state(fake.clone()),
+    )
+    .await;
+    let secrets = SecretBox::from_base64(KEY).unwrap();
+    let identity = IdentityState::new(
+        db.clone(),
+        AdminToken::new(ADMIN),
+        secrets.clone(),
+        "http://floor.test",
+    );
+    let v1 = floor_core::http::router(CoreState {
+        db: db.clone(),
+        secrets,
+    })
+    .layer(axum::middleware::from_fn_with_state(
+        identity.clone(),
+        require_operator,
+    ));
+    let api = Router::new().nest("/v1", v1);
+    let app = assistant::router(
+        identity,
+        api.clone(),
+        AssistantConfig {
+            anthropic: Endpoint {
+                api_key: Some("sk-ant-platform".into()),
+                base_url: url,
+            },
+            openai: Endpoint {
+                api_key: None,
+                base_url: "https://api.openai.com/v1".into(),
+            },
+            model: "claude-opus-5-5".into(),
+            fallbacks: true,
+            max_tokens: 16_000,
+        },
+    )
+    .merge(api);
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        "/v1/projects",
+        Some(json!({"slug": "sl", "name": "Street Lights", "hostnames": []})),
+    )
+    .await;
+    assert!(s.is_success());
+    (app, fake)
+}
+
+/// The names of the tools in request `n`, in the order the model got them.
+fn tool_names(fake: &Fake, n: usize) -> Vec<String> {
+    fake.seen.lock().unwrap()[n].1["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn system_of(fake: &Fake, n: usize) -> String {
+    fake.seen.lock().unwrap()[n].1["system"].to_string()
+}
+
+fn act_tool() -> Value {
+    json!({
+        "name": "act",
+        "description": "Fill and press controls by their label.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"steps": {"type": "array"}},
+            "required": ["steps"]
+        }
+    })
+}
+
+fn navigate_tool() -> Value {
+    json!({
+        "name": "navigate",
+        "description": "Go to a console page.",
+        "input_schema": {"type": "object", "properties": {"to": {"type": "string"}}}
+    })
+}
+
+fn ask_tool() -> Value {
+    json!({
+        "name": "ask_questions",
+        "description": "Ask the operator to choose.",
+        "input_schema": {"type": "object", "properties": {"questions": {"type": "array"}}}
+    })
+}
+
+fn rename() -> Value {
+    json!({"steps": [
+        {"ref": "Project name", "action": "setValue", "args": ["Atlas"]},
+        {"ref": "Save", "action": "press"}
+    ]})
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_ui_call_runs_in_the_browser_and_the_turn_goes_on(db: PgPool) {
+    let (app, fake) = assistant_app(&db).await;
+    *fake.script.lock().unwrap() = vec![(
+        vec![
+            Block::Text("Renaming it. "),
+            Block::Tool("toolu_1", "act", rename()),
+        ],
+        "tool_use",
+    )];
+    let mut shell = act_tool();
+    shell["name"] = json!("shell");
+    let evs = events(
+        &app,
+        "/v1/assistant/conversations",
+        json!({
+            "project": "sl",
+            "message": "Rename this project to Atlas.",
+            "ui_tools": [navigate_tool(), shell, act_tool()]
+        }),
+    )
+    .await;
+    assert_eq!(
+        kinds(&evs),
+        [
+            "conversation",
+            "item:question",
+            "text",
+            "text",
+            "text_end",
+            "item:action",
+            "done"
+        ],
+        "{evs:#?}"
+    );
+    let id = evs[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        evs[5]["item"],
+        json!({
+            "kind": "action",
+            "id": "toolu_1",
+            "tool": "act",
+            "label": "Set “Project name” to “Atlas” and 1 more",
+            "input": rename(),
+            "status": "pending"
+        })
+    );
+    assert_eq!(evs[6]["waiting"], true);
+
+    // The page tools follow the built-in ones; the one that isn't allowed is dropped.
+    let names = tool_names(&fake, 0);
+    assert_eq!(names[0], "search_docs");
+    assert_eq!(
+        names[names.len() - 3..],
+        ["propose_change", "act", "navigate"]
+    );
+    assert!(!names.contains(&"shell".to_owned()), "{names:?}");
+    {
+        let seen = fake.seen.lock().unwrap();
+        let act = seen[0].1["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "act")
+            .unwrap();
+        assert_eq!(act["input_schema"], act_tool()["input_schema"]);
+        assert_eq!(act["description"], act_tool()["description"]);
+    }
+    assert!(system_of(&fake, 0).contains("page tools"));
+
+    // Reloading shows the call, still pending, with what the browser needs to run it.
+    let c = json(&app, &format!("/v1/assistant/conversations/{id}")).await;
+    let shown: Vec<&str> = c["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(shown, ["question", "answer", "action"]);
+    assert_eq!(c["items"][2]["status"], "pending");
+    assert_eq!(c["items"][2]["input"], rename());
+
+    // The browser ran it and reports.
+    fake.script
+        .lock()
+        .unwrap()
+        .push((vec![Block::Text("It's called Atlas now.")], "end_turn"));
+    let evs = events(
+        &app,
+        &format!("/v1/assistant/conversations/{id}/ui-calls/toolu_1"),
+        json!({"ok": true, "result": "Saved the project."}),
+    )
+    .await;
+    assert_eq!(
+        kinds(&evs),
+        ["item:action", "text", "text", "text_end", "done"],
+        "{evs:#?}"
+    );
+    assert_eq!(evs[0]["item"]["id"], "toolu_1");
+    assert_eq!(evs[0]["item"]["status"], "done");
+    assert_eq!(evs[0]["item"]["result"], "Saved the project.");
+    assert_eq!(evs[4]["waiting"], false);
+    let r = results(&fake, 1);
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0]["tool_use_id"], "toolu_1");
+    assert!(
+        r[0]["is_error"].is_null() || r[0]["is_error"] == false,
+        "{r:?}"
+    );
+    assert_eq!(result_text(&r[0]), "Saved the project.");
+    // The continuation still has the page tools.
+    assert_eq!(tool_names(&fake, 1), names);
+    assert!(system_of(&fake, 1).contains("page tools"));
+
+    let c = json(&app, &format!("/v1/assistant/conversations/{id}")).await;
+    let shown: Vec<&str> = c["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(shown, ["question", "answer", "action", "answer"]);
+    assert_eq!(c["items"][2]["status"], "done");
+    assert_eq!(c["items"][2]["result"], "Saved the project.");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_read_waits_with_the_ui_call_and_both_results_arrive_together(db: PgPool) {
+    let (app, fake) = assistant_app(&db).await;
+    *fake.script.lock().unwrap() = vec![(
+        vec![
+            Block::Tool("toolu_1", "list_projects", json!({})),
+            Block::Tool("toolu_2", "act", rename()),
+        ],
+        "tool_use",
+    )];
+    let evs = events(
+        &app,
+        "/v1/assistant/conversations",
+        json!({
+            "project": "sl",
+            "message": "Rename this project.",
+            "ui_tools": [act_tool()]
+        }),
+    )
+    .await;
+    assert_eq!(
+        kinds(&evs),
+        [
+            "conversation",
+            "item:question",
+            "item:looked",
+            "item:action",
+            "done"
+        ],
+        "{evs:#?}"
+    );
+    assert_eq!(evs[4]["waiting"], true);
+    // The read ran, but the model hasn't heard of it yet.
+    assert_eq!(fake.seen.lock().unwrap().len(), 1);
+    let id = evs[0]["id"].as_str().unwrap().to_owned();
+
+    fake.script
+        .lock()
+        .unwrap()
+        .push((vec![Block::Text("Done.")], "end_turn"));
+    let evs = events(
+        &app,
+        &format!("/v1/assistant/conversations/{id}/ui-calls/toolu_2"),
+        json!({"ok": true, "result": {"saved": true, "name": "Atlas"}}),
+    )
+    .await;
+    assert_eq!(evs.last().unwrap()["waiting"], false, "{evs:#?}");
+    let r = results(&fake, 1);
+    let ids: Vec<&str> = r
+        .iter()
+        .map(|r| r["tool_use_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["toolu_1", "toolu_2"]);
+    assert!(result_text(&r[0]).contains("Street Lights"));
+    // An object result reaches the model as compact JSON.
+    assert_eq!(result_text(&r[1]), r#"{"name":"Atlas","saved":true}"#);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn questions_for_the_operator_round_trip_like_any_page_call(db: PgPool) {
+    let (app, fake) = assistant_app(&db).await;
+    let questions = json!({"questions": [
+        {"question": "Which project?", "options": [{"label": "sl"}, {"label": "tl"}]},
+        {"question": "Which window?", "options": [{"label": "1h"}, {"label": "24h"}]}
+    ]});
+    *fake.script.lock().unwrap() = vec![(
+        vec![
+            Block::Tool("toolu_1", "read_api", json!({"path": "/v1/projects/nope"})),
+            Block::Tool("toolu_2", "ask_questions", questions.clone()),
+        ],
+        "tool_use",
+    )];
+    let evs = events(
+        &app,
+        "/v1/assistant/conversations",
+        json!({
+            "message": "Check the logs.",
+            "ui_tools": [act_tool(), ask_tool()]
+        }),
+    )
+    .await;
+    assert_eq!(
+        kinds(&evs),
+        [
+            "conversation",
+            "item:question",
+            "item:looked",
+            "item:action",
+            "done"
+        ],
+        "{evs:#?}"
+    );
+    let id = evs[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(evs[2]["item"]["id"], "toolu_1");
+    assert_eq!(evs[2]["item"]["tool"], "read_api");
+    assert_eq!(
+        evs[2]["item"]["input"],
+        json!({"path": "/v1/projects/nope"})
+    );
+    assert_eq!(evs[2]["item"]["ok"], false);
+    assert!(!evs[2]["item"]["result"].as_str().unwrap().is_empty());
+    assert_eq!(
+        evs[3]["item"],
+        json!({
+            "kind": "action",
+            "id": "toolu_2",
+            "tool": "ask_questions",
+            "label": "Asked you 2 questions",
+            "input": questions,
+            "status": "pending"
+        })
+    );
+    assert_eq!(evs[4]["waiting"], true);
+    let names = tool_names(&fake, 0);
+    assert_eq!(names[names.len() - 2..], ["act", "ask_questions"]);
+    assert!(system_of(&fake, 0).contains("ask_questions asks the operator"));
+
+    // The read's outcome is already there on reload, from the results that are held back.
+    let c = json(&app, &format!("/v1/assistant/conversations/{id}")).await;
+    assert_eq!(c["items"][1]["kind"], "looked");
+    assert_eq!(c["items"][1]["ok"], false);
+    assert!(!c["items"][1]["result"].as_str().unwrap().is_empty());
+    assert_eq!(c["items"][2]["status"], "pending");
+    assert_eq!(c["items"][2]["input"], questions);
+
+    let answers = json!({"answers": [{"question": "Which project?", "answer": "sl"}]});
+    fake.script
+        .lock()
+        .unwrap()
+        .push((vec![Block::Text("Looking at `sl`.")], "end_turn"));
+    let evs = events(
+        &app,
+        &format!("/v1/assistant/conversations/{id}/ui-calls/toolu_2"),
+        json!({"ok": true, "result": answers}),
+    )
+    .await;
+    assert_eq!(evs[0]["item"]["status"], "done", "{evs:#?}");
+    assert_eq!(evs.last().unwrap()["waiting"], false);
+    let r = results(&fake, 1);
+    let ids: Vec<&str> = r
+        .iter()
+        .map(|r| r["tool_use_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["toolu_1", "toolu_2"]);
+    assert_eq!(r[0]["is_error"], true);
+    assert!(result_text(&r[1]).contains("\"answer\":\"sl\""));
+    assert!(tool_names(&fake, 1).contains(&"ask_questions".to_owned()));
+
+    let c = json(&app, &format!("/v1/assistant/conversations/{id}")).await;
+    assert_eq!(c["items"][1]["ok"], false);
+    assert_eq!(c["items"][2]["status"], "done");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_failed_or_stopped_ui_call_is_an_error_the_model_reads(db: PgPool) {
+    let (app, fake) = assistant_app(&db).await;
+    *fake.script.lock().unwrap() = vec![(
+        vec![
+            Block::Tool("toolu_1", "act", rename()),
+            Block::Tool("toolu_2", "navigate", json!({"to": "Devices"})),
+        ],
+        "tool_use",
+    )];
+    let evs = events(
+        &app,
+        "/v1/assistant/conversations",
+        json!({"message": "Go on.", "ui_tools": [act_tool(), navigate_tool()]}),
+    )
+    .await;
+    assert_eq!(evs[3]["item"]["label"], "Going to Devices");
+    let id = evs[0]["id"].as_str().unwrap().to_owned();
+
+    // One call answered, one still to go: the turn waits for the browser.
+    let evs = events(
+        &app,
+        &format!("/v1/assistant/conversations/{id}/ui-calls/toolu_1"),
+        json!({"ok": false, "result": "No control named “Project name”."}),
+    )
+    .await;
+    assert_eq!(kinds(&evs), ["item:action", "done"], "{evs:#?}");
+    assert_eq!(evs[0]["item"]["status"], "failed");
+    assert_eq!(evs[1]["waiting"], true);
+    assert_eq!(fake.seen.lock().unwrap().len(), 1);
+
+    fake.script
+        .lock()
+        .unwrap()
+        .push((vec![Block::Text("Understood.")], "end_turn"));
+    let evs = events(
+        &app,
+        &format!("/v1/assistant/conversations/{id}/ui-calls/toolu_2"),
+        json!({"ok": false, "cancelled": true}),
+    )
+    .await;
+    assert_eq!(evs[0]["item"]["status"], "cancelled", "{evs:#?}");
+    assert_eq!(evs.last().unwrap()["waiting"], false);
+    let r = results(&fake, 1);
+    assert_eq!(r.len(), 2);
+    assert_eq!(r[0]["is_error"], true);
+    assert_eq!(result_text(&r[0]), "No control named “Project name”.");
+    assert_eq!(r[1]["is_error"], true);
+    assert_eq!(
+        result_text(&r[1]),
+        "The operator stopped this before it ran."
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn asking_something_else_cancels_a_pending_ui_call(db: PgPool) {
+    let (app, fake) = assistant_app(&db).await;
+    *fake.script.lock().unwrap() =
+        vec![(vec![Block::Tool("toolu_1", "act", rename())], "tool_use")];
+    let evs = events(
+        &app,
+        "/v1/assistant/conversations",
+        json!({"message": "Rename it.", "ui_tools": [act_tool(), navigate_tool()]}),
+    )
+    .await;
+    let id = evs[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(evs.last().unwrap()["waiting"], true);
+
+    // No `ui_tools` in the question: the conversation keeps its page tools.
+    fake.script
+        .lock()
+        .unwrap()
+        .push((vec![Block::Text("Sure.")], "end_turn"));
+    let evs = events(
+        &app,
+        &format!("/v1/assistant/conversations/{id}/messages"),
+        json!({"message": "Never mind. What can you do?"}),
+    )
+    .await;
+    assert_eq!(
+        kinds(&evs),
+        [
+            "item:question",
+            "item:action",
+            "text",
+            "text",
+            "text_end",
+            "done"
+        ],
+        "{evs:#?}"
+    );
+    assert_eq!(evs[1]["item"]["id"], "toolu_1");
+    assert_eq!(evs[1]["item"]["status"], "cancelled");
+    assert_eq!(
+        evs[1]["item"]["result"],
+        "The operator asked something else instead; it was not run."
+    );
+    assert_eq!(evs[5]["waiting"], false);
+    let r = results(&fake, 1);
+    // The model's last message holds the call's result, then the new question.
+    let last = fake.seen.lock().unwrap()[1].1["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(last["content"].as_array().unwrap().len(), 3, "{last}");
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0]["tool_use_id"], "toolu_1");
+    assert_eq!(r[0]["is_error"], true);
+    assert_eq!(
+        result_text(&r[0]),
+        "The operator asked something else instead; it was not run."
+    );
+    assert!(tool_names(&fake, 1).contains(&"act".to_owned()));
+
+    let c = json(&app, &format!("/v1/assistant/conversations/{id}")).await;
+    assert_eq!(c["items"][1]["kind"], "action");
+    assert_eq!(c["items"][1]["status"], "cancelled");
+
+    // A cancelled call can't be answered any more.
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/assistant/conversations/{id}/ui-calls/toolu_1"),
+        Some(json!({"ok": true, "result": "late"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // An empty list takes the page tools away.
+    fake.script
+        .lock()
+        .unwrap()
+        .push((vec![Block::Text("Only reads, then.")], "end_turn"));
+    let evs = events(
+        &app,
+        &format!("/v1/assistant/conversations/{id}/messages"),
+        json!({"message": "And now?", "ui_tools": []}),
+    )
+    .await;
+    assert_eq!(evs.last().unwrap()["type"], "done");
+    let names = tool_names(&fake, 2);
+    assert!(!names.contains(&"act".to_owned()), "{names:?}");
+    assert_eq!(names.last().unwrap(), "propose_change");
+    assert!(!system_of(&fake, 2).contains("page tools"));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_ui_call_is_answered_once_and_only_by_its_owner(db: PgPool) {
+    let (app, fake) = assistant_app(&db).await;
+    let kim = customer(&db, "water", &[]).await;
+    *fake.script.lock().unwrap() = vec![(
+        vec![Block::Tool("toolu_1", "snapshot", json!({}))],
+        "tool_use",
+    )];
+    let evs = events(
+        &app,
+        "/v1/assistant/conversations",
+        json!({
+            "message": "What's on the page?",
+            "ui_tools": [{
+                "name": "snapshot",
+                "description": "List the controls.",
+                "input_schema": {"type": "object"}
+            }]
+        }),
+    )
+    .await;
+    assert_eq!(evs[2]["item"]["label"], "Looked at the page");
+    let id = evs[0]["id"].as_str().unwrap().to_owned();
+    let uri = format!("/v1/assistant/conversations/{id}/ui-calls/toolu_1");
+    let body = || Some(json!({"ok": true, "result": "A form with a Save button."}));
+
+    // The admin's conversation is nobody else's.
+    let (s, _) = call_as(&app, Method::POST, &uri, &kim, body()).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // A call the conversation doesn't have.
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/assistant/conversations/{id}/ui-calls/toolu_9"),
+        body(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let c = json(&app, &format!("/v1/assistant/conversations/{id}")).await;
+    assert_eq!(c["items"][1]["status"], "pending");
+
+    fake.script
+        .lock()
+        .unwrap()
+        .push((vec![Block::Text("A form.")], "end_turn"));
+    let evs = events(&app, &uri, body().unwrap()).await;
+    assert_eq!(evs[0]["item"]["status"], "done");
+
+    let (s, bytes) = call(&app, Method::POST, &uri, body()).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(
+        String::from_utf8_lossy(&bytes).contains("already done"),
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    // The second answer changed nothing and didn't ask the model again.
+    assert_eq!(fake.seen.lock().unwrap().len(), 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_page_tool_the_conversation_never_registered_is_an_unknown_tool(db: PgPool) {
+    let (app, fake) = assistant_app(&db).await;
+    *fake.script.lock().unwrap() = vec![
+        (vec![Block::Tool("toolu_1", "act", rename())], "tool_use"),
+        (vec![Block::Text("I can't do that here.")], "end_turn"),
+    ];
+    let evs = events(
+        &app,
+        "/v1/assistant/conversations",
+        json!({"message": "Rename this project."}),
+    )
+    .await;
+    let k = kinds(&evs);
+    assert!(!k.contains(&"item:action".to_owned()), "{evs:#?}");
+    assert_eq!(k.last().unwrap(), "done");
+    assert_eq!(evs.last().unwrap()["waiting"], false);
+    let names = tool_names(&fake, 0);
+    assert!(!names.contains(&"act".to_owned()), "{names:?}");
+    assert!(!system_of(&fake, 0).contains("page tools"));
+    let r = results(&fake, 1);
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0]["is_error"], true);
+    assert!(result_text(&r[0]).contains("no tool"), "{r:?}");
+    let id = evs[0]["id"].as_str().unwrap();
+    let c = json(&app, &format!("/v1/assistant/conversations/{id}")).await;
+    assert!(
+        c["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["kind"] != "action")
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn page_tools_are_checked_when_the_console_sends_them(db: PgPool) {
+    let (app, fake) = assistant_app(&db).await;
+    let oversize = json!({
+        "name": "act",
+        "description": "Too much.",
+        "input_schema": {"type": "object", "description": "x".repeat(9_000)}
+    });
+    let (s, bytes) = call(
+        &app,
+        Method::POST,
+        "/v1/assistant/conversations",
+        Some(json!({"message": "hi", "ui_tools": [oversize.clone()]})),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert!(String::from_utf8_lossy(&bytes).contains("8000"));
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        "/v1/assistant/conversations",
+        Some(json!({"message": "hi", "ui_tools": [{
+            "name": "act", "description": "x", "input_schema": "{}"
+        }]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    // Nothing was started, and the model wasn't asked.
+    let list = json(&app, "/v1/assistant/conversations").await;
+    assert!(list["conversations"].as_array().unwrap().is_empty());
+    assert!(fake.seen.lock().unwrap().is_empty());
+
+    // Names that aren't page tools are dropped, however big their schemas: with none left,
+    // the model gets the built-in tools alone.
+    let mut other = oversize.clone();
+    other["name"] = json!("shell");
+    *fake.script.lock().unwrap() = vec![
+        (vec![Block::Text("Hello.")], "end_turn"),
+        (vec![Block::Text("Again.")], "end_turn"),
+    ];
+    let evs = events(
+        &app,
+        "/v1/assistant/conversations",
+        json!({"message": "hi", "ui_tools": [other]}),
+    )
+    .await;
+    assert_eq!(evs.last().unwrap()["type"], "done", "{evs:#?}");
+    let names = tool_names(&fake, 0);
+    assert_eq!(names.last().unwrap(), "propose_change", "{names:?}");
+    assert!(!system_of(&fake, 0).contains("page tools"));
+    let id = evs[0]["id"].as_str().unwrap().to_owned();
+
+    // A question with a bad list is refused, and the conversation keeps what it had.
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        &format!("/v1/assistant/conversations/{id}/messages"),
+        Some(json!({"message": "hi again", "ui_tools": [oversize]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(fake.seen.lock().unwrap().len(), 1);
+    let evs = events(
+        &app,
+        &format!("/v1/assistant/conversations/{id}/messages"),
+        json!({"message": "hi again", "ui_tools": [navigate_tool()]}),
+    )
+    .await;
+    assert_eq!(evs.last().unwrap()["type"], "done", "{evs:#?}");
+    assert_eq!(tool_names(&fake, 1).last().unwrap(), "navigate");
 }

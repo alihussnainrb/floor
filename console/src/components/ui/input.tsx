@@ -1,4 +1,6 @@
-import { Label as LabelPrimitive } from 'radix-ui'
+import { Input as InputPrimitive } from '@ui-sdk/react/input'
+import { Label as LabelPrimitive } from '@ui-sdk/react/label'
+import { Textarea as TextareaPrimitive } from '@ui-sdk/react/textarea'
 import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
@@ -6,28 +8,16 @@ import { cn } from '@/lib/utils'
 const fieldBase =
   'w-full min-w-0 rounded-md border border-input bg-white px-3 py-[9px] text-heading placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-destructive'
 
-function Input({ className, ...props }: React.ComponentProps<'input'>) {
-  return <input data-slot="input" className={cn(fieldBase, className)} {...props} />
+function Input({ className, ...props }: Omit<React.ComponentProps<typeof InputPrimitive>, 'className'> & { className?: string }) {
+  return <InputPrimitive className={cn(fieldBase, className)} {...props} />
 }
 
-function Textarea({ className, ...props }: React.ComponentProps<'textarea'>) {
-  return (
-    <textarea
-      data-slot="textarea"
-      className={cn(fieldBase, 'min-h-24 resize-y font-mono text-[13px]', className)}
-      {...props}
-    />
-  )
+function Textarea({ className, ...props }: Omit<React.ComponentProps<typeof TextareaPrimitive>, 'className'> & { className?: string }) {
+  return <TextareaPrimitive className={cn(fieldBase, 'min-h-24 resize-y font-mono text-[13px]', className)} {...props} />
 }
 
-function Label({ className, ...props }: React.ComponentProps<typeof LabelPrimitive.Root>) {
-  return (
-    <LabelPrimitive.Root
-      data-slot="label"
-      className={cn('font-medium text-heading', className)}
-      {...props}
-    />
-  )
+function Label({ className, ...props }: Omit<React.ComponentProps<typeof LabelPrimitive>, 'className'> & { className?: string }) {
+  return <LabelPrimitive className={cn('font-medium text-heading', className)} {...props} />
 }
 
 /** Label, control and an optional hint or error underneath. */

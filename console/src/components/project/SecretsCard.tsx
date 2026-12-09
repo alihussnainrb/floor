@@ -87,6 +87,7 @@ function SecretDialog({
           <Field label="Value" htmlFor="sd-value" error={touched ? valueErr : null}>
             <Textarea
               id="sd-value"
+              data-agent-secret=""
               value={value}
               onChange={(e) => setValue(e.target.value)}
               autoComplete="off"

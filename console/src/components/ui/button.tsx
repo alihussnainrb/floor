@@ -1,11 +1,11 @@
+import { Button as ButtonPrimitive } from '@ui-sdk/react/button'
 import { cva, type VariantProps } from 'class-variance-authority'
-import { Slot } from 'radix-ui'
-import type * as React from 'react'
+import { isValidElement, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
-  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0',
+  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress [&_svg]:pointer-events-none [&_svg]:shrink-0',
   {
     variants: {
       variant: {
@@ -27,22 +27,36 @@ const buttonVariants = cva(
   },
 )
 
-function Button({
-  className,
-  variant,
-  size,
-  asChild = false,
-  type = 'button',
-  ...props
-}: React.ComponentProps<'button'> & VariantProps<typeof buttonVariants> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot.Root : 'button'
+type ButtonProps = Omit<ComponentProps<typeof ButtonPrimitive>, 'className'> &
+  VariantProps<typeof buttonVariants> & {
+    className?: string
+    /** The one child is the element to render (a router `<Link>`, an `<a>`): it keeps its own children. */
+    asChild?: boolean
+    /** What the agent must ask a person before pressing this: `data-agent-confirm`. */
+    agentConfirm?: string
+  }
+
+/**
+ * Floor's button on the UI SDK's Button, so the assistant can see it and press it. A link-shaped
+ * button is `asChild` around a link.
+ */
+function Button({ className, variant, size, asChild = false, agentConfirm, type = 'button', children, ...props }: ButtonProps) {
+  const classes = cn(buttonVariants({ variant, size, className }))
+  // A red button does what can't be taken back: the assistant asks the operator first.
+  const sentence = agentConfirm ?? (variant === 'danger' ? "This can't be undone." : undefined)
+  const confirm = sentence ? { 'data-agent-confirm': sentence } : undefined
+  if (asChild && isValidElement(children)) {
+    const child = children as ReactElement<{ children?: ReactNode }>
+    return (
+      <ButtonPrimitive {...props} {...confirm} render={child} className={classes}>
+        {child.props.children}
+      </ButtonPrimitive>
+    )
+  }
   return (
-    <Comp
-      data-slot="button"
-      className={cn(buttonVariants({ variant, size, className }))}
-      {...(asChild ? {} : { type })}
-      {...props}
-    />
+    <ButtonPrimitive {...props} {...confirm} type={type} className={classes}>
+      {children}
+    </ButtonPrimitive>
   )
 }
 

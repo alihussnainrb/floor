@@ -80,6 +80,7 @@ function VariableDialog({
           >
             <Textarea
               id="dv-value"
+              data-agent-secret={secret ? '' : undefined}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               rows={3}

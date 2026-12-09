@@ -9,7 +9,7 @@ import { paths } from '@/lib/paths'
 import { useDevices, useEarlyAccessOn, useProjects, useSuperAdmin, useUsers } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn } from '@/lib/utils'
-import { Dialog as DialogPrimitive } from 'radix-ui'
+import { DialogBackdrop, DialogContent } from '@ui-sdk/react/dialog'
 
 interface Item {
   id: string
@@ -211,15 +211,11 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         onOpenChange(o)
       }}
     >
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-navy/45" />
-        <DialogPrimitive.Content
+        <DialogBackdrop className="fixed inset-0 z-50 bg-navy/45 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards" />
+        <DialogContent
           aria-describedby={undefined}
-          onOpenAutoFocus={(e) => {
-            e.preventDefault()
-            input.current?.focus()
-          }}
-          className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-[640px] -translate-x-1/2 overflow-hidden rounded-2xl bg-white shadow-2xl"
+          initialFocus={() => input.current}
+          className="fixed top-[12vh] left-1/2 z-50 m-0 w-[calc(100%-2rem)] max-w-[640px] -translate-x-1/2 overflow-hidden rounded-2xl border-0 bg-white p-0 shadow-2xl outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards"
         >
           <DialogTitle className="sr-only">Go to anything</DialogTitle>
           <div className="flex items-center gap-2.5 border-b border-divider px-4 py-3">
@@ -259,8 +255,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             <span>/ searches the page</span>
             <span>g then a letter goes to a page</span>
           </div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
+        </DialogContent>
     </Dialog>
   )
 }

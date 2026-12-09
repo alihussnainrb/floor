@@ -5,7 +5,8 @@ import { useState } from 'react'
 export function CopyBlock({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false)
   return (
-    <div className="relative">
+    // What's copied may hold a key or a token: the assistant doesn't read it.
+    <div data-agent-secret="" className="relative">
       <pre className="m-0 rounded-lg bg-navy px-3.5 py-3 pr-20 font-mono text-[12.5px] [overflow-wrap:anywhere] whitespace-pre-wrap text-white">
         {text}
       </pre>

@@ -1,5 +1,5 @@
 import { CheckIcon, CircleAlertIcon, XIcon } from 'lucide-react'
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
 
 import { cn } from '@/lib/utils'
@@ -121,15 +121,28 @@ function ToastItem({ t }: { t: Toast }) {
   )
 }
 
-/** Where toasts show: bottom right, or along the bottom on a phone. */
+/**
+ * Where toasts show: bottom right, or along the bottom on a phone. It lives in the browser's top
+ * layer, like the UI SDK's dialogs, and is shown again with each change so it stays above one
+ * that opened since.
+ */
 export function Toaster() {
   const all = useToasts()
   const errors = all.filter((t) => t.tone === 'error')
   const others = all.filter((t) => t.tone !== 'error')
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    if (el.matches(':popover-open')) el.hidePopover()
+    if (all.length > 0) el.showPopover()
+  }, [all])
   return (
     <div
+      ref={box}
+      popover="manual"
       data-toaster=""
-      className="pointer-events-none fixed inset-x-3 bottom-3 z-[60] flex flex-col gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-[380px]"
+      className="pointer-events-none fixed top-auto bottom-3 left-3 m-0 flex w-[calc(100%-1.5rem)] flex-col gap-2 overflow-visible border-0 bg-transparent p-0 sm:right-5 sm:bottom-5 sm:left-auto sm:w-[380px]"
     >
       {/* Errors are announced at once, the rest politely. The explicit aria-live keeps them
           announced while a dialog hides the rest of the page from screen readers. */}
