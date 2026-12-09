@@ -131,12 +131,15 @@ function EndpointDetail({
         </span>
       </div>
 
-      <EventPicker
-        idPrefix={`we-${e.id}`}
-        value={e.events}
-        disabled={events.isPending}
-        onChange={(list) => events.mutate({ slug: e.project, id: e.id, body: { events: list } })}
-      />
+      {/* Each tick saves at once: the assistant asks first. */}
+      <div className="contents" data-agent-confirm="Changes which events this endpoint is sent">
+        <EventPicker
+          idPrefix={`we-${e.id}`}
+          value={e.events}
+          disabled={events.isPending}
+          onChange={(list) => events.mutate({ slug: e.project, id: e.id, body: { events: list } })}
+        />
+      </div>
       <div className="-mt-2 min-h-5 text-right">
         <SaveState m={events} />
       </div>

@@ -177,7 +177,11 @@ function SignupModeCard({ mode }: { mode: AccountsMode }) {
   const set = useSetSignupMode()
   const current = MODES.find((m) => m.value === mode) ?? MODES[0]
   return (
-    <Card className="flex flex-row flex-wrap items-center justify-between gap-4 px-5 py-4">
+    <Card
+      className="flex flex-row flex-wrap items-center justify-between gap-4 px-5 py-4"
+      // The choice saves as soon as it is picked: the assistant asks first.
+      data-agent-confirm="Changes who can get a Floor account"
+    >
       <div className="min-w-0 flex-[1_1_360px]">
         <h2 className="m-0 text-base font-medium">New accounts</h2>
         <p className="m-0 mt-1 text-subtle">{current.about}</p>

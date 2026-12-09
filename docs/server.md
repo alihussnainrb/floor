@@ -170,7 +170,8 @@ serving the same console, so the host needs its own DNS record and gateway route
 makes the route) - and its origin joins the sign-in origins automatically. The sign-in itself is
 per host: the browser keeps each origin's token separately, so a super admin signs in on each
 (unless both hosts share one - they don't today). Passkeys stay on `server.public_url`'s
-hostname, as above; the admin host signs in with a password, an emailed link or GitHub.
+hostname, as above; the admin host signs in with an emailed link or code (a password when this
+Floor can't send email).
 
 ## Logs
 

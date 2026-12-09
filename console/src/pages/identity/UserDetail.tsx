@@ -231,7 +231,8 @@ function ProfileCard({ user, isSelf }: { user: User; isSelf: boolean }) {
       <CardContent className="flex flex-col gap-3">
         <dl className="m-0 grid grid-cols-[110px_1fr] items-center gap-x-3 gap-y-2.5 text-[14px]">
           <dt className="text-muted-foreground">Organization</dt>
-          <dd className="m-0">
+          {/* The organization saves as soon as it is picked: the assistant asks first. */}
+          <dd className="m-0" data-agent-confirm={`Moves ${user.name} to another organization`}>
             <label htmlFor="ud-org" className="sr-only">
               Organization
             </label>

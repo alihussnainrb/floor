@@ -173,7 +173,12 @@ function RetentionCard() {
         ) : (
           <>
             {rows.map((row, i) => (
-              <div key={row.label} className={cn('flex flex-wrap items-center justify-between gap-3 px-4 py-3', i > 0 && 'border-t border-border')}>
+              <div
+                key={row.label}
+                className={cn('flex flex-wrap items-center justify-between gap-3 px-4 py-3', i > 0 && 'border-t border-border')}
+                // Saves as soon as it is picked, and a shorter time deletes older data: the assistant asks first.
+                data-agent-confirm={`Changes how long ${row.label.toLowerCase()} is kept; a shorter time deletes older data`}
+              >
                 <div>
                   <div className="font-medium text-heading">{row.label}</div>
                   <div className="text-[13px] text-muted-foreground">{row.hint}</div>
