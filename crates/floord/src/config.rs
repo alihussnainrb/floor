@@ -398,6 +398,11 @@ pub struct ServerConfig {
     /// The URL people and products reach floord at, e.g. `https://usefloor.dev`. It is the
     /// OIDC issuer, so changing it invalidates tokens already issued.
     pub public_url: String,
+    /// The admin panel's own URL, e.g. `https://admin.usefloor.dev`: the console's `/admin`
+    /// pages move there (and the console on that host opens on them). Unset: they stay on
+    /// `public_url`. Both hosts serve the same console, so it needs its own gateway route and
+    /// certificate, and its origin is added to the sign-in origins.
+    pub admin_url: Option<String>,
     /// Browser origins (e.g. `https://dash.example.com`) allowed to call the API from another
     /// origin with a bearer token. Empty: only same-origin pages (the console) can.
     pub cors_origins: Vec<String>,
@@ -414,6 +419,7 @@ impl Default for ServerConfig {
             shutdown_grace: Duration::from_secs(20),
             console_dir: None,
             public_url: "http://127.0.0.1:8080".into(),
+            admin_url: None,
             cors_origins: Vec::new(),
             hosted: false,
         }
@@ -662,6 +668,21 @@ impl Config {
                 bail!("server.cors_origins: {o:?} isn't an origin like https://dash.example.com");
             }
         }
+        if let Some(a) = &self.server.admin_url {
+            let ok = reqwest::Url::parse(a).is_ok_and(|u| {
+                matches!(u.scheme(), "https" | "http")
+                    && u.host_str().is_some()
+                    && u.path() == "/"
+                    && u.query().is_none()
+                    && !a.ends_with('/')
+            });
+            if !ok {
+                bail!("server.admin_url: {a:?} isn't an origin like https://admin.example.com");
+            }
+            if a == self.server.public_url.trim_end_matches('/') {
+                bail!("server.admin_url must be a different origin from server.public_url");
+            }
+        }
         Ok(())
     }
 }
@@ -726,6 +747,36 @@ mod tests {
             jail.set_env("FLOORD_SECURITY__MASTER_KEY", "k");
             jail.set_env("FLOORD_SECURITY__ADMIN_TOKEN", "short");
             assert!(Config::load(None).is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn admin_url_must_be_an_origin_apart_from_public_url() {
+        Jail::expect_with(|jail| {
+            jail.set_env("FLOORD_DATABASE__URL", "postgres://x");
+            jail.set_env("FLOORD_SECURITY__MASTER_KEY", "k");
+            jail.set_env(
+                "FLOORD_SECURITY__ADMIN_TOKEN",
+                "from-file-from-file-from-file-0000",
+            );
+            jail.set_env("FLOORD_SERVER__PUBLIC_URL", "https://app.example.com");
+            // Unset: the admin panel stays on public_url.
+            assert_eq!(
+                Config::load(None).expect("config loads").server.admin_url,
+                None
+            );
+            jail.set_env("FLOORD_SERVER__ADMIN_URL", "https://admin.example.com");
+            let config = Config::load(None).expect("config loads");
+            assert_eq!(
+                config.server.admin_url.as_deref(),
+                Some("https://admin.example.com")
+            );
+            // Not an origin (a path), and not public_url itself.
+            for bad in ["https://admin.example.com/panel", "https://app.example.com"] {
+                jail.set_env("FLOORD_SERVER__ADMIN_URL", bad);
+                assert!(Config::load(None).is_err(), "{bad} should be refused");
+            }
             Ok(())
         });
     }

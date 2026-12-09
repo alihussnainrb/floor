@@ -113,7 +113,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_packages::http::operator_router(
             parts.packages.clone(),
         ))
-        .merge(crate::settings::router(parts.settings))
+        .merge(crate::settings::router(parts.settings.clone()))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))
@@ -135,6 +135,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         // Realtime authenticates in its handlers (browsers pass ?access_token=).
         .merge(floor_realtime::http::router(parts.realtime.clone()))
         .merge(floor_identity::http::public_router(identity.clone()))
+        // The console's hosts (public: it reads them before sign-in).
+        .merge(crate::settings::public_router(parts.settings))
         .merge(floor_devices::http::device_router(identity))
         // Every change made through the API, whoever made it (auth hands the caller back).
         .layer(middleware::from_fn_with_state(

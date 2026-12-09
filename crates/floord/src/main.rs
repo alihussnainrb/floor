@@ -404,6 +404,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         identity: identity.clone(),
         started_at,
         public_url: cfg.server.public_url.clone(),
+        admin_url: cfg.server.admin_url.clone(),
         blob: cfg
             .data
             .blob
@@ -558,7 +559,14 @@ fn keygen() -> anyhow::Result<()> {
 /// Passkeys on the console's hostname, emailed links and GitHub back to the console.
 fn sign_in_config(cfg: &Config) -> floor_identity::signin::SignInConfig {
     let mut c = floor_identity::signin::SignInConfig::for_issuer(&cfg.server.public_url);
-    for o in &cfg.sign_in.console_origins {
+    // The admin panel is the same console on another host: links from its pages must come back
+    // there, so its origin is allowed too. The app's stays first (GitHub's fallback origin).
+    for o in cfg
+        .sign_in
+        .console_origins
+        .iter()
+        .chain(cfg.server.admin_url.iter())
+    {
         let o = floor_identity::signin::origin_of(o);
         if !c.origins.contains(&o) {
             c.origins.push(o);

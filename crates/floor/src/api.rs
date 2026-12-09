@@ -3868,6 +3868,9 @@ pub struct PlatformSettings {
     #[serde(with = "time::serde::rfc3339")]
     pub started_at: OffsetDateTime,
     pub public_url: String,
+    /// The admin panel's own URL, when it has one (`server.admin_url`).
+    #[serde(default)]
+    pub admin_url: Option<String>,
     pub timezone: String,
     /// e.g. `linux x86_64 · floor-sg-1`.
     pub host: String,
@@ -3886,6 +3889,19 @@ pub struct PlatformSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetAdminToken {
     pub enabled: bool,
+}
+
+/// Where the console runs, public (`/v1/console`): the console reads it before sign-in, to
+/// know whether it is on the admin panel's host and where the other one is.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConsoleConfig {
+    /// The console for customers and products (`server.public_url`).
+    pub public_url: String,
+    /// The admin panel's own URL (`server.admin_url`), when it has one.
+    #[serde(default)]
+    pub admin_url: Option<String>,
+    /// Floor's own hosted service (`[server] hosted`): early access is shown only there.
+    pub hosted: bool,
 }
 
 // --- deploys --------------------------------------------------------------------------------

@@ -18,6 +18,8 @@ pub struct SettingsState {
     pub identity: IdentityState,
     pub started_at: OffsetDateTime,
     pub public_url: String,
+    /// The admin panel's own URL (`server.admin_url`), when it has one.
+    pub admin_url: Option<String>,
     /// e.g. `Garage · floor-blobs · http://127.0.0.1:3900`.
     pub blob: Option<String>,
     /// e.g. `Mailpit (dev)`.
@@ -34,6 +36,22 @@ pub fn router(state: SettingsState) -> Router {
         .route("/settings", get(overview))
         .route("/settings/admin-token", put(set_admin_token))
         .with_state(state)
+}
+
+/// The console's own configuration: where its hosts are. Public (no sign-in): the console
+/// needs it before anyone is signed in, and it says only what a DNS lookup already tells.
+pub fn public_router(state: SettingsState) -> Router {
+    Router::new()
+        .route("/console", get(console_config))
+        .with_state(state)
+}
+
+async fn console_config(State(s): State<SettingsState>) -> Json<floor::api::ConsoleConfig> {
+    Json(floor::api::ConsoleConfig {
+        public_url: s.public_url.clone(),
+        admin_url: s.admin_url.clone(),
+        hosted: s.identity.hosted,
+    })
 }
 
 /// Apply the stored on/off for the admin token (on unless an operator turned it off).
@@ -181,6 +199,7 @@ async fn overview(State(s): State<SettingsState>) -> Result<Json<PlatformSetting
         version: env!("CARGO_PKG_VERSION").into(),
         started_at: s.started_at,
         public_url: s.public_url.clone(),
+        admin_url: s.admin_url.clone(),
         timezone: "Asia/Karachi".into(),
         host: [std::env::consts::OS, std::env::consts::ARCH, &host]
             .iter()

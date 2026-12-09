@@ -9,7 +9,9 @@ import { ApiError } from '@/lib/api'
 import { Titled } from '@/components/layout/Titled'
 import { useAuth } from '@/lib/auth'
 import { paths } from '@/lib/paths'
-import { useMe, useSuperAdmin } from '@/lib/queries'
+import { useConsoleConfig, useMe, useSuperAdmin } from '@/lib/queries'
+import { inAdmin } from '@/lib/nav'
+import { adminOrigin, appOrigin, onAdminHost, setConsoleConfig } from '@/lib/hosts'
 import { DatabasesTab } from '@/pages/data/DatabasesTab'
 import { FilesTab, JobsTab, QueuesTab } from '@/pages/data/StorageTab'
 import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
@@ -90,7 +92,14 @@ function SignedIn({ children }: { children: React.ReactNode }) {
     if (!user.org) return <Navigate to={paths.onboard} replace />
     const theirs =
       [paths.home, paths.newProject, paths.signIn, paths.tokens, paths.team, paths.cli].includes(location.pathname) || location.pathname.startsWith('/p/')
-    if (!theirs) return <Navigate to={paths.home} replace />
+    if (!theirs) {
+      // The admin host is its super admins' (and the account pages'): a customer is on the app.
+      if (onAdminHost()) {
+        window.location.replace(appOrigin())
+        return null
+      }
+      return <Navigate to={paths.home} replace />
+    }
   }
   return children
 }
@@ -119,7 +128,14 @@ function Home() {
 function RequireSuperAdmin() {
   const superAdmin = useSuperAdmin()
   if (superAdmin === undefined) return null
-  if (!superAdmin) return <Navigate to={paths.home} replace />
+  if (!superAdmin) {
+    // On the admin host, send them to where the console they may use is.
+    if (onAdminHost()) {
+      window.location.replace(appOrigin())
+      return null
+    }
+    return <Navigate to={paths.home} replace />
+  }
   return <Outlet />
 }
 
@@ -137,9 +153,42 @@ function OldProjectLink() {
   return <Navigate to={paths.projectSettings(slug)} replace />
 }
 
+/**
+ * Keeps each host to its own pages. On admin_url's host: the admin panel and the account pages
+ * (sign-in, invites, onboarding, CLI approval, your own tokens), and everything else sent to
+ * the customer console. On the customer console: /admin sent to the admin host. No admin_url
+ * (a self-hosted Floor, or floord didn't answer): nothing moves.
+ */
+function HostGate({ children }: { children: React.ReactNode }) {
+  const cfg = useConsoleConfig()
+  const location = useLocation()
+  if (cfg.data) setConsoleConfig(cfg.data)
+  if (!cfg.data) return cfg.isError ? children : null
+  if (onAdminHost()) {
+    if (location.pathname === '/') return <Navigate to={paths.admin} replace />
+    const account = ['/login', '/welcome', '/onboard', '/cli', paths.tokens, paths.signIn]
+    const stays =
+      inAdmin(location.pathname) ||
+      account.some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
+    if (!stays) {
+      // Path, query and hash: invite and onboarding links carry their token in the hash.
+      window.location.replace(`${appOrigin()}${location.pathname}${location.search}${location.hash}`)
+      return null
+    }
+  } else {
+    const admin = adminOrigin()
+    if (admin && inAdmin(location.pathname)) {
+      window.location.replace(`${admin}${location.pathname}${location.search}${location.hash}`)
+      return null
+    }
+  }
+  return children
+}
+
 export function App() {
   return (
-    <Routes>
+    <HostGate>
+      <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/welcome" element={<Welcome />} />
       <Route path="/welcome/:token" element={<Welcome />} />
@@ -325,6 +374,7 @@ export function App() {
         <Route path="settings" element={<Navigate to={paths.settings} replace />} />
         <Route path="*" element={<NotFound />} />
       </Route>
-    </Routes>
+      </Routes>
+    </HostGate>
   )
 }

@@ -1529,6 +1529,16 @@ export interface OnboardInfo {
   expires_at: string
 }
 
+/** Where this Floor's console runs (`/v1/console`, public). */
+export interface ConsoleConfig {
+  /** The console for customers and products. */
+  public_url: string
+  /** The admin panel's own host, when it has one; null: the admin panel is on public_url. */
+  admin_url: string | null
+  /** Floor's own hosted service: early access is shown only there. */
+  hosted: boolean
+}
+
 export const api = {
   ready: () => request<Health>('GET', '/readyz', undefined, { acceptStatus: [503] }),
 
@@ -1593,6 +1603,9 @@ export const api = {
   updateOrg: (slug: string, body: { name?: string; status?: 'active' | 'suspended' }) =>
     request<Org>('PATCH', `/v1/orgs/${enc(slug)}`, body),
   getOrg: (slug: string) => request<Org>('GET', `/v1/orgs/${enc(slug)}`),
+
+  /** Where the console and the admin panel live (the same console on two hosts). */
+  consoleConfig: () => request<ConsoleConfig>('GET', '/v1/console', undefined, { anonymous: true }),
 
   /** Whether this Floor takes early-access requests: only Floor's own hosted service does (404 elsewhere). */
   earlyAccessOn: async () => {

@@ -162,6 +162,16 @@ once each is set up. The admin token still works for the first sign-in.
 
 When the console runs somewhere else too, add that origin to `[sign_in] console_origins`.
 
+**The admin panel on its own hostname.** `[server] admin_url` (e.g. `https://admin.usefloor.dev`,
+or `FLOOR_ADMIN_HOST=admin.usefloor.dev` when install.sh writes the config) moves the console's
+`/admin` pages to their own host: there the console opens on `/admin` and keeps only the panel
+and the account pages, and `/admin` on the main console sends you over. It is the same floord
+serving the same console, so the host needs its own DNS record and gateway route (install.sh
+makes the route) - and its origin joins the sign-in origins automatically. The sign-in itself is
+per host: the browser keeps each origin's token separately, so a super admin signs in on each
+(unless both hosts share one - they don't today). Passkeys stay on `server.public_url`'s
+hostname, as above; the admin host signs in with a password, an emailed link or GitHub.
+
 ## Logs
 
 Everything logs to the journal (`journalctl -u floord`, `journalctl -u mediamtx`).

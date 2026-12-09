@@ -5,6 +5,9 @@
 [server]
 listen = "127.0.0.1:8080"
 public_url = "https://FLOOR_HOST"
+# The admin panel's own hostname, if it has one (install.sh adds it with FLOOR_ADMIN_HOST):
+# the console's /admin pages then live there. Unset: they stay on public_url.
+# admin_url = "https://admin.example.com"
 console_dir = "/usr/share/floor/console"
 
 [database]

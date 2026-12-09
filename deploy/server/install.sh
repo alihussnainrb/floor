@@ -7,6 +7,8 @@
 #
 #   FLOOR_HOST   floord's public hostname (server.public_url).
 #                Needed the first time; later runs read it from /etc/floor/floord.toml.
+#   FLOOR_ADMIN_HOST  optional: the admin panel's own hostname (server.admin_url), e.g.
+#                admin.example.com. Unset keeps the /admin pages on FLOOR_HOST.
 #   FLOORD_BIN, CONSOLE_DIR
 #                install or upgrade floord and the console (optional).
 #   PUBLIC_IP    what WebRTC viewers reach MediaMTX at (default: this machine's public address).
@@ -158,6 +160,9 @@ fi
 # unless FLOOR_FILES_HOST says otherwise. Its own hostname, so a stored file can never act as
 # the console.
 files_host="${FLOOR_FILES_HOST:-files.$floor_host}"
+# The admin panel's own hostname (the console's /admin pages), if wanted: explicit, because
+# admin.$floor_host would be admin.app.example.com when floord is at app.example.com.
+admin_host="${FLOOR_ADMIN_HOST:-}"
 
 say "Packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -264,6 +269,11 @@ say "Configuration"
 if [ ! -f /etc/floor/floord.toml ]; then
     sed "s|FLOOR_HOST|$floor_host|g" "$here/config/floord.toml" > /etc/floor/floord.toml
     chmod 0644 /etc/floor/floord.toml
+fi
+# The admin panel's hostname: set once, kept across runs (the file is hand-maintained after).
+if [ -n "$admin_host" ] && ! grep -q '^admin_url' /etc/floor/floord.toml; then
+    sed -i "/^\[server\]/a admin_url = \"https://$admin_host\"" /etc/floor/floord.toml
+    echo "floord.toml: the admin panel is at https://$admin_host"
 fi
 # Keys of the metrics and log servers floord no longer uses.
 sed -i -E '/^(metrics_listen|victoriametrics_url|victorialogs_url|grafana_url|journal|journal_units|journal_cursor|ship_logs) *=/d' \
@@ -439,6 +449,16 @@ if [ -x /usr/local/bin/floord ]; then
         409) echo "gateway route for $floor_host already there" ;;
         *) echo "couldn't make the gateway route for $floor_host (HTTP $code): floor gateway add $floor_host --kind floor" ;;
     esac
+    if [ -n "$admin_host" ]; then
+        code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/gateway/routes \
+            -H "authorization: Bearer $admin_token" -H 'content-type: application/json' \
+            -d "{\"hostname\": \"$admin_host\", \"kind\": \"floor\"}" || true)"
+        case "$code" in
+            201) echo "gateway route for $admin_host made (point its DNS at this server)" ;;
+            409) echo "gateway route for $admin_host already there" ;;
+            *) echo "couldn't make the gateway route for $admin_host (HTTP $code): floor gateway add $admin_host --kind floor" ;;
+        esac
+    fi
     # The files hostname: Garage's S3 API, for signed uploads and downloads.
     code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/v1/gateway/routes \
         -H "authorization: Bearer $admin_token" -H 'content-type: application/json' \

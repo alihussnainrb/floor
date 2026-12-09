@@ -125,6 +125,11 @@ export function useEarlyAccessOn(enabled = true): boolean | undefined {
   return q.isError ? false : q.data
 }
 
+/** Where the console and the admin panel live: read once, before sign-in. */
+export function useConsoleConfig() {
+  return useQuery({ queryKey: ['console-config'], queryFn: api.consoleConfig, staleTime: Infinity, retry: false })
+}
+
 export function useAccessRequests(status: RequestStatus | 'all') {
   return useQuery({ queryKey: keys.accessRequests(status), queryFn: () => api.accessRequests(status) })
 }
