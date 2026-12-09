@@ -135,6 +135,15 @@ export function Login() {
     return () => window.removeEventListener('hashchange', again)
   }, [])
 
+  // Email first when this Floor can send it: it is the sign-in customers get. (A Floor that
+  // can't keeps the password form, the passkey and the admin token.)
+  const emailFirst = methods.data?.email_link === true
+  useEffect(() => {
+    if (emailFirst && mode === 'password') setMode('link')
+    // Only when that answer arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [emailFirst])
+
   if (token && mode !== 'finishing') return <Navigate to={from} replace />
 
   function keep(on: boolean) {
@@ -228,13 +237,6 @@ export function Login() {
   const canPasskey = passkeysSupported() && m?.passkey === true
   const canLink = !!m?.email_link
   const others = canPasskey
-
-  // Email first when it's available: it is the sign-in customers get.
-  useEffect(() => {
-    if (canLink && mode === 'password' && !hash.link) setMode('link')
-    // Only when that answer arrives.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canLink])
 
   const alert = error ? (
     <p className="m-0 text-[14px] text-destructive" role="alert">
