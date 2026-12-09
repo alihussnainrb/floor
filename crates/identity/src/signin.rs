@@ -318,6 +318,10 @@ async fn email_link(
     let creds = users::credentials(&s.db, email).await?;
     if let Some(c) = creds.filter(|c| c.console() && matches!(c.status, UserStatus::Active)) {
         let token = tokens::generate(tokens::LINK_PREFIX)?;
+        // The same sign-in as a code to type from the email: two rows, one for the link and one
+        // for the code, so either redeems it (both expire and are used independently).
+        let code = sign_in_code()?;
+        let expires = OffsetDateTime::now_utc() + Duration::minutes(LINK_MINUTES);
         let mut tx = s.db.begin().await?;
         sqlx::query(
             "UPDATE identity.links SET expires_at = now()
@@ -326,43 +330,60 @@ async fn email_link(
         .bind(c.id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
-            "INSERT INTO identity.links (id, user_id, kind, token_hash, created_by, expires_at)
-             VALUES ($1, $2, 'sign_in', $3, $4, $5)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(c.id)
-        .bind(tokens::hash(&token))
-        .bind(email)
-        .bind(OffsetDateTime::now_utc() + Duration::minutes(LINK_MINUTES))
-        .execute(&mut *tx)
-        .await?;
+        for value in [&token, &code] {
+            sqlx::query(
+                "INSERT INTO identity.links (id, user_id, kind, token_hash, created_by, expires_at)
+                 VALUES ($1, $2, 'sign_in', $3, $4, $5)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(c.id)
+            .bind(tokens::hash(value))
+            .bind(email)
+            .bind(expires)
+            .execute(&mut *tx)
+            .await?;
+        }
         events::record(&mut tx, c.id, "sign_in_link_sent", "by email", email).await?;
         tx.commit().await?;
 
         let origin = console_origin(s, headers);
         let host = origin.split_once("://").map_or(origin.as_str(), |(_, h)| h);
         let name = users::get(&s.db, c.id).await?.name;
-        let text = |link: &str| {
+        let text = |link: &str, code: &str| {
             format!(
                 "Hi {name},\n\n\
                  Use this link to sign in to Floor at {host}. It works once, in the next \
                  {LINK_MINUTES} minutes:\n\n\
                  {link}\n\n\
+                 Or enter this code on the sign-in page instead of the link:\n\n\
+                 {code}\n\n\
                  If you didn't ask for it, you can ignore this email: nobody can sign in \
-                 without the link.\n"
+                 without the link or the code.\n"
             )
         };
         mailer
             .send(
                 email,
                 "Your link to sign in to Floor",
-                &text(&format!("{origin}/login#link={token}")),
-                &text("(the link isn't kept)"),
+                &text(&format!("{origin}/login#link={token}"), &code),
+                &text("(the link isn't kept)", "(the code isn't kept)"),
             )
             .await?;
     }
     Ok((StatusCode::ACCEPTED, Json(json!({ "sent": true }))))
+}
+
+/// A code a person types from the email instead of opening the link: 8 characters from an
+/// alphabet without look-alikes (I, L, O, 0, 1), so 40 bits - unguessable next to the
+/// address throttle, and short enough to retype.
+fn sign_in_code() -> anyhow::Result<String> {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("os rng: {e}"))?;
+    Ok(bytes
+        .iter()
+        .map(|b| ALPHABET[*b as usize % ALPHABET.len()] as char)
+        .collect())
 }
 
 #[derive(Deserialize)]

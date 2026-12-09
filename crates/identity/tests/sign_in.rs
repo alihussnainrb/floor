@@ -1,5 +1,5 @@
-//! Operators' other ways in: a link by email, passkeys and GitHub, against a real Postgres
-//! (`DATABASE_URL`) and a stand-in for GitHub.
+//! Operators' other ways in: a link (and a code) by email, passkeys and GitHub, against a real
+//! Postgres (`DATABASE_URL`) and a stand-in for GitHub.
 
 use std::sync::{Arc, Mutex};
 
@@ -289,6 +289,77 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
         ev.iter()
             .any(|(k, d)| k == "signed_in" && d.contains("link by email"))
     );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_code_by_email_signs_in_once(db: PgPool) {
+    let outbox = Arc::new(Outbox::default());
+    let app = app(db.clone(), outbox.clone(), None);
+    seed(&app, "ayesha@example.com", true).await;
+
+    let ask = || {
+        call(
+            &app,
+            Method::POST,
+            "/auth/email-link",
+            None,
+            json!({ "email": "ayesha@example.com" }),
+        )
+    };
+    ask().await;
+    let (_, text, kept) = outbox.0.lock().unwrap().pop().unwrap();
+    let code = text
+        .split("instead of the link:\n\n")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_eq!(code.len(), 8, "{text}");
+    assert!(!kept.contains(&code), "the stored copy keeps no code");
+
+    // The code redeems the same sign-in as the link, once.
+    let r = call(
+        &app,
+        Method::POST,
+        "/auth/email-link/redeem",
+        None,
+        json!({ "token": code, "remember": false }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let r = call(
+        &app,
+        Method::POST,
+        "/auth/email-link/redeem",
+        None,
+        json!({ "token": code }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    // A newer email voids the older code too.
+    ask().await;
+    let (_, first, _) = outbox.0.lock().unwrap().pop().unwrap();
+    let first = first
+        .split("instead of the link:\n\n")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    ask().await;
+    let r = call(
+        &app,
+        Method::POST,
+        "/auth/email-link/redeem",
+        None,
+        json!({ "token": first }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

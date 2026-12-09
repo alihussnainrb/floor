@@ -64,18 +64,6 @@ function MailIcon() {
   )
 }
 
-function GitIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="6" cy="6" r="2" />
-      <circle cx="6" cy="18" r="2" />
-      <circle cx="18" cy="8" r="2" />
-      <path d="M6 8v8" />
-      <path d="M18 10c0 4-6 3-10 6" />
-    </svg>
-  )
-}
-
 /** The card's big buttons: 44px (48 for the first choice), rounded like the inputs. */
 const big = 'w-full gap-3 rounded-[16px] text-[15px]'
 
@@ -95,15 +83,16 @@ export function Login() {
   const location = useLocation()
   const methods = useQuery({ queryKey: ['auth', 'methods'], queryFn: api.signInMethods, staleTime: 60_000 })
   const [hash] = useState(readHash)
-  const [mode, setMode] = useState<Mode>(() => (hash.link || hash.github ? 'finishing' : 'password'))
+  const [mode, setMode] = useState<Mode>(() => (hash.link ? 'finishing' : 'password'))
   // Floor's hosted service has no admin-token sign-in on its page; a self-hosted Floor does.
   const hosted = useEarlyAccessOn()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [adminToken, setAdminToken] = useState('')
+  const [code, setCode] = useState('')
   const [remember, setRemember] = useState(() => stored(() => localStorage, REMEMBER) === '1')
   const [error, setError] = useState<string | null>(hash.error ?? null)
-  const [busy, setBusy] = useState<null | 'passkey' | 'link' | 'github' | 'password'>(null)
+  const [busy, setBusy] = useState<null | 'passkey' | 'link' | 'code' | 'password'>(null)
   const started = useRef(false)
 
   const from =
@@ -119,18 +108,17 @@ export function Login() {
     navigate(from, { replace: true })
   }
 
-  // A link from the email, or the way back from GitHub: sign in with it once.
+  // A link from the email: sign in with it once.
   useEffect(() => {
     if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname)
-    if (started.current || (!hash.link && !hash.github)) return
+    if (started.current || !hash.link) return
     started.current = true
     const keep = stored(() => localStorage, REMEMBER) === '1'
-    const finish = hash.link ? api.redeemSignInLink(hash.link, keep) : api.finishGithub(hash.github ?? '')
-    finish.then(
+    api.redeemSignInLink(hash.link, keep).then(
       (res) => done(res, keep),
       (err) => {
         setError(errorMessage(err))
-        setMode('password')
+        setMode('link')
       },
     )
     // Once, on arrival.
@@ -141,7 +129,7 @@ export function Login() {
   useEffect(() => {
     const again = () => {
       const h = readHash()
-      if (h.link || h.github || h.error) window.location.reload()
+      if (h.link || h.error) window.location.reload()
     }
     window.addEventListener('hashchange', again)
     return () => window.removeEventListener('hashchange', again)
@@ -184,10 +172,23 @@ export function Login() {
     }
   }
 
-  function github() {
-    setBusy('github')
-    store(() => sessionStorage, FROM, from)
-    window.location.assign(`/v1/auth/github/start?remember=${remember}`)
+  async function verifyCode(e: React.FormEvent) {
+    e.preventDefault()
+    // The code is case-insensitive and people paste it with dashes or spaces.
+    const value = code.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    if (!value) {
+      setError('Enter the code from the email.')
+      return
+    }
+    setError(null)
+    setBusy('code')
+    try {
+      done(await api.redeemSignInLink(value, remember), remember)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(null)
+    }
   }
 
   async function submit(e: React.FormEvent) {
@@ -221,13 +222,19 @@ export function Login() {
     }
   }
 
-  // Email and password always; the rest only once this Floor has them set up (passkeys turned
-  // on, email it can send, a GitHub app).
+  // Email is the way in once this Floor can send it (a link and a code); a Floor that can't
+  // still signs in with a password, a passkey or the admin token.
   const m = methods.data
   const canPasskey = passkeysSupported() && m?.passkey === true
   const canLink = !!m?.email_link
-  const canGithub = !!m?.github
-  const others = canPasskey || canLink || canGithub
+  const others = canPasskey
+
+  // Email first when it's available: it is the sign-in customers get.
+  useEffect(() => {
+    if (canLink && mode === 'password' && !hash.link) setMode('link')
+    // Only when that answer arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canLink])
 
   const alert = error ? (
     <p className="m-0 text-[14px] text-destructive" role="alert">
@@ -257,9 +264,7 @@ export function Login() {
       <AuthLayout logo footer={footer}>
         <div className="flex flex-col gap-1.5" role="status">
           <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">Signing you in…</h1>
-          <p className="m-0 text-[14px] text-subtle">
-            {hash.github ? 'GitHub sent you back. One moment.' : 'Checking the link from your email.'}
-          </p>
+          <p className="m-0 text-[14px] text-subtle">Checking the link from your email.</p>
         </div>
       </AuthLayout>
     )
@@ -268,16 +273,38 @@ export function Login() {
   if (mode === 'sent') {
     return (
       <AuthLayout logo footer={footer}>
-        <div className="flex flex-col gap-1.5" role="status">
+        <div className="flex flex-col gap-1.5">
           <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">Check your email</h1>
           <p className="m-0 text-[14px] text-subtle">
             If <span className="font-medium text-foreground">{email.trim()}</span> belongs to a Floor operator, a
-            link to sign in is on its way. It works once, in the next 15 minutes, in any browser.
+            sign-in link and a code are on their way. Either works once, in the next 15 minutes.
           </p>
         </div>
-        <Button variant="ghost" className={cn(big, 'min-h-11 bg-active hover:bg-border')} onClick={switchTo('password')}>
-          Use another way
-        </Button>
+        <form onSubmit={verifyCode} className="flex flex-col gap-5" noValidate>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="login-code">Code from the email</Label>
+            <Input
+              id="login-code"
+              inputMode="text"
+              autoComplete="one-time-code"
+              placeholder="XXXX-XXXX"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              className="h-11 rounded-[16px] bg-inner text-[15px] tracking-[0.15em] uppercase"
+              autoFocus
+            />
+          </div>
+          {alert}
+          {remembered}
+          <Button type="submit" className={cn(big, 'min-h-12')} disabled={!!busy}>
+            {busy === 'code' ? 'Signing in…' : 'Sign in with the code'}
+          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-divider pt-4">
+            <button type="button" className={linkButton} onClick={switchTo('link')}>
+              Use another email
+            </button>
+          </div>
+        </form>
       </AuthLayout>
     )
   }
@@ -351,12 +378,6 @@ export function Login() {
                   Email me a link
                 </Button>
               ) : null}
-              {canGithub ? (
-                <Button type="button" variant="ghost" className={cn(big, 'min-h-11 border border-input hover:bg-inner')} onClick={github} disabled={!!busy}>
-                  <GitIcon />
-                  {busy === 'github' ? 'Going to GitHub…' : 'Continue with GitHub'}
-                </Button>
-              ) : null}
             </>
           ) : null}
           {hosted === false || mode === 'token' ? (
@@ -376,7 +397,9 @@ export function Login() {
       <form onSubmit={emailLink} className="flex flex-col gap-5" noValidate>
         <div className="flex flex-col gap-1.5">
           <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">Sign in to Floor</h1>
-          <p className="m-0 text-[14px] text-subtle">We'll email you a link that works once, for 15 minutes.</p>
+          <p className="m-0 text-[14px] text-subtle">
+            Enter your work email: we'll send you a sign-in link and a code. Both work once, for 15 minutes.
+          </p>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="signin-email">Work email</Label>
@@ -395,13 +418,15 @@ export function Login() {
         {remembered}
         <Button type="submit" className={cn(big, 'min-h-12')} disabled={!!busy}>
           <MailIcon />
-          {busy === 'link' ? 'Sending…' : 'Email me a link'}
+          {busy === 'link' ? 'Sending…' : 'Continue'}
         </Button>
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-divider pt-4">
-          <button type="button" className={linkButton} onClick={switchTo('password')}>
-            Use a password
-          </button>
-        </div>
+        {hosted === false ? (
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-divider pt-4">
+            <button type="button" className={linkButton} onClick={switchTo('token')}>
+              Use the admin token
+            </button>
+          </div>
+        ) : null}
       </form>
     </AuthLayout>
   )
