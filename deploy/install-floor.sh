@@ -3,9 +3,9 @@
 # (Apple silicon), and with --server a whole Floor server on this machine (`floor server
 # install`). Windows: install.ps1. Floor's site serves this script at /install.sh (floord too):
 #
-#   curl -fsSL https://floor.yarrel.com/install.sh | sh
-#   curl -fsSL https://floor.yarrel.com/install.sh | sh -s -- --version 0.2.0
-#   curl -fsSL https://floor.yarrel.com/install.sh | sh -s -- --server     # then sets up a server
+#   curl -fsSL https://usefloor.dev/install.sh | sh
+#   curl -fsSL https://usefloor.dev/install.sh | sh -s -- --version 0.2.0
+#   curl -fsSL https://usefloor.dev/install.sh | sh -s -- --server     # then sets up a server
 #
 # It downloads the build for this machine from Floor's packages (/packages/binaries/floor/, no
 # sign-in needed), checks it against the version's SHA256SUMS and puts `floor` in ~/.local/bin,
@@ -23,7 +23,7 @@
 #                      FLOOR_URL             the Floor to download from
 set -eu
 
-url="${FLOOR_URL:-https://app.floor.yarrel.com}"
+url="${FLOOR_URL:-https://app.usefloor.dev}"
 url="${url%/}"
 version="${FLOOR_VERSION:-}"
 dir="${FLOOR_INSTALL_DIR:-${HOME:?}/.local/bin}"

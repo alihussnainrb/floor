@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 // The floor CLI's installer for Windows (deploy/install-floor.ps1), written once at build time
 // to out/install.ps1, so the site serves it:
-//   irm https://floor.yarrel.com/install.ps1 | iex
+//   irm https://usefloor.dev/install.ps1 | iex
 export const dynamic = 'force-static';
 
 export async function GET() {

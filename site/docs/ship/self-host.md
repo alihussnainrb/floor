@@ -26,7 +26,7 @@ Floor runs **without Docker**. floord, Postgres, Valkey, MediaMTX and your apps 
 On the server:
 
 ```bash
-curl -fsSL https://floor.yarrel.com/install.sh | sh -s -- --server
+curl -fsSL https://usefloor.dev/install.sh | sh -s -- --server
 ```
 
 That's Floor's one installer. It puts the `floor` command-line tool in `~/.local/bin` (the same tool you use from your own machine) and then runs `floor server install`, which sets up the server. On a machine that has `floor` already, run `floor server install` yourself. It asks for sudo when it needs it.

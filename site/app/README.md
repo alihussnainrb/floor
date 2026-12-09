@@ -15,14 +15,14 @@ bun run build   # agent docs into public/docs, then the static site into out/
 
 ## The landing page on Vercel
 
-The landing page and the docs are on Vercel, at floor.yarrel.com: a Vercel project with Root
+The landing page and the docs are on Vercel, at usefloor.dev: a Vercel project with Root
 Directory `site/app` (and "Include files outside the Root Directory" on, since the pages are
 `../docs`) builds this export, agent docs included. `vercel.json`:
 
 - serves Next's assets, which pages ask for under `/docs/_next`;
 - sends `/login`, `/new` and `/onboard` to the Floor host, where the console is.
 
-It also serves Floor's one installer at `/install.sh` (`curl -fsSL https://floor.yarrel.com/install.sh
+It also serves Floor's one installer at `/install.sh` (`curl -fsSL https://usefloor.dev/install.sh
 | sh`, with `-s -- --server` for a whole server through `floor server install`) and the Windows one
 at `/install.ps1`: `app/install.sh/route.ts` and `app/install.ps1/route.ts` write
 `deploy/install-floor.sh` and `.ps1` into the export at build time.

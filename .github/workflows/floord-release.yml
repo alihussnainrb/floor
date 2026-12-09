@@ -146,7 +146,7 @@ jobs:
           cat SHA256SUMS
       - name: Publish the release
         run: |
-          install="curl -fsSL https://floor.yarrel.com/install.sh | sh -s -- --server"
+          install="curl -fsSL https://usefloor.dev/install.sh | sh -s -- --server"
           if gh release view "$TAG" >/dev/null 2>&1; then
             # A re-run: replace the files, keep the notes.
             gh release upload "$TAG" dist/* --clobber

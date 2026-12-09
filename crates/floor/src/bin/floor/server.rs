@@ -1,7 +1,7 @@
 //! `floor server`: Floor on your own machine, from the same `floor` you develop with.
 //!
 //! ```text
-//! curl -fsSL https://floor.yarrel.com/install.sh | sh     # the floor CLI
+//! curl -fsSL https://usefloor.dev/install.sh | sh     # the floor CLI
 //! floor server install                                    # asks, then sets up this server (sudo)
 //! floor server upgrade                                    # the newest floord and console
 //! floor server status

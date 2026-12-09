@@ -13,7 +13,7 @@ pub use pages::{Hit, page_markdown, refresh_in_background, search};
 /// Floor's own site, where its landing page is. Fixed here, not in any setting: a Floor
 /// installed anywhere (every floord is a self-hosted Floor) links to Floor's site, never to a
 /// copy of its own.
-pub const FLOOR_SITE: &str = "https://floor.yarrel.com";
+pub const FLOOR_SITE: &str = "https://usefloor.dev";
 
 /// Floor's docs, on Floor's own site: where the console's Docs links and docs search lead.
-pub const FLOOR_DOCS: &str = "https://floor.yarrel.com/docs";
+pub const FLOOR_DOCS: &str = "https://usefloor.dev/docs";

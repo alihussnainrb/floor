@@ -3,8 +3,8 @@ import { join } from 'node:path';
 
 // Floor's one installer (deploy/install-floor.sh), written once at build time to out/install.sh,
 // so the site serves it: the floor CLI, and with --server a whole Floor server.
-//   curl -fsSL https://floor.yarrel.com/install.sh | sh
-//   curl -fsSL https://floor.yarrel.com/install.sh | sh -s -- --server
+//   curl -fsSL https://usefloor.dev/install.sh | sh
+//   curl -fsSL https://usefloor.dev/install.sh | sh -s -- --server
 export const dynamic = 'force-static';
 
 export async function GET() {

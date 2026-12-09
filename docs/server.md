@@ -51,7 +51,7 @@ sudo FLOOR_HOST=usefloor.dev deploy/server/install.sh
 ```
 
 A self-hosted server usually gets it from a release instead, through the CLI: `floor server
-install` (`crates/floor/src/bin/floor/server.rs`; `curl -fsSL https://floor.yarrel.com/install.sh
+install` (`crates/floor/src/bin/floor/server.rs`; `curl -fsSL https://usefloor.dev/install.sh
 | sh -s -- --server` installs the CLI and runs it). It asks for the hostname, the first super
 admin and the optional parts (SMTP, passkeys, GitHub sign-in, an AI provider), or reads them
 from `--config floor-server.toml`. It downloads floord's newest GitHub release

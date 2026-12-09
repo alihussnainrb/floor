@@ -1,6 +1,6 @@
 name: deploy
 
-# app.floor.yarrel.com: after CI passes on main (or by hand), build floord and the console and send
+# app.usefloor.dev: after CI passes on main (or by hand), build floord and the console and send
 # them to the server (with the docs site), where floor-deploy installs them, restarts floord and checks it (putting
 # the previous one back if it doesn't come up). docs/server.md.
 #
@@ -72,8 +72,8 @@ jobs:
       - name: Check it answers
         run: |
           for i in $(seq 20); do
-            curl -fsS https://app.floor.yarrel.com/healthz && exit 0
+            curl -fsS https://app.usefloor.dev/healthz && exit 0
             sleep 3
           done
-          echo "https://app.floor.yarrel.com/healthz didn't answer (is 443 open in the Lightsail firewall?)"
+          echo "https://app.usefloor.dev/healthz didn't answer (is 443 open in the Lightsail firewall?)"
           exit 1

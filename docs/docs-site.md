@@ -1,7 +1,7 @@
 # The public site: the landing page and the docs (usefloor.dev)
 
 Floor's guides and reference for product developers and their AI agents, public, on Floor's own
-site (`floor_docs::FLOOR_SITE`, today https://floor.yarrel.com, on Vercel). floord serves no
+site (`floor_docs::FLOOR_SITE`, today https://usefloor.dev, on Vercel). floord serves no
 docs and no landing page: `/` on any Floor is the console, which sends anyone not signed in to
 its sign-in page, and the console's Docs links lead to Floor's site. Its parts:
 
