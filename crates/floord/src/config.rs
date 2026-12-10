@@ -163,6 +163,11 @@ pub struct DeploysSection {
     pub github_audience: Option<String>,
     /// The Floor GitHub App: check runs, deployments and PR comments, and its webhook.
     pub github_app: Option<GithubAppConfig>,
+    /// What one customer team's apps may take together, unless a super admin gives the team
+    /// limits of its own (docs/deploys.md, Team limits). Floor's own team has none.
+    pub team_apps: i64,
+    pub team_memory_mb: i64,
+    pub team_cpu: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -191,6 +196,9 @@ impl Default for DeploysSection {
             releases_dir: "releases".into(),
             github_audience: None,
             github_app: None,
+            team_apps: 3,
+            team_memory_mb: 1024,
+            team_cpu: 2.0,
         }
     }
 }

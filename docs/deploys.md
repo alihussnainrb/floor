@@ -151,8 +151,13 @@ Apps get their environment's variables as environment variables, plus:
   `FLOOR_MIGRATE=1`.)
 
 **The sandbox** (`deploy/server/systemd/floor-app@.service`): a throwaway user of its own, the
-system read-only, the app's files read-only at `/app`, a private `/tmp`, no devices or new
-privileges, and memory (`memory_mb`) and CPU caps. floord may start and stop only `floor-app@`
+system read-only, the app's files read-only at `/app`, a private `/tmp` in memory (counted in
+`memory_mb`, so an app can't fill the disk; systemd 256+), no devices or new privileges, memory
+(`memory_mb`) and CPU caps, and at most 10,000 log lines per 30 s. A firewall
+(`deploy/server/config/floor-apps.nft`, loaded by `floor-apps-firewall.service`) lets an app
+open connections on the machine only to Postgres, Valkey and DNS: not to floord's internal port,
+the MQTT broker, MediaMTX, Garage or another app. It also refuses port 25 and the cloud's
+metadata service (link-local addresses). floord may start and stop only `floor-app@`
 units (a polkit rule), so it runs apps without being root. On a laptop without systemd, apps run
 as plain child processes.
 
@@ -269,6 +274,9 @@ apps = true                                # run apps (systemd, or child process
 # apps_dir = "apps"                        # each release's app files, under floord's folder
 # releases_dir = "releases"                # the .floor files kept per project
 github_audience = "https://usefloor.dev"   # default server.public_url
+# team_apps = 3                            # what one customer team's apps may take together
+# team_memory_mb = 1024
+# team_cpu = 2.0
 
 [deploys.github_app]
 app_id = 123456
@@ -310,10 +318,19 @@ version, and an idle unit started again by a request (0.7 s).
 | `GET /v1/github/repositories` | operators | What the GitHub App can read, for New project |
 | `GET /v1/projects/{slug}/deploy-variables`, `PUT/DELETE …/{env}/{name}` | operators | Variables |
 | `GET /v1/deployments`, `GET /v1/repos` | operators | Everything |
+| `GET/PUT /v1/orgs/{team}/app-limits` | operators | A team's limits and what its apps use |
 
 ## Limits, idle apps and outbound
 
 - **`memory_mb` and `cpu`:** systemd's `MemoryMax` and `CPUQuota` on the app's unit.
+- **Team limits:** a customer team's apps together may run at most 3 at once, with 1024 MB of
+  memory and 2 cores between them (floord's `[deploys] team_apps`, `team_memory_mb` and
+  `team_cpu`). Every app serving one of the team's projects or environments counts, idle ones
+  too; a new release of an app counts instead of the one it replaces. A deploy past them is
+  refused (403) and says which limit. Super admins set a team's own limits with
+  `PUT /v1/orgs/{team}/app-limits` (`{"apps": 10, "memory_mb": 4096, "cpu": 4}`; `null` goes
+  back to the default) and see them, with what the team uses, at `GET` on the same path. Apps
+  already running past new limits keep running. Floor's own team (`floor`) has no limits.
 - **`idle = "15m"`:** floord stops the app after that long with no request through the
   gateway and no trigger from the engine, and starts it again on the next one: the request
   waits for its health path (the engine keeps triggers until it's back). Ticks don't count, and

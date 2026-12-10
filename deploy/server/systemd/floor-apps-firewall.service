@@ -1,0 +1,16 @@
+# /etc/systemd/system/floor-apps-firewall.service: loads what deployed apps may reach
+# (/etc/floor/floor-apps.nft) before floord starts any. See docs/deploys.md, The sandbox.
+[Unit]
+Description=Floor apps' firewall
+Before=floord.service network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/floor/floor-apps.nft
+ExecReload=/usr/sbin/nft -f /etc/floor/floor-apps.nft
+ExecStop=/usr/sbin/nft delete table inet floor_apps
+
+[Install]
+WantedBy=multi-user.target

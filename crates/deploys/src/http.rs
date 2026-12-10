@@ -18,7 +18,7 @@ use floor_identity::Principal;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{DeploysState, bundles, deployments, oidc, repos, sites, variables};
+use crate::{DeploysState, bundles, deployments, oidc, quotas, repos, sites, variables};
 
 pub fn deployer_router(state: DeploysState) -> Router {
     Router::new()
@@ -64,6 +64,7 @@ pub fn operator_router(state: DeploysState) -> Router {
             "/projects/{slug}/repos/{owner}/{name}",
             axum::routing::delete(unlink),
         )
+        .route("/orgs/{slug}/app-limits", get(limits_get).put(limits_put))
         .route("/projects/{slug}/deploy-variables", get(vars))
         .route(
             "/projects/{slug}/deploy-variables/{environment}/{name}",
@@ -370,5 +371,24 @@ async fn github_webhook(
             &body,
         )
         .await?,
+    ))
+}
+
+async fn limits_get(
+    State(s): State<DeploysState>,
+    Path(slug): Path<String>,
+) -> Result<Json<quotas::TeamAppLimits>> {
+    Ok(Json(
+        quotas::get(&s.db, &s.config.team_limits, &slug).await?,
+    ))
+}
+
+async fn limits_put(
+    State(s): State<DeploysState>,
+    Path(slug): Path<String>,
+    Json(body): Json<quotas::PutTeamLimits>,
+) -> Result<Json<quotas::TeamAppLimits>> {
+    Ok(Json(
+        quotas::put(&s.db, &s.config.team_limits, &slug, body).await?,
     ))
 }

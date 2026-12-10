@@ -1,0 +1,37 @@
+#!/usr/sbin/nft -f
+# /etc/floor/floor-apps.nft: what deployed apps may reach (docs/deploys.md, The sandbox), loaded
+# at boot by floor-apps-firewall.service. Apps run as systemd's dynamic users (DynamicUser=yes:
+# uids 61184-65519), and on a Floor server nothing else does, so their sockets are matched by
+# uid. The sandbox's IPAddressAllow (floor.toml `outbound`) still applies on top of this.
+#
+# - On this machine, an app may open connections only to Postgres, Valkey and DNS: not to
+#   floord's internal port (it would skip the gateway), the MQTT broker, MediaMTX, Garage, or
+#   another app. Its own port still answers the gateway (those connections are established).
+# - It may not send mail to port 25 (spam from Floor's address); providers' 465/587 are fine.
+# - It may not reach link-local addresses: the cloud's metadata service hands out the
+#   machine's credentials.
+# Change the ports here if Postgres or Valkey listen elsewhere.
+
+table inet floor_apps
+delete table inet floor_apps
+
+table inet floor_apps {
+    chain output {
+        type filter hook output priority filter; policy accept;
+        meta skuid 61184-65519 jump app
+    }
+
+    chain app {
+        ct state established,related accept
+        ip daddr 127.0.0.0/8 tcp dport { 5432, 6379, 53 } accept
+        ip daddr 127.0.0.0/8 udp dport 53 accept
+        ip6 daddr ::1 tcp dport { 5432, 6379, 53 } accept
+        ip6 daddr ::1 udp dport 53 accept
+        ip daddr 127.0.0.0/8 counter reject with icmpx admin-prohibited
+        ip6 daddr ::1 counter reject with icmpx admin-prohibited
+        ip daddr 169.254.0.0/16 counter reject with icmpx admin-prohibited
+        ip6 daddr fe80::/10 counter reject with icmpx admin-prohibited
+        ip6 daddr fd00:ec2::254 counter reject with icmpx admin-prohibited
+        tcp dport 25 counter reject with tcp reset
+    }
+}
