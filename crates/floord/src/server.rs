@@ -298,9 +298,13 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     )
 }
 
-/// Public routes any website may call from a browser: asking for early access.
+/// Public routes any website may call from a browser: asking for early access, and asking for
+/// a feature.
 fn open_to_any_origin(path: &str) -> bool {
-    matches!(path, "/v1/early-access" | "/v1/early-access/status")
+    matches!(
+        path,
+        "/v1/early-access" | "/v1/early-access/status" | "/v1/feature-requests"
+    )
 }
 
 /// Who the client is. The gateway (on this machine) says so in `X-Real-IP`; anyone else

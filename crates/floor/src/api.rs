@@ -3904,6 +3904,56 @@ pub struct ConsoleConfig {
     pub hosted: bool,
 }
 
+// --- feature requests -----------------------------------------------------------------------
+
+/// One feature request, from the landing page's form; the admin panel triages them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeatureRequest {
+    pub id: Uuid,
+    pub title: String,
+    pub detail: String,
+    pub email: String,
+    pub name: String,
+    /// `new`, `planned`, `done` or `declined`.
+    pub status: String,
+    /// What Floor decided or said, kept with the request.
+    pub note: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+/// The admin panel's list, with a count per status.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeatureRequests {
+    pub new: i64,
+    pub planned: i64,
+    pub done: i64,
+    pub declined: i64,
+    pub requests: Vec<FeatureRequest>,
+}
+
+/// The landing page's form.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateFeatureRequest {
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// A super admin's decision on one request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetFeatureRequest {
+    /// `new`, `planned`, `done` or `declined`.
+    pub status: String,
+    #[serde(default)]
+    pub note: String,
+}
+
 // --- deploys --------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

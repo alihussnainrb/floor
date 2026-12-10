@@ -8,6 +8,7 @@ import {
   type TeamRole,
   type RequestStatus,
   type AccountsMode,
+  type FeatureStatus,
   authApi,
   type AuthSettings,
   type CreateAuthUser,
@@ -132,6 +133,21 @@ export function useConsoleConfig() {
 
 export function useAccessRequests(status: RequestStatus | 'all') {
   return useQuery({ queryKey: keys.accessRequests(status), queryFn: () => api.accessRequests(status) })
+}
+
+/** Feature requests from the landing page, by status (`all` for every one). */
+export function useFeatureRequests(status: FeatureStatus | 'all') {
+  return useQuery({ queryKey: ['feature-requests', status], queryFn: () => api.featureRequests(status) })
+}
+
+/** A request's status or note changed: every list of them is stale. */
+export function useSetFeatureRequest() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { id: string; status: FeatureStatus; note: string }) =>
+      api.setFeatureRequest(v.id, { status: v.status, note: v.note }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['feature-requests'] }),
+  })
 }
 
 export function useDecideRequest() {

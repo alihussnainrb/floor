@@ -184,6 +184,12 @@ export const floorGroups: NavGroup[] = [
       { label: 'Teams', to: paths.orgs },
     ],
   },
+  {
+    id: 'feedback',
+    label: 'Feedback',
+    icon: MessageSquareIcon,
+    items: [{ label: 'Feature requests', to: paths.featureRequests }],
+  },
   { id: 'backups', label: 'Backups', icon: ArchiveIcon, items: [{ label: 'Backups', to: paths.backups }] },
   { id: 'jobs', label: 'Jobs', icon: ClockIcon, items: [{ label: 'Jobs', to: paths.jobs }] },
   { id: 'packages', label: 'CLI releases', icon: PackageIcon, items: [{ label: 'CLI releases', to: paths.packages }] },

@@ -104,6 +104,7 @@ pub fn operator_router(state: IdentityState) -> Router {
         .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state.clone())
         .merge(crate::early_access::operator_router(state.clone()))
+        .merge(crate::feature_requests::operator_router(state.clone()))
         .merge(crate::team::router(state.clone()))
         .merge(crate::cli_login::router(state))
 }
@@ -190,6 +191,7 @@ pub fn public_router(state: IdentityState) -> Router {
         .with_state(state.clone())
         .merge(crate::signin::public_router(state.clone()))
         .merge(crate::early_access::public_router(state.clone()))
+        .merge(crate::feature_requests::public_router(state.clone()))
         .merge(crate::cli_login::public_router(state.clone()))
         .merge(crate::oidc::signin_router(state))
 }

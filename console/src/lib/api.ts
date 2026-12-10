@@ -1539,6 +1539,29 @@ export interface ConsoleConfig {
   hosted: boolean
 }
 
+/** A feature request from the landing page, as the admin panel triages it. */
+export type FeatureStatus = 'new' | 'planned' | 'done' | 'declined'
+
+export interface FeatureRequestRow {
+  id: string
+  title: string
+  detail: string
+  email: string
+  name: string
+  status: FeatureStatus
+  note: string
+  created_at: string
+  updated_at: string
+}
+
+export interface FeatureRequestList {
+  new: number
+  planned: number
+  done: number
+  declined: number
+  requests: FeatureRequestRow[]
+}
+
 export const api = {
   ready: () => request<Health>('GET', '/readyz', undefined, { acceptStatus: [503] }),
 
@@ -1623,6 +1646,11 @@ export const api = {
   resendOnboardLink: (id: string) => request<Approved>('POST', `/v1/early-access/requests/${enc(id)}/resend`, {}),
   declineRequest: (id: string) => request<AccessRequest>('POST', `/v1/early-access/requests/${enc(id)}/decline`, {}),
   setSignupMode: (mode: AccountsMode) => request<{ mode: AccountsMode }>('PUT', '/v1/early-access/mode', { mode }),
+  /** What people asked Floor to do, from the landing page (admin panel). */
+  featureRequests: (status?: FeatureStatus | 'all') =>
+    request<FeatureRequestList>('GET', `/v1/feature-requests${status ? `?status=${enc(status)}` : ''}`),
+  setFeatureRequest: (id: string, body: { status: FeatureStatus; note: string }) =>
+    request<FeatureRequestRow>('PATCH', `/v1/feature-requests/${enc(id)}`, body),
   // The token goes in the body, never the URL.
   onboardInfo: (linkToken: string) =>
     request<OnboardInfo>('POST', '/v1/auth/onboard/info', { token: linkToken }, { anonymous: true }),

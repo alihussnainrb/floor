@@ -8,6 +8,7 @@ pub mod cli_login;
 pub mod clients;
 pub mod early_access;
 mod events;
+pub mod feature_requests;
 pub mod http;
 pub mod keys;
 mod limiter;

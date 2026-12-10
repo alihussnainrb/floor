@@ -26,6 +26,7 @@ export const paths = {
   orgs: '/admin/people/orgs',
   earlyAccess: '/admin/people/early-access',
   person: (id: string) => `/admin/people/${e(id)}`,
+  featureRequests: '/admin/feature-requests',
   backups: '/admin/backups',
   jobs: '/admin/jobs',
   // floord serves the CLI's downloads at /packages/binaries/…; their page is the panel's.

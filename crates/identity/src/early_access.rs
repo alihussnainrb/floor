@@ -102,7 +102,7 @@ async fn set_mode(
 }
 
 /// Super admins only (customers never reach these routes; this is belt and braces).
-fn super_admin(p: &Principal) -> Result<()> {
+pub(crate) fn super_admin(p: &Principal) -> Result<()> {
     match p {
         Principal::AdminToken | Principal::Operator { .. } => Ok(()),
         _ => Err(Error::forbidden("this is for Floor's super admins")),

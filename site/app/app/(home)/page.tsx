@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { EarlyAccess } from '@/components/landing/early-access';
+import { FeatureRequest } from '@/components/landing/feature-request';
 import { Changelog, Footer, Products } from '@/components/landing/more';
 import { Nav } from '@/components/landing/nav';
 import { DevicesAndHow, Faq, Hero, Run, Safe } from '@/components/landing/sections';
@@ -27,6 +28,7 @@ export default function Landing() {
         <Changelog />
         <Faq />
         <EarlyAccess />
+        <FeatureRequest />
         <Footer />
       </main>
       <div className="f-legal">
