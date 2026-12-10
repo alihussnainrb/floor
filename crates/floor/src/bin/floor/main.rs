@@ -56,7 +56,7 @@ use crate::webhooks::WebhooksCmd;
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]
 struct Cli {
-    /// floord URL (default: saved by `floor login`, else http://127.0.0.1:8080).
+    /// floord URL (default: saved by `floor login`, else https://usefloor.dev).
     #[arg(long, env = "FLOOR_ENDPOINT", global = true)]
     endpoint: Option<String>,
     /// Admin token or session token (default: saved by `floor login`).
@@ -73,11 +73,11 @@ struct Cli {
 enum Command {
     /// Sign in and save the endpoint and token for later commands. By default it opens the
     /// console, where you approve the sign-in with the code it shows. With --email, signs in
-    /// with a password; with --with-token (or a pipe), reads a token from stdin, for CI.
+    /// with a password; with --with-token (or a token piped in), reads a token from stdin.
     Login {
         #[arg(long, conflicts_with = "with_token")]
         email: Option<String>,
-        /// Read an access token (or the admin token) from stdin instead of opening the browser.
+        /// Read an access token from stdin instead of opening the browser.
         #[arg(long)]
         with_token: bool,
     },
@@ -366,9 +366,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 async fn login(endpoint: String, email: Option<String>, with_token: bool) -> anyhow::Result<()> {
-    let browser = email.is_none() && !with_token && std::io::stdin().is_terminal();
     let token = match email {
-        None if browser => browser_login(&endpoint).await?,
         Some(email) => {
             let password = read_secret(&format!("Password for {email}: "))?;
             let anon = Client::new(&endpoint, None)?;
@@ -387,10 +385,20 @@ async fn login(endpoint: String, email: Option<String>, with_token: bool) -> any
             res.token
         }
         None => {
-            if std::io::stdin().is_terminal() {
-                eprintln!("Paste an access token for {endpoint}, then press Enter:");
+            // --with-token, or a token piped in (CI), signs in with it. Otherwise the console's
+            // flow: a code here, approved there - even on a machine with no browser to open.
+            let mut pasted = String::new();
+            if with_token || !std::io::stdin().is_terminal() {
+                if std::io::stdin().is_terminal() {
+                    eprintln!("Paste an access token for {endpoint}, then press Enter:");
+                }
+                pasted = read_stdin_line()?;
             }
-            read_stdin_line()?
+            if pasted.trim().is_empty() {
+                browser_login(&endpoint).await?
+            } else {
+                pasted.trim().to_owned()
+            }
         }
     };
     if token.is_empty() {
