@@ -26,6 +26,16 @@ its sign-in page, and the console's Docs links lead to Floor's site. Its parts:
 | `/docs/pages.json` | Every page's Markdown with the sidebar's sections, for floord's docs search |
 | `/docs/search.json` | The search index the site's search box (Ctrl K) reads, built by Fumadocs |
 
+## Search and share cards
+
+Every page sets its description, canonical link, Open Graph tags and X card through
+`site/app/lib/seo.ts` (`pageMeta`); the docs pages take theirs from each page's front matter.
+The site also serves `/robots.txt`, `/sitemap.xml` (the landing page and every docs page) and
+`/manifest.webmanifest` (`site/app/app/robots.ts`, `sitemap.ts`, `manifest.ts`). The share image
+(`public/og.png`, 1200x630) and the app icons (`apple-touch-icon.png`, `icon-192.png`,
+`icon-512.png`) are committed PNGs made by `node scripts/brand-images.mjs`: run it again after
+changing the headline, the colours or the mark.
+
 Floor's addresses are in the code, not settings: no floord.toml key or environment variable
 changes them; only an install's own address (`server.public_url`) differs.
 
