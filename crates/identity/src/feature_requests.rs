@@ -131,7 +131,6 @@ impl From<Row> for FeatureRequest {
     }
 }
 
-
 #[derive(Deserialize)]
 struct ListQuery {
     #[serde(default)]
