@@ -3934,17 +3934,6 @@ pub struct FeatureRequests {
     pub requests: Vec<FeatureRequest>,
 }
 
-/// The landing page's form.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateFeatureRequest {
-    pub title: String,
-    #[serde(default)]
-    pub detail: String,
-    pub email: String,
-    #[serde(default)]
-    pub name: String,
-}
-
 /// A super admin's decision on one request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetFeatureRequest {

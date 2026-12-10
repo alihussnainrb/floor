@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, patch, post};
 use axum::{Extension, Json, Router};
-use floor::api::{CreateFeatureRequest, FeatureRequest, FeatureRequests, SetFeatureRequest};
+use floor::api::{FeatureRequest, FeatureRequests, SetFeatureRequest};
 use floor_core::{Error, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -131,7 +131,6 @@ impl From<Row> for FeatureRequest {
     }
 }
 
-const COLUMNS: &str = "id, title, detail, email, name, status, note, created_at, updated_at";
 
 #[derive(Deserialize)]
 struct ListQuery {
