@@ -1,5 +1,8 @@
 import {
   ArrowUpRightIcon,
+  CheckIcon,
+  LayoutGridIcon,
+  UsersIcon,
   BookOpenIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -17,7 +20,8 @@ import { type CSSProperties, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 
 import { FloorLogo, FloorMark } from '@/components/brand/FloorLogo'
-import { EnvSwitcher, ScopeSwitcher, envDot, envName } from '@/components/layout/ScopeSwitcher'
+import { EnvSwitcher, ProjectDot, ScopeSwitcher, envDot, envName } from '@/components/layout/ScopeSwitcher'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sparkle } from '@/components/assistant/Sparkle'
 import { Dialog, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -28,7 +32,7 @@ import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colo
 import { FLOOR_DOCS } from '@/lib/floor'
 import { type NavGroup, activeGroup } from '@/lib/nav'
 import { paths } from '@/lib/paths'
-import { useAlerts, useDevices, useHomeName, useMe, usePendingDevices, useSuperAdmin } from '@/lib/queries'
+import { useAlerts, useConsoleConfig, useDevices, useHomeName, useMe, useOrgs, usePendingDevices, useSuperAdmin } from '@/lib/queries'
 import { setTheme, useTheme } from '@/lib/theme'
 import { cn, initials } from '@/lib/utils'
 
@@ -499,19 +503,107 @@ function NavTree({ scope, badges }: { scope: Scope; badges: Badges }) {
   )
 }
 
-/** The project's name beside the logo: it opens the project switcher. */
-function ScopeButton({ scope }: { scope: Scope }) {
+/** A team's tile: its first two letters on Floor green. */
+function TeamTile({ name, size = 20 }: { name: string; size?: number }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="flex shrink-0 items-center justify-center bg-gradient-to-br from-[#3d8a55] to-[#2b6a3f] font-semibold text-white uppercase"
+      style={{ width: size, height: size, borderRadius: Math.round(size * 0.3), fontSize: Math.round(size * 0.44) }}
+    >
+      {initials(name).slice(0, 2) || name.slice(0, 2)}
+    </span>
+  )
+}
+
+/**
+ * The team at the top of the sidebar (round 5, after Vercel): its tile, name and plan. It opens
+ * the teams you can see and the way to all projects.
+ */
+function TeamButton({ scope }: { scope: Scope }) {
+  const me = useMe()
+  const superAdmin = useSuperAdmin() === true
+  const orgs = useOrgs(superAdmin)
+  const config = useConsoleConfig()
   const home = useHomeName()
-  const top = scope.root ?? scope.project
+  const [open, setOpen] = useState(false)
+  const mine = me.data?.kind === 'user' ? me.data.user.org : null
+  const teams = superAdmin
+    ? (orgs.data ?? []).map((o) => ({ slug: o.slug, name: o.name, n: o.projects.length as number | undefined }))
+    : mine
+      ? [{ slug: mine.slug, name: mine.name, n: undefined }]
+      : []
+  const current = (scope.root ?? scope.project)?.org ?? mine?.slug ?? null
+  const name = teams.find((t) => t.slug === current)?.name ?? mine?.name ?? home
+  const plan = config.data && !config.data.hosted ? 'Self-hosted' : null
+  const row =
+    'flex h-8 items-center gap-2.5 rounded-[7px] px-2 text-[13.5px] text-foreground no-underline transition-colors hover:bg-active hover:text-ink'
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            className="flex h-[30px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[7px] border-0 bg-transparent px-1.5 text-left text-[13.5px] font-medium tracking-[-0.01em] text-ink transition-colors hover:bg-active data-[popup-open]:bg-active"
+          />
+        }
+      >
+        <TeamTile name={name} />
+        <span className="truncate">{name}</span>
+        {plan ? (
+          <span className="flex h-[18px] shrink-0 items-center rounded-full border border-border px-1.5 text-[10.5px] font-medium text-muted-foreground">{plan}</span>
+        ) : null}
+        <ChevronsUpDownIcon className="ml-auto size-3.5 shrink-0 text-faint" aria-hidden="true" />
+        <span className="sr-only">, switch team</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" sideOffset={6} collisionPadding={12} className="flex w-[264px] flex-col gap-px bg-popover p-1.5">
+        {teams.length ? <span className="flex h-[26px] items-center px-2 text-[11.5px] font-medium text-faint">Teams</span> : null}
+        {teams.map((t) => (
+          <Link
+            key={t.slug}
+            to={`${paths.home}?team=${encodeURIComponent(t.slug)}`}
+            onClick={() => setOpen(false)}
+            className={cn(row, t.slug === current && 'bg-active text-ink')}
+          >
+            <TeamTile name={t.name} size={18} />
+            <span className="truncate">{t.name}</span>
+            {t.n !== undefined ? <span className="text-[12px] text-faint tabular-nums">{t.n}</span> : null}
+            {t.slug === current ? <CheckIcon className="ml-auto size-3.5 shrink-0 text-brand" aria-hidden="true" /> : null}
+          </Link>
+        ))}
+        {teams.length ? <span aria-hidden="true" className="mx-0.5 my-1 h-px bg-divider" /> : null}
+        <Link to={paths.home} onClick={() => setOpen(false)} className={row}>
+          <LayoutGridIcon className="size-[15px] shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          All projects
+        </Link>
+        {superAdmin ? (
+          <Link to={paths.orgs} onClick={() => setOpen(false)} className={row}>
+            <UsersIcon className="size-[15px] shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            Teams and people
+          </Link>
+        ) : mine ? (
+          <Link to={paths.team} onClick={() => setOpen(false)} className={row}>
+            <UsersIcon className="size-[15px] shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            Team settings
+          </Link>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** The project in the pane's top bar: its tile and name; it opens the project switcher. */
+export function ProjectPill({ project }: { project: Project }) {
   return (
     <ScopeSwitcher
-      project={top}
+      project={project}
       trigger={
         <button
           type="button"
-          className="flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-[7px] border-0 bg-transparent px-1.5 text-left text-[13.5px] font-medium tracking-[-0.01em] text-ink transition-colors hover:bg-active data-[popup-open]:bg-active"
+          className="-ml-1.5 flex h-[30px] min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-active pr-2 pl-1.5 text-[13.5px] font-medium text-ink transition-colors hover:border-[color-mix(in_oklab,var(--ink)_16%,transparent)]"
         >
-          <span className="truncate">{top ? top.name : home}</span>
+          <ProjectDot slug={project.slug} color={project.color} size={18} square />
+          <span className="truncate">{project.name}</span>
           <ChevronsUpDownIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
           <span className="sr-only">, switch project</span>
         </button>
@@ -621,14 +713,14 @@ export function SideNav({
   const section = scope.project ? null : scope.groups.some((g) => g.id === 'server') ? 'Admin' : null
   return (
     <aside className="flex w-[236px] shrink-0 flex-col gap-1">
-      <div className="flex h-11 shrink-0 items-center pr-1 pl-2.5">
-        <Link to={paths.home} title="Floor, all projects" className="flex h-7 shrink-0 items-center rounded-md no-underline">
-          <FloorLogo height={17} />
+      <div className="flex h-11 shrink-0 items-center gap-1 pr-1 pl-2.5">
+        <Link to={paths.home} title="Floor, all projects" className="flex size-7 shrink-0 items-center justify-center rounded-md no-underline">
+          <FloorMark size={18} />
         </Link>
-        <span aria-hidden="true" className="mr-1 ml-2.5 text-[16px] font-light text-[color-mix(in_oklab,var(--faint)_60%,transparent)]">
+        <span aria-hidden="true" className="mr-0.5 text-[16px] font-light text-[color-mix(in_oklab,var(--faint)_60%,transparent)]">
           /
         </span>
-        <ScopeButton scope={scope} />
+        <TeamButton scope={scope} />
       </div>
       <button
         type="button"
@@ -694,9 +786,17 @@ export function PaneHeader({
   const home = useHomeName()
   const { project } = scope
   const top = scope.root ?? project
-  const crumbs = [group?.label ?? (top ? top.name : home), page && page !== group?.label ? page : undefined].filter(Boolean) as string[]
+  const crumbs = [group?.label ?? (top ? 'Home' : home), page && page !== group?.label ? page : undefined].filter(Boolean) as string[]
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-divider pr-3 pl-5">
+      {top ? (
+        <>
+          <ProjectPill project={top} />
+          <span aria-hidden="true" className="text-[16px] font-light text-[color-mix(in_oklab,var(--faint)_60%,transparent)]">
+            /
+          </span>
+        </>
+      ) : null}
       <nav aria-label="You are here" className="flex min-w-0 items-center gap-1.5 text-[13.5px]">
         {crumbs.map((c, i) => (
           <span key={c} className="flex min-w-0 items-center gap-1.5">

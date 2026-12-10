@@ -187,13 +187,7 @@ export function DeviceDetail() {
 
   return (
     <>
-      <div className="text-[14px] text-muted-foreground">
-        <Link to={paths.devices(d.project)} className="text-subtle no-underline hover:text-brand">
-          Devices
-        </Link>{' '}
-        / {d.hardware_id}
-      </div>
-      <div className="-mt-2 flex flex-wrap items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-3.5">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
