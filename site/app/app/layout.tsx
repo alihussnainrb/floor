@@ -1,13 +1,32 @@
 import { GeistSans } from 'geist/font/sans';
 import { GeistMono } from 'geist/font/mono';
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Provider } from '@/components/provider';
+import { pageMeta, siteName, siteUrl } from '@/lib/seo';
 import './global.css';
 
+const description = "Floor's docs: build a product's backend in Rust, connect its devices, and ship it.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
+  applicationName: siteName,
   title: { template: '%s · Floor docs', default: 'Floor docs' },
-  description: "Floor's docs: build a product's backend in Rust, connect its devices, and ship it.",
-  icons: { icon: '/favicon.svg' },
+  description,
+  icons: {
+    icon: [
+      { url: '/favicon.svg', type: 'image/svg+xml' },
+      { url: '/icon-192.png', type: 'image/png', sizes: '192x192' },
+    ],
+    apple: { url: '/apple-touch-icon.png', sizes: '180x180' },
+  },
+  ...pageMeta({ title: 'Floor docs', description, path: '/docs' }),
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: dark)', color: '#0B0D10' },
+    { media: '(prefers-color-scheme: light)', color: '#FFFFFF' },
+  ],
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {
