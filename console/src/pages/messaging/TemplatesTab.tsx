@@ -239,7 +239,7 @@ function LanguageEditor({
         <button
           type="button"
           onClick={() => setHtml(true)}
-          className="cursor-pointer self-start border-0 bg-transparent p-0 text-[14px] font-medium text-primary hover:text-primary-hover"
+          className="cursor-pointer self-start border-0 bg-transparent p-0 text-[14px] font-medium text-brand hover:text-primary-hover"
         >
           Add an HTML version
         </button>
@@ -332,7 +332,7 @@ function VariablesEditor({
             <button
               type="button"
               onClick={() => onChange([...value, ...missing.map((name) => ({ name, required: true, sample: '' }))])}
-              className="cursor-pointer border-0 bg-transparent p-0 font-medium text-primary hover:text-primary-hover"
+              className="cursor-pointer border-0 bg-transparent p-0 font-medium text-brand hover:text-primary-hover"
             >
               Add them
             </button>

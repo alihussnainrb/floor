@@ -366,7 +366,7 @@ export function EmailTab() {
           <button
             type="button"
             onClick={() => setSuppressions(true)}
-            className="cursor-pointer border-0 bg-transparent p-0 font-medium text-primary hover:text-primary-hover"
+            className="cursor-pointer border-0 bg-transparent p-0 font-medium text-brand hover:text-primary-hover"
           >
             View list
           </button>
@@ -389,7 +389,7 @@ export function EmailTab() {
             <button
               type="button"
               onClick={() => setSuppressions(true)}
-              className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-primary hover:text-primary-hover"
+              className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-brand hover:text-primary-hover"
             >
               View list
             </button>

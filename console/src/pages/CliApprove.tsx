@@ -196,7 +196,7 @@ export function CliApprove() {
       {email ? (
         <p className="m-0 text-[13px] text-muted-foreground">
           Signed in as <span className="text-foreground">{email}</span>.{' '}
-          <button type="button" onClick={signOut} className="font-medium text-primary hover:text-primary-hover">
+          <button type="button" onClick={signOut} className="font-medium text-brand hover:text-primary-hover">
             Not you?
           </button>
         </p>

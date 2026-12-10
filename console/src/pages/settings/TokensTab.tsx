@@ -174,7 +174,7 @@ function ConnectCard({ endpoint, customer }: { endpoint: string; customer: boole
           To check it works, ask the agent to call <code className="font-mono">whoami</code>. The full
           guide, client by client, is at{' '}
           <a
-            className="font-medium text-primary hover:text-primary-hover"
+            className="font-medium text-brand hover:text-primary-hover"
             href={`${FLOOR_DOCS}/build/mcp`}
             target="_blank"
             rel="noreferrer"

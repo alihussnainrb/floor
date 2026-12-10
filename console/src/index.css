@@ -28,14 +28,14 @@
   --float-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 24px 60px -18px rgba(0, 0, 0, 0.75);
 
   /* Floor green. Dark text on it is 9:1. */
-  --brand: #4cc38a;
-  --brand-light: #6fd3a0;
-  --primary: #4cc38a;
-  --primary-hover: #63cf9b;
-  --primary-foreground: #04140b;
-  --accent: rgba(76, 195, 138, 0.1);
-  --accent-border: rgba(76, 195, 138, 0.28);
-  --accent-foreground: #7fe0ad;
+  --brand: #4f9e6a;
+  --brand-light: #6fb487;
+  --primary: #2b6a3f;
+  --primary-hover: #337a4a;
+  --primary-foreground: #ffffff;
+  --accent: rgba(79, 158, 106, 0.12);
+  --accent-border: rgba(79, 158, 106, 0.32);
+  --accent-foreground: #86c79b;
 
   --secondary: rgba(255, 255, 255, 0.04);
   --secondary-foreground: #e3e4e6;
@@ -60,11 +60,11 @@
   --border: rgba(255, 255, 255, 0.07);
   --divider: rgba(255, 255, 255, 0.05);
   --input: rgba(255, 255, 255, 0.1);
-  --ring: #4cc38a;
+  --ring: #4f9e6a;
 
-  --success: #5fd09a;
-  --success-bg: rgba(76, 195, 138, 0.1);
-  --success-border: rgba(76, 195, 138, 0.26);
+  --success: #5aae78;
+  --success-bg: rgba(79, 158, 106, 0.12);
+  --success-border: rgba(79, 158, 106, 0.3);
   --warning: #e8b04f;
   --warning-bg: rgba(226, 163, 54, 0.1);
   --warning-border: rgba(226, 163, 54, 0.28);
@@ -78,7 +78,7 @@
   --violet: #b4bcff;
 
   /* Charts: the series, in order, then the grid. */
-  --chart-1: #4cc38a;
+  --chart-1: #4f9e6a;
   --chart-2: #7d87e8;
   --chart-3: #e2a336;
   --chart-4: #4fb6d9;
@@ -98,14 +98,14 @@
   --field: #ffffff;
   --float-shadow: 0 0 0 1px rgba(16, 18, 24, 0.06), 0 18px 50px -16px rgba(16, 18, 24, 0.22);
 
-  --brand: #1f8a55;
-  --brand-light: #2fa56b;
-  --primary: #16171a;
-  --primary-hover: #2a2c31;
+  --brand: #2b6a3f;
+  --brand-light: #3d8a55;
+  --primary: #2b6a3f;
+  --primary-hover: #235a34;
   --primary-foreground: #ffffff;
-  --accent: #eaf6ef;
-  --accent-border: #cce8d8;
-  --accent-foreground: #17663f;
+  --accent: #eaf3ec;
+  --accent-border: #c6dfcd;
+  --accent-foreground: #245c36;
 
   --secondary: #ffffff;
   --secondary-foreground: #2a2c31;
@@ -127,9 +127,9 @@
   --border: #e6e7eb;
   --divider: #eeeff2;
   --input: #dcdde2;
-  --ring: #1f8a55;
+  --ring: #2b6a3f;
 
-  --success: #127a47;
+  --success: #237a43;
   --success-bg: #ecf8f1;
   --success-border: #bfe6d0;
   --warning: #a35a07;
@@ -144,7 +144,7 @@
   --info-bg: #eef0ff;
   --violet: #5a3db5;
 
-  --chart-1: #1f9d61;
+  --chart-1: #2f8a4f;
   --chart-2: #5e6ad2;
   --chart-3: #d69a2d;
   --chart-4: #2f8fb5;

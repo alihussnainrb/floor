@@ -188,7 +188,7 @@ export function DeviceDetail() {
   return (
     <>
       <div className="text-[14px] text-muted-foreground">
-        <Link to={paths.devices(d.project)} className="text-subtle no-underline hover:text-primary">
+        <Link to={paths.devices(d.project)} className="text-subtle no-underline hover:text-brand">
           Devices
         </Link>{' '}
         / {d.hardware_id}
@@ -197,7 +197,7 @@ export function DeviceDetail() {
         <div className="flex min-w-0 flex-col gap-3.5">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="m-0 font-mono text-[26px] font-semibold tracking-[-0.02em]">{d.hardware_id}</h1>
+              <h1 className="m-0 text-[24px] font-semibold tracking-[-0.022em]">{d.hardware_id}</h1>
               <DeviceStatusBadge device={d} detail />
             </div>
             <div className="mt-1 text-muted-foreground">

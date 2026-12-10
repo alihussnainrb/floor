@@ -57,7 +57,7 @@ function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
   return (
     <TableRow>
       <TableCell className="py-3">
-        <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline hover:text-primary">
+        <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline hover:text-brand">
           {d.hardware_id}
         </Link>
         <div className="text-muted-foreground">

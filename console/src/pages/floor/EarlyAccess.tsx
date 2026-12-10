@@ -293,7 +293,7 @@ function RequestRow({ r, onUnsent }: { r: AccessRequest; onUnsent: (link: string
           ) : null}
           {r.team ? (
             <Fact term="Team">
-              <Link to={paths.orgs} className="text-primary">
+              <Link to={paths.orgs} className="text-brand">
                 {r.team}
               </Link>
             </Fact>

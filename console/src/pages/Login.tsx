@@ -257,7 +257,7 @@ export function Login() {
     setMode(next)
     setError(null)
   }
-  const linkButton = 'cursor-pointer border-0 bg-transparent p-0 text-[14px] font-medium text-primary hover:text-primary-hover'
+  const linkButton = 'cursor-pointer border-0 bg-transparent p-0 text-[14px] font-medium text-brand hover:text-primary-hover'
 
   const footer = <ServerFooter lockedOut />
 

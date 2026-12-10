@@ -311,7 +311,7 @@ export function AlertsTab() {
               {slug ? (
                 <p className="m-0 mt-0.5 text-[14px] text-muted-foreground">
                   Shared across Floor: each rule watches every project. Change them in{' '}
-                  <Link to={paths.watchAlerts} className="font-medium text-primary">
+                  <Link to={paths.watchAlerts} className="font-medium text-brand">
                     Floor's alerts
                   </Link>
                   .
@@ -404,7 +404,7 @@ export function AlertsTab() {
           )}
           <div className="rounded-[10px] border border-divider px-3 py-2.5 text-[14px]">
             {slug ? (
-              <Link to={paths.webhooks(slug)} className="font-medium text-heading no-underline hover:text-primary">
+              <Link to={paths.webhooks(slug)} className="font-medium text-heading no-underline hover:text-brand">
                 This project's webhooks
               </Link>
             ) : (

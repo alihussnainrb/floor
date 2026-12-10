@@ -163,8 +163,8 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
                         to={paths.person(u.id)}
                         className={
                           u.status === 'disabled'
-                            ? 'text-[15px] font-medium text-subtle no-underline hover:text-primary'
-                            : 'text-[15px] font-medium text-heading no-underline hover:text-primary'
+                            ? 'text-[15px] font-medium text-subtle no-underline hover:text-brand'
+                            : 'text-[15px] font-medium text-heading no-underline hover:text-brand'
                         }
                       >
                         {u.name}
@@ -239,7 +239,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
             </li>
           ))}
         </ul>
-        <Link to={paths.orgs} className="text-[14px] font-medium text-primary">
+        <Link to={paths.orgs} className="text-[14px] font-medium text-brand">
           Manage teams
         </Link>
       </Card>

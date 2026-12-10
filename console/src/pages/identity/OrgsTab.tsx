@@ -82,7 +82,7 @@ export function OrgsTab() {
                           disabled={update.isPending}
                           onClick={() => update.mutate({ slug: o.slug, status: 'active' })}
                           aria-label={`Reactivate ${o.name}`}
-                          className="cursor-pointer rounded-sm px-2 py-1 text-[14px] font-medium text-primary hover:bg-muted"
+                          className="cursor-pointer rounded-sm px-2 py-1 text-[14px] font-medium text-brand hover:bg-muted"
                         >
                           Reactivate
                         </button>

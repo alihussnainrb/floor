@@ -156,7 +156,7 @@ function BandwidthPanel({ minutes }: { minutes: number }) {
       error={rx.error ?? tx.error}
       value={
         <span className="text-[14px] font-normal text-subtle">
-          <span className="font-medium text-primary">in {num(last(inP), 1)}</span> ·{' '}
+          <span className="font-medium text-brand">in {num(last(inP), 1)}</span> ·{' '}
           <span className="font-medium text-heading">out {num(last(outP), 1)}</span> Mbps
         </span>
       }

@@ -242,7 +242,7 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
                           const res = await rotate.mutateAsync(c.client_id).catch(() => null)
                           if (res) setRotated({ client: c.client_id, secret: res.secret })
                         }}
-                        className="cursor-pointer rounded-sm px-2 py-1 text-[14px] font-medium text-primary hover:bg-accent"
+                        className="cursor-pointer rounded-sm px-2 py-1 text-[14px] font-medium text-brand hover:bg-accent"
                       >
                         New secret
                       </button>

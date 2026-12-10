@@ -309,8 +309,8 @@ export function useSetRoleDefs(slug: string) {
   })
 }
 
-export function useOrgs() {
-  return useQuery({ queryKey: keys.orgs, queryFn: api.listOrgs })
+export function useOrgs(enabled = true) {
+  return useQuery({ queryKey: keys.orgs, queryFn: api.listOrgs, enabled })
 }
 
 export function useCreateOrg() {

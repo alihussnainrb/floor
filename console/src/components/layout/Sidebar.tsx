@@ -28,7 +28,7 @@ import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colo
 import { FLOOR_DOCS } from '@/lib/floor'
 import { type NavGroup, activeGroup } from '@/lib/nav'
 import { paths } from '@/lib/paths'
-import { useAlerts, useHomeName, useMe, usePendingDevices, useSuperAdmin } from '@/lib/queries'
+import { useAlerts, useDevices, useHomeName, useMe, usePendingDevices, useSuperAdmin } from '@/lib/queries'
 import { setTheme, useTheme } from '@/lib/theme'
 import { cn, initials } from '@/lib/utils'
 
@@ -411,32 +411,25 @@ function OpenMenu({
 
 /** A row in the sidebar: 28px, quiet until hovered; the current one is raised. */
 const navRow =
-  'flex h-7 min-w-0 items-center gap-2.5 rounded-md px-2 text-[13.5px] text-subtle no-underline transition-colors hover:bg-muted hover:text-ink'
+  'flex h-[30px] min-w-0 items-center gap-2.5 rounded-[7px] px-2 text-[13.5px] text-subtle no-underline transition-colors hover:bg-muted hover:text-ink'
 const navRowOn = 'bg-active font-medium text-ink hover:bg-active'
 
-function NavCount({ badge }: { badge: { n: number; label: string } }) {
+/** The modifier for shortcuts: ⌘ on a Mac, Ctrl elsewhere. */
+const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+
+function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <span className="ml-auto text-[12px] font-medium text-warning tabular-nums">
-      {badge.n}
-      <span className="sr-only">, {badge.label}</span>
-    </span>
+    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[5px] border border-border bg-active px-1 font-sans text-[11px] font-medium text-subtle">
+      {children}
+    </kbd>
   )
 }
 
-/** The project's tile: its colour, its first two letters. Floor's own mark outside a project. */
-function ScopeTile({ scope, look, size = 20 }: { scope: Scope; look: Look; size?: number }) {
-  const top = scope.root ?? scope.project
-  if (!top) return <FloorMark size={size} tile />
+function NavCount({ badge }: { badge: { n: number; label: string } }) {
   return (
-    <span
-      aria-hidden="true"
-      className="relative flex shrink-0 items-center justify-center font-semibold text-white uppercase"
-      style={{ width: size, height: size, borderRadius: Math.round(size * 0.3), background: look.band, fontSize: Math.round(size * 0.46) }}
-    >
-      {top.slug.slice(0, 2)}
-      {look.striped ? (
-        <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full border-[1.5px] border-background bg-warning" />
-      ) : null}
+    <span className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--warning)_14%,transparent)] px-[5px] text-[11px] font-medium text-warning tabular-nums">
+      {badge.n}
+      <span className="sr-only">, {badge.label}</span>
     </span>
   )
 }
@@ -458,7 +451,7 @@ function NavTree({ scope, badges }: { scope: Scope; badges: Badges }) {
         if (g.items.length === 1) {
           return (
             <Link key={g.id} to={g.items[0].to} aria-current={on ? 'page' : undefined} className={cn(navRow, on && navRowOn)}>
-              <Icon className={cn('size-[15px] shrink-0', on ? 'text-ink' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
+              <Icon className={cn('size-[15px] shrink-0', on ? 'text-brand' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">{g.label}</span>
               {badge ? <NavCount badge={badge} /> : null}
             </Link>
@@ -469,7 +462,7 @@ function NavTree({ scope, badges }: { scope: Scope; badges: Badges }) {
           <div key={g.id} className="flex flex-col gap-px">
             <div className="group/row relative flex">
               <Link to={g.items[0].to} className={cn(navRow, 'flex-1 pr-7', on && 'text-ink')}>
-                <Icon className={cn('size-[15px] shrink-0', on ? 'text-ink' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
+                <Icon className={cn('size-[15px] shrink-0', on ? 'text-brand' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
                 <span className="truncate">{g.label}</span>
                 {badge && !open ? <NavCount badge={badge} /> : null}
               </Link>
@@ -484,7 +477,8 @@ function NavTree({ scope, badges }: { scope: Scope; badges: Badges }) {
               </button>
             </div>
             {open ? (
-              <div className="flex flex-col gap-px">
+              <div className="relative flex flex-col gap-px">
+                <span aria-hidden="true" className="absolute top-1 bottom-1 left-[15px] w-px bg-divider" />
                 {g.items.map((it, k) => (
                   <NavLink
                     key={it.to}
@@ -505,8 +499,8 @@ function NavTree({ scope, badges }: { scope: Scope; badges: Badges }) {
   )
 }
 
-/** The scope switcher at the top of the sidebar: the project's tile and name. */
-function ScopeButton({ scope, look }: { scope: Scope; look: Look }) {
+/** The project's name beside the logo: it opens the project switcher. */
+function ScopeButton({ scope }: { scope: Scope }) {
   const home = useHomeName()
   const top = scope.root ?? scope.project
   return (
@@ -515,11 +509,10 @@ function ScopeButton({ scope, look }: { scope: Scope; look: Look }) {
       trigger={
         <button
           type="button"
-          className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1.5 text-left hover:bg-muted"
+          className="flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-[7px] border-0 bg-transparent px-1.5 text-left text-[13.5px] font-medium tracking-[-0.01em] text-ink transition-colors hover:bg-active data-[popup-open]:bg-active"
         >
-          <ScopeTile scope={scope} look={look} />
-          <span className="truncate text-[14px] font-medium text-ink">{top ? top.name : home}</span>
-          <ChevronDownIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+          <span className="truncate">{top ? top.name : home}</span>
+          <ChevronsUpDownIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
           <span className="sr-only">, switch project</span>
         </button>
       }
@@ -527,11 +520,49 @@ function ScopeButton({ scope, look }: { scope: Scope; look: Look }) {
   )
 }
 
+/** The fleet in a strip: a segment per device (up to 24), online first, then waiting, then offline. */
+function useFleetHealth(project?: Project) {
+  const devices = useDevices(!!project, project?.slug)
+  const mine = (devices.data ?? []).filter((d) => d.project === project?.slug && d.status !== 'revoked')
+  const online = mine.filter((d) => d.status === 'active' && d.online).length
+  const waiting = mine.filter((d) => d.status === 'pending').length
+  const offline = mine.filter((d) => d.status === 'active' && !d.online).length
+  return { ready: devices.isSuccess, total: mine.length, online, waiting, offline }
+}
+
+function FleetStrip({ online, waiting, offline }: { online: number; waiting: number; offline: number }) {
+  const total = online + waiting + offline
+  const cells = Math.min(total, 24)
+  // Each state keeps at least one segment when it has a device.
+  const share = (n: number) => (n === 0 ? 0 : Math.max(1, Math.round((n / total) * cells)))
+  const w = share(waiting)
+  const o = share(offline)
+  const on = Math.max(0, cells - w - o)
+  const segs = [
+    ...Array.from({ length: on }, () => 'bg-[color-mix(in_oklab,var(--success)_62%,transparent)]'),
+    ...Array.from({ length: w }, () => 'bg-[color-mix(in_oklab,var(--warning)_70%,transparent)]'),
+    ...Array.from({ length: o }, () => 'bg-[color-mix(in_oklab,var(--faint)_45%,transparent)]'),
+  ]
+  return (
+    <span aria-hidden="true" className="mt-2 flex gap-[3px]">
+      {segs.map((c, i) => (
+        <span key={i} className={cn('h-3 flex-1 rounded-[2.5px]', c)} />
+      ))}
+    </span>
+  )
+}
+
 /** Production or an environment: a quiet card at the foot of the sidebar that switches. */
 function EnvCard({ scope }: { scope: Scope }) {
   const { project, root, environments } = scope
+  const fleet = useFleetHealth(project)
   if (!project || !root) return null
   const prod = project.environment === 'production'
+  const parts = [
+    `${fleet.online} of ${fleet.total} ${fleet.total === 1 ? 'device' : 'devices'} online`,
+    fleet.waiting ? `${fleet.waiting} waiting` : '',
+    fleet.offline ? `${fleet.offline} offline` : '',
+  ].filter(Boolean)
   return (
     <EnvSwitcher
       project={project}
@@ -541,17 +572,29 @@ function EnvCard({ scope }: { scope: Scope }) {
         <button
           type="button"
           className={cn(
-            'flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-left text-[13px] transition-colors',
+            'flex w-full cursor-pointer flex-col rounded-[10px] border px-2.5 pt-2.5 pb-2 text-left text-[13px] transition-colors',
             prod
-              ? 'border-border bg-[color-mix(in_oklab,var(--card)_70%,transparent)] text-foreground hover:bg-card'
+              ? 'border-border bg-[color-mix(in_oklab,var(--card)_55%,transparent)] text-foreground hover:bg-card'
               : 'border-warning-border bg-warning-bg text-warning-ink',
           )}
         >
-          <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full" style={{ background: envDot(project.environment) }} />
-          <span className="sr-only">Environment: </span>
-          <span className="flex-1 truncate">{envName(project.environment)}</span>
-          <ChevronsUpDownIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
-          <span className="sr-only">, switch</span>
+          <span className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="size-[7px] shrink-0 rounded-full"
+              style={{ background: envDot(project.environment), boxShadow: `0 0 0 3px color-mix(in oklab, ${envDot(project.environment)} 16%, transparent)` }}
+            />
+            <span className="sr-only">Environment: </span>
+            <span className="flex-1 truncate">{envName(project.environment)}</span>
+            <ChevronsUpDownIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+            <span className="sr-only">, switch</span>
+          </span>
+          {fleet.ready && fleet.total > 0 ? (
+            <>
+              <FleetStrip online={fleet.online} waiting={fleet.waiting} offline={fleet.offline} />
+              <span className="mt-1.5 truncate text-[11.5px] text-faint tabular-nums">{parts.join(' · ')}</span>
+            </>
+          ) : null}
         </button>
       }
     />
@@ -573,36 +616,39 @@ export function SideNav({
   /** The assistant's column (or sheet): whether it shows, and the button that shows or folds it. */
   assistant?: { open: boolean; toggle: () => void }
 }) {
-  const look = useLook(scope)
   const badges = useBadges(scope.project)
-  const section = scope.project ? 'Project' : scope.groups.some((g) => g.id === 'server') ? 'Admin' : 'Floor'
+  // In a project the row above names it; elsewhere, say where the menu is.
+  const section = scope.project ? null : scope.groups.some((g) => g.id === 'server') ? 'Admin' : null
   return (
-    <aside className="flex w-[236px] shrink-0 flex-col gap-2 pt-0.5 pb-0.5">
-      <Link to={paths.home} title="Floor, all projects" className="flex h-8 items-center self-start rounded-md px-2.5 no-underline hover:bg-muted">
-        <FloorLogo height={17} />
-      </Link>
-      <div className="flex items-center gap-1 px-1">
-        <ScopeButton scope={scope} look={look} />
+    <aside className="flex w-[236px] shrink-0 flex-col gap-1">
+      <div className="flex h-11 shrink-0 items-center pr-1 pl-2.5">
+        <Link to={paths.home} title="Floor, all projects" className="flex h-7 shrink-0 items-center rounded-md no-underline">
+          <FloorLogo height={17} />
+        </Link>
+        <span aria-hidden="true" className="mr-1 ml-2.5 text-[16px] font-light text-[color-mix(in_oklab,var(--faint)_60%,transparent)]">
+          /
+        </span>
+        <ScopeButton scope={scope} />
       </div>
       <button
         type="button"
         onClick={onSearch}
-        className="mx-1 flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-border bg-[color-mix(in_oklab,var(--card)_70%,transparent)] px-2.5 text-[13px] text-muted-foreground transition-colors hover:border-[color-mix(in_oklab,var(--border)_60%,var(--ink)_12%)] hover:text-ink"
+        className="mx-2 mb-2 flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-[color-mix(in_oklab,var(--brand)_28%,transparent)] bg-[color-mix(in_oklab,var(--brand)_6%,transparent)] pr-[7px] pl-2.5 text-[13px] text-subtle transition-colors hover:border-[color-mix(in_oklab,var(--brand)_45%,transparent)] hover:text-ink"
       >
         <SearchIcon className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="flex-1 text-left">Search or run…</span>
-        <kbd className="rounded-[4px] bg-active px-1.5 font-sans text-[11px] font-medium text-subtle">Ctrl K</kbd>
+        <span aria-hidden="true" className="flex gap-[3px]">
+          <Kbd>{MOD}</Kbd>
+          <Kbd>K</Kbd>
+        </span>
       </button>
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col px-1 pt-2">
-          <span className="flex h-6 items-center px-2 text-[12px] font-medium text-faint">{section}</span>
+        <div className="flex flex-col px-1">
+          {section ? <span className="flex h-6 items-center px-2 text-[12px] font-medium text-faint">{section}</span> : null}
           <NavTree scope={scope} badges={badges} />
         </div>
       </ScrollArea>
       <div className="flex flex-col gap-px px-1">
-        <div className="mb-1.5">
-          <EnvCard scope={scope} />
-        </div>
         {assistant ? (
           <button
             type="button"
@@ -611,7 +657,7 @@ export function SideNav({
             className={cn(navRow, 'w-full cursor-pointer border-0 bg-transparent text-left', assistant.open && 'text-ink')}
           >
             <Sparkle className="size-[15px] shrink-0" />
-            <span className="flex-1">Assistant</span>
+            <span className="flex-1">Ask Floor</span>
             <span className="text-[11.5px] text-faint">{assistant.open ? 'Open' : ''}</span>
           </button>
         ) : null}
@@ -621,6 +667,9 @@ export function SideNav({
           <ArrowUpRightIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
           <span className="sr-only">, opens in a new tab</span>
         </a>
+        <div className="mt-2 mb-1">
+          <EnvCard scope={scope} />
+        </div>
         <AccountMenu variant="row" />
       </div>
     </aside>

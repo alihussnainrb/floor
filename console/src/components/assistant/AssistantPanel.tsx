@@ -270,7 +270,7 @@ export function AssistantPanel({
           ))}
         </div>
         <p className="m-0 flex items-start gap-2 rounded-[12px] bg-inner px-3 py-2.5 text-[13px] text-muted-foreground">
-          <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+          <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
           Anything that saves, creates, deletes or sends waits for your OK first.
         </p>
       </div>

@@ -28,7 +28,7 @@ export function ServerFooter({ lockedOut = false }: { lockedOut?: boolean }) {
     return (
       <span>
         New to Floor?{' '}
-        <a href={`${FLOOR_SITE}/#start`} className="font-medium text-primary hover:text-primary-hover">
+        <a href={`${FLOOR_SITE}/#start`} className="font-medium text-brand hover:text-primary-hover">
           Ask for early access
         </a>
       </span>

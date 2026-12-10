@@ -842,7 +842,7 @@ function DeviceCard({
         {d.source === 'reported' ? (
           <Row label="Trail">
             {trailHours === 0 ? (
-              <button type="button" onClick={onShowTrail} className="cursor-pointer p-0 text-primary hover:underline">
+              <button type="button" onClick={onShowTrail} className="cursor-pointer p-0 text-brand hover:underline">
                 Show the last 2 hours
               </button>
             ) : trailKm != null ? (

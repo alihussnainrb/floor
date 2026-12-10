@@ -65,7 +65,7 @@ export function Onboard() {
         <div className="flex flex-col gap-3">
           <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">This link doesn't work</h1>
           <p className="m-0 text-subtle">{linkError}</p>
-          <Link to="/login" className="font-medium text-primary">
+          <Link to="/login" className="font-medium text-brand">
             Go to sign-in
           </Link>
         </div>
