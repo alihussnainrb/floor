@@ -1,0 +1,54 @@
+#!/bin/sh
+# Runs CI's quick checks before a push, so a formatting or clippy slip fails here and not on GitHub.
+# Turn it on once per clone:   git config core.hooksPath .githooks
+# Skip it for one push:        git push --no-verify
+#
+# Rust: cargo fmt --check and both clippy runs from .github/workflows/ci.yml, when Rust changed.
+# Console: typecheck and lint, when console/ changed (and bun is installed).
+# Tests and the docs site stay with CI: they need Postgres, Valkey and Garage, or take long.
+set -eu
+
+zero=0000000000000000000000000000000000000000
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+# Files changed in the commits being pushed. If they can't be worked out, check everything.
+changed=""
+all=0
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue # deleting a branch
+  if [ "$remote_sha" = "$zero" ]; then
+    base=$(git merge-base "$local_sha" origin/main 2>/dev/null || true)
+  else
+    base=$remote_sha
+  fi
+  if [ -n "$base" ] && files=$(git diff --name-only "$base" "$local_sha" 2>/dev/null); then
+    changed="$changed
+$files"
+  else
+    all=1
+  fi
+done
+
+touches() { [ "$all" = 1 ] || printf '%s\n' "$changed" | grep -Eq "$1"; }
+
+if touches '(\.rs$|Cargo\.(toml|lock)$|rustfmt\.toml$|rust-toolchain\.toml$|\.sqlx/)'; then
+  echo "pre-push: cargo fmt --all --check"
+  if ! cargo fmt --all --check; then
+    echo "pre-push: formatting is off. Run 'cargo fmt --all', commit, and push again." >&2
+    exit 1
+  fi
+  echo "pre-push: cargo clippy (workspace)"
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+  echo "pre-push: cargo clippy (usefloor cli,build)"
+  cargo clippy -p usefloor --all-targets --locked --features cli,build -- -D warnings
+fi
+
+if touches '^console/'; then
+  if command -v bun >/dev/null 2>&1; then
+    echo "pre-push: console typecheck and lint"
+    (cd console && bun run typecheck && bun run lint)
+  else
+    echo "pre-push: console changed but bun isn't installed, so its checks are left to CI" >&2
+  fi
+fi
