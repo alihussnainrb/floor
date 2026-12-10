@@ -869,7 +869,10 @@ pub async fn store_info(s: &DataState) -> Result<BlobStore> {
             Some(format!("the store answered {} for the bucket", r.status())),
         ),
         // Without the URL: it is a presigned one, with the access key id and a signature in it.
-        Err(e) => (false, Some(format!("{:#}", anyhow::Error::from(e.without_url())))),
+        Err(e) => (
+            false,
+            Some(format!("{:#}", anyhow::Error::from(e.without_url()))),
+        ),
     };
     let usage = st.usage.read().expect("usage lock").clone();
     let scanned = usage.scanned_at.is_some();

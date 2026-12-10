@@ -77,13 +77,23 @@ pub async fn load_admin_token(db: &PgPool, identity: &IdentityState) -> anyhow::
 /// two seconds. Being in the config file says nothing about whether it is running.
 async fn probed(name: &str, detail: String, addr: Option<&str>) -> ServiceStatus {
     let Some(addr) = addr else {
-        return service(name, detail, "degraded", Some("couldn't tell where it listens to check it".into()));
+        return service(
+            name,
+            detail,
+            "degraded",
+            Some("couldn't tell where it listens to check it".into()),
+        );
     };
     let connect = tokio::net::TcpStream::connect(addr);
     match tokio::time::timeout(std::time::Duration::from_secs(2), connect).await {
         Ok(Ok(_)) => service(name, detail, "ok", None),
         Ok(Err(e)) => service(name, detail, "down", Some(format!("{addr}: {e}"))),
-        Err(_) => service(name, detail, "down", Some(format!("{addr}: no answer in 2 s"))),
+        Err(_) => service(
+            name,
+            detail,
+            "down",
+            Some(format!("{addr}: no answer in 2 s")),
+        ),
     }
 }
 
