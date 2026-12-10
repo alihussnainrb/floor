@@ -3,7 +3,7 @@
 # says `use floor::…`. Published on its own versions.
 name = "usefloor"
 description = "Floor in one crate: the framework for product backends, the floor CLI, and Floor's API client and types"
-version = "0.6.0"
+version = "0.6.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

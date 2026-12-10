@@ -423,6 +423,15 @@ async fn customers_sign_the_cli_in_and_make_tokens(db: PgPool) {
             .unwrap()
             .ends_with("/cli")
     );
+    assert!(
+        started["verification_uri_complete"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!(
+                "/cli?code={}",
+                started["user_code"].as_str().unwrap()
+            ))
+    );
     let device = started["device_code"].as_str().unwrap().to_owned();
     let code = started["user_code"].as_str().unwrap().to_owned();
     let poll = json!({ "device_code": device });

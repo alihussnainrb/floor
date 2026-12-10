@@ -77,7 +77,7 @@ import { Welcome } from '@/pages/Welcome'
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { token } = useAuth()
   const location = useLocation()
-  if (!token) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  if (!token) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   return <SignedIn>{children}</SignedIn>
 }
 

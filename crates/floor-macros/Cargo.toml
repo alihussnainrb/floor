@@ -2,7 +2,7 @@
 name = "usefloor-macros"
 description = "Internal: the attributes and derive of the usefloor crate, used through it (floor::get, floor::prelude). Don't add it yourself."
 # On crates.io with usefloor, on the same versions.
-version = "0.6.0"
+version = "0.6.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -1,7 +1,7 @@
 import { CheckIcon, TerminalIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
@@ -20,34 +20,49 @@ function tidy(raw: string) {
 }
 
 /**
- * Approving a `floor login`: the terminal shows a code, the person types it here. The code is
- * never in the link, so a link someone else sends can't sign their CLI in as you.
+ * Approving a `floor login`: the CLI opens this page with its code in the link (or the person
+ * types the code its terminal shows). Opening the link only looks the sign-in up: it takes a
+ * click on "Sign it in", with the code and machine in front of the person, to approve it.
  */
 export function CliApprove() {
   const me = useMe()
   const email = me.data?.kind === 'user' ? me.data.user.email : null
-  const [code, setCode] = useState('')
+  const [params] = useSearchParams()
+  const [code, setCode] = useState(() => tidy(params.get('code') ?? ''))
   const [found, setFound] = useState<CliLogin | null>(null)
   const [answer, setAnswer] = useState<'approved' | 'denied' | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function look(e: React.FormEvent) {
-    e.preventDefault()
-    if (code.replace('-', '').length !== 8) {
+  async function lookUp(value: string) {
+    if (value.replace('-', '').length !== 8) {
       setError('Enter all 8 letters of the code your terminal shows.')
       return
     }
     setBusy(true)
     setError(null)
     try {
-      setFound(await api.cliLoginInfo(code))
+      setFound(await api.cliLoginInfo(value))
     } catch (err) {
       setError(errorMessage(err))
     } finally {
       setBusy(false)
     }
   }
+
+  function look(e: React.FormEvent) {
+    e.preventDefault()
+    void lookUp(code)
+  }
+
+  // Arrived from the CLI's link: show who asked straight away.
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current || code.replace('-', '').length !== 8) return
+    opened.current = true
+    void lookUp(code)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   async function answerIt(approve: boolean) {
     if (!found) return

@@ -3,9 +3,11 @@
 //!
 //! 1. `floor login` calls `POST /auth/cli/start` with the machine's name and gets a secret of
 //!    its own (`device_code`), a short code to show (`user_code`) and the console page to open.
-//! 2. The person, signed in to the console, types the code there: `POST /auth/cli/info` shows
-//!    which machine asked, `POST /auth/cli/approve` says yes or no. The code isn't in the link,
-//!    so a link someone else sends can't sign their CLI in as you with one click.
+//! 2. The CLI opens `verification_uri_complete` (the console page with the code in it). The
+//!    person, signed in to the console, sees which machine asked (`POST /auth/cli/info`) and the
+//!    code to match against the terminal, then says yes or no (`POST /auth/cli/approve`). Nothing
+//!    is signed in by opening the link: it takes that click. Without the code in the link (a
+//!    terminal with no browser) they type it at `verification_uri`.
 //! 3. The CLI polls `POST /auth/cli/poll` with its secret; once approved it gets an access token
 //!    (`flp_…`, 90 days, listed with the person's other tokens), once.
 
@@ -63,8 +65,10 @@ struct Started {
     device_code: String,
     /// As shown: `BKQT-MWZR`.
     user_code: String,
-    /// The console page to open (the code is typed there, not carried in the link).
+    /// The console page; the code is typed there.
     verification_uri: String,
+    /// The same page with the code filled in, for the CLI to open in a browser.
+    verification_uri_complete: String,
     expires_in: i64,
     interval: u64,
 }
@@ -142,15 +146,15 @@ async fn start(
         .execute(&s.db)
         .await?;
         if done.rows_affected() == 1 {
+            let uri = format!("{}/cli", crate::signin::console_origin(&s, &headers));
+            let user_code = shown(&code);
             return Ok((
                 StatusCode::CREATED,
                 Json(Started {
                     device_code: device,
-                    user_code: shown(&code),
-                    verification_uri: format!(
-                        "{}/cli",
-                        crate::signin::console_origin(&s, &headers)
-                    ),
+                    verification_uri_complete: format!("{uri}?code={user_code}"),
+                    user_code,
+                    verification_uri: uri,
                     expires_in: MINUTES * 60,
                     interval: INTERVAL,
                 }),

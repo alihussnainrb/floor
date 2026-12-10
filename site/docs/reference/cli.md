@@ -24,20 +24,25 @@ cargo install usefloor --features cli
 ## Sign in
 
 ```bash
-floor login --endpoint https://usefloor.dev
+floor login
 ```
 
 `floor login` signs in and saves the endpoint and token in `<config dir>/floor/credentials.toml`
 (`~/.config/floor` on Linux, `%APPDATA%\floor` on Windows). Later commands use what it saved.
 
 - **In a terminal** (or with no token piped in), it shows a code like `BKQT-MWZR` and opens the
-  console's `/cli` page. Type the code there and approve; the CLI gets an access token of yours
-  that lasts 90 days. This works however you sign in to the console: an email link, a passkey or
-  a password. The code is never in the link, so approve only a code your own terminal shows.
+  console's `/cli` page in your browser, with the code filled in. Sign in there if you aren't,
+  check the code matches your terminal, and approve; the CLI gets an access token of yours that
+  lasts 90 days. This works however you sign in to the console: an email link, a passkey or a
+  password. Approve only a code your own terminal shows. With no browser to open, the CLI prints
+  the link; open it on any machine.
 - **On a machine without a browser** (CI, a server), make an access token in the console and
   pipe it in: `floor login --with-token < token.txt`. A token piped in without the flag is
   read too.
 - **With `--email`** it asks for a password, for accounts that have one.
+
+`floor login` always signs in to `https://app.usefloor.dev`, whatever an earlier login saved; use
+`--endpoint <url>` to sign in to a Floor of your own.
 
 The saved token goes only to the endpoint it came from: a command with `--endpoint` pointing
 elsewhere doesn't send it.
@@ -46,7 +51,7 @@ elsewhere doesn't send it.
 
 | Flag | Environment variable | |
 |---|---|---|
-| `--endpoint <url>` | `FLOOR_ENDPOINT` | Floor's URL. Default: the one `floor login` saved, else `https://usefloor.dev`. |
+| `--endpoint <url>` | `FLOOR_ENDPOINT` | Floor's URL. Default: the one `floor login` saved, else `https://app.usefloor.dev`. |
 | `--token <token>` | `FLOOR_TOKEN` | A session or access token. Default: the one `floor login` saved. |
 | `--json` | | Print JSON instead of tables. |
 

@@ -56,7 +56,7 @@ use crate::webhooks::WebhooksCmd;
 #[derive(Parser)]
 #[command(name = "floor", version, about = "Manage the Floor platform")]
 struct Cli {
-    /// floord URL (default: saved by `floor login`, else https://usefloor.dev).
+    /// floord URL (default: saved by `floor login`, else https://app.usefloor.dev).
     #[arg(long, env = "FLOOR_ENDPOINT", global = true)]
     endpoint: Option<String>,
     /// Admin token or session token (default: saved by `floor login`).
@@ -287,7 +287,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         .unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned());
 
     if let Command::Login { email, with_token } = &cli.command {
-        return login(endpoint, email.clone(), *with_token).await;
+        // A new sign-in goes to --endpoint, else the default: not to whatever an older login
+        // saved (a server that's gone, a test one).
+        let target = cli
+            .endpoint
+            .clone()
+            .unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned());
+        return login(target, email.clone(), *with_token).await;
     }
     if let Command::Mcp(cmd) = cli.command {
         return tokens::mcp(&endpoint, cmd);
@@ -423,6 +429,9 @@ async fn browser_login(endpoint: &str) -> anyhow::Result<String> {
         device_code: String,
         user_code: String,
         verification_uri: String,
+        /// The page with the code filled in; absent from an older floord.
+        #[serde(default)]
+        verification_uri_complete: Option<String>,
         expires_in: u64,
         interval: u64,
     }
@@ -442,9 +451,23 @@ async fn browser_login(endpoint: &str) -> anyhow::Result<String> {
         .await
         .context("couldn't start the sign-in")?;
     eprintln!("Your code: {}\n", started.user_code);
-    eprintln!("Open {} and enter it to sign in.", started.verification_uri);
-    if open_browser(&started.verification_uri) {
-        eprintln!("(Opened in your browser.)");
+    let link = started
+        .verification_uri_complete
+        .as_deref()
+        .unwrap_or(&started.verification_uri);
+    if open_browser(link) {
+        eprintln!(
+            "Opened {} in your browser; check the code there matches, then approve.",
+            started.verification_uri
+        );
+        eprintln!("If it didn't open, go to {link}");
+    } else if started.verification_uri_complete.is_some() {
+        eprintln!("Open {link} to sign in.");
+    } else {
+        eprintln!(
+            "Open {} and enter the code to sign in.",
+            started.verification_uri
+        );
     }
     eprintln!("Waiting…");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(started.expires_in);

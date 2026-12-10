@@ -52,8 +52,8 @@ floor-notify = { path = "crates/notify" }
 floor-gateway = { path = "crates/gateway" }
 floor-engine = { path = "crates/engine" }
 # The one crate products use: features pick its parts (crates/floor/Cargo.toml).
-floor = { path = "crates/floor", version = "0.6.0", package = "usefloor", default-features = false }
-floor-macros = { path = "crates/floor-macros", version = "0.6.0", package = "usefloor-macros" }
+floor = { path = "crates/floor", version = "0.6.1", package = "usefloor", default-features = false }
+floor-macros = { path = "crates/floor-macros", version = "0.6.1", package = "usefloor-macros" }
 floor-media = { path = "crates/media" }
 floor-releases = { path = "crates/releases" }
 floor-ai = { path = "crates/ai" }

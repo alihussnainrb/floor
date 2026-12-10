@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_ENDPOINT: &str = "https://usefloor.dev";
+pub const DEFAULT_ENDPOINT: &str = "https://app.usefloor.dev";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Credentials {
