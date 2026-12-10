@@ -574,13 +574,12 @@ export function SideNav({
   assistant?: { open: boolean; toggle: () => void }
 }) {
   const look = useLook(scope)
-  const theme = useTheme()
   const badges = useBadges(scope.project)
   const section = scope.project ? 'Project' : scope.groups.some((g) => g.id === 'server') ? 'Admin' : 'Floor'
   return (
     <aside className="flex w-[236px] shrink-0 flex-col gap-2 pt-0.5 pb-0.5">
       <Link to={paths.home} title="Floor, all projects" className="flex h-8 items-center self-start rounded-md px-2.5 no-underline hover:bg-muted">
-        <FloorLogo height={17} tone={theme === 'light' ? 'ink' : 'dark'} />
+        <FloorLogo height={17} />
       </Link>
       <div className="flex items-center gap-1 px-1">
         <ScopeButton scope={scope} look={look} />
@@ -743,7 +742,7 @@ export function MobileBar({
         </span>
       ) : (
         <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-card">
-          <FloorMark size={22} tone="ink" />
+          <FloorMark size={22} />
         </span>
       )}
       <div className="flex min-w-0 flex-1 flex-col leading-tight">

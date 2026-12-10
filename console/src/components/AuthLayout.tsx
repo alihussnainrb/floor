@@ -85,12 +85,12 @@ export function AuthLayout({
       </section>
       <aside
         aria-label="About Floor"
-        className="relative hidden min-h-[600px] min-w-0 flex-[2_1_420px] flex-col overflow-hidden rounded-2xl bg-attention text-[#F2F4F7] lg:flex"
+        className="relative hidden min-h-[600px] min-w-0 flex-[2_1_420px] flex-col overflow-hidden rounded-2xl border border-border bg-attention text-[#F2F4F7] lg:flex"
       >
         <FloorArt className="absolute inset-0 block size-full" />
         <div
           aria-hidden="true"
-          className="absolute inset-x-0 bottom-0 h-[46%] bg-[linear-gradient(rgba(29,33,39,0),rgba(29,33,39,0.92)_45%,#1d2127_75%)]"
+          className="absolute inset-x-0 bottom-0 h-[46%] bg-[linear-gradient(color-mix(in_oklab,var(--attention)_0%,transparent),color-mix(in_oklab,var(--attention)_92%,transparent)_45%,var(--attention)_75%)]"
         />
         {badge ? (
           <span className="relative m-8 mb-0 inline-flex items-center gap-2 self-start rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[13px] font-medium text-[#C9CFD8]">

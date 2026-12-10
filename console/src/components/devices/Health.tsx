@@ -1,4 +1,3 @@
-import { Card } from '@/components/ui/card'
 import type { ConnectionHistory, Device } from '@/lib/api'
 import { formatDuration, formatTime, formatWhen, secondsSince } from '@/lib/utils'
 
@@ -13,7 +12,7 @@ function signalNote(dbm: number) {
 }
 
 /** Known health fields get friendly tiles; anything else numeric or short is shown as is. */
-function tiles(health: Record<string, unknown>): Tile[] {
+function tiles(health: Record<string, unknown>, registered: string | null): Tile[] {
   const out: Tile[] = []
   const used = new Set<string>()
   const pick = (...keys: string[]) => {
@@ -33,6 +32,18 @@ function tiles(health: Record<string, unknown>): Tile[] {
   if (heap !== null) out.push({ label: 'Free memory', value: `${heap} KB` })
   const temp = pick('temp_c', 'board_temp_c', 'temperature_c')
   if (temp !== null) out.push({ label: 'Board temp', value: `${temp} °C`, note: temp >= 70 ? 'too hot' : undefined })
+  // Firmware: the version Floor has on record (what releases target) leads. A health report that
+  // says something else is shown under it, not as a second, contradicting value.
+  const fwKey = ['firmware', 'firmware_version', 'fw', 'fw_version'].find((k) => typeof health[k] === 'string')
+  if (fwKey) used.add(fwKey)
+  const reported = fwKey ? String(health[fwKey]) : null
+  if (registered || reported) {
+    out.push({
+      label: 'Firmware',
+      value: registered ?? reported ?? '',
+      note: registered && reported && reported !== registered ? `its health report says ${reported}` : undefined,
+    })
+  }
   for (const [k, v] of Object.entries(health)) {
     if (used.has(k) || out.length >= 8) continue
     if (num(v) !== null || (typeof v === 'string' && v.length <= 24)) {
@@ -54,15 +65,15 @@ export function HealthTiles({ device }: { device: Device }) {
       </p>
     )
   }
-  const list = tiles(device.health)
+  const list = tiles(device.health, device.firmware_version)
   return (
-    <section aria-label="Health" className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
+    <section aria-label="Health" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
       {list.map((t) => (
-        <Card key={t.label} className="px-4 py-3.5">
-          <div className="text-[14px] capitalize text-subtle">{t.label}</div>
-          <div className="truncate text-[22px] font-medium text-heading">{t.value}</div>
-          {t.note ? <div className="text-[13px] text-muted-foreground">{t.note}</div> : null}
-        </Card>
+        <div key={t.label} className="flex min-w-0 flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
+          <div className="text-[12.5px] capitalize text-muted-foreground">{t.label}</div>
+          <div className="truncate text-[20px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">{t.value}</div>
+          {t.note ? <div className="truncate text-[12px] text-faint">{t.note}</div> : null}
+        </div>
       ))}
     </section>
   )
