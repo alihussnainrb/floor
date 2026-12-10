@@ -3,7 +3,7 @@ import { useId, useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 
 /** Categorical colours for groups, in order; distinct in hue and lightness. */
-export const SERIES_COLORS = ['#2E6FD8', '#E0661B', '#1F9E89', '#7A5AF8', '#C4407B', '#8A6D1F', '#4E8F2E', '#5B6B7F']
+export const SERIES_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', '#c9a24a', '#8fbf5a', '#8a96a8']
 
 export interface TimeSeries {
   key: string
@@ -124,7 +124,7 @@ export function TimeChart({
           <title id={`${id}-t`}>{label}</title>
           {ticks.map((v) => (
             <g key={v}>
-              <path d={`M${PAD_L} ${y(v)}H${W}`} stroke="#EDF0ED" vectorEffect="non-scaling-stroke" />
+              <path d={`M${PAD_L} ${y(v)}H${W}`} stroke="var(--chart-grid)" vectorEffect="non-scaling-stroke" />
             </g>
           ))}
           {series.map((s) => {
@@ -144,7 +144,7 @@ export function TimeChart({
             )
           })}
           {hover != null ? (
-            <path d={`M${x(hover)} 4V${H - PAD_B}`} stroke="#A9B2AC" vectorEffect="non-scaling-stroke" />
+            <path d={`M${x(hover)} 4V${H - PAD_B}`} stroke="var(--faint)" vectorEffect="non-scaling-stroke" />
           ) : null}
         </svg>
         {/* Axis labels in HTML so they keep their size when the chart stretches. */}
@@ -160,7 +160,7 @@ export function TimeChart({
         {at && at.length ? (
           <div
             className={cn(
-              'pointer-events-none absolute top-1 z-10 flex min-w-[150px] flex-col gap-0.5 rounded-lg border border-border bg-white px-2.5 py-1.5 text-[12.5px] shadow-sm',
+              'pointer-events-none absolute top-1 z-10 flex min-w-[150px] flex-col gap-0.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-[12.5px] shadow-sm',
             )}
             style={
               x(hover!) / W > 0.6

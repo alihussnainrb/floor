@@ -61,7 +61,7 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
   return (
     <aside
       aria-labelledby="ml-detail"
-      className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5 rounded-xl border border-border bg-white px-5 py-[18px]"
+      className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5 rounded-xl border border-border bg-card px-5 py-[18px]"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -256,7 +256,7 @@ export function MessageLogTab() {
                 'min-h-9 cursor-pointer rounded-full border px-3.5 font-[inherit]',
                 on
                   ? 'border-accent-border bg-accent font-medium text-accent-foreground'
-                  : 'border-input bg-white text-foreground hover:bg-muted',
+                  : 'border-input bg-card text-foreground hover:bg-muted',
               )}
             >
               {f.label}
@@ -301,7 +301,7 @@ export function MessageLogTab() {
                     key={m.id}
                     aria-selected={selected?.id === m.id}
                     onClick={() => setPicked(m.id)}
-                    className={cn('cursor-pointer', selected?.id === m.id ? 'bg-[#F3FAFC]' : '')}
+                    className={cn('cursor-pointer', selected?.id === m.id ? 'bg-active' : '')}
                   >
                     <TableCell className="font-mono">{formatClock(m.created_at)}</TableCell>
                     <TableCell data-span="full" className="min-w-0">

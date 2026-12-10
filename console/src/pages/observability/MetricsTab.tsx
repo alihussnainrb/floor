@@ -114,8 +114,8 @@ function MemoryPanel() {
   }
   const used = total - avail
   const parts = [
-    { label: 'Used', bytes: used, color: '#2B6A3F' },
-    { label: 'Free', bytes: avail, color: '#EDF0ED' },
+    { label: 'Used', bytes: used, color: 'var(--brand)' },
+    { label: 'Free', bytes: avail, color: 'var(--active)' },
   ]
   return (
     <Panel id="om-mem" title="Server memory" value={formatBytes(used).replace(' GB', '')} unit={`of ${formatBytes(total)}`}>
@@ -147,7 +147,7 @@ function BandwidthPanel({ minutes }: { minutes: number }) {
   const outP = points(tx.data)
   const series: Series[] = [
     { label: 'In', points: inP, area: false },
-    { label: 'Out', points: outP, color: '#1E2621', dashed: true },
+    { label: 'Out', points: outP, color: 'var(--subtle)', dashed: true },
   ]
   return (
     <Panel

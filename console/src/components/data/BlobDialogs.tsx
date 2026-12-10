@@ -104,7 +104,7 @@ export function BlobBrowserDialog({
               {list.map((o) => (
                 <li
                   key={o.key}
-                  className="flex items-center gap-3 rounded-sm px-2.5 py-1.5 hover:bg-[#FBFCFC]"
+                  className="flex items-center gap-3 rounded-sm px-2.5 py-1.5 hover:bg-inner"
                 >
                   <FileIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-heading">{o.key}</span>

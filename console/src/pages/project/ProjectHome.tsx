@@ -34,7 +34,7 @@ function Tile({
   return (
     <Link
       to={to}
-      className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-white p-[18px] text-foreground no-underline hover:border-accent-border"
+      className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-card p-[18px] text-foreground no-underline hover:border-accent-border"
     >
       <span className="text-[14px] font-medium text-subtle">{label}</span>
       <span className="text-[22px] font-medium text-ink">{children}</span>
@@ -63,7 +63,7 @@ function DeviceSquares({ devices }: { devices: Device[] }) {
           key={d.id}
           className="size-3.5 rounded-[4px]"
           style={{
-            background: d.status === 'pending' ? '#f79009' : d.online ? '#12b76a' : '#b4bec6',
+            background: d.status === 'pending' ? 'var(--warning)' : d.online ? 'var(--success)' : 'var(--faint)',
           }}
         />
       ))}
@@ -89,10 +89,10 @@ interface Need {
 }
 
 const toneColor: Record<Happening['tone'], string> = {
-  good: '#12b76a',
-  bad: '#d92d20',
-  wait: '#f79009',
-  off: '#b4bec6',
+  good: 'var(--success)',
+  bad: 'var(--destructive)',
+  wait: 'var(--warning)',
+  off: 'var(--faint)',
   project: '',
 }
 

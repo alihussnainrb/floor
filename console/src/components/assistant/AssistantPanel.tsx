@@ -245,7 +245,7 @@ export function AssistantPanel({
               key={a.title}
               type="button"
               onClick={() => submit(undefined, a.ask)}
-              className="group/ability flex cursor-pointer items-center gap-3 rounded-[14px] border border-border bg-white px-3 py-2.5 text-left transition-colors hover:border-input hover:bg-inner"
+              className="group/ability flex cursor-pointer items-center gap-3 rounded-[12px] border border-border bg-card px-3 py-2.5 text-left transition-colors hover:border-input hover:bg-inner"
             >
               <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-accent text-accent-foreground [&_svg]:size-4">{a.icon}</span>
               <span className="flex min-w-0 flex-col leading-snug">
@@ -383,7 +383,7 @@ export function AssistantPanel({
                   key={s}
                   type="button"
                   onClick={() => submit(undefined, s)}
-                  className="max-w-full cursor-pointer truncate rounded-full border border-border bg-white px-3 py-1 text-left text-[13px] text-muted-foreground transition-colors hover:border-input hover:text-ink"
+                  className="max-w-full cursor-pointer truncate rounded-full border border-border bg-card px-3 py-1 text-left text-[13px] text-muted-foreground transition-colors hover:border-input hover:text-ink"
                 >
                   {s}
                 </button>
@@ -392,7 +392,7 @@ export function AssistantPanel({
           ) : null}
           <form
             onSubmit={submit}
-            className="flex flex-col gap-1 rounded-[20px] border border-input bg-inner p-1.5 pl-3 focus-within:border-ring"
+            className="flex flex-col gap-1 rounded-xl border border-input bg-inner p-1.5 pl-3 focus-within:border-ring"
           >
             <label htmlFor="assistant-ask" className="sr-only">
               Ask about {name}
@@ -421,7 +421,7 @@ export function AssistantPanel({
                   type="submit"
                   variant="ghost"
                   disabled={!draft.trim()}
-                  className="size-9 min-h-0 shrink-0 bg-active p-0 text-ink hover:bg-[#e2e8e2] disabled:text-faint"
+                  className="size-9 min-h-0 shrink-0 bg-active p-0 text-ink hover:bg-active disabled:text-faint"
                 >
                   <ArrowUpIcon className="size-4" aria-hidden="true" />
                   <span className="sr-only">Send</span>

@@ -18,7 +18,7 @@ function TabsList({
   return (
     <TabsListPrimitive
       className={cn(
-        'inline-flex w-fit items-center justify-center rounded-full bg-muted p-1 text-muted-foreground',
+        'inline-flex w-fit items-center justify-center gap-1 text-muted-foreground',
         className,
       )}
       {...props}
@@ -33,7 +33,7 @@ function TabsTrigger({
   return (
     <TabsTab
       className={cn(
-        "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-transparent px-3 py-1.5 text-[13.5px] whitespace-nowrap transition-[color,box-shadow] hover:text-heading focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 data-disabled:pointer-events-none data-disabled:opacity-50 data-[selected]:bg-white data-[selected]:font-medium data-[selected]:text-heading data-[selected]:shadow-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-border px-3 py-1 text-[13px] whitespace-nowrap transition-[color,box-shadow] hover:text-heading focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 data-disabled:pointer-events-none data-disabled:opacity-50 data-[selected]:border-[color-mix(in_oklab,var(--border)_60%,var(--ink)_12%)] data-[selected]:bg-active data-[selected]:font-medium data-[selected]:text-heading [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       {...props}

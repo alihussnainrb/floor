@@ -339,7 +339,7 @@ function SetPositionDialog({
             {typeName} devices don’t report a position. Click the map or drag the pin; it stays until you move it.
           </DialogDescription>
         </DialogHeader>
-        <div className="relative h-[300px] overflow-hidden rounded-[16px] border border-border bg-[#F4F6F3]">
+        <div className="relative h-[300px] overflow-hidden rounded-xl border border-border bg-inner">
           <Suspense fallback={<p className="m-0 p-4 text-muted-foreground">Loading the map…</p>}>
             <PinMap styleUrl={mapStyle} at={parsed} fences={fences} onPick={pick} />
           </Suspense>
@@ -384,7 +384,7 @@ function ChoiceCard({
   children?: React.ReactNode
 }) {
   return (
-    <div className="rounded-[16px] border border-border bg-[#FAFBFA] has-[[data-slot=radio][data-checked]]:border-heading has-[[data-slot=radio][data-checked]]:bg-white">
+    <div className="rounded-xl border border-border bg-inner has-[[data-slot=radio][data-checked]]:border-heading has-[[data-slot=radio][data-checked]]:bg-card">
       <Label htmlFor={id} className="cursor-pointer items-start gap-3 px-[18px] py-4 leading-normal font-normal">
         <RadioGroupItem value={value} id={id} className="mt-0.5" />
         <span className="flex flex-col gap-0.5">

@@ -86,7 +86,7 @@ export function ProviderLogo({
   return (
     <span
       aria-hidden="true"
-      className={cn('inline-flex shrink-0 items-center justify-center border border-border bg-white', s.box, className)}
+      className={cn('inline-flex shrink-0 items-center justify-center border border-border bg-card', s.box, className)}
     >
       {mark && 'text' in mark ? (
         <span

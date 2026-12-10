@@ -91,7 +91,7 @@ function EndpointDetail({
   return (
     <aside
       aria-labelledby="we-detail"
-      className="flex flex-[1_1_340px] flex-col gap-3.5 rounded-xl border border-border bg-white px-5 py-[18px]"
+      className="flex flex-[1_1_340px] flex-col gap-3.5 rounded-xl border border-border bg-card px-5 py-[18px]"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -309,7 +309,7 @@ export function EndpointsTab() {
                       onClick={() => setPicked(e.id)}
                       className={cn(
                         'cursor-pointer',
-                        active ? 'bg-[#F3FAFC]' : health.tone === 'danger' ? 'bg-[#FFFBFA]' : '',
+                        active ? 'bg-active' : health.tone === 'danger' ? 'bg-destructive-bg' : '',
                       )}
                     >
                       <TableCell>

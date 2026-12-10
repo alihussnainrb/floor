@@ -64,9 +64,9 @@ function useProvisioningMutation<V, R>(slug: string, fn: (v: V) => Promise<R>, s
 
 function Pill({ tone, children }: { tone: 'plain' | 'green' | 'violet' | 'amber' | 'red'; children: React.ReactNode }) {
   const tones = {
-    plain: 'bg-[#F0F3F0] text-[#414B44]',
+    plain: 'bg-muted text-subtle',
     green: 'bg-success-bg text-success',
-    violet: 'bg-[#EEE8FC] text-[#5A3DB5]',
+    violet: 'bg-info-bg text-violet',
     amber: 'bg-warning-bg text-warning',
     red: 'bg-destructive-bg text-destructive',
   }
@@ -94,7 +94,7 @@ function QuarantineRow({ d, groups, first }: { d: QuarantinedDevice; groups: Enr
       <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-1">
         <span className="flex flex-wrap items-center gap-2">
           <span
-            className={cn('size-2 rounded-full', w.tone === 'violet' ? 'bg-[#8763E0]' : w.tone === 'amber' ? 'bg-warning' : 'bg-[#9AA39D]')}
+            className={cn('size-2 rounded-full', w.tone === 'violet' ? 'bg-violet' : w.tone === 'amber' ? 'bg-warning' : 'bg-faint')}
             aria-hidden="true"
           />
           <span className="font-mono font-medium break-all text-heading">{d.hardware_id}</span>
@@ -151,7 +151,7 @@ function AdmitDialog({ d, groups, onClose }: { d: QuarantinedDevice; groups: Enr
         </DialogHeader>
         <div className="flex flex-col gap-4">
           {d.cert_issuer ? null : (
-            <div className="rounded-xl bg-[#F6F8F6] p-3 text-[14px]">
+            <div className="rounded-xl bg-inner p-3 text-[14px]">
               <span className="text-muted-foreground">Key fingerprint, to compare with the device</span>
               <div className="mt-1 font-mono text-[13px] break-all text-heading">{d.key_fingerprint}</div>
             </div>
@@ -236,8 +236,8 @@ function RejectDialog({ d, onClose }: { d: QuarantinedDevice; onClose: () => voi
 
 function Quarantine({ list, groups }: { list: QuarantinedDevice[]; groups: EnrollmentGroup[] }) {
   return (
-    <section aria-labelledby="pv-q" className="flex flex-col overflow-hidden rounded-[22px] bg-shell p-[5px]">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[17px] bg-[#1D2127] px-5 py-4 text-white">
+    <section aria-labelledby="pv-q" className="flex flex-col overflow-hidden rounded-xl bg-shell p-[5px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[17px] bg-navy px-5 py-4 text-white">
         <div className="flex flex-col gap-0.5">
           <span className="text-[13px] font-medium text-white/70">Quarantine</span>
           <h2 id="pv-q" className="m-0 text-[18px] font-medium tracking-[-0.01em] text-white">
@@ -252,7 +252,7 @@ function Quarantine({ list, groups }: { list: QuarantinedDevice[]; groups: Enrol
             : "They can't send data or take commands until you decide."}
         </span>
       </div>
-      <div className="flex flex-col rounded-b-[17px] border border-t-0 border-border bg-white px-5 pt-1 pb-4">
+      <div className="flex flex-col rounded-b-[17px] border border-t-0 border-border bg-card px-5 pt-1 pb-4">
         {list.map((d, i) => (
           <QuarantineRow key={d.id} d={d} groups={groups} first={i === 0} />
         ))}
@@ -286,7 +286,7 @@ function GroupCard({ g }: { g: EnrollmentGroup }) {
       ? `Certificates from ${g.ca_name ?? 'its CA'}${g.hardware_prefix ? ` for hardware IDs starting ${g.hardware_prefix}` : ''}.`
       : 'A technician enters the code from the label; the device joins at once.')
   return (
-    <div className="flex flex-col gap-3 rounded-[20px] border border-border bg-white p-[18px]">
+    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-[18px]">
       <span className="flex items-start justify-between gap-2">
         <span className="flex flex-wrap gap-1.5">
           <Pill tone="plain">{certificate ? 'Certificate' : 'Claim code'}</Pill>
@@ -333,8 +333,8 @@ function GroupCard({ g }: { g: EnrollmentGroup }) {
         {g.slots ? <span className="tabular-nums">{Math.round(share * 100)}%</span> : null}
       </span>
       {g.slots ? (
-        <span className="flex h-1.5 overflow-hidden rounded-full bg-[#E0E5E0]" aria-hidden="true">
-          <span className={cn('rounded-full', full ? 'bg-warning' : 'bg-[#179A76]')} style={{ width: `${share * 100}%` }} />
+        <span className="flex h-1.5 overflow-hidden rounded-full bg-active" aria-hidden="true">
+          <span className={cn('rounded-full', full ? 'bg-warning' : 'bg-success')} style={{ width: `${share * 100}%` }} />
         </span>
       ) : null}
       <span className="text-[13px] text-muted-foreground">
@@ -627,9 +627,9 @@ function AddCaDialog({ onClose }: { onClose: () => void }) {
 // ---- The log ------------------------------------------------------------------------------
 
 const dot: Record<EnrollmentEvent['outcome'], string> = {
-  enrolled: 'bg-[#179A76]',
-  approved: 'bg-[#179A76]',
-  quarantined: 'bg-[#8763E0]',
+  enrolled: 'bg-success',
+  approved: 'bg-success',
+  quarantined: 'bg-violet',
   rejected: 'bg-destructive',
   refused: 'bg-warning',
 }

@@ -201,7 +201,7 @@ export function AuthMessages() {
               onClick={() => setPicked(k.name)}
               className={cn(
                 'flex cursor-pointer flex-col gap-0.5 rounded-xl border px-3.5 py-3 text-left',
-                k.name === current?.name ? 'border-accent-border bg-accent' : 'border-border bg-white hover:bg-muted',
+                k.name === current?.name ? 'border-accent-border bg-accent' : 'border-border bg-card hover:bg-muted',
               )}
             >
               <span className="text-[15px] font-medium text-heading">{k.title}</span>

@@ -85,7 +85,7 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
   return (
     <aside
       aria-labelledby="wd-detail"
-      className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 rounded-xl border border-border bg-white px-5 py-[18px]"
+      className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 rounded-xl border border-border bg-card px-5 py-[18px]"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -108,7 +108,7 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
 
       <div>
         <div className="mb-1 text-[14px] font-medium text-heading">Payload</div>
-        <ScrollArea className="rounded-lg bg-[#1E2621] [&>[data-slot=scroll-area-viewport]]:max-h-[320px]">
+        <ScrollArea className="rounded-lg bg-navy [&>[data-slot=scroll-area-viewport]]:max-h-[320px]">
           <pre className="m-0 px-3 py-2.5 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E4E8E4]">
             {full ? JSON.stringify(full.body, null, 2) : detail.error ? errorMessage(detail.error) : 'Loading…'}
           </pre>
@@ -123,7 +123,7 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
           <ScrollArea
             className={cn(
               'rounded-lg border [&>[data-slot=scroll-area-viewport]]:max-h-[200px]',
-              ok ? 'border-success-border bg-success-bg text-heading' : 'border-destructive-border bg-[#FFFBFA] text-[#7A271A]',
+              ok ? 'border-success-border bg-success-bg text-heading' : 'border-destructive-border bg-destructive-bg text-destructive',
             )}
           >
             <pre className="m-0 px-3 py-2.5 font-mono text-[12px] break-all whitespace-pre-wrap">
@@ -247,7 +247,7 @@ export function DeliveriesTab() {
                 'min-h-9 cursor-pointer rounded-full border px-3.5 font-[inherit]',
                 on
                   ? 'border-accent-border bg-accent font-medium text-accent-foreground'
-                  : 'border-input bg-white text-foreground hover:bg-muted',
+                  : 'border-input bg-card text-foreground hover:bg-muted',
               )}
             >
               {f.label}
@@ -299,7 +299,7 @@ export function DeliveriesTab() {
                     key={d.id}
                     aria-selected={selected?.id === d.id}
                     onClick={() => setPicked(d.id)}
-                    className={cn('cursor-pointer', selected?.id === d.id ? 'bg-[#F3FAFC]' : '')}
+                    className={cn('cursor-pointer', selected?.id === d.id ? 'bg-active' : '')}
                   >
                     <TableCell className="py-2.5 font-mono">{formatClock(d.created_at)}</TableCell>
                     <TableCell className="py-2.5 font-mono">

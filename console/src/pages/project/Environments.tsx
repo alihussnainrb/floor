@@ -253,7 +253,7 @@ function EnvCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="flex flex-wrap items-center gap-2.5">
-          <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: prod ? '#12b76a' : '#f79009' }} />
+          <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: prod ? 'var(--success)' : 'var(--warning)' }} />
           <h2 id={`env-${env.slug}`} className="m-0 text-[17px] font-medium text-ink">
             {envName(env.environment)}
           </h2>

@@ -152,7 +152,7 @@ function Shell({ children, email, step }: { children: React.ReactNode; email?: s
                   aria-hidden="true"
                   className={cn(
                     'flex size-6 items-center justify-center rounded-full text-[12px]',
-                    done ? 'bg-primary text-primary-foreground' : on ? 'bg-heading text-white' : 'border border-border bg-white',
+                    done ? 'bg-primary text-primary-foreground' : on ? 'bg-heading text-white' : 'border border-border bg-card',
                   )}
                 >
                   {done ? <CheckIcon className="size-3.5" /> : i + 1}
@@ -164,7 +164,7 @@ function Shell({ children, email, step }: { children: React.ReactNode; email?: s
           })}
         </ol>
       ) : null}
-      <div className="flex w-full max-w-[560px] flex-col gap-5 rounded-[22px] border border-border bg-card p-7">{children}</div>
+      <div className="flex w-full max-w-[560px] flex-col gap-5 rounded-xl border border-border bg-card p-7">{children}</div>
     </div>
   )
 }
@@ -251,7 +251,7 @@ function SignInStep({ email, heading, onDone }: { email: string; heading?: strin
                 aria-checked={on}
                 onClick={() => setWay(w.id)}
                 className={cn(
-                  'flex cursor-pointer items-start gap-3 rounded-[14px] border bg-white p-3.5 text-left',
+                  'flex cursor-pointer items-start gap-3 rounded-[12px] border bg-card p-3.5 text-left',
                   on ? 'border-primary ring-1 ring-primary' : 'border-border hover:bg-muted',
                 )}
               >

@@ -36,8 +36,8 @@ function Vital({ label, value, note, bar, warn }: { label: string; value: React.
       <span className="text-[14px] font-medium text-[#9aa6b0]">{label}</span>
       <span className={warn ? 'text-xl font-medium text-[#fec84b]' : 'text-xl font-medium text-white'}>{value}</span>
       {bar != null ? (
-        <span className="flex h-1.5 overflow-hidden rounded-full bg-[#1b2731]">
-          <span style={{ width: `${Math.min(100, Math.max(2, bar))}%`, background: bar > 80 ? '#f79009' : '#3c8a55' }} />
+        <span className="flex h-1.5 overflow-hidden rounded-full bg-navy">
+          <span style={{ width: `${Math.min(100, Math.max(2, bar))}%`, background: bar > 80 ? 'var(--warning)' : 'var(--brand)' }} />
         </span>
       ) : null}
       {note ? <span className="text-[14px] text-[#9aa6b0]">{note}</span> : null}
@@ -64,7 +64,7 @@ function ServerPanel() {
   const local = !!b?.repository && !/^(s3|r2|gcs|azure):|https?:/i.test(b.repository)
 
   return (
-    <section aria-label="The server now" className="flex flex-col gap-[18px] rounded-[18px] bg-navy p-[22px]">
+    <section aria-label="The server now" className="flex flex-col gap-[18px] rounded-xl bg-navy p-[22px]">
       <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-5">
         <Vital
           label="Memory"
@@ -100,10 +100,10 @@ function ServerPanel() {
         {checks.map((c) => (
           <li
             key={c.name}
-            className="inline-flex h-[30px] items-center gap-2 rounded-full bg-[#1b2731] px-3 text-[14px] text-[#e4e8e4] capitalize"
+            className="inline-flex h-[30px] items-center gap-2 rounded-full bg-navy px-3 text-[14px] text-[#e4e8e4] capitalize"
             title={c.detail ?? undefined}
           >
-            <span aria-hidden="true" className="size-2 rounded-full" style={{ background: c.ok ? '#12b76a' : '#f04438' }} />
+            <span aria-hidden="true" className="size-2 rounded-full" style={{ background: c.ok ? 'var(--success)' : 'var(--destructive)' }} />
             {c.name}
             <span className="sr-only">{c.ok ? ': working' : ': down'}</span>
           </li>
@@ -111,13 +111,13 @@ function ServerPanel() {
         {services.map((s) => (
           <li
             key={s.name}
-            className="inline-flex h-[30px] items-center gap-2 rounded-full bg-[#1b2731] px-3 text-[14px] text-[#e4e8e4]"
+            className="inline-flex h-[30px] items-center gap-2 rounded-full bg-navy px-3 text-[14px] text-[#e4e8e4]"
             title={s.detail ?? undefined}
           >
             <span
               aria-hidden="true"
               className="size-2 rounded-full"
-              style={{ background: s.status === 'ok' ? '#12b76a' : s.status === 'off' ? '#414b44' : s.status === 'degraded' ? '#f79009' : '#f04438' }}
+              style={{ background: s.status === 'ok' ? 'var(--success)' : s.status === 'off' ? 'var(--faint)' : s.status === 'degraded' ? 'var(--warning)' : 'var(--destructive)' }}
             />
             {s.name}
             <span className="sr-only">: {s.status}</span>

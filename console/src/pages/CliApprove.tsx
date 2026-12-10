@@ -88,7 +88,7 @@ export function CliApprove() {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6 p-4">
       <FloorLogo height={28} />
-      <div className="flex w-full max-w-[440px] flex-col gap-6 rounded-[22px] border border-border bg-card p-8">
+      <div className="flex w-full max-w-[440px] flex-col gap-6 rounded-xl border border-border bg-card p-8">
         {answer === 'approved' ? (
           <Done
             tone="success"

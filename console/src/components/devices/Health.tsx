@@ -84,7 +84,7 @@ export function ConnectionBar({ history }: { history: ConnectionHistory }) {
             <div
               key={i}
               title={`${s.online ? 'Connected' : 'Offline'} ${formatTime(s.from)}–${formatTime(s.to)}${s.reason ? ` (${s.reason})` : ''}`}
-              style={{ flex: Math.max(share, 0.004), background: s.online ? '#2B6A3F' : '#F79009' }}
+              style={{ flex: Math.max(share, 0.004), background: s.online ? 'var(--brand)' : 'var(--warning)' }}
             />
           )
         })}

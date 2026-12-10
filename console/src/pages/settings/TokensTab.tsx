@@ -141,7 +141,7 @@ function ConnectCard({ endpoint, customer }: { endpoint: string; customer: boole
               onClick={() => setTool(t.id)}
               className={cn(
                 'min-h-[34px] cursor-pointer rounded-md px-3.5 font-medium',
-                tool === t.id ? 'bg-white font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
+                tool === t.id ? 'bg-card font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
               )}
             >
               {t.label}
@@ -245,7 +245,7 @@ function Segmented<T extends string>({
           className={cn(
             'cursor-pointer rounded-md px-2.5 font-medium',
             size === 'sm' ? 'min-h-7 text-[14px]' : 'min-h-8',
-            value === o.value ? 'bg-white text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
+            value === o.value ? 'bg-card text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
           )}
         >
           {o.label}
@@ -402,7 +402,7 @@ function NewTokenDialog({
                   onClick={() => setKind(k.id)}
                   className={cn(
                     'flex cursor-pointer flex-col gap-1 rounded-lg px-3 py-2.5 text-left',
-                    kind === k.id ? 'border-2 border-brand bg-accent/50' : 'border border-input bg-white hover:border-subtle',
+                    kind === k.id ? 'border-2 border-brand bg-accent/50' : 'border border-input bg-card hover:border-subtle',
                   )}
                 >
                   <span className="font-medium text-heading">{k.name}</span>
@@ -491,7 +491,7 @@ function NewTokenDialog({
                         onClick={() => setPicked((x) => (on ? x.filter((s) => s !== p.slug) : [...x, p.slug]))}
                         className={cn(
                           'min-h-8 cursor-pointer rounded-full border px-3 text-[14px] font-medium',
-                          on ? 'border-brand bg-accent text-accent-foreground' : 'border-input bg-white text-subtle hover:text-heading',
+                          on ? 'border-brand bg-accent text-accent-foreground' : 'border-input bg-card text-subtle hover:text-heading',
                         )}
                       >
                         {p.slug}
@@ -554,7 +554,7 @@ function TokenRow({ t, showOwner, now }: { t: AccessToken; showOwner: boolean; n
             aria-hidden="true"
             className={cn(
               'flex size-[26px] shrink-0 items-center justify-center rounded-md text-[13px] font-medium',
-              fromSignIn ? 'bg-[#F4EBFF] text-[#6941C6]' : 'bg-accent text-accent-foreground',
+              fromSignIn ? 'bg-info-bg text-violet' : 'bg-accent text-accent-foreground',
             )}
           >
             {fromSignIn ? 'AI' : fromCli ? '>_' : 'T'}
@@ -680,7 +680,7 @@ export function TokensTab() {
                     onClick={() => setMine(v as boolean)}
                     className={cn(
                       'min-h-8 cursor-pointer rounded-md px-3 font-medium',
-                      mine === v ? 'bg-white font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
+                      mine === v ? 'bg-card font-medium text-heading shadow-[0_0_0_1px_var(--border)]' : 'text-subtle hover:text-heading',
                     )}
                   >
                     {label as string}

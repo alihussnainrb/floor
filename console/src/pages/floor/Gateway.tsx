@@ -142,7 +142,7 @@ function CopyValue({ text, label }: { text: string; label: string }) {
 
 function Records({ records, cloudflare, tone }: { records: DomainRecord[]; cloudflare: boolean; tone?: 'remove' }) {
   return (
-    <div className={cn('overflow-hidden rounded-xl border bg-white', tone === 'remove' ? 'border-destructive-border' : 'border-border')}>
+    <div className={cn('overflow-hidden rounded-xl border bg-card', tone === 'remove' ? 'border-destructive-border' : 'border-border')}>
       <Table stackBelow={cloudflare ? 600 : 480} className="text-[14px]">
         <TableHeader className={tone === 'remove' ? 'bg-destructive-bg' : undefined}>
           <TableRow>

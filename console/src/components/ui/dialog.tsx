@@ -31,10 +31,10 @@ function DialogContent({
 }: Omit<React.ComponentProps<typeof DialogContentPrimitive>, 'className' | 'children'> & ClassName & { children?: React.ReactNode }) {
   return (
     <>
-      <DialogBackdrop className="fixed inset-0 z-50 bg-navy/40 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards" />
+      <DialogBackdrop className="fixed inset-0 z-50 bg-black/55 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards" />
       <DialogContentPrimitive
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-white p-0 shadow-xl outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards',
+          'fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover p-0 shadow-float outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards',
           className,
         )}
         {...props}
@@ -71,14 +71,14 @@ function SheetContent({
   return (
     <>
       {backdrop ? (
-        <DialogBackdrop className="fixed inset-0 z-50 bg-navy/30 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <DialogBackdrop className="fixed inset-0 z-50 bg-black/45 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
       ) : null}
       <DialogContentPrimitive
         data-side={side}
         className={cn(
           side === 'right'
-            ? 'fixed inset-y-0 right-0 left-auto z-50 m-0 flex h-full max-h-none w-full max-w-[480px] flex-col border-0 bg-white p-0 shadow-[-12px_0_32px_rgba(5,9,25,0.16)] outline-none transition duration-200 data-ending-style:translate-x-full data-starting-style:translate-x-full'
-            : 'fixed inset-x-0 bottom-0 top-auto z-50 m-0 flex max-h-none w-full max-w-none flex-col overflow-hidden rounded-t-2xl border-0 bg-white p-0 shadow-[0_-8px_24px_rgba(16,24,40,0.2)] outline-none transition duration-200 data-ending-style:translate-y-full data-starting-style:translate-y-full',
+            ? 'fixed inset-y-0 right-0 left-auto z-50 m-0 flex h-full max-h-none w-full max-w-[480px] flex-col border-0 border-l border-border bg-popover p-0 shadow-float outline-none transition duration-200 data-ending-style:translate-x-full data-starting-style:translate-x-full'
+            : 'fixed inset-x-0 bottom-0 top-auto z-50 m-0 flex max-h-none w-full max-w-none flex-col overflow-hidden rounded-t-2xl border-0 border-t border-border bg-popover p-0 shadow-float outline-none transition duration-200 data-ending-style:translate-y-full data-starting-style:translate-y-full',
           className,
         )}
         {...props}
@@ -124,7 +124,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<'div'>) {
 }
 
 function DialogTitle({ className, ...props }: Omit<React.ComponentProps<typeof DialogTitlePrimitive>, 'className'> & ClassName) {
-  return <DialogTitlePrimitive className={cn('m-0 text-xl font-medium text-heading', className)} {...props} />
+  return <DialogTitlePrimitive className={cn('m-0 text-[18px] font-semibold tracking-[-0.02em] text-heading', className)} {...props} />
 }
 
 function DialogDescription({

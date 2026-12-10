@@ -471,7 +471,7 @@ function FlowNode({
       onClick={onSelect}
       aria-pressed={selected}
       className={cn(
-        'flex w-full cursor-pointer flex-col gap-1 rounded-xl border bg-white px-3.5 py-2.5 text-left shadow-[0_1px_2px_rgba(30,38,33,0.05)] transition-colors hover:border-[#A9B2AC]',
+        'flex w-full cursor-pointer flex-col gap-1 rounded-xl border bg-card px-3.5 py-2.5 text-left shadow-[0_1px_2px_rgba(30,38,33,0.05)] transition-colors hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)]',
         selected ? 'border-brand ring-2 ring-brand/20' : 'border-border',
       )}
     >
@@ -495,7 +495,7 @@ function FlowNode({
 function Edge({ label }: { label?: string }) {
   return (
     <div className="flex h-9 items-center justify-center gap-2" aria-hidden="true">
-      <span className="h-full w-px bg-[#C9D0CB]" />
+      <span className="h-full w-px bg-faint" />
       {label ? <span className="text-[12px] text-muted-foreground">{label}</span> : null}
     </div>
   )
@@ -520,7 +520,7 @@ function Flow({
   const n = def.actions.length
   return (
     <div
-      className="flex flex-col items-stretch rounded-xl border border-border bg-[#FAFBFA] bg-[radial-gradient(#DCE1DD_1px,transparent_1px)] p-4 [background-size:16px_16px] sm:p-6"
+      className="flex flex-col items-stretch rounded-xl border border-border bg-inner bg-[radial-gradient(#DCE1DD_1px,transparent_1px)] p-4 [background-size:16px_16px] sm:p-6"
       aria-label="Rule flow"
     >
       <div className="mx-auto flex w-full max-w-[300px] flex-col">
@@ -576,14 +576,14 @@ function Flow({
             {n > 1 ? (
               <span
                 aria-hidden="true"
-                className="absolute top-0 hidden h-px bg-[#C9D0CB] sm:block"
+                className="absolute top-0 hidden h-px bg-faint sm:block"
                 style={{ left: `${50 / n}%`, right: `${50 / n}%` }}
               />
             ) : null}
             <div className={cn('grid gap-3', n === 1 ? 'mx-auto w-full max-w-[300px]' : n === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3')}>
               {def.actions.map((a, i) => (
                 <div key={i} className="flex flex-col">
-                  <span className="mx-auto hidden h-4 w-px bg-[#C9D0CB] sm:block" aria-hidden="true" />
+                  <span className="mx-auto hidden h-4 w-px bg-faint sm:block" aria-hidden="true" />
                   <FlowNode
                     kind="Action"
                     icon={<ActionIcon a={a} className="size-3.5" />}
@@ -1254,7 +1254,7 @@ function VersionDialog({ d, version, onClose }: { d: RuleDetail; version: number
         ) : !q.data ? (
           <p className="m-0 text-muted-foreground">Loading…</p>
         ) : (
-          <ScrollArea className="rounded-xl border border-border bg-[#F6F8F6] [&>[data-slot=scroll-area-viewport]]:max-h-[60vh]">
+          <ScrollArea className="rounded-xl border border-border bg-inner [&>[data-slot=scroll-area-viewport]]:max-h-[60vh]">
             <pre className="m-0 p-3 font-mono text-[12.5px] leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap">
               {lines.map((l, i) => (
                 <div
@@ -1464,7 +1464,7 @@ function RuleView({ name }: { name: string }) {
         <Card aria-labelledby="rule-node">
           <CardHeader>
             <CardTitle id="rule-node">{nodeLabel}</CardTitle>
-            <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[12px] text-muted-foreground">node {nodeIndex}</span>
+            <span className="rounded-md bg-card px-2 py-0.5 font-mono text-[12px] text-muted-foreground">node {nodeIndex}</span>
           </CardHeader>
           <div className="rounded-xl bg-card p-4">
             <NodeEditor
@@ -1507,7 +1507,7 @@ function RuleView({ name }: { name: string }) {
           {dirty ? (
             <p className="m-0 mb-3 text-[13px] text-warning">The flow has unsaved changes; this is the saved file.</p>
           ) : null}
-          <pre className="m-0 rounded-xl border border-border bg-[#F6F8F6] p-4 font-mono text-[12.5px] leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap text-heading">
+          <pre className="m-0 rounded-xl border border-border bg-inner p-4 font-mono text-[12.5px] leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap text-heading">
             {d.source}
           </pre>
         </div>

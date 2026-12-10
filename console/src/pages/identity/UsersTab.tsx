@@ -157,7 +157,7 @@ export function UsersTab({ onInvite }: { onInvite: () => void }) {
               </TableHeader>
               <TableBody>
                 {rows.map((u) => (
-                  <TableRow key={u.id} className="hover:bg-[#FBFCFC]">
+                  <TableRow key={u.id} className="hover:bg-inner">
                     <TableCell className="py-3">
                       <Link
                         to={paths.person(u.id)}

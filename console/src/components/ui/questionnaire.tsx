@@ -104,7 +104,7 @@ function QuestionnaireChoice({
     <QuestionnairePrimitive.Choice
       data-slot="questionnaire-choice"
       className={cn(
-        "group/questionnaire-choice relative flex min-h-10 cursor-pointer items-start gap-2.5 rounded-[14px] border border-input bg-white px-3 py-2.5 text-start text-[14px] transition-colors outline-none select-none hover:bg-inner has-[>input:focus-visible]:border-ring has-[>input:focus-visible]:outline-2 has-[>input:focus-visible]:outline-ring data-invalid:border-destructive data-checked:border-primary data-checked:bg-accent",
+        "group/questionnaire-choice relative flex min-h-10 cursor-pointer items-start gap-2.5 rounded-[12px] border border-input bg-field px-3 py-2.5 text-start text-[14px] transition-colors outline-none select-none hover:bg-inner has-[>input:focus-visible]:border-ring has-[>input:focus-visible]:outline-2 has-[>input:focus-visible]:outline-ring data-invalid:border-destructive data-checked:border-primary data-checked:bg-accent",
         "data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-disabled:opacity-50",
         className
       )}
@@ -117,7 +117,7 @@ function QuestionnaireChoice({
       <span
         aria-hidden="true"
         data-slot="questionnaire-choice-indicator"
-        className="pointer-events-none relative flex size-4 shrink-0 translate-y-[--spacing(0.45)] items-center justify-center rounded-[5px] border border-input bg-white group-has-data-[slot=questionnaire-choice-description]/questionnaire-choice:translate-y-0.5 group-data-[type=radio]/questionnaire-choice:rounded-full group-data-checked/questionnaire-choice:border-primary group-data-checked/questionnaire-choice:bg-primary group-data-checked/questionnaire-choice:text-primary-foreground"
+        className="pointer-events-none relative flex size-4 shrink-0 translate-y-[--spacing(0.45)] items-center justify-center rounded-[5px] border border-input bg-field group-has-data-[slot=questionnaire-choice-description]/questionnaire-choice:translate-y-0.5 group-data-[type=radio]/questionnaire-choice:rounded-full group-data-checked/questionnaire-choice:border-primary group-data-checked/questionnaire-choice:bg-primary group-data-checked/questionnaire-choice:text-primary-foreground"
       >
         <span
           data-slot="questionnaire-choice-indicator-dot"
@@ -164,7 +164,7 @@ function QuestionnaireInput({
       <QuestionnairePrimitive.Input
         data-slot="questionnaire-input"
         className={cn(
-          "min-h-10 w-full min-w-0 rounded-[14px] border border-input bg-white px-3 py-2 text-[14px] outline-none placeholder:text-faint focus-visible:border-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive",
+          "min-h-10 w-full min-w-0 rounded-[10px] border border-input bg-field px-3 py-2 text-[14px] outline-none placeholder:text-faint focus-visible:border-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive",
                     className
         )}
         {...props}

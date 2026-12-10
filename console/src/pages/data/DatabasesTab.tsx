@@ -134,7 +134,7 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
               </TableHeader>
               <TableBody>
                 {databases.map((d) => (
-                  <TableRow key={d.name} className={d.present === false ? 'bg-[#FFFBFA]' : ''}>
+                  <TableRow key={d.name} className={d.present === false ? 'bg-destructive-bg' : ''}>
                     <TableCell>
                       <span className="font-mono font-medium" style={{ color: projectColor(d.project) }}>
                         {d.name}

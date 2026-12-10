@@ -77,7 +77,7 @@ function Pills<T extends string>({
             'h-[34px] cursor-pointer rounded-full border px-3.5 text-[14px] disabled:cursor-not-allowed disabled:opacity-60',
             value === o.value
               ? 'border-accent-border bg-accent font-medium text-accent-foreground'
-              : 'border-input bg-white font-medium text-foreground hover:bg-muted',
+              : 'border-input bg-card font-medium text-foreground hover:bg-muted',
           )}
         >
           {o.label}

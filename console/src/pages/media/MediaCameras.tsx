@@ -11,7 +11,7 @@ import { useProjectSlug } from '@/lib/scope'
 
 function Chip({ tone, children }: { tone: 'plain' | 'success' | 'warning' | 'neutral' | 'danger'; children: React.ReactNode }) {
   const styles = {
-    plain: 'border-border bg-white text-heading',
+    plain: 'border-border bg-card text-heading',
     success: 'border-success-border bg-success-bg text-success',
     warning: 'border-warning-border bg-warning-bg text-warning',
     neutral: 'border-border bg-muted text-foreground',

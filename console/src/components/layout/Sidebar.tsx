@@ -15,7 +15,7 @@ import { type CSSProperties, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 
 import { FloorLogo, FloorMark } from '@/components/brand/FloorLogo'
-import { EnvSwitcher, ScopeSwitcher, envDot, envName, envShort } from '@/components/layout/ScopeSwitcher'
+import { EnvSwitcher, ScopeSwitcher, envDot, envName } from '@/components/layout/ScopeSwitcher'
 import { Sparkle } from '@/components/assistant/Sparkle'
 import { Dialog, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -114,7 +114,10 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
   const avatar = (
     <span
       aria-hidden="true"
-      className="flex size-[34px] shrink-0 items-center justify-center rounded-full border border-accent-border bg-accent text-[13px] font-medium text-accent-foreground"
+      className={cn(
+        'flex shrink-0 items-center justify-center rounded-full bg-active font-semibold text-ink',
+        variant === 'row' ? 'size-[22px] text-[9.5px]' : 'size-[34px] text-[13px]',
+      )}
     >
       {who.short || <UserIcon className="size-4" />}
     </span>
@@ -125,17 +128,11 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
         {variant === 'row' ? (
           <button
             type="button"
-            className="flex min-h-[46px] w-full cursor-pointer items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-2 py-1 text-left hover:bg-muted"
+            className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md border-0 bg-transparent px-1.5 text-left hover:bg-muted"
           >
             {avatar}
-            <span className="flex min-w-0 flex-col leading-tight">
-              <span className="truncate text-[14px] font-medium text-heading">{who.name}</span>
-              <span className="truncate text-[13px] text-muted-foreground">
-                {who.role}
-                {who.role ? ' · ' : ''}
-                {env}
-              </span>
-            </span>
+            <span className="min-w-0 flex-1 truncate text-[13.5px] text-foreground">{who.name}</span>
+            <span className="shrink-0 text-[11.5px] text-faint">{env}</span>
             <span className="sr-only">, your account</span>
           </button>
         ) : (
@@ -255,7 +252,7 @@ function ScopeHeader({
 }
 
 const row =
-  'flex min-h-[34px] items-center gap-2.5 rounded-[9px] px-2.5 text-[15px] font-medium text-foreground no-underline hover:bg-muted hover:text-ink'
+  'flex min-h-[34px] items-center gap-2.5 rounded-md px-2.5 text-[14px] text-foreground no-underline hover:bg-muted hover:text-ink'
 
 /** The groups, each opening to list its pages; the one you're in starts open. */
 function GroupList({
@@ -370,7 +367,7 @@ function SearchField({ onSearch }: { onSearch: () => void }) {
     >
       <SearchIcon className="size-4 shrink-0" aria-hidden="true" />
       <span className="flex-1 text-left">Search</span>
-      <kbd className="rounded-md border border-border bg-white px-1.5 font-sans text-[12px] font-medium text-subtle">Ctrl K</kbd>
+      <kbd className="rounded-md border border-border bg-card px-1.5 font-sans text-[12px] font-medium text-subtle">Ctrl K</kbd>
     </button>
   )
 }
@@ -403,20 +400,161 @@ function OpenMenu({
   )
 }
 
-/** A 40px circle in a rail capsule: the current one gets the active tint. */
-const railButton =
-  'relative flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-muted-foreground no-underline transition-colors hover:bg-active hover:text-ink'
+/** A row in the sidebar: 28px, quiet until hovered; the current one is raised. */
+const navRow =
+  'flex h-7 min-w-0 items-center gap-2.5 rounded-md px-2 text-[13.5px] text-subtle no-underline transition-colors hover:bg-muted hover:text-ink'
+const navRowOn = 'bg-active font-medium text-ink hover:bg-active'
 
-/** A floating capsule of rail buttons: white at 80%, a hairline, fully round. */
-const capsule = 'flex flex-col items-center gap-1 rounded-full border border-border bg-capsule p-[5px] backdrop-blur-sm'
+function NavCount({ badge }: { badge: { n: number; label: string } }) {
+  return (
+    <span className="ml-auto text-[12px] font-medium text-warning tabular-nums">
+      {badge.n}
+      <span className="sr-only">, {badge.label}</span>
+    </span>
+  )
+}
+
+/** The project's tile: its colour, its first two letters. Floor's own mark outside a project. */
+function ScopeTile({ scope, look, size = 20 }: { scope: Scope; look: Look; size?: number }) {
+  const top = scope.root ?? scope.project
+  if (!top) return <FloorMark size={size} tile />
+  return (
+    <span
+      aria-hidden="true"
+      className="relative flex shrink-0 items-center justify-center font-semibold text-white uppercase"
+      style={{ width: size, height: size, borderRadius: Math.round(size * 0.3), background: look.band, fontSize: Math.round(size * 0.46) }}
+    >
+      {top.slug.slice(0, 2)}
+      {look.striped ? (
+        <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full border-[1.5px] border-background bg-warning" />
+      ) : null}
+    </span>
+  )
+}
 
 /**
- * The rail on a wide screen (calm pass, after the reference): no column, three floating capsules.
- * The top one is Floor's mark (home) and the project, which switches; the middle one the groups,
- * each opening its first page (its other pages are the folder tabs above the panel); the bottom
- * one docs, search and your account.
+ * The groups as a tree: a group with one page is a row; a group with more opens to list them,
+ * indented. The group you're in starts open; the chevron opens or closes any other.
  */
-export function CapsuleRail({
+function NavTree({ scope, badges }: { scope: Scope; badges: Badges }) {
+  const { pathname } = useLocation()
+  const current = activeGroup(scope.groups, pathname)
+  const [opened, setOpened] = useState<Record<string, boolean>>({})
+  return (
+    <nav aria-label={scope.project ? scope.project.name : 'Floor'} className="flex flex-col gap-px">
+      {scope.groups.map((g) => {
+        const Icon = g.icon
+        const on = g === current
+        const badge = badges[g.id]
+        if (g.items.length === 1) {
+          return (
+            <Link key={g.id} to={g.items[0].to} aria-current={on ? 'page' : undefined} className={cn(navRow, on && navRowOn)}>
+              <Icon className={cn('size-[15px] shrink-0', on ? 'text-ink' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">{g.label}</span>
+              {badge ? <NavCount badge={badge} /> : null}
+            </Link>
+          )
+        }
+        const open = opened[g.id] ?? on
+        return (
+          <div key={g.id} className="flex flex-col gap-px">
+            <div className="group/row relative flex">
+              <Link to={g.items[0].to} className={cn(navRow, 'flex-1 pr-7', on && 'text-ink')}>
+                <Icon className={cn('size-[15px] shrink-0', on ? 'text-ink' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
+                <span className="truncate">{g.label}</span>
+                {badge && !open ? <NavCount badge={badge} /> : null}
+              </Link>
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpened((o) => ({ ...o, [g.id]: !open }))}
+                className="absolute top-0.5 right-0.5 flex size-6 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent p-0 text-faint opacity-0 transition-opacity group-hover/row:opacity-100 hover:bg-active hover:text-ink focus-visible:opacity-100 aria-expanded:opacity-100"
+              >
+                <ChevronRightIcon className={cn('size-3.5 transition-transform duration-150', open && 'rotate-90')} aria-hidden="true" />
+                <span className="sr-only">{open ? `Close ${g.label}` : `Open ${g.label}`}</span>
+              </button>
+            </div>
+            {open ? (
+              <div className="flex flex-col gap-px">
+                {g.items.map((it, k) => (
+                  <NavLink
+                    key={it.to}
+                    to={it.to}
+                    end={it.end}
+                    className={({ isActive }) => cn(navRow, 'pl-[33px]', isActive && navRowOn)}
+                  >
+                    <span className="truncate">{it.label}</span>
+                    {badge && k === 0 ? <NavCount badge={badge} /> : null}
+                  </NavLink>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        )
+      })}
+    </nav>
+  )
+}
+
+/** The scope switcher at the top of the sidebar: the project's tile and name. */
+function ScopeButton({ scope, look }: { scope: Scope; look: Look }) {
+  const home = useHomeName()
+  const top = scope.root ?? scope.project
+  return (
+    <ScopeSwitcher
+      project={top}
+      trigger={
+        <button
+          type="button"
+          className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1.5 text-left hover:bg-muted"
+        >
+          <ScopeTile scope={scope} look={look} />
+          <span className="truncate text-[14px] font-medium text-ink">{top ? top.name : home}</span>
+          <ChevronDownIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+          <span className="sr-only">, switch project</span>
+        </button>
+      }
+    />
+  )
+}
+
+/** Production or an environment: a quiet card at the foot of the sidebar that switches. */
+function EnvCard({ scope }: { scope: Scope }) {
+  const { project, root, environments } = scope
+  if (!project || !root) return null
+  const prod = project.environment === 'production'
+  return (
+    <EnvSwitcher
+      project={project}
+      root={root}
+      environments={environments}
+      trigger={
+        <button
+          type="button"
+          className={cn(
+            'flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-left text-[13px] transition-colors',
+            prod
+              ? 'border-border bg-[color-mix(in_oklab,var(--card)_70%,transparent)] text-foreground hover:bg-card'
+              : 'border-warning-border bg-warning-bg text-warning-ink',
+          )}
+        >
+          <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full" style={{ background: envDot(project.environment) }} />
+          <span className="sr-only">Environment: </span>
+          <span className="flex-1 truncate">{envName(project.environment)}</span>
+          <ChevronsUpDownIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+          <span className="sr-only">, switch</span>
+        </button>
+      }
+    />
+  )
+}
+
+/**
+ * The sidebar on a wide screen (Graphite, round 3): it sits on the ground, beside the page's
+ * pane. The project switcher and search at the top, the groups as a tree, and at the foot the
+ * environment, the assistant, docs and your account.
+ */
+export function SideNav({
   scope,
   onSearch,
   assistant,
@@ -426,178 +564,104 @@ export function CapsuleRail({
   /** The assistant's column (or sheet): whether it shows, and the button that shows or folds it. */
   assistant?: { open: boolean; toggle: () => void }
 }) {
-  const home = useHomeName()
   const look = useLook(scope)
-  const { pathname } = useLocation()
-  const { project, root, environments, groups } = scope
-  const top = root ?? project
-  const current = activeGroup(groups, pathname)
-  const badges = useBadges(project)
-  const color = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
+  const badges = useBadges(scope.project)
+  const section = scope.project ? 'Project' : scope.groups.some((g) => g.id === 'server') ? 'Admin' : 'Floor'
   return (
-    <ScrollArea className="z-30 w-14 shrink-0">
-      {/* At least the rail's height, so the last capsule (mt-auto) sits at the bottom. */}
-      <aside className="flex min-h-[calc(100dvh-1.5rem)] flex-col gap-3">
-        <div className={capsule}>
-          <Link to={paths.home} title="Floor" className={railButton}>
-            <FloorMark size={22} tone="ink" light={color} />
-            <span className="sr-only">Floor, all projects</span>
-          </Link>
-          <ScopeSwitcher
-            project={top}
-            side="right"
-            trigger={
-              <button
-                type="button"
-                title={top ? `${top.name}: switch` : 'Switch to a project'}
-                className={cn(railButton, 'transition-none', top ? 'text-[13px] font-medium text-white uppercase hover:text-white' : 'bg-active text-ink')}
-                style={top ? { background: look.band } : undefined}
-              >
-                {top ? top.slug.slice(0, 2) : <ChevronsUpDownIcon className="size-[18px]" aria-hidden="true" />}
-                {look.striped ? (
-                  <span aria-hidden="true" className="absolute -top-px -right-px size-[11px] rounded-full border-2 border-white bg-[#f79009]" />
-                ) : null}
-                <span className="sr-only">{top ? `${top.name}, switch project` : `${home}, switch to a project`}</span>
-              </button>
-            }
-          />
-          {project && root ? (
-            <EnvSwitcher
-              project={project}
-              root={root}
-              environments={environments}
-              side="right"
-              trigger={
-                <button
-                  type="button"
-                  title={`${envName(project.environment)}: switch environment`}
-                  className="group flex h-8 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0"
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'inline-flex h-[22px] min-w-[38px] items-center justify-center rounded-full border px-1.5 text-[11px] leading-none font-semibold tracking-[0.01em] transition-colors',
-                      project.environment === 'production'
-                        ? 'border-success-border bg-success-bg text-success group-hover:border-success'
-                        : 'border-warning-border bg-warning-bg text-warning-ink group-hover:border-warning',
-                      'group-data-open:ring-2 group-data-open:ring-ring/30',
-                    )}
-                  >
-                    {envShort(project.environment)}
-                  </span>
-                  <span className="sr-only">Environment: {envName(project.environment)}, switch</span>
-                </button>
-              }
-            />
-          ) : null}
+    <aside className="flex w-[236px] shrink-0 flex-col gap-2 pt-0.5 pb-0.5">
+      <Link to={paths.home} title="Floor, all projects" className="flex h-8 items-center self-start rounded-md px-2.5 no-underline hover:bg-muted">
+        <FloorLogo height={17} tone={document.documentElement.dataset.theme === 'light' ? 'ink' : 'dark'} />
+      </Link>
+      <div className="flex items-center gap-1 px-1">
+        <ScopeButton scope={scope} look={look} />
+      </div>
+      <button
+        type="button"
+        onClick={onSearch}
+        className="mx-1 flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-border bg-[color-mix(in_oklab,var(--card)_70%,transparent)] px-2.5 text-[13px] text-muted-foreground transition-colors hover:border-[color-mix(in_oklab,var(--border)_60%,var(--ink)_12%)] hover:text-ink"
+      >
+        <SearchIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="flex-1 text-left">Search or run…</span>
+        <kbd className="rounded-[4px] bg-active px-1.5 font-sans text-[11px] font-medium text-subtle">Ctrl K</kbd>
+      </button>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col px-1 pt-2">
+          <span className="flex h-6 items-center px-2 text-[12px] font-medium text-faint">{section}</span>
+          <NavTree scope={scope} badges={badges} />
         </div>
-        <nav aria-label={project ? project.name : home} className={capsule}>
-          {groups.map((g) => {
-            const Icon = g.icon
-            const on = g === current
-            const badge = badges[g.id]
-            return (
-              <Link
-                key={g.id}
-                to={g.items[0].to}
-                title={g.label}
-                aria-current={on ? 'page' : undefined}
-                className={cn(railButton, on && 'bg-active text-ink')}
-              >
-                <Icon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
-                {badge ? (
-                  <span aria-hidden="true" className="absolute top-[7px] right-[7px] size-2 rounded-full border-[1.5px] border-white bg-[#f79009]" />
-                ) : null}
-                <span className="sr-only">{`${g.label}${badge ? `, ${badge.label}` : ''}`}</span>
-              </Link>
-            )
-          })}
-        </nav>
-        <div className={cn(capsule, 'mt-auto')}>
-          <a href={DOCS} target="_blank" rel="noopener" title="Docs" className={railButton}>
-            <BookOpenIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
-            <span className="sr-only">Docs, opens in a new tab</span>
-          </a>
-          <button type="button" onClick={onSearch} title="Search (Ctrl K)" className={railButton}>
-            <SearchIcon className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
-            <span className="sr-only">Search (Ctrl K)</span>
+      </ScrollArea>
+      <div className="flex flex-col gap-px px-1">
+        <div className="mb-1.5">
+          <EnvCard scope={scope} />
+        </div>
+        {assistant ? (
+          <button
+            type="button"
+            onClick={assistant.toggle}
+            aria-pressed={assistant.open}
+            className={cn(navRow, 'w-full cursor-pointer border-0 bg-transparent text-left', assistant.open && 'text-ink')}
+          >
+            <Sparkle className="size-[15px] shrink-0" />
+            <span className="flex-1">Assistant</span>
+            <span className="text-[11.5px] text-faint">{assistant.open ? 'Open' : ''}</span>
           </button>
-          {assistant ? (
-            <button
-              type="button"
-              onClick={assistant.toggle}
-              aria-pressed={assistant.open}
-              title={assistant.open ? 'Fold the assistant' : 'Assistant'}
-              className={cn(railButton, assistant.open && 'bg-active text-ink')}
-            >
-              <Sparkle className="size-[19px]" />
-              <span className="sr-only">Assistant</span>
-            </button>
-          ) : null}
-          <AccountMenu variant="icon" />
-        </div>
-      </aside>
-    </ScrollArea>
+        ) : null}
+        <a href={DOCS} target="_blank" rel="noopener" className={navRow}>
+          <BookOpenIcon className="size-[15px] shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          <span className="flex-1">Docs</span>
+          <ArrowUpRightIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+          <span className="sr-only">, opens in a new tab</span>
+        </a>
+        <AccountMenu variant="row" />
+      </div>
+    </aside>
   )
 }
 
 /**
- * Where you are, at the right of the folder tabs: Floor / the project, and the environment as a
- * pill that switches.
+ * The bar across the top of the page's pane: where you are (the group, then the page), and the
+ * environment when it isn't production.
  */
-export function ScopeCrumb({ scope, assistant }: { scope: Scope; assistant?: { open: boolean; toggle: () => void } }) {
+export function PaneHeader({
+  scope,
+  group,
+  page,
+  assistant,
+}: {
+  scope: Scope
+  group?: NavGroup
+  page?: string
+  assistant?: { open: boolean; toggle: () => void }
+}) {
   const home = useHomeName()
-  const { project, root, environments } = scope
-  const top = root ?? project
-  const prod = !project || project.environment === 'production'
+  const { project } = scope
+  const top = scope.root ?? project
+  const crumbs = [group?.label ?? (top ? top.name : home), page && page !== group?.label ? page : undefined].filter(Boolean) as string[]
   return (
-    <div className="ml-auto flex min-w-0 items-center gap-2.5 py-2 pl-3 text-[13px] text-muted-foreground">
-      <span className="flex min-w-0 items-center gap-1.5">
-        {top ? (
-          <>
-            <Link to={paths.home} className="text-muted-foreground no-underline hover:text-ink">
-              Floor
-            </Link>
-            <span aria-hidden="true">/</span>
-          </>
-        ) : null}
-        <span className="truncate font-medium text-foreground">{top ? top.name : home}</span>
-      </span>
-      {project && root ? (
-        <EnvSwitcher
-          project={project}
-          root={root}
-          environments={environments}
-          trigger={
-            <button
-              type="button"
-              className={cn(
-                'flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[13px] font-medium',
-                prod ? 'border-border bg-white/70 text-foreground hover:bg-white' : 'border-warning-border bg-warning-bg text-warning-ink',
-              )}
-            >
-              <span aria-hidden="true" className="size-2 rounded-full" style={{ background: envDot(project.environment) }} />
-              <span className="sr-only">Environment: </span>
-              {envName(project.environment)}
-              <ChevronDownIcon className="size-3.5" aria-hidden="true" />
-              <span className="sr-only">, switch</span>
-            </button>
-          }
-        />
+    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-divider pr-3 pl-5">
+      <nav aria-label="You are here" className="flex min-w-0 items-center gap-1.5 text-[13.5px]">
+        {crumbs.map((c, i) => (
+          <span key={c} className="flex min-w-0 items-center gap-1.5">
+            {i > 0 ? <ChevronRightIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" /> : null}
+            <span className={cn('truncate', i === crumbs.length - 1 ? 'font-medium text-ink' : 'text-muted-foreground')}>{c}</span>
+          </span>
+        ))}
+      </nav>
+      <span className="flex-1" />
+      {project && project.environment !== 'production' ? (
+        <span className="flex h-6 items-center gap-1.5 rounded-full border border-warning-border bg-warning-bg px-2.5 text-[12px] font-medium text-warning-ink">
+          <span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: envDot(project.environment) }} />
+          {envName(project.environment)}
+        </span>
       ) : null}
-      {assistant ? (
+      {assistant && !assistant.open ? (
         <button
           type="button"
           onClick={assistant.toggle}
-          aria-pressed={assistant.open}
-          title={assistant.open ? 'Fold the assistant' : 'Open the assistant'}
-          className={cn(
-            'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium',
-            assistant.open ? 'border-transparent bg-active text-ink' : 'border-border bg-white/70 text-foreground hover:bg-white',
-          )}
+          className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-transparent px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-active hover:text-ink"
         >
-          <Sparkle className="size-4" />
-          Assistant
+          <Sparkle className="size-3.5" />
+          Ask Floor
         </button>
       ) : null}
     </div>
@@ -636,7 +700,7 @@ export function MobileBar({
             <button
               ref={button}
               type="button"
-              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
+              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-ink hover:bg-active"
             />
           }
         >
@@ -648,7 +712,7 @@ export function MobileBar({
           id="main-menu"
           aria-describedby={undefined}
           finalFocus={() => button.current}
-          className="fixed inset-y-0 left-0 z-50 m-0 flex h-full max-h-none w-[300px] max-w-[85vw] flex-col border-0 bg-white px-2.5 pt-2.5 pb-3 shadow-xl outline-none data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left data-closed:fill-mode-forwards"
+          className="fixed inset-y-0 left-0 z-50 m-0 flex h-full max-h-none w-[300px] max-w-[85vw] flex-col border-0 bg-card px-2.5 pt-2.5 pb-3 shadow-xl outline-none data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left data-closed:fill-mode-forwards"
         >
           <DialogTitle className="sr-only">Menu</DialogTitle>
           <OpenMenu
@@ -668,7 +732,7 @@ export function MobileBar({
           {(root ?? project)?.slug.slice(0, 2)}
         </span>
       ) : (
-        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-white">
+        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-card">
           <FloorMark size={22} tone="ink" />
         </span>
       )}
@@ -680,7 +744,7 @@ export function MobileBar({
         <button
           type="button"
           onClick={onAssistant}
-          className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
+          className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-ink hover:bg-active"
         >
           <Sparkle className="size-[18px]" />
           <span className="sr-only">Assistant</span>
@@ -689,7 +753,7 @@ export function MobileBar({
       <button
         type="button"
         onClick={onSearch}
-        className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-ink hover:bg-active"
+        className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-ink hover:bg-active"
       >
         <SearchIcon className="size-[18px]" aria-hidden="true" />
         <span className="sr-only">Search (Ctrl K)</span>

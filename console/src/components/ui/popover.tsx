@@ -40,7 +40,7 @@ function PopoverContent({
       sideOffset={sideOffset}
       anchor={anchor ?? around?.anchor}
       className={cn(
-        'w-72 origin-(--transform-origin) rounded-[18px] border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-hidden data-ending-style:animate-out data-ending-style:fill-mode-forwards data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95',
+        'w-72 origin-(--transform-origin) rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-float outline-hidden data-ending-style:animate-out data-ending-style:fill-mode-forwards data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95',
         className,
       )}
       {...props}

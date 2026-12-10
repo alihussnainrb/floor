@@ -76,7 +76,7 @@ function Rings({ rollout }: { rollout: Rollout }) {
         return (
           <div
             key={ring.ring}
-            className={`rounded-xl border bg-white px-4 py-3.5 ${current ? 'border-accent-border bg-[#F3FAFC]' : 'border-border'}`}
+            className={`rounded-xl border bg-card px-4 py-3.5 ${current ? 'border-accent-border bg-active' : 'border-border'}`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[14px] font-medium text-heading">

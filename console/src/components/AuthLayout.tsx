@@ -75,7 +75,7 @@ export function AuthLayout({
   return (
     <div className="flex min-h-screen flex-wrap gap-4 p-4">
       <section className="flex min-w-0 flex-[3_1_520px] flex-col items-center justify-center gap-[18px] px-1 py-10">
-        <div className="flex w-full max-w-[400px] flex-col gap-5 rounded-[22px] border border-border bg-card p-7">
+        <div className="flex w-full max-w-[400px] flex-col gap-5 rounded-xl border border-border bg-card p-7">
           {logo ? <FloorLogo height={28} /> : null}
           {children}
         </div>

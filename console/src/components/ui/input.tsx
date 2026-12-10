@@ -6,7 +6,7 @@ import type * as React from 'react'
 import { cn } from '@/lib/utils'
 
 const fieldBase =
-  'w-full min-w-0 rounded-md border border-input bg-white px-3 py-[9px] text-heading placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-destructive'
+  'w-full min-w-0 rounded-md border border-input bg-field px-3 py-[8px] text-heading transition-colors placeholder:text-faint hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-destructive'
 
 function Input({ className, ...props }: Omit<React.ComponentProps<typeof InputPrimitive>, 'className'> & { className?: string }) {
   return <InputPrimitive className={cn(fieldBase, className)} {...props} />

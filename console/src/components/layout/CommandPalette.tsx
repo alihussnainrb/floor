@@ -215,7 +215,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         <DialogContent
           aria-describedby={undefined}
           initialFocus={() => input.current}
-          className="fixed top-[12vh] left-1/2 z-50 m-0 w-[calc(100%-2rem)] max-w-[640px] -translate-x-1/2 overflow-hidden rounded-2xl border-0 bg-white p-0 shadow-2xl outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards"
+          className="fixed top-[12vh] left-1/2 z-50 m-0 w-[calc(100%-2rem)] max-w-[640px] -translate-x-1/2 overflow-hidden rounded-2xl border-0 bg-card p-0 shadow-2xl outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards"
         >
           <DialogTitle className="sr-only">Go to anything</DialogTitle>
           <div className="flex items-center gap-2.5 border-b border-divider px-4 py-3">

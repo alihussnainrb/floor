@@ -12,7 +12,7 @@ function Checkbox({
   return (
     <CheckboxPrimitive
       className={cn(
-        'inline-flex size-[18px] shrink-0 cursor-pointer items-center justify-center rounded-[5px] border border-input bg-white text-white transition-colors hover:border-[#A9B2AC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-disabled:cursor-not-allowed data-disabled:opacity-50 data-checked:border-primary data-checked:bg-primary',
+        'inline-flex size-[18px] shrink-0 cursor-pointer items-center justify-center rounded-[5px] border border-input bg-field text-primary-foreground transition-colors hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-disabled:cursor-not-allowed data-disabled:opacity-50 data-checked:border-primary data-checked:bg-primary',
         className,
       )}
       {...props}

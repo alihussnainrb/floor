@@ -77,7 +77,7 @@ function TypeCard({ t, total, selected }: { t: DeviceType; total: number; select
       aria-current={selected ? 'page' : undefined}
       className={cn(
         'flex flex-col gap-2 rounded-2xl border p-4 text-foreground no-underline transition-colors',
-        selected ? 'border-[#B9C4BC] bg-shell' : 'border-border bg-card hover:border-[#C9D1CB]',
+        selected ? 'border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] bg-shell' : 'border-border bg-card hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)]',
       )}
     >
       <span className="flex items-start justify-between gap-2">
@@ -90,7 +90,7 @@ function TypeCard({ t, total, selected }: { t: DeviceType; total: number; select
         <span className="text-[26px] font-medium tracking-[-0.02em] text-heading">{count.format(t.devices)}</span>
         <span className="text-muted-foreground">devices</span>
       </span>
-      <span className="h-1 overflow-hidden rounded-full bg-[#E4E8E4]" aria-hidden="true">
+      <span className="h-1 overflow-hidden rounded-full bg-active" aria-hidden="true">
         <span className="block h-full rounded-full bg-heading" style={{ width: `${share * 100}%` }} />
       </span>
       {t.description ? <span className="text-[14px] text-muted-foreground">{t.description}</span> : null}
@@ -120,7 +120,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
           // clipboard blocked: the text is selectable
         }
       }}
-      className="flex size-7 cursor-pointer items-center justify-center rounded-md bg-white text-muted-foreground hover:text-heading"
+      className="flex size-7 cursor-pointer items-center justify-center rounded-md bg-card text-muted-foreground hover:text-heading"
     >
       {copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
     </button>
@@ -130,7 +130,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 function Diff({ a, b }: { a: string; b: string }) {
   const lines = useMemo(() => lineDiff(a, b), [a, b])
   return (
-    <ScrollArea className="rounded-xl bg-[#F6F8F6] [&>[data-slot=scroll-area-viewport]]:max-h-[420px]">
+    <ScrollArea className="rounded-xl bg-inner [&>[data-slot=scroll-area-viewport]]:max-h-[420px]">
       <pre className="m-0 p-3 font-mono text-[12.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap">
         {lines.map((l, i) => (
           <div
@@ -299,7 +299,7 @@ function EditDialog({
           {problem ? (
             <Alert tone="danger">{problem}</Alert>
           ) : check ? (
-            <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-[#F6F8F6] p-3 text-[14px]">
+            <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-inner p-3 text-[14px]">
               <span className="flex flex-wrap items-center gap-2">
                 <ChangeBadge change={check.change} />
                 <span className="font-mono text-[12.5px] text-muted-foreground">
@@ -515,7 +515,7 @@ function Detail({ kind }: { kind: string }) {
             </span>
           </CardHeader>
           <div className="flex flex-col gap-2 rounded-xl bg-card p-3">
-            <ScrollArea className="rounded-lg bg-[#F6F8F6] [&>[data-slot=scroll-area-viewport]]:max-h-[360px]">
+            <ScrollArea className="rounded-lg bg-inner [&>[data-slot=scroll-area-viewport]]:max-h-[360px]">
               <pre className="m-0 p-3 font-mono text-[12.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap text-heading">
                 {d.source}
               </pre>

@@ -44,7 +44,7 @@ function ActiveAlert({ alert, project }: { alert: Alert; project?: string }) {
   const border =
     alert.state === 'pending' ? 'border-border' : critical ? 'border-destructive-border' : 'border-warning-border'
   return (
-    <div className={`flex flex-wrap items-center gap-3 rounded-xl border bg-white px-4 py-3.5 ${border}`}>
+    <div className={`flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3.5 ${border}`}>
       {alert.state === 'pending' ? (
         <Badge tone="neutral">Pending</Badge>
       ) : (

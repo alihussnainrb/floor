@@ -82,7 +82,7 @@ function Repos({
   }
   return (
     <>
-      <label className="flex h-10 items-center gap-2 rounded-sm border border-input bg-white px-3 text-muted-foreground focus-within:border-brand">
+      <label className="flex h-10 items-center gap-2 rounded-sm border border-input bg-card px-3 text-muted-foreground focus-within:border-brand">
         <SearchIcon className="size-4 shrink-0" aria-hidden="true" />
         <span className="sr-only">Search repositories</span>
         <Input
@@ -117,7 +117,7 @@ function Repos({
                 >
                   <span
                     aria-hidden="true"
-                    className="flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-[#B4BEC6] group-data-checked:border-brand"
+                    className="flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] group-data-checked:border-brand"
                   >
                     <RadioIndicator className="size-2 rounded-full bg-brand" />
                   </span>

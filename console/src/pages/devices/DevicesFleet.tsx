@@ -31,7 +31,7 @@ function Chip({
   children: React.ReactNode
 }) {
   const styles = {
-    plain: 'border-border bg-white text-heading',
+    plain: 'border-border bg-card text-heading',
     success: 'border-success-border bg-success-bg text-success',
     warning: 'border-warning-border bg-warning-bg text-warning',
     brand: 'border-accent-border bg-accent text-accent-foreground',
@@ -52,7 +52,7 @@ function QueueRow({ d }: { d: Device }) {
   // A failed reject shows in its confirm dialog.
   const error = approve.error
   return (
-    <TableRow className={d.claim_code_registered ? '' : 'bg-[#FFFCF5]'}>
+    <TableRow className={d.claim_code_registered ? '' : 'bg-warning-bg'}>
       <TableCell className="py-3">
         <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline hover:text-primary">
           {d.hardware_id}
@@ -125,7 +125,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
   const matched = pending.filter((d) => d.claim_code_registered)
   return (
     <Card aria-labelledby="df-claims" className="overflow-hidden border-accent-border">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-accent-border bg-[#F3FAFC] px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-accent-border bg-active px-5 py-4">
         <div className="flex-[1_1_360px]">
           <h2 id="df-claims" className="m-0 text-base font-medium">
             Waiting to join
@@ -163,7 +163,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
         ) : null}
       </div>
       <Table stackBelow={860} className="text-[14px]">
-        <TableHeader className="bg-white">
+        <TableHeader className="bg-card">
           <tr>
             <TableHead>Device</TableHead>
             <TableHead>Claim code</TableHead>
@@ -295,7 +295,7 @@ export function DevicesFleet() {
             </TableHeader>
             <TableBody>
               {rows.map((d) => (
-                <TableRow key={d.id} className="hover:bg-[#FBFCFC]">
+                <TableRow key={d.id} className="hover:bg-inner">
                   <TableCell>
                     <Link to={paths.device(d.project, d.id)} className="font-mono no-underline">
                       {d.hardware_id}

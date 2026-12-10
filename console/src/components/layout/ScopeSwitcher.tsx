@@ -85,7 +85,7 @@ export function ScopeSwitcher({
         side={side}
         sideOffset={side === 'right' ? 16 : 8}
         collisionPadding={12}
-        className="flex w-[360px] max-w-[calc(100vw-24px)] flex-col gap-0.5 bg-white p-2.5"
+        className="flex w-[360px] max-w-[calc(100vw-24px)] flex-col gap-0.5 bg-card p-2.5"
       >
         <label className="mb-1 flex h-10 items-center gap-2 border-b border-divider px-2.5 text-muted-foreground">
           <SearchIcon className="size-4" aria-hidden="true" />
@@ -163,7 +163,7 @@ export function ScopeSwitcher({
 
 /** The dot for an environment: green for production, amber for any other. */
 export function envDot(environment: string) {
-  return environment === 'production' ? '#12b76a' : '#f79009'
+  return environment === 'production' ? 'var(--success)' : 'var(--warning)'
 }
 
 /**
@@ -193,7 +193,7 @@ export function EnvSwitcher({
         side={side}
         sideOffset={side === 'right' ? 16 : 8}
         collisionPadding={12}
-        className="flex w-[380px] max-w-[calc(100vw-24px)] flex-col gap-0.5 bg-white p-2.5"
+        className="flex w-[380px] max-w-[calc(100vw-24px)] flex-col gap-0.5 bg-card p-2.5"
       >
         <span className="px-3 pt-1.5 pb-1 text-[12px] font-medium tracking-[0.06em] text-muted-foreground uppercase">{root.name}</span>
         {environments.map((e) => {

@@ -4,8 +4,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { AssistantPanel } from '@/components/assistant/AssistantPanel'
 import { type UiHost, useAssistant } from '@/components/assistant/useAssistant'
 import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
-import { FolderTabs } from '@/components/layout/FolderTabs'
-import { CapsuleRail, MobileBar, ScopeCrumb } from '@/components/layout/Sidebar'
+import { MobileBar, PaneHeader, SideNav } from '@/components/layout/Sidebar'
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { UiOutcome } from '@/lib/agent'
@@ -218,7 +217,7 @@ export function AppShell() {
     ) : (
       <main className="flex min-w-0 flex-col gap-6">
         {project?.parent ? (
-          <p className="m-0 rounded-[16px] border border-warning-border bg-warning-bg px-[18px] py-3.5 text-[15px] text-warning-ink">
+          <p className="m-0 rounded-xl border border-warning-border bg-warning-bg px-4 py-3 text-[14px] text-warning-ink">
             <b className="font-medium">This is {project.environment}.</b> It has its own database, devices, files and secrets.
             Nothing here touches production.
           </p>
@@ -232,7 +231,7 @@ export function AppShell() {
     return (
       <div className="flex min-h-screen flex-col">
         <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} onAssistant={withAssistant ? toggleAssistant : undefined} />
-        <div className="m-2 flex-1 rounded-[22px] bg-card px-4 pt-5 pb-10 sm:px-6">{page}</div>
+        <div className="m-2 flex-1 rounded-xl border border-border bg-card px-4 pt-5 pb-10 sm:px-6">{page}</div>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
         {assistantSheet}
       </div>
@@ -240,41 +239,30 @@ export function AppShell() {
   }
 
   return (
-    // The window doesn't scroll: the rail and the assistant stand still and the page column
-    // scrolls in a ScrollArea, so it gets Floor's scrollbar instead of the browser's.
-    <div className="flex h-dvh gap-3 p-3">
-      <CapsuleRail
-        key={slug ?? 'floor'}
-        scope={scope}
-        onSearch={openPalette}
-        assistant={assistantButton}
-      />
-      <div className="flex min-w-0 flex-1 flex-col">
-        {group ? (
-          <FolderTabs label={group.label} items={group.items} current={tab} after={<ScopeCrumb scope={scope} assistant={assistantButton} />} />
-        ) : (
-          <div className="flex">
-            <ScopeCrumb scope={scope} assistant={assistantButton} />
-          </div>
-        )}
-        {/* The panel: borderless and white, so the current tab runs into it. It is the page's
-            scroller: the tabs stay put and the scrollbar runs inside its rounded edge. */}
+    // The window doesn't scroll: the sidebar sits on the ground, the page floats beside it in a
+    // pane with its own header, and scrolls in a ScrollArea so it gets Floor's scrollbar.
+    <div className="flex h-dvh gap-2 p-2">
+      <SideNav key={slug ?? 'floor'} scope={scope} onSearch={openPalette} assistant={assistantButton} />
+      <section
+        aria-label={group ? (tab >= 0 ? group.items[tab].label : group.label) : name}
+        className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-[0_1px_0_rgba(255,255,255,0.02)_inset]"
+      >
+        <PaneHeader scope={scope} group={group} page={tab >= 0 && group ? group.items[tab].label : undefined} assistant={assistantButton} />
         <ScrollArea
           ref={pageScroll}
           className={cn(
-            'min-h-0 flex-1 overflow-hidden rounded-[22px] bg-card',
-            '[&>[data-slot=scroll-area-viewport]]:focus-visible:ring-0 [&>[data-slot=scroll-area-scrollbar]]:py-4 [&>[data-slot=scroll-area-scrollbar]]:pr-1',
-            group && tab === 0 && 'rounded-tl-none',
+            'min-h-0 flex-1',
+            '[&>[data-slot=scroll-area-viewport]]:focus-visible:ring-0 [&>[data-slot=scroll-area-scrollbar]]:py-2 [&>[data-slot=scroll-area-scrollbar]]:pr-0.5',
           )}
         >
-          {/* The page uses the card's width; only long text and forms cap their own. */}
-          <div className="px-7 pt-7 pb-12">{page}</div>
+          {/* The page uses the pane's width; only long text and forms cap their own. */}
+          <div className="mx-auto w-full max-w-[1320px] px-8 pt-7 pb-14">{page}</div>
         </ScrollArea>
-      </div>
+      </section>
       {column ? (
         <aside
           aria-label="Floor assistant"
-          className="flex w-[340px] shrink-0 flex-col rounded-[22px] border border-border bg-card p-[18px]"
+          className="flex w-[360px] shrink-0 flex-col rounded-xl border border-border bg-card p-4"
         >
           <AssistantPanel state={assistant} name={name} accent={accent} path={pathname} title={group ? (tab >= 0 ? group.items[tab].label : group.label) : undefined} onFold={() => setFolded(true)} />
         </aside>

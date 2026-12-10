@@ -69,7 +69,7 @@ function Select({
         id={id}
         aria-label={ariaLabel}
         className={cn(
-          'inline-flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-white px-3 py-2 text-left whitespace-nowrap text-heading data-placeholder:text-muted-foreground hover:border-[#A9B2AC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 data-disabled:cursor-not-allowed data-disabled:opacity-60 data-open:border-brand',
+          'inline-flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-field px-3 py-1.5 text-left whitespace-nowrap text-heading data-placeholder:text-faint hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 data-disabled:cursor-not-allowed data-disabled:opacity-60 data-open:border-brand',
           className,
         )}
       >
@@ -79,7 +79,7 @@ function Select({
       <SelectContent
         alignItemWithTrigger={false}
         sideOffset={4}
-        className="max-h-[min(320px,var(--available-height))] min-w-(--anchor-width) overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-white p-1 shadow-[0_16px_40px_-16px_rgba(30,38,33,0.22)] data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-[side=bottom]:slide-in-from-top-1"
+        className="max-h-[min(320px,var(--available-height))] min-w-(--anchor-width) overflow-x-hidden overflow-y-auto rounded-[10px] border border-border bg-popover p-1 shadow-float data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-[side=bottom]:slide-in-from-top-1"
       >
         {options.map((o) => (
           <SelectItem
@@ -87,7 +87,7 @@ function Select({
             value={key(o.value)}
             label={textOf(o.label) || o.value}
             disabled={o.disabled}
-            className="relative flex cursor-pointer items-center rounded-sm py-2 pr-8 pl-2.5 text-heading outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-[selected]:font-medium"
+            className="relative flex cursor-pointer items-center rounded-md py-1.5 pr-8 pl-2.5 text-heading outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-active data-[selected]:font-medium"
           >
             <SelectItemText>{typeof o.label === 'string' ? o.label : () => o.label}</SelectItemText>
             <SelectItemIndicator className="absolute right-2.5 inline-flex">

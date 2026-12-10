@@ -4,7 +4,7 @@ import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
-const alertVariants = cva('flex flex-wrap items-start gap-3 rounded-xl border px-4 py-3.5', {
+const alertVariants = cva('flex flex-wrap items-start gap-3 rounded-xl border px-4 py-3', {
   variants: {
     tone: {
       warning: 'border-warning-border bg-warning-bg text-warning-ink',
