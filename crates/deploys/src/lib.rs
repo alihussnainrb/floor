@@ -15,6 +15,7 @@ pub mod github;
 pub mod http;
 pub mod idle;
 pub mod oidc;
+pub mod quotas;
 pub mod repos;
 pub mod routing;
 pub mod sites;
@@ -46,6 +47,8 @@ pub struct DeploysConfig {
     pub apps: bool,
     /// Run apps as plain child processes even where systemd is (development and CI only).
     pub unsandboxed_apps: bool,
+    /// What a customer team's apps may take together unless it has limits of its own.
+    pub team_limits: quotas::TeamLimits,
 }
 
 impl Default for DeploysConfig {
@@ -60,6 +63,7 @@ impl Default for DeploysConfig {
             github_jwks_url: None,
             apps: true,
             unsandboxed_apps: false,
+            team_limits: quotas::TeamLimits::default(),
         }
     }
 }

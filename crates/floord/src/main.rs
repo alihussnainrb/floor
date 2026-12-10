@@ -325,6 +325,11 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
                 .unwrap_or_else(|| cfg.server.public_url.clone()),
             apps: cfg.deploys.apps,
             unsandboxed_apps: cfg.deploys.unsandboxed_apps,
+            team_limits: floor_deploys::quotas::TeamLimits {
+                apps: cfg.deploys.team_apps,
+                memory_mb: cfg.deploys.team_memory_mb,
+                cpu: cfg.deploys.team_cpu,
+            },
             ..floor_deploys::DeploysConfig::default()
         },
         identity.clone(),

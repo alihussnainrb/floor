@@ -17,6 +17,9 @@ BindReadOnlyPaths=/var/lib/floor/apps/%i:/app
 BindPaths=-/run/floor/link.sock
 WorkingDirectory=/app
 ExecStart=/bin/sh /app/.floor-run
+# Logs: at most 10,000 lines per 30 s; the rest are dropped (the journal is 1 GB for everything).
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=10000
 SyslogIdentifier=floor-app-%i
 Restart=on-failure
 RestartSec=2
@@ -28,7 +31,9 @@ TasksMax=256
 
 ProtectSystem=strict
 ProtectHome=yes
-PrivateTmp=yes
+# /tmp and /var/tmp in memory (tmpfs), counted in MemoryMax, so an app can't fill the disk.
+# systemd 256+ (Debian 13); older versions ignore it and keep a private /tmp on disk.
+PrivateTmp=disconnected
 PrivateDevices=yes
 NoNewPrivileges=yes
 ProtectKernelTunables=yes
