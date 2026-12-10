@@ -197,6 +197,14 @@ export function App() {
       <Route path="/signin" element={<ProductSignIn />} />
       <Route path="/onboard" element={<Onboard />} />
       <Route
+        path="/cli"
+        element={
+          <RequireAuth>
+            <CliApprove />
+          </RequireAuth>
+        }
+      />
+      <Route
         element={
           <RequireAuth>
             <AppShell />
@@ -216,7 +224,6 @@ export function App() {
           }
         />
         <Route path="settings/tokens" element={<TokensPage />} />
-        <Route path="cli" element={<CliApprove />} />
 
         {/* The admin panel: Floor itself, for its super admins */}
         <Route path="admin" element={<RequireSuperAdmin />}>
