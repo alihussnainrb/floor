@@ -105,6 +105,7 @@ pub fn operator_router(state: IdentityState) -> Router {
         .with_state(state.clone())
         .merge(crate::early_access::operator_router(state.clone()))
         .merge(crate::feature_requests::operator_router(state.clone()))
+        .merge(crate::limiter::operator_router(state.clone()))
         .merge(crate::team::router(state.clone()))
         .merge(crate::cli_login::router(state))
 }
@@ -248,11 +249,13 @@ pub(crate) fn client_address(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Count an attempt from this client address (sign-ins, one-time links).
-pub(crate) fn throttle_address(s: &IdentityState, headers: &HeaderMap) -> Result<()> {
+pub(crate) async fn throttle_address(s: &IdentityState, headers: &HeaderMap) -> Result<()> {
     match client_address(headers) {
-        Some(ip) => s
-            .limiter
-            .begin(&format!("ip:{ip}"), crate::limiter::MAX_PER_ADDRESS),
+        Some(ip) => {
+            s.limiter
+                .begin(&format!("ip:{ip}"), crate::limiter::MAX_PER_ADDRESS)
+                .await
+        }
         None => Ok(()),
     }
 }
@@ -266,9 +269,11 @@ pub(crate) async fn check_password(
     password_plain: String,
 ) -> Result<(String, users::Credentials)> {
     let email = validate::normalize_email(raw_email);
-    throttle_address(s, headers)?;
+    throttle_address(s, headers).await?;
     // Counted before checking, forgiven on success.
-    s.limiter.begin(&email, crate::limiter::MAX_FAILURES)?;
+    s.limiter
+        .begin(&email, crate::limiter::MAX_FAILURES)
+        .await?;
 
     let creds = users::credentials(&s.db, &email).await?;
     let hash = creds.as_ref().and_then(|c| c.password_hash.clone());
@@ -282,10 +287,10 @@ pub(crate) async fn check_password(
         UserStatus::Disabled => return Err(Error::forbidden("this account is disabled")),
         UserStatus::Invited => return Err(Error::Unauthorized),
     }
-    s.limiter.clear(&email);
+    s.limiter.clear(&email).await;
     // A good sign-in doesn't count against the address (an office behind one IP).
     if let Some(ip) = client_address(headers) {
-        s.limiter.release(&format!("ip:{ip}"));
+        s.limiter.release(&format!("ip:{ip}")).await;
     }
     Ok((email, creds))
 }
@@ -416,7 +421,7 @@ async fn link_info(
     headers: HeaderMap,
     Json(body): Json<LinkToken>,
 ) -> Result<Json<LinkInfo>> {
-    throttle_address(&s, &headers)?;
+    throttle_address(&s, &headers).await?;
     Ok(Json(links::info(&s.db, &body.token).await?))
 }
 
@@ -432,7 +437,7 @@ async fn redeem_link(
     headers: HeaderMap,
     Json(r): Json<RedeemLink>,
 ) -> Result<Json<User>> {
-    throttle_address(&s, &headers)?;
+    throttle_address(&s, &headers).await?;
     Ok(Json(links::redeem(&s.db, &r.token, r.body).await?))
 }
 

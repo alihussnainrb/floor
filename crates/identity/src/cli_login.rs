@@ -97,7 +97,8 @@ async fn start(
 ) -> Result<(StatusCode, Json<Started>)> {
     if let Some(ip) = crate::http::client_address(&headers) {
         s.limiter
-            .begin(&format!("cli-start:{ip}"), STARTS_PER_ADDRESS)?;
+            .begin(&format!("cli-start:{ip}"), STARTS_PER_ADDRESS)
+            .await?;
     }
     let host: String = body
         .host
@@ -304,7 +305,7 @@ fn who(p: &Principal) -> Result<(Uuid, String)> {
 /// A waiting sign-in by its code, counting the try.
 async fn waiting(s: &IdentityState, user_id: Uuid, code: &str) -> Result<(Uuid, Info)> {
     let key = format!("cli-code:{user_id}");
-    s.limiter.begin(&key, TRIES)?;
+    s.limiter.begin(&key, TRIES).await?;
     let code = typed(code);
     let row: Option<(Uuid, String, String, OffsetDateTime, OffsetDateTime)> = sqlx::query_as(
         "SELECT id, user_code, host, created_at, expires_at FROM identity.cli_logins
@@ -319,7 +320,7 @@ async fn waiting(s: &IdentityState, user_id: Uuid, code: &str) -> Result<(Uuid, 
             "no CLI sign-in is waiting with that code; check it, or run `floor login` again",
         ));
     };
-    s.limiter.release(&key);
+    s.limiter.release(&key).await;
     Ok((
         id,
         Info {

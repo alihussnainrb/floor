@@ -63,7 +63,7 @@ async fn ask(
     Json(body): Json<Ask>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let received = (StatusCode::ACCEPTED, Json(json!({ "received": true })));
-    throttle_address(&s, &headers)?;
+    throttle_address(&s, &headers).await?;
     if !body.website.trim().is_empty() {
         return Ok(received);
     }
@@ -84,7 +84,8 @@ async fn ask(
     }
     let name: String = body.name.trim().chars().take(100).collect();
     s.limiter
-        .begin(&format!("feature:{email}"), ASKS_PER_EMAIL)?;
+        .begin(&format!("feature:{email}"), ASKS_PER_EMAIL)
+        .await?;
 
     let id = Uuid::now_v7();
     sqlx::query(

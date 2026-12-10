@@ -172,7 +172,7 @@ function allProjectGroups(slug: string, root: string): NavGroup[] {
 /** The admin panel (/admin): Floor itself, for its super admins. */
 export const floorGroups: NavGroup[] = [
   { id: 'home', label: 'Overview', icon: HouseIcon, items: [{ label: 'Overview', to: paths.admin, end: true }] },
-  { id: 'server', label: 'Server', icon: ServerIcon, items: [{ label: 'Server', to: paths.server }] },
+  { id: 'server', label: 'Server', icon: ServerIcon, items: [{ label: 'Server', to: paths.server, end: true }, { label: 'Rate limits', to: paths.rateLimits }] },
   { id: 'gateway', label: 'Gateway', icon: GlobeIcon, items: [{ label: 'Gateway', to: paths.gateway }] },
   {
     id: 'people',

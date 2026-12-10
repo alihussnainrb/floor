@@ -1562,6 +1562,20 @@ export interface FeatureRequestList {
   requests: FeatureRequestRow[]
 }
 
+/** One throttled key, from `/v1/limits`. */
+export interface RateLimit {
+  /** `ip:…`, an email, `ask:…`, `feature:…`, `link:…` or `cli-code:…`. */
+  key: string
+  count: number
+  window_start: string
+  /** Until the window ends (0: it has). */
+  seconds_left: number
+}
+
+export interface RateLimits {
+  limits: RateLimit[]
+}
+
 export const api = {
   ready: () => request<Health>('GET', '/readyz', undefined, { acceptStatus: [503] }),
 
@@ -1651,6 +1665,9 @@ export const api = {
     request<FeatureRequestList>('GET', `/v1/feature-requests${status ? `?status=${enc(status)}` : ''}`),
   setFeatureRequest: (id: string, body: { status: FeatureStatus; note: string }) =>
     request<FeatureRequestRow>('PATCH', `/v1/feature-requests/${enc(id)}`, body),
+  /** The throttles counted now, and resetting one (or all). */
+  rateLimits: () => request<RateLimits>('GET', '/v1/limits'),
+  resetLimits: (key?: string) => request<{ cleared: number }>('POST', '/v1/limits/reset', key ? { key } : {}),
   // The token goes in the body, never the URL.
   onboardInfo: (linkToken: string) =>
     request<OnboardInfo>('POST', '/v1/auth/onboard/info', { token: linkToken }, { anonymous: true }),

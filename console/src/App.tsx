@@ -25,6 +25,7 @@ import { Provisioning } from '@/pages/devices/Provisioning'
 import { Backups } from '@/pages/floor/Backups'
 import { EarlyAccess } from '@/pages/floor/EarlyAccess'
 import { FeatureRequests } from '@/pages/floor/FeatureRequests'
+import { RateLimits } from '@/pages/floor/RateLimits'
 import { PackageDetailPage } from '@/pages/floor/PackageDetail'
 import { Packages } from '@/pages/floor/Packages'
 import { FloorHome } from '@/pages/floor/FloorHome'
@@ -225,6 +226,7 @@ export function App() {
           <Route path="people" element={<People />} />
           <Route path="people/early-access" element={<EarlyAccess />} />
           <Route path="feature-requests" element={<FeatureRequests />} />
+          <Route path="limits" element={<RateLimits />} />
           <Route
             path="people/orgs"
             element={

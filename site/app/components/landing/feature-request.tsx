@@ -44,6 +44,8 @@ export function FeatureRequest() {
         const j = (await r.json().catch(() => null)) as { error?: { message?: string } } | null;
         const msg = j?.error?.message ?? 'That didn’t go through. Try again in a minute.';
         setError(msg.charAt(0).toUpperCase() + msg.slice(1) + (/[.?!]$/.test(msg) ? '' : '.'));
+        // The form stays filled in: bring the error where they can see it.
+        requestAnimationFrame(() => document.getElementById('f-feature-error')?.scrollIntoView({ block: 'center' }));
         return;
       }
       setSent(true);
@@ -113,7 +115,7 @@ export function FeatureRequest() {
               <input tabIndex={-1} autoComplete="off" value={form.website} onChange={set('website')} />
             </label>
             {error ? (
-              <p className="f-access-error" role="alert">
+              <p className="f-access-error" id="f-feature-error" role="alert">
                 {error}
               </p>
             ) : null}

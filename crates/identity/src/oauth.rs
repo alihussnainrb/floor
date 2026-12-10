@@ -246,7 +246,8 @@ async fn register_inner(
     };
     if let Some(ip) = crate::http::client_address(headers) {
         s.limiter
-            .begin(&format!("register:{ip}"), REGISTRATIONS_PER_ADDRESS)?;
+            .begin(&format!("register:{ip}"), REGISTRATIONS_PER_ADDRESS)
+            .await?;
     }
     // Counted and inserted under one lock, so parallel requests can't pass the cap together.
     let mut tx = s.db.begin().await?;

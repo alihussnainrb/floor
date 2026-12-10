@@ -134,7 +134,7 @@ async fn ask(
     Json(body): Json<Ask>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let received = (StatusCode::ACCEPTED, Json(json!({ "received": true })));
-    throttle_address(&s, &headers)?;
+    throttle_address(&s, &headers).await?;
     if !body.website.trim().is_empty() {
         return Ok(received);
     }
@@ -168,7 +168,9 @@ async fn ask(
     } else {
         "unknown"
     };
-    s.limiter.begin(&format!("ask:{email}"), ASKS_PER_EMAIL)?;
+    s.limiter
+        .begin(&format!("ask:{email}"), ASKS_PER_EMAIL)
+        .await?;
 
     // Someone with an account already: the same answer, nothing changes.
     let exists: bool =
@@ -632,7 +634,7 @@ async fn onboard_info(
     headers: HeaderMap,
     Json(body): Json<OnboardToken>,
 ) -> Result<Json<OnboardInfo>> {
-    throttle_address(&s, &headers)?;
+    throttle_address(&s, &headers).await?;
     let row: Option<(String, String, Option<String>, OffsetDateTime)> = sqlx::query_as(
         "SELECT u.email, u.name, q.company, l.expires_at
            FROM identity.links l
@@ -669,7 +671,7 @@ async fn redeem(
     headers: &HeaderMap,
     body: &OnboardToken,
 ) -> Result<(String, LoginResponse)> {
-    throttle_address(s, headers)?;
+    throttle_address(s, headers).await?;
     let mut tx = s.db.begin().await?;
     let row: Option<(Uuid, String)> = sqlx::query_as(
         "UPDATE identity.links l SET used_at = now()

@@ -3943,6 +3943,26 @@ pub struct SetFeatureRequest {
     pub note: String,
 }
 
+// --- rate limits ----------------------------------------------------------------------------
+
+/// One throttled key, as the admin panel lists it (`/v1/limits`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RateLimit {
+    /// `ip:…`, an email, `ask:…`, `feature:…`, `link:…` or `cli-code:…`.
+    pub key: String,
+    /// Attempts counted in the window.
+    pub count: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub window_start: OffsetDateTime,
+    /// Until the window ends (0: it has).
+    pub seconds_left: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RateLimits {
+    pub limits: Vec<RateLimit>,
+}
+
 // --- deploys --------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

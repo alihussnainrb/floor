@@ -150,6 +150,19 @@ export function useSetFeatureRequest() {
   })
 }
 
+/** The throttles counted now (sign-in, asks), and resetting one or all. */
+export function useRateLimits() {
+  return useQuery({ queryKey: ['rate-limits'], queryFn: api.rateLimits })
+}
+
+export function useResetLimits() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (key?: string) => api.resetLimits(key),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['rate-limits'] }),
+  })
+}
+
 export function useDecideRequest() {
   const qc = useQueryClient()
   return useMutation({

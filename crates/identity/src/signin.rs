@@ -310,9 +310,10 @@ async fn email_link(
         ));
     };
     mailer.ready().await?;
-    throttle_address(s, headers)?;
+    throttle_address(s, headers).await?;
     s.limiter
-        .begin(&format!("link:{email}"), LINKS_PER_WINDOW)?;
+        .begin(&format!("link:{email}"), LINKS_PER_WINDOW)
+        .await?;
 
     // Only active operators get one; everyone gets the same answer.
     let creds = users::credentials(&s.db, email).await?;
@@ -400,7 +401,7 @@ async fn redeem_link(
 ) -> Response {
     signed_in(
         async {
-            throttle_address(&s, &headers)?;
+            throttle_address(&s, &headers).await?;
             let row: Option<(Uuid, String)> = sqlx::query_as(
                 "UPDATE identity.links l SET used_at = now()
                    FROM identity.users u
@@ -461,7 +462,8 @@ async fn passkey_options(
     passkeys_on(&s)?;
     if let Some(ip) = crate::http::client_address(&headers) {
         s.limiter
-            .begin(&format!("prompt:{ip}"), PROMPTS_PER_WINDOW)?;
+            .begin(&format!("prompt:{ip}"), PROMPTS_PER_WINDOW)
+            .await?;
     }
     let challenge = random()?;
     put_state(
@@ -509,7 +511,7 @@ async fn passkey_sign_in(
     body: PasskeyLogin,
 ) -> Result<(String, LoginResponse)> {
     passkeys_on(s)?;
-    throttle_address(s, headers)?;
+    throttle_address(s, headers).await?;
     let unb = |v: &str| unb64(v).map_err(Error::invalid);
     let client_data = unb(&body.client_data_json)?;
     let challenge = webauthn::challenge_of(&client_data).map_err(Error::invalid)?;
@@ -554,7 +556,7 @@ async fn passkey_sign_in(
     .execute(&s.db)
     .await?;
     if let Some(ip) = crate::http::client_address(headers) {
-        s.limiter.release(&format!("ip:{ip}"));
+        s.limiter.release(&format!("ip:{ip}")).await;
     }
     let how = format!("Floor console, with the passkey “{name}”");
     let res = open_session(s, headers, user_id, &email, &how, body.remember).await?;
@@ -1056,7 +1058,7 @@ async fn github_finish(
 ) -> Response {
     signed_in(
         async {
-            throttle_address(&s, &headers)?;
+            throttle_address(&s, &headers).await?;
             let Some((Some(user_id), data)) =
                 take_state(&s, "github_done", body.code.as_bytes()).await?
             else {

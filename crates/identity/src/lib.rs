@@ -92,12 +92,12 @@ impl IdentityState {
     pub fn new(db: PgPool, admin: AdminToken, secrets: SecretBox, issuer: &str) -> Self {
         let issuer = issuer.trim_end_matches('/').to_owned();
         Self {
+            limiter: Arc::new(LoginLimiter::new(db.clone())),
             db,
             admin,
             secrets,
             sign_in: Arc::new(signin::SignInConfig::for_issuer(&issuer)),
             issuer,
-            limiter: Arc::default(),
             mailer: None,
             hosted: false,
         }
