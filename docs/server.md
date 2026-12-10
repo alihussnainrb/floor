@@ -193,8 +193,13 @@ Product apps and framework backends run without containers: each deployment is a
 `floor-app@.service` (`deploy/server/systemd/`), which floord starts and stops. A polkit rule
 (`/etc/polkit-1/rules.d/50-floor-apps.rules`) lets the `floor` user manage those units and no
 others, so floord never needs root. The sandbox:
-- a throwaway user per app (`DynamicUser`), the system read-only, no home, a private `/tmp`, no
-  devices, no new privileges, a system-call filter;
+- a throwaway user per app (`DynamicUser`), the system read-only, no home, a private `/tmp` in
+  memory (systemd 256+), no devices, no new privileges, a system-call filter;
+- a firewall (`/etc/floor/floor-apps.nft`, loaded by `floor-apps-firewall.service`): on this
+  machine an app reaches only Postgres, Valkey and DNS, and never port 25 or the cloud's metadata
+  service. If Postgres or Valkey listen on other ports, change them there and run
+  `systemctl reload floor-apps-firewall`;
+- at most 10,000 log lines per 30 s;
 - the app's files read-only at `/app`, and its variables in a file only systemd reads;
 - `MemoryMax` (floor.toml's `memory_mb`), a CPU cap and 256 tasks;
 - the engine's socket, `/run/floor/link.sock`, for framework backends.

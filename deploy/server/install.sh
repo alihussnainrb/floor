@@ -69,6 +69,10 @@ install_floord() {
     # and stop, and no other unit.
     install -m 0644 "$here/systemd/floor-app@.service" /etc/systemd/system/floor-app@.service
     install -m 0644 "$here/systemd/floor-migrate@.service" /etc/systemd/system/floor-migrate@.service
+    # What apps may reach: Postgres, Valkey and DNS on this machine, not floord's internal port,
+    # the broker, MediaMTX, Garage, other apps, port 25 or the cloud's metadata service.
+    install -m 0644 "$here/config/floor-apps.nft" /etc/floor/floor-apps.nft
+    install -m 0644 "$here/systemd/floor-apps-firewall.service" /etc/systemd/system/floor-apps-firewall.service
     install -d -m 0755 /etc/polkit-1/rules.d
     install -m 0644 "$here/config/floor-apps.rules" /etc/polkit-1/rules.d/50-floor-apps.rules
     # The engine: framework backends connect to it at /run/floor/link.sock.
@@ -77,6 +81,8 @@ install_floord() {
             >> /etc/floor/floord.toml
     fi
     systemctl daemon-reload
+    systemctl enable floor-apps-firewall.service >/dev/null
+    systemctl restart floor-apps-firewall.service
 }
 
 # Restart floord and wait for it to answer; put the previous binary back if it doesn't.

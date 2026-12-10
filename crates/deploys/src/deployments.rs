@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::routing::{self, Serve};
-use crate::{DeploysState, apps, github, sites};
+use crate::{DeploysState, apps, github, quotas, sites};
 
 const SELECT: &str =
     "SELECT d.id, p.slug, t.name, t.kind, d.environment, d.pr, d.branch, d.commit_sha,
@@ -324,6 +324,18 @@ pub async fn create(
             kind_str(kind),
             input.target.name
         )));
+    }
+    if kind == DeployKind::App {
+        quotas::check(
+            &s.db,
+            &s.config.team_limits,
+            project_id,
+            &input.target.name,
+            env,
+            input.target.memory_mb.map(i64::from),
+            input.target.cpu,
+        )
+        .await?;
     }
     let settings = json!({
         "spa": input.target.spa,
