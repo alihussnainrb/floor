@@ -122,7 +122,13 @@ export function useHomeName(): string {
 /** Early access is on Floor's own hosted service only; a self-hosted Floor never shows it.
  * `undefined` until floord has said. */
 export function useEarlyAccessOn(enabled = true): boolean | undefined {
-  const q = useQuery({ queryKey: ['early-access-on'], queryFn: api.earlyAccessOn, enabled, staleTime: Infinity, retry: false })
+  // Only Floor's hosted service takes early-access requests: a self-hosted Floor says so in its
+  // console config, and the status call (a 404 there) isn't made at all.
+  const config = useConsoleConfig()
+  const hosted = config.data?.hosted === true
+  const q = useQuery({ queryKey: ['early-access-on'], queryFn: api.earlyAccessOn, enabled: enabled && hosted, staleTime: Infinity, retry: false })
+  if (config.data && !hosted) return false
+  if (config.isError) return false
   return q.isError ? false : q.data
 }
 

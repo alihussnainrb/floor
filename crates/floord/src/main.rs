@@ -415,6 +415,8 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             .smtp_url
             .as_ref()
             .map(|_| cfg.notify.relay.clone()),
+        blob_addr: cfg.data.blob.as_ref().and_then(|b| settings::listen_addr(&b.endpoint)),
+        email_addr: cfg.notify.smtp_url.as_ref().and_then(|u| settings::listen_addr(u.expose())),
         metrics_days: cfg.observability.metrics_days,
         media: cfg.media.is_some().then(|| media.clone()),
         ai: ai.clone(),

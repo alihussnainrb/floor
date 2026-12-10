@@ -6,7 +6,9 @@ import {
   ChevronsUpDownIcon,
   LogOutIcon,
   MenuIcon,
+  MoonIcon,
   SearchIcon,
+  SunIcon,
   UserIcon,
   XIcon,
 } from 'lucide-react'
@@ -27,6 +29,7 @@ import { FLOOR_DOCS } from '@/lib/floor'
 import { type NavGroup, activeGroup } from '@/lib/nav'
 import { paths } from '@/lib/paths'
 import { useAlerts, useHomeName, useMe, usePendingDevices, useSuperAdmin } from '@/lib/queries'
+import { setTheme, useTheme } from '@/lib/theme'
 import { cn, initials } from '@/lib/utils'
 
 // The console's navigation. On a wide screen: a rail of floating capsules down the left (calm
@@ -99,6 +102,7 @@ function Badge({ badge }: { badge: { n: number; label: string } }) {
 
 function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
   const { signOut } = useAuth()
+  const theme = useTheme()
   const me = useMe()
   const env = environmentLabel()
   const who =
@@ -170,6 +174,11 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
             </Link>
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem onSelect={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
+          {theme === 'light' ? <MoonIcon aria-hidden="true" /> : <SunIcon aria-hidden="true" />}
+          {theme === 'light' ? 'Dark theme' : 'Light theme'}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={signOut}>
           <LogOutIcon aria-hidden="true" />
           Sign out
@@ -565,12 +574,13 @@ export function SideNav({
   assistant?: { open: boolean; toggle: () => void }
 }) {
   const look = useLook(scope)
+  const theme = useTheme()
   const badges = useBadges(scope.project)
   const section = scope.project ? 'Project' : scope.groups.some((g) => g.id === 'server') ? 'Admin' : 'Floor'
   return (
     <aside className="flex w-[236px] shrink-0 flex-col gap-2 pt-0.5 pb-0.5">
       <Link to={paths.home} title="Floor, all projects" className="flex h-8 items-center self-start rounded-md px-2.5 no-underline hover:bg-muted">
-        <FloorLogo height={17} tone={document.documentElement.dataset.theme === 'light' ? 'ink' : 'dark'} />
+        <FloorLogo height={17} tone={theme === 'light' ? 'ink' : 'dark'} />
       </Link>
       <div className="flex items-center gap-1 px-1">
         <ScopeButton scope={scope} look={look} />

@@ -1,3 +1,4 @@
+import type * as React from 'react'
 import { SearchIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -160,7 +161,7 @@ function Results({
           return (
             <div key={it.id}>
               {head ? (
-                <div className="px-2.5 pt-2 pb-1 text-[13px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+                <div className="flex h-7 items-end px-2.5 pb-1 text-[12px] font-medium text-faint">
                   {it.group}
                 </div>
               ) : null}
@@ -171,20 +172,18 @@ function Results({
                 onMouseEnter={() => setActive(i)}
                 onClick={() => onPick(it)}
                 className={cn(
-                  'flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2',
-                  i === active ? 'bg-accent' : '',
+                  'flex min-h-10 cursor-pointer items-center justify-between gap-3 rounded-[9px] border px-2.5 py-1.5 transition-colors',
+                  i === active ? 'border-accent-border bg-accent' : 'border-transparent',
                 )}
               >
                 <span className="min-w-0 truncate">
                   <span className="font-medium text-heading">{it.label}</span>
-                  {it.hint ? <span className="text-subtle"> · {it.hint}</span> : null}
+                  {it.hint ? <span className="text-muted-foreground"> · {it.hint}</span> : null}
                 </span>
                 {it.keys ? (
-                  <kbd className="shrink-0 font-mono text-xs text-muted-foreground">{it.keys}</kbd>
+                  <kbd className="shrink-0 rounded-[5px] bg-active px-1.5 py-0.5 font-sans text-[11px] font-medium text-subtle">{it.keys}</kbd>
                 ) : i === active ? (
-                  <span className="shrink-0 font-medium text-accent-foreground" aria-hidden="true">
-                    ↵
-                  </span>
+                  <Key>↵</Key>
                 ) : null}
               </div>
             </div>
@@ -192,6 +191,15 @@ function Results({
         })}
       </div>
     </ScrollArea>
+  )
+}
+
+/** A key, as the command menu shows one. */
+function Key({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd aria-hidden="true" className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[5px] border border-border bg-active px-1 font-sans text-[11px] font-medium text-subtle">
+      {children}
+    </kbd>
   )
 }
 
@@ -211,15 +219,15 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         onOpenChange(o)
       }}
     >
-        <DialogBackdrop className="fixed inset-0 z-50 bg-navy/45 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards" />
+        <DialogBackdrop className="fixed inset-0 z-50 bg-black/55 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards" />
         <DialogContent
           aria-describedby={undefined}
           initialFocus={() => input.current}
-          className="fixed top-[12vh] left-1/2 z-50 m-0 w-[calc(100%-2rem)] max-w-[640px] -translate-x-1/2 overflow-hidden rounded-2xl border-0 bg-card p-0 shadow-2xl outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards"
+          className="fixed top-[12vh] left-1/2 z-50 m-0 w-[calc(100%-2rem)] max-w-[660px] -translate-x-1/2 overflow-hidden rounded-[14px] border border-[color-mix(in_oklab,var(--border)_60%,var(--ink)_10%)] bg-popover p-0 shadow-[var(--float-shadow),0_0_120px_-40px_color-mix(in_oklab,var(--brand)_45%,transparent)] outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards"
         >
           <DialogTitle className="sr-only">Go to anything</DialogTitle>
-          <div className="flex items-center gap-2.5 border-b border-divider px-4 py-3">
-            <SearchIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div className="flex h-14 items-center gap-3 border-b border-divider px-[18px]">
+            <SearchIcon className="size-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
               ref={input}
               value={q}
@@ -230,10 +238,10 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               aria-expanded={activeId !== undefined}
               aria-controls="cp-results"
               aria-activedescendant={activeId}
-              placeholder="Search projects, devices, people…"
-              className="min-w-0 flex-1 border-0 bg-transparent text-base text-heading outline-none"
+              placeholder="Search projects, devices, people, pages…"
+              className="min-w-0 flex-1 border-0 bg-transparent text-[16px] text-heading caret-[var(--brand)] outline-none placeholder:text-faint"
             />
-            <kbd className="rounded-sm border border-border px-1.5 font-mono text-xs text-subtle">Esc</kbd>
+            <kbd className="rounded-[5px] bg-active px-1.5 py-0.5 font-sans text-[11px] font-medium text-subtle">Esc</kbd>
           </div>
           {open ? (
             <Results
@@ -248,12 +256,11 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               }}
             />
           ) : null}
-          <div className="flex flex-wrap gap-3.5 border-t border-divider px-4 py-2.5 text-[13px] text-subtle">
-            <span>↑↓ move</span>
-            <span>↵ open</span>
-            <span>Ctrl K anywhere</span>
-            <span>/ searches the page</span>
-            <span>g then a letter goes to a page</span>
+          <div className="flex h-10 flex-wrap items-center gap-4 border-t border-divider px-[18px] text-[12px] text-faint">
+            <span className="flex items-center gap-1.5"><Key>↵</Key>Open</span>
+            <span className="flex items-center gap-1.5"><Key>↑↓</Key>Move</span>
+            <span className="flex items-center gap-1.5"><Key>/</Key>Search the page</span>
+            <span className="ml-auto flex items-center gap-1.5"><Key>g</Key>then a letter goes to a page</span>
           </div>
         </DialogContent>
     </Dialog>

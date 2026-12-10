@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { EllipsisIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import type * as React from 'react'
 
 import { useConfirm } from '@/components/Confirm'
@@ -38,6 +39,7 @@ import {
   api,
   errorMessage,
 } from '@/lib/api'
+import { paths } from '@/lib/paths'
 import { useDevices } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatDate, formatWhen } from '@/lib/utils'
@@ -77,62 +79,14 @@ function Pill({ tone, children }: { tone: 'plain' | 'green' | 'violet' | 'amber'
   )
 }
 
-// ---- Quarantine ---------------------------------------------------------------------------
+/** What letting a device in needs to know about it: a quarantined device or a pending one. */
+type Admittable = Pick<QuarantinedDevice, 'id' | 'hardware_id' | 'key_fingerprint'> & { cert_issuer?: string | null }
 
-function why(d: QuarantinedDevice): { label: string; tone: 'violet' | 'amber' | 'plain' } {
-  if (d.ca_name) return { label: `Signed by ${d.ca_name}`, tone: 'violet' }
-  if (d.cert_issuer) return { label: "Issuer you don't trust", tone: 'amber' }
-  if (d.claim_code_hint) return { label: 'Claim code', tone: 'plain' }
-  return { label: 'No proof', tone: 'plain' }
-}
-
-function QuarantineRow({ d, groups, first }: { d: QuarantinedDevice; groups: EnrollmentGroup[]; first: boolean }) {
-  const [asking, setAsking] = useState<'admit' | 'reject' | null>(null)
-  const w = why(d)
-  return (
-    <div className={cn('flex flex-wrap items-center justify-between gap-3 py-3.5', !first && 'border-t border-border')}>
-      <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-1">
-        <span className="flex flex-wrap items-center gap-2">
-          <span
-            className={cn('size-2 rounded-full', w.tone === 'violet' ? 'bg-violet' : w.tone === 'amber' ? 'bg-warning' : 'bg-faint')}
-            aria-hidden="true"
-          />
-          <span className="font-mono font-medium break-all text-heading">{d.hardware_id}</span>
-          <Pill tone={w.tone}>{w.label}</Pill>
-        </span>
-        <span className="text-[14px] text-muted-foreground">
-          First seen {formatWhen(d.first_seen_at)}
-          {d.attempts > 1 ? ` · tried ${count.format(d.attempts)} times` : ''}
-          {d.kind ? ` · says it's a ${d.kind}` : ' · reports no device type'}
-        </span>
-        <span className="text-[13px] [overflow-wrap:anywhere] text-subtle">
-          {d.cert_issuer ? (
-            <>
-              Issuer <span className="font-mono">{d.cert_issuer}</span> ·{' '}
-            </>
-          ) : d.claim_code_hint ? (
-            <>
-              Code <span className="font-mono">{d.claim_code_hint}</span> ·{' '}
-            </>
-          ) : null}
-          {d.reason}
-        </span>
-      </div>
-      <span className="flex gap-1.5">
-        <Button size="sm" variant="secondary" onClick={() => setAsking('admit')} aria-label={`Let in ${d.hardware_id}`}>
-          Let in
-        </Button>
-        <Button size="sm" variant="danger-outline" onClick={() => setAsking('reject')} aria-label={`Reject ${d.hardware_id}`}>
-          Reject…
-        </Button>
-      </span>
-      {asking === 'admit' ? <AdmitDialog d={d} groups={groups} onClose={() => setAsking(null)} /> : null}
-      {asking === 'reject' ? <RejectDialog d={d} onClose={() => setAsking(null)} /> : null}
-    </div>
-  )
-}
-
-function AdmitDialog({ d, groups, onClose }: { d: QuarantinedDevice; groups: EnrollmentGroup[]; onClose: () => void }) {
+/**
+ * Letting a device in: compare its key fingerprint, pick the enrollment group it joins. The one
+ * way in, used by Devices › Waiting to join.
+ */
+export function AdmitDialog({ d, groups, onClose }: { d: Admittable; groups: EnrollmentGroup[]; onClose: () => void }) {
   const slug = useProjectSlug() ?? ''
   const [group, setGroup] = useState('none')
   const admit = useProvisioningMutation(
@@ -182,86 +136,6 @@ function AdmitDialog({ d, groups, onClose }: { d: QuarantinedDevice; groups: Enr
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function RejectDialog({ d, onClose }: { d: QuarantinedDevice; onClose: () => void }) {
-  const slug = useProjectSlug() ?? ''
-  const [reason, setReason] = useState('')
-  const reject = useProvisioningMutation(
-    slug,
-    (r: string) => api.rejectDevice(slug, d.id, r),
-    (r) => `${r.hardware_id} rejected; its key is blocked`,
-  )
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-[500px]">
-        <DialogHeader>
-          <DialogTitle>Reject {d.hardware_id}?</DialogTitle>
-          <DialogDescription>
-            Floor blocks its key{d.cert_issuer ? ' and its certificate' : ''} in this project, so it can't ask again. A
-            device that should be here has to come back with a new key.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(e) => {
-            e.preventDefault()
-            reject.mutate(reason, { onSuccess: onClose })
-          }}
-        >
-          <Field label="Why (optional)" htmlFor="rej-reason" hint="Shown in the enrollment log.">
-            <Input
-              id="rej-reason"
-              value={reason}
-              maxLength={300}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="A supplier's test unit"
-            />
-          </Field>
-          {reject.error ? <Alert tone="danger">{errorMessage(reject.error)}</Alert> : null}
-          <DialogFooter>
-            <Button variant="secondary" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="danger" disabled={reject.isPending}>
-              {reject.isPending ? 'Rejecting…' : 'Reject and block'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function Quarantine({ list, groups }: { list: QuarantinedDevice[]; groups: EnrollmentGroup[] }) {
-  return (
-    <section aria-labelledby="pv-q" className="flex flex-col overflow-hidden rounded-xl bg-shell p-[5px]">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[17px] bg-navy px-5 py-4 text-white">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[13px] font-medium text-white/70">Quarantine</span>
-          <h2 id="pv-q" className="m-0 text-[18px] font-medium tracking-[-0.01em] text-white">
-            {list.length === 0
-              ? 'Nobody is waiting'
-              : `${plural(list.length, 'unknown device')} ${list.length === 1 ? 'wants' : 'want'} in`}
-          </h2>
-        </div>
-        <span className="text-[14px] text-white/70">
-          {list.length === 0
-            ? 'A device no enrollment group admits waits here.'
-            : "They can't send data or take commands until you decide."}
-        </span>
-      </div>
-      <div className="flex flex-col rounded-b-[17px] border border-t-0 border-border bg-card px-5 pt-1 pb-4">
-        {list.map((d, i) => (
-          <QuarantineRow key={d.id} d={d} groups={groups} first={i === 0} />
-        ))}
-        <p className={cn('m-0 text-[13px] text-muted-foreground', list.length > 0 ? 'border-t border-border pt-3' : 'pt-3')}>
-          Letting a device in puts it in the enrollment group you pick. Rejecting blocks its key and certificate in this
-          project.
-        </p>
-      </div>
-    </section>
   )
 }
 
@@ -674,11 +548,7 @@ export function Provisioning() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        title={
-          waiting.length
-            ? `${plural(waiting.length, 'device')} ${waiting.length === 1 ? 'is' : 'are'} waiting in quarantine`
-            : 'Provisioning'
-        }
+        title="Provisioning"
         description={`${count.format(enrolled)} enrolled · ${plural(groupList.length, 'enrollment group')} · ${plural(trusted, 'certificate authority', 'certificate authorities')} you trust`}
         actions={
           <Button variant="secondary" onClick={() => setDialog('group')}>
@@ -689,11 +559,19 @@ export function Provisioning() {
       />
       {error ? <Alert tone="danger">{errorMessage(error)}</Alert> : null}
 
-      {quarantine.isPending ? (
-        <p className="m-0 text-muted-foreground">Loading quarantine…</p>
-      ) : (
-        <Quarantine list={waiting} groups={groupList} />
-      )}
+      {waiting.length ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warning-border bg-warning-bg py-1.5 pr-1.5 pl-4">
+          <span className="min-w-0 flex-[1_1_240px] py-1.5 text-ink">
+            {waiting.length === 1 ? 'A device is' : `${plural(waiting.length, 'device')} are`} waiting to join.{' '}
+            <span className="text-warning-ink">You let devices in, or reject them, from the device list.</span>
+          </span>
+          <Button asChild size="sm" variant="secondary">
+            <Link to={`${paths.devices(slug)}?status=pending`} className="no-underline">
+              Review on Devices
+            </Link>
+          </Button>
+        </div>
+      ) : null}
 
       <section aria-labelledby="pv-groups" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

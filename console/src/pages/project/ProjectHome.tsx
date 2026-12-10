@@ -3,7 +3,7 @@ import type * as React from 'react'
 import { Link } from 'react-router'
 
 import { PageHeader } from '@/components/layout/PageHeader'
-import { Card } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import type { Device } from '@/lib/api'
 import { projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
@@ -18,56 +18,136 @@ import {
   useRepos,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { cn, formatWhen } from '@/lib/utils'
+import { cn, formatDate, formatWhen } from '@/lib/utils'
 
-function Tile({
+/** One cell of the stats strip: a label, a number and its unit, and a line under it. */
+function Stat({
   to,
   label,
-  children,
+  value,
+  unit,
   foot,
+  footTone = 'muted',
 }: {
   to: string
   label: string
-  children: React.ReactNode
+  value: React.ReactNode
+  unit?: string
   foot?: React.ReactNode
+  footTone?: 'muted' | 'warning' | 'success' | 'danger'
 }) {
   return (
     <Link
       to={to}
-      className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-card p-[18px] text-foreground no-underline hover:border-accent-border"
+      className="group flex min-w-0 flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 text-foreground no-underline transition-colors hover:bg-[color-mix(in_oklab,var(--ink)_2.5%,transparent)] [&:not(:last-child)]:border-r"
     >
-      <span className="text-[14px] font-medium text-subtle">{label}</span>
-      <span className="text-[22px] font-medium text-ink">{children}</span>
-      {foot ? <span className="text-[14px] text-subtle">{foot}</span> : null}
+      <span className="text-[12.5px] text-muted-foreground">{label}</span>
+      <span className="flex items-baseline gap-1.5">
+        <span className="text-[22px] leading-none font-semibold tracking-[-0.02em] text-ink tabular-nums">{value}</span>
+        {unit ? <span className="text-[12.5px] text-faint">{unit}</span> : null}
+      </span>
+      {foot ? (
+        <span
+          className={cn(
+            'truncate text-[12px]',
+            footTone === 'warning' && 'text-warning',
+            footTone === 'success' && 'text-success',
+            footTone === 'danger' && 'text-destructive',
+            footTone === 'muted' && 'text-faint',
+          )}
+        >
+          {foot}
+        </span>
+      ) : null}
     </Link>
   )
 }
 
-const Small = ({ children }: { children: React.ReactNode }) => (
-  <span className="text-[15px] font-medium text-muted-foreground">{children}</span>
-)
-
-/** A square per device: green online, grey offline, amber waiting to join. */
-function DeviceSquares({ devices }: { devices: Device[] }) {
-  const shown = devices.slice(0, 60)
-  const online = devices.filter((d) => d.status === 'active' && d.online).length
-  const waiting = devices.filter((d) => d.status === 'pending').length
+/**
+ * The fleet at a glance: a tile per device (online, waiting to join, offline), with a legend whose
+ * counts are the same devices the tiles show.
+ */
+function FleetStrip({ slug, devices }: { slug: string; devices: Device[] }) {
+  const online = devices.filter((d) => d.status === 'active' && d.online)
+  const waiting = devices.filter((d) => d.status === 'pending')
+  const offline = devices.filter((d) => d.status === 'active' && !d.online)
+  // Waiting first: they need someone. Then offline, then online.
+  const shown = [...waiting, ...offline, ...online].slice(0, 12)
+  const more = devices.length - shown.length
   return (
-    <span
-      role="img"
-      aria-label={`${online} online, ${devices.length - online - waiting} offline, ${waiting} waiting`}
-      className="flex flex-wrap gap-1"
-    >
-      {shown.map((d) => (
-        <span
-          key={d.id}
-          className="size-3.5 rounded-[4px]"
-          style={{
-            background: d.status === 'pending' ? 'var(--warning)' : d.online ? 'var(--success)' : 'var(--faint)',
-          }}
-        />
-      ))}
-    </span>
+    <section aria-labelledby="ph-fleet" className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 id="ph-fleet" className="m-0 text-[14px] font-medium text-heading">
+          Fleet
+        </h2>
+        <span className="text-faint">
+          {online.length} of {devices.length} online
+        </span>
+        <span className="ml-auto flex gap-3.5 text-[12px] text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="size-2 rounded-full bg-success" />
+            Online {online.length}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="size-2 rounded-full border-[1.5px] border-warning" />
+            Waiting {waiting.length}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="size-2 rounded-full bg-faint" />
+            Offline {offline.length}
+          </span>
+        </span>
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-1.5">
+        {shown.map((d) => {
+          const state = d.status === 'pending' ? 'waiting' : d.online ? 'online' : 'offline'
+          return (
+            <Link
+              key={d.id}
+              to={paths.device(slug, d.id)}
+              className={cn(
+                'flex h-[52px] min-w-0 flex-col justify-between rounded-lg border px-2.5 py-2 no-underline transition-colors',
+                state === 'online' && 'border-success-border bg-success-bg hover:border-success',
+                state === 'waiting' && 'border-warning-border border-dashed bg-transparent hover:border-warning',
+                state === 'offline' && 'border-border bg-muted hover:border-input',
+              )}
+            >
+              <span
+                className={cn(
+                  'truncate font-mono text-[11.5px] font-medium',
+                  state === 'online' && 'text-success',
+                  state === 'waiting' && 'text-warning',
+                  state === 'offline' && 'text-subtle',
+                )}
+              >
+                {d.name || d.hardware_id}
+              </span>
+              <span className="truncate text-[11px] text-faint">
+                {state === 'waiting' ? 'Waiting to join' : state === 'offline' ? 'Offline' : d.firmware_version ? `v${d.firmware_version}` : 'Online'}
+              </span>
+            </Link>
+          )
+        })}
+        {more > 0 ? (
+          <Link
+            to={paths.devices(slug)}
+            className="flex h-[52px] items-center justify-center rounded-lg border border-border text-[12.5px] text-muted-foreground no-underline hover:text-ink"
+          >
+            {more} more
+          </Link>
+        ) : null}
+      </div>
+    </section>
+  )
+}
+
+/** A label and its value, as a property row on the right of a page. */
+function Prop({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-8 items-center gap-3">
+      <span className="w-[104px] shrink-0 text-muted-foreground">{label}</span>
+      <span className="min-w-0 truncate text-foreground">{children}</span>
+    </div>
   )
 }
 
@@ -208,105 +288,162 @@ export function ProjectHome() {
   for (const p of troubled)
     needs.push({ key: p.id, text: `${p.name} failed its last test`, sub: p.check_error ?? undefined, to: paths.providers(slug), action: 'Look' })
 
+  const total = mine.devices.length
+  const summary = [
+    total ? `${total} ${total === 1 ? 'device' : 'devices'}${mine.cameras.length ? ` and ${mine.cameras.length} ${mine.cameras.length === 1 ? 'camera' : 'cameras'}` : ''}.` : 'No devices yet.',
+    needs.length === 0
+      ? 'Everything is running.'
+      : `${needs.length} ${needs.length === 1 ? 'thing needs' : 'things need'} you.`,
+  ].join(' ')
+  const urgent = needs.filter((n) => n.urgent)
+  const rest = needs.filter((n) => !n.urgent)
+
   return (
-    <>
-      <PageHeader
-        title={project ? (project.parent ? `${project.name} · ${project.environment}` : project.name) : slug}
-        description={
-          <span className="flex flex-wrap gap-x-2">
-            {project?.hostnames[0] ? (
-              <a href={`https://${project.hostnames[0]}`} target="_blank" rel="noreferrer" className="font-medium no-underline">
-                {project.hostnames[0]}
-              </a>
-            ) : null}
-            {mine.repo ? <span className="font-mono text-[13px]">{mine.repo.repository}</span> : null}
-          </span>
-        }
-      />
+    <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-7">
+        <PageHeader title={project ? (project.parent ? `${project.name} · ${project.environment}` : project.name) : slug} description={summary} />
 
-      <section aria-label="Live now" className="grid grid-cols-[repeat(auto-fit,minmax(210px,1fr))] gap-3.5">
-        <Tile to={paths.devices(slug)} label="Devices" foot={mine.devices.length ? <DeviceSquares devices={mine.devices} /> : 'None yet'}>
-          {online.length} <Small>of {active.length} online</Small>
-        </Tile>
-        <Tile to={paths.cameras(slug)} label="Cameras" foot={watching ? `${watching} being watched now` : mine.cameras.length ? 'Nobody watching' : 'None yet'}>
-          {live.length} <Small>live</Small>
-        </Tile>
-        <Tile
-          to={paths.providers(slug)}
-          label="Messages"
-          foot={
-            troubled.length
-              ? `${troubled.length} provider${troubled.length === 1 ? '' : 's'} failing`
-              : channels.length
-                ? `Through its own ${channels.map((c) => (c === 'sms' ? 'SMS' : c)).join(', ')} providers`
-                : 'No providers yet'
-          }
-        >
-          {sentToday.length} <Small>sent today</Small>
-        </Tile>
-      </section>
+        {urgent.map((n) => (
+          <div key={n.key} className="flex flex-wrap items-center gap-3 rounded-xl border border-warning-border bg-warning-bg py-1.5 pr-1.5 pl-4">
+            <span aria-hidden="true" className="flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-warning">
+              <span className="size-1.5 rounded-full bg-warning" />
+            </span>
+            <span className="flex min-w-0 flex-[1_1_220px] flex-col py-1.5">
+              <span className="font-medium text-ink">{n.text}</span>
+              {n.sub ? <span className="text-[12.5px] text-warning-ink">{n.sub}</span> : null}
+            </span>
+            <Button asChild size="sm" variant="secondary">
+              <Link to={n.to} className="no-underline">
+                {n.action}
+              </Link>
+            </Button>
+          </div>
+        ))}
 
-      <div className="flex flex-wrap items-start gap-5">
-        <Card aria-labelledby="ph-happening" className="min-w-0 flex-[999_1_520px] px-[22px] pt-2 pb-3">
-          <div className="flex items-center justify-between pt-3 pb-1.5">
-            <h2 id="ph-happening" className="m-0 text-base font-medium text-heading">
-              What&apos;s happening
+        <section aria-label="Live now" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
+          <Stat
+            to={paths.devices(slug)}
+            label="Devices online"
+            value={online.length}
+            unit={`of ${total}`}
+            foot={pending.length ? `${pending.length} waiting to join` : offline.length ? `${offline.length} offline` : total ? 'All connected' : 'None yet'}
+            footTone={pending.length ? 'warning' : offline.length ? 'danger' : 'muted'}
+          />
+          <Stat
+            to={paths.cameras(slug)}
+            label="Cameras"
+            value={live.length}
+            unit="live"
+            foot={watching ? `${watching} being watched now` : mine.cameras.length ? 'Nobody watching' : 'None yet'}
+          />
+          <Stat
+            to={paths.messageLog(slug)}
+            label="Messages"
+            value={sentToday.length}
+            unit="sent today"
+            foot={
+              troubled.length
+                ? `${troubled.length} provider${troubled.length === 1 ? '' : 's'} failing`
+                : channels.length
+                  ? `Through ${channels.map((c) => (c === 'sms' ? 'SMS' : c)).join(', ')}`
+                  : 'No providers yet'
+            }
+            footTone={troubled.length ? 'danger' : 'muted'}
+          />
+          <Stat
+            to={paths.deploys(slug)}
+            label="Deploys"
+            value={mine.deploys.length}
+            unit={mine.deploys.length === 1 ? 'deploy' : 'deploys'}
+            foot={lastProd ? `Last ${formatWhen(lastProd.ready_at ?? lastProd.created_at)}` : mine.repo ? 'Waiting for a push' : 'No repository linked'}
+            footTone={lastProd?.status === 'failed' ? 'danger' : 'muted'}
+          />
+        </section>
+
+        {total ? <FleetStrip slug={slug} devices={mine.devices} /> : null}
+
+        <section aria-labelledby="ph-happening" className="flex flex-col">
+          <div className="flex items-center justify-between pb-1.5">
+            <h2 id="ph-happening" className="m-0 text-[14px] font-medium text-heading">
+              Recent activity
             </h2>
-            <Link to={paths.logs(slug)} className="text-[14px] font-medium no-underline">
+            <Link to={paths.logs(slug)} className="text-[12.5px] text-muted-foreground no-underline hover:text-ink">
               Logs
             </Link>
           </div>
           {happenings.length === 0 ? (
-            <p className="m-0 py-3 text-[14px] text-subtle">Quiet so far. Deploys, devices and messages show up here.</p>
+            <p className="m-0 py-3 text-subtle">Quiet so far. Deploys, devices and messages show up here.</p>
           ) : (
             <ul className="m-0 flex list-none flex-col p-0">
               {happenings.map((h, i) => (
-                <li key={i} className="border-b border-divider last:border-b-0">
-                  <Link to={h.to ?? paths.project(slug)} className="flex items-start gap-3.5 py-3 text-foreground no-underline hover:text-ink">
-                    <span className="min-w-[64px] pt-0.5 font-mono text-xs text-muted-foreground">{formatWhen(h.at)}</span>
+                <li key={i}>
+                  <Link
+                    to={h.to ?? paths.project(slug)}
+                    className="-mx-2 flex min-h-9 items-center gap-3 rounded-md px-2 text-foreground no-underline transition-colors hover:bg-muted"
+                  >
                     <span
                       aria-hidden="true"
-                      className="mt-[5px] size-2.5 shrink-0 rounded-full"
+                      className="size-2 shrink-0 rounded-full"
                       style={{ background: h.tone === 'project' ? color : toneColor[h.tone] }}
                     />
-                    <span className="flex min-w-0 flex-col gap-0.5 text-[15px] text-heading">
-                      <span>{h.text}</span>
-                      {h.sub ? <span className="truncate font-mono text-xs text-subtle">{h.sub}</span> : null}
-                    </span>
+                    <span className="min-w-0 truncate text-heading">{h.text}</span>
+                    {h.sub ? <span className="hidden min-w-0 truncate font-mono text-[12px] text-faint md:inline">{h.sub}</span> : null}
+                    <span className="ml-auto shrink-0 text-[12.5px] text-faint">{formatWhen(h.at)}</span>
                   </Link>
                 </li>
               ))}
             </ul>
           )}
-        </Card>
-
-        <Card aria-labelledby="ph-needs" className="flex flex-[1_1_320px] flex-col gap-3.5 px-[22px] py-5">
-          <h2 id="ph-needs" className="m-0 text-base font-medium text-heading">
-            Needs you
-          </h2>
-          {needs.length === 0 ? (
-            <p className="m-0 text-[14px] text-subtle">Nothing right now.</p>
-          ) : (
-            needs.map((n) => (
-              <div
-                key={n.key}
-                className={cn(
-                  'flex flex-wrap items-center justify-between gap-3',
-                  n.urgent && 'rounded-xl border border-warning-border bg-warning-bg p-3.5',
-                )}
-              >
-                <span className="flex min-w-0 flex-[1_1_180px] flex-col gap-0.5">
-                  <span className={cn('text-[15px] font-medium', n.urgent ? 'text-warning-ink' : 'text-heading')}>{n.text}</span>
-                  {n.sub ? <span className={cn('text-[14px]', n.urgent ? 'text-warning-ink' : 'text-muted-foreground')}>{n.sub}</span> : null}
-                </span>
-                <Link to={n.to} className="text-[14px] font-medium no-underline">
-                  {n.action}
-                </Link>
-              </div>
-            ))
-          )}
-        </Card>
+        </section>
       </div>
-    </>
+
+      <aside aria-label="About this project" className="flex min-w-0 flex-[1_1_260px] flex-col gap-6 lg:max-w-[300px] lg:border-l lg:border-divider lg:pl-8">
+        <div className="flex flex-col">
+          <span className="mb-1.5 text-[12px] font-medium text-faint">Properties</span>
+          <Prop label="Status">
+            <span className="flex items-center gap-2">
+              <span aria-hidden="true" className={cn('size-[7px] rounded-full', mine.alerts.length || lastProd?.status === 'failed' ? 'bg-destructive' : pending.length || offline.length ? 'bg-warning' : 'bg-success')} />
+              {mine.alerts.length || lastProd?.status === 'failed' ? 'Needs attention' : pending.length || offline.length ? 'Waiting on you' : 'Healthy'}
+            </span>
+          </Prop>
+          <Prop label="Environment">{project?.environment ?? 'production'}</Prop>
+          <Prop label="Short name">
+            <span className="font-mono text-[12.5px]">{slug}</span>
+          </Prop>
+          <Prop label="Address">
+            {project?.hostnames[0] ? (
+              <a href={`https://${project.hostnames[0]}`} target="_blank" rel="noreferrer" className="no-underline">
+                {project.hostnames[0]}
+              </a>
+            ) : (
+              <Link to={paths.projectSettings(slug)} className="text-muted-foreground no-underline hover:text-ink">
+                Add one
+              </Link>
+            )}
+          </Prop>
+          <Prop label="Repository">
+            {mine.repo ? (
+              <span className="font-mono text-[12.5px]">{mine.repo.repository}</span>
+            ) : (
+              <Link to={paths.projectSettings(slug)} className="text-muted-foreground no-underline hover:text-ink">
+                Link one
+              </Link>
+            )}
+          </Prop>
+          {project ? <Prop label="Created">{formatDate(project.created_at)}</Prop> : null}
+        </div>
+        {rest.length ? (
+          <div className="flex flex-col gap-1 border-t border-divider pt-5">
+            <span className="mb-1 text-[12px] font-medium text-faint">Also needs you</span>
+            {rest.map((n) => (
+              <Link key={n.key} to={n.to} className="-mx-2 flex flex-col gap-0.5 rounded-md px-2 py-1.5 no-underline hover:bg-muted">
+                <span className="text-heading">{n.text}</span>
+                {n.sub ? <span className="truncate text-[12.5px] text-muted-foreground">{n.sub}</span> : null}
+              </Link>
+            ))}
+          </div>
+        ) : null}
+      </aside>
+    </div>
   )
 }

@@ -199,7 +199,7 @@ function ProjectsCard() {
                     {active.length ? (
                       <>
                         <b>
-                          {online} of {active.length}
+                          {online} of {active.length + waiting}
                         </b>{' '}
                         devices online
                       </>
