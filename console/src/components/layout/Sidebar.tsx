@@ -777,16 +777,21 @@ export function PaneHeader({
   group,
   page,
   assistant,
+  only,
 }: {
   scope: Scope
   group?: NavGroup
   page?: string
   assistant?: { open: boolean; toggle: () => void }
+  /** Beside a list pane that carries the project and section: this page's own name alone. */
+  only?: string
 }) {
   const home = useHomeName()
   const { project } = scope
-  const top = scope.root ?? project
-  const crumbs = [group?.label ?? (top ? 'Home' : home), page && page !== group?.label ? page : undefined].filter(Boolean) as string[]
+  const top = only ? undefined : (scope.root ?? project)
+  const crumbs = only
+    ? [only]
+    : ([group?.label ?? (top ? 'Home' : home), page && page !== group?.label ? page : undefined].filter(Boolean) as string[])
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-divider pr-3 pl-5">
       {top ? (

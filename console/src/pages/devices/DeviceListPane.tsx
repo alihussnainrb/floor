@@ -3,9 +3,10 @@ import { useState } from 'react'
 import { Link, useLocation } from 'react-router'
 
 import { ClaimCodesDialog } from '@/components/devices/ClaimCodesDialog'
+import { ProjectPill } from '@/components/layout/Sidebar'
 import { shortFingerprint, site } from '@/components/devices/shared'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import type { Device } from '@/lib/api'
+import type { Device, Project } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useDevices } from '@/lib/queries'
 import { cn, secondsSince } from '@/lib/utils'
@@ -66,7 +67,7 @@ function Row({ d, state, selected }: { d: Device; state: 'waiting' | 'online' | 
  * The fleet as a list pane beside a device (round 4): grouped by state, filters as pills, the
  * open device marked. Shown on wide screens next to a device's page.
  */
-export function DeviceListPane({ slug }: { slug: string }) {
+export function DeviceListPane({ slug, project }: { slug: string; project?: Project }) {
   const devices = useDevices(true, slug)
   const { pathname } = useLocation()
   const [filter, setFilter] = useState<Filter>('all')
@@ -97,7 +98,15 @@ export function DeviceListPane({ slug }: { slug: string }) {
 
   return (
     <section aria-label="Devices" className="flex w-[380px] shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-divider pr-2.5 pl-4">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-divider pr-2.5 pl-3">
+        {project ? (
+          <>
+            <ProjectPill project={project} />
+            <span aria-hidden="true" className="text-[16px] font-light text-[color-mix(in_oklab,var(--faint)_60%,transparent)]">
+              /
+            </span>
+          </>
+        ) : null}
         <Link to={paths.devices(slug)} className="text-[14px] font-medium text-ink no-underline">
           Devices
         </Link>
