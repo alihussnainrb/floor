@@ -4490,6 +4490,9 @@ pub struct AuthSettings {
     #[serde(default)]
     pub single_session: bool,
     pub invite_days: i32,
+    /// Organizations: on or off, what they're called, roles for new members.
+    #[serde(default)]
+    pub orgs: AuthOrgSettings,
 }
 
 impl Default for AuthSettings {
@@ -4504,6 +4507,7 @@ impl Default for AuthSettings {
             access_minutes: 60,
             single_session: false,
             invite_days: 7,
+            orgs: AuthOrgSettings::default(),
         }
     }
 }
@@ -4513,6 +4517,17 @@ impl Default for AuthSettings {
 pub struct PublicAuthSettings {
     pub methods: AuthMethods,
     pub signup: SignupMode,
+    /// Whether organizations are on, what they're called, and whether people may make them.
+    #[serde(default)]
+    pub orgs: Option<PublicAuthOrgSettings>,
+}
+
+/// What an app's pages need to know about organizations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicAuthOrgSettings {
+    pub noun: AuthOrgNoun,
+    pub allow_create: bool,
+    pub required: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -4548,6 +4563,15 @@ pub struct AuthUser {
     /// `email_password`, `username_password`, `email_code` or `phone_code`.
     #[serde(default)]
     pub last_method: Option<String>,
+    /// Read by the app; written by the backend and the console.
+    #[serde(default)]
+    pub public_metadata: serde_json::Value,
+    /// The person writes it themselves from the app (`PATCH user`): never trust it.
+    #[serde(default)]
+    pub unsafe_metadata: serde_json::Value,
+    /// Only for the backend and the console; absent in the app's answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_metadata: Option<serde_json::Value>,
 }
 
 /// A signed-in session: an access token for the product's API and a refresh token for the next.
@@ -4672,6 +4696,9 @@ pub struct UpdateMe {
     /// Needed to change a password that's set.
     #[serde(default)]
     pub current_password: Option<String>,
+    /// Replaces the person's unsafe metadata (at most 8 KB).
+    #[serde(default)]
+    pub unsafe_metadata: Option<serde_json::Value>,
 }
 
 /// `POST /auth/v1/{project}/logout`.
@@ -4751,6 +4778,13 @@ pub struct UpdateAuthUser {
     pub status: Option<AuthUserStatus>,
     #[serde(default)]
     pub password: Option<String>,
+    /// Each replaces what was there.
+    #[serde(default)]
+    pub public_metadata: Option<serde_json::Value>,
+    #[serde(default)]
+    pub private_metadata: Option<serde_json::Value>,
+    #[serde(default)]
+    pub unsafe_metadata: Option<serde_json::Value>,
 }
 
 /// A page of a project's users.
@@ -4803,4 +4837,469 @@ pub struct AuthEvent {
     pub ip: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
+}
+
+// --- auth organizations: people belong to many, with a role in each ----------------------------
+
+/// What a project calls its organizations, in its own pages and in Floor's messages. The API
+/// always says `orgs`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthOrgNoun {
+    #[default]
+    Organization,
+    Team,
+    Workspace,
+    Company,
+}
+
+impl AuthOrgNoun {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Organization => "organization",
+            Self::Team => "team",
+            Self::Workspace => "workspace",
+            Self::Company => "company",
+        }
+    }
+}
+
+/// How organizations work in a project (part of its Auth settings).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthOrgSettings {
+    /// Off hides organizations from the auth API and its tokens; nothing is deleted.
+    #[serde(default)]
+    pub on: bool,
+    #[serde(default)]
+    pub noun: AuthOrgNoun,
+    /// Signed-in people may make organizations from the app. Off: only the backend and the
+    /// console do.
+    #[serde(default = "yes")]
+    pub allow_create: bool,
+    /// How many one person may make (`None`: no limit).
+    #[serde(default = "five")]
+    pub max_created: Option<i32>,
+    /// Members an organization may have (`None`: no limit). An organization's own
+    /// `max_members` wins.
+    #[serde(default)]
+    pub max_members: Option<i32>,
+    /// The role whoever makes an organization gets. It must manage members and delete the
+    /// organization.
+    #[serde(default = "admin_role")]
+    pub creator_role: String,
+    /// The role invitations start with, and that people joining through a domain get.
+    #[serde(default = "member_role")]
+    pub default_role: String,
+    /// A signed-in person with no active organization must make or choose one: their token
+    /// says `"pending": "choose_org"`.
+    #[serde(default)]
+    pub required: bool,
+    /// Organizations may verify email domains (and invite sign-ups at them).
+    #[serde(default = "yes")]
+    pub domains: bool,
+}
+
+fn five() -> Option<i32> {
+    Some(5)
+}
+
+fn admin_role() -> String {
+    "admin".into()
+}
+
+fn member_role() -> String {
+    "member".into()
+}
+
+impl Default for AuthOrgSettings {
+    fn default() -> Self {
+        Self {
+            on: false,
+            noun: AuthOrgNoun::Organization,
+            allow_create: true,
+            max_created: five(),
+            max_members: None,
+            creator_role: admin_role(),
+            default_role: member_role(),
+            required: false,
+            domains: true,
+        }
+    }
+}
+
+/// One of a project's organizations.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuthOrg {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    /// Read by the app; written by the backend and the console.
+    #[serde(default)]
+    pub public_metadata: serde_json::Value,
+    /// Only for the backend and the console; absent in the app's answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_metadata: Option<serde_json::Value>,
+    #[serde(default)]
+    pub max_members: Option<i32>,
+    pub members: i64,
+    #[serde(default)]
+    pub created_by: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+/// A page of organizations, for the console.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthOrgs {
+    pub orgs: Vec<AuthOrgSummary>,
+    #[serde(default)]
+    pub next: Option<String>,
+    pub total: i64,
+}
+
+/// An organization in the console's list: its counts beside it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuthOrgSummary {
+    #[serde(flatten)]
+    pub org: AuthOrg,
+    /// Up to three of its members who may manage members.
+    pub admins: Vec<AuthMemberUser>,
+    pub domains: Vec<AuthOrgDomain>,
+    pub pending_invitations: i64,
+}
+
+/// The Organizations page's numbers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AuthOrgStats {
+    pub orgs: i64,
+    pub made_this_week: i64,
+    pub memberships: i64,
+    /// People in more than one organization.
+    pub in_several: i64,
+    pub pending_invitations: i64,
+    pub verified_domains: i64,
+    /// Members holding each role.
+    pub roles: Vec<AuthRoleCount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthRoleCount {
+    pub role: String,
+    pub members: i64,
+}
+
+/// `POST …/orgs`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateAuthOrg {
+    pub name: String,
+    /// Made from the name when left out.
+    #[serde(default)]
+    pub slug: Option<String>,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    /// The console's and the backend's: who gets the creator role (none: nobody yet).
+    #[serde(default)]
+    pub owner: Option<Uuid>,
+    #[serde(default)]
+    pub public_metadata: Option<serde_json::Value>,
+    #[serde(default)]
+    pub private_metadata: Option<serde_json::Value>,
+    #[serde(default)]
+    pub max_members: Option<i32>,
+}
+
+/// `PATCH …/orgs/{id}`. Metadata replaces what was there.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateAuthOrg {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub slug: Option<String>,
+    #[serde(
+        default,
+        with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub image_url: Option<Option<String>>,
+    #[serde(default)]
+    pub public_metadata: Option<serde_json::Value>,
+    #[serde(default)]
+    pub private_metadata: Option<serde_json::Value>,
+    #[serde(
+        default,
+        with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_members: Option<Option<i32>>,
+}
+
+/// A person, as an organization's member list shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthMemberUser {
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+}
+
+/// A member of an organization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuthMember {
+    pub user: AuthMemberUser,
+    pub role: String,
+    #[serde(default)]
+    pub public_metadata: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_metadata: Option<serde_json::Value>,
+    /// How they joined: `created` (made it), `invited`, `domain`, `added`.
+    pub joined_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_sign_in_at: Option<OffsetDateTime>,
+    /// The console's: the other organizations they belong to (slugs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_orgs: Vec<String>,
+}
+
+/// One of a person's organizations, with their role and what it allows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuthMembership {
+    pub org: AuthOrg,
+    pub role: String,
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub public_metadata: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_metadata: Option<serde_json::Value>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+/// `POST …/orgs/{id}/members`: add someone who already has an account.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AddAuthMember {
+    pub user_id: Uuid,
+    /// The default role when left out.
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+/// `PATCH …/orgs/{id}/members/{user}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateAuthMember {
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub public_metadata: Option<serde_json::Value>,
+    #[serde(default)]
+    pub private_metadata: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthInvitationStatus {
+    Pending,
+    Accepted,
+    Revoked,
+    Expired,
+}
+
+/// An invitation to an organization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuthOrgInvitation {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    /// The organization's name and slug, for a person's list of invitations.
+    pub org_name: String,
+    pub org_slug: String,
+    pub email: String,
+    pub role: String,
+    pub status: AuthInvitationStatus,
+    /// Who sent it: a user's name, `domain` for an automatic one, or an operator.
+    pub invited_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// `POST …/orgs/{id}/invitations`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InviteAuthMember {
+    pub email: String,
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Where the emailed link goes; one of the project's redirect URLs.
+    #[serde(default)]
+    pub redirect_to: Option<String>,
+    /// Send the email. Off: the answer's `url` is for the caller to pass on.
+    #[serde(default = "yes")]
+    pub send: bool,
+}
+
+/// An invitation just made, with its link (once).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InvitedAuthMember {
+    pub invitation: AuthOrgInvitation,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+/// `POST /auth/v1/{project}/invitations/accept`: an invitation link's token. Signed in, the
+/// caller's email must be the invited one; otherwise the link signs them in (making the account
+/// when there's none, with `password` and `name`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AcceptAuthInvitation {
+    pub token: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// What accepting did: the membership, and a session when the link signed them in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AcceptedAuthInvitation {
+    pub membership: AuthMembership,
+    #[serde(default)]
+    pub session: Option<AuthSession>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthDomainEnrollment {
+    /// Verified only: nothing happens on its own.
+    #[default]
+    Manual,
+    /// People with a confirmed email at the domain get an invitation with the default role.
+    AutoInvite,
+}
+
+/// An organization's email domain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthOrgDomain {
+    pub id: Uuid,
+    pub domain: String,
+    pub enrollment: AuthDomainEnrollment,
+    pub verified: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub verified_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub verified_by: Option<String>,
+}
+
+/// `POST …/orgs/{id}/domains`. From the app, a domain matching the caller's confirmed email
+/// is verified at once; another needs `…/domains/{id}/verify`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AddAuthOrgDomain {
+    pub domain: String,
+    #[serde(default)]
+    pub enrollment: AuthDomainEnrollment,
+    /// The console's: verified by the operator, now.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// `PATCH …/orgs/{id}/domains/{domain}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateAuthOrgDomain {
+    #[serde(default)]
+    pub enrollment: Option<AuthDomainEnrollment>,
+    /// The console's: mark it verified.
+    #[serde(default)]
+    pub verified: Option<bool>,
+}
+
+/// `POST /auth/v1/{project}/orgs/{id}/domains/{domain}/verify`: first an `email` at the
+/// domain (a code goes there), then that `email` with the `code`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VerifyAuthOrgDomain {
+    pub email: String,
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+/// `POST /auth/v1/{project}/session/org`: the session's active organization (`null`: none).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SetActiveAuthOrg {
+    /// An organization's id or slug.
+    #[serde(default)]
+    pub org: Option<String>,
+}
+
+/// A fresh access token for the same session; the refresh token stays as it was.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthAccessToken {
+    pub access_token: String,
+    pub token_type: String,
+    pub expires_in: i64,
+    pub expires_at: i64,
+    #[serde(default)]
+    pub org: Option<AuthMembership>,
+}
+
+/// A role members hold in an organization.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthRole {
+    /// `admin`, `technician`: lower-case, unchangeable.
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub permissions: Vec<String>,
+    /// Members holding it, across organizations.
+    #[serde(default)]
+    pub members: i64,
+    #[serde(default)]
+    pub orgs: i64,
+}
+
+/// `POST …/roles`, `PATCH …/roles/{key}` (`key` ignored there). `permissions` replaces the
+/// role's.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SaveAuthRole {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub permissions: Option<Vec<String>>,
+}
+
+/// A permission: `feature:action` the project defines, or one of Floor's own `sys:…`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthPermission {
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Floor's own (`sys:members:manage`): fixed, can't be removed.
+    pub system: bool,
+}
+
+/// `POST …/permissions`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateAuthPermission {
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// The roles and permissions, for drawing a role picker (`GET /auth/v1/{project}/roles`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthRoles {
+    pub roles: Vec<AuthRole>,
+    pub permissions: Vec<AuthPermission>,
+    pub creator_role: String,
+    pub default_role: String,
 }

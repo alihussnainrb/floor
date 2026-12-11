@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **New:** organizations on `FloorAuth` (when the project turns them on): `orgs`, `createOrg`,
+  `getOrg`, `updateOrg`, `deleteOrg`, `setActiveOrg` (a new access token, the refresh token
+  kept), `activeOrg` and `has({ permission | role })` from the token, `needsOrg`, `members`,
+  `updateMember`, `removeMember`, `leaveOrg`, `invitations`, `invite`, `revokeInvitation`,
+  `myInvitations`, `acceptInvitation`, `acceptOrgInvitation` for an emailed link
+  (`handleLink` returns `type: 'org_invite'`), `domains`, `addDomain`, `updateDomain`,
+  `removeDomain`, `verifyDomain` and `roles`. `updateUser` takes `unsafeMetadata`, and users
+  carry `public_metadata` and `unsafe_metadata`.
+
 ## 0.4.2 (2026-12-05)
 
 - Published from this repository's GitHub workflow with npm provenance, and `package.json`

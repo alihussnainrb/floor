@@ -281,7 +281,10 @@ impl FloorServices {
                     .map_err(msg)?;
                 Ok(Reply::Text(v))
             }
-            Call::VerifyUser { token } => self.verify_user(who, &token).await.map(Reply::User),
+            Call::VerifyUser { token } => self
+                .verify_user(who, &token)
+                .await
+                .map(|u| Reply::User(Box::new(u))),
             Call::Notify { json } => {
                 let notify = self.notify.as_ref().ok_or("messages aren't available")?;
                 let body: SendMessage = input(&json, "the message")?;
@@ -612,6 +615,16 @@ impl FloorServices {
             email: text("email"),
             name: text("name"),
             expires_at,
+            org_id: text("org_id"),
+            org_role: text("org_role"),
+            org_permissions: claims["org_permissions"]
+                .as_array()
+                .map(|r| {
+                    r.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
 }

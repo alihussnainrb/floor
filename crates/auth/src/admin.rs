@@ -45,6 +45,7 @@ pub fn operator_router(s: AuthState) -> Router {
             put(set_redirect_urls),
         )
         .route("/projects/{slug}/auth/events", get(events))
+        .merge(crate::org_admin::routes())
         .with_state(s)
 }
 
@@ -148,7 +149,7 @@ async fn get_user(
     Path((slug, id)): Path<(String, Uuid)>,
 ) -> Result<Json<AuthUser>> {
     let p = crate::project(&s.db, &slug).await?;
-    Ok(Json(users::by_id(&s.db, p.id, id).await?.user()))
+    Ok(Json(users::by_id(&s.db, p.id, id).await?.full()))
 }
 
 /// Changes a user; disabling ends their sessions.
@@ -195,6 +196,16 @@ pub async fn update(
         }
         None => None,
     };
+    for m in [
+        &body.public_metadata,
+        &body.private_metadata,
+        &body.unsafe_metadata,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        crate::orgs::metadata(m)?;
+    }
     sqlx::query(
         "UPDATE auth.users SET
             name = coalesce($3, name),
@@ -203,6 +214,9 @@ pub async fn update(
             status = coalesce($8, status),
             password_hash = coalesce($9, password_hash),
             locked_until = CASE WHEN $9 IS NOT NULL THEN NULL ELSE locked_until END,
+            public_metadata = coalesce($10, public_metadata),
+            private_metadata = coalesce($11, private_metadata),
+            unsafe_metadata = coalesce($12, unsafe_metadata),
             updated_at = now()
           WHERE project_id = $1 AND id = $2",
     )
@@ -215,6 +229,9 @@ pub async fn update(
     .bind(org.flatten())
     .bind(status)
     .bind(hash.as_ref())
+    .bind(body.public_metadata.clone().map(sqlx::types::Json))
+    .bind(body.private_metadata.clone().map(sqlx::types::Json))
+    .bind(body.unsafe_metadata.clone().map(sqlx::types::Json))
     .execute(&s.db)
     .await?;
     // Taking the role away ends their sessions too: their access tokens carry it.
@@ -237,7 +254,7 @@ pub async fn update(
     {
         crate::event(&s.db, p.id, Some(id), st, actor, None).await;
     }
-    Ok(users::by_id(&s.db, p.id, id).await?.user())
+    Ok(users::by_id(&s.db, p.id, id).await?.full())
 }
 
 async fn update_user(
