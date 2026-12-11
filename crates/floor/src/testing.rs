@@ -56,16 +56,260 @@ pub struct FakeFloor {
     answers: Mutex<std::collections::VecDeque<String>>,
     ocr_text: Mutex<String>,
     next: AtomicU64,
+    blobs: Mutex<HashMap<String, (Vec<u8>, Option<String>)>>,
+    /// Locks held: name → (token, until).
+    locks: Mutex<HashMap<String, (i64, std::time::Instant)>>,
+    lock_tokens: AtomicU64,
+    /// Rate-limit hits: key → (when, cost).
+    hits: Mutex<HashMap<String, Vec<(std::time::Instant, u64)>>>,
+    subs: Mutex<Vec<FakeSub>>,
+}
+
+struct FakeSub {
+    channels: Vec<String>,
+    org: Option<String>,
+    tx: tokio::sync::mpsc::Sender<crate::link::RealtimeMessage>,
+}
+
+impl FakeFloor {
+    /// Hands a realtime message to the backend's subscriptions that want it.
+    fn fan_out(&self, channel: &str, org: Option<&str>, json: &str) -> u32 {
+        let mut subs = self.subs.lock().unwrap();
+        subs.retain(|s| !s.tx.is_closed());
+        let mut n = 0;
+        for s in subs.iter() {
+            let wanted = s.channels.iter().any(|c| {
+                c == channel
+                    || c.strip_prefix("mqtt:").is_some_and(|f| {
+                        channel
+                            .strip_prefix("mqtt:")
+                            .is_some_and(|t| crate::runtime::topic_matches(f, t))
+                    })
+            });
+            let org_ok = match (&s.org, org) {
+                (Some(want), Some(got)) => want == got,
+                _ => true,
+            };
+            if wanted
+                && org_ok
+                && s.tx
+                    .try_send(crate::link::RealtimeMessage {
+                        channel: channel.to_owned(),
+                        json: json.to_owned(),
+                        at: 0,
+                    })
+                    .is_ok()
+            {
+                n += 1;
+            }
+        }
+        n
+    }
 }
 
 impl FloorApi for FakeFloor {
+    fn subscribe(
+        &self,
+        channels: Vec<String>,
+        org: Option<String>,
+    ) -> BoxFuture<Result<tokio::sync::mpsc::Receiver<crate::link::RealtimeMessage>, String>> {
+        let r = if self.unreachable.load(Ordering::Relaxed) {
+            Err("Floor is unreachable (the test said so)".to_owned())
+        } else {
+            let (tx, rx) = tokio::sync::mpsc::channel(crate::link::SUB_BUFFER);
+            self.subs.lock().unwrap().push(FakeSub { channels, org, tx });
+            Ok(rx)
+        };
+        Box::pin(async move { r })
+    }
+
     fn call(&self, call: Call) -> BoxFuture<Result<Reply, String>> {
         let n = self.next.fetch_add(1, Ordering::Relaxed);
         if self.unreachable.load(Ordering::Relaxed) {
             return Box::pin(async { Err("Floor is unreachable (the test said so)".to_owned()) });
         }
         let reply = match &call {
-            Call::RealtimePublish { .. } => Ok(Reply::Delivered(1)),
+            Call::RealtimePublish { channel, json } => {
+                self.fan_out(channel, None, json);
+                Ok(Reply::Delivered(1))
+            }
+            Call::RealtimePublishIn { channel, org, json } => {
+                self.fan_out(channel, Some(org), json);
+                Ok(Reply::Delivered(1))
+            }
+            Call::BlobGet { key } => Ok(match self.blobs.lock().unwrap().get(key) {
+                Some((body, ct)) => Reply::Blob {
+                    body: body.clone(),
+                    content_type: ct.clone(),
+                    etag: Some(format!("\"{}\"", fingerprint(&String::from_utf8_lossy(body)))),
+                },
+                None => Reply::Value(None),
+            }),
+            Call::BlobPut {
+                key,
+                body,
+                content_type,
+            } => {
+                if body.len() > 3 << 20 {
+                    Err("invalid: small objects are at most 3 MiB; upload bigger ones with a signed URL".into())
+                } else {
+                    self.blobs
+                        .lock()
+                        .unwrap()
+                        .insert(key.clone(), (body.clone(), content_type.clone()));
+                    Ok(Reply::Done)
+                }
+            }
+            Call::BlobHead { key } => Ok(Reply::Json(
+                match self.blobs.lock().unwrap().get(key) {
+                    Some((body, ct)) => serde_json::json!({
+                        "size": body.len(), "content_type": ct,
+                        "etag": format!("\"{}\"", fingerprint(&String::from_utf8_lossy(body))),
+                    }),
+                    None => serde_json::Value::Null,
+                }
+                .to_string(),
+            )),
+            Call::KvSetNx { key, value, .. } => {
+                let mut kv = self.kv.lock().unwrap();
+                let absent = !kv.contains_key(key);
+                if absent {
+                    kv.insert(key.clone(), value.clone());
+                }
+                Ok(Reply::Flag(absent))
+            }
+            Call::KvCas {
+                key,
+                expected,
+                value,
+                ..
+            } => {
+                let mut kv = self.kv.lock().unwrap();
+                let matches = kv.get(key) == Some(expected);
+                if matches {
+                    match value {
+                        Some(v) => kv.insert(key.clone(), v.clone()),
+                        None => kv.remove(key),
+                    };
+                }
+                Ok(Reply::Flag(matches))
+            }
+            Call::KvIncr { key, by, .. } => {
+                let mut kv = self.kv.lock().unwrap();
+                let now = match kv.get(key) {
+                    None => Ok(0),
+                    Some(v) => std::str::from_utf8(v)
+                        .ok()
+                        .and_then(|t| t.trim().parse::<i64>().ok())
+                        .ok_or_else(|| format!("conflict: {key} isn't an integer")),
+                };
+                match now.and_then(|n| {
+                    n.checked_add(*by)
+                        .ok_or_else(|| format!("conflict: {key} would overflow"))
+                }) {
+                    Ok(n) => {
+                        kv.insert(key.clone(), n.to_string().into_bytes());
+                        Ok(Reply::Number(n))
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            Call::Lock { name, ttl_ms, .. } => {
+                // The fake doesn't wait: a held lock is refused at once.
+                let now = std::time::Instant::now();
+                let mut locks = self.locks.lock().unwrap();
+                match locks.get(name) {
+                    Some((_, until)) if *until > now => Ok(Reply::Lock(None)),
+                    _ => {
+                        let token = self.lock_tokens.fetch_add(1, Ordering::Relaxed) as i64 + 1;
+                        locks.insert(
+                            name.clone(),
+                            (token, now + std::time::Duration::from_millis(*ttl_ms)),
+                        );
+                        Ok(Reply::Lock(Some(token)))
+                    }
+                }
+            }
+            Call::LockRenew {
+                name,
+                token,
+                ttl_ms,
+            } => {
+                let now = std::time::Instant::now();
+                let mut locks = self.locks.lock().unwrap();
+                Ok(Reply::Flag(match locks.get_mut(name) {
+                    Some((t, until)) if t == token && *until > now => {
+                        *until = now + std::time::Duration::from_millis(*ttl_ms);
+                        true
+                    }
+                    _ => false,
+                }))
+            }
+            Call::Unlock { name, token } => {
+                let mut locks = self.locks.lock().unwrap();
+                let held = locks.get(name).is_some_and(|(t, _)| t == token);
+                if held {
+                    locks.remove(name);
+                }
+                Ok(Reply::Flag(held))
+            }
+            Call::RateLimit {
+                key,
+                limit,
+                window_ms,
+                cost,
+            } => {
+                let now = std::time::Instant::now();
+                let window = std::time::Duration::from_millis(*window_ms);
+                let mut hits = self.hits.lock().unwrap();
+                let h = hits.entry(key.clone()).or_default();
+                h.retain(|(at, _)| now.duration_since(*at) < window);
+                let used: u64 = h.iter().map(|(_, c)| c).sum();
+                let allowed = used + cost <= *limit;
+                if allowed {
+                    h.push((now, *cost));
+                }
+                let retry = if allowed {
+                    0
+                } else {
+                    h.first().map_or(0, |(at, _)| {
+                        window.saturating_sub(now.duration_since(*at)).as_millis() as u64
+                    })
+                };
+                Ok(Reply::Json(
+                    serde_json::json!({
+                        "allowed": allowed,
+                        "remaining": limit.saturating_sub(used + if allowed { *cost } else { 0 }),
+                        "retry_after_ms": retry, "limit": limit,
+                    })
+                    .to_string(),
+                ))
+            }
+            Call::Subscribe { .. } | Call::Unsubscribe { .. } => {
+                Err("subscriptions go through FloorApi::subscribe".into())
+            }
+            Call::DeviceSetOrg { device, org } => match self.devices.lock().unwrap().get_mut(device) {
+                Some(d) => {
+                    d["org_id"] = org.clone().into();
+                    d["org"] = org.clone().into();
+                    Ok(Reply::Json(d.to_string()))
+                }
+                None => Err(format!(
+                    "not_found: no device {device:?} in project {PROJECT:?}"
+                )),
+            },
+            Call::DeviceListIn { status, org } => {
+                let devices = self.devices.lock().unwrap();
+                let mut list: Vec<_> = devices
+                    .values()
+                    .filter(|d| d["org_id"] == org.as_str() || d["org"] == org.as_str())
+                    .filter(|d| status.as_deref().is_none_or(|s| d["status"] == s))
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|d| d["hardware_id"].as_str().unwrap_or_default().to_owned());
+                Ok(Reply::Json(serde_json::Value::from(list).to_string()))
+            }
+            Call::Audit { .. } => Ok(Reply::Done),
             Call::MqttPublish { .. } => Ok(Reply::Done),
             Call::DeviceCommand { .. } => Ok(Reply::Command {
                 id: format!("cmd-{n}"),
@@ -582,6 +826,11 @@ impl TestApp {
         }
     }
 
+    /// A Cx as a trigger handler gets one (no caller), for calling Floor from a test.
+    pub fn cx(&self) -> crate::Cx {
+        self.rt.cx(None)
+    }
+
     /// The test database.
     pub fn db(&self) -> &PgPool {
         &self.db.as_ref().expect("this test has no database").0
@@ -1010,6 +1259,79 @@ impl TestApp {
             .await
     }
 
+    /// A batch of MQTT messages for the `#[mqtt(…, batch = …)]` handler of `filter` (inside the
+    /// project: `+/telemetry`): each (topic inside the project, JSON body).
+    pub async fn mqtt_batch(
+        &self,
+        filter: &str,
+        messages: &[(&str, serde_json::Value)],
+    ) -> Result<(), String> {
+        let abs = |t: &str| {
+            if t.starts_with(&format!("{PROJECT}/")) {
+                t.to_owned()
+            } else {
+                format!("{PROJECT}/{t}")
+            }
+        };
+        self.rt
+            .trigger(Trigger::MqttBatch {
+                filter: abs(filter),
+                messages: messages
+                    .iter()
+                    .map(|(t, v)| crate::link::MqttMessage {
+                        topic: abs(t),
+                        payload: serde_json::to_vec(v).unwrap(),
+                        retain: false,
+                    })
+                    .collect(),
+            })
+            .await
+    }
+
+    /// A realtime message on `channel` (`devices`, `app:alerts`, `mqtt:test/dev-1/health`), as
+    /// Floor would hand it to the backend's subscriptions; `org` is the organization it's in.
+    /// How many subscriptions got it.
+    pub fn realtime(&self, channel: &str, org: Option<&str>, data: serde_json::Value) -> u32 {
+        self.floor.fan_out(channel, org, &data.to_string())
+    }
+
+    /// Puts a device (added with [`add_device`](Self::add_device)) in an organization.
+    pub fn set_device_org(&self, hardware_id: &str, org: &str) {
+        if let Some(d) = self.floor.devices.lock().unwrap().get_mut(hardware_id) {
+            d["org_id"] = org.into();
+            d["org"] = org.into();
+        }
+    }
+
+    /// What the backend wrote to the audit log, in order.
+    pub fn audited(&self) -> Vec<crate::link::AuditEntry> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Audit { json } => serde_json::from_str(&json).ok(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A small object the backend wrote with `cx.blob_put`, or one to read: (body, type).
+    pub fn blob(&self, key: &str) -> Option<(Vec<u8>, Option<String>)> {
+        self.floor.blobs.lock().unwrap().get(key).cloned()
+    }
+
+    pub fn put_blob(&self, key: &str, body: &[u8], content_type: Option<&str>) {
+        self.floor
+            .blobs
+            .lock()
+            .unwrap()
+            .insert(key.into(), (body.to_vec(), content_type.map(str::to_owned)));
+    }
+
+    /// A value in the fake KV store.
+    pub fn kv(&self, key: &str) -> Option<Vec<u8>> {
+        self.floor.kv.lock().unwrap().get(key).cloned()
+    }
+
     /// Everything the backend asked of Floor, in order.
     pub fn calls(&self) -> Vec<Call> {
         self.floor.calls.lock().unwrap().clone()
@@ -1031,7 +1353,8 @@ impl TestApp {
         self.calls()
             .into_iter()
             .filter_map(|c| match c {
-                Call::RealtimePublish { channel, json } => {
+                Call::RealtimePublish { channel, json }
+                | Call::RealtimePublishIn { channel, json, .. } => {
                     Some((channel, serde_json::from_str(&json).unwrap_or_default()))
                 }
                 _ => None,

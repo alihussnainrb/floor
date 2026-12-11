@@ -20,6 +20,8 @@ pub enum Error {
     Internal(anyhow::Error),
     /// A device's token request refused: 401 or 403, by why.
     Device(DeviceRefusal),
+    /// 429 with `Retry-After` (a rate limit, [`crate::cx::RateLimit::check`]).
+    TooManyRequests { retry_after_secs: u64 },
 }
 
 /// Why Floor gave a device no token (`cx.device_token`).
@@ -91,6 +93,7 @@ impl Error {
             Self::Floor(_) => 502,
             Self::Internal(_) => 500,
             Self::Device(r) => r.status(),
+            Self::TooManyRequests { .. } => 429,
         }
     }
 }
@@ -106,6 +109,9 @@ impl fmt::Display for Error {
             | Self::Floor(m) => f.write_str(m),
             Self::Internal(e) => write!(f, "{e:#}"),
             Self::Device(r) => f.write_str(r.message()),
+            Self::TooManyRequests { retry_after_secs } => {
+                write!(f, "too many requests; try again in {retry_after_secs} s")
+            }
         }
     }
 }

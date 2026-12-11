@@ -30,6 +30,8 @@ pub(crate) struct Runtime {
     /// WebSocket paths: the index in `app.sockets`.
     sockets: matchit::Router<usize>,
     users: UserCache,
+    /// `#[after]` hooks running now, at most [`crate::hooks::AFTER_IN_FLIGHT`].
+    after_permits: Arc<tokio::sync::Semaphore>,
 }
 
 /// Checked tokens by their hash: who, and until when to believe it.
@@ -80,13 +82,23 @@ impl Runtime {
             endpoints,
             sockets,
             users: Mutex::default(),
+            after_permits: Arc::new(tokio::sync::Semaphore::new(crate::hooks::AFTER_IN_FLIGHT)),
         })
     }
 
     pub fn cx(&self, user: Option<Arc<User>>) -> Cx {
+        self.cx_in(user, String::new())
+    }
+
+    /// A Cx for one request, with its id.
+    pub fn cx_in(&self, user: Option<Arc<User>>, request_id: String) -> Cx {
         Cx {
             shared: self.shared.clone(),
             user,
+            scope: Arc::new(crate::cx::Scope {
+                request_id,
+                ..Default::default()
+            }),
         }
     }
 
@@ -190,15 +202,49 @@ impl Runtime {
             return body_too_large(route.limits.body());
         }
 
-        let user = match self.caller(&headers).await {
-            Ok(u) => u,
-            Err(e) if route.auth != Auth::Public => return e.into_response(),
-            Err(_) => None,
+        let request_id = crate::hooks::request_id(&headers);
+        let started = Instant::now();
+        // A refusal (who's calling, or whether they may) still goes through audit and the
+        // after-hooks: they're what a security log wants most.
+        let (user, refused) = match self.caller(&headers).await {
+            Ok(u) => (u, None),
+            Err(e) if route.auth != Auth::Public => (None, Some(e)),
+            Err(_) => (None, None),
         };
-        if let Err(e) = self.authorize(route.auth, &user) {
-            return e.into_response();
-        }
+        let refused = refused.or_else(|| {
+            self.authorize(route.auth, &user)
+                .and_then(|()| org_rule(route.flags.org, &user))
+                .err()
+        });
 
+        let cx = self.cx_in(user, request_id.clone());
+        let before: Vec<crate::hooks::BeforeFn> = self
+            .app
+            .before
+            .iter()
+            .filter(|h| h.covers(path))
+            .map(|h| h.run.clone())
+            .collect();
+        let after: Vec<crate::hooks::AfterFn> = self
+            .app
+            .after
+            .iter()
+            .filter(|h| h.covers(path))
+            .map(|h| h.run.clone())
+            .collect();
+        let info = (!before.is_empty() || !after.is_empty()).then(|| crate::hooks::RequestInfo {
+            method: method.clone(),
+            path: path.to_owned(),
+            route: route.path,
+            query: query.to_owned(),
+            headers: headers.clone(),
+            auth: route.auth,
+            websocket: false,
+        });
+        let audit = route
+            .flags
+            .audit
+            .then(|| format!("{} {}", method, route.path));
         let req = Request {
             method,
             path: path.to_owned(),
@@ -207,12 +253,26 @@ impl Runtime {
             params,
             body,
         };
-        let fut = (route.handler)(self.cx(user), req);
+        let handler = route.handler.clone();
+        let (hcx, hinfo) = (cx.clone(), info.clone());
+        let fut = async move {
+            if let Some(e) = refused {
+                return e.into_response();
+            }
+            if let Some(info) = hinfo {
+                for b in before {
+                    if let Err(e) = b(hcx.clone(), info.clone()).await {
+                        return e.into_response();
+                    }
+                }
+            }
+            handler(hcx, req).await
+        };
         // On its own task, so a panic is a 500, not the backend gone; past its time, a 504.
         let limit = route.limits.timeout();
         let task = tokio::spawn(fut);
         let abort = task.abort_handle();
-        match tokio::time::timeout(limit, task).await {
+        let r = match tokio::time::timeout(limit, task).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
                 tracing::error!(path, error = %e, "a handler panicked");
@@ -226,7 +286,62 @@ impl Runtime {
                     &serde_json::json!({ "error": format!("this took longer than {} s", limit.as_secs()) }),
                 )
             }
+        };
+        if let Some(action) = audit {
+            // Awaited (briefly), so an audited action's entry isn't lost to a busy backend.
+            let entry = crate::link::AuditEntry {
+                action,
+                target: Some(path.to_owned()),
+                status: Some(r.status),
+                ..Default::default()
+            };
+            match tokio::time::timeout(Duration::from_secs(2), cx.write_audit(entry)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => tracing::warn!(path, error = %e, "writing the audit entry failed"),
+                Err(_) => tracing::warn!(path, "writing the audit entry took over 2 s; skipped"),
+            }
         }
+        if let Some(info) = info
+            && !after.is_empty()
+        {
+            self.run_after(cx, info, r.status, started.elapsed(), after);
+        }
+        if r.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("x-request-id")) {
+            r
+        } else {
+            r.header("x-request-id", &request_id)
+        }
+    }
+
+    /// `#[after]` hooks, off the request's path; skipped when too many are running.
+    fn run_after(
+        &self,
+        cx: Cx,
+        info: crate::hooks::RequestInfo,
+        status: u16,
+        duration: Duration,
+        hooks: Vec<crate::hooks::AfterFn>,
+    ) {
+        let Ok(permit) = self.after_permits.clone().try_acquire_owned() else {
+            tracing::warn!(
+                path = info.path,
+                "after-hooks skipped: {} are running already",
+                crate::hooks::AFTER_IN_FLIGHT
+            );
+            return;
+        };
+        let res = crate::hooks::ResponseInfo { status, duration };
+        tokio::spawn(async move {
+            let _permit = permit;
+            for h in hooks {
+                let r = tokio::spawn(h(cx.clone(), info.clone(), res.clone())).await;
+                match r {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::warn!(path = info.path, error = %e, "an after-hook failed"),
+                    Err(_) => tracing::error!(path = info.path, "an after-hook panicked"),
+                }
+            }
+        });
     }
 
     /// Whether `user` may call what `auth` guards.
@@ -247,7 +362,13 @@ impl Runtime {
                 Ok(())
             }
             (Auth::Roles(_), Some(_)) => Err(Error::forbidden("your role doesn't allow this")),
-            (Auth::Can(p), Some(u)) if self.shared.permissions.allows(&u.roles, p) => Ok(()),
+            // Like cx.can: the project roles' permissions, or the active organization's role's.
+            (Auth::Can(p), Some(u))
+                if self.shared.permissions.allows(&u.roles, p)
+                    || u.org_permissions.iter().any(|q| q == p) =>
+            {
+                Ok(())
+            }
             (Auth::Can(p), Some(_)) => Err(Error::forbidden(format!("you may not {p}"))),
         }
     }
@@ -288,8 +409,23 @@ impl Runtime {
         };
         self.authorize(route.auth, &user)
             .map_err(IntoResponse::into_response)?;
+        let cx = self.cx_in(user, crate::hooks::request_id(&headers));
+        let info = crate::hooks::RequestInfo {
+            method: Method::GET,
+            path: path.to_owned(),
+            route: route.path,
+            query: query.to_owned(),
+            headers: headers.clone(),
+            auth: route.auth,
+            websocket: true,
+        };
+        for h in self.app.before.iter().filter(|h| h.covers(path)) {
+            (h.run)(cx.clone(), info.clone())
+                .await
+                .map_err(IntoResponse::into_response)?;
+        }
         tracing::info!(target: "floor::request", "WS {path} open");
-        Ok((route.handler.clone(), self.cx(user), params))
+        Ok((route.handler.clone(), cx, params))
     }
 
     /// Whether `path` is one of the backend's WebSockets.
@@ -320,6 +456,9 @@ impl Runtime {
             Trigger::Job { queue, attempt, .. } => format!("job {queue} (attempt {attempt})"),
             Trigger::Device { event, .. } => format!("device {event}"),
             Trigger::Event { kind, .. } => format!("event {kind}"),
+            Trigger::MqttBatch { filter, messages } => {
+                format!("mqtt batch {filter} ({} messages)", messages.len())
+            }
         };
         let r = self.run_trigger(t).await;
         let ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -343,6 +482,18 @@ impl Runtime {
                     .find(|(f, _)| topic_matches(f, rel))
                     .ok_or_else(|| format!("no handler for {topic}"))?;
                 h(cx, &project, &t)
+            }
+            Trigger::MqttBatch { filter, .. } => {
+                let rel = filter.strip_prefix(&format!("{project}/")).unwrap_or(filter);
+                let b = self
+                    .app
+                    .mqtt_batches
+                    .iter()
+                    .find(|b| {
+                        b.filter == rel || b.filter == filter.as_str()
+                    })
+                    .ok_or_else(|| format!("no batched handler for {filter}"))?;
+                (b.handler)(cx, &project, &t)
             }
             Trigger::Tick { name } => {
                 let (_, _, h) = self
@@ -417,6 +568,21 @@ fn time_now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// A route's `org` flag: the caller needs an active organization (a device, to be in one).
+fn org_rule(needed: bool, user: &Option<Arc<User>>) -> Result<(), Error> {
+    if !needed {
+        return Ok(());
+    }
+    match user.as_deref() {
+        Some(u) if u.org_id.is_some() => Ok(()),
+        Some(u) if u.kind == "device" => Err(Error::forbidden(
+            "this device isn't in an organization yet",
+        )),
+        Some(_) => Err(Error::forbidden("choose an organization first")),
+        None => Err(Error::Unauthorized("sign in first".into())),
+    }
 }
 
 /// MQTT topic matching: `+` is one level, `#` the rest.

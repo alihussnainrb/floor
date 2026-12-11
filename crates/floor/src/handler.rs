@@ -568,6 +568,74 @@ impl<T: DeserializeOwned> FromTrigger for Event<T> {
     }
 }
 
+/// A batch of MQTT messages with JSON bodies, for `#[mqtt("+/telemetry", batch = 500, window =
+/// "1s")]`: up to `batch` messages, or what arrived within `window` of the first, oldest first.
+/// Messages that don't parse as `T` are left out and counted in `skipped` (one bad payload
+/// doesn't fail the rest). The batch is acked as one: an `Err` is recorded for all of it and it
+/// isn't sent again, so write idempotently.
+#[derive(Debug, Clone)]
+pub struct MqttBatch<T> {
+    pub messages: Vec<Mqtt<T>>,
+    /// Messages whose payload wasn't a `T`.
+    pub skipped: usize,
+}
+
+/// A batch of MQTT messages as bytes (see [`MqttBatch`]).
+#[derive(Debug, Clone)]
+pub struct MqttBatchRaw {
+    pub messages: Vec<MqttRaw>,
+}
+
+impl<T: DeserializeOwned> FromTrigger for MqttBatch<T> {
+    fn from_trigger(project: &str, t: &Trigger) -> Result<Self> {
+        let Trigger::MqttBatch { messages, .. } = t else {
+            return Err(Error::bad_request("not a batch of MQTT messages"));
+        };
+        let mut out = Vec::with_capacity(messages.len());
+        let mut skipped = 0;
+        for m in messages {
+            match serde_json::from_slice(&m.payload) {
+                Ok(body) => out.push(Mqtt {
+                    topic: m.topic.clone(),
+                    device: device_of(project, &m.topic),
+                    body,
+                    retain: m.retain,
+                }),
+                Err(e) => {
+                    skipped += 1;
+                    tracing::debug!(topic = %m.topic, error = %e, "a batched message isn't what this takes");
+                }
+            }
+        }
+        if skipped > 0 {
+            tracing::warn!("{skipped} of {} batched messages didn't parse and were skipped", messages.len());
+        }
+        Ok(Self {
+            messages: out,
+            skipped,
+        })
+    }
+}
+
+impl FromTrigger for MqttBatchRaw {
+    fn from_trigger(project: &str, t: &Trigger) -> Result<Self> {
+        let Trigger::MqttBatch { messages, .. } = t else {
+            return Err(Error::bad_request("not a batch of MQTT messages"));
+        };
+        Ok(Self {
+            messages: messages
+                .iter()
+                .map(|m| MqttRaw {
+                    topic: m.topic.clone(),
+                    device: device_of(project, &m.topic),
+                    payload: Bytes::copy_from_slice(&m.payload),
+                    retain: m.retain,
+                })
+                .collect(),
+        })
+    }
+}
+
 pub(crate) type TriggerFn =
     Arc<dyn Fn(Cx, &str, &Trigger) -> BoxFuture<Result<(), String>> + Send + Sync>;
 pub(crate) type TickFn = Arc<dyn Fn(Cx) -> BoxFuture<Result<(), String>> + Send + Sync>;

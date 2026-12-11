@@ -774,7 +774,7 @@ pub enum Incoming {
 type Waiters = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Reply, String>>>>>;
 
 /// Messages a subscription keeps waiting for its reader before it skips (and says `_lagged`).
-const SUB_BUFFER: usize = 1024;
+pub const SUB_BUFFER: usize = 1024;
 
 /// Realtime subscriptions on this link: where each one's messages go, and how many it missed
 /// since it last kept up.

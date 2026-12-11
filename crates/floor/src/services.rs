@@ -191,6 +191,11 @@ pub struct DeviceInfo {
     pub health: Option<Value>,
     #[serde(default)]
     pub labels: Map<String, Value>,
+    /// The organization it belongs to (its id and slug), when it's in one.
+    #[serde(default)]
+    pub org_id: Option<String>,
+    #[serde(default)]
+    pub org: Option<String>,
 }
 
 /// A device's config after a change: what Floor wants it to have (published retained).

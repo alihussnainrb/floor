@@ -51,6 +51,8 @@ mod error;
 #[cfg(feature = "app")]
 mod handler;
 #[cfg(feature = "app")]
+pub mod hooks;
+#[cfg(feature = "app")]
 pub mod migrate;
 #[cfg(feature = "app")]
 mod response;
@@ -72,20 +74,23 @@ pub mod ws;
 extern crate self as floor;
 
 #[cfg(feature = "app")]
-pub use app::{App, Auth, Limits, Permissions};
+pub use app::{App, Auth, Limits, Permissions, RouteFlags};
 #[cfg(feature = "app")]
-pub use cx::{Cx, FloorApi};
+pub use hooks::{RequestInfo, ResponseInfo};
+#[cfg(feature = "app")]
+pub use cx::{Audit, Blob, BlobInfo, Cx, FloorApi, Lock, RateLimit, Subscription};
 #[cfg(feature = "app")]
 pub use error::{DeviceRefusal, Error, OrNotFound, Result};
 #[cfg(feature = "app")]
 pub use handler::{
-    Body, DeviceEvent, Event, FromRequest, FromTrigger, Headers, Input, Job, Mqtt, MqttRaw,
+    Body, DeviceEvent, Event, FromRequest, FromTrigger, Headers, Input, Job, Mqtt, MqttBatch,
+    MqttBatchRaw, MqttRaw,
     Multipart, Output, Part, Path, Query, RawQuery, Request, Stop,
 };
 #[cfg(feature = "app")]
 pub use http::Method;
 #[cfg(feature = "app")]
-pub use link::User;
+pub use link::{RealtimeMessage, User};
 #[cfg(feature = "app")]
 pub use response::{Created, IntoResponse, Json, NoContent, Response};
 #[cfg(feature = "app")]
@@ -99,13 +104,16 @@ pub use types::Type;
 #[cfg(feature = "app")]
 pub mod prelude {
     pub use crate::ws::{Message, Socket, Upgrade};
-    pub use crate::{Access, Camera, Chat, ClaimCodes, Notification, Upload};
+    pub use crate::{Access, Audit, Camera, Chat, ClaimCodes, Notification, Upload};
     pub use crate::{
-        Body, Channel, Created, Cx, DeviceEvent, Error, Event, Headers, Job, Json, Mqtt, MqttRaw,
-        Multipart, NoContent, OrNotFound, Path, Query, RawQuery, Result, Stop,
+        Body, Channel, Created, Cx, DeviceEvent, Error, Event, Headers, Job, Json, Mqtt, MqttBatch,
+        MqttBatchRaw, MqttRaw,
+        Multipart, NoContent, OrNotFound, Path, Query, RawQuery, RequestInfo, ResponseInfo, Result,
+        Stop,
     };
     pub use floor_macros::{
-        Type, background, cron, delete, device, event, every, get, job, mqtt, patch, post, put, ws,
+        Type, after, background, before, cron, delete, device, event, every, get, job, mqtt, patch,
+        post, put, ws,
     };
     pub use serde::{Deserialize, Serialize};
 }
@@ -113,7 +121,8 @@ pub mod prelude {
 /// The handler attributes, as `floor::get` and so on (also in [`prelude`]).
 #[cfg(feature = "app")]
 pub use floor_macros::{
-    Type, background, cron, delete, device, event, every, get, job, mqtt, patch, post, put, ws,
+    Type, after, background, before, cron, delete, device, event, every, get, job, mqtt, patch,
+    post, put, ws,
 };
 
 // For the generated code and handler files.
@@ -134,6 +143,13 @@ pub use tracing;
 pub trait Channel {
     type Message: serde::Serialize + types::Type;
     const NAME: &'static str;
+    /// Who may listen (`can = "lanes:read"`): users whose project roles allow it in
+    /// `permissions.rs`, or whose role in their active organization does. `None`: every
+    /// signed-in user of the project.
+    const CAN: Option<&'static str> = None;
+    /// `scope = org`: messages go out per organization ([`Cx::publish_in`]), and only that
+    /// organization's members hear them. Listening needs an active organization.
+    const ORG: bool = false;
 }
 
 /// Includes the app the build step generated: `pub fn app() -> floor::App` and the module tree.
@@ -144,16 +160,31 @@ macro_rules! app {
     };
 }
 
-/// Declares a realtime channel: `floor::channel!(pub Lanes = "lanes", LaneCard);`.
+/// Declares a realtime channel: `floor::channel!(pub Lanes = "lanes", LaneCard);`, and who
+/// may listen: `floor::channel!(pub Gates = "gates", GateEvent, can = "gates:read", scope = org);`
+/// (see [`Channel::CAN`], [`Channel::ORG`]).
 #[macro_export]
 macro_rules! channel {
-    ($vis:vis $name:ident = $chan:literal, $msg:ty) => {
+    ($vis:vis $name:ident = $chan:literal, $msg:ty $(, can = $can:literal)? $(, scope = $scope:ident)? $(,)?) => {
         #[derive(Clone, Copy, Debug)]
         $vis struct $name;
         impl $crate::Channel for $name {
             type Message = $msg;
             const NAME: &'static str = $chan;
+            $(const CAN: Option<&'static str> = Some($can);)?
+            $(const ORG: bool = $crate::__channel_scope!($scope);)?
         }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __channel_scope {
+    (org) => {
+        true
+    };
+    (project) => {
+        false
     };
 }
 

@@ -44,7 +44,12 @@ const NAMES: &[&str] = &[
     "event",
     "job",
     "background",
+    "before",
+    "after",
 ];
+
+/// Attributes that only `hooks.rs` has.
+const HOOKS: &[&str] = &["before", "after"];
 
 /// Attributes that serve a path: routes and WebSockets.
 const SERVED: &[&str] = &["ws", "get", "post", "put", "patch", "delete"];
@@ -110,12 +115,18 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
     for (file, module) in [
         ("permissions.rs", "permissions"),
         ("channels.rs", "channels"),
+        ("hooks.rs", "hooks"),
     ] {
         let path = root.join(file);
         watched.push(path.clone());
         if path.is_file() {
             let _ = writeln!(code, "#[path = {}]\npub mod {module};", lit(&path));
         }
+    }
+
+    let hooks = root.join("hooks.rs");
+    if hooks.is_file() {
+        scan_hooks(&hooks, &mut found)?;
     }
 
     // Routes: unique per method and path.
@@ -166,7 +177,7 @@ pub fn render(root: &Path) -> Result<(String, Vec<PathBuf>), String> {
         let at = match f.attr.as_str() {
             "every" | "background" => tick_name(&f.handler),
             "cron" => cron_name(&f.handler)?,
-            "mqtt" | "device" | "event" | "job" => String::new(),
+            "mqtt" | "device" | "event" | "job" | "before" | "after" => String::new(),
             _ => f.path.clone().unwrap_or_else(|| "/".into()),
         };
         let _ = writeln!(
@@ -246,6 +257,10 @@ fn channel_names(path: &Path) -> Result<Vec<String>, String> {
             let _: syn::LitStr = input.parse()?;
             let _: syn::Token![,] = input.parse()?;
             let _: syn::Type = input.parse()?;
+            // Who may listen (`can = "…", scope = org`): the macro checks those.
+            if input.parse::<Option<syn::Token![,]>>()?.is_some() {
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated(input)?;
+            }
             Ok(ident)
         };
         let ident = parse
@@ -471,6 +486,9 @@ fn scan(
                 if !matches!(f.vis, syn::Visibility::Public(_)) || f.sig.asyncness.is_none() {
                     return Err(format!("{rel}: fn {} must be `pub async fn`", f.sig.ident));
                 }
+                if HOOKS.contains(&attr.as_str()) {
+                    return Err(format!("{rel}: #[{attr}] hooks live in hooks.rs"));
+                }
                 let served = SERVED.contains(&attr.as_str());
                 if served && top != "api" {
                     return Err(format!("{rel}: routes and WebSockets live in api/"));
@@ -489,6 +507,38 @@ fn scan(
                     path: route_path.clone(),
                 });
             }
+        }
+    }
+    Ok(())
+}
+
+/// `hooks.rs`: its `#[before]` and `#[after]` functions, in file order.
+fn scan_hooks(path: &Path, found: &mut Vec<Found>) -> Result<(), String> {
+    let src = std::fs::read_to_string(path).map_err(|e| format!("hooks.rs: {e}"))?;
+    let file = syn::parse_file(&src).map_err(|e| format!("hooks.rs: {e}"))?;
+    for item in file.items {
+        let syn::Item::Fn(f) = item else { continue };
+        for a in &f.attrs {
+            let Some(attr) = a.path().segments.last().map(|s| s.ident.to_string()) else {
+                continue;
+            };
+            if !NAMES.contains(&attr.as_str()) {
+                continue;
+            }
+            if !HOOKS.contains(&attr.as_str()) {
+                return Err(format!(
+                    "hooks.rs: #[{attr}] belongs in api/, on/ or jobs/; hooks.rs has #[before] and #[after]"
+                ));
+            }
+            if !matches!(f.vis, syn::Visibility::Public(_)) || f.sig.asyncness.is_none() {
+                return Err(format!("hooks.rs: fn {} must be `pub async fn`", f.sig.ident));
+            }
+            found.push(Found {
+                handler: format!("hooks::{}", f.sig.ident),
+                file: path.to_owned(),
+                attr,
+                path: None,
+            });
         }
     }
     Ok(())
@@ -589,6 +639,16 @@ mod tests {
             "#[cron(\"15 3 * * *\")] pub async fn prune() {}",
         );
         write(&root, "permissions.rs", "");
+        write(
+            &root,
+            "hooks.rs",
+            "#[before] pub async fn tenant() {}\n#[after(prefix = \"/api/admin\")] pub async fn log() {}",
+        );
+        write(
+            &root,
+            "channels.rs",
+            "floor::channel!(pub Lanes = \"lanes\", Lane);\nfloor::channel!(pub Gates = \"gates\", Gate, can = \"gates:read\", scope = org);",
+        );
         let (code, _) = render(&root).unwrap();
         for line in [
             "api::visits::index::__floor_get_get(&mut app, \"/api/visits\");",
@@ -603,6 +663,11 @@ mod tests {
             "on::device::__floor_background_arbiter(&mut app, \"device.arbiter\");",
             "app.permissions(permissions::permissions());",
             "pub mod __id;",
+            "pub mod hooks;",
+            "hooks::__floor_before_tenant(&mut app, \"\");",
+            "hooks::__floor_after_log(&mut app, \"\");",
+            "app.channel::<channels::Lanes>(\"Lanes\");",
+            "app.channel::<channels::Gates>(\"Gates\");",
         ] {
             assert!(code.contains(line), "missing {line}\n\n{code}");
         }
@@ -647,6 +712,16 @@ mod tests {
                 "api/e.rs",
                 "#[every(\"30s\")] pub async fn t() {}",
                 "belongs in on/ or jobs/",
+            ),
+            (
+                "on/h.rs",
+                "#[before] pub async fn t() {}",
+                "hooks live in hooks.rs",
+            ),
+            (
+                "hooks.rs",
+                "#[get(public)] pub async fn t() {}",
+                "hooks.rs has #[before] and #[after]",
             ),
         ];
         for (i, (file, body, want)) in cases.iter().enumerate() {
