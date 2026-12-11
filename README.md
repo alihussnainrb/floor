@@ -224,6 +224,15 @@ CI runs `cargo fmt --check`, `cargo clippy -D warnings` and the tests against th
 Postgres image, typechecks, lints and builds the console, then builds the floord container
 image (which includes the console).
 
+To run CI's quick checks before each push (rustfmt and clippy when Rust changed, the console's
+typecheck and lint when `console/` changed), turn on the repository's hook once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+`git push --no-verify` skips it for one push.
+
 ## License
 
 Apache-2.0: see [LICENSE](LICENSE).
