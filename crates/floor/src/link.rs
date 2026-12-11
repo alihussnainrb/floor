@@ -148,8 +148,12 @@ pub enum Trigger {
         kind: String,
         json: String,
     },
-    /// MQTT messages for a batched handler, oldest first; acked (or redelivered) together.
-    MqttBatch { messages: Vec<MqttMessage> },
+    /// MQTT messages for the batched handler of `filter` (absolute, `sac/+/telemetry`), oldest
+    /// first; acked (or redelivered) together.
+    MqttBatch {
+        filter: String,
+        messages: Vec<MqttMessage>,
+    },
 }
 
 /// Something a backend asks floord to do, for its own project only.

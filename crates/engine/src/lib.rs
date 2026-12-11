@@ -91,6 +91,39 @@ pub(crate) enum Spec {
     /// Kept as the cron entry `floor.<name>`; its runs come as jobs on `floor.cron.<name>`
     /// (a `Job` spec next to it).
     Cron(CronSpec),
+    /// Who may listen on a realtime `app:` channel; nothing is delivered for it.
+    Channel(ChannelSpec),
+    /// MQTT messages on an absolute filter, in batches of up to `max` or `window`.
+    MqttBatch {
+        filter: String,
+        max: usize,
+        window: Duration,
+    },
+}
+
+/// A declared realtime channel's access, as the live backend sent it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelSpec {
+    pub name: String,
+    pub roles: Vec<String>,
+    pub permission: Option<String>,
+    pub org: bool,
+}
+
+/// The most messages in one batch, and its most bytes (a link frame is 4 MiB).
+pub const MAX_BATCH: usize = 5_000;
+const MAX_BATCH_BYTES: usize = 2 * 1024 * 1024;
+/// Batch windows: 10 ms to 60 s.
+const MIN_BATCH_WINDOW: Duration = Duration::from_millis(10);
+const MAX_BATCH_WINDOW: Duration = Duration::from_secs(60);
+
+/// MQTT messages gathering for one batched filter.
+#[derive(Default)]
+struct Batch {
+    messages: Vec<floor::link::MqttMessage>,
+    bytes: usize,
+    /// Bumped at each flush, so a window's timer flushes only the batch it was started for.
+    generation: u64,
 }
 
 /// A backend's cron trigger, as Floor's cron entry for it.
@@ -159,9 +192,14 @@ struct Slot {
     events_listening: bool,
     /// Queues whose jobs are being claimed for this project.
     job_loops: HashSet<String>,
+    /// Batched MQTT filters' messages, gathering.
+    batches: HashMap<String, Batch>,
     redelivered: u64,
     dropped: u64,
     skipped_ticks: u64,
+    /// Batches sent, and the messages in them.
+    batches_sent: u64,
+    batched_messages: u64,
 }
 
 struct Inner {
@@ -171,6 +209,8 @@ struct Inner {
     config: EngineConfig,
     projects: Mutex<HashMap<String, Slot>>,
     next_conn: AtomicU64,
+    /// This floord's run, in lock holders' names (`engine:<boot>:<connection>`).
+    boot: String,
     next_trigger: AtomicU64,
     /// Told of each trigger for a project (idle backends sleep and wake).
     activity: std::sync::RwLock<Option<TriggerActivity>>,
@@ -204,10 +244,14 @@ impl EngineState {
                 config,
                 projects: Mutex::default(),
                 next_conn: AtomicU64::new(1),
+                boot: Uuid::now_v7().simple().to_string(),
                 next_trigger: AtomicU64::new(1),
                 activity: std::sync::RwLock::default(),
             }),
         };
+        // Locks held by an earlier floord's connections: those backends are gone.
+        let (services, boot) = (me.inner.services.clone(), me.inner.boot.clone());
+        tokio::spawn(async move { services.engine_started(&boot).await });
         let weak = Arc::downgrade(&me.inner);
         tokio::spawn(async move {
             let mut every = tokio::time::interval(TICK_CHECK);
@@ -236,6 +280,11 @@ impl EngineState {
 
     pub(crate) fn services(&self) -> &Arc<dyn Services> {
         &self.inner.services
+    }
+
+    /// The name a connection holds locks and subscriptions under.
+    pub(crate) fn link_name(&self, conn: u64) -> String {
+        format!("engine:{}:{conn}", self.inner.boot)
     }
 
     /// A link token for a backend of `project` (and its deployment, when it's one).
@@ -294,6 +343,77 @@ impl EngineState {
             };
             self.offer(project, slot, p);
         }
+        let batched: Vec<(String, usize, Duration)> = slot
+            .specs
+            .iter()
+            .filter_map(|s| match s {
+                Spec::MqttBatch {
+                    filter,
+                    max,
+                    window,
+                } if floor_mqtt::topic::matches(filter, topic) => {
+                    Some((filter.clone(), *max, *window))
+                }
+                _ => None,
+            })
+            .collect();
+        for (filter, max, window) in batched {
+            let b = slot.batches.entry(filter.clone()).or_default();
+            let first = b.messages.is_empty();
+            b.bytes += topic.len() + payload.len() + 16;
+            b.messages.push(floor::link::MqttMessage {
+                topic: topic.to_owned(),
+                payload: payload.to_vec(),
+                retain,
+            });
+            if b.messages.len() >= max || b.bytes >= MAX_BATCH_BYTES {
+                self.flush_batch(project, slot, &filter);
+            } else if first {
+                // The window starts with the batch's first message.
+                let generation = b.generation;
+                let me = self.clone();
+                let (project, filter) = (project.to_owned(), filter.clone());
+                tokio::spawn(async move {
+                    tokio::time::sleep(window).await;
+                    let mut projects = me.inner.projects.lock().expect("engine lock");
+                    if let Some(slot) = projects.get_mut(&project)
+                        && slot
+                            .batches
+                            .get(&filter)
+                            .is_some_and(|b| b.generation == generation)
+                    {
+                        me.flush_batch(&project, slot, &filter);
+                    }
+                });
+            }
+        }
+    }
+
+    /// Sends what gathered for `filter` as one trigger (or parks it like any other).
+    fn flush_batch(&self, project: &str, slot: &mut Slot, filter: &str) {
+        let Some(b) = slot.batches.get_mut(filter) else {
+            return;
+        };
+        b.generation += 1;
+        b.bytes = 0;
+        let messages = std::mem::take(&mut b.messages);
+        if messages.is_empty() {
+            return;
+        }
+        slot.batches_sent += 1;
+        slot.batched_messages += messages.len() as u64;
+        metrics::histogram!("floor_engine_batch_size", "project" => project.to_owned())
+            .record(messages.len() as f64);
+        let p = Pending {
+            trigger: Trigger::MqttBatch {
+                filter: filter.to_owned(),
+                messages,
+            },
+            tick: None,
+            job: None,
+            attempts: 0,
+        };
+        self.offer(project, slot, p);
     }
 
     /// A device event from the realtime hub (`online`, `offline`, …).
@@ -505,13 +625,23 @@ impl EngineState {
                     _ => None,
                 })
                 .collect();
+            let channels: Vec<ChannelSpec> = specs
+                .iter()
+                .filter_map(|s| match s {
+                    Spec::Channel(c) => Some(c.clone()),
+                    _ => None,
+                })
+                .collect();
             let services = self.inner.services.clone();
             let p = project.to_owned();
-            // The live version's schedules become the project's: new ones added, changed ones
-            // updated, ones it dropped removed.
+            // The live version's schedules and channels become the project's: new ones added,
+            // changed ones updated, ones it dropped removed.
             tokio::spawn(async move {
                 if let Err(e) = services.sync_cron(&p, &crons).await {
                     tracing::warn!(project = %p, error = %e, "keeping the backend's cron entries failed");
+                }
+                if let Err(e) = services.sync_channels(&p, &channels).await {
+                    tracing::warn!(project = %p, error = %e, "keeping the backend's realtime channels failed");
                 }
             });
             slot.specs = specs;
@@ -750,6 +880,7 @@ impl EngineState {
         let Some(slot) = projects.get(project) else {
             return ProjectBackends {
                 project: project.to_owned(),
+                max_waiting: self.inner.config.max_parked,
                 ..Default::default()
             };
         };
@@ -786,6 +917,10 @@ impl EngineState {
             redelivered: slot.redelivered,
             dropped: slot.dropped,
             skipped_ticks: slot.skipped_ticks,
+            batches_sent: slot.batches_sent,
+            batched_messages: slot.batched_messages,
+            gathering: slot.batches.values().map(|b| b.messages.len()).sum(),
+            max_waiting: self.inner.config.max_parked,
         }
     }
 }
@@ -797,6 +932,7 @@ fn kind(t: &Trigger) -> &'static str {
         Trigger::Tick { .. } => "tick",
         Trigger::Job { .. } => "job",
         Trigger::Event { .. } => "event",
+        Trigger::MqttBatch { .. } => "mqtt_batch",
     }
 }
 
@@ -821,6 +957,15 @@ fn spec_text(s: &Spec) -> String {
             c.timezone
                 .as_deref()
                 .unwrap_or(floor_jobs::cron::DEFAULT_TIMEZONE)
+        ),
+        Spec::Channel(c) => format!("channel app:{}", c.name),
+        Spec::MqttBatch {
+            filter,
+            max,
+            window,
+        } => format!(
+            "mqtt {filter}, batches of {max} or {} ms",
+            window.as_millis()
         ),
     }
 }
@@ -915,6 +1060,62 @@ pub(crate) fn check_specs(project: &str, specs: Vec<TriggerSpec>) -> Result<Vec<
                 });
                 Spec::Cron(spec)
             }
+            TriggerSpec::Channel {
+                name,
+                roles,
+                permission,
+                org,
+            } => {
+                let ok = (1..=64).contains(&name.len())
+                    && name.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
+                    });
+                if !ok {
+                    return Err(format!("channel {name:?}: names are 1-64 of a-z, 0-9, . _ -"));
+                }
+                if roles.len() > 50 || roles.iter().any(|r| r.is_empty() || r.len() > 100) {
+                    return Err(format!("channel {name:?}: at most 50 roles of 1-100 characters"));
+                }
+                if permission.as_ref().is_some_and(|p| p.len() > 200) {
+                    return Err(format!("channel {name:?}: the permission is too long"));
+                }
+                Spec::Channel(ChannelSpec {
+                    name,
+                    roles,
+                    permission,
+                    org,
+                })
+            }
+            TriggerSpec::MqttBatch {
+                filter,
+                max,
+                window_ms,
+            } => {
+                let filter = filter
+                    .strip_prefix(&format!("{project}/"))
+                    .unwrap_or(&filter)
+                    .to_owned();
+                if filter.is_empty() || filter.starts_with('/') || filter.starts_with('$') {
+                    return Err(format!("{filter:?} isn't a filter inside the project"));
+                }
+                let abs = format!("{project}/{filter}");
+                if !floor_mqtt::topic::valid_filter(&abs) {
+                    return Err(format!("{filter:?} isn't an MQTT filter"));
+                }
+                let max = max as usize;
+                if !(1..=MAX_BATCH).contains(&max) {
+                    return Err(format!("mqtt {filter:?}: batches are 1-{MAX_BATCH} messages"));
+                }
+                let window = Duration::from_millis(window_ms);
+                if !(MIN_BATCH_WINDOW..=MAX_BATCH_WINDOW).contains(&window) {
+                    return Err(format!("mqtt {filter:?}: a batch window is 10 ms to 60 s"));
+                }
+                Spec::MqttBatch {
+                    filter: abs,
+                    max,
+                    window,
+                }
+            }
         });
     }
     out.extend(cron_jobs);
@@ -931,8 +1132,16 @@ pub struct ProjectBackends {
     /// Triggers waiting for a live backend.
     pub waiting: usize,
     pub redelivered: u64,
+    /// Triggers dropped because too many were waiting (the oldest go first).
     pub dropped: u64,
     pub skipped_ticks: u64,
+    /// MQTT batches sent to batched handlers, and the messages in them.
+    pub batches_sent: u64,
+    pub batched_messages: u64,
+    /// Messages gathering into batches not sent yet.
+    pub gathering: usize,
+    /// How many may wait before the oldest are dropped.
+    pub max_waiting: usize,
 }
 
 #[derive(Debug, Serialize)]

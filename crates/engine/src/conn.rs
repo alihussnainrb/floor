@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use floor::link::{ToBackend, ToFloor, VERSION, Welcome, decode, encode, read_frame};
+use std::collections::HashMap;
+
+use floor::link::{Call, Reply, ToBackend, ToFloor, VERSION, Welcome, decode, encode, read_frame};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
@@ -12,6 +14,8 @@ use crate::{EngineState, check_specs};
 const HELLO_WITHIN: Duration = Duration::from_secs(5);
 /// Frames waiting to go to one backend.
 const OUTBOX: usize = 4096;
+/// Realtime subscriptions one backend may hold.
+const MAX_SUBSCRIPTIONS: usize = 1000;
 
 /// Takes backends' connections at the engine's `listen` address until floord stops.
 pub async fn serve(engine: EngineState) -> anyhow::Result<()> {
@@ -111,6 +115,9 @@ where
 
     let (tx, mut out) = mpsc::channel::<ToBackend>(OUTBOX);
     let conn = engine.connect(&who, hello.name.clone(), hello.pid, specs, tx.clone());
+    let mut who = who;
+    who.link = engine.link_name(conn);
+    let mut subs: HashMap<u64, tokio::task::AbortHandle> = HashMap::new();
     tracing::info!(project = %who.project, backend = %hello.name, pid = hello.pid, deployment = ?who.deployment, "a backend connected");
 
     let writer = tokio::spawn(async move {
@@ -140,6 +147,22 @@ where
         match msg {
             ToFloor::Ready => engine.ready(&who.project, conn),
             ToFloor::Ack { id, error } => engine.ack(&who.project, conn, id, error),
+            ToFloor::Call {
+                id,
+                call: Call::Subscribe { sub, channels, org },
+            } => {
+                let result = subscribe(&engine, &who, &tx, &mut subs, sub, &channels, org);
+                let _ = tx.send(ToBackend::Reply { id, result }).await;
+            }
+            ToFloor::Call {
+                id,
+                call: Call::Unsubscribe { sub },
+            } => {
+                if let Some(h) = subs.remove(&sub) {
+                    h.abort();
+                }
+                let _ = tx.send(ToBackend::Reply { id, result: Ok(Reply::Done) }).await;
+            }
             ToFloor::Call { id, call } => {
                 let (engine, who, tx) = (engine.clone(), who.clone(), tx.clone());
                 tokio::spawn(async move {
@@ -151,7 +174,94 @@ where
         }
     }
 
+    for (_, h) in subs.drain() {
+        h.abort();
+    }
     engine.disconnect(&who.project, conn);
+    engine.services().link_closed(&who).await;
     writer.abort();
     tracing::info!(project = %who.project, backend = %hello.name, "a backend disconnected");
+}
+
+/// Starts forwarding the project's realtime messages on `channels` to this backend, tagged
+/// `sub`. A backend that doesn't keep up misses messages (its outbox is shared with triggers,
+/// which must not wait behind them) and is told with `_lagged`.
+fn subscribe(
+    engine: &EngineState,
+    who: &crate::Who,
+    tx: &mpsc::Sender<ToBackend>,
+    subs: &mut HashMap<u64, tokio::task::AbortHandle>,
+    sub: u64,
+    channels: &[String],
+    org: Option<String>,
+) -> Result<Reply, String> {
+    if subs.contains_key(&sub) {
+        return Err(format!("invalid: subscription {sub} is already open"));
+    }
+    if subs.len() >= MAX_SUBSCRIPTIONS {
+        return Err(format!(
+            "too_many: a backend holds at most {MAX_SUBSCRIPTIONS} realtime subscriptions"
+        ));
+    }
+    let patterns = floor_realtime::hub::parse_patterns(&who.project, &channels.join(","))
+        .map_err(|e| format!("invalid: {e}"))?;
+    if patterns.is_empty() {
+        return Err("invalid: name at least one channel".into());
+    }
+    let Some(mut rx) = engine.services().realtime(&who.project) else {
+        return Err("realtime isn't available".into());
+    };
+    let tx = tx.clone();
+    let task = tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        let mut missed: u64 = 0;
+        loop {
+            let m = match rx.recv().await {
+                Ok(m) => m,
+                Err(RecvError::Lagged(n)) => {
+                    missed += n;
+                    continue;
+                }
+                Err(RecvError::Closed) => break,
+            };
+            if !patterns.iter().any(|p| p.matches(&m.channel)) {
+                continue;
+            }
+            if let (Some(want), Some(has)) = (&org, &m.org)
+                && **has != **want
+            {
+                continue;
+            }
+            let at = (m.at.unix_timestamp_nanos() / 1_000_000) as i64;
+            if missed > 0 {
+                let lagged = ToBackend::Realtime {
+                    sub,
+                    channel: "_lagged".into(),
+                    json: format!("{{\"missed\":{missed}}}"),
+                    at,
+                };
+                match tx.try_send(lagged) {
+                    Ok(()) => missed = 0,
+                    Err(mpsc::error::TrySendError::Closed(_)) => break,
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        missed += 1;
+                        continue;
+                    }
+                }
+            }
+            let msg = ToBackend::Realtime {
+                sub,
+                channel: m.channel.clone(),
+                json: m.data.to_string(),
+                at,
+            };
+            match tx.try_send(msg) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Full(_)) => missed += 1,
+                Err(mpsc::error::TrySendError::Closed(_)) => break,
+            }
+        }
+    });
+    subs.insert(sub, task.abort_handle());
+    Ok(Reply::Done)
 }

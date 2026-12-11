@@ -34,3 +34,7 @@ CREATE TABLE data.rate_limits (
 );
 
 CREATE INDEX rate_limits_expires_at_idx ON data.rate_limits (expires_at);
+
+-- What a product backend adds to an audit entry it writes (`#[post(…, audit)]`, `cx.audit`):
+-- small JSON, its own.
+ALTER TABLE ops.audit ADD COLUMN details jsonb;

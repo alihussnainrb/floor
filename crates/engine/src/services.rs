@@ -64,6 +64,34 @@ pub trait Services: Send + Sync + 'static {
         Box::pin(async { Ok(()) })
     }
 
+    /// Makes the project's declared realtime channels exactly `channels` (a version went live).
+    fn sync_channels<'a>(
+        &'a self,
+        _project: &'a str,
+        _channels: &'a [crate::ChannelSpec],
+    ) -> BoxFut<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// The engine started as `boot`: whatever earlier runs' connections held is let go.
+    fn engine_started<'a>(&'a self, _boot: &'a str) -> BoxFut<'a, ()> {
+        Box::pin(async {})
+    }
+
+    /// A backend's link closed: its locks are let go.
+    fn link_closed<'a>(&'a self, _who: &'a Who) -> BoxFut<'a, ()> {
+        Box::pin(async {})
+    }
+
+    /// The project's realtime messages as they're published, for a backend's subscription.
+    /// `None` when there's no hub.
+    fn realtime(
+        &self,
+        _project: &str,
+    ) -> Option<tokio::sync::broadcast::Receiver<std::sync::Arc<floor_realtime::hub::Msg>>> {
+        None
+    }
+
     /// Completes the job, or (with an error) fails it so its queue retries it.
     fn finish_job<'a>(
         &'a self,
@@ -121,6 +149,10 @@ fn msg(e: floor_core::Error) -> String {
     }
 }
 
+fn ttl(secs: Option<u64>) -> Option<i64> {
+    secs.map(|t| t.min(i64::MAX as u64) as i64)
+}
+
 fn json_arg(s: &str, what: &str) -> Result<Value, String> {
     serde_json::from_str(s).map_err(|e| format!("{what} isn't JSON: {e}"))
 }
@@ -148,6 +180,57 @@ fn actor(who: &Who) -> String {
 }
 
 impl FloorServices {
+    /// A backend's audit entry, into the project's audit log beside the API's own.
+    async fn audit(&self, who: &Who, e: floor::link::AuditEntry) -> Result<(), String> {
+        let cap = |s: Option<String>, n: usize| s.map(|v| v.chars().take(n).collect::<String>());
+        if e.action.trim().is_empty() {
+            return Err("invalid: an audit entry needs an action".into());
+        }
+        let details: Option<Value> = match e.details.as_deref() {
+            Some(d) if d.len() > 4096 => {
+                return Err("invalid: audit details are at most 4 KiB of JSON".into());
+            }
+            Some(d) => Some(json_arg(d, "the audit details")?),
+            None => None,
+        };
+        let action = e.action.chars().take(200).collect::<String>();
+        let (method, route) = match action.split_once(' ') {
+            Some((m, r)) if m.chars().all(|c| c.is_ascii_uppercase()) && r.starts_with('/') => {
+                (m.to_owned(), r.to_owned())
+            }
+            _ => ("-".to_owned(), "-".to_owned()),
+        };
+        let mut target = cap(e.target, 200).unwrap_or_default();
+        if let Some(org) = cap(e.org_id, 100) {
+            target = if target.is_empty() {
+                format!("org:{org}")
+            } else {
+                format!("{target} (org:{org})")
+            };
+        }
+        sqlx::query(
+            "INSERT INTO ops.audit
+                (actor, action, method, route, target, project, client, ip, status, request_id,
+                 details)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        )
+        .bind(cap(e.actor, 200).unwrap_or_else(|| actor(who)))
+        .bind(&action)
+        .bind(method)
+        .bind(route)
+        .bind(target)
+        .bind(&who.project)
+        .bind(actor(who))
+        .bind(cap(e.ip, 64))
+        .bind(i32::from(e.status.unwrap_or(200)))
+        .bind(cap(e.request_id, 100))
+        .bind(details)
+        .execute(&self.db)
+        .await
+        .map_err(|e| msg(e.into()))?;
+        Ok(())
+    }
+
     async fn run(&self, who: &Who, call: Call) -> Result<Reply, String> {
         let project = who.project.as_str();
         match call {
@@ -495,6 +578,183 @@ impl FloorServices {
                     Err(r) => Err(format!("device:{}: {}", r.code(), r.message())),
                 }
             }
+            Call::BlobGet { key } => {
+                let data = self.data.as_ref().ok_or("blob storage isn't available")?;
+                match floor_data::blob::get_small(data, project, &key)
+                    .await
+                    .map_err(msg)?
+                {
+                    Some(o) => Ok(Reply::Blob {
+                        body: o.body,
+                        content_type: o.content_type,
+                        etag: o.etag,
+                    }),
+                    None => Ok(Reply::Value(None)),
+                }
+            }
+            Call::BlobPut {
+                key,
+                body,
+                content_type,
+            } => {
+                let data = self.data.as_ref().ok_or("blob storage isn't available")?;
+                floor_data::blob::put_small(data, project, &key, body, content_type.as_deref())
+                    .await
+                    .map_err(msg)?;
+                Ok(Reply::Done)
+            }
+            Call::BlobHead { key } => {
+                let data = self.data.as_ref().ok_or("blob storage isn't available")?;
+                json_reply(
+                    &floor_data::blob::head(data, project, &key)
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::KvSetNx {
+                key,
+                value,
+                ttl_secs,
+            } => {
+                let data = self.data.as_ref().ok_or("KV isn't available")?;
+                let done = floor_data::kv::put_if(
+                    data,
+                    project,
+                    &key,
+                    &value,
+                    None,
+                    ttl(ttl_secs),
+                    floor_data::kv::Expect::Absent,
+                )
+                .await
+                .map_err(msg)?;
+                Ok(Reply::Flag(done.is_some()))
+            }
+            Call::KvCas {
+                key,
+                expected,
+                value,
+                ttl_secs,
+            } => {
+                let data = self.data.as_ref().ok_or("KV isn't available")?;
+                let done = match value {
+                    Some(v) => floor_data::kv::put_if(
+                        data,
+                        project,
+                        &key,
+                        &v,
+                        None,
+                        ttl(ttl_secs),
+                        floor_data::kv::Expect::Value(&expected),
+                    )
+                    .await
+                    .map_err(msg)?
+                    .is_some(),
+                    None => floor_data::kv::delete_if(data, project, &key, &expected)
+                        .await
+                        .map_err(msg)?,
+                };
+                Ok(Reply::Flag(done))
+            }
+            Call::KvIncr { key, by, ttl_secs } => {
+                let data = self.data.as_ref().ok_or("KV isn't available")?;
+                Ok(Reply::Number(
+                    floor_data::kv::incr(data, project, &key, by, ttl(ttl_secs))
+                        .await
+                        .map_err(msg)?,
+                ))
+            }
+            Call::Lock {
+                name,
+                ttl_ms,
+                wait_ms,
+            } => {
+                if who.link.is_empty() {
+                    return Err("locks need a backend's link".into());
+                }
+                let token = floor_data::coord::lock(
+                    &self.db,
+                    who.project_id,
+                    &name,
+                    &who.link,
+                    std::time::Duration::from_millis(ttl_ms),
+                    std::time::Duration::from_millis(wait_ms),
+                )
+                .await
+                .map_err(msg)?;
+                Ok(Reply::Lock(token))
+            }
+            Call::LockRenew {
+                name,
+                token,
+                ttl_ms,
+            } => Ok(Reply::Flag(
+                floor_data::coord::renew(
+                    &self.db,
+                    who.project_id,
+                    &name,
+                    token,
+                    std::time::Duration::from_millis(ttl_ms),
+                )
+                .await
+                .map_err(msg)?,
+            )),
+            Call::Unlock { name, token } => Ok(Reply::Flag(
+                floor_data::coord::unlock(&self.db, who.project_id, &name, token)
+                    .await
+                    .map_err(msg)?,
+            )),
+            Call::RateLimit {
+                key,
+                limit,
+                window_ms,
+                cost,
+            } => json_reply(
+                &floor_data::coord::rate_limit(&self.db, who.project_id, &key, limit, window_ms, cost)
+                    .await
+                    .map_err(msg)?,
+            ),
+            Call::RealtimePublishIn { channel, org, json } => {
+                if channel
+                    .strip_prefix("app:")
+                    .is_none_or(|n| n.is_empty() || n.len() > 100)
+                {
+                    return Err("backends publish on app:<name> channels".into());
+                }
+                if org.is_empty() || org.len() > 100 {
+                    return Err("invalid: name the organization by its id".into());
+                }
+                let data = json_arg(&json, "the message")?;
+                Ok(Reply::Delivered(
+                    self.realtime.hub.publish_in(project, channel, &org, data) as u32,
+                ))
+            }
+            // The engine's connection handles these itself (it holds the subscriptions).
+            Call::Subscribe { .. } | Call::Unsubscribe { .. } => {
+                Err("subscriptions go through the backend's link".into())
+            }
+            Call::DeviceSetOrg { device, org } => json_reply(
+                &self
+                    .realtime
+                    .set_device_org(project, &device, org.as_deref(), &actor(who))
+                    .await
+                    .map_err(msg)?,
+            ),
+            Call::DeviceListIn { status, org } => {
+                let org = floor_devices::registry::org_id(&self.db, who.project_id, &org)
+                    .await
+                    .map_err(msg)?;
+                json_reply(
+                    &floor_devices::registry::list_in_org(&self.db, project, org, status.as_deref())
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::Audit { json } => {
+                let e: floor::link::AuditEntry = input(&json, "the audit entry")?;
+                self.audit(who, e).await?;
+                Ok(Reply::Done)
+            }
             Call::UserGet { email } => json_reply(&self.person(project, &email).await?),
             Call::UserStatus { email, active } => {
                 json_reply(&self.set_status(who, &email, active).await?)
@@ -595,10 +855,28 @@ impl FloorServices {
             Some("device") => "device",
             _ => return Err(unauthorized()),
         };
+        // A device's organization is its registry entry's, not a claim: devices move.
+        let (mut org, mut org_id) = (text("org"), text("org_id"));
+        if kind == "device" {
+            let row: Option<(Option<uuid::Uuid>, Option<String>)> = sqlx::query_as(
+                "SELECT d.org_id, o.slug FROM devices.devices d
+                   LEFT JOIN auth.orgs o ON o.id = d.org_id
+                  WHERE d.project_id = $1 AND d.hardware_id = $2",
+            )
+            .bind(who.project_id)
+            .bind(claims["hardware_id"].as_str().unwrap_or_default())
+            .fetch_optional(&self.db)
+            .await
+            .map_err(|e| msg(e.into()))?;
+            if let Some((id, slug)) = row {
+                org_id = id.map(|i| i.to_string());
+                org = slug;
+            }
+        }
         Ok(User {
             sub: text("sub").ok_or_else(unauthorized)?,
             kind: kind.into(),
-            org: text("org"),
+            org,
             roles: claims["roles"]
                 .as_array()
                 .map(|r| {
@@ -615,7 +893,7 @@ impl FloorServices {
             email: text("email"),
             name: text("name"),
             expires_at,
-            org_id: text("org_id"),
+            org_id,
             org_role: text("org_role"),
             org_permissions: claims["org_permissions"]
                 .as_array()
@@ -632,6 +910,57 @@ impl FloorServices {
 impl Services for FloorServices {
     fn call<'a>(&'a self, who: &'a Who, call: Call) -> BoxFut<'a, Result<Reply, String>> {
         Box::pin(self.run(who, call))
+    }
+
+    fn sync_channels<'a>(
+        &'a self,
+        project: &'a str,
+        channels: &'a [crate::ChannelSpec],
+    ) -> BoxFut<'a, Result<(), String>> {
+        Box::pin(async move {
+            let list = channels
+                .iter()
+                .map(|c| floor_realtime::access::ChannelAccess {
+                    name: c.name.clone(),
+                    roles: c.roles.clone(),
+                    permission: c.permission.clone(),
+                    org: c.org,
+                })
+                .collect();
+            floor_realtime::access::set_channels(&self.realtime, project, list)
+                .await
+                .map_err(msg)
+        })
+    }
+
+    fn engine_started<'a>(&'a self, boot: &'a str) -> BoxFut<'a, ()> {
+        Box::pin(async move {
+            match floor_data::coord::unlock_stale_engines(&self.db, boot).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(locks = n, "let go of locks held before floord restarted"),
+                Err(e) => tracing::warn!(error = %e, "letting go of stale locks failed"),
+            }
+        })
+    }
+
+    fn link_closed<'a>(&'a self, who: &'a Who) -> BoxFut<'a, ()> {
+        Box::pin(async move {
+            if who.link.is_empty() {
+                return;
+            }
+            match floor_data::coord::unlock_holder(&self.db, &who.link).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(project = %who.project, locks = n, "a backend went away: its locks are free"),
+                Err(e) => tracing::warn!(project = %who.project, error = %e, "freeing a backend's locks failed"),
+            }
+        })
+    }
+
+    fn realtime(
+        &self,
+        project: &str,
+    ) -> Option<tokio::sync::broadcast::Receiver<std::sync::Arc<floor_realtime::hub::Msg>>> {
+        Some(self.realtime.hub.subscribe(project))
     }
 
     fn project_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
