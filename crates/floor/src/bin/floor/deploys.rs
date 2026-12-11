@@ -91,6 +91,9 @@ struct SiteSpec {
     hostname: Option<String>,
     #[serde(default)]
     spa: bool,
+    /// Path prefixes never answered with index.html (`["/api"]`).
+    #[serde(default)]
+    spa_exclude: Option<Vec<String>>,
 }
 
 /// An app that isn't a framework backend: its built folder and how to start it. It listens on
@@ -447,6 +450,7 @@ async fn build_release(
                 kind: Some(DeployKind::Site),
                 hostname: s.hostname.clone(),
                 spa: s.spa,
+                spa_exclude: s.spa_exclude.clone(),
                 ..Default::default()
             },
             file,

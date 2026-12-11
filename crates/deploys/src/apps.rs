@@ -252,6 +252,23 @@ pub async fn start(
             Err(e) => return Err(e),
         }
     }
+    // The project's Valkey user, when it has one: counters, locks and pub/sub straight from the
+    // app (the firewall already lets apps reach Valkey). `REDIS_URL` too, which most clients
+    // read, unless the project set its own.
+    if !env.iter().any(|(k, _)| k == "FLOOR_CACHE_URL") {
+        match floor_data::caches::reveal(&s.data, project).await {
+            Ok(c) => {
+                if !env.iter().any(|(k, _)| k == "REDIS_URL") {
+                    env.push(("REDIS_URL".into(), c.url.clone()));
+                }
+                env.push(("FLOOR_CACHE_URL".into(), c.url));
+                env.push(("FLOOR_CACHE_PREFIX".into(), c.namespace));
+            }
+            Err(Error::NotFound(_)) => {}
+            // Caches turned off on this server, or Valkey unreachable: the app starts without.
+            Err(e) => tracing::debug!(project, error = %e, "no cache URL for the app"),
+        }
+    }
     let mut migrate = settings["migrate"]
         .as_str()
         .filter(|m| !m.trim().is_empty());

@@ -315,6 +315,9 @@ pub struct ClaimCodes {
     pub max_uses: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_in_days: Option<u32>,
+    /// The Auth organization (id or slug) devices claiming with these codes join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
 }
 
 impl ClaimCodes {
@@ -325,7 +328,14 @@ impl ClaimCodes {
             auto_approve: false,
             max_uses: None,
             expires_in_days: None,
+            org: None,
         }
+    }
+
+    /// Devices that claim with these codes belong to this organization (id or slug).
+    pub fn org(mut self, org: impl Into<String>) -> Self {
+        self.org = Some(org.into());
+        self
     }
 
     pub fn label(mut self, label: impl Into<String>) -> Self {

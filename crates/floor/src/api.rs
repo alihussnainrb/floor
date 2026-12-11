@@ -530,6 +530,18 @@ pub struct Device {
     /// The version of its type's definition the device says it speaks (`v` in its telemetry).
     #[serde(default)]
     pub type_version: Option<i32>,
+    /// The Auth organization the device belongs to, if any: its id and slug. Signed-in users
+    /// of that organization hear its realtime messages when the project scopes them by org.
+    #[serde(default)]
+    pub org_id: Option<Uuid>,
+    #[serde(default)]
+    pub org: Option<String>,
+}
+
+/// Puts a device in one of the project's Auth organizations (by id or slug), or takes it out.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SetDeviceOrg {
+    pub org: Option<String>,
 }
 
 /// One setting, desired by Floor and reported by the device.
@@ -662,6 +674,9 @@ pub struct ClaimCode {
     /// The enrollment group the code admits into, if any.
     #[serde(default)]
     pub group_id: Option<Uuid>,
+    /// The Auth organization devices claiming with it join, if any.
+    #[serde(default)]
+    pub org_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -681,6 +696,9 @@ pub struct CreateClaimCodes {
     /// A claim-code enrollment group to admit into (its codes are always approved straight away).
     #[serde(default)]
     pub group_id: Option<Uuid>,
+    /// An Auth organization (id or slug): devices that claim with these codes belong to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
 }
 
 fn one() -> u32 {
@@ -3993,6 +4011,10 @@ pub struct DeployTargetSpec {
     /// Sites: answer unknown paths with index.html (client-side routing).
     #[serde(default)]
     pub spa: bool,
+    /// Sites: path prefixes (`/api`) never answered with index.html; an unknown path under one
+    /// is a JSON 404. A backend mounted on the site's hostname is always excluded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spa_exclude: Option<Vec<String>>,
     /// Apps: no longer used. An app listens on the port Floor gives it in `PORT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,

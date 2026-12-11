@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::RealtimeState;
+use crate::access::Listener;
 use crate::hub::{Pattern, parse_pattern, parse_patterns};
 
 /// Project routes that authenticate themselves (header or `?access_token=`).
@@ -73,6 +74,31 @@ async fn caller(
     Ok((p, token.map(str::to_owned)))
 }
 
+/// What `principal` may hear: everything, or (a signed-in user) what their token's roles and
+/// active organization allow.
+async fn listener(
+    s: &RealtimeState,
+    principal: &Principal,
+    token: Option<&str>,
+    slug: &str,
+) -> Result<Listener> {
+    let Principal::User { .. } = principal else {
+        return Ok(Listener::All);
+    };
+    let claims = floor_identity::keys::verify(&s.identity.db, token.unwrap_or(""), &s.identity.issuer)
+        .await
+        .map_err(|_| Error::Unauthorized)?;
+    Ok(Listener::user(
+        &claims,
+        crate::access::access(s, slug).await?,
+    ))
+}
+
+/// Patterns this listener may subscribe to, or the first refusal.
+fn checked(listener: &Listener, patterns: &[Pattern]) -> Result<()> {
+    patterns.iter().try_for_each(|p| listener.check(p))
+}
+
 /// How often an open stream checks that its token still works (expired, revoked, the user
 /// disabled): it ends at most this long after.
 const RECHECK: Duration = Duration::from_secs(60);
@@ -102,6 +128,8 @@ async fn sse(
             "pass ?channels=, e.g. devices,mqtt:<project>/+/telemetry",
         ));
     }
+    let who = listener(&s, &principal, token.as_deref(), &slug).await?;
+    checked(&who, &patterns)?;
     tracing::debug!(project = %slug, actor = %principal.actor(), "realtime SSE opened");
     let rx = s.hub.subscribe(&slug);
     let ready = Event::default()
@@ -110,14 +138,14 @@ async fn sse(
     let first = futures_util::stream::once(async move { Ok(ready) });
     let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
     recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let state = (rx, patterns, recheck, s.clone(), token, slug.clone());
+    let state = (rx, (patterns, who), recheck, s.clone(), token, slug.clone());
     let rest = futures_util::stream::unfold(
         state,
         |(mut rx, pats, mut recheck, s, token, slug)| async move {
             loop {
                 tokio::select! {
                     m = rx.recv() => match m {
-                        Ok(m) if pats.iter().any(|p| p.matches(&m.channel)) => {
+                        Ok(m) if pats.0.iter().any(|p| p.matches(&m.channel)) && pats.1.allows(&m) => {
                             let ev = Event::default().json_data(&*m).unwrap_or_default();
                             return Some((Ok(ev), (rx, pats, recheck, s, token, slug)));
                         }
@@ -163,6 +191,7 @@ async fn ws(
 ) -> Result<Response> {
     let (mut principal, token) =
         caller(&s, &headers, q.access_token.as_deref(), &slug, Access::Read).await?;
+    let who = listener(&s, &principal, token.as_deref(), &slug).await?;
     // A read-only access token listens like a signed-in user: it can't publish either.
     if let Principal::Operator { user_id, .. } = &principal
         && project_access(
@@ -182,11 +211,12 @@ async fn ws(
         };
     }
     let patterns = parse_patterns(&slug, q.channels.as_deref().unwrap_or(""))?;
+    checked(&who, &patterns)?;
     // Clients send small JSON (subscribe, publish): no 64 MiB messages.
     Ok(upgrade
         .max_message_size(64 * 1024)
         .max_frame_size(64 * 1024)
-        .on_upgrade(move |socket| ws_loop(s, slug, principal, token, patterns, socket))
+        .on_upgrade(move |socket| ws_loop(s, slug, principal, who, token, patterns, socket))
         .into_response())
 }
 
@@ -198,6 +228,7 @@ async fn ws_loop(
     s: RealtimeState,
     slug: String,
     principal: Principal,
+    who: Listener,
     token: Option<String>,
     mut patterns: Vec<Pattern>,
     mut socket: WebSocket,
@@ -213,7 +244,7 @@ async fn ws_loop(
     loop {
         tokio::select! {
             m = rx.recv() => match m {
-                Ok(m) if patterns.iter().any(|p| p.matches(&m.channel)) => {
+                Ok(m) if patterns.iter().any(|p| p.matches(&m.channel)) && who.allows(&m) => {
                     if socket.send(text(&*m)).await.is_err() {
                         break;
                     }
@@ -226,7 +257,7 @@ async fn ws_loop(
             },
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Text(t))) => {
-                    let reply = handle_client(&s, &slug, &principal, &mut patterns, &t);
+                    let reply = handle_client(&s, &slug, &principal, &who, &mut patterns, &t);
                     if socket.send(text(&reply)).await.is_err() {
                         break;
                     }
@@ -256,6 +287,7 @@ fn handle_client(
     s: &RealtimeState,
     slug: &str,
     principal: &Principal,
+    who: &Listener,
     patterns: &mut Vec<Pattern>,
     raw: &str,
 ) -> Value {
@@ -270,6 +302,9 @@ fn handle_client(
                 return json!({ "error": "at most 50 channels per connection" });
             }
             Ok(p) => {
+                if let Err(e) = who.check(&p) {
+                    return json!({ "error": e.to_string() });
+                }
                 if !patterns.contains(&p) {
                     patterns.push(p);
                 }
@@ -288,7 +323,10 @@ fn handle_client(
         }
         return match app_channel(&p.channel) {
             Ok(()) => {
-                let n = s.hub.publish(slug, p.channel, p.data);
+                let n = match p.org.as_deref() {
+                    Some(o) => s.hub.publish_in(slug, p.channel, o, p.data),
+                    None => s.hub.publish(slug, p.channel, p.data),
+                };
                 json!({ "ok": true, "delivered": n })
             }
             Err(e) => json!({ "error": e.to_string() }),
@@ -303,6 +341,9 @@ struct PublishBody {
     channel: String,
     #[serde(default)]
     data: Value,
+    /// Into one organization (its Auth org id): only its members hear it.
+    #[serde(default)]
+    org: Option<String>,
 }
 
 fn app_channel(channel: &str) -> Result<()> {
@@ -329,7 +370,10 @@ async fn publish(
     }
     app_channel(&body.channel)?;
     floor_core::projects::id_for_slug(&s.identity.db, &slug).await?;
-    let n = s.hub.publish(&slug, body.channel, body.data);
+    let n = match body.org.as_deref() {
+        Some(o) => s.hub.publish_in(&slug, body.channel, o, body.data),
+        None => s.hub.publish(&slug, body.channel, body.data),
+    };
     Ok(Json(json!({ "delivered": n })))
 }
 

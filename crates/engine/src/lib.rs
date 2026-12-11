@@ -68,6 +68,9 @@ pub struct Who {
     pub project: String,
     pub project_id: Uuid,
     pub deployment: Option<String>,
+    /// The engine connection, once it's connected (`engine:<floord boot>:<connection>`): what
+    /// holds its locks and subscriptions. Empty before.
+    pub link: String,
 }
 
 /// A backend's trigger spec, checked and made absolute.
@@ -688,6 +691,7 @@ impl EngineState {
         while slot.parked.len() > self.inner.config.max_parked {
             slot.parked.pop_front();
             slot.dropped += 1;
+            count(project, "any", "dropped");
         }
         if slot.live == Some(conn) {
             slot.live = None;

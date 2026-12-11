@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+metrics.workspace = true
 floor = { workspace = true, features = ["api"] }
 floor-core.workspace = true
 floor-identity.workspace = true

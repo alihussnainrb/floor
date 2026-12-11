@@ -8,8 +8,8 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
 
 use floor_core::{Error, Result};
 use serde::Serialize;
@@ -26,17 +26,89 @@ pub struct Msg {
     pub data: Value,
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
+    /// The organization (Auth org id) the message belongs to: the device's, for `devices` and
+    /// `mqtt:` messages; the one an `app:` message was published into. Signed-in users hear a
+    /// message with an org only when it's their active one. Never sent to listeners.
+    #[serde(skip)]
+    pub org: Option<Arc<str>>,
+}
+
+/// Who may listen on a declared `app:` channel (`floor::channel!(…, can = "…", scope = org)`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChannelRule {
+    /// Project roles that may listen (from the backend's permissions); none means any role.
+    pub roles: Vec<String>,
+    /// The permission, for users whose active organization's role allows it.
+    pub permission: Option<String>,
+    /// Messages are published into one organization and only its members hear them.
+    pub org: bool,
+}
+
+/// What a project's signed-in users may hear on `devices` and `mqtt:` channels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DeviceChannels {
+    /// Everything (projects from before organizations).
+    #[default]
+    All,
+    /// Only their active organization's devices.
+    Org,
+    /// Nothing: the dashboard goes through the backend.
+    None,
+}
+
+impl DeviceChannels {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "all" => Some(Self::All),
+            "org" => Some(Self::Org),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Org => "org",
+            Self::None => "none",
+        }
+    }
+}
+
+/// A project's realtime access settings and declared channels, as the hub enforces them.
+#[derive(Debug, Clone, Default)]
+pub struct Access {
+    pub device_channels: DeviceChannels,
+    /// Undeclared `app:` channels refused to signed-in users.
+    pub declared_only: bool,
+    pub channels: HashMap<String, ChannelRule>,
 }
 
 #[derive(Default)]
 pub struct Hub {
     projects: Mutex<HashMap<String, broadcast::Sender<Arc<Msg>>>>,
     published: AtomicU64,
+    /// project → hardware id → organization id, for devices that have one.
+    device_orgs: RwLock<HashMap<String, HashMap<String, Arc<str>>>>,
+    /// project → its access settings, once loaded.
+    access: RwLock<HashMap<String, Arc<Access>>>,
 }
 
 impl Hub {
     /// Send to everyone in `project` listening on `channel`; returns how many connections got it.
+    /// A `devices` or `mqtt:` message carries its device's organization.
     pub fn publish(&self, project: &str, channel: String, data: Value) -> usize {
+        let org = self.org_of_device_message(project, &channel, &data);
+        self.send(project, channel, data, org)
+    }
+
+    /// Send into one organization: only its members (and operators, service tokens and
+    /// backends) hear it.
+    pub fn publish_in(&self, project: &str, channel: String, org: &str, data: Value) -> usize {
+        self.send(project, channel, data, Some(Arc::from(org)))
+    }
+
+    fn send(&self, project: &str, channel: String, data: Value, org: Option<Arc<str>>) -> usize {
         let tx = self
             .projects
             .lock()
@@ -50,11 +122,76 @@ impl Hub {
                     channel,
                     data,
                     at: OffsetDateTime::now_utc(),
+                    org,
                 }))
                 .unwrap_or(0)
             }
             _ => 0,
         }
+    }
+
+    /// The device a `devices` or `mqtt:` message is about: `data.device`, a command's
+    /// `hardware_id`, or the topic's second level.
+    fn org_of_device_message(&self, project: &str, channel: &str, data: &Value) -> Option<Arc<str>> {
+        let hw = if channel == "devices" {
+            data["device"]
+                .as_str()
+                .or_else(|| data["command"]["hardware_id"].as_str())
+                .or_else(|| data["command"]["device"].as_str())
+        } else if let Some(topic) = channel.strip_prefix("mqtt:") {
+            topic.split('/').nth(1)
+        } else {
+            None
+        }?;
+        self.device_org(project, hw)
+    }
+
+    /// The device's organization, as last loaded.
+    pub fn device_org(&self, project: &str, hardware_id: &str) -> Option<Arc<str>> {
+        self.device_orgs
+            .read()
+            .expect("hub device orgs")
+            .get(project)?
+            .get(hardware_id)
+            .cloned()
+    }
+
+    /// Replaces every device's organization (the periodic reload).
+    pub fn set_device_orgs(&self, all: HashMap<String, HashMap<String, Arc<str>>>) {
+        *self.device_orgs.write().expect("hub device orgs") = all;
+    }
+
+    /// One device moved (or left its organization, with `None`): heard at once.
+    pub fn set_device_org(&self, project: &str, hardware_id: &str, org: Option<&str>) {
+        let mut all = self.device_orgs.write().expect("hub device orgs");
+        match org {
+            Some(o) => {
+                all.entry(project.to_owned())
+                    .or_default()
+                    .insert(hardware_id.to_owned(), Arc::from(o));
+            }
+            None => {
+                if let Some(p) = all.get_mut(project) {
+                    p.remove(hardware_id);
+                }
+            }
+        }
+    }
+
+    /// The project's access settings, if loaded.
+    pub fn access(&self, project: &str) -> Option<Arc<Access>> {
+        self.access
+            .read()
+            .expect("hub access")
+            .get(project)
+            .cloned()
+    }
+
+    pub fn set_access(&self, project: &str, access: Access) {
+        self.access
+            .write()
+            .expect("hub access")
+            .insert(project.to_owned(), Arc::new(access));
     }
 
     /// Whether anyone in `project` is connected (so the bridge can skip building messages).
