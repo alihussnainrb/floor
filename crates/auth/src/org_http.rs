@@ -360,7 +360,7 @@ pub(crate) async fn send_invitation(
         _ => None,
     };
     if r.send {
-        crate::send::send(
+        let sent = crate::send::send(
             s,
             project,
             Message {
@@ -373,7 +373,12 @@ pub(crate) async fn send_invitation(
                 org: Some(&o.name),
             },
         )
-        .await?;
+        .await;
+        if let Err(e) = sent {
+            // Nobody got it: take it back so the list shows only invitations people have.
+            orgs::revoke_invitation(&s.db, project.id, o.id, invitation.id).await?;
+            return Err(e);
+        }
     }
     crate::event(
         &s.db,

@@ -62,6 +62,12 @@ export const paths = {
   authSignups: (slug: string) => `${p(slug)}/auth/signups`,
   authMessages: (slug: string) => `${p(slug)}/auth/messages`,
   authKeys: (slug: string) => `${p(slug)}/auth/keys`,
+  authOrgs: (slug: string) => `${p(slug)}/auth/orgs`,
+  authOrgSettings: (slug: string) => `${p(slug)}/auth/orgs/settings`,
+  /** By slug; by id for one whose slug would read as the settings page. */
+  authOrg: (slug: string, org: { id: string; slug: string }) =>
+    `${p(slug)}/auth/orgs/${e(org.slug === 'settings' ? org.id : org.slug)}`,
+  authRoles: (slug: string) => `${p(slug)}/auth/roles`,
   providers: (slug: string) => `${p(slug)}/messages`,
   providerNew: (slug: string, channel?: string) => `${p(slug)}/messages/providers/new${channel ? `?channel=${e(channel)}` : ''}`,
   providerAdd: (slug: string, kind: string) => `${p(slug)}/messages/providers/new/${e(kind)}`,

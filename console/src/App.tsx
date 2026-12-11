@@ -43,6 +43,10 @@ import { Login } from '@/pages/Login'
 // MapLibre is large: only the map page loads it.
 const FleetMap = lazy(() => import('@/pages/devices/FleetMap').then((m) => ({ default: m.FleetMap })))
 import { AuthKeys } from '@/pages/auth/AuthKeys'
+import { AuthOrg } from '@/pages/auth/AuthOrg'
+import { AuthOrgSettings } from '@/pages/auth/AuthOrgSettings'
+import { AuthOrgs } from '@/pages/auth/AuthOrgs'
+import { AuthRoles } from '@/pages/auth/AuthRoles'
 import { AuthMessages } from '@/pages/auth/AuthMessages'
 import { AuthMethods } from '@/pages/auth/AuthMethods'
 import { AuthSignups } from '@/pages/auth/AuthSignups'
@@ -343,6 +347,10 @@ export function App() {
           <Route path="auth/signups" element={<AuthSignups />} />
           <Route path="auth/messages" element={<AuthMessages />} />
           <Route path="auth/keys" element={<AuthKeys />} />
+          <Route path="auth/orgs" element={<AuthOrgs />} />
+          <Route path="auth/orgs/settings" element={<AuthOrgSettings />} />
+          <Route path="auth/orgs/:org" element={<AuthOrg />} />
+          <Route path="auth/roles" element={<AuthRoles />} />
           <Route path="messages" element={<ProvidersTab />} />
           <Route path="messages/providers/new" element={<ProviderNew />} />
           <Route path="messages/providers/new/:kind" element={<ProviderForm />} />
