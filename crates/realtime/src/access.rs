@@ -386,9 +386,21 @@ mod tests {
             },
         );
         let p = Pattern::Exact("app:alerts".into());
-        assert!(user(Some("o"), &["operator"], &[], a.clone()).check(&p).is_ok());
-        assert!(user(Some("o"), &[], &["alerts:read"], a.clone()).check(&p).is_ok());
-        assert!(user(Some("o"), &["viewer"], &[], a.clone()).check(&p).is_err());
+        assert!(
+            user(Some("o"), &["operator"], &[], a.clone())
+                .check(&p)
+                .is_ok()
+        );
+        assert!(
+            user(Some("o"), &[], &["alerts:read"], a.clone())
+                .check(&p)
+                .is_ok()
+        );
+        assert!(
+            user(Some("o"), &["viewer"], &[], a.clone())
+                .check(&p)
+                .is_err()
+        );
         // Per organization: none chosen, refused.
         assert!(user(None, &["operator"], &[], a.clone()).check(&p).is_err());
         // Undeclared: open unless the project says declared only.

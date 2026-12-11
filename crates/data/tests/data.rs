@@ -1282,14 +1282,52 @@ async fn kv_atomics_locks_and_rate_limits(db: PgPool) {
     let project_id = floor_core::projects::id_for_slug(&db, &slug).await.unwrap();
 
     // Set-if-absent: the first writer wins.
-    let first = kv::put_if(&s, &slug, "seen:1", b"a", None, Some(60), kv::Expect::Absent).await.unwrap();
-    let second = kv::put_if(&s, &slug, "seen:1", b"b", None, None, kv::Expect::Absent).await.unwrap();
+    let first = kv::put_if(
+        &s,
+        &slug,
+        "seen:1",
+        b"a",
+        None,
+        Some(60),
+        kv::Expect::Absent,
+    )
+    .await
+    .unwrap();
+    let second = kv::put_if(&s, &slug, "seen:1", b"b", None, None, kv::Expect::Absent)
+        .await
+        .unwrap();
     assert!(first.is_some() && second.is_none());
     assert_eq!(kv::get(&s, &slug, "seen:1").await.unwrap().value, b"a");
 
     // Compare and set.
-    assert!(kv::put_if(&s, &slug, "seen:1", b"c", None, None, kv::Expect::Value(b"a")).await.unwrap().is_some());
-    assert!(kv::put_if(&s, &slug, "seen:1", b"d", None, None, kv::Expect::Value(b"a")).await.unwrap().is_none());
+    assert!(
+        kv::put_if(
+            &s,
+            &slug,
+            "seen:1",
+            b"c",
+            None,
+            None,
+            kv::Expect::Value(b"a")
+        )
+        .await
+        .unwrap()
+        .is_some()
+    );
+    assert!(
+        kv::put_if(
+            &s,
+            &slug,
+            "seen:1",
+            b"d",
+            None,
+            None,
+            kv::Expect::Value(b"a")
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
     assert!(!kv::delete_if(&s, &slug, "seen:1", b"a").await.unwrap());
     assert!(kv::delete_if(&s, &slug, "seen:1", b"c").await.unwrap());
 
@@ -1298,41 +1336,93 @@ async fn kv_atomics_locks_and_rate_limits(db: PgPool) {
     let mut tasks = Vec::new();
     for _ in 0..20 {
         let (s, slug) = (s.clone(), slug.clone());
-        tasks.push(tokio::spawn(async move { kv::incr(&s, &slug, "n", 1, None).await.unwrap() }));
+        tasks.push(tokio::spawn(async move {
+            kv::incr(&s, &slug, "n", 1, None).await.unwrap()
+        }));
     }
     for t in tasks {
         t.await.unwrap();
     }
     assert_eq!(kv::incr(&s, &slug, "n", 0, None).await.unwrap(), 25);
-    kv::put(&s, &slug, "text", b"\"hi\"", Some("application/json"), None).await.unwrap();
-    assert!(kv::incr(&s, &slug, "text", 1, None).await.is_err(), "not a number");
+    kv::put(&s, &slug, "text", b"\"hi\"", Some("application/json"), None)
+        .await
+        .unwrap();
+    assert!(
+        kv::incr(&s, &slug, "text", 1, None).await.is_err(),
+        "not a number"
+    );
 
     // Locks: one holder at a time, fencing tokens grow, renew and unlock by token.
     let ttl = Duration::from_secs(30);
-    let a = coord::try_lock(&db, project_id, "ota:gw-1", "engine:boot1:1", ttl).await.unwrap().unwrap();
-    assert!(coord::try_lock(&db, project_id, "ota:gw-1", "engine:boot1:2", ttl).await.unwrap().is_none());
-    assert!(coord::renew(&db, project_id, "ota:gw-1", a, ttl).await.unwrap());
-    assert!(!coord::unlock(&db, project_id, "ota:gw-1", a + 1000).await.unwrap());
-    assert!(coord::unlock(&db, project_id, "ota:gw-1", a).await.unwrap());
-    let b = coord::lock(&db, project_id, "ota:gw-1", "engine:boot1:2", ttl, Duration::from_millis(100))
+    let a = coord::try_lock(&db, project_id, "ota:gw-1", "engine:boot1:1", ttl)
         .await
         .unwrap()
         .unwrap();
+    assert!(
+        coord::try_lock(&db, project_id, "ota:gw-1", "engine:boot1:2", ttl)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        coord::renew(&db, project_id, "ota:gw-1", a, ttl)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !coord::unlock(&db, project_id, "ota:gw-1", a + 1000)
+            .await
+            .unwrap()
+    );
+    assert!(coord::unlock(&db, project_id, "ota:gw-1", a).await.unwrap());
+    let b = coord::lock(
+        &db,
+        project_id,
+        "ota:gw-1",
+        "engine:boot1:2",
+        ttl,
+        Duration::from_millis(100),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(b > a, "fencing tokens grow");
-    assert!(!coord::renew(&db, project_id, "ota:gw-1", a, ttl).await.unwrap(), "the old token lost it");
+    assert!(
+        !coord::renew(&db, project_id, "ota:gw-1", a, ttl)
+            .await
+            .unwrap(),
+        "the old token lost it"
+    );
     // A link closing lets go of its locks; a floord restart lets go of the old run's.
-    assert_eq!(coord::unlock_holder(&db, "engine:boot1:2").await.unwrap(), 1);
-    coord::try_lock(&db, project_id, "x", "engine:boot1:3", ttl).await.unwrap().unwrap();
-    coord::try_lock(&db, project_id, "y", "engine:boot2:1", ttl).await.unwrap().unwrap();
+    assert_eq!(
+        coord::unlock_holder(&db, "engine:boot1:2").await.unwrap(),
+        1
+    );
+    coord::try_lock(&db, project_id, "x", "engine:boot1:3", ttl)
+        .await
+        .unwrap()
+        .unwrap();
+    coord::try_lock(&db, project_id, "y", "engine:boot2:1", ttl)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(coord::unlock_stale_engines(&db, "boot2").await.unwrap(), 1);
-    assert!(coord::try_lock(&db, project_id, "y", "engine:boot2:9", ttl).await.unwrap().is_none());
+    assert!(
+        coord::try_lock(&db, project_id, "y", "engine:boot2:9", ttl)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     // Rate limits hold under concurrency: 30 hits on a limit of 10.
     let mut tasks = Vec::new();
     for _ in 0..30 {
         let db = db.clone();
         tasks.push(tokio::spawn(async move {
-            coord::rate_limit(&db, project_id, "claims:1.2.3.4", 10, 60_000, 1).await.unwrap().allowed
+            coord::rate_limit(&db, project_id, "claims:1.2.3.4", 10, 60_000, 1)
+                .await
+                .unwrap()
+                .allowed
         }));
     }
     let mut allowed = 0;
@@ -1340,7 +1430,13 @@ async fn kv_atomics_locks_and_rate_limits(db: PgPool) {
         allowed += usize::from(t.await.unwrap());
     }
     assert_eq!(allowed, 10);
-    let d = coord::rate_limit(&db, project_id, "claims:1.2.3.4", 10, 60_000, 1).await.unwrap();
+    let d = coord::rate_limit(&db, project_id, "claims:1.2.3.4", 10, 60_000, 1)
+        .await
+        .unwrap();
     assert!(!d.allowed && d.retry_after_ms > 0 && d.remaining == 0);
-    assert!(coord::rate_limit(&db, project_id, "k", 0, 60_000, 1).await.is_err());
+    assert!(
+        coord::rate_limit(&db, project_id, "k", 0, 60_000, 1)
+            .await
+            .is_err()
+    );
 }

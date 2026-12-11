@@ -685,7 +685,12 @@ impl Cx {
 
     /// A value a hook put on this request.
     pub fn get<T: Clone + Send + Sync + 'static>(&self) -> Option<T> {
-        self.scope.ext.lock().expect("request scope").get::<T>().cloned()
+        self.scope
+            .ext
+            .lock()
+            .expect("request scope")
+            .get::<T>()
+            .cloned()
     }
 
     // ------------------------------------------------------------ small blobs
@@ -693,7 +698,12 @@ impl Cx {
     /// A small object (at most 3 MiB) from the project's blob storage, or `None`. For bigger
     /// ones hand out [`download_url`](Self::download_url).
     pub async fn blob_get(&self, key: &str) -> Result<Option<Blob>> {
-        match self.call(Call::BlobGet { key: key.to_owned() }).await? {
+        match self
+            .call(Call::BlobGet {
+                key: key.to_owned(),
+            })
+            .await?
+        {
             Reply::Blob {
                 body,
                 content_type,
@@ -726,7 +736,10 @@ impl Cx {
 
     /// An object's size, type and ETag, or `None` when there's none.
     pub async fn blob_head(&self, key: &str) -> Result<Option<BlobInfo>> {
-        self.call_json(Call::BlobHead { key: key.to_owned() }).await
+        self.call_json(Call::BlobHead {
+            key: key.to_owned(),
+        })
+        .await
     }
 
     // ------------------------------------------------------------ KV atomics
@@ -883,7 +896,11 @@ impl Cx {
     }
 
     /// [`subscribe`](Self::subscribe) to one organization's messages (and unscoped ones).
-    pub async fn subscribe_in(&self, channels: &[&str], org_id: Option<&str>) -> Result<Subscription> {
+    pub async fn subscribe_in(
+        &self,
+        channels: &[&str],
+        org_id: Option<&str>,
+    ) -> Result<Subscription> {
         if channels.is_empty() || channels.len() > 32 {
             return Err(Error::bad_request("subscribe to 1 to 32 channels"));
         }
@@ -899,12 +916,12 @@ impl Cx {
         Ok(Subscription { rx })
     }
 
-    /// [`subscribe`](Self::subscribe) as the caller may: only their active organization's
-    /// messages (a 403 when they have none), and only channels they're allowed on (`can` of a
-    /// declared channel).
+    /// [`subscribe`](Self::subscribe) scoped to the caller: only their active organization's
+    /// messages and unscoped ones (a 403 when they have none). Which channels they may see is
+    /// still the handler's to check (`cx.require("gates:read")?`).
     pub async fn subscribe_for_caller(&self, channels: &[&str]) -> Result<Subscription> {
         let org = self.org_id()?.to_owned();
-        Ok(self.subscribe_in(channels, Some(&org)).await?)
+        self.subscribe_in(channels, Some(&org)).await
     }
 
     // ------------------------------------------------------------ devices by organization
@@ -945,7 +962,9 @@ impl Cx {
             Some(d) => {
                 let s = serde_json::to_string(&d)?;
                 if s.len() > 8 * 1024 {
-                    return Err(Error::bad_request("an audit entry's details are at most 8 KiB"));
+                    return Err(Error::bad_request(
+                        "an audit entry's details are at most 8 KiB",
+                    ));
                 }
                 Some(s)
             }

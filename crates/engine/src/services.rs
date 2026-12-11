@@ -710,9 +710,16 @@ impl FloorServices {
                 window_ms,
                 cost,
             } => json_reply(
-                &floor_data::coord::rate_limit(&self.db, who.project_id, &key, limit, window_ms, cost)
-                    .await
-                    .map_err(msg)?,
+                &floor_data::coord::rate_limit(
+                    &self.db,
+                    who.project_id,
+                    &key,
+                    limit,
+                    window_ms,
+                    cost,
+                )
+                .await
+                .map_err(msg)?,
             ),
             Call::RealtimePublishIn { channel, org, json } => {
                 if channel
@@ -745,9 +752,14 @@ impl FloorServices {
                     .await
                     .map_err(msg)?;
                 json_reply(
-                    &floor_devices::registry::list_in_org(&self.db, project, org, status.as_deref())
-                        .await
-                        .map_err(msg)?,
+                    &floor_devices::registry::list_in_org(
+                        &self.db,
+                        project,
+                        org,
+                        status.as_deref(),
+                    )
+                    .await
+                    .map_err(msg)?,
                 )
             }
             Call::Audit { json } => {
@@ -950,8 +962,12 @@ impl Services for FloorServices {
             }
             match floor_data::coord::unlock_holder(&self.db, &who.link).await {
                 Ok(0) => {}
-                Ok(n) => tracing::info!(project = %who.project, locks = n, "a backend went away: its locks are free"),
-                Err(e) => tracing::warn!(project = %who.project, error = %e, "freeing a backend's locks failed"),
+                Ok(n) => {
+                    tracing::info!(project = %who.project, locks = n, "a backend went away: its locks are free")
+                }
+                Err(e) => {
+                    tracing::warn!(project = %who.project, error = %e, "freeing a backend's locks failed")
+                }
             }
         })
     }

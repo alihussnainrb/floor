@@ -132,7 +132,12 @@ impl Hub {
 
     /// The device a `devices` or `mqtt:` message is about: `data.device`, a command's
     /// `hardware_id`, or the topic's second level.
-    fn org_of_device_message(&self, project: &str, channel: &str, data: &Value) -> Option<Arc<str>> {
+    fn org_of_device_message(
+        &self,
+        project: &str,
+        channel: &str,
+        data: &Value,
+    ) -> Option<Arc<str>> {
         let hw = if channel == "devices" {
             data["device"]
                 .as_str()

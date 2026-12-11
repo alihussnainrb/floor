@@ -531,7 +531,10 @@ fn scan_hooks(path: &Path, found: &mut Vec<Found>) -> Result<(), String> {
                 ));
             }
             if !matches!(f.vis, syn::Visibility::Public(_)) || f.sig.asyncness.is_none() {
-                return Err(format!("hooks.rs: fn {} must be `pub async fn`", f.sig.ident));
+                return Err(format!(
+                    "hooks.rs: fn {} must be `pub async fn`",
+                    f.sig.ident
+                ));
             }
             found.push(Found {
                 handler: format!("hooks::{}", f.sig.ident),

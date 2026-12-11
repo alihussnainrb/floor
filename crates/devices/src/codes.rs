@@ -124,7 +124,12 @@ pub async fn create(
     }
     // A group's codes admit into it; the group decides, not the code.
     let auto_approve = input.auto_approve || input.group_id.is_some();
-    let org_id = match input.org.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
+    let org_id = match input
+        .org
+        .as_deref()
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+    {
         Some(o) => Some(crate::registry::org_id(db, project_id, o).await?),
         None => None,
     };

@@ -44,7 +44,9 @@ impl SiteRef {
             let p = p.trim_end_matches('/');
             p.is_empty()
                 || path == p
-                || path.strip_prefix(p).is_some_and(|rest| rest.starts_with('/'))
+                || path
+                    .strip_prefix(p)
+                    .is_some_and(|rest| rest.starts_with('/'))
         })
     }
 }

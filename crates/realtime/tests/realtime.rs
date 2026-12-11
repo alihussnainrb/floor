@@ -233,26 +233,51 @@ async fn new_projects_scope_channels_by_organization(db: PgPool) {
 
     // Device channels: only with an organization, and only its devices.
     let loner = user_token(&db, "sl").await;
-    let (status, _) = sse(&app, &format!("/v1/projects/sl/realtime/sse?channels=devices&access_token={loner}")).await;
+    let (status, _) = sse(
+        &app,
+        &format!("/v1/projects/sl/realtime/sse?channels=devices&access_token={loner}"),
+    )
+    .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let member = user_token_with(&db, "sl", json!({ "org_id": org_a, "roles": ["guard"] })).await;
     let (status, mut body) = sse(
         &app,
-        &format!("/v1/projects/sl/realtime/sse?channels=devices,mqtt:sl/%2B/health&access_token={member}"),
+        &format!(
+            "/v1/projects/sl/realtime/sse?channels=devices,mqtt:sl/%2B/health&access_token={member}"
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(next_event(&mut body).await["channel"], "_ready");
-    state.hub.publish("sl", "devices".into(), json!({ "device": "GW-B", "online": true }));
-    state.hub.publish("sl", "mqtt:sl/GW-B/health".into(), json!({ "rssi": -60 }));
-    state.hub.publish("sl", "devices".into(), json!({ "device": "GW-X", "online": true }));
-    state.hub.publish("sl", "mqtt:sl/GW-A/health".into(), json!({ "rssi": -70 }));
+    state.hub.publish(
+        "sl",
+        "devices".into(),
+        json!({ "device": "GW-B", "online": true }),
+    );
+    state
+        .hub
+        .publish("sl", "mqtt:sl/GW-B/health".into(), json!({ "rssi": -60 }));
+    state.hub.publish(
+        "sl",
+        "devices".into(),
+        json!({ "device": "GW-X", "online": true }),
+    );
+    state
+        .hub
+        .publish("sl", "mqtt:sl/GW-A/health".into(), json!({ "rssi": -70 }));
     let ev = next_event(&mut body).await;
-    assert_eq!(ev["channel"], "mqtt:sl/GW-A/health", "only org A's device, not B's nor an unassigned one: {ev}");
+    assert_eq!(
+        ev["channel"], "mqtt:sl/GW-A/health",
+        "only org A's device, not B's nor an unassigned one: {ev}"
+    );
     assert!(maybe_event(&mut body).await.is_none());
 
     // App channels: only declared ones, by role or organization permission.
-    let (status, _) = sse(&app, &format!("/v1/projects/sl/realtime/sse?channels=app:alerts&access_token={member}")).await;
+    let (status, _) = sse(
+        &app,
+        &format!("/v1/projects/sl/realtime/sse?channels=app:alerts&access_token={member}"),
+    )
+    .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "undeclared");
     floor_realtime::access::set_channels(
         &state,
@@ -274,9 +299,17 @@ async fn new_projects_scope_channels_by_organization(db: PgPool) {
     )
     .await
     .unwrap();
-    let (status, _) = sse(&app, &format!("/v1/projects/sl/realtime/sse?channels=app:alerts&access_token={member}")).await;
+    let (status, _) = sse(
+        &app,
+        &format!("/v1/projects/sl/realtime/sse?channels=app:alerts&access_token={member}"),
+    )
+    .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a guard without alerts:read");
-    let (status, _) = sse(&app, &format!("/v1/projects/sl/realtime/sse?channels=app:lanes&access_token={loner}")).await;
+    let (status, _) = sse(
+        &app,
+        &format!("/v1/projects/sl/realtime/sse?channels=app:lanes&access_token={loner}"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "an open declared channel");
     let reader = user_token_with(
         &db,
@@ -284,11 +317,19 @@ async fn new_projects_scope_channels_by_organization(db: PgPool) {
         json!({ "org_id": org_a, "roles": [], "org_permissions": ["alerts:read"] }),
     )
     .await;
-    let (status, mut body) = sse(&app, &format!("/v1/projects/sl/realtime/sse?channels=app:alerts&access_token={reader}")).await;
+    let (status, mut body) = sse(
+        &app,
+        &format!("/v1/projects/sl/realtime/sse?channels=app:alerts&access_token={reader}"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(next_event(&mut body).await["channel"], "_ready");
-    state.hub.publish_in("sl", "app:alerts".into(), &org_b, json!({ "for": "b" }));
-    state.hub.publish_in("sl", "app:alerts".into(), &org_a, json!({ "for": "a" }));
+    state
+        .hub
+        .publish_in("sl", "app:alerts".into(), &org_b, json!({ "for": "b" }));
+    state
+        .hub
+        .publish_in("sl", "app:alerts".into(), &org_a, json!({ "for": "a" }));
     let ev = next_event(&mut body).await;
     assert_eq!(ev["data"]["for"], "a", "{ev}");
 
@@ -296,7 +337,11 @@ async fn new_projects_scope_channels_by_organization(db: PgPool) {
     floor_realtime::access::set_settings(&state, "sl", Some("all"), Some("open"))
         .await
         .unwrap();
-    let (status, _) = sse(&app, &format!("/v1/projects/sl/realtime/sse?channels=devices,app:other&access_token={loner}")).await;
+    let (status, _) = sse(
+        &app,
+        &format!("/v1/projects/sl/realtime/sse?channels=devices,app:other&access_token={loner}"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 }
 

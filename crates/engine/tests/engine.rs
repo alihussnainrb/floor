@@ -664,7 +664,10 @@ async fn mqtt_batches_fill_up_or_time_out() {
     let s = w.engine.status("sac");
     assert_eq!(s.batches_sent, 2);
     assert_eq!(s.batched_messages, 4);
-    assert_eq!(s.backends[0].triggers, vec!["mqtt sac/+/telemetry, batches of 3 or 200 ms"]);
+    assert_eq!(
+        s.backends[0].triggers,
+        vec!["mqtt sac/+/telemetry, batches of 3 or 200 ms"]
+    );
 
     let e = w
         .backend(
@@ -714,10 +717,26 @@ async fn backends_subscribe_to_realtime_and_declare_channels() {
         .await
         .unwrap();
     settle().await;
-    w.fake.publish("sac", "app:gates", Some("org-b"), serde_json::json!({ "n": 1 }));
-    w.fake.publish("sac", "app:gates", Some("org-a"), serde_json::json!({ "n": 2 }));
-    w.fake.publish("sac", "app:other", None, serde_json::json!({ "n": 3 }));
-    w.fake.publish("sac", "mqtt:sac/gw-1/health", None, serde_json::json!({ "n": 4 }));
+    w.fake.publish(
+        "sac",
+        "app:gates",
+        Some("org-b"),
+        serde_json::json!({ "n": 1 }),
+    );
+    w.fake.publish(
+        "sac",
+        "app:gates",
+        Some("org-a"),
+        serde_json::json!({ "n": 2 }),
+    );
+    w.fake
+        .publish("sac", "app:other", None, serde_json::json!({ "n": 3 }));
+    w.fake.publish(
+        "sac",
+        "mqtt:sac/gw-1/health",
+        None,
+        serde_json::json!({ "n": 4 }),
+    );
     let recv = |rx: &mut mpsc::Receiver<floor::link::RealtimeMessage>| {
         let m = rx.try_recv().ok();
         m.map(|m| serde_json::from_str::<serde_json::Value>(&m.json).unwrap()["n"].clone())

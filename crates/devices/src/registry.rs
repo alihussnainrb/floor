@@ -158,11 +158,12 @@ pub async fn org_id(db: &PgPool, project_id: Uuid, id_or_slug: &str) -> Result<U
 
 /// Puts the device in an organization of its project (by id or slug), or takes it out.
 pub async fn set_org(db: &PgPool, id: Uuid, org: Option<&str>, actor: &str) -> Result<Device> {
-    let project_id: Uuid = sqlx::query_scalar("SELECT project_id FROM devices.devices WHERE id = $1")
-        .bind(id)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(|| Error::not_found("device not found"))?;
+    let project_id: Uuid =
+        sqlx::query_scalar("SELECT project_id FROM devices.devices WHERE id = $1")
+            .bind(id)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(|| Error::not_found("device not found"))?;
     let org_id = match org.map(str::trim).filter(|o| !o.is_empty()) {
         Some(o) => Some(org_id(db, project_id, o).await?),
         None => None,

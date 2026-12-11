@@ -306,7 +306,10 @@ impl Runtime {
         {
             self.run_after(cx, info, r.status, started.elapsed(), after);
         }
-        if r.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("x-request-id")) {
+        if r.headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("x-request-id"))
+        {
             r
         } else {
             r.header("x-request-id", &request_id)
@@ -337,7 +340,9 @@ impl Runtime {
                 let r = tokio::spawn(h(cx.clone(), info.clone(), res.clone())).await;
                 match r {
                     Ok(Ok(())) => {}
-                    Ok(Err(e)) => tracing::warn!(path = info.path, error = %e, "an after-hook failed"),
+                    Ok(Err(e)) => {
+                        tracing::warn!(path = info.path, error = %e, "an after-hook failed")
+                    }
                     Err(_) => tracing::error!(path = info.path, "an after-hook panicked"),
                 }
             }
@@ -484,14 +489,14 @@ impl Runtime {
                 h(cx, &project, &t)
             }
             Trigger::MqttBatch { filter, .. } => {
-                let rel = filter.strip_prefix(&format!("{project}/")).unwrap_or(filter);
+                let rel = filter
+                    .strip_prefix(&format!("{project}/"))
+                    .unwrap_or(filter);
                 let b = self
                     .app
                     .mqtt_batches
                     .iter()
-                    .find(|b| {
-                        b.filter == rel || b.filter == filter.as_str()
-                    })
+                    .find(|b| b.filter == rel || b.filter == filter.as_str())
                     .ok_or_else(|| format!("no batched handler for {filter}"))?;
                 (b.handler)(cx, &project, &t)
             }
@@ -577,9 +582,9 @@ fn org_rule(needed: bool, user: &Option<Arc<User>>) -> Result<(), Error> {
     }
     match user.as_deref() {
         Some(u) if u.org_id.is_some() => Ok(()),
-        Some(u) if u.kind == "device" => Err(Error::forbidden(
-            "this device isn't in an organization yet",
-        )),
+        Some(u) if u.kind == "device" => {
+            Err(Error::forbidden("this device isn't in an organization yet"))
+        }
         Some(_) => Err(Error::forbidden("choose an organization first")),
         None => Err(Error::Unauthorized("sign in first".into())),
     }

@@ -161,7 +161,12 @@ where
                 if let Some(h) = subs.remove(&sub) {
                     h.abort();
                 }
-                let _ = tx.send(ToBackend::Reply { id, result: Ok(Reply::Done) }).await;
+                let _ = tx
+                    .send(ToBackend::Reply {
+                        id,
+                        result: Ok(Reply::Done),
+                    })
+                    .await;
             }
             ToFloor::Call { id, call } => {
                 let (engine, who, tx) = (engine.clone(), who.clone(), tx.clone());

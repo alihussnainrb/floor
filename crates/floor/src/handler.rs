@@ -608,7 +608,10 @@ impl<T: DeserializeOwned> FromTrigger for MqttBatch<T> {
             }
         }
         if skipped > 0 {
-            tracing::warn!("{skipped} of {} batched messages didn't parse and were skipped", messages.len());
+            tracing::warn!(
+                "{skipped} of {} batched messages didn't parse and were skipped",
+                messages.len()
+            );
         }
         Ok(Self {
             messages: out,

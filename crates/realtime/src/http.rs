@@ -85,9 +85,10 @@ async fn listener(
     let Principal::User { .. } = principal else {
         return Ok(Listener::All);
     };
-    let claims = floor_identity::keys::verify(&s.identity.db, token.unwrap_or(""), &s.identity.issuer)
-        .await
-        .map_err(|_| Error::Unauthorized)?;
+    let claims =
+        floor_identity::keys::verify(&s.identity.db, token.unwrap_or(""), &s.identity.issuer)
+            .await
+            .map_err(|_| Error::Unauthorized)?;
     Ok(Listener::user(
         &claims,
         crate::access::access(s, slug).await?,

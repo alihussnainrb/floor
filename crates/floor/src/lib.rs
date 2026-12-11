@@ -76,17 +76,16 @@ extern crate self as floor;
 #[cfg(feature = "app")]
 pub use app::{App, Auth, Limits, Permissions, RouteFlags};
 #[cfg(feature = "app")]
-pub use hooks::{RequestInfo, ResponseInfo};
-#[cfg(feature = "app")]
 pub use cx::{Audit, Blob, BlobInfo, Cx, FloorApi, Lock, RateLimit, Subscription};
 #[cfg(feature = "app")]
 pub use error::{DeviceRefusal, Error, OrNotFound, Result};
 #[cfg(feature = "app")]
 pub use handler::{
     Body, DeviceEvent, Event, FromRequest, FromTrigger, Headers, Input, Job, Mqtt, MqttBatch,
-    MqttBatchRaw, MqttRaw,
-    Multipart, Output, Part, Path, Query, RawQuery, Request, Stop,
+    MqttBatchRaw, MqttRaw, Multipart, Output, Part, Path, Query, RawQuery, Request, Stop,
 };
+#[cfg(feature = "app")]
+pub use hooks::{RequestInfo, ResponseInfo};
 #[cfg(feature = "app")]
 pub use http::Method;
 #[cfg(feature = "app")]
@@ -107,9 +106,8 @@ pub mod prelude {
     pub use crate::{Access, Audit, Camera, Chat, ClaimCodes, Notification, Upload};
     pub use crate::{
         Body, Channel, Created, Cx, DeviceEvent, Error, Event, Headers, Job, Json, Mqtt, MqttBatch,
-        MqttBatchRaw, MqttRaw,
-        Multipart, NoContent, OrNotFound, Path, Query, RawQuery, RequestInfo, ResponseInfo, Result,
-        Stop,
+        MqttBatchRaw, MqttRaw, Multipart, NoContent, OrNotFound, Path, Query, RawQuery,
+        RequestInfo, ResponseInfo, Result, Stop,
     };
     pub use floor_macros::{
         Type, after, background, before, cron, delete, device, event, every, get, job, mqtt, patch,

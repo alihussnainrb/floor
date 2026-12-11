@@ -56,7 +56,7 @@ pub struct FakeFloor {
     answers: Mutex<std::collections::VecDeque<String>>,
     ocr_text: Mutex<String>,
     next: AtomicU64,
-    blobs: Mutex<HashMap<String, (Vec<u8>, Option<String>)>>,
+    blobs: Mutex<HashMap<String, Stored>>,
     /// Locks held: name → (token, until).
     locks: Mutex<HashMap<String, (i64, std::time::Instant)>>,
     lock_tokens: AtomicU64,
@@ -64,6 +64,9 @@ pub struct FakeFloor {
     hits: Mutex<HashMap<String, Vec<(std::time::Instant, u64)>>>,
     subs: Mutex<Vec<FakeSub>>,
 }
+
+/// A small object: its bytes and type.
+type Stored = (Vec<u8>, Option<String>);
 
 struct FakeSub {
     channels: Vec<String>,
@@ -117,7 +120,10 @@ impl FloorApi for FakeFloor {
             Err("Floor is unreachable (the test said so)".to_owned())
         } else {
             let (tx, rx) = tokio::sync::mpsc::channel(crate::link::SUB_BUFFER);
-            self.subs.lock().unwrap().push(FakeSub { channels, org, tx });
+            self.subs
+                .lock()
+                .unwrap()
+                .push(FakeSub { channels, org, tx });
             Ok(rx)
         };
         Box::pin(async move { r })
@@ -141,7 +147,10 @@ impl FloorApi for FakeFloor {
                 Some((body, ct)) => Reply::Blob {
                     body: body.clone(),
                     content_type: ct.clone(),
-                    etag: Some(format!("\"{}\"", fingerprint(&String::from_utf8_lossy(body)))),
+                    etag: Some(format!(
+                        "\"{}\"",
+                        fingerprint(&String::from_utf8_lossy(body))
+                    )),
                 },
                 None => Reply::Value(None),
             }),
@@ -288,16 +297,18 @@ impl FloorApi for FakeFloor {
             Call::Subscribe { .. } | Call::Unsubscribe { .. } => {
                 Err("subscriptions go through FloorApi::subscribe".into())
             }
-            Call::DeviceSetOrg { device, org } => match self.devices.lock().unwrap().get_mut(device) {
-                Some(d) => {
-                    d["org_id"] = org.clone().into();
-                    d["org"] = org.clone().into();
-                    Ok(Reply::Json(d.to_string()))
+            Call::DeviceSetOrg { device, org } => {
+                match self.devices.lock().unwrap().get_mut(device) {
+                    Some(d) => {
+                        d["org_id"] = org.clone().into();
+                        d["org"] = org.clone().into();
+                        Ok(Reply::Json(d.to_string()))
+                    }
+                    None => Err(format!(
+                        "not_found: no device {device:?} in project {PROJECT:?}"
+                    )),
                 }
-                None => Err(format!(
-                    "not_found: no device {device:?} in project {PROJECT:?}"
-                )),
-            },
+            }
             Call::DeviceListIn { status, org } => {
                 let devices = self.devices.lock().unwrap();
                 let mut list: Vec<_> = devices

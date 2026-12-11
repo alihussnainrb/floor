@@ -434,10 +434,16 @@ impl App {
         let mut filters = HashSet::new();
         for b in &self.mqtt_batches {
             if !(1..=5000).contains(&b.max) {
-                return Err(format!("mqtt {:?}: a batch is 1 to 5000 messages", b.filter));
+                return Err(format!(
+                    "mqtt {:?}: a batch is 1 to 5000 messages",
+                    b.filter
+                ));
             }
             if !(10..=60_000).contains(&b.window_ms) {
-                return Err(format!("mqtt {:?}: a batch window is 10 ms to 60 s", b.filter));
+                return Err(format!(
+                    "mqtt {:?}: a batch window is 10 ms to 60 s",
+                    b.filter
+                ));
             }
             if !filters.insert(b.filter) {
                 return Err(format!("mqtt {:?} has two batched handlers", b.filter));
@@ -501,20 +507,22 @@ impl App {
         // Every declared channel, so a project that only allows declared channels knows them;
         // `can` becomes the roles permissions.rs gives it, plus the permission itself for
         // organization roles.
-        out.extend(self.channels.iter().map(|c| TriggerSpec::Channel {
-            name: c.name.to_owned(),
-            roles: c
-                .can
-                .map(|p| {
-                    self.permissions
-                        .entries()
-                        .find(|(name, _)| *name == p)
-                        .map(|(_, r)| r.to_vec())
-                        .unwrap_or_default()
-                })
-                .unwrap_or_default(),
-            permission: c.can.map(str::to_owned),
-            org: c.org,
+        out.extend(self.channels.iter().map(|c| {
+            TriggerSpec::Channel {
+                name: c.name.to_owned(),
+                roles: c
+                    .can
+                    .map(|p| {
+                        self.permissions
+                            .entries()
+                            .find(|(name, _)| *name == p)
+                            .map(|(_, r)| r.to_vec())
+                            .unwrap_or_default()
+                    })
+                    .unwrap_or_default(),
+                permission: c.can.map(str::to_owned),
+                org: c.org,
+            }
         }));
         out
     }

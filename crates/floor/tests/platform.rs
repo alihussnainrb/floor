@@ -47,15 +47,12 @@ async fn hooks_wrap_routes() {
         cx.set(Tenant(org));
         Ok(())
     });
-    app.before(
-        Some("/api/admin"),
-        |cx: Cx, _req: RequestInfo| async move {
-            if cx.org_role() != Some("admin") {
-                return Err(Error::forbidden("admins only"));
-            }
-            Ok(())
-        },
-    );
+    app.before(Some("/api/admin"), |cx: Cx, _req: RequestInfo| async move {
+        if cx.org_role() != Some("admin") {
+            return Err(Error::forbidden("admins only"));
+        }
+        Ok(())
+    });
     let counter = after_ran.clone();
     app.after(None, move |_cx: Cx, req: RequestInfo, res: ResponseInfo| {
         let counter = counter.clone();
@@ -79,21 +76,33 @@ async fn hooks_wrap_routes() {
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(r.text(), "test-org", "a before hook's value reaches the handler");
+    assert_eq!(
+        r.text(),
+        "test-org",
+        "a before hook's value reaches the handler"
+    );
     assert_eq!(r.header("x-request-id"), Some("req-42"));
 
     let r = t.get("/api/admin/stats", Some(&token)).await;
     assert_eq!(r.status, 403, "the prefix hook refuses: {}", r.text());
-    assert_eq!(r.header("x-request-id").map(str::len), Some(32), "a made-up id");
+    assert_eq!(
+        r.header("x-request-id").map(str::len),
+        Some(32),
+        "a made-up id"
+    );
 
     let r = t.get("/api/nope", Some(&token)).await;
     assert_eq!(r.status, 404);
 
     // `org`: an active organization is needed.
-    let r = t.post("/api/gates/open", Some(&token), serde_json::json!({})).await;
+    let r = t
+        .post("/api/gates/open", Some(&token), serde_json::json!({}))
+        .await;
     assert_eq!(r.status, 403, "{}", r.text());
     let member = t.sign_in_to_org("acme", "admin", &[]);
-    let r = t.post("/api/gates/open", Some(&member), serde_json::json!({})).await;
+    let r = t
+        .post("/api/gates/open", Some(&member), serde_json::json!({}))
+        .await;
     assert_eq!(r.status, 200, "{}", r.text());
     let audited = t.audited();
     assert_eq!(audited.len(), 3, "{audited:?}");
@@ -108,7 +117,11 @@ async fn hooks_wrap_routes() {
     assert_eq!(audited[1].request_id, audited[2].request_id);
 
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(after_ran.load(Ordering::SeqCst), 4, "after hooks ran for each routed response");
+    assert_eq!(
+        after_ran.load(Ordering::SeqCst),
+        4,
+        "after hooks ran for each routed response"
+    );
     t.close().await;
 }
 
@@ -151,7 +164,11 @@ async fn batched_mqtt() {
     .await
     .unwrap();
     assert_eq!(READINGS.load(Ordering::SeqCst), 2);
-    assert_eq!(SKIPPED.load(Ordering::SeqCst), 1, "a bad payload doesn't fail the batch");
+    assert_eq!(
+        SKIPPED.load(Ordering::SeqCst),
+        1,
+        "a bad payload doesn't fail the batch"
+    );
     assert!(t.mqtt_batch("+/other", &[]).await.is_err());
     t.close().await;
 }
@@ -168,7 +185,9 @@ fn batch_settings_are_checked() {
 
 async fn coordination(cx: Cx) -> Result<Json<serde_json::Value>> {
     // Idempotency: the second set-if-absent says no.
-    let first = cx.kv_set_nx("seen:evt-1", "1", Some(Duration::from_secs(60))).await?;
+    let first = cx
+        .kv_set_nx("seen:evt-1", "1", Some(Duration::from_secs(60)))
+        .await?;
     let again = cx.kv_set_nx("seen:evt-1", "1", None).await?;
     // Counters.
     cx.kv_incr("count", 5, None).await?;
@@ -193,11 +212,18 @@ async fn coordination(cx: Cx) -> Result<Json<serde_json::Value>> {
         .await?
         .expect("free again");
     // Rate limits.
-    let a = cx.rate_limit("claims:1.2.3.4", 2, Duration::from_secs(60)).await?;
-    let b = cx.rate_limit("claims:1.2.3.4", 2, Duration::from_secs(60)).await?;
-    let c = cx.rate_limit("claims:1.2.3.4", 2, Duration::from_secs(60)).await?;
+    let a = cx
+        .rate_limit("claims:1.2.3.4", 2, Duration::from_secs(60))
+        .await?;
+    let b = cx
+        .rate_limit("claims:1.2.3.4", 2, Duration::from_secs(60))
+        .await?;
+    let c = cx
+        .rate_limit("claims:1.2.3.4", 2, Duration::from_secs(60))
+        .await?;
     // Small blobs.
-    cx.blob_put("reports/x.json", b"{}".to_vec(), Some("application/json")).await?;
+    cx.blob_put("reports/x.json", b"{}".to_vec(), Some("application/json"))
+        .await?;
     let blob = cx.blob_get("reports/x.json").await?.expect("written");
     let head = cx.blob_head("reports/x.json").await?.expect("written");
     let missing = cx.blob_get("reports/none").await?;
@@ -232,7 +258,9 @@ async fn kv_atomics_locks_limits_and_blobs() {
 }
 
 async fn limited(cx: Cx) -> Result<&'static str> {
-    cx.rate_limit("one", 1, Duration::from_secs(60)).await?.check()?;
+    cx.rate_limit("one", 1, Duration::from_secs(60))
+        .await?
+        .check()?;
     Ok("ok")
 }
 
@@ -258,7 +286,9 @@ floor::channel!(pub Lanes = "lanes", GateEvent);
 
 async fn publish(cx: Cx) -> Result<Json<u32>> {
     let org = cx.org_id()?.to_owned();
-    Ok(Json(cx.publish_in(Gates, &org, &GateEvent { lane: 3 }).await?))
+    Ok(Json(
+        cx.publish_in(Gates, &org, &GateEvent { lane: 3 }).await?,
+    ))
 }
 
 #[tokio::test]
@@ -285,14 +315,29 @@ async fn channels_declare_who_listens_and_subscriptions_hear() {
 
     // A backend subscription, scoped to one organization.
     let cx = t.cx();
-    let mut sub = cx.subscribe_in(&["app:gates", "mqtt:test/+/health"], Some("org-a")).await.unwrap();
-    assert_eq!(t.realtime("app:gates", Some("org-b"), serde_json::json!({ "lane": 1 })), 0);
-    assert_eq!(t.realtime("mqtt:test/gw-1/health", Some("org-a"), serde_json::json!({ "ok": true })), 1);
+    let mut sub = cx
+        .subscribe_in(&["app:gates", "mqtt:test/+/health"], Some("org-a"))
+        .await
+        .unwrap();
+    assert_eq!(
+        t.realtime("app:gates", Some("org-b"), serde_json::json!({ "lane": 1 })),
+        0
+    );
+    assert_eq!(
+        t.realtime(
+            "mqtt:test/gw-1/health",
+            Some("org-a"),
+            serde_json::json!({ "ok": true })
+        ),
+        1
+    );
     let m = sub.next().await.unwrap();
     assert_eq!(m.channel, "mqtt:test/gw-1/health");
 
     let member = t.sign_in_to_org("acme", "guard", &["gates:read"]);
-    let r = t.post("/api/publish", Some(&member), serde_json::json!({})).await;
+    let r = t
+        .post("/api/publish", Some(&member), serde_json::json!({}))
+        .await;
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(t.published()[0].0, "app:gates");
     t.close().await;
@@ -316,10 +361,14 @@ async fn can_routes_accept_organization_permissions() {
     app.route(Method::POST, "/api/open", Auth::Can("gates:open"), guarded);
     let t = TestApp::start(app).await;
     let outsider = t.sign_in(&["guard"]);
-    let r = t.post("/api/open", Some(&outsider), serde_json::json!({})).await;
+    let r = t
+        .post("/api/open", Some(&outsider), serde_json::json!({}))
+        .await;
     assert_eq!(r.status, 403);
     let member = t.sign_in_to_org("acme", "operator", &["gates:open"]);
-    let r = t.post("/api/open", Some(&member), serde_json::json!({})).await;
+    let r = t
+        .post("/api/open", Some(&member), serde_json::json!({}))
+        .await;
     assert_eq!(r.status, 200, "{}", r.text());
     t.close().await;
 }
