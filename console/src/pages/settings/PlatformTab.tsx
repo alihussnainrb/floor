@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { errorMessage, type ServiceStatus } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useSetAdminToken, useSettings } from '@/lib/queries'
-import { formatDate, formatDuration, formatWhen, secondsSince } from '@/lib/utils'
+import { formatDate, formatDuration, formatWhen, secondsSince, timeZoneName } from '@/lib/utils'
 
 const statusText: Record<ServiceStatus['status'], { label: string; className: string }> = {
   ok: { label: 'Connected', className: 'text-success' },
@@ -73,7 +73,8 @@ export function PlatformTab() {
             <Facts
               rows={[
                 ['Console URL', <span key="u" className="font-mono">{s.public_url}</span>],
-                ['Time zone', `${s.timezone} (PKT, UTC+5)`],
+                ['Server time zone', s.timezone],
+                ['Your time zone', `${timeZoneName()} (times on these pages)`],
                 ['Server', s.host],
                 ['floord', `v${s.version} · up ${formatDuration(secondsSince(s.started_at))}`],
                 ['Database', `${s.database} on the same server`],

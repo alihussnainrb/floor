@@ -113,7 +113,7 @@ function PushPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars
       lang={ur ? 'ur' : undefined}
       dir={ur ? 'rtl' : undefined}
       className={cn(
-        'rounded-2xl border border-border bg-white px-3.5 py-2.5 text-[14px] break-words text-heading shadow-sm',
+        'rounded-2xl border border-border bg-card px-3.5 py-2.5 text-[14px] break-words text-heading shadow-sm',
         ur ? 'font-urdu leading-[2.1]' : '',
       )}
     >
@@ -239,7 +239,7 @@ function LanguageEditor({
         <button
           type="button"
           onClick={() => setHtml(true)}
-          className="cursor-pointer self-start border-0 bg-transparent p-0 text-[14px] font-medium text-primary hover:text-primary-hover"
+          className="cursor-pointer self-start border-0 bg-transparent p-0 text-[14px] font-medium text-brand hover:text-primary-hover"
         >
           Add an HTML version
         </button>
@@ -332,7 +332,7 @@ function VariablesEditor({
             <button
               type="button"
               onClick={() => onChange([...value, ...missing.map((name) => ({ name, required: true, sample: '' }))])}
-              className="cursor-pointer border-0 bg-transparent p-0 font-medium text-primary hover:text-primary-hover"
+              className="cursor-pointer border-0 bg-transparent p-0 font-medium text-brand hover:text-primary-hover"
             >
               Add them
             </button>
@@ -440,7 +440,7 @@ function TemplateEditor({
   return (
     <section
       aria-labelledby="mt-title"
-      className="flex min-w-0 flex-[999_1_640px] flex-col gap-4 rounded-xl border border-border bg-white px-5 py-[18px]"
+      className="flex min-w-0 flex-[999_1_640px] flex-col gap-4 rounded-xl border border-border bg-card px-5 py-[18px]"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
@@ -581,7 +581,7 @@ function TemplateEditor({
 
       {put.error ? <Alert tone="danger">{errorMessage(put.error)}</Alert> : null}
 
-      <code className="rounded-lg bg-[#1E2621] px-3.5 py-3 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E4E8E4]">
+      <code className="rounded-lg bg-navy px-3.5 py-3 font-mono text-[12px] break-all whitespace-pre-wrap text-[#E4E8E4]">
         {`POST /v1/projects/${t.project}/messages  ${JSON.stringify(example)}`}
       </code>
 
@@ -774,7 +774,7 @@ export function TemplatesTab() {
 
       {list.length ? (
         <div className="flex flex-wrap items-start gap-4">
-          <section aria-label="Template list" className="min-w-0 flex-[1_1_280px] rounded-xl border border-border bg-white p-2">
+          <section aria-label="Template list" className="min-w-0 flex-[1_1_280px] rounded-xl border border-border bg-card p-2">
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
               {list.map((t) => {
                 const on = selected?.id === t.id

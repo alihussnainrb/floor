@@ -80,7 +80,7 @@ export function AuthSignups() {
                 onClick={() => d.change((x) => ((x.signup = m.value), x))}
                 className={cn(
                   'flex cursor-pointer flex-col gap-1 rounded-xl p-4 text-left',
-                  s.signup === m.value ? 'border-2 border-primary bg-accent' : 'border border-input bg-white hover:bg-muted',
+                  s.signup === m.value ? 'border-2 border-primary bg-accent' : 'border border-input bg-card hover:bg-muted',
                 )}
               >
                 <span className={cn('text-[15px] font-medium', s.signup === m.value ? 'text-accent-foreground' : 'text-heading')}>

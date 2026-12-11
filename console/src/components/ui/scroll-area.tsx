@@ -32,7 +32,7 @@ function ScrollArea({
       {toEnd ? (
         <ScrollAreaScrollToEnd
           aria-label="Scroll to the latest"
-          className="absolute bottom-2 left-1/2 flex size-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-border bg-white text-subtle opacity-0 shadow-sm transition-opacity hover:text-ink data-visible:opacity-100"
+          className="absolute bottom-2 left-1/2 flex size-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-border bg-popover text-subtle opacity-0 shadow-float transition-opacity hover:text-ink data-visible:opacity-100"
         >
           <ArrowDownIcon className="size-4" aria-hidden="true" />
         </ScrollAreaScrollToEnd>
@@ -58,7 +58,7 @@ function ScrollBar({
       )}
       {...props}
     >
-      <ScrollAreaThumb className="relative flex-1 rounded-full bg-border" />
+      <ScrollAreaThumb className="relative flex-1 rounded-full bg-[color-mix(in_oklab,var(--ink)_14%,transparent)]" />
     </ScrollAreaScrollbar>
   )
 }

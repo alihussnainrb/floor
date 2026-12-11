@@ -117,7 +117,7 @@ impl Runtime {
             })
             .await
         {
-            Ok(Reply::User(u)) => Arc::new(u),
+            Ok(Reply::User(u)) => Arc::new(*u),
             Ok(_) | Err(_) => return Err(Error::Unauthorized("the token isn't valid".into())),
         };
         let left = user.expires_at - time_now();

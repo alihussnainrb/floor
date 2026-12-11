@@ -5,22 +5,22 @@ import { isValidElement, type ComponentProps, type ReactElement, type ReactNode 
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
-  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress [&_svg]:pointer-events-none [&_svg]:shrink-0',
+  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition-[background-color,border-color,color,box-shadow] duration-150 disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress [&_svg]:pointer-events-none [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        primary: 'bg-primary text-primary-foreground hover:bg-primary-hover',
-        secondary: 'border border-border bg-secondary text-secondary-foreground hover:bg-muted',
+        primary: 'bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-primary-hover',
+        secondary: 'border border-[color-mix(in_oklab,var(--border)_70%,var(--ink)_8%)] bg-secondary text-secondary-foreground hover:bg-active',
         ghost: 'text-foreground hover:bg-active',
-        danger: 'bg-destructive text-white hover:bg-destructive/90',
+        danger: 'bg-destructive-solid text-white hover:bg-destructive-solid/90',
         'danger-outline':
-          'border border-destructive-border bg-white text-destructive hover:bg-destructive-bg',
+          'border border-destructive-border bg-transparent text-destructive hover:bg-destructive-bg',
       },
       size: {
-        default: 'min-h-10 px-[18px]',
-        sm: 'min-h-9 px-3.5',
-        lg: 'min-h-[46px] px-6 text-[15px] font-medium',
-        icon: 'size-9',
+        default: 'min-h-9 px-4 text-[13.5px]',
+        sm: 'min-h-[30px] px-3 text-[13px]',
+        lg: 'min-h-10 px-5 text-[14px] font-medium',
+        icon: 'size-8',
       },
     },
     defaultVariants: { variant: 'primary', size: 'default' },

@@ -65,9 +65,9 @@ interface Editing {
   dwell_secs: number
 }
 
-const FLOAT = 'border border-border bg-white/97 shadow-[0_10px_28px_rgba(30,40,34,0.10)]'
+const FLOAT = 'border border-border bg-popover/95 shadow-float backdrop-blur-sm'
 const MAP_BUTTON =
-  'flex size-[34px] cursor-pointer items-center justify-center rounded-[12px] border border-border bg-white/92 text-heading hover:bg-white focus-visible:outline-2 focus-visible:outline-ring'
+  'flex size-[34px] cursor-pointer items-center justify-center rounded-[12px] border border-border bg-popover/90 text-heading hover:bg-popover focus-visible:outline-2 focus-visible:outline-ring'
 
 /** The floating card's lists stop short of the bottom of the map, then scroll. */
 const LIST_HEIGHT = '[&>[data-slot=scroll-area-viewport]]:max-h-[max(330px,calc(100dvh-440px))]'
@@ -297,7 +297,7 @@ export function FleetMap() {
       {data.error ? <Alert tone="danger">{errorMessage(data.error)}</Alert> : null}
 
       <div className="relative">
-        <div className="relative h-[calc(100dvh-250px)] min-h-[520px] overflow-hidden rounded-[20px] border border-border bg-[#F4F6F3]">
+        <div className="relative h-[calc(100dvh-250px)] min-h-[520px] overflow-hidden rounded-xl border border-border bg-inner">
           {url ? (
             <FleetMapCanvas
               styleUrl={url}
@@ -500,7 +500,7 @@ function TopBar({
         }}
       >
         <PopoverAnchor className="relative min-w-0 flex-[0_1_320px]">
-          <label className="flex h-10 items-center gap-2 rounded-full bg-white/96 px-3.5 shadow-[0_0_0_1px_var(--border)]">
+          <label className="flex h-10 items-center gap-2 rounded-full bg-popover/95 px-3.5 shadow-[0_0_0_1px_var(--border)]">
             <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="sr-only">Find a device</span>
             <input
@@ -538,7 +538,7 @@ function TopBar({
           )}
         </PopoverContent>
       </Popover>
-      <div className="rounded-full bg-white/96 shadow-[0_0_0_1px_var(--border)]">
+      <div className="rounded-full bg-popover/95 shadow-[0_0_0_1px_var(--border)]">
         <ToggleGroup
           type="single"
           variant="segment"
@@ -603,7 +603,7 @@ function Layers({
     <Popover>
       <PopoverTrigger
         aria-label="Map layers"
-        className={cn(MAP_BUTTON, 'mt-1.5 data-open:border-heading data-open:bg-white')}
+        className={cn(MAP_BUTTON, 'mt-1.5 data-open:border-heading data-open:bg-card')}
       >
         <LayersIcon className="size-4" aria-hidden="true" />
       </PopoverTrigger>
@@ -690,7 +690,7 @@ function FloatingCard({
     <Tabs
       value={tab}
       onValueChange={(v) => onTab(v as 'needs' | 'fences')}
-      className={cn('absolute top-16 left-3 z-10 hidden w-[310px] gap-1.5 rounded-[18px] p-2 md:flex', FLOAT)}
+      className={cn('absolute top-16 left-3 z-10 hidden w-[310px] gap-1.5 rounded-xl p-2 md:flex', FLOAT)}
     >
       <TabsList className="w-full">
         <TabsTrigger value="needs">Needs you {needs.length}</TabsTrigger>
@@ -805,7 +805,7 @@ function DeviceCard({
   return (
     <section
       aria-labelledby="map-device"
-      className={cn('absolute right-3 bottom-8 left-3 z-10 flex flex-col gap-2 rounded-[20px] p-[18px] md:left-auto md:w-[360px]', FLOAT)}
+      className={cn('absolute right-3 bottom-8 left-3 z-10 flex flex-col gap-2 rounded-xl p-[18px] md:left-auto md:w-[360px]', FLOAT)}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-2">
@@ -842,7 +842,7 @@ function DeviceCard({
         {d.source === 'reported' ? (
           <Row label="Trail">
             {trailHours === 0 ? (
-              <button type="button" onClick={onShowTrail} className="cursor-pointer p-0 text-primary hover:underline">
+              <button type="button" onClick={onShowTrail} className="cursor-pointer p-0 text-brand hover:underline">
                 Show the last 2 hours
               </button>
             ) : trailKm != null ? (
@@ -880,7 +880,7 @@ function FenceCard({
   return (
     <section
       aria-labelledby="map-fence"
-      className={cn('absolute right-3 bottom-8 left-3 z-10 flex flex-col gap-2 rounded-[20px] p-[18px] md:left-auto md:w-[360px]', FLOAT)}
+      className={cn('absolute right-3 bottom-8 left-3 z-10 flex flex-col gap-2 rounded-xl p-[18px] md:left-auto md:w-[360px]', FLOAT)}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] text-muted-foreground">
@@ -959,7 +959,7 @@ function DrawingBar({
       role="toolbar"
       aria-label="Drawing"
       className={cn(
-        'absolute top-3 left-3 z-10 flex max-w-[calc(100%-70px)] md:max-w-[calc(100%-430px)] flex-wrap items-center gap-2 rounded-[22px] py-1 pr-1 pl-3',
+        'absolute top-3 left-3 z-10 flex max-w-[calc(100%-70px)] md:max-w-[calc(100%-430px)] flex-wrap items-center gap-2 rounded-xl py-1 pr-1 pl-3',
         FLOAT,
       )}
     >
@@ -1042,7 +1042,7 @@ function GeofenceForm({
     <section
       aria-labelledby="fence-form"
       className={cn(
-        'mt-3 flex flex-col overflow-hidden rounded-[20px] md:absolute md:top-3 md:right-14 md:bottom-8 md:z-20 md:mt-0 md:w-[350px]',
+        'mt-3 flex flex-col overflow-hidden rounded-xl md:absolute md:top-3 md:right-14 md:bottom-8 md:z-20 md:mt-0 md:w-[350px]',
         FLOAT,
       )}
     >
@@ -1166,7 +1166,7 @@ function Empty({ slug, types }: { slug: string; types: MapType[] }) {
     <section
       aria-labelledby="map-empty"
       className={cn(
-        'absolute top-1/2 left-1/2 z-10 flex w-[min(560px,calc(100%-24px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-[20px] p-5',
+        'absolute top-1/2 left-1/2 z-10 flex w-[min(560px,calc(100%-24px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl p-5',
         FLOAT,
       )}
     >

@@ -73,7 +73,7 @@ function ToastItem({ t }: { t: Toast }) {
   return (
     <div
       className={cn(
-        'pointer-events-auto flex items-start gap-2.5 rounded-[10px] border bg-white px-3.5 py-3 shadow-[0_8px_24px_-8px_rgba(16,24,40,0.2)]',
+        'pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-popover px-3.5 py-3 shadow-float',
         t.tone === 'error' ? 'border-destructive-border' : 'border-border',
       )}
     >

@@ -86,7 +86,7 @@ export function Welcome() {
               This link doesn't work
             </h1>
             <p className="m-0 text-subtle">{errorMessage(info.error)}</p>
-            <Link to="/login" className="font-medium text-primary">
+            <Link to="/login" className="font-medium text-brand">
               Go to sign-in
             </Link>
           </div>

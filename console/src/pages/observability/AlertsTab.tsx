@@ -44,7 +44,7 @@ function ActiveAlert({ alert, project }: { alert: Alert; project?: string }) {
   const border =
     alert.state === 'pending' ? 'border-border' : critical ? 'border-destructive-border' : 'border-warning-border'
   return (
-    <div className={`flex flex-wrap items-center gap-3 rounded-xl border bg-white px-4 py-3.5 ${border}`}>
+    <div className={`flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3.5 ${border}`}>
       {alert.state === 'pending' ? (
         <Badge tone="neutral">Pending</Badge>
       ) : (
@@ -311,7 +311,7 @@ export function AlertsTab() {
               {slug ? (
                 <p className="m-0 mt-0.5 text-[14px] text-muted-foreground">
                   Shared across Floor: each rule watches every project. Change them in{' '}
-                  <Link to={paths.watchAlerts} className="font-medium text-primary">
+                  <Link to={paths.watchAlerts} className="font-medium text-brand">
                     Floor's alerts
                   </Link>
                   .
@@ -404,7 +404,7 @@ export function AlertsTab() {
           )}
           <div className="rounded-[10px] border border-divider px-3 py-2.5 text-[14px]">
             {slug ? (
-              <Link to={paths.webhooks(slug)} className="font-medium text-heading no-underline hover:text-primary">
+              <Link to={paths.webhooks(slug)} className="font-medium text-heading no-underline hover:text-brand">
                 This project's webhooks
               </Link>
             ) : (

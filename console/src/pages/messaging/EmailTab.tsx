@@ -57,7 +57,7 @@ function DmarcBadge({ policy }: { policy?: string | null }) {
 
 function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-border bg-white px-4 py-3.5">
+    <div className="rounded-xl border border-border bg-card px-4 py-3.5">
       <div className="text-[14px] text-subtle">{label}</div>
       {children}
     </div>
@@ -113,7 +113,7 @@ function RecordsPanel({ d, enforce }: { d: EmailDomain; enforce: boolean }) {
     <section
       aria-labelledby="em-fix"
       className={cn(
-        'flex min-w-0 flex-[999_1_520px] flex-col gap-2.5 rounded-xl border bg-white px-5 py-4',
+        'flex min-w-0 flex-[999_1_520px] flex-col gap-2.5 rounded-xl border bg-card px-5 py-4',
         missing.length && !own ? 'border-destructive-border' : 'border-border',
       )}
     >
@@ -366,7 +366,7 @@ export function EmailTab() {
           <button
             type="button"
             onClick={() => setSuppressions(true)}
-            className="cursor-pointer border-0 bg-transparent p-0 font-medium text-primary hover:text-primary-hover"
+            className="cursor-pointer border-0 bg-transparent p-0 font-medium text-brand hover:text-primary-hover"
           >
             View list
           </button>
@@ -389,7 +389,7 @@ export function EmailTab() {
             <button
               type="button"
               onClick={() => setSuppressions(true)}
-              className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-primary hover:text-primary-hover"
+              className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-brand hover:text-primary-hover"
             >
               View list
             </button>
@@ -419,7 +419,7 @@ export function EmailTab() {
             <h2 id="em-domains" className="m-0 text-base font-medium">Domains</h2>
           </div>
           <Table stackBelow={700} className="text-[14px]">
-            <TableHeader className="bg-white">
+            <TableHeader className="bg-card">
               <TableRow>
                 <TableHead>Domain</TableHead>
                 <TableHead>SPF</TableHead>
@@ -439,7 +439,7 @@ export function EmailTab() {
                   onClick={() => setPicked(d.id)}
                   className={cn(
                     'cursor-pointer',
-                    selected?.id === d.id ? 'bg-[#F3FAFC]' : !d.can_send ? 'bg-[#FFFBFA]' : '',
+                    selected?.id === d.id ? 'bg-active' : !d.can_send ? 'bg-destructive-bg' : '',
                   )}
                 >
                   <TableCell className="font-medium break-all text-heading">{d.domain}</TableCell>
@@ -483,7 +483,7 @@ export function EmailTab() {
           {selected ? <RecordsPanel key={selected.id} d={selected} enforce={o.enforce_dns} /> : null}
           <section
             aria-labelledby="em-senders"
-            className="flex min-w-0 flex-[1_1_340px] flex-col gap-2 rounded-xl border border-border bg-white px-5 py-4"
+            className="flex min-w-0 flex-[1_1_340px] flex-col gap-2 rounded-xl border border-border bg-card px-5 py-4"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 id="em-senders" className="m-0 text-base font-medium">Senders</h2>

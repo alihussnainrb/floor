@@ -10,8 +10,12 @@ import {
   type AccountsMode,
   type FeatureStatus,
   authApi,
+  type AuthDomainEnrollment,
   type AuthSettings,
+  type CreateAuthOrg,
   type CreateAuthUser,
+  type SaveAuthRole,
+  type UpdateAuthOrg,
   type PutProvider,
   type RedirectUrl,
   type UpdateAuthUser,
@@ -122,7 +126,13 @@ export function useHomeName(): string {
 /** Early access is on Floor's own hosted service only; a self-hosted Floor never shows it.
  * `undefined` until floord has said. */
 export function useEarlyAccessOn(enabled = true): boolean | undefined {
-  const q = useQuery({ queryKey: ['early-access-on'], queryFn: api.earlyAccessOn, enabled, staleTime: Infinity, retry: false })
+  // Only Floor's hosted service takes early-access requests: a self-hosted Floor says so in its
+  // console config, and the status call (a 404 there) isn't made at all.
+  const config = useConsoleConfig()
+  const hosted = config.data?.hosted === true
+  const q = useQuery({ queryKey: ['early-access-on'], queryFn: api.earlyAccessOn, enabled: enabled && hosted, staleTime: Infinity, retry: false })
+  if (config.data && !hosted) return false
+  if (config.isError) return false
   return q.isError ? false : q.data
 }
 
@@ -303,8 +313,8 @@ export function useSetRoleDefs(slug: string) {
   })
 }
 
-export function useOrgs() {
-  return useQuery({ queryKey: keys.orgs, queryFn: api.listOrgs })
+export function useOrgs(enabled = true) {
+  return useQuery({ queryKey: keys.orgs, queryFn: api.listOrgs, enabled })
 }
 
 export function useCreateOrg() {
@@ -1399,6 +1409,140 @@ export function useRollAuthKey(slug: string) {
 
 export function useSetRedirectUrls(slug: string) {
   return useDataMutation(authKey(slug), (urls: RedirectUrl[]) => authApi.setRedirectUrls(slug, urls))
+}
+
+// Auth organizations, roles and permissions: all under the project's auth key, so any change
+// refreshes the pages that show them.
+
+export function useAuthOrgs(slug: string, o: { q?: string; before?: string }) {
+  return useQuery({
+    queryKey: [...authKey(slug), 'orgs', o.q ?? '', o.before ?? ''],
+    queryFn: () => authApi.orgs(slug, o),
+    enabled: !!slug,
+    placeholderData: (prev) => prev,
+  })
+}
+
+export function useAuthOrgStats(slug: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'org-stats'], queryFn: () => authApi.orgStats(slug), enabled: !!slug })
+}
+
+export function useAuthOrg(slug: string, org: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'org', org], queryFn: () => authApi.org(slug, org), enabled: !!slug && !!org })
+}
+
+export function useAuthMembers(slug: string, org: string) {
+  return useQuery({
+    queryKey: [...authKey(slug), 'org', org, 'members'],
+    queryFn: () => authApi.members(slug, org),
+    enabled: !!slug && !!org,
+  })
+}
+
+export function useAuthInvitations(slug: string, org: string, all = false) {
+  return useQuery({
+    queryKey: [...authKey(slug), 'org', org, 'invitations', all],
+    queryFn: () => authApi.invitations(slug, org, all),
+    enabled: !!slug && !!org,
+  })
+}
+
+export function useAuthDomains(slug: string, org: string) {
+  return useQuery({
+    queryKey: [...authKey(slug), 'org', org, 'domains'],
+    queryFn: () => authApi.domains(slug, org),
+    enabled: !!slug && !!org,
+  })
+}
+
+export function useAuthRoles(slug: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'roles'], queryFn: () => authApi.roles(slug), enabled: !!slug })
+}
+
+export function useAuthEvents(slug: string) {
+  return useQuery({ queryKey: [...authKey(slug), 'events'], queryFn: () => authApi.events(slug), enabled: !!slug })
+}
+
+export function useAuthMemberships(slug: string, user: string) {
+  return useQuery({
+    queryKey: [...authKey(slug), 'memberships', user],
+    queryFn: () => authApi.memberships(slug, user),
+    enabled: !!slug && !!user,
+  })
+}
+
+export function useCreateAuthOrg(slug: string) {
+  return useDataMutation(authKey(slug), (body: CreateAuthOrg) => authApi.createOrg(slug, body))
+}
+
+export function useUpdateAuthOrg(slug: string) {
+  return useDataMutation(authKey(slug), (v: { org: string; body: UpdateAuthOrg }) => authApi.updateOrg(slug, v.org, v.body))
+}
+
+export function useDeleteAuthOrg(slug: string) {
+  return useDataMutation(authKey(slug), (org: string) => authApi.deleteOrg(slug, org))
+}
+
+export function useAddAuthMember(slug: string) {
+  return useDataMutation(authKey(slug), (v: { org: string; user_id: string; role?: string }) =>
+    authApi.addMember(slug, v.org, { user_id: v.user_id, role: v.role }),
+  )
+}
+
+export function useUpdateAuthMember(slug: string) {
+  return useDataMutation(authKey(slug), (v: { org: string; user: string; body: { role?: string; public_metadata?: Record<string, unknown>; private_metadata?: Record<string, unknown> } }) =>
+    authApi.updateMember(slug, v.org, v.user, v.body),
+  )
+}
+
+export function useRemoveAuthMember(slug: string) {
+  return useDataMutation(authKey(slug), (v: { org: string; user: string }) => authApi.removeMember(slug, v.org, v.user))
+}
+
+export function useInviteAuthMember(slug: string) {
+  return useDataMutation(authKey(slug), (v: { org: string; email: string; role?: string; send?: boolean }) =>
+    authApi.invite(slug, v.org, { email: v.email, role: v.role, send: v.send }),
+  )
+}
+
+export function useRevokeAuthInvitation(slug: string) {
+  return useDataMutation(authKey(slug), (v: { org: string; id: string }) => authApi.revokeInvitation(slug, v.org, v.id))
+}
+
+export function useAddAuthDomain(slug: string) {
+  return useDataMutation(authKey(slug), (v: { org: string; domain: string; enrollment: AuthDomainEnrollment; verified: boolean }) =>
+    authApi.addDomain(slug, v.org, { domain: v.domain, enrollment: v.enrollment, verified: v.verified }),
+  )
+}
+
+export function useUpdateAuthDomain(slug: string) {
+  return useDataMutation(authKey(slug), (v: { org: string; id: string; enrollment?: AuthDomainEnrollment; verified?: boolean }) =>
+    authApi.updateDomain(slug, v.org, v.id, { enrollment: v.enrollment, verified: v.verified }),
+  )
+}
+
+export function useDeleteAuthDomain(slug: string) {
+  return useDataMutation(authKey(slug), (v: { org: string; id: string }) => authApi.deleteDomain(slug, v.org, v.id))
+}
+
+export function useCreateAuthRole(slug: string) {
+  return useDataMutation(authKey(slug), (body: SaveAuthRole) => authApi.createRole(slug, body))
+}
+
+export function useUpdateAuthRole(slug: string) {
+  return useDataMutation(authKey(slug), (v: { key: string; body: SaveAuthRole }) => authApi.updateRole(slug, v.key, v.body))
+}
+
+export function useDeleteAuthRole(slug: string) {
+  return useDataMutation(authKey(slug), (key: string) => authApi.deleteRole(slug, key))
+}
+
+export function useCreateAuthPermission(slug: string) {
+  return useDataMutation(authKey(slug), (body: { key: string; name?: string; description?: string }) => authApi.createPermission(slug, body))
+}
+
+export function useDeleteAuthPermission(slug: string) {
+  return useDataMutation(authKey(slug), (key: string) => authApi.deletePermission(slug, key))
 }
 
 /** One project's roles. */

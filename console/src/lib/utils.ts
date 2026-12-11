@@ -1,18 +1,53 @@
 export { cn } from 'cn'
 
-const PKT = 'Asia/Karachi'
+/**
+ * Times show in the time zone of whoever is looking: the browser's, unless they picked one
+ * (Account › Time zone, kept in this browser). Never a fixed zone: an operator in Lahore and one
+ * in London read the same log line in their own time.
+ */
+const ZONE_KEY = 'floor.timezone'
 
-/** `12 Sep 2026` in Pakistan time. */
+export function timeZone(): string | undefined {
+  try {
+    return localStorage.getItem(ZONE_KEY) || undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function setTimeZone(zone: string | null) {
+  try {
+    if (zone) localStorage.setItem(ZONE_KEY, zone)
+    else localStorage.removeItem(ZONE_KEY)
+  } catch {
+    // private window: for this visit only
+  }
+}
+
+/** The zone times are shown in, as a name: `Asia/Karachi`, `Europe/London`. */
+export function timeZoneName() {
+  return timeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+/** `PKT`, `GMT+1`: the short name of the zone, for a time that names it. */
+export function zoneAbbr(d = new Date()) {
+  const part = new Intl.DateTimeFormat('en-GB', { timeZoneName: 'short', timeZone: timeZone() })
+    .formatToParts(d)
+    .find((p) => p.type === 'timeZoneName')
+  return part?.value ?? ''
+}
+
+/** `12 Sep 2026`, in your time zone. */
 export function formatDate(iso: string) {
   return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-    timeZone: PKT,
+    timeZone: timeZone(),
   }).format(new Date(iso))
 }
 
-/** `12 Sep, 14:20` in Pakistan time. */
+/** `12 Sep, 14:20`, in your time zone. */
 export function formatDateTime(iso: string) {
   return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
@@ -20,35 +55,35 @@ export function formatDateTime(iso: string) {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-    timeZone: PKT,
+    timeZone: timeZone(),
   }).format(new Date(iso))
 }
 
-/** `14:20` in Pakistan time. */
+/** `14:20`, in your time zone. */
 export function formatTime(iso: string) {
   return new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-    timeZone: PKT,
+    timeZone: timeZone(),
   }).format(new Date(iso))
 }
 
-/** `Tuesday 3 November, 14:27 PKT` */
-export function formatNowPkt(now = new Date()) {
+/** `Tuesday 3 November, 14:27 PKT`, in your time zone. */
+export function formatNow(now = new Date()) {
   const day = new Intl.DateTimeFormat('en-GB', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
-    timeZone: PKT,
+    timeZone: timeZone(),
   }).format(now)
   const time = new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-    timeZone: PKT,
+    timeZone: timeZone(),
   }).format(now)
-  return `${day.replace(',', '')}, ${time} PKT`
+  return `${day.replace(',', '')}, ${time} ${zoneAbbr(now)}`
 }
 
 /** `AK` for "Ayesha Khan". */
@@ -59,26 +94,26 @@ export function initials(name: string) {
   return (first + last).toUpperCase()
 }
 
-function pktDay(d: Date) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: PKT }).format(d)
+function localDay(d: Date) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timeZone() }).format(d)
 }
 
-/** `Today 14:20`, `Yesterday 09:10`, or `2 Nov` (Pakistan time). */
+/** `Today 14:20`, `Yesterday 09:10`, or `2 Nov`, in your time zone. */
 export function formatWhen(iso: string, now = new Date()) {
   const d = new Date(iso)
   const time = new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-    timeZone: PKT,
+    timeZone: timeZone(),
   }).format(d)
-  if (pktDay(d) === pktDay(now)) return `Today ${time}`
+  if (localDay(d) === localDay(now)) return `Today ${time}`
   const yesterday = new Date(now.getTime() - 86_400_000)
-  if (pktDay(d) === pktDay(yesterday)) return `Yesterday ${time}`
-  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: PKT }).format(d)
+  if (localDay(d) === localDay(yesterday)) return `Yesterday ${time}`
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: timeZone() }).format(d)
 }
 
-/** `14:27:02` in Pakistan time, with the day in front when it isn't today. */
+/** `14:27:02` in your time zone, with the day in front when it isn't today. */
 export function formatClock(iso: string, now = new Date()) {
   const d = new Date(iso)
   const time = new Intl.DateTimeFormat('en-GB', {
@@ -86,10 +121,10 @@ export function formatClock(iso: string, now = new Date()) {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
-    timeZone: PKT,
+    timeZone: timeZone(),
   }).format(d)
-  if (pktDay(d) === pktDay(now)) return time
-  const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: PKT }).format(d)
+  if (localDay(d) === localDay(now)) return time
+  const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: timeZone() }).format(d)
   return `${day} ${time}`
 }
 

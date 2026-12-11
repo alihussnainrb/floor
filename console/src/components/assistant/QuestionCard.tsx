@@ -33,7 +33,7 @@ export function QuestionCard({ call, questions }: { call: string; questions: Que
   }
   const many = questions.length > 1
   return (
-    <section aria-label="Questions from the assistant" className="flex flex-col gap-3.5 rounded-[16px] border border-input bg-inner p-4">
+    <section aria-label="Questions from the assistant" className="flex flex-col gap-3.5 rounded-xl border border-input bg-inner p-4">
       <header className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-subtle">
           <MessageSquareIcon className="size-3.5" aria-hidden="true" />
@@ -88,7 +88,7 @@ export function QuestionCard({ call, questions }: { call: string; questions: Que
 /** What was asked and answered, once it has been. */
 export function AnsweredCard({ answers, skipped }: { answers?: Answer[]; skipped?: boolean }) {
   return (
-    <div className="flex flex-col gap-2 rounded-[16px] border border-border bg-inner p-4">
+    <div className="flex flex-col gap-2 rounded-xl border border-border bg-inner p-4">
       <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-subtle">
         <MessageSquareIcon className="size-3.5" aria-hidden="true" />
         {skipped ? 'You skipped the questions' : 'Your answers'}

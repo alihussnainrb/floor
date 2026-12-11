@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { errorMessage, type ReleaseDetail, type Rollout, type RolloutDevice, type RolloutRing } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useDeleteRelease, useRelease, useRolloutAction } from '@/lib/queries'
-import { formatBytes, formatDateTime, formatTime, formatWhen } from '@/lib/utils'
+import { formatBytes, formatDateTime, formatTime, formatWhen, zoneAbbr } from '@/lib/utils'
 
 function ringState(r: Rollout, ring: RolloutRing) {
   if (r.state === 'complete' || ring.ring < r.ring) return { label: 'Done', tone: 'success' as const }
@@ -35,7 +35,7 @@ function ringNote(r: Rollout, ring: RolloutRing, index: number) {
   const parts: string[] = []
   if (ring.in_progress) parts.push(`${ring.in_progress} installing`)
   if (ring.failed) parts.push(`${ring.failed} failed`)
-  if (ring.ring === r.ring && r.soak_until) parts.push(`soak ends ${formatTime(r.soak_until)} PKT`)
+  if (ring.ring === r.ring && r.soak_until) parts.push(`soak ends ${formatTime(r.soak_until)} ${zoneAbbr(new Date(r.soak_until))}`)
   if (!parts.length && (ring.ring < r.ring || r.state === 'complete')) {
     parts.push(r.soak_minutes && index < r.rings.length - 1 ? `Soaked ${r.soak_minutes} min` : 'All reported in')
   }
@@ -76,7 +76,7 @@ function Rings({ rollout }: { rollout: Rollout }) {
         return (
           <div
             key={ring.ring}
-            className={`rounded-xl border bg-white px-4 py-3.5 ${current ? 'border-accent-border bg-[#F3FAFC]' : 'border-border'}`}
+            className={`rounded-xl border bg-card px-4 py-3.5 ${current ? 'border-accent-border bg-active' : 'border-border'}`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[14px] font-medium text-heading">

@@ -13,7 +13,7 @@ pub async fn person(s: &AuthState, slug: &str, email: &str) -> Result<Option<Aut
     let email = users::email(email)?;
     Ok(users::find(&s.db, p.id, Ident::Email(&email))
         .await?
-        .map(|u| u.user()))
+        .map(|u| u.full()))
 }
 
 /// What a grant asks for: `role` `None` takes the person's role in the project away.
@@ -39,7 +39,9 @@ pub async fn grant(s: &AuthState, slug: &str, g: Grant, actor: &str) -> Result<G
     if let Some(role) = &g.role {
         users::check_role(&s.db, p.id, role).await?;
     }
-    match users::find(&s.db, p.id, Ident::Email(&email)).await? {
+    let settings = crate::settings::get(&s.db, p.id).await?;
+    let org = g.org.clone();
+    let done: Result<Granted> = match users::find(&s.db, p.id, Ident::Email(&email)).await? {
         Some(u) => {
             let user = crate::admin::update(
                 s,
@@ -81,7 +83,13 @@ pub async fn grant(s: &AuthState, slug: &str, g: Grant, actor: &str) -> Result<G
                 invite_url: made.invite_url,
             })
         }
+    };
+    let done = done?;
+    // With organizations on, the grant's org is a membership (the organization is made if new).
+    if let (Some(org), Some(user)) = (org, &done.user) {
+        crate::orgs::place(&s.db, p.id, &settings.orgs, &org, user.id, "backend").await?;
     }
+    Ok(done)
 }
 
 /// Disables one of the project's users (their sessions end) or lets them sign in again.

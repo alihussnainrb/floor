@@ -171,8 +171,8 @@ function RolesCard({ user }: { user: User }) {
                           to={paths.access(p.slug)}
                           className={
                             role
-                              ? 'font-medium text-heading no-underline hover:text-primary'
-                              : 'font-medium text-subtle no-underline hover:text-primary'
+                              ? 'font-medium text-heading no-underline hover:text-brand'
+                              : 'font-medium text-subtle no-underline hover:text-brand'
                           }
                         >
                           {p.name}
@@ -413,7 +413,7 @@ export function UserDetail() {
   return (
     <>
       <div className="text-[14px] text-muted-foreground">
-        <Link to={paths.people} className="text-subtle no-underline hover:text-primary">
+        <Link to={paths.people} className="text-subtle no-underline hover:text-brand">
           People
         </Link>{' '}
         / {u.name}

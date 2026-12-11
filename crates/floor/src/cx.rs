@@ -59,7 +59,8 @@ impl Cx {
             .ok_or_else(|| Error::forbidden("only a device may call this"))
     }
 
-    /// The caller's organization. 403 when they're not in one.
+    /// The caller's organization's slug: with Auth organizations on, the one active in their
+    /// session. 403 when they're not in one.
     pub fn org(&self) -> Result<&str> {
         self.user()?
             .org
@@ -67,14 +68,38 @@ impl Cx {
             .ok_or_else(|| Error::forbidden("you aren't in an organization"))
     }
 
-    /// Whether the caller's roles allow `resource:action`.
-    pub fn can(&self, perm: &str) -> bool {
-        self.user
+    /// The id of the organization active in the caller's session (Auth organizations). 403
+    /// when none is.
+    pub fn org_id(&self) -> Result<&str> {
+        self.user()?
+            .org_id
             .as_deref()
-            .is_some_and(|u| self.shared.permissions.allows(&u.roles, perm))
+            .ok_or_else(|| Error::forbidden("choose an organization first"))
     }
 
-    /// 403 unless the caller's roles allow `resource:action`.
+    /// The caller's role in their active organization, if one is active.
+    pub fn org_role(&self) -> Option<&str> {
+        self.user.as_deref().and_then(|u| u.org_role.as_deref())
+    }
+
+    /// What the caller's role allows in their active organization (`feature:action`, and
+    /// Floor's `sys:…`); empty when none is active.
+    pub fn org_permissions(&self) -> &[String] {
+        self.user
+            .as_deref()
+            .map_or(&[][..], |u| u.org_permissions.as_slice())
+    }
+
+    /// Whether the caller may `resource:action`: their project roles allow it (the backend's
+    /// permissions), or their role in their active organization does.
+    pub fn can(&self, perm: &str) -> bool {
+        self.user.as_deref().is_some_and(|u| {
+            self.shared.permissions.allows(&u.roles, perm)
+                || u.org_permissions.iter().any(|p| p == perm)
+        })
+    }
+
+    /// 403 unless the caller may `resource:action` (see [`Cx::can`]).
     pub fn require(&self, perm: &str) -> Result<()> {
         if self.can(perm) {
             Ok(())

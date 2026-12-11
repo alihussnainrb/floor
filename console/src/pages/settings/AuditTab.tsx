@@ -194,7 +194,7 @@ export function AuditTab() {
             </TableHeader>
             <TableBody>
               {rows.map((e) => (
-                <TableRow key={e.id} className={e.status >= 400 ? 'bg-[#FFFBFA]' : undefined}>
+                <TableRow key={e.id} className={e.status >= 400 ? 'bg-destructive-bg' : undefined}>
                   <TableCell className="font-mono whitespace-nowrap text-subtle">{formatClock(e.at)}</TableCell>
                   <TableCell className="font-medium break-all text-heading">{e.actor}</TableCell>
                   <TableCell className="font-mono break-all" title={`${e.method} ${e.route}`}>

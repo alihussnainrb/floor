@@ -62,7 +62,95 @@ A project's apps call `/auth/v1/{project}/…` with its publishable key in an `a
 
 ## Messages
 
-Codes, links and invites go through Floor's messages, in the project's name. Email goes through the project's email provider (or Floor's built-in email), phone codes by SMS through its SMS provider ([messaging.md](messaging.md)). A project's template named `auth_email_code`, `auth_phone_code`, `auth_confirm`, `auth_reset` or `auth_invite` is used when it has one, filled with `code`, `link`, `name` and `product`. Otherwise Floor sends its own wording.
+Codes, links and invites go through Floor's messages, in the project's name. Email goes through the project's email provider (or Floor's built-in email), phone codes by SMS through its SMS provider ([messaging.md](messaging.md)). A project's template named `auth_email_code`, `auth_phone_code`, `auth_confirm`, `auth_reset`, `auth_invite`, `auth_org_invite` or `auth_domain_code` is used when it has one, filled with `code`, `link`, `name`, `product` and `org` (the organization's name). Otherwise Floor sends its own wording.
+
+## Organizations
+
+People belong to many organizations, with one role in each, as with Clerk's organizations
+(`crates/auth/src/orgs.rs`, `migrations/20261211000001_auth_orgs.sql`). There is one level:
+no teams inside an organization. A project turns them on in `settings.orgs` and picks what its
+apps call them (`noun`: `organization`, `team`, `workspace` or `company`); the API always says
+`orgs`.
+
+| `orgs.…` | Default | Does |
+|---|---|---|
+| `on` | off | Off hides organizations from the auth API and tokens; nothing is deleted |
+| `allow_create` | on | Signed-in people may make organizations from the app |
+| `max_created` | 5 | How many one person may make (`null`: no limit) |
+| `max_members` | none | Members an organization may have; an organization's own `max_members` wins |
+| `creator_role` | `admin` | What whoever makes one gets. It must allow managing members and deleting the organization |
+| `default_role` | `member` | What invitations start with, and what people joining through a domain get |
+| `required` | off | Someone with no active organization gets `"pending": "choose_org"` in their token |
+| `domains` | on | Organizations may verify email domains |
+
+**Roles and permissions.** The project defines its roles (up to 20; `admin` and `member` to
+start) and `feature:action` permissions, and gives each role a set. Floor's own permissions,
+`sys:…`, guard the organization API:
+
+| Permission | Lets a member |
+|---|---|
+| `sys:profile:manage` | Rename the organization, change its slug and image |
+| `sys:profile:delete` | Delete it |
+| `sys:members:read` | See its members |
+| `sys:members:manage` | Invite, change roles, take people out, see invitations |
+| `sys:domains:read` | See its domains |
+| `sys:domains:manage` | Add, verify and remove domains |
+
+The last member who can manage members can't lose that role or leave (409); an operator can.
+The project-wide `role` stays as it was, beside the organization roles.
+
+**The active organization.** A session works in one organization at a time. A new sign-in
+starts in the one the person used last, else their only one. The access token says which:
+
+| Claim | Is |
+|---|---|
+| `org` | The active organization's slug (with organizations off: the person's `org`, as before) |
+| `org_id`, `org_role` | Its id, and the person's role there |
+| `org_permissions` | Everything that role allows there |
+| `pending` | `"choose_org"`, when `required` is on and none is active |
+
+`POST session/org` switches and answers a new access token (the refresh token stays). A role
+change reaches a token at its next refresh; someone taken out of an organization loses it from
+their sessions at once. A backend reads it all from `cx`: `cx.org()`, `cx.org_id()`,
+`cx.org_role()`, `cx.org_permissions()`, and `cx.can(perm)` is true when the project role's
+permissions or the active organization's role allow it.
+
+**Invitations.** An invitation is to an email with a role, for `invite_days`. Its link
+(`#type=org_invite&token=fai_…`, to one of the project's redirect URLs) proves the address:
+`POST invitations/accept` signs the person in, making their account if they have none (whatever
+the sign-up mode, with a password when a password method is the only way in). Signed in, a
+person sees invitations to their confirmed email in `GET user/invitations`. The app never gets
+an invitation's link; the console and the backend do.
+
+**Domains.** An organization adds an email domain and proves it with a code sent to an address
+at it (or an operator marks it verified). Any organization may claim a domain; one may have it
+verified. With `auto_invite`, someone who signs in with a confirmed email there is invited, once,
+and accepts in the app.
+
+**Metadata.** Users, organizations and memberships carry `public_metadata` (the app reads it;
+the backend and the console write it) and `private_metadata` (only the backend and the console).
+Users also have `unsafe_metadata`, which they write themselves (`PATCH user`). Each is a JSON
+object of at most 8 KB.
+
+The app's organization calls (publishable key and access token; 403 while organizations are off):
+
+| Call | Does |
+|---|---|
+| `GET user/orgs` | The person's organizations, with their role and permissions in each |
+| `POST orgs` | Makes one; they get the creator role |
+| `GET/PATCH/DELETE orgs/{org}` | One of theirs, by id or slug (`sys:profile:manage`, `sys:profile:delete`) |
+| `GET orgs/{org}/members` | `sys:members:read` |
+| `PATCH/DELETE orgs/{org}/members/{user}` | A role, or taking someone out (`sys:members:manage`); anyone may remove themselves |
+| `GET/POST orgs/{org}/invitations`, `DELETE …/{id}` | `sys:members:manage` |
+| `GET/POST orgs/{org}/domains`, `PATCH/DELETE …/{id}` | `sys:domains:read`, `sys:domains:manage` |
+| `POST orgs/{org}/domains/{id}/verify` | `{ email }` sends a code to an address at the domain; `{ email, code }` verifies |
+| `POST session/org` | `{ "org": "<id or slug>" }` (or `null`) → a new access token |
+| `GET user/invitations`, `POST user/invitations/{id}/accept` | Invitations to the person's confirmed email |
+| `POST invitations/accept` | An invitation link's token (and a password and name for someone new) → member, signed in |
+| `GET roles` | The project's roles and what each allows |
+
+`@usefloor/floor`'s `FloorAuth` has a method for each (`orgs()`, `createOrg()`,
+`setActiveOrg()`, `activeOrg()`, `has({ permission })`, `invite()`, `acceptOrgInvitation()`, …).
 
 ## The console's API
 
@@ -79,13 +167,22 @@ Under `/v1/projects/{slug}/auth/…`, for operators:
 | `GET stats` | The Users page's numbers |
 | `GET keys`, `POST keys/roll`, `PUT redirect-urls` | The publishable key and where people may be sent back |
 | `GET events` | What happened, by user (kept 90 days) |
+| `GET/POST orgs`, `GET org-stats` | Organizations (searched by name, slug or domain), making one with an `owner`, the page's numbers |
+| `GET/PATCH/DELETE orgs/{org}` | One organization, its metadata and member limit |
+| `GET/POST orgs/{org}/members`, `PATCH/DELETE …/{user}` | Members (with the other organizations each is in), adding a user, roles, metadata |
+| `GET/POST orgs/{org}/invitations`, `DELETE …/{id}` | Invitations (`?all=true` for every status); the answer carries the link |
+| `GET/POST orgs/{org}/domains`, `PATCH/DELETE …/{id}` | Domains, which an operator may mark verified |
+| `GET/POST roles`, `PATCH/DELETE roles/{key}` | Roles and their permissions; the creator and default roles, and roles people hold, can't be deleted |
+| `POST permissions`, `DELETE permissions/{key}` | The project's `feature:action` permissions |
+| `GET users/{id}/memberships` | A person's organizations |
 
 ## A product's backend
 
 `cx.grant`, `cx.person`, `cx.disable_person` and `cx.enable_person` work on the project's own
 users (`floor_auth::backend`). A grant to an address the project lacks makes the account and an
 invite link to the project's first redirect URL, which the backend sends; Floor sends nothing.
-Taking a role away keeps the account and ends its sessions.
+Taking a role away keeps the account and ends its sessions. With organizations on, a grant's
+`org` makes the person a member of it with the default role (the organization is made if new).
 
 ## Moving over
 
@@ -95,6 +192,13 @@ password hash kept, and their Floor id kept in the first of their projects (by s
 backend's stored `sub` still names them. Those projects got email and password turned on and their
 hostnames as redirect URLs. Invited people who hadn't set a password need a new invite. Their
 Floor accounts stay as they were.
+
+Migration `20261211000001_auth_orgs.sql` turned each project's `users.org` slugs into
+organizations (named by their slug) with those people as members (role `member`), gave the
+project `admin` and `member` roles, and turned organizations on there, so the `org` claim keeps
+naming the same slug for anyone in one. Nobody in a moved organization can manage it from the app
+until an operator or the backend gives someone `admin`. `users.org` is kept but no longer read
+while organizations are on.
 
 ## On the product's own hostname
 
@@ -106,3 +210,6 @@ A deployed site's hostname passes `/auth/v1/<its project>/…` to the auth API, 
 - Google, Microsoft, Apple and other OpenID Connect providers.
 - Taking away the old product sign-in through Floor's OpenID Connect pages, once products have moved.
 - `@usefloor/floor-ui`, a drop-in sign-in form, comes later. Each product draws its own pages.
+- For organizations: membership requests, role sets per organization, per-organization SAML or
+  OpenID Connect, and backend calls on the link (`cx.orgs…`; the backend reads the active
+  organization from `cx` and manages organizations through the console's API meanwhile).

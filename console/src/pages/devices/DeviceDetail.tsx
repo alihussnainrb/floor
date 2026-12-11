@@ -187,21 +187,37 @@ export function DeviceDetail() {
 
   return (
     <>
-      <div className="text-[14px] text-muted-foreground">
-        <Link to={paths.devices(d.project)} className="text-subtle no-underline hover:text-primary">
-          Devices
-        </Link>{' '}
-        / {d.hardware_id}
-      </div>
-      <div className="-mt-2 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0 font-mono text-[28px] font-medium tracking-[-0.01em]">{d.hardware_id}</h1>
-            <DeviceStatusBadge device={d} detail />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-3.5">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="m-0 text-[24px] font-semibold tracking-[-0.022em]">{d.hardware_id}</h1>
+              <DeviceStatusBadge device={d} detail />
+            </div>
+            <div className="mt-1 text-muted-foreground">
+              {[d.name, site(d)].filter(Boolean).join(' · ') || 'No name or site yet'}
+              <span className="ml-2 font-mono text-[12px] text-faint">
+                {d.project}/{d.hardware_id}/#
+              </span>
+            </div>
           </div>
-          <div className="mt-0.5 text-subtle">
-            {[d.kind, site(d), d.name].filter(Boolean).join(' · ')}
-          </div>
+          {/* Its properties as chips, the way the design lays out an item. */}
+          <dl className="m-0 flex flex-wrap gap-x-6 gap-y-3">
+            {[
+              { label: 'Type', value: d.kind || 'None', dot: 'var(--info)' },
+              { label: 'Firmware', value: d.firmware_version ?? 'Unknown', dot: 'var(--violet)' },
+              { label: 'Last seen', value: d.online ? 'Now' : d.last_seen_at ? formatWhen(d.last_seen_at) : 'Never', dot: d.online ? 'var(--success)' : 'var(--faint)' },
+              { label: 'Joined', value: formatDate(d.claimed_at), dot: 'var(--faint)' },
+            ].map((p) => (
+              <div key={p.label} className="flex flex-col gap-1.5">
+                <dt className="text-[12px] text-muted-foreground">{p.label}</dt>
+                <dd className="m-0 flex h-7 items-center gap-2 rounded-full border border-border bg-[color-mix(in_oklab,var(--ink)_2%,transparent)] px-2.5 text-[13px] whitespace-nowrap text-foreground">
+                  <span aria-hidden="true" className="size-[7px] rounded-full" style={{ background: p.dot }} />
+                  {p.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
         </div>
         <div className="flex flex-wrap gap-2.5">
           {d.status !== 'revoked' ? (

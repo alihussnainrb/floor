@@ -99,7 +99,7 @@ function Requests() {
       {data ? <SignupModeCard mode={data.mode} /> : null}
 
       {unsent ? (
-        <div role="status" className="flex flex-col gap-2.5 rounded-[14px] border border-warning-border bg-warning-bg p-4">
+        <div role="status" className="flex flex-col gap-2.5 rounded-[12px] border border-warning-border bg-warning-bg p-4">
           <p className="m-0 text-heading">
             <strong className="font-medium">{unsent.name} is approved, but this Floor can't send email yet.</strong> Send
             them this link yourself; it works once, for 7 days.
@@ -131,7 +131,7 @@ function Requests() {
               'inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-[14px] font-medium',
               filter === id
                 ? 'border-accent-border bg-accent text-accent-foreground'
-                : 'border-border bg-white text-subtle hover:text-heading',
+                : 'border-border bg-card text-subtle hover:text-heading',
             )}
           >
             {label}
@@ -293,7 +293,7 @@ function RequestRow({ r, onUnsent }: { r: AccessRequest; onUnsent: (link: string
           ) : null}
           {r.team ? (
             <Fact term="Team">
-              <Link to={paths.orgs} className="text-primary">
+              <Link to={paths.orgs} className="text-brand">
                 {r.team}
               </Link>
             </Fact>
@@ -301,7 +301,7 @@ function RequestRow({ r, onUnsent }: { r: AccessRequest; onUnsent: (link: string
         </dl>
 
         {approving ? (
-          <div className="flex max-w-[640px] flex-col gap-3 rounded-[14px] border border-border bg-muted/50 p-4">
+          <div className="flex max-w-[640px] flex-col gap-3 rounded-[12px] border border-border bg-muted/50 p-4">
             <div>
               <h3 className="m-0 text-[15px] font-medium text-heading">Approve {r.name}?</h3>
               <p className="m-0 mt-1 text-subtle">

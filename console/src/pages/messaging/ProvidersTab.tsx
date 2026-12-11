@@ -46,8 +46,8 @@ function Health({ p }: { p: MessageProvider }) {
   const [dot, text] = p.check_error
     ? ['bg-destructive', `Test failed ${p.checked_at ? formatWhen(p.checked_at) : ''}`]
     : p.checked_at
-      ? ['bg-[#12b76a]', `Worked ${formatWhen(p.checked_at)}`]
-      : ['bg-[#b4bec6]', 'Not tested yet']
+      ? ['bg-success', `Worked ${formatWhen(p.checked_at)}`]
+      : ['bg-faint', 'Not tested yet']
   return (
     <span className={cn('inline-flex items-center gap-2 text-[14px] whitespace-nowrap', p.check_error ? 'text-destructive' : 'text-subtle')}>
       <span aria-hidden="true" className={cn('size-2 rounded-full', dot)} />
@@ -147,7 +147,7 @@ function Empty({ c, o, slug }: { c: ChannelInfo; o: MessagingOverview; slug: str
           <Link
             key={k}
             to={paths.providerAdd(slug, k)}
-            className="inline-flex items-center gap-2.5 rounded-xl border border-border bg-white py-1.5 pr-3.5 pl-1.5 text-[14px] font-medium text-heading no-underline hover:border-[#A9B2AC] hover:bg-[#FBFCFB]"
+            className="inline-flex items-center gap-2.5 rounded-xl border border-border bg-card py-1.5 pr-3.5 pl-1.5 text-[14px] font-medium text-heading no-underline hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] hover:bg-inner"
           >
             <ProviderLogo kind={k} size="sm" />
             {KINDS[k].label}
@@ -201,7 +201,7 @@ export function ProvidersTab() {
               <Card key={c.channel} aria-labelledby={`pv-${c.channel}`}>
                 <CardHeader className="items-center">
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-white text-heading shadow-[0_0_0_1px_var(--color-border)]">
+                    <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-card text-heading shadow-[0_0_0_1px_var(--color-border)]">
                       <Icon className="size-[18px]" aria-hidden="true" />
                     </span>
                     <div className="flex min-w-0 flex-col">

@@ -69,7 +69,7 @@ function Table({
 }
 
 function TableHeader({ className, ...props }: React.ComponentProps<'thead'>) {
-  return <thead className={cn('bg-inner text-[13px] text-muted-foreground', className)} {...props} />
+  return <thead className={cn('text-[12.5px] text-muted-foreground [&>tr]:border-b [&>tr]:border-divider', className)} {...props} />
 }
 
 function TableBody(props: React.ComponentProps<'tbody'>) {
@@ -77,14 +77,14 @@ function TableBody(props: React.ComponentProps<'tbody'>) {
 }
 
 function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
-  return <tr className={cn('border-t border-divider first:border-t-0', className)} {...props} />
+  return <tr className={cn('border-t border-divider transition-colors first:border-t-0 [tbody>&]:hover:bg-[color-mix(in_oklab,var(--ink)_2.5%,transparent)]', className)} {...props} />
 }
 
 function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
   return (
     <th
       scope="col"
-      className={cn('px-3 py-3 text-left font-medium first:pl-5 last:pr-5', className)}
+      className={cn('h-9 px-3 py-0 text-left font-medium first:pl-4 last:pr-4', className)}
       {...props}
     />
   )
@@ -93,7 +93,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
 function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
   return (
     <td
-      className={cn('px-3 py-3.5 break-words first:pl-5 last:pr-5', className)}
+      className={cn('px-3 py-2.5 break-words first:pl-4 last:pr-4', className)}
       {...props}
     />
   )

@@ -2,13 +2,14 @@
 //! rotates on every use. A refresh token used a second time means it was copied: the session
 //! ends.
 
-use floor::api::AuthSession;
+use floor::api::{AuthAccessToken, AuthOrgSettings, AuthSession};
 use floor_core::{Error, Result};
 use floor_identity::{keys, tokens};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::orgs::{self, Active};
 use crate::users::{self, Row};
 use crate::{AuthState, Project};
 
@@ -72,37 +73,139 @@ pub async fn issue(
     )
     .await;
     let user = users::by_id(&s.db, project.id, user.id).await?;
-    tokens_for(s, project, &user, session, refresh, settings.access_minutes).await
+    // Someone at a verified domain is invited to its organization (they accept in the app).
+    if let Err(e) = orgs::auto_invite(
+        &s.db,
+        project.id,
+        &settings.orgs,
+        settings.invite_days,
+        &user,
+    )
+    .await
+    {
+        tracing::warn!(project = %project.slug, error = %e, "domain invitations failed");
+    }
+    // The session starts in the organization they used last, or their only one.
+    let active = orgs::pick(&s.db, project.id, &settings.orgs, user.id).await?;
+    if let Some(a) = &active {
+        sqlx::query("UPDATE auth.sessions SET org_id = $2 WHERE id = $1")
+            .bind(session)
+            .bind(a.id)
+            .execute(&s.db)
+            .await?;
+    }
+    let (access, ttl, exp) = access_token(
+        s,
+        project,
+        &user,
+        session,
+        &settings.orgs,
+        active.as_ref(),
+        settings.access_minutes,
+    )
+    .await?;
+    Ok(AuthSession {
+        access_token: access,
+        token_type: "bearer".into(),
+        expires_in: ttl,
+        expires_at: exp,
+        refresh_token: refresh,
+        user: user.user(),
+    })
 }
 
-async fn tokens_for(
+/// The claims of an access token. With organizations on, `org` is the active organization's
+/// slug, beside `org_id`, `org_role` and `org_permissions`; with them off it's the person's
+/// `org` as before.
+#[allow(clippy::too_many_arguments)]
+pub fn claims(
+    issuer: &str,
+    project: &Project,
+    user: &Row,
+    session: Uuid,
+    orgs: &AuthOrgSettings,
+    active: Option<&Active>,
+    now: i64,
+    ttl: i64,
+) -> Value {
+    let mut c = json!({
+        "iss": issuer, "sub": user.id, "aud": project.slug, "iat": now, "exp": now + ttl,
+        "jti": Uuid::now_v7(), "project": project.slug, "org": user.org,
+        "roles": user.role.iter().collect::<Vec<_>>(), "email": user.email,
+        "name": user.name, "username": user.username, "phone": user.phone,
+        "token_use": "access", "pool": "project", "sid": session,
+    });
+    if orgs.on {
+        c["org"] = json!(active.map(|a| &a.slug));
+        if let Some(a) = active {
+            c["org_id"] = json!(a.id);
+            c["org_role"] = json!(a.role);
+            c["org_permissions"] = json!(a.permissions);
+        } else if orgs.required {
+            c["pending"] = json!("choose_org");
+        }
+    }
+    c
+}
+
+/// A signed access token: (token, seconds it lasts, when it ends in unix seconds).
+async fn access_token(
     s: &AuthState,
     project: &Project,
     user: &Row,
     session: Uuid,
-    refresh: String,
+    orgs: &AuthOrgSettings,
+    active: Option<&Active>,
     access_minutes: i32,
-) -> Result<AuthSession> {
+) -> Result<(String, i64, i64)> {
     let now = OffsetDateTime::now_utc().unix_timestamp();
     let ttl = i64::from(access_minutes) * 60;
     let key = keys::active(&s.db, &s.secrets).await?;
     let access = keys::sign(
         &key,
-        &json!({
-            "iss": s.issuer, "sub": user.id, "aud": project.slug, "iat": now, "exp": now + ttl,
-            "jti": Uuid::now_v7(), "project": project.slug, "org": user.org,
-            "roles": user.role.iter().collect::<Vec<_>>(), "email": user.email,
-            "name": user.name, "username": user.username, "phone": user.phone,
-            "token_use": "access", "pool": "project", "sid": session,
-        }),
+        &claims(&s.issuer, project, user, session, orgs, active, now, ttl),
     )?;
-    Ok(AuthSession {
+    Ok((access, ttl, now + ttl))
+}
+
+/// Switches the session to `org` (`None`: no organization) and answers a new access token for
+/// it. The refresh token stays as it is; the next refresh keeps the choice.
+pub async fn switch_org(
+    s: &AuthState,
+    project: &Project,
+    user: &Row,
+    session: Uuid,
+    org: Option<&str>,
+) -> Result<AuthAccessToken> {
+    let settings = crate::settings::get(&s.db, project.id).await?;
+    if !settings.orgs.on {
+        return Err(orgs::off());
+    }
+    let org = match org {
+        Some(o) => Some(orgs::org(&s.db, project.id, o).await?.id),
+        None => None,
+    };
+    let active = orgs::set_active(&s.db, project.id, session, user.id, org).await?;
+    let (access, ttl, exp) = access_token(
+        s,
+        project,
+        user,
+        session,
+        &settings.orgs,
+        active.as_ref(),
+        settings.access_minutes,
+    )
+    .await?;
+    let membership = match &active {
+        Some(a) => orgs::membership(&s.db, project.id, a.id, user.id, false).await?,
+        None => None,
+    };
+    Ok(AuthAccessToken {
         access_token: access,
         token_type: "bearer".into(),
         expires_in: ttl,
-        expires_at: now + ttl,
-        refresh_token: refresh,
-        user: user.user(),
+        expires_at: exp,
+        org: membership,
     })
 }
 
@@ -178,7 +281,25 @@ pub async fn refresh(s: &AuthState, project: &Project, token: &str) -> Result<Au
         // Another refresh got there first with the same token.
         return Err(unauthorized());
     }
-    tokens_for(s, project, &user, session, next, settings.access_minutes).await
+    let active = orgs::current(&s.db, project.id, &settings.orgs, session, user.id).await?;
+    let (access, ttl, exp) = access_token(
+        s,
+        project,
+        &user,
+        session,
+        &settings.orgs,
+        active.as_ref(),
+        settings.access_minutes,
+    )
+    .await?;
+    Ok(AuthSession {
+        access_token: access,
+        token_type: "bearer".into(),
+        expires_in: ttl,
+        expires_at: exp,
+        refresh_token: next,
+        user: user.user(),
+    })
 }
 
 /// The person behind an access token for this project, and their session.

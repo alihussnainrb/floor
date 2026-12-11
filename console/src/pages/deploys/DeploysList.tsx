@@ -33,7 +33,7 @@ function LiveCard({ live, newest, failed }: ReturnType<typeof liveTargets>[numbe
   const d = live ?? newest
   const href = paths.deploy(d.project, (failed ?? d).id)
   return (
-    <div className={cn('rounded-xl border bg-white px-4 py-3.5', failed ? 'border-warning-border' : 'border-border')}>
+    <div className={cn('rounded-xl border bg-card px-4 py-3.5', failed ? 'border-warning-border' : 'border-border')}>
       <div className="flex items-center justify-between gap-2">
         <Link to={href} className="truncate font-mono font-medium text-heading no-underline">
           {d.target}
@@ -145,7 +145,7 @@ export function DeploysList() {
               {rows.map((d) => {
                 const pr = prUrl(d)
                 return (
-                  <TableRow key={d.id} className={d.status === 'failed' ? 'bg-[#FFFBFA]' : d.active ? 'bg-[#FBFCFC]' : undefined}>
+                  <TableRow key={d.id} className={d.status === 'failed' ? 'bg-destructive-bg' : d.active ? 'bg-inner' : undefined}>
                     <TableCell className="py-3">
                       <Link to={paths.deploy(d.project, d.id)} className="font-mono font-medium no-underline">
                         {d.target}

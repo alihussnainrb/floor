@@ -101,7 +101,27 @@ cx.grant(Access::remove("imran@example.com")).await?;   // no role; their sessio
 cx.disable_person("imran@example.com").await?;          // can't sign in at all
 ```
 
-See [`cx.grant`](/docs/reference/cx#cxgrant). **Organizations** group the users from one customer: a user's `org` is a slug the product chooses (a residency, a company). A token carries it, and a backend keeps each customer's rows apart with it (`cx.org()`, below).
+See [`cx.grant`](/docs/reference/cx#cxgrant). **Organizations** group the users from one customer (a residency, a company). A token carries the organization's slug, and a backend keeps each customer's rows apart with it (`cx.org()`, below).
+
+### Organizations, roles and permissions
+
+Turn organizations on in **Auth › Organizations**, and call them what your product does (organization, team, workspace or company). People can belong to many, with one role in each. In **Auth › Roles and permissions** the project defines its roles (`admin` and `member` to start) and `feature:action` permissions such as `gates:open`, and gives each role a set. Floor's own `sys:…` permissions decide who may invite, change roles, rename the organization or verify its domains.
+
+From the app:
+
+```ts
+const mine = await auth.orgs()                          // each with the person's role and permissions
+await auth.createOrg({ name: 'Gulberg Residency' })     // they're its admin
+await auth.setActiveOrg('gulberg-residency')            // the access token now says so
+auth.has({ permission: 'gates:open' })                  // for drawing the page
+await auth.invite('gulberg-residency', { email: 'imran@example.com', role: 'guard' })
+
+// On the page an invitation's email opens (#type=org_invite&token=…):
+const { link } = await auth.handleLink()
+if (link?.type === 'org_invite') await auth.acceptOrgInvitation({ token: link.token, password, name })
+```
+
+A session works in one organization at a time; a new sign-in starts in the one the person used last. Its token carries `org` (the slug), `org_id`, `org_role` and `org_permissions`, and a project that requires an organization marks a token without one `"pending": "choose_org"` (`auth.needsOrg()`). Organizations can also verify an email domain, so people who sign in with an address there are invited automatically. The details are in the [auth reference](https://github.com/alihussnainrb/floor/blob/main/docs/auth.md#organizations).
 
 ## 5. Decide who may call each route
 
@@ -155,9 +175,10 @@ pub async fn get(cx: Cx) -> Result<Json<Me>> {
 
 | `cx.` | Gives |
 |---|---|
-| `user()` | the caller: `sub` (the user's id, stable; use it as a foreign key), `kind` (`user`, `service` or `device`), `roles`, `org`, `email`, `name`, `expires_at`. A 401 when nobody is signed in |
-| `org()` | the caller's organization slug; a 403 when they aren't in one |
-| `can("gates:open")` | whether the caller's roles allow it |
+| `user()` | the caller: `sub` (the user's id, stable; use it as a foreign key), `kind` (`user`, `service` or `device`), `roles`, `org`, `email`, `name`, `expires_at`, and `org_id`, `org_role`, `org_permissions`. A 401 when nobody is signed in |
+| `org()` | the caller's organization slug (their active one); a 403 when they aren't in one |
+| `org_id()`, `org_role()`, `org_permissions()` | the active organization's id, the caller's role there and what it allows |
+| `can("gates:open")` | whether the caller's roles allow it, or their role in the active organization does |
 | `require("gates:open")` | a 403 unless they do |
 
 Scope every query to the caller's organization, so one customer never sees another's visits:

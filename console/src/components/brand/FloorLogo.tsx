@@ -1,4 +1,5 @@
 import { LOCKUP, LOCKUP_SMALL, MARK, MARK_SMALL } from '@/components/brand/logo-paths'
+import { useTheme } from '@/lib/theme'
 
 /** Floor's brand colours: the logo is ink on light and snow on dark; its lit tile is green. */
 const INK = '#14171C'
@@ -24,7 +25,7 @@ function colours(tone: Tone, light?: string) {
  */
 export function FloorMark({
   size = 34,
-  tone = 'ink',
+  tone,
   tile = false,
   light,
 }: {
@@ -33,7 +34,9 @@ export function FloorMark({
   tile?: boolean
   light?: string
 }) {
-  const c = colours(tile ? 'dark' : tone, light)
+  // Left out, the tone follows the theme: ink on Porcelain, snow on Graphite.
+  const theme = useTheme()
+  const c = colours(tile ? 'dark' : (tone ?? (theme === 'light' ? 'ink' : 'dark')), light)
   const inner = tile ? Math.round(size * 0.62) : size
   const m = inner < 25 ? MARK_SMALL : MARK
   const art = (
@@ -60,7 +63,7 @@ export function FloorMark({
  */
 export function FloorLogo({
   height = 24,
-  tone = 'ink',
+  tone,
   light,
   decorative = false,
 }: {
@@ -69,7 +72,8 @@ export function FloorLogo({
   light?: string
   decorative?: boolean
 }) {
-  const c = colours(tone, light)
+  const theme = useTheme()
+  const c = colours(tone ?? (theme === 'light' ? 'ink' : 'dark'), light)
   const l = height < 25 ? LOCKUP_SMALL : LOCKUP
   const [, , w, h] = l.viewBox.split(' ').map(Number)
   return (

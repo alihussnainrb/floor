@@ -1,9 +1,10 @@
-//! The messages auth sends: a sign-in code or link, a confirm link, a reset link, an invite.
+//! The messages auth sends: a sign-in code or link, a confirm link, a reset link, an invite, an
+//! invitation to an organization, a code that proves an organization's email domain.
 //!
 //! Each goes through Floor's messages in the project's name. A project that has a template
-//! named `auth_<kind>` (`auth_email_code`, `auth_confirm`, `auth_reset`, `auth_invite`, and
-//! `auth_phone_code` by SMS) gets it, filled with `code`, `link`, `name` and `product`;
-//! otherwise Floor's own wording is sent.
+//! named `auth_<kind>` (`auth_email_code`, `auth_confirm`, `auth_reset`, `auth_invite`,
+//! `auth_org_invite`, `auth_domain_code`, and `auth_phone_code` by SMS) gets it, filled with
+//! `code`, `link`, `name`, `product` and `org`; otherwise Floor's own wording is sent.
 
 use std::sync::{Arc, Mutex};
 
@@ -40,6 +41,10 @@ pub enum Kind {
     Confirm,
     Reset,
     Invite,
+    /// An invitation to an organization (`org` names it).
+    OrgInvite,
+    /// A code that proves an organization's email domain.
+    DomainCode,
 }
 
 impl Kind {
@@ -50,6 +55,8 @@ impl Kind {
             Self::Confirm => "auth_confirm",
             Self::Reset => "auth_reset",
             Self::Invite => "auth_invite",
+            Self::OrgInvite => "auth_org_invite",
+            Self::DomainCode => "auth_domain_code",
         }
     }
 }
@@ -59,6 +66,7 @@ fn default_text(
     kind: Kind,
     product: &str,
     name: &str,
+    org: &str,
     code: Option<&str>,
     link: Option<&str>,
 ) -> (String, String) {
@@ -110,6 +118,24 @@ fn default_text(
             format!("You're invited to {product}"),
             format!("{hello}\n\nYou've been invited to {product}. Start here:\n{link}"),
         ),
+        Kind::OrgInvite if link.is_empty() => (
+            format!("You're invited to join {org} on {product}"),
+            format!(
+                "{hello}\n\nYou've been invited to join {org} on {product}. Sign in to {product} to accept."
+            ),
+        ),
+        Kind::OrgInvite => (
+            format!("You're invited to join {org} on {product}"),
+            format!(
+                "{hello}\n\nYou've been invited to join {org} on {product}. Accept here:\n{link}\n\nIf you weren't expecting it, you can ignore this email."
+            ),
+        ),
+        Kind::DomainCode => (
+            format!("Your code to verify {org}'s domain: {code}"),
+            format!(
+                "{hello}\n\nYour code to verify this email domain for {org} on {product} is {code}. It works for 10 minutes.\n\nIf you didn't ask for it, you can ignore this email."
+            ),
+        ),
     }
 }
 
@@ -120,6 +146,8 @@ pub(crate) struct Message<'a> {
     pub name: &'a str,
     pub code: Option<&'a str>,
     pub link: Option<&'a str>,
+    /// The organization's name, for invitations to one and domain codes.
+    pub org: Option<&'a str>,
 }
 
 pub(crate) async fn send(s: &AuthState, project: &Project, m: Message<'_>) -> Result<()> {
@@ -161,6 +189,7 @@ pub(crate) async fn send(s: &AuthState, project: &Project, m: Message<'_>) -> Re
             vars.insert("name".into(), json!(m.name));
             vars.insert("code".into(), m.code.map_or(Value::Null, |c| json!(c)));
             vars.insert("link".into(), m.link.map_or(Value::Null, |l| json!(l)));
+            vars.insert("org".into(), m.org.map_or(Value::Null, |o| json!(o)));
             let input = if has_template {
                 SendMessage {
                     channel: Some(m.channel),
@@ -170,7 +199,14 @@ pub(crate) async fn send(s: &AuthState, project: &Project, m: Message<'_>) -> Re
                     ..SendMessage::default()
                 }
             } else {
-                let (subject, text) = default_text(m.kind, &project.name, m.name, m.code, m.link);
+                let (subject, text) = default_text(
+                    m.kind,
+                    &project.name,
+                    m.name,
+                    m.org.unwrap_or_default(),
+                    m.code,
+                    m.link,
+                );
                 SendMessage {
                     channel: Some(m.channel),
                     to: m.to.to_owned(),
@@ -196,6 +232,7 @@ mod tests {
             Kind::EmailCode,
             "Smart Access Control",
             "Imran",
+            "",
             Some("482913"),
             None,
         );
@@ -205,10 +242,21 @@ mod tests {
             Kind::Reset,
             "SAC",
             "",
+            "",
             None,
             Some("https://sac.test/reset#token=x"),
         );
         assert!(text.starts_with("Hello,"));
         assert!(text.contains("https://sac.test/reset#token=x"));
+        let (subject, text) = default_text(
+            Kind::OrgInvite,
+            "SAC",
+            "",
+            "Gulberg Residency",
+            None,
+            Some("https://sac.test/join#type=org_invite&token=x"),
+        );
+        assert_eq!(subject, "You're invited to join Gulberg Residency on SAC");
+        assert!(text.contains("Accept here:"));
     }
 }

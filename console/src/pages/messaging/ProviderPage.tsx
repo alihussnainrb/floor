@@ -51,7 +51,7 @@ export function ProviderNew() {
               <Link
                 key={k}
                 to={paths.providerAdd(slug, k)}
-                className="group flex items-start gap-3.5 rounded-2xl border border-border bg-white p-4 text-inherit no-underline transition-colors hover:border-[#A9B2AC] hover:bg-[#FBFCFB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="group flex items-start gap-3.5 rounded-2xl border border-border bg-card p-4 text-inherit no-underline transition-colors hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] hover:bg-inner focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 <ProviderLogo kind={k} size="lg" />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -340,7 +340,7 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
               </ol>
             </CardContent>
           </Card>
-          <div className="flex gap-3 rounded-2xl border border-border bg-white px-4 py-3.5 text-[14px] text-subtle">
+          <div className="flex gap-3 rounded-2xl border border-border bg-card px-4 py-3.5 text-[14px] text-subtle">
             <LockIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span>
               Keys are encrypted with Floor&apos;s master key and never shown again, here or through the API. Once it&apos;s saved,

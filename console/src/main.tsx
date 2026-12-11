@@ -12,6 +12,10 @@ import { ConfirmProvider } from '@/components/Confirm'
 import { Toaster, toast } from '@/components/ui/toast'
 import { ApiError, errorMessage } from '@/lib/api'
 import { AuthProvider } from '@/lib/auth'
+import { applyTheme } from '@/lib/theme'
+
+// The saved theme goes on before anything draws.
+applyTheme()
 
 declare module '@tanstack/react-query' {
   interface Register {

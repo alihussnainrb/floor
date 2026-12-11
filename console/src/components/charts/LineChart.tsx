@@ -58,18 +58,18 @@ export function LineChart({
         className="mt-2 w-full"
         style={{ height }}
       >
-        <path d={`M0 ${H / 3}H${W}M0 ${(2 * H) / 3}H${W}`} stroke="#EDF0ED" vectorEffect="non-scaling-stroke" />
+        <path d={`M0 ${H / 3}H${W}M0 ${(2 * H) / 3}H${W}`} stroke="var(--chart-grid)" vectorEffect="non-scaling-stroke" />
         {series.map((s, i) => {
           const pts = s.points.filter((p) => Number.isFinite(p[1]))
           if (!pts.length) return null
           const line = pts.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ')
-          const color = s.color ?? '#2B6A3F'
+          const color = s.color ?? 'var(--brand)'
           return (
             <g key={s.label}>
               {i === 0 && s.area !== false ? (
                 <path
                   d={`M${x(pts[0]![0])} ${H} L${line.replaceAll(' ', ' L')} L${x(pts[pts.length - 1]![0])} ${H} Z`}
-                  fill="#E8F1EA"
+                  fill="var(--accent)"
                 />
               ) : null}
               <polyline
@@ -86,7 +86,7 @@ export function LineChart({
         {reference && reference.value <= max ? (
           <path
             d={`M0 ${y(reference.value)}H${W}`}
-            stroke={reference.color ?? '#F79009'}
+            stroke={reference.color ?? 'var(--warning)'}
             strokeDasharray="4 4"
             vectorEffect="non-scaling-stroke"
           />
@@ -95,7 +95,7 @@ export function LineChart({
       <div className="flex justify-between text-[13px] text-muted-foreground">
         <span>{formatTime(new Date(t0 * 1000).toISOString())}</span>
         {reference && reference.value <= max ? (
-          <span style={{ color: '#B54708' }}>{reference.label}</span>
+          <span style={{ color: 'var(--warning)' }}>{reference.label}</span>
         ) : (
           <span>{formatTime(new Date(mid * 1000).toISOString())}</span>
         )}

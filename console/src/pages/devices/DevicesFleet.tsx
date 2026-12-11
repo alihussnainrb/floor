@@ -1,11 +1,13 @@
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { ClaimCodesDialog } from '@/components/devices/ClaimCodesDialog'
+import { AdmitDialog } from '@/pages/devices/Provisioning'
 import { DeviceStatusBadge, shortFingerprint, site } from '@/components/devices/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { useConfirm } from '@/components/Confirm'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -17,7 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { type Device, errorMessage } from '@/lib/api'
+import { type Device, type EnrollmentGroup, api, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useApproveDevice, useDevices, useRevokeDevice } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
@@ -31,30 +33,31 @@ function Chip({
   children: React.ReactNode
 }) {
   const styles = {
-    plain: 'border-border bg-white text-heading',
+    plain: 'border-border bg-transparent text-heading',
     success: 'border-success-border bg-success-bg text-success',
     warning: 'border-warning-border bg-warning-bg text-warning',
     brand: 'border-accent-border bg-accent text-accent-foreground',
     neutral: 'border-border bg-muted text-foreground',
   }
   return (
-    <span className={`rounded-full border px-3 py-1 text-[14px] font-medium ${styles[tone]}`}>
+    <span className={`inline-flex h-7 items-center rounded-full border px-2.5 text-[12.5px] font-medium ${styles[tone]}`}>
       {children}
     </span>
   )
 }
 
 /** One claim: its own pending state and error, so the other rows stay usable. */
-function QueueRow({ d }: { d: Device }) {
+function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
+  const [reviewing, setReviewing] = useState(false)
   const approve = useApproveDevice()
   const revoke = useRevokeDevice()
   const confirm = useConfirm()
   // A failed reject shows in its confirm dialog.
   const error = approve.error
   return (
-    <TableRow className={d.claim_code_registered ? '' : 'bg-[#FFFCF5]'}>
+    <TableRow>
       <TableCell className="py-3">
-        <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline hover:text-primary">
+        <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline hover:text-brand">
           {d.hardware_id}
         </Link>
         <div className="text-muted-foreground">
@@ -104,36 +107,40 @@ function QueueRow({ d }: { d: Device }) {
               {approve.isPending ? 'Letting in…' : 'Let in'}
             </Button>
           ) : (
-            // An unknown code: compare the fingerprint on the device's page before approving.
-            <Link
-              to={paths.device(d.project, d.id)}
-              aria-label={`Review ${d.hardware_id}`}
-              className={buttonVariants({ size: 'sm', variant: 'secondary' }) + ' no-underline'}
-            >
+            // An unknown code: compare the fingerprint, pick its group, then let it in.
+            <Button size="sm" variant="secondary" aria-label={`Review ${d.hardware_id}`} onClick={() => setReviewing(true)}>
               Review
-            </Link>
+            </Button>
           )}
+          {reviewing ? <AdmitDialog d={d} groups={groups} onClose={() => setReviewing(false)} /> : null}
         </div>
       </TableCell>
     </TableRow>
   )
 }
 
-function ApprovalQueue({ pending }: { pending: Device[] }) {
+function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
+  // The enrollment groups a device can be let into (Provisioning sets them up).
+  const groups = useQuery({ queryKey: ['projects', slug, 'provisioning', 'groups'], queryFn: () => api.enrollmentGroups(slug), enabled: !!slug })
   const approve = useApproveDevice()
   const confirm = useConfirm()
   const matched = pending.filter((d) => d.claim_code_registered)
   return (
-    <Card aria-labelledby="df-claims" className="overflow-hidden border-accent-border">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-accent-border bg-[#F3FAFC] px-5 py-4">
-        <div className="flex-[1_1_360px]">
-          <h2 id="df-claims" className="m-0 text-base font-medium">
-            Waiting to join
+    <Card aria-labelledby="df-claims" className="overflow-hidden border-warning-border">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider bg-warning-bg px-4 py-3">
+        <div className="flex flex-[1_1_360px] items-start gap-3">
+          <span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-warning">
+            <span className="size-1.5 rounded-full bg-warning" />
+          </span>
+          <div className="min-w-0">
+          <h2 id="df-claims" className="m-0 flex items-center gap-2 text-[14px] font-medium">
+            Waiting to join <span className="font-normal text-faint">{pending.length}</span>
           </h2>
-          <p className="m-0 text-[14px] text-subtle">
+          <p className="m-0 text-[13px] text-subtle">
             These devices made their own key and asked to join. Pre-registered codes match a label
             you printed; check the rest by their fingerprint before letting them in.
           </p>
+          </div>
         </div>
         {matched.length > 1 ? (
           <Button
@@ -163,7 +170,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
         ) : null}
       </div>
       <Table stackBelow={860} className="text-[14px]">
-        <TableHeader className="bg-white">
+        <TableHeader className="bg-card">
           <tr>
             <TableHead>Device</TableHead>
             <TableHead>Claim code</TableHead>
@@ -176,7 +183,7 @@ function ApprovalQueue({ pending }: { pending: Device[] }) {
         </TableHeader>
         <TableBody>
           {pending.map((d) => (
-            <QueueRow key={d.id} d={d} />
+            <QueueRow key={d.id} d={d} groups={groups.data ?? []} />
           ))}
         </TableBody>
       </Table>
@@ -191,7 +198,7 @@ export function DevicesFleet() {
   const [query, setQuery] = useState('')
   const [params] = useSearchParams()
   const [kind, setKind] = useState(() => params.get('type') ?? '')
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState(() => params.get('status') ?? '')
 
   const all = (devices.data ?? []).filter((d) => !scoped || d.project === scoped)
   const pending = all.filter((d) => d.status === 'pending')
@@ -232,7 +239,7 @@ export function DevicesFleet() {
         ) : null}
       </div>
 
-      {pending.length ? <ApprovalQueue pending={pending} /> : null}
+      {pending.length ? <ApprovalQueue pending={pending} slug={scoped ?? ''} /> : null}
 
       <div className="flex flex-wrap gap-2.5">
         <label htmlFor="df-search" className="sr-only">
@@ -295,7 +302,7 @@ export function DevicesFleet() {
             </TableHeader>
             <TableBody>
               {rows.map((d) => (
-                <TableRow key={d.id} className="hover:bg-[#FBFCFC]">
+                <TableRow key={d.id} className="hover:bg-inner">
                   <TableCell>
                     <Link to={paths.device(d.project, d.id)} className="font-mono no-underline">
                       {d.hardware_id}

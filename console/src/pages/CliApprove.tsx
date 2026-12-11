@@ -88,7 +88,7 @@ export function CliApprove() {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6 p-4">
       <FloorLogo height={28} />
-      <div className="flex w-full max-w-[440px] flex-col gap-6 rounded-[22px] border border-border bg-card p-8">
+      <div className="flex w-full max-w-[440px] flex-col gap-6 rounded-xl border border-border bg-card p-8">
         {answer === 'approved' ? (
           <Done
             tone="success"
@@ -196,7 +196,7 @@ export function CliApprove() {
       {email ? (
         <p className="m-0 text-[13px] text-muted-foreground">
           Signed in as <span className="text-foreground">{email}</span>.{' '}
-          <button type="button" onClick={signOut} className="font-medium text-primary hover:text-primary-hover">
+          <button type="button" onClick={signOut} className="font-medium text-brand hover:text-primary-hover">
             Not you?
           </button>
         </p>

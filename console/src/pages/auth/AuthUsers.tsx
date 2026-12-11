@@ -299,7 +299,7 @@ export function AuthUsers() {
                 'h-[38px] cursor-pointer rounded-full border px-3.5 text-[14px]',
                 status === v
                   ? 'border-accent-border bg-accent font-medium text-accent-foreground'
-                  : 'border-input bg-white font-medium text-foreground hover:bg-muted',
+                  : 'border-input bg-card font-medium text-foreground hover:bg-muted',
               )}
             >
               {l}

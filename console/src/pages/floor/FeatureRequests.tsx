@@ -62,7 +62,7 @@ function Requests() {
               'inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-[14px] font-medium',
               filter === id
                 ? 'border-accent-border bg-accent text-accent-foreground'
-                : 'border-border bg-white text-subtle hover:text-heading',
+                : 'border-border bg-card text-subtle hover:text-heading',
             )}
           >
             {label}

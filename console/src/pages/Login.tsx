@@ -65,7 +65,7 @@ function MailIcon() {
 }
 
 /** The card's big buttons: 44px (48 for the first choice), rounded like the inputs. */
-const big = 'w-full gap-3 rounded-[16px] text-[15px]'
+const big = 'w-full gap-3 rounded-xl text-[15px]'
 
 function Or() {
   return (
@@ -257,7 +257,7 @@ export function Login() {
     setMode(next)
     setError(null)
   }
-  const linkButton = 'cursor-pointer border-0 bg-transparent p-0 text-[14px] font-medium text-primary hover:text-primary-hover'
+  const linkButton = 'cursor-pointer border-0 bg-transparent p-0 text-[14px] font-medium text-brand hover:text-primary-hover'
 
   const footer = <ServerFooter lockedOut />
 
@@ -292,7 +292,7 @@ export function Login() {
               placeholder="XXXX-XXXX"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              className="h-11 rounded-[16px] bg-inner text-[15px] tracking-[0.15em] uppercase"
+              className="h-11 rounded-xl bg-inner text-[15px] tracking-[0.15em] uppercase"
               autoFocus
             />
           </div>
@@ -334,7 +334,7 @@ export function Login() {
                   placeholder="you@company.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="h-11 rounded-[16px] bg-inner text-[15px]"
+                  className="h-11 rounded-xl bg-inner text-[15px]"
                   autoFocus
                 />
               </div>
@@ -412,7 +412,7 @@ export function Login() {
             placeholder="you@company.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="h-11 rounded-[16px] bg-inner text-[15px]"
+            className="h-11 rounded-xl bg-inner text-[15px]"
             autoFocus
           />
         </div>

@@ -49,7 +49,7 @@ function ToggleGroup({
         else (onValueChange as ((v: string) => void) | undefined)?.(next[0] ?? '')
       }}
       className={cn(
-        'group/toggle-group flex w-fit items-center gap-0.5 rounded-full data-[variant=segment]:bg-muted data-[variant=segment]:p-1',
+        'group/toggle-group flex w-fit items-center gap-0.5 rounded-full data-[variant=segment]:border data-[variant=segment]:border-border data-[variant=segment]:bg-field data-[variant=segment]:p-0.5',
         className,
       )}
       {...props}

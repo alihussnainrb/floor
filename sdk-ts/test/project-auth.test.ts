@@ -109,3 +109,40 @@ describe('Floor Auth', () => {
     expect(await auth.session()).toBeNull()
   })
 })
+
+describe('Floor Auth organizations', () => {
+  const b64 = (v: unknown) => btoa(JSON.stringify(v)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  const jwt = (claims: unknown) => `h.${b64(claims)}.s`
+
+  test('switching organizations swaps the access token and keeps the refresh token', async () => {
+    const membership = { org: { id: 'o1', slug: 'gulberg', name: 'Gulberg', public_metadata: {}, members: 2, created_at: 'now' }, role: 'admin', permissions: ['sys:members:manage', 'gates:open'], public_metadata: {}, created_at: 'now' }
+    const token = jwt({ org: 'gulberg', org_id: 'o1', org_role: 'admin', org_permissions: ['sys:members:manage', 'gates:open'] })
+    const f = fake((path, body) => {
+      if (path === '/user/orgs') return json([membership])
+      if (path === '/session/org') {
+        expect(body).toEqual({ org: 'gulberg' })
+        return json({ access_token: token, token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, org: membership })
+      }
+      if (path === '/orgs/gulberg/invitations') return json({ invitation: { id: 'i1', email: body.email, role: body.role } }, 201)
+      return json({}, 404)
+    })
+    const storage = memory()
+    storage.setItem('floor-auth:sac', JSON.stringify({ ...session(1), access_token: jwt({ org: null, pending: 'choose_org' }) }))
+    const auth = createAuth({ url: 'https://floor.test', project: 'sac', key: 'k', storage, fetch: f.fetch })
+    expect(auth.activeOrg()).toBeNull()
+    expect(auth.needsOrg()).toBe(true)
+    expect((await auth.orgs())[0].role).toBe('admin')
+    const m = await auth.setActiveOrg('gulberg')
+    expect(m?.org.slug).toBe('gulberg')
+    expect(auth.activeOrg()).toEqual({ id: 'o1', slug: 'gulberg', role: 'admin', permissions: ['sys:members:manage', 'gates:open'] })
+    expect(auth.has({ permission: 'gates:open' })).toBe(true)
+    expect(auth.has({ permission: 'gates:close' })).toBe(false)
+    expect(auth.has({ role: 'admin' })).toBe(true)
+    expect(auth.needsOrg()).toBe(false)
+    expect(JSON.parse(storage.getItem('floor-auth:sac')!).refresh_token).toBe('far_1')
+    const inv = await auth.invite('gulberg', { email: 'imran@example.com', role: 'guard' })
+    expect(inv.id).toBe('i1')
+    expect(f.seen.at(-1)).toMatchObject({ body: { email: 'imran@example.com', role: 'guard', send: true }, auth: `Bearer ${token}` })
+    expect(auth.readLink('https://sac.test/#type=org_invite&token=fai_x')).toEqual({ type: 'org_invite', token: 'fai_x' })
+  })
+})

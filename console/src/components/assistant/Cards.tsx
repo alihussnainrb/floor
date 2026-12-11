@@ -48,7 +48,7 @@ export function ProposalCard({
   const pending = p.status === 'pending'
   const tone = METHOD_TONE[p.method.toUpperCase() as keyof typeof METHOD_TONE] ?? 'neutral'
   return (
-    <div className={cn('flex flex-col gap-2.5 rounded-[16px] border bg-inner p-4', pending ? 'border-input' : 'border-border')}>
+    <div className={cn('flex flex-col gap-2.5 rounded-xl border bg-inner p-4', pending ? 'border-input' : 'border-border')}>
       <div className="flex min-w-0 items-center gap-2">
         <Badge tone={tone} className="px-2 py-0 font-mono text-[11px]">
           {p.method}
@@ -91,7 +91,7 @@ export function ProposalCard({
 export function ApprovalCard({ a, accent }: { a: Approval; accent: string }) {
   const pending = a.status === 'pending'
   return (
-    <div className={cn('flex flex-col gap-2.5 rounded-[16px] border p-4', pending ? 'border-warning-border bg-warning-bg/40' : 'border-border bg-inner')}>
+    <div className={cn('flex flex-col gap-2.5 rounded-xl border p-4', pending ? 'border-warning-border bg-warning-bg/40' : 'border-border bg-inner')}>
       <div className="flex items-start gap-2">
         <ShieldAlertIcon className={cn('mt-0.5 size-4 shrink-0', pending ? 'text-warning' : 'text-faint')} aria-hidden="true" />
         <div className="flex min-w-0 flex-col gap-0.5">
@@ -100,7 +100,7 @@ export function ApprovalCard({ a, accent }: { a: Approval; accent: string }) {
         </div>
       </div>
       {a.changes.length > 0 ? (
-        <div className="flex flex-col gap-1 rounded-[10px] border border-border bg-white px-2.5 py-2">
+        <div className="flex flex-col gap-1 rounded-[10px] border border-border bg-card px-2.5 py-2">
           <span className="text-[11.5px] font-medium tracking-wide text-faint uppercase">{pending ? 'Changed so far' : 'Changed'}</span>
           <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
             {a.changes.map((c, i) => (

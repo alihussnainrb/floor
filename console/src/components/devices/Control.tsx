@@ -147,7 +147,7 @@ export function ConfigCard({ device }: { device: Device }) {
             </TableHeader>
             <TableBody className="font-mono">
               {c.settings.map((s) => (
-                <TableRow key={s.key} className={s.in_sync ? '' : 'bg-[#FFFCF5]'}>
+                <TableRow key={s.key} className={s.in_sync ? '' : 'bg-warning-bg'}>
                   <TableCell className="break-all">{s.key}</TableCell>
                   {/* Whole values, wrapped: long schedules have to be readable and comparable. */}
                   <TableCell className="max-w-64 break-all" title={show(s.desired)}>

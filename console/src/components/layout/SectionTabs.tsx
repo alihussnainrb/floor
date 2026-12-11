@@ -19,7 +19,7 @@ export interface SectionTab {
  */
 export function SectionTabs({ label, tabs }: { label: string; tabs: SectionTab[] }) {
   return (
-    <nav aria-label={label} className="flex flex-wrap gap-1 self-start rounded-[18px] bg-muted p-1">
+    <nav aria-label={label} className="flex flex-wrap gap-1.5 self-start">
       {tabs.map((t) => (
         <NavLink
           key={t.to}
@@ -27,10 +27,10 @@ export function SectionTabs({ label, tabs }: { label: string; tabs: SectionTab[]
           end={t.end}
           className={({ isActive }) =>
             cn(
-              'flex min-h-8 items-center gap-1.5 rounded-full px-3.5 font-medium no-underline transition-colors',
+              'flex h-[30px] items-center gap-1.5 rounded-full border px-3 text-[13px] no-underline transition-colors',
               isActive
-                ? 'bg-white text-foreground shadow-[0_0_0_1px_var(--border)]'
-                : 'text-muted-foreground hover:text-ink',
+                ? 'border-[color-mix(in_oklab,var(--border)_60%,var(--ink)_12%)] bg-active font-medium text-heading'
+                : 'border-border text-subtle hover:bg-muted hover:text-ink',
             )
           }
         >

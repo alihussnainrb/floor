@@ -17,20 +17,20 @@ function colour(text: string): ReactNode[] {
     const [whole, str, colon, word, num] = m
     if (str) {
       out.push(
-        <span key={at} className={colon ? 'text-[#2b6a3f]' : 'text-[#9a4a12]'}>
+        <span key={at} className={colon ? 'text-success' : 'text-warning'}>
           {str}
         </span>,
       )
       if (colon) out.push(colon)
     } else if (word) {
       out.push(
-        <span key={at} className="text-[#6b3fa0]">
+        <span key={at} className="text-violet">
           {whole}
         </span>,
       )
     } else if (num) {
       out.push(
-        <span key={at} className="text-[#175cd3]">
+        <span key={at} className="text-info">
           {whole}
         </span>,
       )
@@ -57,7 +57,7 @@ export function JsonBlock({
   const [copied, setCopied] = useState(false)
   const shown = pretty(text)
   return (
-    <div className={cn('group/code relative rounded-[10px] border border-border bg-white', className)}>
+    <div className={cn('group/code relative rounded-[10px] border border-border bg-card', className)}>
       <ScrollArea style={{ ['--max' as string]: `${max}px` }} className="[&>[data-slot=scroll-area-viewport]]:max-h-(--max)">
         <pre className="m-0 p-2.5 pr-10 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap break-all text-subtle">
           {shown.json ? colour(shown.text) : shown.text}
@@ -75,7 +75,7 @@ export function JsonBlock({
             // clipboard blocked: the text is selectable
           }
         }}
-        className="absolute top-1.5 right-1.5 flex size-6 cursor-pointer items-center justify-center rounded-md border-0 bg-white/80 text-faint opacity-0 transition-opacity group-hover/code:opacity-100 hover:text-ink focus-visible:opacity-100"
+        className="absolute top-1.5 right-1.5 flex size-6 cursor-pointer items-center justify-center rounded-md border-0 bg-popover/80 text-faint opacity-0 transition-opacity group-hover/code:opacity-100 hover:text-ink focus-visible:opacity-100"
       >
         {copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
       </button>

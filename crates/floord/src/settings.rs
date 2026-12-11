@@ -24,6 +24,10 @@ pub struct SettingsState {
     pub blob: Option<String>,
     /// e.g. `Mailpit (dev)`.
     pub email: Option<String>,
+    /// Where blob storage and the email relay listen (`host:port`), so the overview can check
+    /// that they answer rather than only that they are configured.
+    pub blob_addr: Option<String>,
+    pub email_addr: Option<String>,
     /// Days of metrics kept.
     pub metrics_days: i32,
     pub media: Option<floor_media::MediaState>,
@@ -69,6 +73,41 @@ pub async fn load_admin_token(db: &PgPool, identity: &IdentityState) -> anyhow::
     Ok(())
 }
 
+/// A configured service is `ok` only if it answers: a TCP connection to where it listens, within
+/// two seconds. Being in the config file says nothing about whether it is running.
+async fn probed(name: &str, detail: String, addr: Option<&str>) -> ServiceStatus {
+    let Some(addr) = addr else {
+        return service(
+            name,
+            detail,
+            "degraded",
+            Some("couldn't tell where it listens to check it".into()),
+        );
+    };
+    let connect = tokio::net::TcpStream::connect(addr);
+    match tokio::time::timeout(std::time::Duration::from_secs(2), connect).await {
+        Ok(Ok(_)) => service(name, detail, "ok", None),
+        Ok(Err(e)) => service(name, detail, "down", Some(format!("{addr}: {e}"))),
+        Err(_) => service(
+            name,
+            detail,
+            "down",
+            Some(format!("{addr}: no answer in 2 s")),
+        ),
+    }
+}
+
+/// `host:port` of a URL (its scheme's port when it names none), for a reachability check.
+pub fn listen_addr(url: &str) -> Option<String> {
+    let u = reqwest::Url::parse(url).ok()?;
+    let port = u.port_or_known_default().or(match u.scheme() {
+        "smtp" => Some(25),
+        "smtps" => Some(465),
+        _ => None,
+    })?;
+    Some(format!("{}:{port}", u.host_str()?))
+}
+
 fn service(
     name: &str,
     detail: impl Into<String>,
@@ -87,7 +126,7 @@ async fn services(s: &SettingsState) -> Vec<ServiceStatus> {
     let mut out = vec![service("Postgres", "floord's database", "ok", None)];
 
     out.push(match &s.blob {
-        Some(b) => service("Blob storage", b.clone(), "ok", None),
+        Some(b) => probed("Blob storage", b.clone(), s.blob_addr.as_deref()).await,
         None => service("Blob storage", "not set up (data.blob)", "off", None),
     });
 
@@ -105,7 +144,7 @@ async fn services(s: &SettingsState) -> Vec<ServiceStatus> {
     }
 
     out.push(match &s.email {
-        Some(e) => service("Email relay", e.clone(), "ok", None),
+        Some(e) => probed("Email relay", e.clone(), s.email_addr.as_deref()).await,
         None => service("Email relay", "not set up (notify.smtp_url)", "off", None),
     });
 

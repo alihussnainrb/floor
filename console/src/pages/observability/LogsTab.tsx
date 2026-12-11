@@ -22,11 +22,11 @@ const RANGES = [
 const LEVELS = ['error', 'warn', 'info', 'debug'] as const
 
 const levelStyle: Record<string, { color: string; text: string; label: string }> = {
-  error: { color: '#D92D20', text: 'text-destructive', label: 'ERROR' },
-  warn: { color: '#F79009', text: 'text-warning', label: 'WARN' },
-  info: { color: '#7FC9D9', text: 'text-accent-foreground', label: 'INFO' },
-  debug: { color: '#A9B2AC', text: 'text-muted-foreground', label: 'DEBUG' },
-  '': { color: '#D7DCD7', text: 'text-muted-foreground', label: '—' },
+  error: { color: 'var(--destructive)', text: 'text-destructive', label: 'ERROR' },
+  warn: { color: 'var(--warning)', text: 'text-warning', label: 'WARN' },
+  info: { color: 'var(--info)', text: 'text-accent-foreground', label: 'INFO' },
+  debug: { color: 'var(--faint)', text: 'text-muted-foreground', label: 'DEBUG' },
+  '': { color: 'var(--input)', text: 'text-muted-foreground', label: '—' },
 }
 
 function Volume({ hits }: { hits: LogHits }) {
@@ -133,7 +133,7 @@ function Line({ line }: { line: LogLine }) {
   const style = levelStyle[line.level] ?? levelStyle['']!
   const extra = Object.entries(line.fields)
   return (
-    <li className={cn('border-b border-divider last:border-b-0', open && 'bg-[#F3FAFC]')}>
+    <li className={cn('border-b border-divider last:border-b-0', open && 'bg-active')}>
       <button
         type="button"
         onClick={() => setOpen(!open)}
@@ -149,7 +149,7 @@ function Line({ line }: { line: LogLine }) {
         <span className="min-w-[200px] flex-1 break-words whitespace-pre-wrap text-heading">{line.message}</span>
       </button>
       {open ? (
-        <dl className="m-0 mx-4 mb-2.5 grid grid-cols-[auto_1fr] gap-x-4 rounded-lg border border-border bg-white px-3 py-2.5 font-mono text-xs sm:ml-[106px]">
+        <dl className="m-0 mx-4 mb-2.5 grid grid-cols-[auto_1fr] gap-x-4 rounded-lg border border-border bg-card px-3 py-2.5 font-mono text-xs sm:ml-[106px]">
           {extra.map(([k, v]) => (
             <div key={k} className="contents">
               <dt className="text-subtle">{k}</dt>

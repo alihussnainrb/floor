@@ -164,7 +164,7 @@ export function SecretsCard({ slug }: { slug: string }) {
                       type="button"
                       onClick={() => setEditing({ name: s.name })}
                       aria-label={`Replace ${s.name}`}
-                      className="cursor-pointer rounded-sm px-2 py-1 font-medium text-primary hover:bg-accent"
+                      className="cursor-pointer rounded-sm px-2 py-1 font-medium text-brand hover:bg-accent"
                     >
                       Replace
                     </button>

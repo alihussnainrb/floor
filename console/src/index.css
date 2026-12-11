@@ -2,76 +2,158 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+@import "@fontsource-variable/inter";
 @import "@fontsource-variable/geist-mono";
 @import "@fontsource/noto-nastaliq-urdu/400.css";
 
 /*
- * Floor console theme: the calm pass of the approved design (2 Dec). One family of neutrals
- * tinted towards Floor green, hairline borders and no shadows, Geist in one weight (500) for
- * anything that stands out, and a soft gradient ground under white panels. Tokens use shadcn/ui
- * names where one exists.
+ * Floor console theme: "Graphite" (round 3, 10 Dec). Linear-smooth: the sidebar sits on a near
+ * black ground and the page floats beside it in a rounded pane with a soft, low-contrast border.
+ * Pills for tabs, chips and buttons; Floor green for status, focus and the one primary action.
+ * A light theme ("Porcelain") uses the same names: <html data-theme="light">. Tokens use
+ * shadcn/ui names where one exists.
  */
 :root {
-  --background: #eef2ee;
-  --ground: linear-gradient(160deg, #e2eee5 0%, #f1f2ea 48%, #e4ecf2 100%);
-  --foreground: #28322c;
-  --card: #ffffff;
-  --card-foreground: #28322c;
-  --popover: #ffffff;
-  --popover-foreground: #28322c;
+  color-scheme: dark;
+  --background: #08090a;
+  --ground: none;
+  --foreground: #d0d3d8;
+  --card: #101112;
+  --card-foreground: #e3e4e6;
+  --popover: #17181a;
+  --popover-foreground: #e3e4e6;
+  /* A field: a touch lighter than the pane it sits on. */
+  --field: rgba(255, 255, 255, 0.03);
+  /* What floats: menus, dialogs, the command menu. */
+  --float-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 24px 60px -18px rgba(0, 0, 0, 0.75);
 
-  /* Floor green. White text on it is 6.6:1. */
-  --brand: #2b6a3f;
-  --brand-light: #3c8a55;
+  /* Floor green. Dark text on it is 9:1. */
+  --brand: #4f9e6a;
+  --brand-light: #6fb487;
   --primary: #2b6a3f;
-  --primary-hover: #235733;
+  --primary-hover: #337a4a;
   --primary-foreground: #ffffff;
-  --accent: #e8f1ea;
-  --accent-border: #cfe3d4;
-  --accent-foreground: #1f4f2e;
+  --accent: rgba(79, 158, 106, 0.12);
+  --accent-border: rgba(79, 158, 106, 0.32);
+  --accent-foreground: #86c79b;
+
+  --secondary: rgba(255, 255, 255, 0.04);
+  --secondary-foreground: #e3e4e6;
+  --muted: rgba(255, 255, 255, 0.045);
+  --muted-foreground: #8a8f98;
+
+  /* Text ramp: one ink, lighter steps (muted 6:1, faint 4.5:1 on the pane). */
+  --ink: #f7f8f8;
+  --heading: #f7f8f8;
+  --subtle: #b4b8bf;
+  --faint: #7a7f87;
+  /* Code blocks and the dark tile that needs attention: below the pane. */
+  --navy: #0a0b0c;
+  --attention: #0d0e10;
+
+  /* Surfaces. */
+  --shell: rgba(255, 255, 255, 0.02);
+  --inner: rgba(255, 255, 255, 0.025);
+  --active: rgba(255, 255, 255, 0.07);
+  --capsule: rgba(16, 17, 18, 0.85);
+
+  --border: rgba(255, 255, 255, 0.07);
+  --divider: rgba(255, 255, 255, 0.05);
+  --input: rgba(255, 255, 255, 0.1);
+  --ring: #4f9e6a;
+
+  --success: #5aae78;
+  --success-bg: rgba(79, 158, 106, 0.12);
+  --success-border: rgba(79, 158, 106, 0.3);
+  --warning: #e8b04f;
+  --warning-bg: rgba(226, 163, 54, 0.1);
+  --warning-border: rgba(226, 163, 54, 0.28);
+  --warning-ink: #f0c372;
+  --destructive: #f07878;
+  --destructive-solid: #d93d42;
+  --destructive-bg: rgba(235, 87, 87, 0.1);
+  --destructive-border: rgba(235, 87, 87, 0.3);
+  --info: #8f98f2;
+  --info-bg: rgba(125, 135, 232, 0.12);
+  --violet: #b4bcff;
+
+  /* Charts: the series, in order, then the grid. */
+  --chart-1: #4f9e6a;
+  --chart-2: #7d87e8;
+  --chart-3: #e2a336;
+  --chart-4: #4fb6d9;
+  --chart-5: #e06c9f;
+  --chart-grid: rgba(255, 255, 255, 0.05);
+}
+
+/* Porcelain: the same panes in light (round 3, option 3C). */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --background: #f4f4f6;
+  --foreground: #2a2c31;
+  --card: #ffffff;
+  --card-foreground: #2a2c31;
+  --popover: #ffffff;
+  --popover-foreground: #2a2c31;
+  --field: #ffffff;
+  --float-shadow: 0 0 0 1px rgba(16, 18, 24, 0.06), 0 18px 50px -16px rgba(16, 18, 24, 0.22);
+
+  --brand: #2b6a3f;
+  --brand-light: #3d8a55;
+  --primary: #2b6a3f;
+  --primary-hover: #235a34;
+  --primary-foreground: #ffffff;
+  --accent: #eaf3ec;
+  --accent-border: #c6dfcd;
+  --accent-foreground: #245c36;
 
   --secondary: #ffffff;
-  --secondary-foreground: #28322c;
-  --muted: #f0f3f0;
-  --muted-foreground: #636d67;
+  --secondary-foreground: #2a2c31;
+  --muted: #f3f3f6;
+  --muted-foreground: #5f636a;
 
-  /* Text ramp: one ink, lighter steps (muted 5.2:1, faint 4.8:1 on white). */
-  --ink: #1e2621;
-  --heading: #1e2621;
-  --subtle: #414b44;
-  --faint: #69736d;
-  /* Brand ink: the logo and the dark tile that needs attention. */
-  --navy: #14171c;
-  --attention: #1d2127;
+  --ink: #16171a;
+  --heading: #16171a;
+  --subtle: #3a3d43;
+  --faint: #6b6f76;
+  --navy: #16171a;
+  --attention: #16171a;
 
-  /* Surfaces: a headed section is a tinted shell around a white inset. */
-  --shell: #ebf0eb;
-  --inner: #f5f7f5;
-  --active: #eaeeea;
-  --capsule: rgba(255, 255, 255, 0.8);
+  --shell: #fafafb;
+  --inner: #f7f7f9;
+  --active: #ececf0;
+  --capsule: rgba(255, 255, 255, 0.85);
 
-  --border: #e4e8e4;
-  --divider: #edf0ed;
-  --input: #d7dcd7;
+  --border: #e6e7eb;
+  --divider: #eeeff2;
+  --input: #dcdde2;
   --ring: #2b6a3f;
 
-  --success: #067647;
-  --success-bg: #ecfdf3;
-  --success-border: #abefc6;
-  --warning: #b54708;
-  --warning-bg: #fffaeb;
-  --warning-border: #fedf89;
-  --warning-ink: #7a2e0e;
-  --destructive: #b42318;
+  --success: #237a43;
+  --success-bg: #ecf8f1;
+  --success-border: #bfe6d0;
+  --warning: #a35a07;
+  --warning-bg: #fff8eb;
+  --warning-border: #f3d9a4;
+  --warning-ink: #7a3e0b;
+  --destructive: #c4321f;
+  --destructive-solid: #c4321f;
   --destructive-bg: #fef3f2;
-  --destructive-border: #fecdca;
-  --info: #175cd3;
-  --info-bg: #eff8ff;
+  --destructive-border: #fbcfc8;
+  --info: #3f4fbf;
+  --info-bg: #eef0ff;
+  --violet: #5a3db5;
+
+  --chart-1: #2f8a4f;
+  --chart-2: #5e6ad2;
+  --chart-3: #d69a2d;
+  --chart-4: #2f8fb5;
+  --chart-5: #c2457d;
+  --chart-grid: #f0f0f3;
 }
 
 @theme inline {
-  --font-sans: "Geist Variable", "Geist", system-ui, sans-serif;
+  --font-sans: "Inter Variable", "Inter", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
   --font-urdu: "Noto Nastaliq Urdu", serif;
 
@@ -119,13 +201,23 @@
   --color-destructive-border: var(--destructive-border);
   --color-info: var(--info);
   --color-info-bg: var(--info-bg);
+  --color-field: var(--field);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-violet: var(--violet);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-grid: var(--chart-grid);
+  --shadow-float: var(--float-shadow);
 
-  /* Inputs 10px, menus 12px, cards 16px, shells and panels 22px (calm pass radii). */
-  --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
-  --radius-2xl: 22px;
+  /* Graphite radii: inputs 8px, menus 10px, cards and panes 12px. */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 14px;
 }
 
 @layer base {
@@ -141,10 +233,10 @@
 
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    background-image: var(--ground);
-    background-attachment: fixed;
-    font-size: 14px;
+    font-size: 13.5px;
     line-height: 1.55;
+    letter-spacing: -0.006em;
+    font-feature-settings: 'cv11', 'ss01';
     text-rendering: optimizeLegibility;
   }
 
@@ -152,7 +244,22 @@
   h2,
   h3 {
     @apply text-heading font-medium;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
+  }
+
+  h1 {
+    letter-spacing: -0.022em;
+  }
+
+  /* Numbers line up in tables, counters and charts. */
+  table,
+  [data-slot='badge'],
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--brand) 30%, transparent);
   }
 
   :focus-visible {
@@ -218,36 +325,36 @@
 }
 
 /*
- * Cards. A card with a header is a tinted shell (card.tsx); whatever follows the header sits on a
- * white inset with a hairline, 16px below its top unless it sets its own padding. Several pieces
- * after one header join into one inset. In the components layer, so a child's own utilities
- * (p-0, rounded-none, border-0) still win.
+ * Cards. A card is a pane: the card colour, a soft border, 12px corners. A card with a header
+ * gets a hairline under the header; whatever follows sits 16px below it unless it sets its own
+ * padding. A table runs to the card's edges.
  */
 @layer components {
+  [data-slot='card'][data-shell]:has(> [data-slot='card-header']) > [data-slot='card-header'] {
+    border-bottom: 1px solid var(--divider);
+  }
   [data-slot='card'][data-shell]:has(> [data-slot='card-header']) > :not([data-slot='card-header']) {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 18px;
     padding-top: 16px;
   }
-  /* A table runs to the inset's edges, its header row clipped to the corners. */
   [data-slot='card'][data-shell]:has(> [data-slot='card-header']) > .ftable {
     padding-top: 0;
     overflow: hidden;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
   }
   [data-slot='card'][data-shell]:has(> [data-slot='card-header'])
     > :not([data-slot='card-header'])
     + :not([data-slot='card-header']) {
     padding-top: 0;
-    border-top-width: 0;
-    border-top-left-radius: 0;
-    border-top-right-radius: 0;
   }
-  [data-slot='card'][data-shell]:has(> [data-slot='card-header'])
-    > :not([data-slot='card-header']):has(+ :not([data-slot='card-header'])) {
-    border-bottom-width: 0;
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
+
+  /* Hairline scrollbars that fade into the pane. */
+  * {
+    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+    scrollbar-width: thin;
+  }
+  :root[data-theme='light'] * {
+    scrollbar-color: rgba(16, 18, 24, 0.16) transparent;
   }
 }
 

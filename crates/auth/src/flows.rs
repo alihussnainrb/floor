@@ -30,7 +30,11 @@ fn off(method: &str) -> Error {
     Error::forbidden(format!("{method} isn't turned on for this project"))
 }
 
-async fn check_password(s: &AuthState, settings: &AuthSettings, pw: &str) -> Result<String> {
+pub(crate) async fn check_password(
+    s: &AuthState,
+    settings: &AuthSettings,
+    pw: &str,
+) -> Result<String> {
     let min = settings.methods.email_password.min_length as usize;
     let len = pw.chars().count();
     if len < min {
@@ -45,19 +49,23 @@ async fn check_password(s: &AuthState, settings: &AuthSettings, pw: &str) -> Res
     password::hash_blocking(pw.to_owned()).await
 }
 
-fn random_code() -> Result<String> {
+pub(crate) fn random_code() -> Result<String> {
     let mut b = [0u8; 4];
     getrandom::fill(&mut b).map_err(|e| Error::Internal(anyhow::anyhow!("os rng: {e}")))?;
     Ok(format!("{:06}", u32::from_le_bytes(b) % 1_000_000))
 }
 
 /// A code's hash is tied to its project and destination, so one row can't vouch for another.
-fn code_hash(project: Uuid, destination: &str, code: &str) -> Vec<u8> {
+pub(crate) fn code_hash(project: Uuid, destination: &str, code: &str) -> Vec<u8> {
     Sha256::digest(format!("{project}:{destination}:{code}").as_bytes()).to_vec()
 }
 
 /// `redirect_to`, if the project allows it, else its first redirect URL.
-async fn redirect(s: &AuthState, project: &Project, wanted: Option<&str>) -> Result<String> {
+pub(crate) async fn redirect(
+    s: &AuthState,
+    project: &Project,
+    wanted: Option<&str>,
+) -> Result<String> {
     let allowed: Vec<String> = sqlx::query_scalar(
         "SELECT url FROM auth.redirect_urls WHERE project_id = $1 ORDER BY created_at, url",
     )
@@ -94,7 +102,7 @@ pub fn redirect_allowed(allowed: &str, url: &str) -> bool {
     }
 }
 
-fn link(base: &str, kind: &str, token: &str) -> String {
+pub(crate) fn link(base: &str, kind: &str, token: &str) -> String {
     let base = base.split('#').next().unwrap_or(base);
     format!("{base}#type={kind}&token={token}")
 }
@@ -289,6 +297,7 @@ pub async fn sign_up(
                     name: &user.name,
                     code: None,
                     link: Some(&url),
+                    org: None,
                 },
             )
             .await?;
@@ -475,6 +484,7 @@ pub async fn recover(s: &AuthState, project: &Project, r: Recover, client: &Clie
             name: &user.name,
             code: None,
             link: Some(&url),
+            org: None,
         },
     )
     .await?;
@@ -617,6 +627,7 @@ pub async fn send_code(
             name: &name,
             code: code.as_deref(),
             link: url.as_deref(),
+            org: None,
         },
     )
     .await?;
@@ -836,6 +847,10 @@ pub async fn create(
         None,
     )
     .await;
+    // With organizations on, the org is a membership (the organization is made if new).
+    if let Some(org) = &user.org {
+        crate::orgs::place(&s.db, project.id, &settings.orgs, org, user.id, "console").await?;
+    }
     if !invited {
         return Ok(CreatedAuthUser {
             user: user.user(),
@@ -880,6 +895,7 @@ pub async fn create(
                 name: &user.name,
                 code: None,
                 link: Some(&url),
+                org: None,
             },
         )
         .await?;
@@ -990,6 +1006,14 @@ pub async fn update_me(
         sqlx::query("UPDATE auth.users SET name = $2, updated_at = now() WHERE id = $1")
             .bind(user.id)
             .bind(users::name(n)?)
+            .execute(&s.db)
+            .await?;
+    }
+    if let Some(m) = r.unsafe_metadata {
+        crate::orgs::metadata(&m)?;
+        sqlx::query("UPDATE auth.users SET unsafe_metadata = $2, updated_at = now() WHERE id = $1")
+            .bind(user.id)
+            .bind(sqlx::types::Json(m))
             .execute(&s.db)
             .await?;
     }

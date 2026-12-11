@@ -92,13 +92,13 @@ function SqlCard({ sql }: { sql: string }) {
               // clipboard blocked
             }
           }}
-          className="flex size-7 cursor-pointer items-center justify-center rounded-md bg-white text-muted-foreground hover:text-heading"
+          className="flex size-7 cursor-pointer items-center justify-center rounded-md bg-card text-muted-foreground hover:text-heading"
         >
           {copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
         </button>
       </CardHeader>
       <div className="flex flex-col gap-2 rounded-xl bg-card p-3">
-        <ScrollArea className="rounded-lg bg-[#F6F8F6] [&>[data-slot=scroll-area-viewport]]:max-h-[320px]">
+        <ScrollArea className="rounded-lg bg-inner [&>[data-slot=scroll-area-viewport]]:max-h-[320px]">
           <pre className="m-0 p-3 font-mono text-[12.5px] leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-wrap text-heading">
             {sql}
           </pre>
@@ -360,7 +360,7 @@ export function Telemetry() {
                   type="button"
                   aria-label={`Remove the filter ${k} = ${v}`}
                   onClick={() => p.set({ [`l.${k}`]: null })}
-                  className="flex size-5 cursor-pointer items-center justify-center rounded-full hover:bg-white"
+                  className="flex size-5 cursor-pointer items-center justify-center rounded-full hover:bg-card"
                 >
                   <XIcon className="size-3" aria-hidden="true" />
                 </button>
@@ -426,7 +426,7 @@ export function Telemetry() {
                 onClick={() => p.set({ range: x.value })}
                 className={cn(
                   'cursor-pointer rounded-full px-3 py-1 text-[13px]',
-                  p.range === x.value ? 'bg-white font-medium text-heading shadow-sm' : 'text-muted-foreground hover:text-heading',
+                  p.range === x.value ? 'bg-card font-medium text-heading shadow-sm' : 'text-muted-foreground hover:text-heading',
                 )}
               >
                 {x.label}

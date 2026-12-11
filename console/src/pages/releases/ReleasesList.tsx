@@ -61,7 +61,7 @@ function ReleasesTable({ rows }: { rows: Release[] }) {
       </TableHeader>
       <TableBody>
         {rows.map((r) => (
-          <TableRow key={r.id} className="hover:bg-[#FBFCFC]">
+          <TableRow key={r.id} className="hover:bg-inner">
             <TableCell className="py-3">
               <Link to={paths.release(r.project, r.id)} className="font-medium no-underline">
                 {releaseName(r)}

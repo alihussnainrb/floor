@@ -2,7 +2,9 @@
 
 use floor::api::{AuthStats, AuthUser, AuthUserStatus, AuthUsers};
 use floor_core::{Error, Result};
+use serde_json::Value;
 use sqlx::PgPool;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -24,13 +26,27 @@ pub struct Row {
     pub created_at: OffsetDateTime,
     pub last_sign_in_at: Option<OffsetDateTime>,
     pub last_method: Option<String>,
+    pub public_metadata: Json<Value>,
+    pub private_metadata: Json<Value>,
+    pub unsafe_metadata: Json<Value>,
+    pub last_org_id: Option<Uuid>,
 }
 
 pub(crate) const COLUMNS: &str = "id, project_id, email, username, phone, name, org, role, status,
     password_hash, email_confirmed_at, failed_attempts, locked_until, created_at,
-    last_sign_in_at, last_method";
+    last_sign_in_at, last_method, public_metadata, private_metadata, unsafe_metadata,
+    last_org_id";
 
 impl Row {
+    /// What the backend and the console see: with the private metadata.
+    pub fn full(&self) -> AuthUser {
+        AuthUser {
+            private_metadata: Some(self.private_metadata.0.clone()),
+            ..self.user()
+        }
+    }
+
+    /// What the app (the person themselves) sees.
     pub fn user(&self) -> AuthUser {
         AuthUser {
             id: self.id,
@@ -46,6 +62,9 @@ impl Row {
             created_at: self.created_at,
             last_sign_in_at: self.last_sign_in_at,
             last_method: self.last_method.clone(),
+            public_metadata: self.public_metadata.0.clone(),
+            unsafe_metadata: self.unsafe_metadata.0.clone(),
+            private_metadata: None,
         }
     }
 }
@@ -285,7 +304,7 @@ pub async fn list(
     .fetch_all(db)
     .await?;
     let more = rows.len() as i64 > limit;
-    let users: Vec<AuthUser> = rows.iter().take(limit as usize).map(Row::user).collect();
+    let users: Vec<AuthUser> = rows.iter().take(limit as usize).map(Row::full).collect();
     Ok(AuthUsers {
         next: more
             .then(|| users.last().map(|u| u.id.to_string()))

@@ -270,7 +270,7 @@ function handle(className: string, label: string) {
   return el
 }
 
-const CORNER = 'size-3.5 cursor-grab rounded-full border-2 border-primary bg-white shadow-sm active:cursor-grabbing'
+const CORNER = 'size-3.5 cursor-grab rounded-full border-2 border-primary bg-card shadow-sm active:cursor-grabbing'
 const MIDDLE = 'size-2.5 cursor-copy rounded-full bg-primary/50 hover:bg-primary'
 
 /**

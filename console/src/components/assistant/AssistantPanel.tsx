@@ -226,11 +226,24 @@ export function AssistantPanel({
 
   let body: ReactNode
   if (state.enabled === false) {
+    // Not set up on this server: say so plainly, and keep floord's own words (which name the
+    // setting to change) folded under it for whoever runs the server.
     body = (
-      <p className="m-0 text-[14px] text-muted-foreground">
-        {state.reason ??
-          'The assistant needs a model key. Set FLOORD_AI__ANTHROPIC_API_KEY (or FLOORD_AI__OPENAI_API_KEY with an openai/<model> default model) in /etc/floor/floord.env and restart floord.'}
-      </p>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <p className="m-0 text-[15px] font-medium text-ink">The assistant isn&apos;t set up on this server</p>
+          <p className="m-0 text-[13.5px] text-muted-foreground">
+            It needs a model key. Whoever runs this Floor adds one to floord&apos;s settings and restarts it.
+          </p>
+        </div>
+        <details className="group rounded-lg border border-border bg-inner px-3 py-2 text-[12.5px] text-muted-foreground">
+          <summary className="cursor-pointer list-none font-medium text-subtle select-none group-open:mb-2">How to set it up</summary>
+          <p className="m-0 font-mono text-[12px] leading-relaxed [overflow-wrap:anywhere]">
+            {state.reason ??
+              'Set FLOORD_AI__ANTHROPIC_API_KEY (or FLOORD_AI__OPENAI_API_KEY with an openai/<model> default model) in /etc/floor/floord.env and restart floord.'}
+          </p>
+        </details>
+      </div>
     )
   } else if (items.length === 0) {
     body = (
@@ -245,7 +258,7 @@ export function AssistantPanel({
               key={a.title}
               type="button"
               onClick={() => submit(undefined, a.ask)}
-              className="group/ability flex cursor-pointer items-center gap-3 rounded-[14px] border border-border bg-white px-3 py-2.5 text-left transition-colors hover:border-input hover:bg-inner"
+              className="group/ability flex cursor-pointer items-center gap-3 rounded-[10px] border border-border bg-card px-3 py-2.5 text-left transition-colors hover:border-input hover:bg-inner"
             >
               <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-accent text-accent-foreground [&_svg]:size-4">{a.icon}</span>
               <span className="flex min-w-0 flex-col leading-snug">
@@ -257,7 +270,7 @@ export function AssistantPanel({
           ))}
         </div>
         <p className="m-0 flex items-start gap-2 rounded-[12px] bg-inner px-3 py-2.5 text-[13px] text-muted-foreground">
-          <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+          <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
           Anything that saves, creates, deletes or sends waits for your OK first.
         </p>
       </div>
@@ -383,7 +396,7 @@ export function AssistantPanel({
                   key={s}
                   type="button"
                   onClick={() => submit(undefined, s)}
-                  className="max-w-full cursor-pointer truncate rounded-full border border-border bg-white px-3 py-1 text-left text-[13px] text-muted-foreground transition-colors hover:border-input hover:text-ink"
+                  className="max-w-full cursor-pointer truncate rounded-full border border-border bg-card px-3 py-1 text-left text-[13px] text-muted-foreground transition-colors hover:border-input hover:text-ink"
                 >
                   {s}
                 </button>
@@ -392,7 +405,7 @@ export function AssistantPanel({
           ) : null}
           <form
             onSubmit={submit}
-            className="flex flex-col gap-1 rounded-[20px] border border-input bg-inner p-1.5 pl-3 focus-within:border-ring"
+            className="flex flex-col gap-1 rounded-xl border border-input bg-inner p-1.5 pl-3 focus-within:border-ring"
           >
             <label htmlFor="assistant-ask" className="sr-only">
               Ask about {name}
@@ -421,7 +434,7 @@ export function AssistantPanel({
                   type="submit"
                   variant="ghost"
                   disabled={!draft.trim()}
-                  className="size-9 min-h-0 shrink-0 bg-active p-0 text-ink hover:bg-[#e2e8e2] disabled:text-faint"
+                  className="size-9 min-h-0 shrink-0 bg-active p-0 text-ink hover:bg-active disabled:text-faint"
                 >
                   <ArrowUpIcon className="size-4" aria-hidden="true" />
                   <span className="sr-only">Send</span>
