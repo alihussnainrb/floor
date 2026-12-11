@@ -2072,6 +2072,7 @@ export const api = {
     ),
   deployment: (slug: string, id: string) =>
     request<DeploymentDetail>('GET', `/v1/projects/${enc(slug)}/deployments/${enc(id)}`),
+  backends: (slug: string) => request<ProjectBackends>('GET', `/v1/projects/${enc(slug)}/backends`),
   promoteDeployment: (slug: string, id: string) =>
     request<Deployment>('POST', `/v1/projects/${enc(slug)}/deployments/${enc(id)}/promote`),
   activateDeployment: (slug: string, id: string) =>
@@ -2587,6 +2588,32 @@ export interface PlatformSettings {
 
 export type DeployKind = 'site' | 'app'
 export type DeployStatus = 'pending' | 'deploying' | 'ready' | 'failed' | 'removed'
+
+/** The engine's view of a project's backends: who's linked and how triggers flow. */
+export interface ProjectBackends {
+  project: string
+  backends: {
+    connection: number
+    name: string
+    pid: number
+    deployment: string | null
+    state: 'starting' | 'ready' | 'live' | 'draining'
+    connected_at: string
+    in_flight: number
+    delivered: number
+    acked: number
+    failed: number
+    triggers: string[]
+  }[]
+  waiting: number
+  redelivered: number
+  dropped: number
+  skipped_ticks: number
+  batches_sent: number
+  batched_messages: number
+  gathering: number
+  max_waiting: number
+}
 
 export interface Deployment {
   id: string

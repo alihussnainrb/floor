@@ -186,6 +186,17 @@ The API is under `/v1/projects/{slug}/`: `certificate-authorities`, `enrollment-
 `POST /v1/devices/{id}/reject` (`{ "reason" }`). Claim codes for a group:
 `POST /v1/projects/{slug}/claim-codes` with `group_id`.
 
+## Organizations
+
+A device can belong to one of the project's Auth organizations (a customer, a site): claim
+codes made with `org` (`ClaimCodes::new(n).org("acme")`, or `"org"` in
+`POST /v1/projects/{slug}/claim-codes`) put the devices that claim with them in it;
+`PUT /v1/projects/{slug}/devices/{hw}/org` moves one (`{"org": null}` takes it out); a backend
+uses `cx.set_device_org` and `cx.devices_in(org, status)`. The device list shows it, a
+device's token says it (`org`, `org_id` on `cx.user()` for a device route), and the realtime
+hub sends its `devices` and `mqtt:` messages only to that organization's members (see
+[realtime.md](realtime.md)). Deleting an organization leaves its devices in none.
+
 ## Operators
 
 ```bash

@@ -87,6 +87,31 @@ Keys are 1-512 bytes and may contain `/`; escape other special characters in the
 expired key reads as missing (`404`) and is removed within five minutes. Deleting a project
 deletes its KV.
 
+**Atomic operations** (from a backend, `cx.kv_set_nx`, `cx.kv_cas`, `cx.kv_incr`): the check
+and the write are one transaction under the project's KV row lock, so concurrent writers
+across replicas can't both win.
+
+- Set if absent: an idempotency key or dedupe marker (`ttl` to forget it).
+- Compare and swap: replace (or delete) only while the value is exactly what was read.
+- Increment: an integer stored as text (`"41"`); absent counts as 0; `ttl` applies when it's
+  created; a non-integer or an overflow is a 409.
+
+**Locks and rate limits** (`cx.lock`, `cx.rate_limit`) live beside KV, in `data.locks` and
+`data.rate_limits`:
+
+- A lock has a holder (the backend's link), a TTL (1 s to 1 h) and a **fencing token** from one
+  sequence, so each new holder's is larger. `renew` works only with the current token. A link
+  that closes lets go of its locks at once; a floord restart lets go of every lock its earlier
+  run's links held. Waiting (up to 25 s) retries with backoff and jitter. Metric:
+  `floor_locks_total{outcome}` (acquired, busy, lost).
+- A rate limit is a sliding window (the previous window's count weighted by how much of it
+  still overlaps, plus this one's), decided under a row lock: exact under concurrency, never
+  over. Windows 100 ms to 1 day; old rows are swept with expired KV keys. Metric:
+  `floor_rate_limits_total{outcome}`.
+- Scale: both are one indexed Postgres row per name or key. For a fleet of 1,000+ gateways
+  that's fine for per-device or per-org limits on API calls; don't take a lock per MQTT
+  message (batch instead).
+
 ```bash
 floor kv namespaces
 floor kv put sl config/dim --value '{"night":40}' --content-type application/json
@@ -134,6 +159,12 @@ Clients set `Content-Length` themselves (browsers won't let a page set it), so i
 in `headers`. Downloads work the same way
 with `POST …/blobs/download-url { "key": … }` (default 1 hour, at most 7 days), which returns a
 `GET` URL you can also hand to a browser or a device.
+
+### From a backend, without a URL
+
+`cx.blob_get(key)`, `cx.blob_put(key, bytes, type)` and `cx.blob_head(key)` read and write
+objects up to 3 MiB straight through the link (configs, reports, manifests). A put counts
+toward the project's storage quota like an upload. Bigger objects use signed URLs.
 
 ### Large or resumable files (multipart)
 

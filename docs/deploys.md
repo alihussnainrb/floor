@@ -25,7 +25,8 @@ name = "dashboard"
 build = "bun install --frozen-lockfile && bun run build"
 dir = "web/dist"
 hostname = "access-control.example.com"   # one of the project's hostnames
-spa = true                                 # unknown paths get index.html
+spa = true                                 # unknown paths get index.html (browsers only)
+# spa_exclude = ["/docs", "/.well-known"]  # paths that 404 instead of getting index.html
 
 # A backend written with the floor framework: the crate next to floor.toml.
 [backend]
@@ -50,6 +51,11 @@ memory_mb = 128
 - **Addresses:** a hostname (`sac.example.com`), or a hostname and a path for an app or backend
   mounted under it (`sac.example.com/api`). The app sees the whole path (`/api/visits`). A site
   serves a whole hostname.
+- **SPA fallback:** with `spa = true`, an unknown path gets `index.html` only when the client
+  asks for HTML (a browser's `Accept: text/html`); a `fetch`, a script or a device gets a JSON
+  404 (`{"error":"not_found"}`), never a 200 of HTML that breaks its parser. Paths an app or
+  backend is mounted on under the same hostname (`/api`), and `spa_exclude` (up to 32
+  prefixes, whole segments), always 404 from the site.
 - **Environments:** floor.toml names production's addresses; staging serves the same targets at
   `staging.<hostname>`.
 - **Apps on Bun or Node:** compile them to one file (`bun build --compile`) or ship the runtime
@@ -141,6 +147,8 @@ Apps get their environment's variables as environment variables, plus:
 - `PORT`, `FLOOR_PROJECT` (e.g. `sac-staging`), `FLOOR_ENVIRONMENT` (`production`, `staging`) and
   `FLOOR_DEPLOYMENT`;
 - `DATABASE_URL`, when the project has a database (unless a variable sets it);
+- `FLOOR_CACHE_URL` (and `REDIS_URL`, unless a variable sets it) and `FLOOR_CACHE_PREFIX`, when
+  the project has a cache: its own Valkey user, limited to keys under the prefix;
 - `FLOOR_LINK` and `FLOOR_LINK_TOKEN`: the engine's link, for framework backends
   ([engine.md](engine.md));
 - for a framework backend, its migrations ran just before, as a step of the deploy: floord runs

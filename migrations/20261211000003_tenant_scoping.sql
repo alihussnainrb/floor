@@ -37,3 +37,13 @@ CREATE TABLE core.realtime_channels (
     updated_at  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, name)
 );
+
+-- A backend that can't keep up loses triggers (the oldest go when 10,000 wait): say so.
+INSERT INTO ops.alert_rules
+    (name, description, expr, for_minutes, severity, summary, notify_ops, notify_webhook, builtin)
+VALUES
+    ('Backend dropping triggers',
+     'A project''s backend fell so far behind (or was down so long) that Floor dropped triggers for it.',
+     'sum by (project, kind) (increase(floor_engine_triggers_total{outcome="dropped"}[5m])) > 0', 0,
+     'critical', '{{project}} dropped {{value}} {{kind}} triggers in 5 minutes', true, true, true)
+ON CONFLICT (name) DO NOTHING;

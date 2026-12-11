@@ -29,6 +29,23 @@ client fell more than 1,024 messages behind (it skipped ahead).
 - **The product's backend**: a service token of the project. It can listen and publish.
 - **Operators** (console sessions, the admin token).
 
+**What a signed-in user may hear** depends on the project's settings
+(`GET`/`PUT /v1/projects/{slug}/realtime/settings`):
+
+| Setting | Values | |
+|---|---|---|
+| `device_channels` | `org` (default for new projects), `all` (projects made before 2026-12-11), `none` | `devices` and `mqtt:` channels: each organization hears only its own devices (a user needs an active organization); everyone hears every device; only operators, service tokens and backends hear them |
+| `app_channels` | `declared` (default for new projects), `open` (older projects) | only the `app:` channels the live backend declares (`floor::channel!`, with their `can` and `scope = org`), or any |
+
+A device's organization comes from the claim code it claimed with, the backend
+(`cx.set_device_org`), or `PUT /v1/projects/{slug}/devices/{hw}/org` (`{"org": "acme"}` or
+`null`). Messages of a device in no organization reach operators, service tokens and backends
+only. floord reloads every device's organization every 15 s and applies a change made through
+it at once. A subscription asking for a channel it may not hear is a 403 that says why;
+messages are filtered per listener, never sent and hidden.
+
+Backends can listen too, over their link (`cx.subscribe`): see [framework.md](framework.md).
+
 Browsers can't set headers on `EventSource` or `WebSocket`, so pass the token as
 `?access_token=`. Access tokens last 15 minutes: reconnect with a fresh one when it expires.
 
