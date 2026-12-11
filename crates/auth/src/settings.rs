@@ -1,6 +1,6 @@
 //! A project's Auth settings: the methods it turned on, who may sign up, sessions.
 
-use floor::api::{AuthMethods, AuthSettings, SignupMode};
+use floor::api::{AuthMethods, AuthOrgSettings, AuthSettings, SignupMode};
 use floor_core::{Error, Result};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -16,6 +16,7 @@ struct Row {
     access_minutes: i32,
     single_session: bool,
     invite_days: i32,
+    orgs: sqlx::types::Json<AuthOrgSettings>,
 }
 
 /// The project's settings; a project that never saved any has every method off and invites
@@ -23,7 +24,7 @@ struct Row {
 pub async fn get(db: &PgPool, project: Uuid) -> Result<AuthSettings> {
     let row: Option<Row> = sqlx::query_as(
         "SELECT methods, signup, signup_domains, signup_role, session_days, idle_minutes,
-                access_minutes, single_session, invite_days
+                access_minutes, single_session, invite_days, orgs
            FROM auth.settings WHERE project_id = $1",
     )
     .bind(project)
@@ -45,6 +46,7 @@ pub async fn get(db: &PgPool, project: Uuid) -> Result<AuthSettings> {
             access_minutes: r.access_minutes,
             single_session: r.single_session,
             invite_days: r.invite_days,
+            orgs: r.orgs.0,
         },
     })
 }
@@ -129,6 +131,7 @@ pub async fn put(
     if let Some(role) = &s.signup_role {
         crate::users::check_role(db, project, role).await?;
     }
+    crate::orgs::check_settings(db, project, &s.orgs).await?;
     let signup = match s.signup {
         SignupMode::Invite => "invite",
         SignupMode::Open => "open",
@@ -136,14 +139,16 @@ pub async fn put(
     };
     sqlx::query(
         "INSERT INTO auth.settings (project_id, methods, signup, signup_domains, signup_role,
-                session_days, idle_minutes, access_minutes, single_session, invite_days, updated_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                session_days, idle_minutes, access_minutes, single_session, invite_days, updated_by,
+                orgs)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT (project_id) DO UPDATE SET
             methods = EXCLUDED.methods, signup = EXCLUDED.signup,
             signup_domains = EXCLUDED.signup_domains, signup_role = EXCLUDED.signup_role,
             session_days = EXCLUDED.session_days, idle_minutes = EXCLUDED.idle_minutes,
             access_minutes = EXCLUDED.access_minutes, single_session = EXCLUDED.single_session,
-            invite_days = EXCLUDED.invite_days, updated_by = EXCLUDED.updated_by, updated_at = now()",
+            invite_days = EXCLUDED.invite_days, updated_by = EXCLUDED.updated_by,
+            orgs = EXCLUDED.orgs, updated_at = now()",
     )
     .bind(project)
     .bind(sqlx::types::Json(&s.methods))
@@ -156,6 +161,7 @@ pub async fn put(
     .bind(s.single_session)
     .bind(s.invite_days)
     .bind(actor)
+    .bind(sqlx::types::Json(&s.orgs))
     .execute(db)
     .await?;
     tracing::info!(%project, %actor, "auth settings saved");

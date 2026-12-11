@@ -86,7 +86,7 @@ impl FloorApi for FakeFloor {
                 Ok(Reply::Text(self.secrets.lock().unwrap().get(name).cloned()))
             }
             Call::VerifyUser { token } => match self.users.lock().unwrap().get(token) {
-                Some(u) => Ok(Reply::User(u.clone())),
+                Some(u) => Ok(Reply::User(Box::new(u.clone()))),
                 None => Err("the token isn't valid for this project".into()),
             },
             Call::Notify { json } => {
@@ -599,6 +599,25 @@ impl TestApp {
             email: Some(format!("user{n}@test")),
             name: Some(format!("User {n}")),
             expires_at: i64::MAX / 2,
+            ..User::default()
+        })
+    }
+
+    /// A bearer token for a project user whose active organization is `org`, where their role
+    /// `org_role` allows `permissions` (as Floor Auth's organizations put in a token).
+    pub fn sign_in_to_org(&self, org: &str, org_role: &str, permissions: &[&str]) -> String {
+        let n = self.users.fetch_add(1, Ordering::Relaxed);
+        self.sign_in_as(User {
+            sub: format!("00000000-0000-0000-0000-{n:012}"),
+            kind: "user".into(),
+            org: Some(org.into()),
+            email: Some(format!("user{n}@test")),
+            name: Some(format!("User {n}")),
+            expires_at: i64::MAX / 2,
+            org_id: Some(format!("00000000-0000-0000-0001-{n:012}")),
+            org_role: Some(org_role.into()),
+            org_permissions: permissions.iter().map(|p| (*p).to_owned()).collect(),
+            ..User::default()
         })
     }
 
@@ -614,6 +633,7 @@ impl TestApp {
             email: None,
             name: None,
             expires_at: i64::MAX / 2,
+            ..User::default()
         })
     }
 

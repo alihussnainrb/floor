@@ -2758,6 +2758,159 @@ export interface AuthSettings {
   access_minutes: number
   single_session: boolean
   invite_days: number
+  orgs: AuthOrgSettings
+}
+
+/** What the project calls its organizations; the API always says `orgs`. */
+export type AuthOrgNoun = 'organization' | 'team' | 'workspace' | 'company'
+
+export interface AuthOrgSettings {
+  on: boolean
+  noun: AuthOrgNoun
+  allow_create: boolean
+  /** `null`: no limit. */
+  max_created: number | null
+  max_members: number | null
+  creator_role: string
+  default_role: string
+  required: boolean
+  domains: boolean
+}
+
+export interface AuthOrg {
+  id: string
+  slug: string
+  name: string
+  image_url?: string | null
+  public_metadata: Record<string, unknown>
+  private_metadata?: Record<string, unknown> | null
+  max_members?: number | null
+  members: number
+  created_by?: string | null
+  created_at: string
+}
+
+export interface AuthMemberUser {
+  id: string
+  name: string
+  email?: string | null
+  username?: string | null
+}
+
+export type AuthDomainEnrollment = 'manual' | 'auto_invite'
+
+export interface AuthOrgDomain {
+  id: string
+  domain: string
+  enrollment: AuthDomainEnrollment
+  verified: boolean
+  verified_at?: string | null
+  verified_by?: string | null
+}
+
+export interface AuthOrgSummary extends AuthOrg {
+  admins: AuthMemberUser[]
+  domains: AuthOrgDomain[]
+  pending_invitations: number
+}
+
+export interface AuthOrgs {
+  orgs: AuthOrgSummary[]
+  next?: string | null
+  total: number
+}
+
+export interface AuthOrgStats {
+  orgs: number
+  made_this_week: number
+  memberships: number
+  in_several: number
+  pending_invitations: number
+  verified_domains: number
+  roles: { role: string; members: number }[]
+}
+
+export interface AuthMember {
+  user: AuthMemberUser
+  role: string
+  public_metadata: Record<string, unknown>
+  private_metadata?: Record<string, unknown> | null
+  /** `created`, `invited`, `domain`, `added` or `moved`. */
+  joined_by: string
+  created_at: string
+  last_sign_in_at?: string | null
+  other_orgs?: string[]
+}
+
+export interface AuthMembership {
+  org: AuthOrg
+  role: string
+  permissions: string[]
+  public_metadata: Record<string, unknown>
+  private_metadata?: Record<string, unknown> | null
+  created_at: string
+}
+
+export interface AuthOrgInvitation {
+  id: string
+  org_id: string
+  org_name: string
+  org_slug: string
+  email: string
+  role: string
+  status: 'pending' | 'accepted' | 'revoked' | 'expired'
+  invited_by: string
+  created_at: string
+  expires_at: string
+}
+
+export interface AuthRole {
+  key: string
+  name: string
+  description: string
+  permissions: string[]
+  members: number
+  orgs: number
+}
+
+export interface AuthPermission {
+  key: string
+  name: string
+  description: string
+  system: boolean
+}
+
+export interface AuthRoles {
+  roles: AuthRole[]
+  permissions: AuthPermission[]
+  creator_role: string
+  default_role: string
+}
+
+export interface CreateAuthOrg {
+  name: string
+  slug?: string
+  image_url?: string
+  owner?: string
+  public_metadata?: Record<string, unknown>
+  private_metadata?: Record<string, unknown>
+  max_members?: number
+}
+
+export interface UpdateAuthOrg {
+  name?: string
+  slug?: string
+  image_url?: string | null
+  public_metadata?: Record<string, unknown>
+  private_metadata?: Record<string, unknown>
+  max_members?: number | null
+}
+
+export interface SaveAuthRole {
+  key?: string
+  name?: string
+  description?: string
+  permissions?: string[]
 }
 
 export type AuthUserStatus = 'invited' | 'active' | 'disabled'
@@ -2776,6 +2929,9 @@ export interface AuthUser {
   created_at: string
   last_sign_in_at?: string | null
   last_method?: string | null
+  public_metadata?: Record<string, unknown>
+  private_metadata?: Record<string, unknown> | null
+  unsafe_metadata?: Record<string, unknown>
 }
 
 export interface AuthUsers {
@@ -2812,6 +2968,9 @@ export interface UpdateAuthUser {
   org?: string | null
   status?: 'active' | 'disabled'
   password?: string
+  public_metadata?: Record<string, unknown>
+  private_metadata?: Record<string, unknown>
+  unsafe_metadata?: Record<string, unknown>
 }
 
 export interface RedirectUrl {
@@ -2866,4 +3025,43 @@ export const authApi = {
   setRedirectUrls: (slug: string, urls: RedirectUrl[]) =>
     request<AuthKeys>('PUT', `${authBase(slug)}/redirect-urls`, { urls }),
   events: (slug: string, user?: string) => request<AuthEvent[]>('GET', `${authBase(slug)}/events${qs({ user })}`),
+
+  orgs: (slug: string, o: { q?: string; before?: string } = {}) =>
+    request<AuthOrgs>('GET', `${authBase(slug)}/orgs${qs({ q: o.q, before: o.before })}`),
+  orgStats: (slug: string) => request<AuthOrgStats>('GET', `${authBase(slug)}/org-stats`),
+  createOrg: (slug: string, body: CreateAuthOrg) => request<AuthOrg>('POST', `${authBase(slug)}/orgs`, body),
+  org: (slug: string, org: string) => request<AuthOrg>('GET', `${authBase(slug)}/orgs/${enc(org)}`),
+  updateOrg: (slug: string, org: string, body: UpdateAuthOrg) =>
+    request<AuthOrg>('PATCH', `${authBase(slug)}/orgs/${enc(org)}`, body),
+  deleteOrg: (slug: string, org: string) => request<void>('DELETE', `${authBase(slug)}/orgs/${enc(org)}`),
+  members: (slug: string, org: string) => request<AuthMember[]>('GET', `${authBase(slug)}/orgs/${enc(org)}/members`),
+  addMember: (slug: string, org: string, body: { user_id: string; role?: string }) =>
+    request<AuthMember>('POST', `${authBase(slug)}/orgs/${enc(org)}/members`, body),
+  updateMember: (slug: string, org: string, user: string, body: { role?: string; public_metadata?: Record<string, unknown>; private_metadata?: Record<string, unknown> }) =>
+    request<AuthMember>('PATCH', `${authBase(slug)}/orgs/${enc(org)}/members/${enc(user)}`, body),
+  removeMember: (slug: string, org: string, user: string) =>
+    request<void>('DELETE', `${authBase(slug)}/orgs/${enc(org)}/members/${enc(user)}`),
+  invitations: (slug: string, org: string, all = false) =>
+    request<AuthOrgInvitation[]>('GET', `${authBase(slug)}/orgs/${enc(org)}/invitations${all ? '?all=true' : ''}`),
+  invite: (slug: string, org: string, body: { email: string; role?: string; send?: boolean; redirect_to?: string }) =>
+    request<{ invitation: AuthOrgInvitation; url?: string | null }>('POST', `${authBase(slug)}/orgs/${enc(org)}/invitations`, body),
+  revokeInvitation: (slug: string, org: string, id: string) =>
+    request<void>('DELETE', `${authBase(slug)}/orgs/${enc(org)}/invitations/${enc(id)}`),
+  domains: (slug: string, org: string) => request<AuthOrgDomain[]>('GET', `${authBase(slug)}/orgs/${enc(org)}/domains`),
+  addDomain: (slug: string, org: string, body: { domain: string; enrollment: AuthDomainEnrollment; verified: boolean }) =>
+    request<AuthOrgDomain>('POST', `${authBase(slug)}/orgs/${enc(org)}/domains`, body),
+  updateDomain: (slug: string, org: string, id: string, body: { enrollment?: AuthDomainEnrollment; verified?: boolean }) =>
+    request<AuthOrgDomain>('PATCH', `${authBase(slug)}/orgs/${enc(org)}/domains/${enc(id)}`, body),
+  deleteDomain: (slug: string, org: string, id: string) =>
+    request<void>('DELETE', `${authBase(slug)}/orgs/${enc(org)}/domains/${enc(id)}`),
+  roles: (slug: string) => request<AuthRoles>('GET', `${authBase(slug)}/roles`),
+  createRole: (slug: string, body: SaveAuthRole) => request<AuthRole>('POST', `${authBase(slug)}/roles`, body),
+  updateRole: (slug: string, key: string, body: SaveAuthRole) =>
+    request<AuthRole>('PATCH', `${authBase(slug)}/roles/${enc(key)}`, body),
+  deleteRole: (slug: string, key: string) => request<void>('DELETE', `${authBase(slug)}/roles/${enc(key)}`),
+  createPermission: (slug: string, body: { key: string; name?: string; description?: string }) =>
+    request<AuthPermission>('POST', `${authBase(slug)}/permissions`, body),
+  deletePermission: (slug: string, key: string) => request<void>('DELETE', `${authBase(slug)}/permissions/${enc(key)}`),
+  memberships: (slug: string, user: string) =>
+    request<AuthMembership[]>('GET', `${authBase(slug)}/users/${enc(user)}/memberships`),
 }

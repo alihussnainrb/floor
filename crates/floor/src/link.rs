@@ -275,13 +275,18 @@ pub enum Call {
 }
 
 /// A caller, as Floor vouches for them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Fields are only ever added at the end. A floord from before a field sends a shorter user, and
+/// [`Reply::User`] is the last thing in its frame, so each side reads what the other knows: an
+/// older backend ignores the extra bytes, a newer one fills what's missing with its default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct User {
     /// The user's id, or `client:<id>` for a service client.
     pub sub: String,
     /// `user`, `service` or `device`.
     pub kind: String,
-    /// The organization's slug, when the user belongs to one.
+    /// The organization's slug: the active organization of a project user's session (with Auth
+    /// organizations on), else the one they belong to.
     pub org: Option<String>,
     pub roles: Vec<String>,
     /// The device's hardware id, when a device is calling (`kind` is `device`).
@@ -290,6 +295,112 @@ pub struct User {
     pub name: Option<String>,
     /// When the token runs out (Unix seconds).
     pub expires_at: i64,
+    /// The active organization's id (Auth organizations).
+    pub org_id: Option<String>,
+    /// Their role in the active organization.
+    pub org_role: Option<String>,
+    /// What that role allows there (`feature:action`, and Floor's `sys:…`).
+    pub org_permissions: Vec<String>,
+}
+
+/// [`User`]'s fields in order: the first [`USER_REQUIRED`] are in every floord's users.
+const USER_FIELDS: &[&str] = &[
+    "sub",
+    "kind",
+    "org",
+    "roles",
+    "device",
+    "email",
+    "name",
+    "expires_at",
+    "org_id",
+    "org_role",
+    "org_permissions",
+];
+const USER_REQUIRED: usize = 8;
+
+/// The same fields by name, for self-describing formats (JSON in tests and tools).
+#[derive(Deserialize)]
+struct UserByName {
+    sub: String,
+    kind: String,
+    #[serde(default)]
+    org: Option<String>,
+    #[serde(default)]
+    roles: Vec<String>,
+    #[serde(default)]
+    device: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    expires_at: i64,
+    #[serde(default)]
+    org_id: Option<String>,
+    #[serde(default)]
+    org_role: Option<String>,
+    #[serde(default)]
+    org_permissions: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for User {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = User;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a Floor user")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<User, A::Error> {
+                use serde::de::Error;
+                macro_rules! need {
+                    ($i:expr) => {
+                        seq.next_element()?
+                            .ok_or_else(|| A::Error::invalid_length($i, &"a Floor user"))?
+                    };
+                }
+                // Added later: a floord from before them ends the user here.
+                macro_rules! later {
+                    () => {
+                        seq.next_element().ok().flatten().unwrap_or_default()
+                    };
+                }
+                Ok(User {
+                    sub: need!(0),
+                    kind: need!(1),
+                    org: need!(2),
+                    roles: need!(3),
+                    device: need!(4),
+                    email: need!(5),
+                    name: need!(6),
+                    expires_at: need!(USER_REQUIRED - 1),
+                    org_id: later!(),
+                    org_role: later!(),
+                    org_permissions: later!(),
+                })
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<User, A::Error> {
+                let u = UserByName::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                Ok(User {
+                    sub: u.sub,
+                    kind: u.kind,
+                    org: u.org,
+                    roles: u.roles,
+                    device: u.device,
+                    email: u.email,
+                    name: u.name,
+                    expires_at: u.expires_at,
+                    org_id: u.org_id,
+                    org_role: u.org_role,
+                    org_permissions: u.org_permissions,
+                })
+            }
+        }
+        d.deserialize_struct("User", USER_FIELDS, V)
+    }
 }
 
 /// floord's answer to a [`Call`].
@@ -308,7 +419,8 @@ pub enum Reply {
     Job {
         id: String,
     },
-    User(User),
+    /// Boxed: a user is much bigger than the other answers (the wire is the same).
+    User(Box<User>),
     /// A JSON answer (a message, a signed URL, a device, …).
     Json(String),
 }
@@ -651,6 +763,108 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A user as floord sent it before Auth organizations.
+    #[derive(Serialize, Deserialize, Debug, PartialEq)]
+    struct OldUser {
+        sub: String,
+        kind: String,
+        org: Option<String>,
+        roles: Vec<String>,
+        device: Option<String>,
+        email: Option<String>,
+        name: Option<String>,
+        expires_at: i64,
+    }
+
+    #[derive(Serialize, Deserialize, Debug, PartialEq)]
+    enum OldReply {
+        Done,
+        Delivered(u32),
+        Command { id: String },
+        Value(Option<Vec<u8>>),
+        Text(Option<String>),
+        Job { id: String },
+        User(OldUser),
+        Json(String),
+    }
+
+    #[derive(Serialize, Deserialize, Debug)]
+    enum OldToBackend {
+        Welcome(Welcome),
+        Refused {
+            reason: String,
+        },
+        Trigger {
+            id: u64,
+            trigger: Trigger,
+        },
+        Reply {
+            id: u64,
+            result: Result<OldReply, String>,
+        },
+        Drain,
+    }
+
+    #[test]
+    fn users_cross_versions() {
+        let new = User {
+            sub: "u1".into(),
+            kind: "user".into(),
+            org: Some("gulberg".into()),
+            roles: vec!["resident".into()],
+            device: None,
+            email: Some("a@b.pk".into()),
+            name: Some("Ayesha".into()),
+            expires_at: 1_900_000_000,
+            org_id: Some("0193".into()),
+            org_role: Some("admin".into()),
+            org_permissions: vec!["sys:members:manage".into(), "gates:open".into()],
+        };
+        // A new floord's reply, read by an older backend: the extra fields are ignored.
+        let bytes = postcard::to_allocvec(&ToBackend::Reply {
+            id: 7,
+            result: Ok(Reply::User(Box::new(new.clone()))),
+        })
+        .unwrap();
+        let old: OldToBackend = postcard::from_bytes(&bytes).unwrap();
+        let OldToBackend::Reply {
+            id: 7,
+            result: Ok(OldReply::User(u)),
+        } = old
+        else {
+            panic!("{old:?}")
+        };
+        assert_eq!(u.org.as_deref(), Some("gulberg"));
+        assert_eq!(u.expires_at, 1_900_000_000);
+
+        // An older floord's reply, read by a new backend: the new fields are empty.
+        let bytes = postcard::to_allocvec(&OldToBackend::Reply {
+            id: 8,
+            result: Ok(OldReply::User(u)),
+        })
+        .unwrap();
+        let read: ToBackend = postcard::from_bytes(&bytes).unwrap();
+        let ToBackend::Reply {
+            id: 8,
+            result: Ok(Reply::User(u)),
+        } = read
+        else {
+            panic!("{read:?}")
+        };
+        assert_eq!(u.name.as_deref(), Some("Ayesha"));
+        assert_eq!(u.org_id, None);
+        assert!(u.org_permissions.is_empty());
+
+        // Same version both ways, and JSON by name.
+        let bytes = postcard::to_allocvec(&new).unwrap();
+        assert_eq!(postcard::from_bytes::<User>(&bytes).unwrap(), new);
+        let json = serde_json::to_string(&new).unwrap();
+        assert_eq!(serde_json::from_str::<User>(&json).unwrap(), new);
+        let short: User =
+            serde_json::from_str(r#"{"sub":"u","kind":"user","expires_at":1}"#).unwrap();
+        assert_eq!(short.org_role, None);
+    }
 
     #[test]
     fn frames_round_trip() {

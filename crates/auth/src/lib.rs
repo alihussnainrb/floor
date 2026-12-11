@@ -22,6 +22,10 @@
 //! (`cx.user()`, `cx.can()`). The project's operators manage it all under
 //! `/v1/projects/{slug}/auth/...` (users, settings, keys and redirect URLs, events).
 //!
+//! Organizations (`orgs`, Clerk-style): people belong to many, with one of the project's roles in
+//! each; the app's calls are in `org_http`, the console's in `org_admin`, and the access token
+//! carries the session's active organization (`org`, `org_id`, `org_role`, `org_permissions`).
+//!
 //! Operators of Floor itself are not here: they sign in to the console through the identity
 //! module.
 
@@ -30,6 +34,9 @@ pub mod backend;
 pub mod flows;
 pub mod http;
 mod limits;
+pub mod org_admin;
+pub mod org_http;
+pub mod orgs;
 pub mod send;
 pub mod sessions;
 pub mod settings;

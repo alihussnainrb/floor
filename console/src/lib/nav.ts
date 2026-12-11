@@ -60,6 +60,8 @@ const CUSTOMER_PAGES = new Set([
   '/auth/signups',
   '/auth/messages',
   '/auth/keys',
+  '/auth/orgs',
+  '/auth/roles',
   '/messages',
   '/messages/templates',
   '/messages/log',
@@ -127,6 +129,8 @@ function allProjectGroups(slug: string, root: string): NavGroup[] {
       icon: KeyRoundIcon,
       items: [
         { label: 'Users', to: paths.authUsers(slug), end: true },
+        { label: 'Organizations', to: paths.authOrgs(slug) },
+        { label: 'Roles and permissions', to: paths.authRoles(slug) },
         { label: 'Sign-in methods', to: paths.authMethods(slug) },
         { label: 'Sign-ups and sessions', to: paths.authSignups(slug) },
         { label: 'Messages', to: paths.authMessages(slug) },

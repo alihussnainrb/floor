@@ -8,8 +8,9 @@ use axum::http::{HeaderMap, HeaderName, Method, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use floor::api::{
-    AcceptInvite, AuthSession, AuthUser, Logout, LogoutScope, PublicAuthSettings, Recover,
-    ResetPassword, SendCode, SignUp, SignedUp, TokenRequest, UpdateMe, VerifyCode,
+    AcceptInvite, AuthSession, AuthUser, Logout, LogoutScope, PublicAuthOrgSettings,
+    PublicAuthSettings, Recover, ResetPassword, SendCode, SignUp, SignedUp, TokenRequest, UpdateMe,
+    VerifyCode,
 };
 use floor_core::{Error, Result};
 use serde::Deserialize;
@@ -22,7 +23,7 @@ use crate::{AuthState, Project, flows};
 pub fn router(s: AuthState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
-        .allow_methods([Method::GET, Method::POST, Method::PATCH])
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
         .allow_headers([
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
@@ -41,17 +42,18 @@ pub fn router(s: AuthState) -> Router {
         .route("/auth/v1/{project}/user", get(me).patch(update_me))
         .route("/auth/v1/{project}/logout", post(logout))
         .route("/auth/v1/{project}/.well-known/jwks.json", get(jwks))
+        .merge(crate::org_http::routes())
         .layer(cors)
         .with_state(s)
 }
 
 #[derive(Deserialize)]
-struct KeyQuery {
+pub(crate) struct KeyQuery {
     apikey: Option<String>,
 }
 
 /// The project, if the call carries its publishable key; and who's calling from where.
-async fn open(
+pub(crate) async fn open(
     s: &AuthState,
     slug: &str,
     headers: &HeaderMap,
@@ -97,7 +99,7 @@ async fn open(
     Ok((project, client))
 }
 
-fn bearer(headers: &HeaderMap) -> Result<&str> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Result<&str> {
     headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -116,9 +118,15 @@ async fn settings(
 ) -> Result<Json<PublicAuthSettings>> {
     let (project, _) = open(&s, &slug, &headers, &q).await?;
     let settings = crate::settings::get(&s.db, project.id).await?;
+    let orgs = settings.orgs.on.then_some(PublicAuthOrgSettings {
+        noun: settings.orgs.noun,
+        allow_create: settings.orgs.allow_create,
+        required: settings.orgs.required,
+    });
     Ok(Json(PublicAuthSettings {
         methods: settings.methods,
         signup: settings.signup,
+        orgs,
     }))
 }
 
