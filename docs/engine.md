@@ -43,6 +43,8 @@ visible part of each event's CPU cost.
 | `Device { events: ["online", "offline"] }` | Those device events (`online`, `offline`, `health`, `config`, `command`; empty means all) |
 | `Every { name, millis }` | A tick every `millis` (100 or more), one at a time: a tick due while the last one runs is skipped |
 | `Job { queue, concurrency }` | Jobs from one of the project's queues, up to `concurrency` at once. The engine claims them (a 5-minute lease); an ack completes the job, an error fails it and the queue retries it with backoff. A backend that drops fails its jobs at once, so they're retried soon, not after the lease |
+| `MqttBatch { filter, max, window_ms }` | Messages on the filter in batches: one `Trigger::MqttBatch { filter, messages }` per `max` messages (1-5,000), 2 MiB, or `window_ms` (10 ms-60 s) after the batch's first message, whichever comes first. One ack for the batch. Metric `floor_engine_batch_size` |
+| `Channel { name, roles, permission, org }` | Not a trigger: declares who may listen on `app:<name>` (see realtime.md). Synced to the realtime hub when the backend goes live |
 | `Cron { name, schedule, timezone }` | A schedule (default zone Asia/Karachi). When the backend goes live, the engine makes the project's cron entries `floor.<name>` exactly its schedules (adding, changing and removing them); each run is a job on `floor.cron.<name>`, delivered like a `Job` trigger one at a time, so a run during a swap waits for the new version |
 
 ### Calls
@@ -60,6 +62,14 @@ visible part of each event's CPU cost.
 | `DeviceGet { device }` | One of the project's devices by hardware id, with its presence and health |
 | `DeviceConfig { device, json }` | Changes its desired config (`set`, `remove`): saved, published retained, announced on `devices` |
 | `AiChat { json }`, `AiOcr { image }` | A model call or OCR through Floor's AI module, under the project's limits and usage log |
+| `BlobGet`, `BlobPut`, `BlobHead` | Small objects (3 MiB) through the link |
+| `KvSetNx`, `KvCas`, `KvIncr` | Atomic KV writes (`Reply::Flag`, `Reply::Number`) |
+| `Lock { name, ttl_ms, wait_ms }`, `LockRenew`, `Unlock` | Project-wide locks held by this link, with fencing tokens (`Reply::Lock`) |
+| `RateLimit { key, limit, window_ms, cost }` | A sliding-window decision as JSON |
+| `RealtimePublishIn { channel, org, json }` | Publishes to one organization's members |
+| `Subscribe { sub, channels, org }`, `Unsubscribe { sub }` | Realtime messages to the backend as `ToBackend::Realtime { sub, … }`, up to 1,000 subscriptions per link; a backend that falls behind gets `_lagged` with how many it missed |
+| `DeviceSetOrg`, `DeviceListIn` | Devices by organization |
+| `Audit { json }` | An entry in the project's audit log (`ops.audit`, with `details`) |
 | `VerifyUser { token }` | Who a request's bearer token belongs to: checked as Floor checks product tokens (its signature, unexpired, **this project's**), a user's access token or a service client's. Replies with the user: `sub`, `kind`, `org`, `roles`, `email`, `name`, `expires_at` |
 
 ## Delivery
@@ -69,9 +79,17 @@ visible part of each event's CPU cost.
   the queue and go to the next backend that's ready. Ticks are never queued or sent twice;
   jobs go back to their queue.
 - **While no version is live**, the project's triggers wait, up to 10,000, oldest dropped first.
+  Drops (here, and of a backend's in-flight triggers on disconnect when the queue is full) count
+  in `floor_engine_triggers_total{outcome="dropped"}`; the built-in alert "Backend dropping
+  triggers" fires on any, and the deployment page's **Triggers** panel shows in flight, waiting,
+  dropped, redelivered and batch sizes (`GET /v1/projects/{slug}/backends`).
   Filters are remembered from the last live version, so nothing is missed during a restart.
 - **During a swap,** the old version keeps what it had and its acks count. Everything new goes
   to the new version.
+
+**Compatibility:** `MqttBatch` and `Channel` triggers and the calls above were added on
+2026-12-11. A backend built with them needs a floord that has them (an older one refuses its
+hello), so update floord first. Older backends keep working on a newer floord.
 
 ## Tokens
 

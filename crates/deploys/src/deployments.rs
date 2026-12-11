@@ -235,6 +235,21 @@ fn check_spec(t: &DeployTargetSpec) -> Result<DeployKind> {
             )));
         }
     }
+    if let Some(x) = &t.spa_exclude {
+        if x.len() > 32 {
+            return Err(Error::invalid("spa_exclude lists at most 32 paths"));
+        }
+        if let Some(bad) = x.iter().find(|p| {
+            !p.starts_with('/')
+                || p.len() > 200
+                || p.contains("..")
+                || p.chars().any(|c| c.is_whitespace() || c == '*')
+        }) {
+            return Err(Error::invalid(format!(
+                "spa_exclude: {bad:?} isn't a path prefix like /api"
+            )));
+        }
+    }
     Ok(kind)
 }
 
@@ -339,6 +354,7 @@ pub async fn create(
     }
     let settings = json!({
         "spa": input.target.spa,
+        "spa_exclude": input.target.spa_exclude,
         "run": input.target.run,
         "health_path": input.target.health_path,
         "memory_mb": input.target.memory_mb,

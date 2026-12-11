@@ -288,6 +288,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         });
     }
     realtime.spawn_bridge(broker.clone());
+    floor_realtime::access::spawn_device_orgs(realtime.clone());
 
     let releases = floor_releases::ReleasesState::new(
         db.clone(),

@@ -21,6 +21,28 @@ struct Fake {
     /// Jobs waiting in the fake queue, and how each finished: (id, error).
     jobs: Mutex<VecDeque<ClaimedJob>>,
     finished: Mutex<Vec<(Uuid, Option<String>)>>,
+    realtime: Mutex<HashMap<String, tokio::sync::broadcast::Sender<Arc<floor_realtime::hub::Msg>>>>,
+    channels: Mutex<Vec<(String, Vec<floor_engine::ChannelSpec>)>>,
+}
+
+impl Fake {
+    fn hub(&self, project: &str) -> tokio::sync::broadcast::Sender<Arc<floor_realtime::hub::Msg>> {
+        self.realtime
+            .lock()
+            .unwrap()
+            .entry(project.to_owned())
+            .or_insert_with(|| tokio::sync::broadcast::channel(64).0)
+            .clone()
+    }
+
+    fn publish(&self, project: &str, channel: &str, org: Option<&str>, data: serde_json::Value) {
+        let _ = self.hub(project).send(Arc::new(floor_realtime::hub::Msg {
+            channel: channel.into(),
+            data,
+            at: time::OffsetDateTime::now_utc(),
+            org: org.map(Arc::from),
+        }));
+    }
 }
 
 impl Services for Fake {
@@ -36,6 +58,27 @@ impl Services for Fake {
                 _ => Ok(Reply::Done),
             }
         })
+    }
+
+    fn sync_channels<'a>(
+        &'a self,
+        project: &'a str,
+        channels: &'a [floor_engine::ChannelSpec],
+    ) -> BoxFut<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.channels
+                .lock()
+                .unwrap()
+                .push((project.to_owned(), channels.to_vec()));
+            Ok(())
+        })
+    }
+
+    fn realtime(
+        &self,
+        project: &str,
+    ) -> Option<tokio::sync::broadcast::Receiver<Arc<floor_realtime::hub::Msg>>> {
+        Some(self.hub(project).subscribe())
     }
 
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
@@ -571,4 +614,141 @@ async fn jobs_run_up_to_their_concurrency_and_finish_on_their_queue() {
     );
     // Jobs are never parked for the next backend: their queue has them.
     assert_eq!(w.engine.status("sac").waiting, 0);
+}
+
+#[tokio::test]
+async fn mqtt_batches_fill_up_or_time_out() {
+    let w = world(256);
+    let (c, mut rx) = w
+        .backend(
+            w.token("sac", Some("a")),
+            vec![TriggerSpec::MqttBatch {
+                filter: "+/telemetry".into(),
+                max: 3,
+                window_ms: 200,
+            }],
+            "a",
+        )
+        .await
+        .unwrap();
+    c.ready().await.unwrap();
+    settle().await;
+
+    // Three messages fill a batch: one trigger at once.
+    for i in 0..3 {
+        w.engine
+            .on_mqtt(&format!("sac/gw-{i}/telemetry"), b"{}", false);
+    }
+    w.engine.on_mqtt("sac/gw-1/events", b"{}", false);
+    let Incoming::Trigger { id, trigger } = next(&mut rx).await else {
+        panic!()
+    };
+    let Trigger::MqttBatch { filter, messages } = trigger else {
+        panic!("{trigger:?}")
+    };
+    assert_eq!(filter, "sac/+/telemetry");
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[0].topic, "sac/gw-0/telemetry", "oldest first");
+    c.ack(id, Ok(())).await.unwrap();
+
+    // One message waits for its window.
+    w.engine.on_mqtt("sac/gw-9/telemetry", b"{}", false);
+    nothing(&mut rx).await;
+    let Incoming::Trigger { id, trigger } = next(&mut rx).await else {
+        panic!()
+    };
+    assert!(matches!(&trigger, Trigger::MqttBatch { messages, .. } if messages.len() == 1));
+    c.ack(id, Ok(())).await.unwrap();
+    settle().await;
+
+    let s = w.engine.status("sac");
+    assert_eq!(s.batches_sent, 2);
+    assert_eq!(s.batched_messages, 4);
+    assert_eq!(
+        s.backends[0].triggers,
+        vec!["mqtt sac/+/telemetry, batches of 3 or 200 ms"]
+    );
+
+    let e = w
+        .backend(
+            w.token("sac", Some("b")),
+            vec![TriggerSpec::MqttBatch {
+                filter: "+/t".into(),
+                max: 0,
+                window_ms: 200,
+            }],
+            "b",
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(e, Error::Refused(_)), "{e:?}");
+}
+
+#[tokio::test]
+async fn backends_subscribe_to_realtime_and_declare_channels() {
+    let w = world(256);
+    let (c, _rx) = w
+        .backend(
+            w.token("sac", Some("a")),
+            vec![TriggerSpec::Channel {
+                name: "gates".into(),
+                roles: vec!["admin".into()],
+                permission: Some("gates:read".into()),
+                org: true,
+            }],
+            "a",
+        )
+        .await
+        .unwrap();
+    c.ready().await.unwrap();
+    settle().await;
+    let channels = w.fake.channels.lock().unwrap().clone();
+    assert_eq!(channels.len(), 1);
+    assert_eq!(channels[0].0, "sac");
+    assert_eq!(channels[0].1[0].name, "gates");
+
+    let (_, mut all) = c
+        .subscribe(vec!["app:gates".into(), "mqtt:sac/+/health".into()], None)
+        .await
+        .unwrap();
+    let (_, mut org_a) = c
+        .subscribe(vec!["app:gates".into()], Some("org-a".into()))
+        .await
+        .unwrap();
+    settle().await;
+    w.fake.publish(
+        "sac",
+        "app:gates",
+        Some("org-b"),
+        serde_json::json!({ "n": 1 }),
+    );
+    w.fake.publish(
+        "sac",
+        "app:gates",
+        Some("org-a"),
+        serde_json::json!({ "n": 2 }),
+    );
+    w.fake
+        .publish("sac", "app:other", None, serde_json::json!({ "n": 3 }));
+    w.fake.publish(
+        "sac",
+        "mqtt:sac/gw-1/health",
+        None,
+        serde_json::json!({ "n": 4 }),
+    );
+    let recv = |rx: &mut mpsc::Receiver<floor::link::RealtimeMessage>| {
+        let m = rx.try_recv().ok();
+        m.map(|m| serde_json::from_str::<serde_json::Value>(&m.json).unwrap()["n"].clone())
+    };
+    settle().await;
+    assert_eq!(recv(&mut all), Some(1.into()));
+    assert_eq!(recv(&mut all), Some(2.into()));
+    assert_eq!(recv(&mut all), Some(4.into()));
+    assert_eq!(recv(&mut all), None);
+    assert_eq!(recv(&mut org_a), Some(2.into()), "only its organization's");
+    assert_eq!(recv(&mut org_a), None);
+
+    // A pattern outside the project is refused.
+    assert!(c.subscribe(vec!["mqtt:sl/#".into()], None).await.is_err());
 }

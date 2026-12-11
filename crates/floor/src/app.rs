@@ -98,6 +98,16 @@ impl Limits {
     }
 }
 
+/// A route's extra rules (`#[post(signed_in, org, audit)]`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RouteFlags {
+    /// The caller needs an active organization (a device, to be in one); 403 otherwise.
+    pub org: bool,
+    /// Each call that reaches the handler is written to the project's audit log: who, their
+    /// organization, the route, the status and the request's id.
+    pub audit: bool,
+}
+
 /// A WebSocket path (`#[ws]`).
 pub(crate) struct WsRoute {
     pub path: &'static str,
@@ -110,6 +120,7 @@ pub(crate) struct Route {
     pub path: &'static str,
     pub auth: Auth,
     pub limits: Limits,
+    pub flags: RouteFlags,
     pub handler: HttpFn,
     pub inputs: Vec<Input>,
     pub output: Output,
@@ -119,6 +130,16 @@ pub(crate) struct Route {
 pub(crate) struct ChannelDef {
     pub name: &'static str,
     pub message: Shape,
+    pub can: Option<&'static str>,
+    pub org: bool,
+}
+
+/// A batched MQTT handler (`#[mqtt("+/telemetry", batch = 500, window = "1s")]`).
+pub(crate) struct MqttBatchDef {
+    pub filter: &'static str,
+    pub max: u32,
+    pub window_ms: u64,
+    pub handler: TriggerFn,
 }
 
 pub struct App {
@@ -127,6 +148,7 @@ pub struct App {
     pub(crate) routes: Vec<Route>,
     pub(crate) sockets: Vec<WsRoute>,
     pub(crate) mqtt: Vec<(&'static str, TriggerFn)>,
+    pub(crate) mqtt_batches: Vec<MqttBatchDef>,
     pub(crate) every: Vec<(String, u64, TickFn)>,
     /// (name, schedule, time zone, handler).
     pub(crate) cron: Vec<(String, String, Option<String>, TickFn)>,
@@ -137,6 +159,8 @@ pub struct App {
     pub(crate) permissions: Permissions,
     pub(crate) migrations: Option<Arc<crate::migrate::Migrations>>,
     pub(crate) channels: Vec<ChannelDef>,
+    pub(crate) before: Vec<crate::hooks::Hook<crate::hooks::BeforeFn>>,
+    pub(crate) after: Vec<crate::hooks::Hook<crate::hooks::AfterFn>>,
     /// Every named type the routes and channels use.
     pub(crate) types: Registry,
 }
@@ -149,6 +173,7 @@ impl App {
             routes: Vec::new(),
             sockets: Vec::new(),
             mqtt: Vec::new(),
+            mqtt_batches: Vec::new(),
             every: Vec::new(),
             cron: Vec::new(),
             device: Vec::new(),
@@ -158,6 +183,8 @@ impl App {
             permissions: Permissions::default(),
             migrations: None,
             channels: Vec::new(),
+            before: Vec::new(),
+            after: Vec::new(),
             types: Registry::default(),
         }
     }
@@ -190,6 +217,21 @@ impl App {
     ) where
         H: Handler<T>,
     {
+        self.route_full(method, path, auth, limits, RouteFlags::default(), h);
+    }
+
+    /// A route with its limits and flags (`org`, `audit`).
+    pub fn route_full<H, T>(
+        &mut self,
+        method: Method,
+        path: &'static str,
+        auth: Auth,
+        limits: Limits,
+        flags: RouteFlags,
+        h: H,
+    ) where
+        H: Handler<T>,
+    {
         let (inputs, output) = <H as Handler<T>>::describe(&mut self.types);
         let handler: HttpFn = Arc::new(move |cx, req| h.clone().call(cx, req));
         self.routes.push(Route {
@@ -197,9 +239,27 @@ impl App {
             path,
             auth,
             limits,
+            flags,
             handler,
             inputs,
             output,
+        });
+    }
+
+    /// A hook before every route under `prefix` (all when `None`), from `hooks.rs`'s
+    /// `#[before]`; see [`crate::hooks`].
+    pub fn before<H: crate::hooks::BeforeHook>(&mut self, prefix: Option<&'static str>, h: H) {
+        self.before.push(crate::hooks::Hook {
+            prefix,
+            run: Arc::new(move |cx, req| h.clone().call(cx, req)),
+        });
+    }
+
+    /// A hook after every response under `prefix`, from `hooks.rs`'s `#[after]`.
+    pub fn after<H: crate::hooks::AfterHook>(&mut self, prefix: Option<&'static str>, h: H) {
+        self.after.push(crate::hooks::Hook {
+            prefix,
+            run: Arc::new(move |cx, req, res| h.clone().call(cx, req, res)),
         });
     }
 
@@ -209,6 +269,22 @@ impl App {
         self.channels.push(ChannelDef {
             name: C::NAME,
             message,
+            can: C::CAN,
+            org: C::ORG,
+        });
+    }
+
+    /// MQTT messages on `filter` in batches of up to `max`, or what arrived within `window_ms`
+    /// of a batch's first message (`#[mqtt("+/telemetry", batch = 500, window = "1s")]`).
+    pub fn mqtt_batch<H, A>(&mut self, filter: &'static str, max: u32, window_ms: u64, h: H)
+    where
+        H: TriggerHandler<A>,
+    {
+        self.mqtt_batches.push(MqttBatchDef {
+            filter,
+            max,
+            window_ms,
+            handler: Arc::new(move |cx, project, t| h.clone().call(cx, project, t)),
         });
     }
 
@@ -339,6 +415,40 @@ impl App {
                 ));
             }
         }
+        for c in &self.channels {
+            if let Some(p) = c.can
+                && !self.permissions.has(p)
+            {
+                return Err(format!(
+                    "channel {:?} needs {p:?}, which permissions.rs doesn't define",
+                    c.name
+                ));
+            }
+        }
+        let mut names = HashSet::new();
+        for c in &self.channels {
+            if !names.insert(c.name) {
+                return Err(format!("two channels are named {:?}", c.name));
+            }
+        }
+        let mut filters = HashSet::new();
+        for b in &self.mqtt_batches {
+            if !(1..=5000).contains(&b.max) {
+                return Err(format!(
+                    "mqtt {:?}: a batch is 1 to 5000 messages",
+                    b.filter
+                ));
+            }
+            if !(10..=60_000).contains(&b.window_ms) {
+                return Err(format!(
+                    "mqtt {:?}: a batch window is 10 ms to 60 s",
+                    b.filter
+                ));
+            }
+            if !filters.insert(b.filter) {
+                return Err(format!("mqtt {:?} has two batched handlers", b.filter));
+            }
+        }
         let mut queues = HashSet::new();
         for (q, _, _) in &self.jobs {
             if q.starts_with("floor.") {
@@ -389,6 +499,31 @@ impl App {
         out.extend(self.events.iter().map(|(p, _)| TriggerSpec::Event {
             patterns: p.clone(),
         }));
+        out.extend(self.mqtt_batches.iter().map(|b| TriggerSpec::MqttBatch {
+            filter: b.filter.to_owned(),
+            max: b.max,
+            window_ms: b.window_ms,
+        }));
+        // Every declared channel, so a project that only allows declared channels knows them;
+        // `can` becomes the roles permissions.rs gives it, plus the permission itself for
+        // organization roles.
+        out.extend(self.channels.iter().map(|c| {
+            TriggerSpec::Channel {
+                name: c.name.to_owned(),
+                roles: c
+                    .can
+                    .map(|p| {
+                        self.permissions
+                            .entries()
+                            .find(|(name, _)| *name == p)
+                            .map(|(_, r)| r.to_vec())
+                            .unwrap_or_default()
+                    })
+                    .unwrap_or_default(),
+                permission: c.can.map(str::to_owned),
+                org: c.org,
+            }
+        }));
         out
     }
 
@@ -408,16 +543,22 @@ impl App {
             "routes": self.routes.iter().map(|r| json!({
                 "method": r.method.as_str(), "path": r.path, "auth": auth(&r.auth), "inputs": r.inputs, "output": r.output,
                 "body_limit": r.limits.body(), "timeout_ms": r.limits.timeout().as_millis() as u64,
+                "org": r.flags.org, "audit": r.flags.audit,
             })).collect::<Vec<_>>(),
-            "channels": self.channels.iter().map(|c| json!({ "name": c.name, "message": c.message })).collect::<Vec<_>>(),
+            "channels": self.channels.iter().map(|c| json!({ "name": c.name, "message": c.message, "can": c.can, "org": c.org })).collect::<Vec<_>>(),
             "types": self.types.types,
             "mqtt": self.mqtt.iter().map(|(f, _)| f).collect::<Vec<_>>(),
+            "mqtt_batches": self.mqtt_batches.iter().map(|b| json!({ "filter": b.filter, "max": b.max, "window_ms": b.window_ms })).collect::<Vec<_>>(),
             "every": self.every.iter().map(|(n, ms, _)| json!({ "name": n, "millis": ms })).collect::<Vec<_>>(),
             "device": self.device.iter().map(|(e, _)| e).collect::<Vec<_>>(),
             "events": self.events.iter().map(|(e, _)| e).collect::<Vec<_>>(),
             "jobs": self.jobs.iter().map(|(q, c, _)| json!({ "queue": q, "concurrency": c })).collect::<Vec<_>>(),
             "cron": self.cron.iter().map(|(n, s, tz, _)| json!({ "name": n, "schedule": s, "timezone": tz })).collect::<Vec<_>>(),
             "background": self.background.iter().map(|(n, _)| n).collect::<Vec<_>>(),
+            "hooks": {
+                "before": self.before.iter().map(|h| h.prefix.unwrap_or("/")).collect::<Vec<_>>(),
+                "after": self.after.iter().map(|h| h.prefix.unwrap_or("/")).collect::<Vec<_>>(),
+            },
             "permissions": self.permissions.entries().map(|(p, r)| json!({ "permission": p, "roles": r })).collect::<Vec<_>>(),
             "migrations": self.migrations.as_ref().map(|m| m.names()),
         })

@@ -142,10 +142,54 @@ permission is a 403.
   | `Error::forbidden` | 403 |
   | `Error::not_found` and `.or_not_found()` | 404 |
   | `Error::conflict` | 409 |
+  | `Error::TooManyRequests { retry_after_secs }`, `cx.rate_limit(…).await?.check()?` | 429 with `Retry-After` |
   | a failed call to Floor | 502 |
   | anything else | 500, logged; the caller sees "internal error" |
 
 - **sqlx errors map themselves:** no row is 404, a unique violation is 409.
+
+## Hooks
+
+`hooks.rs` at the crate root holds code that runs around routes:
+
+```rust
+// hooks.rs
+use floor::prelude::*;
+
+#[derive(Clone)]
+pub struct Plan(pub String);
+
+#[before(prefix = "/api/admin")]                       // under /api/admin only; none means every route
+pub async fn paid_plan(cx: Cx, req: RequestInfo) -> Result<()> {
+    let plan: String = sqlx::query_scalar("select plan from orgs where id = $1")
+        .bind(cx.org_id()?).fetch_one(cx.db()).await?;
+    if plan == "free" { return Err(Error::forbidden("upgrade to use the admin API")); }
+    cx.set(Plan(plan));                                // the handler reads cx.get::<Plan>()
+    Ok(())
+}
+
+#[after]
+pub async fn slow(cx: Cx, req: RequestInfo, res: ResponseInfo) -> Result<()> {
+    if res.duration.as_millis() > 500 { tracing::warn!(id = cx.request_id(), route = req.route, "slow"); }
+    Ok(())
+}
+```
+
+- **`#[before]`** hooks run in file order once Floor has checked who may call the route (its
+  `public`/`signed_in`/`can`/`org` rules), inside the route's time limit. The first `Err` is the
+  response; the handler doesn't run. They run for WebSocket upgrades too (`req.websocket`).
+- **`#[after]`** hooks see every response of a route, Floor's own 401/403 included, once it's
+  ready; they can't change it. They run off the request's path, at most 256 at once per
+  backend: past that they're skipped and logged, so a slow hook never holds requests up. An
+  `Err` is logged.
+- `prefix` matches whole segments (`/api/admin` covers `/api/admin/users`, not
+  `/api/administer`). Hooks don't run for unknown paths (404), wrong methods (405) or
+  `/_floor/health`.
+- `RequestInfo` has the method, path, matched route (`/api/visits/{id}`), query, headers and
+  the route's `Auth`; not the body, which is the handler's.
+- What to use them for: tenant and plan checks, per-route rate limits
+  (`cx.rate_limit(&format!("api:{}", cx.user()?.sub), 600, 1m)`), metrics, request logs.
+  Auth itself stays in the route attribute, where the dashboard's client and `--describe` see it.
 
 ## WebSockets
 
@@ -209,6 +253,33 @@ pub async fn status(cx: Cx, e: Event<StatusChange>) -> Result<()> { … }
 pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
 ```
 
+**Batched MQTT:** a fleet that reports every few seconds is many small triggers. Ask for them
+in batches instead:
+
+```rust
+// on/mqtt/telemetry.rs
+#[mqtt("+/telemetry", batch = 500, window = "1s")]   // up to 500, or what came within 1 s of the first
+pub async fn telemetry(cx: Cx, batch: MqttBatch<Reading>) -> Result<()> {
+    // one multi-row INSERT for the lot
+    for m in &batch.messages { … m.device, m.body … }
+    Ok(())
+}
+```
+
+- `batch` is 1 to 5,000 messages, `window` 10 ms to 60 s (1 s by default). A batch is also cut
+  at 2 MiB of payloads. Messages are oldest first.
+- `MqttBatch<T>` skips payloads that aren't a `T` and counts them in `skipped` (one bad device
+  doesn't fail the rest); `MqttBatchRaw` gives bytes.
+- A batch is one trigger and one ack: an `Err` is recorded for all of it and it isn't sent
+  again, so write idempotently (`ON CONFLICT DO NOTHING` on the device and its timestamp).
+- A filter can have a batched handler and a per-message one; each gets every message.
+- Scale: 1,000 gateways at one message per 5 s is 200 messages/s; with `batch = 500,
+  window = "1s"` that's about one trigger a second instead of 200. A reconnect storm (every
+  gateway sending its backlog at once) fills batches to 500 and they go out as fast as the
+  backend acks; past 10,000 waiting triggers the oldest are dropped, counted in
+  `floor_engine_triggers_total{outcome="dropped"}`, which the built-in "Backend dropping
+  triggers" alert watches, and shown on the deployment's **Triggers** panel.
+
 - **Acks:** `Ok` acks the trigger; an `Err` is logged, counted and acked with its message.
   Delivery is at least once, so a handler that changes data should notice an event it has
   seen (the gate keeps event ids).
@@ -253,6 +324,26 @@ pub async fn arbiter(cx: Cx, mut stop: Stop) -> Result<()> { … }
 | `person(email)` | a person's status and role in this project |
 | `disable_person(email)`, `enable_person(email)` | for someone whose access is this project's alone (never an operator) |
 | `download_url_as(key, filename, expires)` | a download under a file name (`Content-Disposition`) |
+| `blob_get(key)`, `blob_put(key, bytes, type)`, `blob_head(key)` | small objects (at most 3 MiB) straight through the link: configs, reports, firmware manifests; bigger ones use signed URLs. `blob_put` counts toward the storage quota |
+| `kv_set_nx(key, v, ttl)` | set only if absent: idempotency keys, dedupe markers, first writer wins |
+| `kv_cas(key, expected, Some(new) \| None, ttl)` | compare and swap (or delete): read, change, swap, retry on `false` |
+| `kv_incr(key, by, ttl)` | an atomic integer counter (absent is 0; `ttl` applies when it creates the key) |
+| `lock(name, ttl, wait)` | a project-wide lock with a fencing token (`lock.token()`, growing with each holder); `renew(ttl)` says `false` once it's lost; `release()`. Dropped without releasing, it's let go in the background; a backend whose link closes lets go of all of its locks |
+| `rate_limit(key, limit, window)`, `rate_limit_cost(…, cost)` | a sliding-window limit (exact under concurrency); `.check()?` is a 429 with `Retry-After` |
+| `publish_in(Gates, org_id, &msg)`, `publish_to_in(name, org_id, &msg)` | realtime to one organization's members |
+| `subscribe(&["app:alerts", "devices", "mqtt:sl/+/health"])`, `subscribe_in(channels, org_id)`, `subscribe_for_caller(channels)` | the project's realtime messages inside the backend (to bridge to a `#[ws]`, say); see below |
+| `set_device_org(hw, Some(org))`, `devices_in(org, status)` | which organization a device belongs to |
+| `audit(Audit::new(action).target(t).details(json))` | the project's audit log |
+| `request_id()`, `set(value)`, `get::<T>()` | this request's id, and values hooks put on it |
+
+**Realtime subscriptions:** `let mut sub = cx.subscribe(&["devices"]).await?;` then
+`while let Some(m) = sub.next().await { … }`. A subscription holds up to 1,024 unread messages;
+past that it skips and its next message is `_lagged` (`{"missed": n}`). It survives the link
+to Floor being made again: the reader gets `_resubscribed` (messages in between were missed:
+reload what you show). Dropping it ends it. A backend has at most 1,000 at once. The backend
+is trusted, so `subscribe` hears every organization: when passing messages on to a person,
+use `subscribe_for_caller` (their active organization's messages and unscoped ones) and check
+`cx.can` for channels they may not see.
 
 Outbound HTTP is the crate's own client (reqwest, or any): on a Floor server the sandbox only
 lets it reach the hosts in floor.toml's `outbound`.
@@ -268,11 +359,28 @@ floor::permissions! {
 }
 
 // channels.rs
-floor::channel!(pub Lanes = "lanes", crate::model::LaneCard);
+floor::channel!(pub Lanes = "lanes", crate::model::LaneCard);                     // any signed-in user
+floor::channel!(pub Gates = "gates", crate::model::GateEvent, can = "gates:read", scope = org);
 ```
 
-A `can = "…"` that `permissions.rs` doesn't define stops the backend at start, and fails its
-tests.
+A `can = "…"` (on a route or a channel) that `permissions.rs` doesn't define stops the backend
+at start, and fails its tests.
+
+**Who may listen:** the backend declares its channels when it links, and Floor's realtime hub
+enforces them for signed-in users (operators, service tokens and backends hear everything):
+
+- `can = "gates:read"`: users whose project roles have it, or whose active organization's
+  role has it. Without `can`, any signed-in user of the project.
+- `scope = org`: messages are published per organization (`cx.publish_in(Gates, org_id, &e)`)
+  and only that organization's members hear them; listening needs an active organization.
+- Projects made from now on hear **only declared** `app:` channels, and their `devices` and
+  `mqtt:` channels go to each organization for **its own devices only** (a device's
+  organization comes from its claim code, `cx.set_device_org`, or
+  `PUT /v1/projects/{slug}/devices/{hw}/org`); a device in no organization is heard by
+  operators and backends only. Existing projects keep the old behaviour (every channel open
+  to every signed-in user) until an operator changes it:
+  `PUT /v1/projects/{slug}/realtime/settings {"device_channels": "org"|"all"|"none",
+  "app_channels": "declared"|"open"}`.
 
 ## The dashboard's client
 
@@ -504,8 +612,13 @@ async fn a_known_plate_opens_the_gate() {
   - `add_device(hw, health)`, `answer_chat(text)` and `set_ocr_text(text)` set what
     `device_info`, `chat` and `ocr` get;
   - it records every call, which `calls()`, `commands()`, `published()` and `sent()` return.
-- **Triggers:** `mqtt`, `tick`, `cron`, `job` and `device` run a trigger's handler and return
-  what its ack would say.
+- **Triggers:** `mqtt`, `mqtt_batch(filter, &[(topic, json)])`, `tick`, `cron`, `job` and
+  `device` run a trigger's handler and return what its ack would say.
+- **The rest:** KV atomics, locks (held ones are refused at once, without waiting), rate
+  limits and small blobs behave like Floor's; `realtime(channel, org, json)` hands a message to
+  the backend's subscriptions; `audited()`, `blob(key)`, `kv(key)` show what the backend
+  wrote; `cx()` gives a Cx to call Floor from the test itself; `sign_in_to_org(org, role,
+  &perms)` signs in an organization member.
 
 ## Not yet
 

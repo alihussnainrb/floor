@@ -61,6 +61,32 @@ pub enum TriggerSpec {
     /// The project's events, the ones its webhooks get (`message.received`, `alert.fired`, …):
     /// event types, `prefix.*` or `*`; empty means all.
     Event { patterns: Vec<String> },
+    // Variants below were added later: an older floord refuses a hello that has them.
+    /// Who may listen on the realtime channel `app:<name>`: users with one of `roles`, or whose
+    /// active organization's role allows `permission`. With `org`, messages are published into
+    /// one organization (`cx.publish_in`) and only its members hear them. Sent only for
+    /// channels that declare access; others stay open to every signed-in user.
+    Channel {
+        name: String,
+        roles: Vec<String>,
+        permission: Option<String>,
+        org: bool,
+    },
+    /// MQTT messages on `filter`, delivered in batches: one trigger (and one ack) per up to
+    /// `max` messages, or whatever arrived within `window_ms` of the batch's first message.
+    MqttBatch {
+        filter: String,
+        max: u32,
+        window_ms: u64,
+    },
+}
+
+/// One MQTT message in a [`Trigger::MqttBatch`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MqttMessage {
+    pub topic: String,
+    pub payload: Vec<u8>,
+    pub retain: bool,
 }
 
 /// The queue a cron trigger's runs arrive on.
@@ -121,6 +147,12 @@ pub enum Trigger {
     Event {
         kind: String,
         json: String,
+    },
+    /// MQTT messages for the batched handler of `filter` (absolute, `sac/+/telemetry`), oldest
+    /// first; acked (or redelivered) together.
+    MqttBatch {
+        filter: String,
+        messages: Vec<MqttMessage>,
     },
 }
 
@@ -272,6 +304,125 @@ pub enum Call {
         email: String,
         active: bool,
     },
+    // Calls below were added later: an older floord fails them as unknown.
+    /// A small object (at most 3 MiB) from the project's blob storage: [`Reply::Blob`], or
+    /// `Value(None)` when there's none.
+    BlobGet {
+        key: String,
+    },
+    /// Writes a small object (at most 3 MiB); it counts toward the project's quota.
+    BlobPut {
+        key: String,
+        body: Vec<u8>,
+        content_type: Option<String>,
+    },
+    /// An object's size, type and ETag as JSON, or `null`.
+    BlobHead {
+        key: String,
+    },
+    /// Sets the key only if it's absent (or expired): [`Reply::Flag`], whether it did.
+    KvSetNx {
+        key: String,
+        value: Vec<u8>,
+        ttl_secs: Option<u64>,
+    },
+    /// Replaces the key's value only while it is exactly `expected`; `value: None` deletes it
+    /// instead. [`Reply::Flag`], whether it did.
+    KvCas {
+        key: String,
+        expected: Vec<u8>,
+        value: Option<Vec<u8>>,
+        ttl_secs: Option<u64>,
+    },
+    /// Adds `by` to the number at `key` (absent is 0): [`Reply::Number`], the new value. `ttl_secs`
+    /// applies when this creates the key.
+    KvIncr {
+        key: String,
+        by: i64,
+        ttl_secs: Option<u64>,
+    },
+    /// Takes the lock `name` for this connection, waiting up to `wait_ms`: [`Reply::Lock`] with
+    /// its fencing token, or none when someone else holds it.
+    Lock {
+        name: String,
+        ttl_ms: u64,
+        wait_ms: u64,
+    },
+    /// Extends a held lock: [`Reply::Flag`], `false` when it was lost.
+    LockRenew {
+        name: String,
+        token: i64,
+        ttl_ms: u64,
+    },
+    /// Lets go of a held lock: [`Reply::Flag`].
+    Unlock {
+        name: String,
+        token: i64,
+    },
+    /// One hit against a sliding-window limit; replies its decision as JSON.
+    RateLimit {
+        key: String,
+        limit: u64,
+        window_ms: u64,
+        cost: u64,
+    },
+    /// Publishes on `app:<name>` to one organization's members only (by its id).
+    RealtimePublishIn {
+        channel: String,
+        org: String,
+        json: String,
+    },
+    /// Starts sending the project's realtime messages on `channels` as
+    /// [`ToBackend::Realtime`] frames tagged `sub` (the backend picks it, unique per link).
+    /// With `org`, only that organization's messages and unscoped ones.
+    Subscribe {
+        sub: u64,
+        channels: Vec<String>,
+        org: Option<String>,
+    },
+    Unsubscribe {
+        sub: u64,
+    },
+    /// Puts a device in an organization (by id or slug), or takes it out (`None`). Replies with
+    /// the device as JSON.
+    DeviceSetOrg {
+        device: String,
+        org: Option<String>,
+    },
+    /// The project's devices in one organization (by id or slug), as JSON.
+    DeviceListIn {
+        status: Option<String>,
+        org: String,
+    },
+    /// An entry for the project's audit log; `json` is an [`AuditEntry`].
+    Audit {
+        json: String,
+    },
+}
+
+/// What a backend writes to its project's audit log (`#[post(…, audit)]`, `cx.audit`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    /// `POST /api/gates/{lane}/open`, or a name the backend picks (`gate.opened`).
+    pub action: String,
+    /// What it acted on (`lane 3`, a device's hardware id).
+    #[serde(default)]
+    pub target: Option<String>,
+    /// Who: the caller's `sub`, or `device:<hardware id>`.
+    #[serde(default)]
+    pub actor: Option<String>,
+    #[serde(default)]
+    pub org_id: Option<String>,
+    /// The HTTP status, for requests.
+    #[serde(default)]
+    pub status: Option<u16>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+    #[serde(default)]
+    pub ip: Option<String>,
+    /// Anything else worth keeping, as JSON text (4 KiB at most).
+    #[serde(default)]
+    pub details: Option<String>,
 }
 
 /// A caller, as Floor vouches for them.
@@ -423,6 +574,16 @@ pub enum Reply {
     User(Box<User>),
     /// A JSON answer (a message, a signed URL, a device, …).
     Json(String),
+    // Answers below were added later, for the calls added later.
+    Flag(bool),
+    Number(i64),
+    /// A lock's fencing token, or none when it's held by someone else.
+    Lock(Option<i64>),
+    Blob {
+        body: Vec<u8>,
+        content_type: Option<String>,
+        etag: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -468,6 +629,23 @@ pub enum ToBackend {
         result: Result<Reply, String>,
     },
     Drain,
+    /// A realtime message for the subscription `sub` (`channel` `_lagged` when the backend fell
+    /// behind and messages were skipped). Sent only to backends that subscribed.
+    Realtime {
+        sub: u64,
+        channel: String,
+        json: String,
+        at: i64,
+    },
+}
+
+/// A realtime message, as a subscription gets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RealtimeMessage {
+    pub channel: String,
+    pub json: String,
+    /// Unix milliseconds.
+    pub at: i64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -595,10 +773,18 @@ pub enum Incoming {
 
 type Waiters = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Reply, String>>>>>;
 
+/// Messages a subscription keeps waiting for its reader before it skips (and says `_lagged`).
+pub const SUB_BUFFER: usize = 1024;
+
+/// Realtime subscriptions on this link: where each one's messages go, and how many it missed
+/// since it last kept up.
+type Subs = Arc<Mutex<HashMap<u64, (mpsc::Sender<RealtimeMessage>, u64)>>>;
+
 /// A backend's side of the link.
 pub struct Client {
     out: mpsc::Sender<Vec<u8>>,
     waiters: Waiters,
+    subs: Subs,
     next: AtomicU64,
     pub welcome: Welcome,
 }
@@ -672,8 +858,10 @@ impl Client {
         });
 
         let waiters: Waiters = Arc::default();
+        let subs: Subs = Arc::default();
         let (tx, incoming) = mpsc::channel(1024);
         let w = waiters.clone();
+        let sb = subs.clone();
         tokio::spawn(async move {
             loop {
                 let msg = match read_frame(&mut rd).await {
@@ -704,22 +892,69 @@ impl Client {
                             let _ = waiter.send(result);
                         }
                     }
+                    ToBackend::Realtime {
+                        sub,
+                        channel,
+                        json,
+                        at,
+                    } => deliver(&sb, sub, RealtimeMessage { channel, json, at }),
                     ToBackend::Welcome(_) | ToBackend::Refused { .. } => {}
                 }
             }
-            // Calls still waiting won't get an answer.
+            // Calls still waiting won't get an answer, and subscriptions end (their readers
+            // see the end, and can subscribe again on the next link).
             w.lock().expect("link waiters").clear();
+            sb.lock().expect("link subscriptions").clear();
         });
 
         Ok((
             Self {
                 out,
                 waiters,
+                subs,
                 next: AtomicU64::new(1),
                 welcome,
             },
             incoming,
         ))
+    }
+
+    /// Starts a realtime subscription to `channels` (`app:alerts`, `devices`,
+    /// `mqtt:<project>/+/telemetry`); with `org`, only that organization's messages and unscoped
+    /// ones. Its messages come on the receiver until [`Client::unsubscribe`] or the link ends.
+    pub async fn subscribe(
+        &self,
+        channels: Vec<String>,
+        org: Option<String>,
+    ) -> Result<(u64, mpsc::Receiver<RealtimeMessage>)> {
+        let sub = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel(SUB_BUFFER);
+        // Registered first: floord may send messages before its reply arrives.
+        self.subs
+            .lock()
+            .expect("link subscriptions")
+            .insert(sub, (tx, 0));
+        match self.call(Call::Subscribe { sub, channels, org }).await {
+            Ok(_) => Ok((sub, rx)),
+            Err(e) => {
+                self.subs.lock().expect("link subscriptions").remove(&sub);
+                Err(e)
+            }
+        }
+    }
+
+    /// Ends a subscription; its receiver sees the end.
+    pub async fn unsubscribe(&self, sub: u64) -> Result<()> {
+        if self
+            .subs
+            .lock()
+            .expect("link subscriptions")
+            .remove(&sub)
+            .is_some()
+        {
+            self.call(Call::Unsubscribe { sub }).await?;
+        }
+        Ok(())
     }
 
     async fn send(&self, msg: &ToFloor) -> Result<()> {
@@ -757,6 +992,31 @@ impl Client {
                 Err(Error::Timeout)
             }
         }
+    }
+}
+
+/// One realtime message to its subscription. A reader that fell [`SUB_BUFFER`] behind misses
+/// messages, then gets `_lagged` with how many before the next one that fits.
+fn deliver(subs: &Subs, sub: u64, m: RealtimeMessage) {
+    let mut subs = subs.lock().expect("link subscriptions");
+    let Some((tx, missed)) = subs.get_mut(&sub) else {
+        return;
+    };
+    if *missed > 0 && tx.capacity() >= 2 {
+        let lagged = RealtimeMessage {
+            channel: "_lagged".into(),
+            json: format!("{{\"missed\":{missed}}}"),
+            at: m.at,
+        };
+        if tx.try_send(lagged).is_ok() {
+            *missed = 0;
+        }
+    }
+    match tx.try_send(m) {
+        Ok(()) => {}
+        Err(mpsc::error::TrySendError::Full(_)) => *missed += 1,
+        // The reader went away without unsubscribing: floord stops when it's told.
+        Err(mpsc::error::TrySendError::Closed(_)) => {}
     }
 }
 

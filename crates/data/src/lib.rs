@@ -11,6 +11,7 @@
 pub mod backups;
 pub mod blob;
 pub mod caches;
+pub mod coord;
 pub mod databases;
 pub mod http;
 pub mod ingest;

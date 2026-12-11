@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::link::{Call, Reply, User};
+use crate::link::{AuditEntry, Call, RealtimeMessage, Reply, User};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sqlx::PgPool;
@@ -14,6 +14,26 @@ use crate::{Channel, Error, Permissions, Result};
 /// floord, as a backend reaches it: the Floor link in production, a fake in tests.
 pub trait FloorApi: Send + Sync + 'static {
     fn call(&self, call: Call) -> BoxFuture<Result<Reply, String>>;
+
+    /// The project's realtime messages on `channels` (with `org`, only that organization's and
+    /// unscoped ones), until the receiver is dropped. Over the link, a subscription survives
+    /// the link being made again: its reader gets `_resubscribed` when that happened (messages
+    /// in between are missed) and `_lagged` when it fell behind.
+    fn subscribe(
+        &self,
+        _channels: Vec<String>,
+        _org: Option<String>,
+    ) -> BoxFuture<Result<tokio::sync::mpsc::Receiver<RealtimeMessage>, String>> {
+        Box::pin(async { Err("realtime subscriptions need Floor's link".to_owned()) })
+    }
+}
+
+/// What one request (or trigger) carries besides its caller: its id, and what hooks put
+/// there for the handler ([`Cx::set`], [`Cx::get`]).
+#[derive(Default)]
+pub(crate) struct Scope {
+    pub request_id: String,
+    pub ext: std::sync::Mutex<http::Extensions>,
 }
 
 pub(crate) struct Shared {
@@ -28,6 +48,171 @@ pub(crate) struct Shared {
 pub struct Cx {
     pub(crate) shared: Arc<Shared>,
     pub(crate) user: Option<Arc<User>>,
+    pub(crate) scope: Arc<Scope>,
+}
+
+/// An object read with [`Cx::blob_get`].
+#[derive(Debug, Clone)]
+pub struct Blob {
+    pub body: bytes::Bytes,
+    pub content_type: Option<String>,
+    pub etag: Option<String>,
+}
+
+/// An object's size, type and ETag ([`Cx::blob_head`]).
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct BlobInfo {
+    pub size: u64,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub etag: Option<String>,
+}
+
+/// One hit's decision from [`Cx::rate_limit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub struct RateLimit {
+    pub allowed: bool,
+    /// Hits still allowed in the window after this one.
+    pub remaining: u64,
+    /// When denied, how long until it would be allowed.
+    #[serde(rename = "retry_after_ms", with = "millis")]
+    pub retry_after: Duration,
+    pub limit: u64,
+}
+
+mod millis {
+    use std::time::Duration;
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
+        let ms = <u64 as serde::Deserialize>::deserialize(d)?;
+        Ok(Duration::from_millis(ms))
+    }
+}
+
+impl RateLimit {
+    /// 429 with `Retry-After` when denied.
+    pub fn check(self) -> Result<()> {
+        if self.allowed {
+            Ok(())
+        } else {
+            Err(Error::TooManyRequests {
+                retry_after_secs: self.retry_after.as_millis().div_ceil(1000).max(1) as u64,
+            })
+        }
+    }
+}
+
+/// A held lock ([`Cx::lock`]). Its fencing token grows with every acquisition of the name: pass
+/// it to what the lock guards and refuse older ones, so a holder that paused past its TTL
+/// can't clobber its successor. Let go with [`Lock::release`]; dropped without that, it's let
+/// go in the background (and floord lets go of every lock of a backend whose link closes).
+pub struct Lock {
+    cx: Cx,
+    name: String,
+    token: i64,
+    released: bool,
+}
+
+impl Lock {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn token(&self) -> i64 {
+        self.token
+    }
+
+    /// Keeps holding it for `ttl` from now; `false` when it was lost (it ran out and someone
+    /// else took it): stop what it guards.
+    pub async fn renew(&self, ttl: Duration) -> Result<bool> {
+        match self
+            .cx
+            .call(Call::LockRenew {
+                name: self.name.clone(),
+                token: self.token,
+                ttl_ms: ttl.as_millis() as u64,
+            })
+            .await?
+        {
+            Reply::Flag(b) => Ok(b),
+            other => Err(Error::Floor(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Lets go now; `false` when it wasn't held anymore.
+    pub async fn release(mut self) -> Result<bool> {
+        self.released = true;
+        match self
+            .cx
+            .call(Call::Unlock {
+                name: self.name.clone(),
+                token: self.token,
+            })
+            .await?
+        {
+            Reply::Flag(b) => Ok(b),
+            other => Err(Error::Floor(format!("unexpected reply {other:?}"))),
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let (cx, name, token) = (self.cx.clone(), std::mem::take(&mut self.name), self.token);
+            rt.spawn(async move {
+                let _ = cx.call(Call::Unlock { name, token }).await;
+            });
+        }
+    }
+}
+
+/// A realtime subscription ([`Cx::subscribe`]); ends when dropped.
+pub struct Subscription {
+    rx: tokio::sync::mpsc::Receiver<RealtimeMessage>,
+}
+
+impl Subscription {
+    /// The next message; `None` once it ended. `channel` is `_lagged` (`{"missed": n}`) when
+    /// this reader fell behind, `_resubscribed` after the link to Floor was made again
+    /// (messages in between were missed: reload what you show).
+    pub async fn next(&mut self) -> Option<RealtimeMessage> {
+        self.rx.recv().await
+    }
+}
+
+/// An entry for the project's audit log ([`Cx::audit`]).
+#[derive(Debug, Clone, Default)]
+pub struct Audit {
+    action: String,
+    target: Option<String>,
+    details: Option<serde_json::Value>,
+}
+
+impl Audit {
+    /// `gate.opened`, `device.moved`, …
+    pub fn new(action: impl Into<String>) -> Self {
+        Self {
+            action: action.into(),
+            ..Self::default()
+        }
+    }
+
+    /// What it acted on: a lane, a device's hardware id.
+    pub fn target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
+    /// Anything else worth keeping (at most 8 KiB as JSON).
+    pub fn details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(details);
+        self
+    }
 }
 
 impl Cx {
@@ -108,7 +293,7 @@ impl Cx {
         }
     }
 
-    async fn call(&self, call: Call) -> Result<Reply> {
+    pub(crate) async fn call(&self, call: Call) -> Result<Reply> {
         self.shared.floor.call(call).await.map_err(from_floor)
     }
 
@@ -483,6 +668,332 @@ impl Cx {
             active: true,
         })
         .await
+    }
+
+    // ------------------------------------------------------------ request scope
+
+    /// This request's id: the caller's `x-request-id` when it sent a sane one, else one
+    /// made up. It's on the response, in the logs, and in audit entries.
+    pub fn request_id(&self) -> &str {
+        &self.scope.request_id
+    }
+
+    /// Puts a value on this request for later hooks and the handler (`hooks.rs`).
+    pub fn set<T: Clone + Send + Sync + 'static>(&self, value: T) {
+        self.scope.ext.lock().expect("request scope").insert(value);
+    }
+
+    /// A value a hook put on this request.
+    pub fn get<T: Clone + Send + Sync + 'static>(&self) -> Option<T> {
+        self.scope
+            .ext
+            .lock()
+            .expect("request scope")
+            .get::<T>()
+            .cloned()
+    }
+
+    // ------------------------------------------------------------ small blobs
+
+    /// A small object (at most 3 MiB) from the project's blob storage, or `None`. For bigger
+    /// ones hand out [`download_url`](Self::download_url).
+    pub async fn blob_get(&self, key: &str) -> Result<Option<Blob>> {
+        match self
+            .call(Call::BlobGet {
+                key: key.to_owned(),
+            })
+            .await?
+        {
+            Reply::Blob {
+                body,
+                content_type,
+                etag,
+            } => Ok(Some(Blob {
+                body: body.into(),
+                content_type,
+                etag,
+            })),
+            _ => Ok(None),
+        }
+    }
+
+    /// Writes a small object (at most 3 MiB), replacing any; it counts toward the project's
+    /// storage quota (a 409 when it's full).
+    pub async fn blob_put(
+        &self,
+        key: &str,
+        body: impl Into<Vec<u8>>,
+        content_type: Option<&str>,
+    ) -> Result<()> {
+        self.call(Call::BlobPut {
+            key: key.to_owned(),
+            body: body.into(),
+            content_type: content_type.map(str::to_owned),
+        })
+        .await
+        .map(|_| ())
+    }
+
+    /// An object's size, type and ETag, or `None` when there's none.
+    pub async fn blob_head(&self, key: &str) -> Result<Option<BlobInfo>> {
+        self.call_json(Call::BlobHead {
+            key: key.to_owned(),
+        })
+        .await
+    }
+
+    // ------------------------------------------------------------ KV atomics
+
+    /// Sets `key` only if it's absent (or expired); whether it did. With `ttl` it goes away
+    /// after that long: an idempotency key, a dedupe marker.
+    pub async fn kv_set_nx(
+        &self,
+        key: &str,
+        value: impl Into<Vec<u8>>,
+        ttl: Option<Duration>,
+    ) -> Result<bool> {
+        match self
+            .call(Call::KvSetNx {
+                key: key.to_owned(),
+                value: value.into(),
+                ttl_secs: ttl.map(|t| t.as_secs().max(1)),
+            })
+            .await?
+        {
+            Reply::Flag(b) => Ok(b),
+            other => Err(Error::Floor(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Replaces `key`'s value with `new` (or deletes it, with `None`) only while it is exactly
+    /// `expected`; whether it did. Read, change, `kv_cas`, and read again when it says `false`.
+    pub async fn kv_cas(
+        &self,
+        key: &str,
+        expected: &[u8],
+        new: Option<Vec<u8>>,
+        ttl: Option<Duration>,
+    ) -> Result<bool> {
+        match self
+            .call(Call::KvCas {
+                key: key.to_owned(),
+                expected: expected.to_vec(),
+                value: new,
+                ttl_secs: ttl.map(|t| t.as_secs().max(1)),
+            })
+            .await?
+        {
+            Reply::Flag(b) => Ok(b),
+            other => Err(Error::Floor(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Adds `by` (negative subtracts) to the integer at `key`, absent counting as 0; the new
+    /// value. `ttl` applies when this creates the key (a counter per window). A 409 when the
+    /// value isn't an integer or would overflow.
+    pub async fn kv_incr(&self, key: &str, by: i64, ttl: Option<Duration>) -> Result<i64> {
+        match self
+            .call(Call::KvIncr {
+                key: key.to_owned(),
+                by,
+                ttl_secs: ttl.map(|t| t.as_secs().max(1)),
+            })
+            .await?
+        {
+            Reply::Number(n) => Ok(n),
+            other => Err(Error::Floor(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    // ------------------------------------------------------------ locks and limits
+
+    /// Takes the project-wide lock `name` for `ttl` (1 s to 1 h), waiting up to `wait` (at
+    /// most 25 s) for whoever holds it; `None` when it's still held then. Renew a long
+    /// holding before its `ttl` runs out.
+    pub async fn lock(&self, name: &str, ttl: Duration, wait: Duration) -> Result<Option<Lock>> {
+        match self
+            .call(Call::Lock {
+                name: name.to_owned(),
+                ttl_ms: ttl.as_millis() as u64,
+                wait_ms: wait.as_millis() as u64,
+            })
+            .await?
+        {
+            Reply::Lock(Some(token)) => Ok(Some(Lock {
+                cx: self.clone(),
+                name: name.to_owned(),
+                token,
+                released: false,
+            })),
+            Reply::Lock(None) => Ok(None),
+            other => Err(Error::Floor(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// One hit against `limit` per `window` (a sliding window) for `key`: `login:<email>`,
+    /// `claim:<ip>`. `.check()?` answers 429 with `Retry-After` when it's denied.
+    pub async fn rate_limit(&self, key: &str, limit: u64, window: Duration) -> Result<RateLimit> {
+        self.rate_limit_cost(key, limit, window, 1).await
+    }
+
+    /// [`rate_limit`](Self::rate_limit) for a hit that costs `cost` (a batch of 50 counts 50).
+    pub async fn rate_limit_cost(
+        &self,
+        key: &str,
+        limit: u64,
+        window: Duration,
+        cost: u64,
+    ) -> Result<RateLimit> {
+        self.call_json(Call::RateLimit {
+            key: key.to_owned(),
+            limit,
+            window_ms: window.as_millis() as u64,
+            cost,
+        })
+        .await
+    }
+
+    // ------------------------------------------------------------ realtime
+
+    /// Publishes on an organization-scoped channel to one organization's members (by its id,
+    /// [`Cx::org_id`]); returns how many listeners got it.
+    pub async fn publish_in<C: Channel>(
+        &self,
+        _channel: C,
+        org_id: &str,
+        message: &C::Message,
+    ) -> Result<u32> {
+        self.publish_to_in(C::NAME, org_id, message).await
+    }
+
+    /// [`publish_in`](Self::publish_in) on `app:<name>` without a declared channel.
+    pub async fn publish_to_in(
+        &self,
+        name: &str,
+        org_id: &str,
+        message: &impl Serialize,
+    ) -> Result<u32> {
+        let json = serde_json::to_string(message)?;
+        match self
+            .call(Call::RealtimePublishIn {
+                channel: format!("app:{name}"),
+                org: org_id.to_owned(),
+                json,
+            })
+            .await?
+        {
+            Reply::Delivered(n) => Ok(n),
+            _ => Ok(0),
+        }
+    }
+
+    /// The project's realtime messages on `channels` (`app:alerts`, `devices`,
+    /// `mqtt:<project>/+/telemetry`), every organization's. The backend is trusted: when it
+    /// passes messages on to a person (a `#[ws]` route), use
+    /// [`subscribe_for_caller`](Self::subscribe_for_caller) or check what they may see.
+    pub async fn subscribe(&self, channels: &[&str]) -> Result<Subscription> {
+        self.subscribe_in(channels, None).await
+    }
+
+    /// [`subscribe`](Self::subscribe) to one organization's messages (and unscoped ones).
+    pub async fn subscribe_in(
+        &self,
+        channels: &[&str],
+        org_id: Option<&str>,
+    ) -> Result<Subscription> {
+        if channels.is_empty() || channels.len() > 32 {
+            return Err(Error::bad_request("subscribe to 1 to 32 channels"));
+        }
+        let rx = self
+            .shared
+            .floor
+            .subscribe(
+                channels.iter().map(|c| (*c).to_owned()).collect(),
+                org_id.map(str::to_owned),
+            )
+            .await
+            .map_err(from_floor)?;
+        Ok(Subscription { rx })
+    }
+
+    /// [`subscribe`](Self::subscribe) scoped to the caller: only their active organization's
+    /// messages and unscoped ones (a 403 when they have none). Which channels they may see is
+    /// still the handler's to check (`cx.require("gates:read")?`).
+    pub async fn subscribe_for_caller(&self, channels: &[&str]) -> Result<Subscription> {
+        let org = self.org_id()?.to_owned();
+        self.subscribe_in(channels, Some(&org)).await
+    }
+
+    // ------------------------------------------------------------ devices by organization
+
+    /// Puts a device in one of the project's organizations (by id or slug), or takes it out
+    /// with `None`. Its realtime messages then go only to that organization's members.
+    pub async fn set_device_org(
+        &self,
+        hardware_id: &str,
+        org: Option<&str>,
+    ) -> Result<crate::services::DeviceInfo> {
+        self.call_json(Call::DeviceSetOrg {
+            device: hardware_id.to_owned(),
+            org: org.map(str::to_owned),
+        })
+        .await
+    }
+
+    /// The devices in one organization (by id or slug); `status` as for [`devices`](Self::devices).
+    pub async fn devices_in(
+        &self,
+        org: &str,
+        status: Option<&str>,
+    ) -> Result<Vec<crate::services::DeviceInfo>> {
+        self.call_json(Call::DeviceListIn {
+            status: status.map(str::to_owned),
+            org: org.to_owned(),
+        })
+        .await
+    }
+
+    // ------------------------------------------------------------ audit
+
+    /// Writes to the project's audit log (the console's Audit page), with who did it, their
+    /// organization and this request's id.
+    pub async fn audit(&self, entry: Audit) -> Result<()> {
+        let details = match entry.details {
+            Some(d) => {
+                let s = serde_json::to_string(&d)?;
+                if s.len() > 8 * 1024 {
+                    return Err(Error::bad_request(
+                        "an audit entry's details are at most 8 KiB",
+                    ));
+                }
+                Some(s)
+            }
+            None => None,
+        };
+        self.write_audit(AuditEntry {
+            action: entry.action,
+            target: entry.target,
+            details,
+            ..AuditEntry::default()
+        })
+        .await
+    }
+
+    pub(crate) async fn write_audit(&self, mut e: AuditEntry) -> Result<()> {
+        if let Some(u) = self.user.as_deref() {
+            e.actor.get_or_insert_with(|| match &u.device {
+                Some(d) => format!("device:{d}"),
+                None => u.sub.clone(),
+            });
+            if e.org_id.is_none() {
+                e.org_id = u.org_id.clone();
+            }
+        }
+        if e.request_id.is_none() && !self.scope.request_id.is_empty() {
+            e.request_id = Some(self.scope.request_id.clone());
+        }
+        let json = serde_json::to_string(&e)?;
+        self.call(Call::Audit { json }).await.map(|_| ())
     }
 
     /// What the caller's roles allow, from the backend's permissions (for a `/me` answer).

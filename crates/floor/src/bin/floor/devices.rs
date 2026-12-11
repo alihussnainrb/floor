@@ -492,6 +492,7 @@ pub async fn codes(client: &Client, cmd: CodesCmd, json: bool) -> anyhow::Result
                         max_uses: None,
                         expires_in_days,
                         group_id: None,
+                        org: None,
                     },
                 )
                 .await?;

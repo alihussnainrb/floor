@@ -1240,6 +1240,16 @@ export function useDeployment(slug: string, id: string) {
   })
 }
 
+/** The engine's backends for a project: triggers in flight, waiting, dropped. */
+export function useBackends(slug: string, enabled = true) {
+  return useQuery({
+    queryKey: ['deploys', 'backends', slug],
+    queryFn: () => api.backends(slug),
+    refetchInterval: 5_000,
+    enabled,
+  })
+}
+
 /** One target's deployments (its history on the detail page), not the whole list. */
 export function useTargetDeployments(target: string | undefined, project?: string) {
   return useQuery({
