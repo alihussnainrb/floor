@@ -350,12 +350,22 @@ export function AuthRoles() {
         title="Roles and permissions"
         description={`What each role may do inside ${noun.a}. Changes need no redeploy.`}
         actions={
-          <Button variant="secondary" asChild>
-            <a href="https://github.com/alihussnainrb/floor/blob/main/docs/auth.md#organizations" target="_blank" rel="noreferrer">
-              <BookOpenIcon className="size-4" aria-hidden="true" />
-              Read about roles
-            </a>
-          </Button>
+          <>
+            <Button variant="secondary" asChild>
+              <a href="https://github.com/alihussnainrb/floor/blob/main/docs/auth.md#organizations" target="_blank" rel="noreferrer">
+                <BookOpenIcon className="size-4" aria-hidden="true" />
+                Read about roles
+              </a>
+            </Button>
+            <Button
+              onClick={() => setMaking(true)}
+              disabled={r.roles.length >= MAX_ROLES}
+              title={r.roles.length >= MAX_ROLES ? `A project can have ${MAX_ROLES} roles; delete one to make another` : undefined}
+            >
+              <PlusIcon className="size-4" aria-hidden="true" />
+              New role
+            </Button>
+          </>
         }
       />
       <div className="flex flex-wrap items-start gap-4">
@@ -363,7 +373,12 @@ export function AuthRoles() {
           <Card className="p-0">
             <CardHeader className="border-b border-divider">
               <div className="flex flex-col gap-0.5">
-                <CardTitle>Roles</CardTitle>
+                <CardTitle>
+                  Roles{' '}
+                  <span className="text-[12.5px] font-normal text-faint tabular-nums">
+                    {r.roles.length} of {MAX_ROLES}
+                  </span>
+                </CardTitle>
                 <CardDescription>Each member holds one in each {noun.one}.</CardDescription>
               </div>
             </CardHeader>
@@ -376,7 +391,7 @@ export function AuthRoles() {
                   aria-selected={x.key === role.key}
                   onClick={() => pick(x.key)}
                   className={cn(
-                    'flex cursor-pointer flex-col gap-1 border-0 border-b border-l-2 border-divider border-l-transparent bg-transparent px-4 py-3 text-left hover:bg-active',
+                    'flex cursor-pointer flex-col gap-1 border-0 border-b border-l-2 border-divider border-l-transparent bg-transparent px-4 py-3 text-left last:border-b-0 hover:bg-active',
                     x.key === role.key && 'border-l-primary bg-active',
                   )}
                 >
@@ -392,20 +407,6 @@ export function AuthRoles() {
                   {x.description ? <span className="text-[13px] text-muted-foreground">{x.description}</span> : null}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={() => setMaking(true)}
-                disabled={r.roles.length >= MAX_ROLES}
-                className="flex cursor-pointer items-center justify-between border-0 bg-transparent px-4 py-3 text-[13.5px] text-subtle hover:bg-active hover:text-ink disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <span className="flex items-center gap-2">
-                  <PlusIcon className="size-4" aria-hidden="true" />
-                  New role
-                </span>
-                <span className="text-[12.5px] text-faint">
-                  {r.roles.length} of {MAX_ROLES}
-                </span>
-              </button>
             </div>
           </Card>
           <Card>
