@@ -4,9 +4,9 @@ import type { Metadata } from 'next';
 // share card and sitemap entry is built from it.
 export const siteUrl = 'https://usefloor.dev';
 export const siteName = 'Floor';
-export const tagline = 'The backend for connected products';
+export const tagline = 'One backend for everything you build';
 export const siteDescription =
-  'Connect devices, collect telemetry, and roll out firmware with Floor, an open-source backend for connected products. Use hosted Floor or run it on your own server.';
+  'Build apps, AI features and connected products with an open-source Rust backend. Floor brings Postgres, auth, realtime and deployments together in one project.';
 
 // public/og.png, made by scripts/brand-images.mjs.
 export const shareImage = {

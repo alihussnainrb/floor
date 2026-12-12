@@ -1,14 +1,9 @@
 import type { Metadata } from 'next';
-import { EarlyAccess } from '@/components/landing/early-access';
-import { FeatureRequest } from '@/components/landing/feature-request';
-import { Changelog, Footer, Products } from '@/components/landing/more';
-import { Nav } from '@/components/landing/nav';
-import { DevicesAndHow, Faq, Run, Safe } from '@/components/landing/sections';
-import { Hero } from '@/components/landing/hero';
-import { Ways } from '@/components/landing/ways';
+import { Hero, Hosting, Questions, Invite } from '@/components/landing/sections';
+import { Platform } from '@/components/landing/platform';
+import { Developer } from '@/components/landing/install';
+import { ToolLogos } from '@/components/landing/tool-logos';
 import { pageMeta, siteDescription, siteName, siteUrl, tagline } from '@/lib/seo';
-import '@/components/landing/landing.css';
-
 const title = `${siteName} · ${tagline.charAt(0).toLowerCase()}${tagline.slice(1)}`;
 
 export const metadata: Metadata = {
@@ -42,25 +37,20 @@ const structuredData = {
 
 export default function Landing() {
   return (
-    <div className="f-lp">
+    <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, '\\u003c') }}
       />
-      <Nav />
-      <main>
+      <main id="main">
         <Hero />
-        <Ways />
-        <DevicesAndHow />
-        <Safe />
-        <Products />
-        <Run />
-        <Changelog />
-        <Faq />
-        <EarlyAccess />
-        <FeatureRequest />
+        <ToolLogos />
+        <Platform />
+        <Developer />
+        <Hosting />
+        <Questions />
+        <Invite />
       </main>
-      <Footer />
-    </div>
+    </>
   );
 }

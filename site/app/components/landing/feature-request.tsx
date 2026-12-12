@@ -1,21 +1,9 @@
 'use client';
 
-// The landing page's feature-request form. It posts to Floor's API: on Floor's own host the
-// path alone, elsewhere (the landing page on Vercel) Floor's address, which lets any site send
-// this request.
 import { useState } from 'react';
 import type * as React from 'react';
 
-import { FLOOR_ORIGIN } from './data';
-
-function api(path: string) {
-  const { hostname, port } = window.location;
-  if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    // `next dev` beside a local floord.
-    return port === '8080' ? path : `http://127.0.0.1:8080${path}`;
-  }
-  return hostname === new URL(FLOOR_ORIGIN).hostname ? path : `${FLOOR_ORIGIN}${path}`;
-}
+import { api } from './api';
 
 export function FeatureRequest() {
   const [form, setForm] = useState({ title: '', detail: '', email: '', name: '', website: '' });
@@ -45,7 +33,9 @@ export function FeatureRequest() {
         const msg = j?.error?.message ?? 'That didn’t go through. Try again in a minute.';
         setError(msg.charAt(0).toUpperCase() + msg.slice(1) + (/[.?!]$/.test(msg) ? '' : '.'));
         // The form stays filled in: bring the error where they can see it.
-        requestAnimationFrame(() => document.getElementById('f-feature-error')?.scrollIntoView({ block: 'center' }));
+        requestAnimationFrame(() =>
+          document.getElementById('f-feature-error')?.scrollIntoView({ block: 'center' }),
+        );
         return;
       }
       setSent(true);
@@ -61,41 +51,66 @@ export function FeatureRequest() {
       <div className="f-access-grid">
         <div className="f-access-pitch">
           <span className="f-eyebrow">Feature requests</span>
-          <h2 id="f-feature-h" className="f-h2">
-            What’s missing?
-          </h2>
+          <h1 id="f-feature-h" className="f-h2">
+            What’s <em>missing?</em>
+          </h1>
           <p className="f-sub">
-            Tell us what Floor should do. Every request is read by the people who build it, and we reply
-            to the email you leave.
+            Tell us what Floor should do. The team reads every suggestion and replies to the email you leave.
           </p>
         </div>
         {sent ? (
           <div className="f-access-card f-access-done" role="status">
             <span className="f-access-tick" aria-hidden="true">
               <svg viewBox="0 0 20 20" width="20" height="20">
-                <path d="M5 10.5l3.2 3.2L15 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                <path
+                  d="M5 10.5l3.2 3.2L15 7"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
               </svg>
             </span>
-            <h3>Thanks for the suggestion.</h3>
+            <h2>Thanks for the suggestion.</h2>
             <p>We’ll reply to {form.email.trim()} with what we decide.</p>
           </div>
         ) : (
-          <form className="f-access-card" onSubmit={submit} noValidate>
+          <form className="f-access-card" onSubmit={submit}>
             <div className="f-access-row">
               <label className="f-field">
                 <span>
                   Your name <em>optional</em>
                 </span>
-                <input value={form.name} onChange={set('name')} autoComplete="name" maxLength={100} placeholder="Ada Lovelace" />
+                <input
+                  value={form.name}
+                  onChange={set('name')}
+                  autoComplete="name"
+                  maxLength={100}
+                  placeholder="Ada Lovelace"
+                />
               </label>
               <label className="f-field">
                 <span>Work email</span>
-                <input type="email" value={form.email} onChange={set('email')} autoComplete="email" required placeholder="ada@company.com" />
+                <input
+                  type="email"
+                  value={form.email}
+                  onChange={set('email')}
+                  autoComplete="email"
+                  required
+                  placeholder="ada@company.com"
+                />
               </label>
             </div>
             <label className="f-field">
               <span>What should Floor do?</span>
-              <input value={form.title} onChange={set('title')} required maxLength={200} placeholder="Summarize your idea" />
+              <input
+                value={form.title}
+                onChange={set('title')}
+                required
+                maxLength={200}
+                placeholder="Summarize your idea"
+              />
             </label>
             <label className="f-field">
               <span>

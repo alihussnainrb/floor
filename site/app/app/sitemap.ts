@@ -8,6 +8,7 @@ export const dynamic = 'force-static';
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     { url: siteUrl, changeFrequency: 'weekly', priority: 1 },
+    ...['/early-access', '/changelog', '/feedback'].map((path) => ({ url: siteUrl + path })),
     ...source.getPages().map((page) => ({
       url: `${siteUrl}${page.url}`,
       changeFrequency: 'weekly' as const,

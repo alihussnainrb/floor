@@ -1,290 +1,177 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { FOR_AI, GROUPS, LEARN, RUN_IT, SIGN_IN, START, TOOLS, type Product } from './data';
-import { Icon } from './icons';
-import { FloorLogo } from '../logo';
+import { useTheme } from 'fumadocs-ui/provider/base';
+import { ArrowUpRight, BookOpen, ChevronDown, Code, Menu, Moon, Plug, Sun, Terminal, X } from 'lucide-react';
+import { FloorLogo } from '@/components/logo';
+import { REPO, SIGN_IN, START, services } from './data';
 
-function Item({ p, onClick }: { p: Product; onClick?: () => void }) {
-  return (
-    <a className="f-mi" href={p.href} onClick={onClick}>
-      <span className="f-mi-ic">
-        <Icon name={p.icon} size={17} />
-      </span>
-      <span>
-        <b>{p.name}</b>
-        <small>{p.desc}</small>
-      </span>
-    </a>
-  );
-}
+const menus = {
+  Platform: services,
+  Developers: [
+    {
+      icon: BookOpen,
+      name: 'Quickstart',
+      desc: 'Build your first backend',
+      href: '/docs/start/first-backend',
+    },
+    { icon: Terminal, name: 'CLI', desc: 'Install and run Floor', href: '/docs/start/install' },
+    { icon: Code, name: 'Rust reference', desc: 'Types and handlers', href: '/docs/reference/crate' },
+    { icon: Plug, name: 'MCP server', desc: 'Connect your AI tools', href: '/docs/build/mcp' },
+  ],
+};
 
-function ProductsMenu() {
-  return (
-    <div className="f-menu f-menu-wide">
-      <div className="f-menu-in">
-        <div className="f-mcols">
-          {GROUPS.map((g) => (
-            <div className="f-mcol" key={g.name}>
-              <p className="f-mlabel">{g.name}</p>
-              {g.products.map((p) => (
-                <Item key={p.name} p={p} />
-              ))}
-              {g.name === 'Communication' && (
-                <>
-                  <p className="f-mlabel" style={{ marginTop: 14 }}>
-                    For AI tools
-                  </p>
-                  {FOR_AI.map((p) => (
-                    <Item key={p.name} p={p} />
-                  ))}
-                </>
-              )}
-            </div>
-          ))}
-        </div>
-        <div className="f-mside">
-          <p className="f-mlabel">New</p>
-          <a className="f-mnew" href="#changelog">
-            <span className="f-mnew-vis">
-              <svg viewBox="0 0 220 64" aria-hidden="true">
-                <polyline
-                  fill="none"
-                  stroke="#4CC38A"
-                  strokeWidth="2"
-                  points="0,56 28,54 50,18 84,12 124,11 150,14 168,44 196,44 220,56"
-                />
-                <polyline
-                  fill="none"
-                  stroke="#F04438"
-                  strokeWidth="2"
-                  points="168,44 176,52 220,52"
-                  opacity=".9"
-                />
-                <circle cx="176" cy="52" r="3.5" fill="#F04438" />
-              </svg>
-            </span>
-            <b>Device types, telemetry and rules</b>
-            <small>
-              Dec 5 · Define a device type, check incoming data and trigger rules for each device.
-            </small>
-          </a>
-          <p className="f-mlabel" style={{ marginTop: 22 }}>
-            Run it
-          </p>
-          {RUN_IT.map((p) => (
-            <Item key={p.name} p={p} />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
+const legacy: Record<string, string> = {
+  '#start': START,
+  '#features': '/feedback',
+  '#changelog': '/changelog',
+  '#devices': '/docs/services/devices-and-mqtt',
+  '#how': '/#platform',
+  '#safe': '/#platform',
+  '#product': '/#platform',
+  '#products': '/#platform',
+  '#ways': '/#developers',
+};
 
-function DevelopersMenu() {
-  return (
-    <div className="f-menu f-menu-dev">
-      <div className="f-menu-in">
-        <div className="f-mcol">
-          <p className="f-mlabel">Learn</p>
-          {LEARN.map((p) => (
-            <Item key={p.name} p={p} />
-          ))}
-        </div>
-        <div className="f-mcol">
-          <p className="f-mlabel">Tools</p>
-          {TOOLS.map((p) => (
-            <Item key={p.name} p={p} />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
+export function Nav() {
+  const [menu, setMenu] = useState('');
+  const [open, setOpen] = useState(false);
+  const [scroll, setScroll] = useState(false);
+  const { resolvedTheme, setTheme } = useTheme();
+  const header = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
 
-/** The phone's menu: the same pages, as a full-screen list. */
-function Drawer({ onClose }: { onClose: () => void }) {
-  const [open, setOpen] = useState<'products' | 'developers' | null>('products');
-  const [group, setGroup] = useState(GROUPS[0].name);
-  const shown = GROUPS.find((g) => g.name === group) ?? GROUPS[0];
+  function toggleTheme() {
+    const change = () => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
+    if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.startViewTransition(change);
+    } else {
+      change();
+    }
+  }
 
-  const dialog = useRef<HTMLDialogElement>(null);
+  function close() {
+    setMenu('');
+    setOpen(false);
+  }
+
   useEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    const overflow = document.documentElement.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
+    const update = () => setScroll(window.scrollY > 20);
+    const hash = () => {
+      const to = legacy[location.hash];
+      if (location.pathname === '/' && to) location.replace(to);
+    };
+    const outside = (event: Event) => {
+      if (!header.current?.contains(event.target as Node)) close();
+    };
+    const wide = matchMedia('(min-width: 941px)');
+    update();
+    hash();
+    window.addEventListener('hashchange', hash);
+    window.addEventListener('scroll', update, { passive: true });
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    wide.addEventListener('change', close);
     return () => {
-      el.close();
-      document.documentElement.style.overflow = overflow;
+      window.removeEventListener('hashchange', hash);
+      window.removeEventListener('scroll', update);
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      wide.removeEventListener('change', close);
     };
   }, []);
 
   return (
-    <dialog className="f-drawer" ref={dialog} aria-label="Menu" onCancel={onClose}>
-      <div className="f-drawer-top">
-        <a className="f-brand" href="#top" onClick={onClose}>
-          <FloorLogo />
-        </a>
-        <span className="f-sp" />
-        <button className="f-burger" type="button" aria-label="Close the menu" onClick={onClose}>
-          <Icon name="close" size={18} stroke={1.8} />
-        </button>
-      </div>
-      <nav aria-label="Pages">
-        <div className="f-acc">
-          <button
-            className="f-acc-h"
-            type="button"
-            aria-expanded={open === 'products'}
-            onClick={() => setOpen(open === 'products' ? null : 'products')}
-          >
-            Products
-            <Icon name="down" size={18} stroke={2} />
-          </button>
-          {open === 'products' && (
-            <div className="f-acc-body">
-              <div className="f-acc-groups">
-                {GROUPS.map((g) => (
-                  <button
-                    key={g.name}
-                    type="button"
-                    aria-pressed={g.name === group}
-                    onClick={() => setGroup(g.name)}
-                  >
-                    {g.name} · {g.products.length}
-                  </button>
-                ))}
-              </div>
-              {shown.products.map((p) => (
-                <Item key={p.name} p={p} onClick={onClose} />
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="f-acc">
-          <button
-            className="f-acc-h"
-            type="button"
-            aria-expanded={open === 'developers'}
-            onClick={() => setOpen(open === 'developers' ? null : 'developers')}
-          >
-            Developers
-            <Icon name="down" size={18} stroke={2} />
-          </button>
-          {open === 'developers' && (
-            <div className="f-acc-body">
-              {[...LEARN, ...TOOLS].map((p) => (
-                <Item key={p.name + p.href} p={p} onClick={onClose} />
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="f-acc">
-          <a className="f-acc-h" href="/docs">
-            Docs
-          </a>
-        </div>
-        <div className="f-acc">
-          <a className="f-acc-h" href="#changelog" onClick={onClose}>
-            Changelog
-          </a>
-        </div>
-        <div className="f-acc">
-          <a className="f-acc-h" href="/docs/ship/self-host">
-            Self-host
-          </a>
-        </div>
-      </nav>
-      <div className="f-drawer-foot">
-        <a className="f-btn f-btn-out" href={SIGN_IN}>
-          Sign in
-        </a>
-        <a className="f-btn f-btn-pri" href={START} onClick={onClose}>
-          Request early access
-        </a>
-      </div>
-    </dialog>
-  );
-}
-
-function Menu({ name, children }: { name: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState<'hover' | 'click' | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  return (
-    <div
-      className="f-dd"
-      onPointerEnter={(e) => {
-        if (e.pointerType === 'mouse') setOpen('hover');
+    <header
+      ref={header}
+      className="f-header"
+      data-solid={scroll || open || !!menu}
+      onClick={(event) => {
+        if ((event.target as Element).closest('a')) close();
       }}
-      onPointerLeave={() => setOpen(null)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(null);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && open) {
-          setOpen(null);
-          trigger.current?.focus();
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        if (menu) {
+          document.getElementById('trigger-' + menu)?.focus();
+          setMenu('');
+        } else if (open) {
+          toggle.current?.focus();
+          close();
         }
       }}
     >
-      <button
-        ref={trigger}
-        className="f-dd-btn"
-        type="button"
-        aria-expanded={!!open}
-        onClick={() => setOpen(open === 'click' ? null : 'click')}
-      >
-        {name}
-        <Icon name="down" size={14} stroke={2} />
-      </button>
-      <div hidden={!open} onClick={() => setOpen(null)}>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-export function Nav() {
-  const [drawer, setDrawer] = useState(false);
-  return (
-    <header className="f-nav">
-      <div className="f-nav-in f-wrap">
-        <a className="f-brand" href="#top">
-          <FloorLogo />
+      <div className="f-bar f-wrap">
+        <a href="/" aria-label="Floor home">
+          <FloorLogo className="f-logo" />
         </a>
-        <nav className="f-links" aria-label="Pages">
-          <Menu name="Products">
-            <ProductsMenu />
-          </Menu>
-          <Menu name="Developers">
-            <DevelopersMenu />
-          </Menu>
+        <div className="f-actions">
+          <button
+            className="f-icon f-theme"
+            type="button"
+            aria-label="Switch between day and night"
+            onClick={toggleTheme}
+          >
+            <Moon size={18} />
+            <Sun size={19} />
+          </button>
+          <a className="f-login" href={SIGN_IN}>
+            Sign in
+          </a>
+          <a className="f-btn f-btn-pri" href={START}>
+            Get started <ArrowUpRight size={16} />
+          </a>
+          <button
+            ref={toggle}
+            className="f-icon f-toggle"
+            type="button"
+            aria-expanded={open}
+            aria-controls="site-nav"
+            aria-label={open ? 'Close navigation' : 'Open navigation'}
+            onClick={() => (open ? close() : setOpen(true))}
+          >
+            {open ? <X /> : <Menu />}
+          </button>
+        </div>
+        <nav aria-label="Main" id="site-nav" data-open={open}>
+          {Object.entries(menus).map(([name, items]) => (
+            <div className="f-dropdown" key={name}>
+              <button
+                id={'trigger-' + name}
+                type="button"
+                aria-expanded={menu === name}
+                aria-controls={'links-' + name}
+                onClick={() => setMenu(menu === name ? '' : name)}
+              >
+                {name}
+                <ChevronDown size={14} />
+              </button>
+              <div className="f-pop" id={'links-' + name} hidden={menu !== name}>
+                {items.map(({ name, icon: Icon, desc, href }) => (
+                  <a key={name} href={href}>
+                    <Icon size={19} />
+                    <span>
+                      {name}
+                      <small>{desc}</small>
+                    </span>
+                  </a>
+                ))}
+                <a className="f-pop-all" href={name === 'Platform' ? '/#platform' : '/#developers'}>
+                  {name === 'Platform' ? 'Explore the platform' : 'See code examples'}
+                  <ArrowUpRight size={15} />
+                </a>
+              </div>
+            </div>
+          ))}
           <a href="/docs">Docs</a>
-          <a href="#changelog">Changelog</a>
-          <a href="/docs/ship/self-host">Self-host</a>
+          <a href="/changelog">Changelog</a>
+          <a href={REPO}>
+            GitHub <ArrowUpRight size={14} />
+          </a>
+          <a className="f-mobile-login" href={SIGN_IN}>
+            Sign in <ArrowUpRight size={14} />
+          </a>
         </nav>
-        <span className="f-sp" />
-        <a className="f-github" href="https://github.com/alihussnainrb/floor" aria-label="Floor on GitHub">
-          <Icon name="github" size={19} />
-        </a>
-        <a className="f-signin" href={SIGN_IN}>
-          Sign in
-        </a>
-        <a className="f-btn f-btn-sm" href={START}>
-          Request early access
-        </a>
-        <button
-          className="f-burger"
-          type="button"
-          aria-label="Open the menu"
-          aria-expanded={drawer}
-          onClick={() => setDrawer(true)}
-        >
-          <Icon name="menu" size={20} stroke={1.8} />
-        </button>
       </div>
-      {drawer && <Drawer onClose={() => setDrawer(false)} />}
     </header>
   );
 }

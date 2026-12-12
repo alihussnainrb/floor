@@ -1,9 +1,9 @@
+@import '@fontsource/instrument-serif/latin-400-italic.css';
 @import 'tailwindcss';
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 
-/* Floor's look: ink, snow and Signal green, in Geist (the console's colours, docs board in the
-   landing design). Green is for what's current, never a fill behind text. */
+/* Shared typography, colors, and day and night illustrations. */
 @theme {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
@@ -11,49 +11,45 @@
 }
 
 :root {
-  --floor-accent: #2b6a3f;
-  --color-fd-background: #ffffff;
-  --color-fd-foreground: #14171c;
-  --color-fd-muted: #f2f4f7;
-  --color-fd-muted-foreground: #5e6672;
-  --color-fd-popover: #ffffff;
-  --color-fd-popover-foreground: #14171c;
-  --color-fd-card: #f7f8fa;
-  --color-fd-card-foreground: #14171c;
-  --color-fd-border: #e3e6ea;
-  --color-fd-primary: #14171c;
-  --color-fd-primary-foreground: #f2f4f7;
-  --color-fd-secondary: #f2f4f7;
-  --color-fd-secondary-foreground: #14171c;
-  --color-fd-accent: #eef0f3;
-  --color-fd-accent-foreground: #14171c;
-  --color-fd-ring: #2b6a3f;
+  --valley: url(/valley-day.webp);
+  --floor-accent: #17634d;
+  --color-fd-background: #fafbf9;
+  --color-fd-foreground: #101d25;
+  --color-fd-muted: #eff3f3;
+  --color-fd-muted-foreground: #52626b;
+  --color-fd-popover: #fff;
+  --color-fd-popover-foreground: #101d25;
+  --color-fd-card: #ffffff;
+  --color-fd-card-foreground: #101d25;
+  --color-fd-border: #dce4e5;
+  --color-fd-primary: #101d25;
+  --color-fd-primary-foreground: #eff3f3;
+  --color-fd-secondary: #eff3f3;
+  --color-fd-secondary-foreground: #101d25;
+  --color-fd-accent: #e4edeb;
+  --color-fd-accent-foreground: #101d25;
+  --color-fd-ring: #17634d;
 }
 
 .dark {
-  --floor-accent: #4cc38a;
-  --color-fd-background: #0b0d10;
-  --color-fd-foreground: #e6e9ed;
-  --color-fd-muted: #14171c;
-  --color-fd-muted-foreground: #8d95a0;
-  --color-fd-popover: #111418;
-  --color-fd-popover-foreground: #e6e9ed;
-  --color-fd-card: #101317;
-  --color-fd-card-foreground: #f2f4f7;
-  --color-fd-border: #1e232a;
-  --color-fd-primary: #f2f4f7;
-  --color-fd-primary-foreground: #0b0d10;
-  --color-fd-secondary: #14171c;
-  --color-fd-secondary-foreground: #e6e9ed;
-  --color-fd-accent: #1a1f26;
-  --color-fd-accent-foreground: #f2f4f7;
-  --color-fd-ring: #4cc38a;
-}
-
-.dark #nd-sidebar {
-  --color-fd-muted: #14171c;
-  --color-fd-secondary: #14171c;
-  --color-fd-muted-foreground: #8d95a0;
+  --valley: url(/valley-night.webp);
+  --floor-accent: #78dfb4;
+  --color-fd-background: #0c151c;
+  --color-fd-foreground: #f1f6fa;
+  --color-fd-muted: #101d25;
+  --color-fd-muted-foreground: #a5b6c6;
+  --color-fd-popover: #15232c;
+  --color-fd-popover-foreground: #f1f6fa;
+  --color-fd-card: #122029;
+  --color-fd-card-foreground: #eff3f3;
+  --color-fd-border: #293b47;
+  --color-fd-primary: #eff3f3;
+  --color-fd-primary-foreground: #0c151c;
+  --color-fd-secondary: #101d25;
+  --color-fd-secondary-foreground: #f1f6fa;
+  --color-fd-accent: #21343f;
+  --color-fd-accent-foreground: #eff3f3;
+  --color-fd-ring: #78dfb4;
 }
 
 html {
@@ -80,11 +76,150 @@ html > body[data-scroll-locked] {
   text-decoration-color: color-mix(in oklab, var(--floor-accent) 60%, transparent);
 }
 
-/* Cards: an icon tile, a quiet border that warms on hover. */
-.prose [data-card] {
-  border-radius: 16px;
-  transition: border-color 0.15s, background 0.15s;
+#nd-notebook-layout {
+  letter-spacing: -0.012em;
 }
-.prose [data-card]:hover {
-  border-color: color-mix(in oklab, var(--floor-accent) 45%, transparent);
+.dark #nd-sidebar {
+  --color-fd-muted: #142631;
+  --color-fd-secondary: #1a303d;
+  --color-fd-muted-foreground: #a5b6c6;
+}
+/* The default Shiki comment color is the same gray in both themes. */
+#nd-page pre span[style*='#6A737D' i] {
+  --shiki-light: #526373 !important;
+  --shiki-dark: #a4b7c7 !important;
+}
+#nd-sidebar {
+  background: color-mix(in srgb, var(--color-fd-muted) 48%, transparent);
+  border-right: 1px solid var(--color-fd-border);
+}
+#nd-sidebar a {
+  border-radius: 9px;
+}
+#nd-sidebar a[data-active='true'] {
+  font-weight: 560;
+}
+#nd-subnav [data-header-body] {
+  background: color-mix(in srgb, var(--color-fd-popover) 62%, transparent);
+}
+#nd-subnav a[href='/login'] {
+  border-radius: 99px;
+  background: var(--color-fd-foreground);
+  color: var(--color-fd-background);
+  padding: 7px 16px;
+  align-self: center;
+}
+#nd-page {
+  padding-top: clamp(22px, 3vw, 50px);
+}
+#nd-page h1,
+#nd-page .prose h2 {
+  letter-spacing: -0.044em;
+  line-height: 1.14;
+  font-weight: 555;
+  text-wrap: balance;
+}
+#nd-page .docs-heading h1 {
+  font-size: clamp(34px, 3.4vw, 54px);
+}
+#nd-page .docs-heading p {
+  margin: 15px 0 4px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+#nd-page .docs-welcome {
+  overflow: hidden;
+  isolation: isolate;
+  position: relative;
+  text-align: center;
+  padding: 32px 18px 118px;
+  border-radius: 22px;
+  background: #dbedfc;
+}
+.dark #nd-page .docs-welcome {
+  background: #00102a;
+}
+.docs-welcome:before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 230px;
+  background: var(--valley) center bottom/cover;
+  mask-image: linear-gradient(transparent 18%, #0003 43%, #000 82%);
+  z-index: -1;
+}
+#nd-page .docs-welcome h1 {
+  font-size: clamp(42px, 4.5vw, 68px);
+}
+.docs-welcome em {
+  font:
+    italic 400 1.12em/0.98 'Instrument Serif',
+    serif;
+}
+#nd-page .docs-welcome p {
+  max-width: 390px;
+  font-size: 16px;
+  margin: 10px auto 0;
+  text-wrap: balance;
+  line-height: 1.45;
+  color: var(--color-fd-foreground);
+}
+#nd-page .prose {
+  line-height: 1.77;
+}
+#nd-page .prose :is(h2, h3) + p {
+  margin-top: 12px;
+}
+#nd-page .prose > h2 {
+  font-size: 1.65rem;
+  margin-top: 2.1em;
+}
+#nd-page .prose > h2:first-child {
+  margin-top: 0.3em;
+}
+#nd-page .prose h3 {
+  letter-spacing: -0.026em;
+}
+#nd-page .prose a:not([data-card]) {
+  color: var(--floor-accent);
+  text-underline-offset: 4px;
+}
+#nd-page .prose :is(figure, table) {
+  border-radius: 14px;
+}
+#nd-page .prose [data-card='true'] {
+  border-radius: 16px;
+  padding: 21px;
+  box-shadow: 0 2px 4px #0c342005;
+  transition:
+    border-color 0.16s,
+    box-shadow 0.16s;
+}
+#nd-page .prose [data-card='true'] h3 {
+  font-size: 1.04rem;
+  font-weight: 560;
+}
+#nd-page .prose [data-card='true'] > div:first-child {
+  box-shadow: none;
+  border: 0;
+  color: var(--floor-accent);
+  padding: 8px;
+  margin-bottom: 15px;
+  background: color-mix(in srgb, var(--floor-accent) 9%, transparent);
+  border-radius: 10px;
+}
+#nd-page .prose [data-card='true']:hover {
+  border-color: color-mix(in srgb, var(--floor-accent) 45%, transparent);
+  box-shadow: 0 7px 18px #09392809;
+}
+@media (max-width: 600px) {
+  #nd-page .docs-welcome {
+    padding-bottom: 100px;
+  }
+  #nd-page .docs-welcome:before {
+    height: 185px;
+  }
+  #nd-page .docs-welcome p {
+    font-size: 15px;
+  }
 }

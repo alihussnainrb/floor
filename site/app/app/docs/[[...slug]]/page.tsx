@@ -20,13 +20,24 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
 
   const MDX = page.data.body;
   const PageLink = createRelativeLink(source, page);
-  // floord serves every page as Markdown at its URL plus .md (crates/docs).
+  // The static export also publishes a Markdown version for each page.
   const markdownUrl = page.url === '/docs' ? '/docs/index.md' : `${page.url}.md`;
 
   return (
     <DocsPage toc={page.data.toc} full={page.data.full}>
-      <DocsTitle>{page.data.title}</DocsTitle>
-      <DocsDescription className="mb-0">{page.data.description}</DocsDescription>
+      {page.url === '/docs' ? (
+        <div className="docs-welcome">
+          <DocsTitle>
+            Floor <em>docs.</em>
+          </DocsTitle>
+          <DocsDescription>{page.data.description}</DocsDescription>
+        </div>
+      ) : (
+        <div className="docs-heading">
+          <DocsTitle>{page.data.title}</DocsTitle>
+          <DocsDescription>{page.data.description}</DocsDescription>
+        </div>
+      )}
       <div className="flex flex-row gap-2 items-center border-b pb-6">
         <MarkdownCopyButton markdownUrl={markdownUrl} />
         <ViewOptionsPopover markdownUrl={markdownUrl} />
@@ -36,8 +47,7 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
           components={getMDXComponents({
             // Links to pages go through Next (prefetched, client-side); floord's own files
             // (llms.txt, a page's .md) are plain links.
-            a: (props) =>
-              /\.(txt|md)$/.test(props.href ?? '') ? <a {...props} /> : <PageLink {...props} />,
+            a: (props) => (/\.(txt|md)$/.test(props.href ?? '') ? <a {...props} /> : <PageLink {...props} />),
           })}
         />
       </DocsBody>
