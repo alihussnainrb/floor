@@ -1,42 +1,29 @@
 import { CHANGES, GROUPS, LEARN, SIGN_IN, START } from './data';
-import { Icon, Mark } from './icons';
+import { Icon } from './icons';
+import { FloorLogo } from '../logo';
 
-/** Everything a project gets, in a grid of sixteen. */
 export function Products() {
   return (
     <section className="f-sec" id="build">
       <div className="f-wrap">
-        <div className="f-head">
-          <div>
-            <p className="f-eye">
-              <i />
-              What&apos;s in it
-            </p>
-            <h2 className="f-h2">
-              Everything a connected product needs. <span>Nothing to glue.</span>
-            </h2>
-          </div>
-          <p className="f-sub">
-            Each project gets all sixteen, with its own data, users and colour. Turn on what you use; the rest
-            stays out of the way.
-          </p>
-        </div>
-        <div className="f-pgrid">
-          {GROUPS.flatMap((g) =>
-            g.products.map((p) => (
-              <a key={p.name} href={p.href}>
-                <span className="f-pico">
-                  <Icon name={p.icon} size={20} />
-                </span>
-                <span className="f-pgroup">{g.name}</span>
-                <b>{p.name}</b>
-                <small>{p.desc}</small>
-                <span className="f-pgo">
-                  <Icon name="arrow" size={16} stroke={2} />
-                </span>
-              </a>
-            )),
-          )}
+        <p className="f-eye">Platform</p>
+        <h2 className="f-h2">The services behind your product.</h2>
+        <p className="f-sub">
+          Each project has its own devices, users and data. Choose the services you need.
+        </p>
+        <div className="f-catalog">
+          {GROUPS.map((group) => (
+            <div key={group.name}>
+              <h3>{group.name}</h3>
+              {group.products.map((p) => (
+                <a key={p.name} href={p.href}>
+                  <Icon name={p.icon} size={19} />
+                  {p.name}
+                  <Icon name="arrow" size={15} />
+                </a>
+              ))}
+            </div>
+          ))}
         </div>
       </div>
     </section>
@@ -46,27 +33,18 @@ export function Products() {
 export function Changelog() {
   return (
     <section className="f-sec" id="changelog">
-      <div className="f-wrap">
-        <div className="f-head">
-          <div>
-            <p className="f-eye">
-              <i />
-              Changelog
-            </p>
-            <h2 className="f-h2">
-              What&apos;s new <span>on the floor.</span>
-            </h2>
-          </div>
+      <div className="f-wrap f-split">
+        <div>
+          <p className="f-eye">Changelog</p>
+          <h2 className="f-h2">What’s new in Floor</h2>
         </div>
         <div className="f-log">
           {CHANGES.map((c) => (
-            <div key={c.title}>
+            <article key={c.title}>
               <time className="f-mono">{c.date}</time>
-              <span>
-                <b>{c.title}</b>
-                <p>{c.text}</p>
-              </span>
-            </div>
+              <h3>{c.title}</h3>
+              <p>{c.text}</p>
+            </article>
           ))}
         </div>
       </div>
@@ -75,26 +53,22 @@ export function Changelog() {
 }
 
 export function Footer() {
-  const products = [0, 2, 3, 5].map((i) => GROUPS[0].products[i]).concat(GROUPS[1].products[0], GROUPS[1].products[1], GROUPS[2].products[0]);
   return (
     <footer className="f-foot">
-      <div className="f-foot-in">
+      <div className="f-wrap f-foot-in">
         <div>
           <a className="f-brand" href="#top">
-            <Mark size={22} />
-            floor
+            <FloorLogo />
           </a>
-          <p style={{ margin: '14px 0 0', fontSize: 14, color: '#737B87', maxWidth: 300, lineHeight: 1.6 }}>
-            The floor your connected products stand on.
-          </p>
+          <p>The floor your connected products stand on.</p>
         </div>
         <nav aria-label="Products">
           <b>Products</b>
-          {products.map((p) => (
-            <a key={p.name} href={p.href}>
-              {p.name}
-            </a>
-          ))}
+          <a href="#product">Fleet monitoring</a>
+          <a href="#devices">Devices</a>
+          <a href="#how">Telemetry</a>
+          <a href="#safe">Rules and firmware</a>
+          <a href="#build">All services</a>
         </nav>
         <nav aria-label="Developers">
           <b>Developers</b>
@@ -103,19 +77,24 @@ export function Footer() {
               {p.name}
             </a>
           ))}
-          <a href="/docs/reference/cli">floor CLI</a>
+          <a href="/docs/reference/cli">Floor CLI</a>
           <a href="/docs/reference/crate">Rust framework</a>
         </nav>
         <nav aria-label="Floor">
           <b>Floor</b>
-          <a href="#changelog">Changelog</a>
-          <a href="/docs/ship/self-host">Self-host</a>
           <a href={SIGN_IN}>Sign in</a>
           <a href={START}>Request early access</a>
+          <a href="#changelog">Changelog</a>
+          <a href="#questions">FAQ</a>
+          <a href="#features">Request a feature</a>
         </nav>
       </div>
-      <div className="f-word" aria-hidden="true">
-        floor
+      <div className="f-wrap f-legal">
+        <span>© 2026 Floor</span>
+        <a href="https://github.com/alihussnainrb/floor">
+          <Icon name="github" size={17} />
+          Open source on GitHub
+        </a>
       </div>
     </footer>
   );

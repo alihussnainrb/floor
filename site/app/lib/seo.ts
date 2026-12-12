@@ -4,16 +4,16 @@ import type { Metadata } from 'next';
 // share card and sitemap entry is built from it.
 export const siteUrl = 'https://usefloor.dev';
 export const siteName = 'Floor';
-export const tagline = 'The floor your connected products stand on';
+export const tagline = 'The backend for connected products';
 export const siteDescription =
-  'Devices, telemetry, rules, firmware, users, a database and messages for every product you make. Hosted for you, or on your own server.';
+  'Connect devices, collect telemetry, and roll out firmware with Floor, an open-source backend for connected products. Use hosted Floor or run it on your own server.';
 
 // public/og.png, made by scripts/brand-images.mjs.
 export const shareImage = {
   url: '/og.png',
   width: 1200,
   height: 630,
-  alt: 'Floor: the floor your connected products stand on',
+  alt: `Floor · ${tagline}`,
 };
 
 /**

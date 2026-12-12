@@ -13,9 +13,9 @@ const font = (file) => readFile(here(`../node_modules/geist/dist/fonts/${file}`)
 const bg = '#0B0D10';
 const line = '#15181D';
 const text = '#F2F4F7';
-const dim = '#5E6672';
 const muted = '#8D95A0';
 const signal = '#4CC38A';
+const mint = '#68EDAC';
 
 // The Parquet mark (components/logo.tsx): four boards and the lit tile.
 const boards =
@@ -27,7 +27,7 @@ const mark = svg(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 10 80 80"><path fill="${text}" d="${boards}"/><path fill="${signal}" d="${tile}"/></svg>`,
 );
 
-// The hero's backdrop: a 64px grid fading out from the top, under a soft green glow.
+// A subtle grid behind the share card text.
 const backdrop = svg(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
   <defs>
     <pattern id="g" width="64" height="64" patternUnits="userSpaceOnUse" x="-1" y="-1">
@@ -38,7 +38,7 @@ const backdrop = svg(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" heigh
     </radialGradient>
     <mask id="m"><rect width="1200" height="630" fill="url(#fade)"/></mask>
     <radialGradient id="glow" cx="0.5" cy="0" r="0.6">
-      <stop offset="0" stop-color="${signal}" stop-opacity="0.16"/><stop offset="1" stop-color="${signal}" stop-opacity="0"/>
+      <stop offset="0" stop-color="${mint}" stop-opacity="0.16"/><stop offset="1" stop-color="${mint}" stop-opacity="0"/>
     </radialGradient>
   </defs>
   <rect width="1200" height="630" fill="${bg}"/>
@@ -47,7 +47,7 @@ const backdrop = svg(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" heigh
 </svg>`);
 
 const check = svg(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${signal}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${mint}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>`,
 );
 
 const fonts = [
@@ -84,21 +84,21 @@ const og = h(
     h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', fontSize: 82, lineHeight: 1.02, letterSpacing: '-0.045em', fontWeight: 600, color: text } },
-      h('div', null, 'The floor your connected'),
-      h('div', { style: { color: dim } }, 'products stand on.'),
+      h('div', null, 'The backend for'),
+      h('div', { style: { display: 'flex' } }, 'connected products', h('span', { style: { color: mint, marginLeft: -9 } }, '.')),
     ),
     h(
       'div',
-      { style: { marginTop: 30, maxWidth: 940, fontSize: 28, lineHeight: 1.45, color: '#A2A9B3' } },
-      'Devices, telemetry, rules, firmware, users, a database and messages for every product you make.',
+      { style: { marginTop: 30, maxWidth: 790, fontSize: 28, lineHeight: 1.45, color: '#A2A9B3' } },
+      'Connect devices, collect telemetry, and roll out firmware with one open-source platform.',
     ),
   ),
   h(
     'div',
-    { style: { display: 'flex', alignItems: 'center', gap: 36, fontSize: 22, color: '#737B87' } },
-    fine('Hosted, or on your own server'),
-    fine('One Rust server and Postgres'),
-    fine('Docs your AI tools can read'),
+    { style: { display: 'flex', alignItems: 'center', gap: 36, fontSize: 22, color: '#B3B8BA' } },
+    fine('Hosted or self-hosted'),
+    fine('Rust and Postgres'),
+    fine('CLI and MCP'),
   ),
 );
 

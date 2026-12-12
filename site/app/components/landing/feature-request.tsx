@@ -62,7 +62,7 @@ export function FeatureRequest() {
         <div className="f-access-pitch">
           <span className="f-eyebrow">Feature requests</span>
           <h2 id="f-feature-h" className="f-h2">
-            Missing something? <span>Ask for it.</span>
+            What’s missing?
           </h2>
           <p className="f-sub">
             Tell us what Floor should do. Every request is read by the people who build it, and we reply
@@ -76,7 +76,7 @@ export function FeatureRequest() {
                 <path d="M5 10.5l3.2 3.2L15 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </span>
-            <h3>Thanks - we have it.</h3>
+            <h3>Thanks for the suggestion.</h3>
             <p>We’ll reply to {form.email.trim()} with what we decide.</p>
           </div>
         ) : (
@@ -95,7 +95,7 @@ export function FeatureRequest() {
             </div>
             <label className="f-field">
               <span>What should Floor do?</span>
-              <input value={form.title} onChange={set('title')} required maxLength={200} placeholder="One line: the feature" />
+              <input value={form.title} onChange={set('title')} required maxLength={200} placeholder="Summarize your idea" />
             </label>
             <label className="f-field">
               <span>

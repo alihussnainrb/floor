@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FOR_AI, GROUPS, LEARN, RUN_IT, SIGN_IN, START, TOOLS, type Product } from './data';
-import { Icon, Mark } from './icons';
+import { Icon } from './icons';
+import { FloorLogo } from '../logo';
 
 function Item({ p, onClick }: { p: Product; onClick?: () => void }) {
   return (
@@ -29,7 +30,7 @@ function ProductsMenu() {
               {g.products.map((p) => (
                 <Item key={p.name} p={p} />
               ))}
-              {g.name === 'Reach' && (
+              {g.name === 'Communication' && (
                 <>
                   <p className="f-mlabel" style={{ marginTop: 14 }}>
                     For AI tools
@@ -47,13 +48,26 @@ function ProductsMenu() {
           <a className="f-mnew" href="#changelog">
             <span className="f-mnew-vis">
               <svg viewBox="0 0 220 64" aria-hidden="true">
-                <polyline fill="none" stroke="#4CC38A" strokeWidth="2" points="0,56 28,54 50,18 84,12 124,11 150,14 168,44 196,44 220,56" />
-                <polyline fill="none" stroke="#F04438" strokeWidth="2" points="168,44 176,52 220,52" opacity=".9" />
+                <polyline
+                  fill="none"
+                  stroke="#4CC38A"
+                  strokeWidth="2"
+                  points="0,56 28,54 50,18 84,12 124,11 150,14 168,44 196,44 220,56"
+                />
+                <polyline
+                  fill="none"
+                  stroke="#F04438"
+                  strokeWidth="2"
+                  points="168,44 176,52 220,52"
+                  opacity=".9"
+                />
                 <circle cx="176" cy="52" r="3.5" fill="#F04438" />
               </svg>
             </span>
             <b>Device types, telemetry and rules</b>
-            <small>Dec 5 · Say what each model reports; Floor checks every reading and acts per device.</small>
+            <small>
+              Dec 5 · Define a device type, check incoming data and trigger rules for each device.
+            </small>
           </a>
           <p className="f-mlabel" style={{ marginTop: 22 }}>
             Run it
@@ -94,25 +108,26 @@ function Drawer({ onClose }: { onClose: () => void }) {
   const [group, setGroup] = useState(GROUPS[0].name);
   const shown = GROUPS.find((g) => g.name === group) ?? GROUPS[0];
 
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    document.addEventListener('keydown', key);
+    const el = dialog.current!;
+    el.showModal();
+    const overflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener('keydown', key);
-      document.documentElement.style.overflow = '';
+      el.close();
+      document.documentElement.style.overflow = overflow;
     };
-  }, [onClose]);
+  }, []);
 
   return (
-    <div className="f-drawer" role="dialog" aria-modal="true" aria-label="Menu">
+    <dialog className="f-drawer" ref={dialog} aria-label="Menu" onCancel={onClose}>
       <div className="f-drawer-top">
         <a className="f-brand" href="#top" onClick={onClose}>
-          <Mark size={22} />
-          floor
+          <FloorLogo />
         </a>
         <span className="f-sp" />
-        <button className="f-burger" type="button" aria-label="Close the menu" onClick={onClose} autoFocus>
+        <button className="f-burger" type="button" aria-label="Close the menu" onClick={onClose}>
           <Icon name="close" size={18} stroke={1.8} />
         </button>
       </div>
@@ -131,7 +146,12 @@ function Drawer({ onClose }: { onClose: () => void }) {
             <div className="f-acc-body">
               <div className="f-acc-groups">
                 {GROUPS.map((g) => (
-                  <button key={g.name} type="button" aria-pressed={g.name === group} onClick={() => setGroup(g.name)}>
+                  <button
+                    key={g.name}
+                    type="button"
+                    aria-pressed={g.name === group}
+                    onClick={() => setGroup(g.name)}
+                  >
                     {g.name} · {g.products.length}
                   </button>
                 ))}
@@ -180,52 +200,88 @@ function Drawer({ onClose }: { onClose: () => void }) {
         <a className="f-btn f-btn-out" href={SIGN_IN}>
           Sign in
         </a>
-        <a className="f-btn f-btn-pri" href={START}>
+        <a className="f-btn f-btn-pri" href={START} onClick={onClose}>
           Request early access
         </a>
+      </div>
+    </dialog>
+  );
+}
+
+function Menu({ name, children }: { name: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState<'hover' | 'click' | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <div
+      className="f-dd"
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') setOpen('hover');
+      }}
+      onPointerLeave={() => setOpen(null)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          setOpen(null);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={trigger}
+        className="f-dd-btn"
+        type="button"
+        aria-expanded={!!open}
+        onClick={() => setOpen(open === 'click' ? null : 'click')}
+      >
+        {name}
+        <Icon name="down" size={14} stroke={2} />
+      </button>
+      <div hidden={!open} onClick={() => setOpen(null)}>
+        {children}
       </div>
     </div>
   );
 }
 
-/** The capsule bar: Products and Developers open their menus on hover or focus. */
 export function Nav() {
   const [drawer, setDrawer] = useState(false);
   return (
     <header className="f-nav">
-      <div className="f-nav-in">
+      <div className="f-nav-in f-wrap">
         <a className="f-brand" href="#top">
-          <Mark size={24} />
-          floor
+          <FloorLogo />
         </a>
         <nav className="f-links" aria-label="Pages">
-          <div className="f-dd f-dd-products">
-            <button className="f-dd-btn" type="button" aria-haspopup="true">
-              Products
-              <Icon name="down" size={14} stroke={2} />
-            </button>
+          <Menu name="Products">
             <ProductsMenu />
-          </div>
-          <div className="f-dd f-dd-dev">
-            <button className="f-dd-btn" type="button" aria-haspopup="true">
-              Developers
-              <Icon name="down" size={14} stroke={2} />
-            </button>
+          </Menu>
+          <Menu name="Developers">
             <DevelopersMenu />
-          </div>
+          </Menu>
           <a href="/docs">Docs</a>
           <a href="#changelog">Changelog</a>
           <a href="/docs/ship/self-host">Self-host</a>
         </nav>
         <span className="f-sp" />
+        <a className="f-github" href="https://github.com/alihussnainrb/floor" aria-label="Floor on GitHub">
+          <Icon name="github" size={19} />
+        </a>
         <a className="f-signin" href={SIGN_IN}>
           Sign in
         </a>
-        <a className="f-btn f-btn-pri f-btn-sm" href={START}>
+        <a className="f-btn f-btn-sm" href={START}>
           Request early access
         </a>
-        <button className="f-burger" type="button" aria-label="Open the menu" onClick={() => setDrawer(true)}>
-          <Icon name="menu" size={18} stroke={1.8} />
+        <button
+          className="f-burger"
+          type="button"
+          aria-label="Open the menu"
+          aria-expanded={drawer}
+          onClick={() => setDrawer(true)}
+        >
+          <Icon name="menu" size={20} stroke={1.8} />
         </button>
       </div>
       {drawer && <Drawer onClose={() => setDrawer(false)} />}

@@ -89,11 +89,11 @@ export function EarlyAccess() {
         <div className="f-access-pitch">
           <span className="f-eyebrow">{mode === 'open' ? 'Open sign-ups' : 'Early access'}</span>
           <h2 id="f-access-h" className="f-h2">
-            Put your product <span>on the floor.</span>
+            Bring your first device online.
           </h2>
           {mode === 'closed' && !sent ? (
             <p className="f-sub">
-              Floor isn’t taking new teams right now. Read the docs in the meantime, or run it on your own server.
+              Floor isn’t taking new teams right now. <a href="/docs">Read the docs</a> or <a href="/docs/ship/self-host">run Floor on your own server</a>.
             </p>
           ) : (
             <>
@@ -101,7 +101,7 @@ export function EarlyAccess() {
               <ol className="f-access-steps">
                 <li>
                   <b>Tell us what you’re building</b>
-                  <span>A few lines is plenty: the product, its devices, how they connect.</span>
+                  <span>Describe your product, its devices and how they connect.</span>
                 </li>
                 <li>
                   <b>{mode === 'open' ? 'Get your link' : 'We read it and reply'}</b>
@@ -157,12 +157,22 @@ export function EarlyAccess() {
             <div className="f-field">
               <span id="f-access-devices">Devices in the first year</span>
               <div className="f-pick" role="radiogroup" aria-labelledby="f-access-devices">
-                {DEVICES.map(([value, label]) => (
+                {DEVICES.map(([value, label], i) => (
                   <button
                     key={value}
                     type="button"
                     role="radio"
                     aria-checked={form.devices === value}
+                    tabIndex={form.devices === value ? 0 : -1}
+                    onKeyDown={(event) => {
+                      const key = event.key;
+                      const delta = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : key === 'ArrowRight' || key === 'ArrowDown' ? 1 : 0;
+                      if (!delta) return;
+                      event.preventDefault();
+                      const next = (i + delta + DEVICES.length) % DEVICES.length;
+                      setForm({ ...form, devices: DEVICES[next][0] });
+                      event.currentTarget.parentElement?.querySelectorAll('button')[next].focus();
+                    }}
                     onClick={() => setForm({ ...form, devices: value })}
                   >
                     {label}
