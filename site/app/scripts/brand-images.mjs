@@ -31,11 +31,12 @@ const fonts = [
   { name: 'Geist', data: await font('geist-sans/Geist-SemiBold.ttf'), weight: 600, style: 'normal' },
 ];
 
-// Keep the headline in the same clear patch of sky as on the site.
-const valley = await sharp(await readFile(here('../public/valley-day.webp')))
-  .resize(1200, 630, { position: 'bottom' })
+// Use the same rendered hardware that appears when WebGL is unavailable.
+const stack = await sharp(await readFile(here('../public/stack.webp')))
+  .resize(610)
   .png()
   .toBuffer();
+const headline = { display: 'flex', fontSize: 84, lineHeight: 1.05, letterSpacing: '-0.065em' };
 const og = h(
   'div',
   {
@@ -43,44 +44,46 @@ const og = h(
       width: '100%',
       height: '100%',
       display: 'flex',
-      flexDirection: 'column',
       alignItems: 'center',
-      paddingTop: 44,
       fontFamily: 'Geist',
       fontWeight: 600,
-      color: '#102132',
+      color: text,
+      backgroundColor: '#08090B',
+      backgroundImage: 'radial-gradient(ellipse 42% 59% at 74% 51%, #122e74, #08090b)',
     },
   },
-  h('img', {
-    src: 'data:image/png;base64,' + valley.toString('base64'),
-    width: 1200,
-    height: 630,
-    style: { position: 'absolute', top: 0, left: 0 },
-  }),
   h(
     'div',
-    { style: { display: 'flex', alignItems: 'center', gap: 10, fontSize: 38, letterSpacing: '-0.04em' } },
-    h('img', { src: logo('#102132'), width: 36, height: 36 }),
-    'Floor',
-  ),
-  h(
-    'div',
-    {
-      style: {
-        display: 'flex',
-        marginTop: 22,
-        fontSize: 75,
-        lineHeight: 1.06,
-        letterSpacing: '-0.055em',
+    { style: { display: 'flex', flexDirection: 'column', paddingLeft: 70 } },
+    h(
+      'div',
+      {
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          fontSize: 46,
+          letterSpacing: '-0.04em',
+          marginBottom: 60,
+        },
       },
-    },
-    'One backend for',
+      h('img', { src: mark, width: 42, height: 42 }),
+      'floor',
+    ),
+    h('div', { style: headline }, 'One backend.'),
+    h('div', { style: { ...headline, color: '#B1B6C0' } }, 'Every layer.'),
+    h(
+      'div',
+      { style: { display: 'flex', marginTop: 64, color: '#ABB2C2', fontSize: 25, letterSpacing: '-0.02em' } },
+      'usefloor.dev',
+    ),
   ),
-  h(
-    'div',
-    { style: { display: 'flex', fontSize: 75, lineHeight: 1.06, letterSpacing: '-0.055em' } },
-    'everything you build.',
-  ),
+  h('img', {
+    src: 'data:image/png;base64,' + stack.toString('base64'),
+    width: 610,
+    height: 610,
+    style: { position: 'absolute', right: 12, top: 10 },
+  }),
 );
 
 // The app icon: the mark on the landing page's ground, with room for iOS's rounded corners.

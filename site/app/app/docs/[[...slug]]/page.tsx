@@ -28,7 +28,7 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
       {page.url === '/docs' ? (
         <div className="docs-welcome">
           <DocsTitle>
-            Floor <em>docs.</em>
+            Floor docs
           </DocsTitle>
           <DocsDescription>{page.data.description}</DocsDescription>
         </div>

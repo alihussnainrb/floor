@@ -1,0 +1,347 @@
+.f-window {
+  margin-top: 48px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  box-shadow:
+    0 0 0 6px var(--faint),
+    var(--shadow);
+  overflow: hidden;
+}
+.f-console {
+  display: grid;
+  grid-template-columns: 17% 1fr 27%;
+}
+.f-toolbar,
+.f-toolbar span,
+.f-options button,
+.f-release-title,
+.f-release-title button,
+.f-output,
+.f-table > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.f-toolbar {
+  padding: 17px 25px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+  font-weight: 510;
+}
+.f-toolbar svg:first-child,
+.f-explain > svg {
+  color: var(--floor-accent);
+}
+.f-toolbar small,
+.f-toolbar span,
+.f-table small,
+.f-release-title span {
+  font: 12px var(--font-mono);
+  letter-spacing: -0.025em;
+  color: var(--soft);
+}
+.f-toolbar span {
+  margin-left: 12px;
+  gap: 5px;
+}
+.f-toolbar small,
+.f-table small {
+  margin-left: auto;
+}
+.f-options {
+  border-right: 1px solid var(--line);
+  background: var(--paper);
+  padding: 25px 15px;
+}
+.f-options button {
+  color: var(--soft);
+  font-size: 14px;
+  font-weight: 485;
+  padding: 12px;
+  width: 100%;
+  border-radius: 7px;
+}
+.f-options button:hover {
+  color: var(--ink);
+  background: var(--faint);
+}
+.f-options button[aria-pressed='true'] {
+  color: var(--floor-accent);
+  background: color-mix(in srgb, var(--floor-accent) 13%, transparent);
+}
+.f-results,
+.f-explain {
+  min-width: 0;
+  padding: clamp(24px, 3vw, 46px);
+  display: grid;
+  align-content: center;
+}
+.f-results {
+  background: radial-gradient(circle, var(--line) 0.72px, transparent 1px) 0 0/15px 15px;
+}
+.f-explain {
+  border-left: 1px solid var(--line);
+  background: linear-gradient(30deg, transparent 45%, #367bff0a);
+}
+.f-explain h3 {
+  font-size: 25px;
+  letter-spacing: -0.038em;
+  line-height: 1.15;
+  font-weight: 530;
+  margin: 22px 0 14px;
+}
+.f-explain p {
+  line-height: 1.6;
+  font-size: 15px;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+.f-explain a {
+  justify-self: start;
+  margin-top: 22px;
+  font-size: 14px;
+}
+.f-release-title,
+.f-table > div {
+  font-size: 17px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  justify-content: space-between;
+}
+.f-release-title span {
+  margin-left: 6px;
+}
+.f-release-title button {
+  border: 1px solid #679bff44;
+  border-radius: 7px;
+  background: #2057dc;
+  box-shadow: 0 1px 1px #ffffff2e inset;
+  color: white;
+  min-height: 37px;
+  justify-content: center;
+  padding-inline: 14px;
+  font-size: 13px;
+  font-weight: 525;
+  gap: 7px;
+}
+.f-release-title button:hover {
+  background: #164bc9;
+}
+.f-release-title button:disabled {
+  cursor: wait;
+}
+.f-flow {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-block: 41px;
+  isolation: isolate;
+}
+.f-flow li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 15px;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+  color: var(--soft);
+}
+.f-flow li:not(:last-child):after {
+  position: absolute;
+  content: '';
+  height: 1px;
+  left: 50%;
+  top: 18px;
+  width: 100%;
+  background: var(--line);
+  z-index: -1;
+}
+.f-flow li[data-state='done']:not(:last-child):after {
+  background: linear-gradient(to right, #3988ff66, #3988ff 50%, #3988ff66);
+  box-shadow: 0 0 10px #3988ff55;
+}
+.f-flow li > div {
+  border-radius: 10px;
+  width: 37px;
+  height: 37px;
+  border: 1px solid var(--line);
+  color: var(--soft);
+  background: var(--card);
+  display: grid;
+  place-items: center;
+}
+.f-flow li[data-state='done'] > div {
+  background: #112851;
+  color: #a4ceff;
+  border-color: #2a64b5;
+  box-shadow: 0 0 20px #2979ff30;
+}
+.f-flow li[data-state='active'] > div {
+  background: #2057dc;
+  color: white;
+}
+.f-output {
+  font: 13px var(--font-mono);
+  color: var(--soft);
+  background: var(--faint);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+}
+.f-spin {
+  animation: f-loading 1.2s linear infinite;
+}
+@keyframes f-loading {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.f-table {
+  animation: f-show 0.28s ease-out;
+}
+.f-table table {
+  width: 100%;
+  margin-top: 20px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-spacing: 0;
+  border-collapse: separate;
+  border-radius: 9px;
+  overflow: hidden;
+  text-align: left;
+}
+.f-table th,
+.f-table td {
+  font-weight: 460;
+  padding: 12px 15px;
+  font-size: 14px;
+}
+.f-table td {
+  border-top: 1px solid var(--line);
+}
+.f-table th {
+  color: var(--soft);
+  background: var(--faint);
+  font: 12px var(--font-mono);
+}
+@media (max-width: 1100px) {
+  .f-results,
+  .f-explain {
+    padding: 23px;
+  }
+  .f-options {
+    padding: 24px 10px;
+  }
+  .f-options button {
+    padding-inline: 9px;
+  }
+  .f-explain h3 {
+    font-size: 22px;
+  }
+  .f-flow li {
+    font-size: 12px;
+  }
+}
+@media (max-width: 940px) {
+  .f-console {
+    grid-template-columns: 1fr 34%;
+  }
+  .f-options {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    grid-column: 1/-1;
+    gap: 3px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 9px;
+  }
+  .f-options button {
+    justify-content: center;
+    gap: 6px;
+  }
+  .f-results {
+    min-height: 322px;
+  }
+}
+@media (max-width: 760px) {
+  .f-console {
+    grid-template-columns: 1fr;
+  }
+  .f-options {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .f-explain {
+    border: 0;
+    border-top: 1px solid var(--line);
+    grid-template-columns: auto 1fr;
+    gap: 12px;
+  }
+  .f-explain :is(p, a) {
+    grid-column: 1/-1;
+    margin: 0;
+  }
+  .f-explain h3 {
+    margin: 0;
+  }
+}
+@media (max-width: 540px) {
+  .f-toolbar {
+    padding: 14px 16px;
+    font-size: 14px;
+  }
+  .f-toolbar span,
+  .f-release-title span {
+    display: none;
+  }
+  .f-toolbar small {
+    font-size: 11px;
+  }
+  .f-window {
+    margin-top: 30px;
+  }
+  .f-results,
+  .f-explain {
+    padding: 18px;
+  }
+  .f-results {
+    min-height: 290px;
+  }
+  .f-options button {
+    padding: 10px 0;
+    font-size: 13px;
+  }
+  .f-flow {
+    margin-block: 30px;
+  }
+  .f-flow li {
+    font-size: 12px;
+    padding-inline: 3px;
+    text-wrap: balance;
+  }
+  .f-output {
+    font-size: 11px;
+    padding: 12px 9px;
+  }
+  .f-table th,
+  .f-table td {
+    font-size: 12px;
+    padding: 10px 7px;
+  }
+}
+@media (max-width: 380px) {
+  .f-options svg {
+    display: none;
+  }
+  .f-toolbar small {
+    font-size: 10px;
+  }
+  .f-table th,
+  .f-table td {
+    font-size: 11px;
+    padding: 10px 5px;
+  }
+  .f-flow li {
+    font-size: 11px;
+  }
+}

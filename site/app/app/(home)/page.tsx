@@ -4,7 +4,7 @@ import { Platform } from '@/components/landing/platform';
 import { Developer } from '@/components/landing/install';
 import { ToolLogos } from '@/components/landing/tool-logos';
 import { pageMeta, siteDescription, siteName, siteUrl, tagline } from '@/lib/seo';
-const title = `${siteName} · ${tagline.charAt(0).toLowerCase()}${tagline.slice(1)}`;
+const title = `${siteName} · ${tagline}`;
 
 export const metadata: Metadata = {
   title: { absolute: title },

@@ -8,12 +8,12 @@ export default function NotFound() {
       <a aria-label="Floor home" href="/">
         <FloorLogo className="f-logo" />
       </a>
-      <div className="f-valley" aria-hidden="true" />
+
       <p className="f-eyebrow">404</p>
       <h1 className="f-h2">
-        Off the <em>map.</em>
+        Page <em>not found.</em>
       </h1>
-      <p>We couldn’t find that page.</p>
+      <p>Check the address or try searching the docs.</p>
       <div className="f-buttons">
         <a className="f-btn f-btn-pri" href="/">
           Go home <ArrowRight size={16} />

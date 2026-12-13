@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 // share card and sitemap entry is built from it.
 export const siteUrl = 'https://usefloor.dev';
 export const siteName = 'Floor';
-export const tagline = 'One backend for everything you build';
+export const tagline = 'One backend. Every layer.';
 export const siteDescription =
   'Build apps, AI features and connected products with an open-source Rust backend. Floor brings Postgres, auth, realtime and deployments together in one project.';
 

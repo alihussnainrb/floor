@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTheme } from 'fumadocs-ui/provider/base';
 import { ArrowUpRight, BookOpen, ChevronDown, Code, Menu, Moon, Plug, Sun, Terminal, X } from 'lucide-react';
 import { FloorLogo } from '@/components/logo';
-import { REPO, SIGN_IN, START, services } from './data';
+import { SIGN_IN, START, services } from './data';
 
 const menus = {
   Platform: services,
@@ -164,9 +164,7 @@ export function Nav() {
           ))}
           <a href="/docs">Docs</a>
           <a href="/changelog">Changelog</a>
-          <a href={REPO}>
-            GitHub <ArrowUpRight size={14} />
-          </a>
+          <a href="/#hosting">Hosting</a>
           <a className="f-mobile-login" href={SIGN_IN}>
             Sign in <ArrowUpRight size={14} />
           </a>

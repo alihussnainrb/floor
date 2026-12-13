@@ -1,9 +1,8 @@
-@import '@fontsource/instrument-serif/latin-400-italic.css';
 @import 'tailwindcss';
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 
-/* Shared typography, colors, and day and night illustrations. */
+/* Shared typography, colors, and documentation styles. */
 @theme {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
@@ -11,45 +10,43 @@
 }
 
 :root {
-  --valley: url(/valley-day.webp);
-  --floor-accent: #17634d;
-  --color-fd-background: #fafbf9;
-  --color-fd-foreground: #101d25;
-  --color-fd-muted: #eff3f3;
-  --color-fd-muted-foreground: #52626b;
+  --floor-accent: #194dbb;
+  --color-fd-background: #fafbfc;
+  --color-fd-foreground: #131519;
+  --color-fd-muted: #f0f2f6;
+  --color-fd-muted-foreground: #555d69;
   --color-fd-popover: #fff;
-  --color-fd-popover-foreground: #101d25;
+  --color-fd-popover-foreground: #131519;
   --color-fd-card: #ffffff;
-  --color-fd-card-foreground: #101d25;
-  --color-fd-border: #dce4e5;
-  --color-fd-primary: #101d25;
-  --color-fd-primary-foreground: #eff3f3;
-  --color-fd-secondary: #eff3f3;
-  --color-fd-secondary-foreground: #101d25;
-  --color-fd-accent: #e4edeb;
-  --color-fd-accent-foreground: #101d25;
-  --color-fd-ring: #17634d;
+  --color-fd-card-foreground: #131519;
+  --color-fd-border: #dfe2e8;
+  --color-fd-primary: #131519;
+  --color-fd-primary-foreground: #f0f2f6;
+  --color-fd-secondary: #f0f2f6;
+  --color-fd-secondary-foreground: #131519;
+  --color-fd-accent: #e6eaf2;
+  --color-fd-accent-foreground: #131519;
+  --color-fd-ring: #194dbb;
 }
 
 .dark {
-  --valley: url(/valley-night.webp);
-  --floor-accent: #78dfb4;
-  --color-fd-background: #0c151c;
-  --color-fd-foreground: #f1f6fa;
-  --color-fd-muted: #101d25;
-  --color-fd-muted-foreground: #a5b6c6;
-  --color-fd-popover: #15232c;
-  --color-fd-popover-foreground: #f1f6fa;
-  --color-fd-card: #122029;
-  --color-fd-card-foreground: #eff3f3;
-  --color-fd-border: #293b47;
-  --color-fd-primary: #eff3f3;
-  --color-fd-primary-foreground: #0c151c;
-  --color-fd-secondary: #101d25;
-  --color-fd-secondary-foreground: #f1f6fa;
-  --color-fd-accent: #21343f;
-  --color-fd-accent-foreground: #eff3f3;
-  --color-fd-ring: #78dfb4;
+  --floor-accent: #91baff;
+  --color-fd-background: #08090b;
+  --color-fd-foreground: #f6f7fa;
+  --color-fd-muted: #131519;
+  --color-fd-muted-foreground: #a5aab4;
+  --color-fd-popover: #121316;
+  --color-fd-popover-foreground: #f6f7fa;
+  --color-fd-card: #111317;
+  --color-fd-card-foreground: #f0f2f6;
+  --color-fd-border: #26282e;
+  --color-fd-primary: #f0f2f6;
+  --color-fd-primary-foreground: #08090b;
+  --color-fd-secondary: #131519;
+  --color-fd-secondary-foreground: #f6f7fa;
+  --color-fd-accent: #1d2027;
+  --color-fd-accent-foreground: #f0f2f6;
+  --color-fd-ring: #91baff;
 }
 
 html {
@@ -80,9 +77,9 @@ html > body[data-scroll-locked] {
   letter-spacing: -0.012em;
 }
 .dark #nd-sidebar {
-  --color-fd-muted: #142631;
-  --color-fd-secondary: #1a303d;
-  --color-fd-muted-foreground: #a5b6c6;
+  --color-fd-muted: #17191e;
+  --color-fd-secondary: #1c1f25;
+  --color-fd-muted-foreground: #a5aab4;
 }
 /* The default Shiki comment color is the same gray in both themes. */
 #nd-page pre span[style*='#6A737D' i] {
@@ -103,7 +100,7 @@ html > body[data-scroll-locked] {
   background: color-mix(in srgb, var(--color-fd-popover) 62%, transparent);
 }
 #nd-subnav a[href='/login'] {
-  border-radius: 99px;
+  border-radius: 7px;
   background: var(--color-fd-foreground);
   color: var(--color-fd-background);
   padding: 7px 16px;
@@ -128,41 +125,29 @@ html > body[data-scroll-locked] {
   text-wrap: pretty;
 }
 #nd-page .docs-welcome {
-  overflow: hidden;
-  isolation: isolate;
   position: relative;
-  text-align: center;
-  padding: 32px 18px 118px;
-  border-radius: 22px;
-  background: #dbedfc;
+  overflow: hidden;
+  border-bottom: 1px solid var(--color-fd-border);
+  padding: 24px 30% 38px 0;
 }
-.dark #nd-page .docs-welcome {
-  background: #00102a;
-}
-.docs-welcome:before {
+.docs-welcome:after {
   content: '';
   position: absolute;
-  inset: auto 0 0;
-  height: 230px;
-  background: var(--valley) center bottom/cover;
-  mask-image: linear-gradient(transparent 18%, #0003 43%, #000 82%);
-  z-index: -1;
+  inset: 0 0 0 auto;
+  width: 29%;
+  background:
+    url(/stack.webp) center right/contain no-repeat,
+    radial-gradient(closest-side, #316bf333, transparent);
 }
 #nd-page .docs-welcome h1 {
-  font-size: clamp(42px, 4.5vw, 68px);
-}
-.docs-welcome em {
-  font:
-    italic 400 1.12em/0.98 'Instrument Serif',
-    serif;
+  font-size: clamp(40px, 3.8vw, 64px);
 }
 #nd-page .docs-welcome p {
-  max-width: 390px;
-  font-size: 16px;
-  margin: 10px auto 0;
-  text-wrap: balance;
+  max-width: 360px;
+  margin: 14px 0 0;
+  font-size: 17px;
   line-height: 1.45;
-  color: var(--color-fd-foreground);
+  text-wrap: pretty;
 }
 #nd-page .prose {
   line-height: 1.77;
@@ -188,9 +173,9 @@ html > body[data-scroll-locked] {
   border-radius: 14px;
 }
 #nd-page .prose [data-card='true'] {
-  border-radius: 16px;
+  border-radius: 10px;
   padding: 21px;
-  box-shadow: 0 2px 4px #0c342005;
+  box-shadow: 0 2px 4px #05050905;
   transition:
     border-color 0.16s,
     box-shadow 0.16s;
@@ -210,16 +195,16 @@ html > body[data-scroll-locked] {
 }
 #nd-page .prose [data-card='true']:hover {
   border-color: color-mix(in srgb, var(--floor-accent) 45%, transparent);
-  box-shadow: 0 7px 18px #09392809;
+  box-shadow: 0 7px 18px #10193109;
 }
 @media (max-width: 600px) {
   #nd-page .docs-welcome {
-    padding-bottom: 100px;
-  }
-  #nd-page .docs-welcome:before {
-    height: 185px;
+    padding: 10px 26% 20px 0;
   }
   #nd-page .docs-welcome p {
     font-size: 15px;
+  }
+  #nd-page .docs-welcome:after {
+    width: 25%;
   }
 }
