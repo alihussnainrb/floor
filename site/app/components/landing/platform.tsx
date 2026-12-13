@@ -49,7 +49,7 @@ const examples = {
   Realtime: {
     title: 'Realtime',
     story:
-      'Publish updates from Rust to typed channels. Floor checks who can subscribe before delivering each event.',
+      'Publish shared updates from Rust to typed channels. Use a WebSocket with permission checks for private events.',
     label: 'Channel activity',
     columns: ['Channel', 'Event', 'Time'],
     rows: [

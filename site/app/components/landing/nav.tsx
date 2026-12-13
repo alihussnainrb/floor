@@ -2,24 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useTheme } from 'fumadocs-ui/provider/base';
-import { ArrowUpRight, BookOpen, ChevronDown, Code, Menu, Moon, Plug, Sun, Terminal, X } from 'lucide-react';
+import { ArrowUpRight, Menu, Moon, Sun, X } from 'lucide-react';
 import { FloorLogo } from '@/components/logo';
-import { SIGN_IN, START, services } from './data';
-
-const menus = {
-  Platform: services,
-  Developers: [
-    {
-      icon: BookOpen,
-      name: 'Quickstart',
-      desc: 'Build your first backend',
-      href: '/docs/start/first-backend',
-    },
-    { icon: Terminal, name: 'CLI', desc: 'Install and run Floor', href: '/docs/start/install' },
-    { icon: Code, name: 'Rust reference', desc: 'Types and handlers', href: '/docs/reference/crate' },
-    { icon: Plug, name: 'MCP server', desc: 'Connect your AI tools', href: '/docs/build/mcp' },
-  ],
-};
+import { SIGN_IN, START } from './data';
+import { ProductMenus } from './product-menus';
 
 const legacy: Record<string, string> = {
   '#start': START,
@@ -34,7 +20,6 @@ const legacy: Record<string, string> = {
 };
 
 export function Nav() {
-  const [menu, setMenu] = useState('');
   const [open, setOpen] = useState(false);
   const [scroll, setScroll] = useState(false);
   const { resolvedTheme, setTheme } = useTheme();
@@ -51,7 +36,6 @@ export function Nav() {
   }
 
   function close() {
-    setMenu('');
     setOpen(false);
   }
 
@@ -85,16 +69,13 @@ export function Nav() {
     <header
       ref={header}
       className="f-header"
-      data-solid={scroll || open || !!menu}
+      data-solid={scroll || open}
       onClick={(event) => {
         if ((event.target as Element).closest('a')) close();
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
-        if (menu) {
-          document.getElementById('trigger-' + menu)?.focus();
-          setMenu('');
-        } else if (open) {
+        if (open) {
           toggle.current?.focus();
           close();
         }
@@ -133,36 +114,9 @@ export function Nav() {
           </button>
         </div>
         <nav aria-label="Main" id="site-nav" data-open={open}>
-          {Object.entries(menus).map(([name, items]) => (
-            <div className="f-dropdown" key={name}>
-              <button
-                id={'trigger-' + name}
-                type="button"
-                aria-expanded={menu === name}
-                aria-controls={'links-' + name}
-                onClick={() => setMenu(menu === name ? '' : name)}
-              >
-                {name}
-                <ChevronDown size={14} />
-              </button>
-              <div className="f-pop" id={'links-' + name} hidden={menu !== name}>
-                {items.map(({ name, icon: Icon, desc, href }) => (
-                  <a key={name} href={href}>
-                    <Icon size={19} />
-                    <span>
-                      {name}
-                      <small>{desc}</small>
-                    </span>
-                  </a>
-                ))}
-                <a className="f-pop-all" href={name === 'Platform' ? '/#platform' : '/#developers'}>
-                  {name === 'Platform' ? 'Explore the platform' : 'See code examples'}
-                  <ArrowUpRight size={15} />
-                </a>
-              </div>
-            </div>
-          ))}
+          <ProductMenus />
           <a href="/docs">Docs</a>
+          <a href="/blog">Blog</a>
           <a href="/changelog">Changelog</a>
           <a href="/#hosting">Hosting</a>
           <a className="f-mobile-login" href={SIGN_IN}>

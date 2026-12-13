@@ -1,14 +1,16 @@
+import { posts } from '@/lib/posts';
 import type { MetadataRoute } from 'next';
 import { source } from '@/lib/source';
 import { siteUrl } from '@/lib/seo';
 
 export const dynamic = 'force-static';
 
-// The landing page and every docs page (site/docs, in the sidebar's order).
+// Public pages, articles and documentation.
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     { url: siteUrl, changeFrequency: 'weekly', priority: 1 },
-    ...['/early-access', '/changelog', '/feedback'].map((path) => ({ url: siteUrl + path })),
+    ...posts.map(({ slug }) => ({ url: siteUrl + '/blog/' + slug })),
+    ...['/blog', '/early-access', '/changelog', '/feedback'].map((path) => ({ url: siteUrl + path })),
     ...source.getPages().map((page) => ({
       url: `${siteUrl}${page.url}`,
       changeFrequency: 'weekly' as const,

@@ -58,7 +58,7 @@ html > body[data-scroll-locked] {
   --removed-body-scroll-bar-size: 0px !important;
 }
 
-/* What's current is green: the page in the sidebar and the heading in "On this page". */
+/* Active page and table of contents. */
 #nd-sidebar a[data-active='true'] {
   color: var(--floor-accent);
   background: color-mix(in oklab, var(--floor-accent) 10%, transparent);
@@ -96,9 +96,80 @@ html > body[data-scroll-locked] {
 #nd-sidebar a[data-active='true'] {
   font-weight: 560;
 }
-#nd-subnav [data-header-body] {
-  background: color-mix(in srgb, var(--color-fd-popover) 62%, transparent);
+/* Span the outer notebook gutters, with controls aligned to the page grid. */
+#nd-notebook-layout:has(#nd-subnav) {
+  --fd-header-height: 64px;
 }
+#nd-subnav {
+  grid-column: 1 / -1;
+  /* The search and links must not contribute to the notebook’s outer grid tracks. */
+  contain: inline-size;
+  min-width: 0;
+  z-index: 30;
+  background: color-mix(in srgb, var(--color-fd-background) 94%, transparent);
+  box-shadow: 0 1px var(--color-fd-border);
+  backdrop-filter: blur(18px);
+}
+#nd-subnav [data-header-body] {
+  width: min(100%, var(--fd-layout-width, 97rem));
+  margin-inline: auto;
+  height: var(--fd-header-height);
+  align-items: center;
+  border: 0;
+}
+#nd-subnav [data-header-body] > div:first-child {
+  gap: 12px;
+}
+#nd-subnav .docs-badge {
+  border: 1px solid var(--color-fd-border);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-fd-muted-foreground);
+}
+#nd-subnav .docs-badge:hover {
+  color: var(--color-fd-foreground);
+  background: var(--color-fd-muted);
+}
+#nd-subnav .f-menus {
+  margin-left: clamp(12px, 2vw, 36px);
+  gap: clamp(16px, 2vw, 30px);
+}
+#nd-subnav .f-pop:not([hidden]) {
+  top: calc(100% + 4px);
+}
+@media (min-width: 768px) {
+  #nd-subnav [data-header-body] {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    gap: clamp(12px, 1.8vw, 36px);
+  }
+  #nd-subnav [data-header-body] > button {
+    justify-self: center;
+    max-width: 26rem;
+    min-width: 0;
+  }
+}
+@media (min-width: 941px) and (max-width: 1180px) {
+  #nd-subnav .f-menus {
+    margin-left: 6px;
+    gap: 12px;
+  }
+  #nd-subnav [data-header-body] {
+    gap: 12px;
+    padding-inline: 16px;
+  }
+  #nd-subnav [data-header-body] > div:last-child > div:first-child {
+    gap: 13px;
+  }
+}
+@media (max-width: 940px) {
+  #nd-subnav .f-menus {
+    display: none;
+  }
+}
+
 #nd-subnav a[href='/login'] {
   border-radius: 7px;
   background: var(--color-fd-foreground);

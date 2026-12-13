@@ -1,3 +1,5 @@
+import { LatestPosts } from '@/components/landing/blog';
+import { CompanyStories } from '@/components/landing/company-stories';
 import type { Metadata } from 'next';
 import { Hero, Hosting, Questions, Invite } from '@/components/landing/sections';
 import { Platform } from '@/components/landing/platform';
@@ -46,8 +48,10 @@ export default function Landing() {
         <Hero />
         <ToolLogos />
         <Platform />
+        <CompanyStories />
         <Developer />
         <Hosting />
+        <LatestPosts />
         <Questions />
         <Invite />
       </main>

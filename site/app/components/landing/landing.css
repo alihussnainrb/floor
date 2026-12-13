@@ -154,7 +154,8 @@ a:hover > .f-link svg {
     background 0.22s,
     box-shadow 0.22s;
 }
-.f-header[data-solid='true'] {
+.f-header[data-solid='true'],
+.f-header:has(.f-dropdown > button[aria-expanded='true']) {
   background: color-mix(in srgb, var(--paper) 90%, transparent);
   color: var(--ink);
   backdrop-filter: blur(20px);
@@ -166,21 +167,21 @@ a:hover > .f-link svg {
   height: var(--bar);
   display: flex;
   align-items: center;
-  gap: clamp(24px, 4vw, 68px);
+  gap: clamp(20px, 3.9vw, 68px);
   font-size: 14px;
   font-weight: 520;
 }
 .f-bar nav,
 .f-actions,
-.f-bar nav > a,
-.f-dropdown > button {
+.f-bar nav > a {
   display: flex;
   align-items: center;
 }
 .f-bar nav {
-  gap: clamp(16px, 2vw, 36px);
+  gap: clamp(14px, 1.8vw, 34px);
 }
 .f-actions {
+  white-space: nowrap;
   margin-left: auto;
   order: 1;
   gap: 20px;
@@ -200,83 +201,16 @@ a:hover > .f-link svg {
 .dark .f-theme svg:last-child {
   display: block;
 }
-.f-bar nav > a,
-.f-dropdown > button {
+.f-bar nav > a {
   gap: 4px;
   padding-block: 12px;
 }
 .f-bar nav > a:hover,
-.f-login:hover,
-.f-dropdown > button:hover,
-.f-dropdown > button[aria-expanded='true'] {
+.f-login:hover {
   color: var(--floor-accent);
 }
-.f-dropdown > button svg {
-  transition: transform 0.2s;
-  opacity: 0.8;
-}
-.f-dropdown > button[aria-expanded='true'] svg {
-  transform: rotate(180deg);
-}
-.f-dropdown {
-  position: relative;
-}
-.f-pop:not([hidden]) {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  position: absolute;
-  left: -28px;
-  top: calc(100% + 9px);
-  width: 504px;
-  background: var(--card);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-  border: 1px solid var(--line);
-  padding: 10px;
-  animation: f-show 0.22s ease-out;
-}
-.f-pop a {
-  display: flex;
-  gap: 13px;
-  align-items: center;
-  padding: 15px;
-  border-radius: 12px;
-}
-.f-pop a:hover {
-  background: var(--faint);
-}
-.f-pop a > svg {
-  color: var(--floor-accent);
-}
-.f-pop small {
-  display: block;
-  font-size: 13px;
+.f-bar nav > a {
   color: var(--soft);
-  font-weight: 420;
-  margin-top: 2px;
-}
-.f-pop .f-pop-all {
-  grid-column: 1/-1;
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 12px 12px;
-  margin-top: 6px;
-  justify-content: space-between;
-  padding-bottom: 10px;
-}
-
-.f-bar nav > a,
-.f-dropdown > button {
-  color: var(--soft);
-}
-@keyframes f-show {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 /* The model, trace field and motion controls share a reference box. */
 .f-hero {
@@ -520,6 +454,20 @@ a:hover > .f-link svg {
     min-height: 548px;
   }
 }
+@media (min-width: 941px) and (max-width: 1060px) {
+  .f-bar {
+    gap: 19px;
+  }
+  .f-actions {
+    gap: 10px;
+  }
+  .f-actions .f-btn {
+    padding-inline: 12px;
+  }
+  .f-bar nav {
+    gap: 14px;
+  }
+}
 @media (max-width: 940px) {
   .f-intro h1 {
     font-size: 6.55vw;
@@ -716,7 +664,7 @@ a:hover > .f-link svg {
   margin-left: auto;
 }
 
-:is(.f-platform, .f-dev, .f-host, .f-faq) .f-h2 em,
+:is(.f-platform, .f-dev, .f-host, .f-faq, .f-stories, .f-news) .f-h2 em,
 .f-invite .f-h2 em {
   background: linear-gradient(165deg, color-mix(in srgb, var(--ink) 80%, var(--soft)) 4%, var(--soft) 85%);
   color: transparent;
@@ -1670,30 +1618,12 @@ a:hover > .f-link svg {
   .f-bar nav[data-open='true'] {
     display: block;
   }
-  .f-bar nav > a,
-  .f-dropdown > button {
+  .f-bar nav > a {
     width: 100%;
     justify-content: space-between;
     border-top: 1px solid var(--line);
     padding-block: 16px;
     font-size: 16px;
-  }
-  .f-pop:not([hidden]) {
-    position: static;
-    width: 100%;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    background: transparent;
-    padding: 0 0 12px;
-  }
-  .f-pop .f-pop-all {
-    border: 0;
-    justify-content: start;
-    margin-top: 0;
-  }
-  .f-pop a {
-    padding: 10px 0;
   }
   .f-logo {
     width: 83px;
@@ -1753,15 +1683,6 @@ a:hover > .f-link svg {
   }
   .f-actions .f-toggle {
     margin-right: -8px;
-  }
-  .f-pop:not([hidden]) {
-    grid-template-columns: 1fr;
-  }
-  .f-pop a {
-    padding: 10px 5px;
-  }
-  .f-pop small {
-    font-size: 12px;
   }
   .f-buttons {
     gap: 9px;
