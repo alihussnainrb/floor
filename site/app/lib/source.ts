@@ -14,7 +14,7 @@ const docs = defineDocs({
     mdxOptions: applyMdxPreset({
       rehypeCodeOptions: {
         transformers: [
-          ...rehypeCodeDefaultOptions.transformers,
+          ...(rehypeCodeDefaultOptions.transformers ?? []),
           {
             name: 'floor:code-captions',
             pre(node) {
