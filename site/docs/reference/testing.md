@@ -315,6 +315,7 @@ It answers every call a handler makes through `Cx`:
 | `set_device_config` | merges `set`, removes `remove`, returns the config |
 | `chat` | the next `answer_chat` text, from model `fake` |
 | `ocr` | the `set_ocr_text` text, with no lines |
+| `media().info`, `media().get` | the files `add_media` added; not found for any other id |
 
 ### `t.set_secret`
 
@@ -391,6 +392,25 @@ pub fn answer_chat(&self, text: &str)
 
 What the next `cx.chat` answers. Answers are used in order; once they run out, the answer is
 empty.
+
+### `t.add_media`
+
+```rust
+pub fn add_media(&self, mimetype: &str, filename: Option<&str>, bytes: &[u8]) -> String
+```
+
+Keeps a file as Floor keeps one that came with a WhatsApp message, and returns its id: put it
+in a `message.received` event's `media.id` for `cx.media().get(id)` to read back. Any other id is
+not found, as another project's file would be.
+
+```rust
+let id = t.add_media("text/csv", Some("guests.csv"), b"name,cnic\nAli,35202-1234567-1\n");
+t.event("message.received", json!({ "from": "+923001234567", "type": "document",
+    "text": "Friday", "caption": "Friday",
+    "media": { "id": id, "mimetype": "text/csv", "filename": "guests.csv", "size": 31 } }))
+    .await
+    .unwrap();
+```
 
 ### `t.set_ocr_text`
 

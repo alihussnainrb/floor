@@ -1,8 +1,8 @@
 # The Floor server, without Docker
 
 A production Floor server runs **no Docker**. The daemons are systemd services from Debian's
-packages or pinned release binaries. The one container image left, Garage, runs on **Podman**
-as a quadlet. Podman has no daemon, and floord drives no containers. Product apps run as
+packages or pinned release binaries. The container images left, Garage and (where WhatsApp is
+wanted) OpenWA, run on **Podman** as quadlets. Podman has no daemon, and floord drives no containers. Product apps run as
 systemd services ([Apps](#apps)).
 
 Everything is in [`deploy/server/`](../deploy/server). `deploy/compose.yml` stays for
@@ -20,6 +20,7 @@ MemoryCurrent`):
 | MediaMTX | `mediamtx.service`, pinned binary | 42 MB |
 | Valkey | Debian package | 5 MB |
 | Garage (the projects' files, S3, one copy) | Podman quadlet `garage.service` | ≤ 256 MB; tens of MB idle (Garage's own figures, not yet measured here) |
+| OpenWA (projects' WhatsApp numbers, [whatsapp.md](whatsapp.md)), only with `FLOOR_WHATSAPP=1`, at most half a core | Podman quadlet `openwa.service` | 75 MB (384 MB cap) |
 
 **Gone with Docker:**
 - dockerd (148 MB), containerd (80 MB), and a containerd-shim per container (11 MB each);
@@ -85,6 +86,10 @@ email sender. `floor server upgrade` runs it with `FLOOR_UPGRADE=1`
    - Valkey listens on this machine only, with a password, 128 MB and no persistence.
 7. **Start:** every service starts, and starts again at boot. `FLOOR_HOST` goes into
    `server.public_url` and the media URL.
+8. **WhatsApp**, with `FLOOR_WHATSAPP=1` (later runs keep it): OpenWA's API key in
+   `/etc/floor/openwa.env` and both its keys in `floord.env`, `[notify.whatsapp]` in
+   `floord.toml` (OpenWA calls back at `https://<FLOOR_HOST>/v1/whatsapp/openwa-events`, through
+   the gateway), and `openwa.service`. Linked phones live in the `openwa-data` volume.
 
 **Fill in what it can't know:**
 - **SMTP:** in `/etc/floor/floord.env`, the SMTP URL (Amazon SES's, [messaging.md](messaging.md)).
@@ -204,7 +209,7 @@ others, so floord never needs root. The sandbox:
 - `MemoryMax` (floor.toml's `memory_mb`), a CPU cap and 256 tasks;
 - the engine's socket, `/run/floor/link.sock`, for framework backends.
 
-Podman stays only for Garage, the one image Floor runs but doesn't build
+Podman stays only for Garage and OpenWA, the images Floor runs but doesn't build
 ([deploys.md](deploys.md)).
 
 ## Hardening

@@ -28,7 +28,7 @@ pub struct Sent {
 
 #[derive(Clone)]
 pub(crate) enum Sender {
-    Notify(floor_notify::NotifyState),
+    Notify(Box<floor_notify::NotifyState>),
     /// No messages module (development without one): logged.
     Log,
     Memory(Outbox),
@@ -172,8 +172,10 @@ pub(crate) async fn send(s: &AuthState, project: &Project, m: Message<'_>) -> Re
             let channel_name = match m.channel {
                 Channel::Email => "email",
                 Channel::Sms => "sms",
-                Channel::Push => {
-                    return Err(Error::invalid("sign-in messages aren't push notifications"));
+                Channel::Push | Channel::Whatsapp => {
+                    return Err(Error::invalid(
+                        "sign-in messages go by email or SMS, not push or WhatsApp",
+                    ));
                 }
             };
             let has_template: bool = sqlx::query_scalar(

@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::drivers::{self, Failure};
 use crate::email::{self, Outgoing};
 use crate::providers::{self, Provider};
-use crate::{NotifyState, push, templates};
+use crate::{NotifyState, push, templates, whatsapp};
 
 /// Wait before attempt n+1 after a transient failure; 6 attempts over about 4 hours.
 const BACKOFF: [u64; 5] = [60, 300, 900, 3600, 10_800];
@@ -147,6 +147,7 @@ pub async fn send(
         Channel::Push => send_push(s, slug, project_id, input, actor).await,
         Channel::Sms => send_sms(s, slug, project_id, input, actor).await,
         Channel::Email => send_email(s, slug, project_id, input, actor).await,
+        Channel::Whatsapp => send_whatsapp(s, slug, project_id, input, actor).await,
     }
 }
 
@@ -175,7 +176,11 @@ async fn content(
                 return Err(Error::invalid(format!(
                     "{name} is a{} {} template",
                     if t.channel == Channel::Email { "n" } else { "" },
-                    templates::channel_str(t.channel)
+                    match t.channel {
+                        Channel::Whatsapp => "WhatsApp",
+                        Channel::Sms => "SMS",
+                        c => templates::channel_str(c),
+                    }
                 )));
             }
             let r =
@@ -269,10 +274,18 @@ async fn insert(s: &NotifyState, q: Queued<'_>) -> Result<(Message, bool)> {
     let message = row(s, id).await?.message();
     match q.status {
         MessageStatus::Failed => announce(s, &message),
-        _ if q.channel == Channel::Push => s.push_wake.notify_one(),
-        _ => s.wake.notify_one(),
+        _ => wake(s, q.channel),
     }
     Ok((message, true))
+}
+
+/// Wake the sender of `channel`.
+fn wake(s: &NotifyState, channel: Channel) {
+    match channel {
+        Channel::Push => s.push_wake.notify_one(),
+        Channel::Whatsapp => s.wa_wake.notify_one(),
+        Channel::Email | Channel::Sms => s.wake.notify_one(),
+    }
 }
 
 fn queued_event(key: Option<&String>) -> Value {
@@ -436,6 +449,52 @@ async fn send_sms(
     .await
 }
 
+/// A WhatsApp message is at most this long.
+const WHATSAPP_MAX_CHARS: usize = 4096;
+
+/// Queue a WhatsApp message; the sender picks the number (the main one, else the backup) when it
+/// goes out, keeping each number's pacing, cap and quiet hours.
+async fn send_whatsapp(
+    s: &NotifyState,
+    slug: &str,
+    project_id: Uuid,
+    input: SendMessage,
+    actor: &str,
+) -> Result<(Message, bool)> {
+    let to = format!("+{}", whatsapp::normalize_phone(&input.to)?);
+    if !whatsapp::has_numbers(s, project_id).await? {
+        return Err(Error::invalid(format!(
+            "{slug} has no WhatsApp number: add one under Messages → Providers"
+        )));
+    }
+    let (template, rendered) = content(s, slug, &input, Channel::Whatsapp, false).await?;
+    if rendered.text.chars().count() > WHATSAPP_MAX_CHARS {
+        return Err(Error::invalid(
+            "a WhatsApp message is at most 4,096 characters",
+        ));
+    }
+    insert(
+        s,
+        Queued {
+            project_id,
+            channel: Channel::Whatsapp,
+            status: MessageStatus::Queued,
+            to: &to,
+            from: "",
+            from_name: "",
+            template,
+            rendered: &rendered,
+            data: None,
+            idempotency_key: input.idempotency_key.as_deref(),
+            actor,
+            error: None,
+            events: queued_event(input.idempotency_key.as_ref()),
+            builtin: false,
+        },
+    )
+    .await
+}
+
 /// Send a test through one provider now, whatever its role, and log it.
 pub(crate) async fn send_test(
     s: &NotifyState,
@@ -458,10 +517,14 @@ pub(crate) async fn send_test(
         ),
         Channel::Sms => format!("Floor test: {product} can send SMS through {}.", p.name),
         Channel::Push => format!("{product} can send push notifications through {}.", p.name),
+        Channel::Whatsapp => format!(
+            "Floor test: {product} can send WhatsApp through {}.",
+            p.name
+        ),
     };
     let rendered = templates::Rendered {
         lang: "en".into(),
-        subject: (channel != Channel::Sms).then(|| match channel {
+        subject: matches!(channel, Channel::Email | Channel::Push).then(|| match channel {
             Channel::Email => format!("Test email from {product}"),
             _ => "Floor test".into(),
         }),
@@ -475,6 +538,11 @@ pub(crate) async fn send_test(
             (to, from, name)
         }
         Channel::Sms => (drivers::phone(to)?, String::new(), String::new()),
+        Channel::Whatsapp => (
+            format!("+{}", whatsapp::normalize_phone(to)?),
+            String::new(),
+            String::new(),
+        ),
         Channel::Push => {
             push::check_recipient(s, p.project_id, to.trim()).await?;
             (to.trim().to_owned(), String::new(), String::new())
@@ -504,6 +572,8 @@ pub(crate) async fn send_test(
     .await?;
     if channel == Channel::Push {
         push::send_now(s, m.id, Some(p)).await?;
+    } else if channel == Channel::Whatsapp {
+        whatsapp::send_now(s, m.id, p.id).await?;
     } else {
         let r = row(s, m.id).await?;
         deliver(s, &r, std::slice::from_ref(p), false).await?;
@@ -801,8 +871,10 @@ async fn deliver(s: &NotifyState, r: &Row, routes: &[Provider], retry: bool) -> 
                 )
                 .await
             }
-            Channel::Push => {
-                return Err(Error::Internal(anyhow::anyhow!("push goes through push::")));
+            Channel::Push | Channel::Whatsapp => {
+                return Err(Error::Internal(anyhow::anyhow!(
+                    "push and WhatsApp have their own senders"
+                )));
             }
         };
         match sent {
@@ -1209,7 +1281,10 @@ pub(crate) fn spawn(s: NotifyState) {
                 .execute(&s.db)
                 .await?;
                 let n = done.rows_affected();
-                Ok((n > 0).then(|| format!("{n} old messages removed")))
+                // Files that came in with messages go at their own time (`media_keep_days`).
+                let files = crate::media::sweep(&s).await?;
+                Ok((n > 0 || files > 0)
+                    .then(|| format!("{n} old messages and {files} old files removed")))
             })
             .await;
         }
@@ -1294,11 +1369,7 @@ pub async fn retry(s: &NotifyState, slug: Option<&str>, id: Uuid, actor: &str) -
     )))
     .execute(&s.db)
     .await?;
-    if r.channel == "push" {
-        s.push_wake.notify_one();
-    } else {
-        s.wake.notify_one();
-    }
+    wake(s, templates::channel(&r.channel));
     Ok(row(s, id).await?.message())
 }
 

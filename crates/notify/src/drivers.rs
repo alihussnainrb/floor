@@ -935,6 +935,7 @@ pub(crate) async fn check(s: &NotifyState, p: &Provider) -> std::result::Result<
             apns_token(s, p).map(|_| ()).map_err(why)
         }
         // Nothing to ask without sending: the test send tells.
+        ProviderKind::Openwa => crate::whatsapp::check(s, p.id).await,
         ProviderKind::Webhook | ProviderKind::Expo => Ok(()),
     }
 }

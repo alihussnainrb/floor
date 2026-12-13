@@ -90,8 +90,8 @@ pub async fn presence(cx: Cx, ev: DeviceEvent) -> Result<()> {
 
 ## The project's events: `#[event]`
 
-The events a project's webhooks get also reach its backend: a message sent or failed, a device
-going offline, an alert going off.
+The events a project's webhooks get also reach its backend: a WhatsApp message coming in, a
+message sent or failed, a device going offline, an alert going off.
 
 ```rust
 // on/failed.rs: an SMS to a guard didn't go, so email the site's office instead.
@@ -118,11 +118,62 @@ pub async fn failed(cx: Cx, e: Event<Status>) -> Result<()> {
 }
 ```
 
-- **Types:** `message.status` (one of the project's messages was sent, delivered or failed), `device.online`, `device.offline`, `device.command`, `alert.fired` and `alert.resolved`.
+- **Types:** `message.received` (a WhatsApp message came in; [below](#messages-that-come-in)), `message.status` (one of the project's messages was sent, delivered, read or failed), `device.online`, `device.offline`, `device.command`, `alert.fired` and `alert.resolved`.
 - **Patterns:** an exact type, a prefix such as `"message.*"`, or `"*"`. `#[event]` with none takes every type.
 - **`Event<T>`** has `kind` (the type) and `body`, the event's data parsed into `T` (`serde_json::Value` by default). It's the same `data` a webhook's body carries.
 - **Every matching handler runs**, in turn. Events arrive while a version is live; one that comes during a swap waits for the next version, like other triggers.
 - Device presence is simpler with `#[device(online, offline)]`, which also gets `health` and `config`.
+
+### Messages that come in
+
+A message to one of the project's WhatsApp numbers ([WhatsApp numbers](/docs/services/messages#whatsapp-numbers)) is a `message.received` event. A photo or a document, such as a guest list as CSV, Excel or PDF, comes with the file, which Floor has already downloaded and keeps for the project:
+
+```rust
+// on/guests.rs: a host sends the guest list for Friday.
+use floor::prelude::*;
+
+#[derive(Deserialize)]
+pub struct Incoming {
+    pub id: String,
+    pub from: String,
+    pub r#type: String,            // "text", "image", "document", or another kind
+    pub text: String,              // the caption, for media; "" without one
+    pub caption: Option<String>,
+    pub media: Option<Media>,
+}
+
+#[derive(Deserialize)]
+pub struct Media {
+    pub id: Option<String>,        // None when the file wasn't kept
+    pub mimetype: Option<String>,
+    pub filename: Option<String>,
+    pub size: Option<u64>,
+    pub error: Option<String>,     // "too_large", "unavailable" or "not_kept"
+}
+
+#[event("message.received")]
+pub async fn guests(cx: Cx, e: Event<Incoming>) -> Result<()> {
+    let Some(id) = e.body.media.as_ref().and_then(|m| m.id.as_deref()) else {
+        return Ok(());
+    };
+    let file = cx.media().get(id).await?;   // bytes, mimetype and filename
+    let rows = file.bytes.split(|b| *b == b'\n').count();
+    cx.notify(
+        Notification::whatsapp(&e.body.from)
+            .text(format!("Got {} ({rows} lines)", file.filename.as_deref().unwrap_or("your file")))
+            .idempotency_key(format!("guests-{}", e.body.id)),
+    )
+    .await?;
+    Ok(())
+}
+```
+
+- **The body:** `id` (the message in the log), `channel` (`whatsapp`), `from` (the sender's number, `+92…`), `from_name`, `to` and `number` (`id`, `label`: which of the project's numbers it came to), `type`, `text`, `caption`, `media` and `received_at`.
+- **`type`** is `text`, `image` or `document`; other kinds (`video`, `voice`, `sticker`, `location`, …) pass through as they are.
+- **`text`** is what was typed; for an image or document, its caption, and empty without one. `caption` is `null` for text.
+- **`media`** is `null` for text. For an image or document it has the kept file's `id`, `mimetype`, `filename` and `size`. When Floor couldn't keep the file, `id` is `null` and `error` says why: `too_large` (over the operator's cap, 16 MiB by default), `unavailable`, or `not_kept` for kinds Floor doesn't keep, such as voice notes.
+- **`cx.media().get(id)`** reads the file; `cx.media().info(id)` gives its type, name, size and `expires_at` without the bytes. Files are kept for 30 days by default, are never at a URL, and only the project they came to can read them. They often hold people's ID numbers and phones, so keep them out of your logs.
+- Group messages, status updates and the number's own messages don't come in. A message WhatsApp delivers twice comes in once.
 
 ## Ticks: `#[every]`
 
@@ -259,6 +310,14 @@ t.tick("sweep.sweep").await.unwrap();
 t.cron("prune.prune").await.unwrap();
 t.job("receipts", &json!({ "visit": 7 })).await.unwrap();
 t.device("online", json!({ "type": "device.online", "device": "dev-1" })).await.unwrap();
+
+// A WhatsApp document: keep the file in the fake Floor, then send the event with its id.
+let id = t.add_media("text/csv", Some("guests.csv"), b"name,cnic\nAli,35202-1234567-1\n");
+t.event("message.received", json!({
+    "id": "m-1", "channel": "whatsapp", "from": "+923001234567", "type": "document",
+    "text": "Friday", "caption": "Friday",
+    "media": { "id": id, "mimetype": "text/csv", "filename": "guests.csv", "size": 31 },
+})).await.unwrap();
 ```
 
 See [Testing](/docs/build/testing).

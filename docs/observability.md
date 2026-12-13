@@ -12,7 +12,7 @@ through the API. The parts:
   ([server.md](server.md#logs)). A laptop without a journal shows no logs.
 - **Metrics** are floord's own. Every 30 s it samples:
   - its counters (API, gateway, MQTT, AI);
-  - the platform's state: device last-seen times, camera bitrates, the last good backup;
+  - the platform's state: device last-seen times, WhatsApp number sessions, camera bitrates, the last good backup;
   - the machine, from `/proc` and the cgroup tree: CPU, memory, disk, network, and each
     systemd service's memory and CPU.
 
@@ -71,6 +71,7 @@ far as the metrics are kept. Floor's own series:
 | `floor_ai_requests_total`, `floor_ai_tokens_total` | | AI |
 | `floor_device_last_seen_timestamp_seconds` | project, device, kind | When an approved device last sent anything |
 | `floor_devices` | project, state (`online`/`offline`) | Approved devices |
+| `floor_whatsapp_number_connected` | project, number, label, status | 1 while a linked WhatsApp number ([whatsapp.md](whatsapp.md)) has its session |
 | `floor_camera_bitrate_kbps` | project, camera | Publishing cameras |
 | `floor_cameras` | project, status | Cameras by status |
 | `floor_backup_last_success_timestamp_seconds` | | The newest finished backup |
@@ -116,6 +117,7 @@ fires, no false resolves. Rules that ship with Floor (turn them off; they can't 
 
 | Rule | Query | For | Severity |
 |---|---|---|---|
+| WhatsApp number disconnected | `floor_whatsapp_number_connected == 0` | 5 min | critical |
 | Device offline | `time() - floor_device_last_seen_timestamp_seconds > 900` | | warning |
 | Camera bitrate low | `floor_camera_bitrate_kbps < 300` | 10 min | warning |
 | API slow | p99 of `floor_http_request_duration_seconds` > 80 ms | 10 min | warning |

@@ -7,17 +7,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// A message to send: an email, an SMS or a push notification, through the project's providers.
-/// Start with [`Notification::email`], [`Notification::sms`] or [`Notification::push`], then a
-/// template or a text.
+/// A message to send: an email, an SMS, a push notification or a WhatsApp message, through the
+/// project's providers. Start with [`Notification::email`], [`Notification::sms`],
+/// [`Notification::push`] or [`Notification::whatsapp`], then a template or a text.
 ///
 /// ```ignore
 /// cx.notify(Notification::email("ali@example.com").template("visit-approved").var("plate", "LEB-4821")).await?;
 /// cx.notify(Notification::sms("+923001234567").text("Gate 3 is open")).await?;
+/// cx.notify(Notification::whatsapp("+923001234567").template("gate-alert").var("1", "Gate 3")).await?;
 /// ```
 #[derive(floor_macros::Type, Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Notification {
-    /// `email`, `sms` or `push`.
+    /// `email`, `sms`, `push` or `whatsapp`.
     pub channel: Option<String>,
     /// An address, a phone number (E.164) or a push token, as the channel needs.
     pub to: String,
@@ -63,6 +64,12 @@ impl Notification {
 
     pub fn push(to: impl Into<String>) -> Self {
         Self::on("push", to)
+    }
+
+    /// A WhatsApp message to a phone number (`+923001234567`), from the project's main number
+    /// (its backup when the main one can't send).
+    pub fn whatsapp(to: impl Into<String>) -> Self {
+        Self::on("whatsapp", to)
     }
 
     pub fn template(mut self, name: impl Into<String>) -> Self {
@@ -123,6 +130,33 @@ pub struct Sent {
     pub channel: String,
     /// `queued`, `sent`, `delivered`, … (usually `queued` at first).
     pub status: String,
+}
+
+/// A file that came in with a message (a WhatsApp image or document), without its bytes:
+/// [`crate::Cx::media`]'s `info`.
+#[derive(floor_macros::Type, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaInfo {
+    /// The `media.id` of a `message.received` event.
+    pub id: String,
+    /// The message it came with.
+    #[serde(default)]
+    pub message_id: Option<String>,
+    pub mimetype: String,
+    #[serde(default)]
+    pub filename: Option<String>,
+    /// Bytes.
+    pub size: u64,
+    /// RFC 3339: when Floor deletes it.
+    pub expires_at: String,
+}
+
+/// A file that came in with a message, with its bytes: [`crate::Cx::media`]'s `get`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaFile {
+    pub id: String,
+    pub mimetype: String,
+    pub filename: Option<String>,
+    pub bytes: Vec<u8>,
 }
 
 /// A presigned request to blob storage: send `method` to `url` with `headers`.

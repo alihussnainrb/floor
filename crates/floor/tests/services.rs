@@ -245,3 +245,89 @@ async fn events_reach_event_handlers_and_admin_calls_reach_floor() {
     )));
     t.close().await;
 }
+
+/// A host sends a guest list on WhatsApp: read the file Floor kept, and reply with a count.
+async fn guest_list(cx: Cx, e: floor::Event<Value>) -> Result<()> {
+    let from = e.body["from"].as_str().unwrap_or_default();
+    let reply = match e.body["media"]["id"].as_str() {
+        Some(id) => {
+            let file = cx.media().get(id).await?;
+            let rows = file.bytes.iter().filter(|b| **b == b'\n').count();
+            format!(
+                "{rows} lines from {} ({}), \"{}\"",
+                file.filename.as_deref().unwrap_or("a file"),
+                file.mimetype,
+                e.body["caption"].as_str().unwrap_or_default()
+            )
+        }
+        None => format!("no file: {}", e.body["text"].as_str().unwrap_or_default()),
+    };
+    cx.notify(
+        Notification::whatsapp(from)
+            .text(reply)
+            .idempotency_key(e.body["id"].as_str().unwrap_or_default()),
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn whatsapp_files_are_read_back_through_cx_media() {
+    let mut a = App::new("guests", "0.1.0");
+    a.event(&["message.received"], guest_list);
+    let t = TestApp::start(a).await;
+
+    // Larger than one read over the link, so it comes in parts.
+    let mut csv = b"name,cnic,phone\n".to_vec();
+    while csv.len() < 5 * 1024 * 1024 {
+        csv.extend_from_slice(b"Ali,35202-1234567-1,03001234567\n");
+    }
+    let lines = csv.iter().filter(|b| **b == b'\n').count();
+    let id = t.add_media("text/csv", Some("guests.csv"), &csv);
+    t.event(
+        "message.received",
+        json!({
+            "id": "m-1", "channel": "whatsapp", "from": "+923001234567", "type": "document",
+            "text": "Friday", "caption": "Friday",
+            "media": { "id": id, "mimetype": "text/csv", "filename": "guests.csv", "size": csv.len() },
+        }),
+    )
+    .await
+    .unwrap();
+    t.event(
+        "message.received",
+        json!({ "id": "m-2", "channel": "whatsapp", "from": "+923001234567", "type": "text",
+                "text": "hello", "caption": null, "media": null }),
+    )
+    .await
+    .unwrap();
+    let sent = t.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].channel.as_deref(), Some("whatsapp"));
+    assert_eq!(sent[0].to, "+923001234567");
+    assert_eq!(
+        sent[0].text.as_deref(),
+        Some(format!("{lines} lines from guests.csv (text/csv), \"Friday\"").as_str())
+    );
+    assert_eq!(sent[0].idempotency_key.as_deref(), Some("m-1"));
+    assert_eq!(sent[1].text.as_deref(), Some("no file: hello"));
+    let reads = t
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::MediaRead { .. }))
+        .count();
+    assert_eq!(reads, 3, "5 MiB in 2 MiB reads");
+
+    // A file the project doesn't have (another project's id, or one past its time) isn't found.
+    let err = t
+        .event(
+            "message.received",
+            json!({ "id": "m-3", "from": "+923001234567", "type": "document",
+                    "media": { "id": "00000000-0000-7000-8000-00000000ffff" } }),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.contains("no such file"), "{err}");
+    assert_eq!(t.sent().len(), 2);
+    t.close().await;
+}

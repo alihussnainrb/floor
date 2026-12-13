@@ -73,7 +73,7 @@ impl AuthState {
             secrets,
             issuer: issuer.trim_end_matches('/').to_owned(),
             send: match notify {
-                Some(n) => send::Sender::Notify(n),
+                Some(n) => send::Sender::Notify(Box::new(n)),
                 None => send::Sender::Log,
             },
             limits: Arc::default(),
