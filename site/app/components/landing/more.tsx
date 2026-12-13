@@ -1,4 +1,4 @@
-import { ArrowUp, ArrowUpRight } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, GitPullRequest } from 'lucide-react';
 import { FloorLogo } from '@/components/logo';
 import { REPO, SIGN_IN, START, services } from './data';
 
@@ -35,6 +35,10 @@ export function Footer() {
               <br />
               built with Rust and Postgres.
             </p>
+            <a className="f-contribute" href={REPO + '/pulls'}>
+              <GitPullRequest size={15} />
+              View pull requests <ArrowUpRight size={13} />
+            </a>
           </div>
           {Object.entries(links).map(([heading, list]) => (
             <div key={heading}>

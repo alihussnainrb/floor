@@ -1,7 +1,8 @@
 'use client';
 
-import { ArrowRight, Check, Copy, Terminal } from 'lucide-react';
+import { ArrowRight, Check, Copy, Terminal, Braces, CodeXml, Workflow } from 'lucide-react';
 import { useState } from 'react';
+import { Hardware } from './infrastructure';
 
 const installers = {
   'macOS / Linux': 'curl -fsSL https://usefloor.dev/install.sh | sh',
@@ -11,6 +12,7 @@ const installers = {
 const examples = [
   {
     label: 'CLI',
+    icon: Terminal,
     file: 'Terminal',
     snippet: [
       '# Check the installation',
@@ -25,6 +27,7 @@ const examples = [
   },
   {
     label: 'Rust',
+    icon: CodeXml,
     file: 'api/hello.rs',
     snippet: [
       'use floor::prelude::*;',
@@ -39,6 +42,7 @@ const examples = [
   },
   {
     label: 'TypeScript',
+    icon: Braces,
     file: 'web/src/app.ts',
     snippet: [
       "import { api } from './floor.gen'",
@@ -53,6 +57,7 @@ const examples = [
   },
   {
     label: 'MCP',
+    icon: Workflow,
     file: 'Terminal',
     snippet: [
       '# Connect Claude Code',
@@ -87,7 +92,9 @@ export function Developer() {
   const [status, setStatus] = useState('');
   const item = examples[index];
   const cli = index === 0;
-  const lines = cli ? [installers[platform], '', ...item.snippet] : item.snippet;
+  const copyLabel = cli ? 'Copy install command' : 'Copy code';
+  const shell = item.file === 'Terminal';
+  const lines = cli ? ['# Install the Floor CLI', installers[platform], '', ...item.snippet] : item.snippet;
 
   async function copy() {
     try {
@@ -102,12 +109,13 @@ export function Developer() {
     <section className="f-dev" id="developers">
       <div className="f-wrap f-section">
         <div className="f-dev-copy">
+          <Hardware part="terminal" />
           <h2 className="f-h2">
             From terminal <em>to production.</em>
           </h2>
           <p>
-            Write a Rust route and Floor generates a typed client for your frontend. Run locally, connect your
-            editor, and ship from the CLI.
+            Write a route in Rust and get a typed TypeScript client. Run your project locally, connect your
+            editor, and deploy with the CLI.
           </p>
           <a className="f-link" href="/docs/start/first-backend">
             Build your first backend <ArrowRight size={16} />
@@ -115,7 +123,7 @@ export function Developer() {
         </div>
         <div className="f-ide">
           <div className="f-tabs" role="group" aria-label="Code examples">
-            {examples.map(({ label }, i) => (
+            {examples.map(({ label, icon: Icon }, i) => (
               <button
                 type="button"
                 aria-pressed={index === i}
@@ -125,12 +133,17 @@ export function Developer() {
                   setStatus('');
                 }}
               >
+                <Icon size={16} />
                 {label}
               </button>
             ))}
           </div>
           <div className="f-file">
-            <Terminal size={17} />
+            <span className="f-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
             {cli ? (
               <div role="group" aria-label="CLI installer">
                 {(Object.keys(installers) as (keyof typeof installers)[]).map((os) => (
@@ -148,22 +161,22 @@ export function Developer() {
                 ))}
               </div>
             ) : (
-              item.file
+              <span className="f-filename">{item.file}</span>
             )}
-            <button
-              type="button"
-              className="f-copy"
-              onClick={copy}
-              aria-label={cli ? 'Copy install command' : 'Copy code'}
-            >
+            <button type="button" className="f-copy" onClick={copy} title={copyLabel} aria-label={copyLabel}>
               {status === 'Copied' ? <Check size={16} /> : <Copy size={16} />}
             </button>
           </div>
-          <pre>
+          <pre key={item.label + platform} data-shell={shell}>
             <code>
               {lines.map((line, i) => (
-                <span className="f-line" key={i}>
+                <span
+                  className="f-line"
+                  key={i}
+                  data-prefix={shell ? (line && !line.startsWith('#') ? '$' : '') : i + 1}
+                >
                   {highlight(line)}
+                  {shell && i === lines.length - 1 && <span className="f-caret" />}
                   {'\n'}
                 </span>
               ))}

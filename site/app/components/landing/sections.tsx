@@ -2,7 +2,7 @@ import { ArrowRight, ArrowUpRight, BookOpen, Cloud, Plus, Server } from 'lucide-
 import { REPO, START } from './data';
 
 import { Stack } from './stack';
-import { Infrastructure } from './infrastructure';
+import { Hardware } from './infrastructure';
 
 export function Hero() {
   return (
@@ -48,33 +48,32 @@ export function Hosting() {
   return (
     <section id="hosting" className="f-wrap f-section f-host">
       <h2 className="f-h2">
-        Choose where <em>to run.</em>
+        Run Floor <em>your way.</em>
       </h2>
       <div className="f-host-grid">
         <a href={START}>
-          <Infrastructure hosted />
+          <Hardware part="cloud" />
           <div>
             <h3>
               <Cloud />
               Hosted Floor
             </h3>
-            <p>
-              Start a project on our infrastructure. We run the servers and Postgres while you ship your app.
-            </p>
+            <p>Create a project and push your code. We run the servers and manage Postgres for you.</p>
             <span className="f-link">
               Request access <ArrowRight size={16} />
             </span>
           </div>
         </a>
         <a href="/docs/ship/self-host">
-          <Infrastructure />
+          <Hardware part="local" />
           <div>
             <h3>
               <Server />
               Self-hosted
             </h3>
             <p>
-              Keep your code and data on your own infrastructure. Run Floor on a Linux server with Postgres.
+              Run Floor on your own Linux server with Postgres. Keep your code and data on your
+              infrastructure.
             </p>
             <span className="f-link">
               Self-hosting guide <ArrowRight size={16} />
@@ -130,7 +129,8 @@ const answers = [
 export function Questions() {
   return (
     <section className="f-wrap f-section f-faq" id="faq">
-      <div>
+      <div className="f-faq-copy">
+        <Hardware part="question" />
         <h2 className="f-h2">
           Common <em>questions.</em>
         </h2>
@@ -143,7 +143,9 @@ export function Questions() {
           <details key={question}>
             <summary>
               {question}
-              <Plus size={19} />
+              <span>
+                <Plus size={18} />
+              </span>
             </summary>
             <p>{answer}</p>
           </details>
@@ -156,6 +158,7 @@ export function Questions() {
 export function Invite() {
   return (
     <section className="f-invite">
+      <Hardware part="core" />
       <h2 className="f-h2">
         Ship your <em>first backend.</em>
       </h2>

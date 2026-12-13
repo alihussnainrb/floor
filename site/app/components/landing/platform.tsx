@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import {
-  ArrowRight,
+  MousePointerClick,
+  ListFilter,
+  Search,
+  Send,
   ArrowUpRight,
   Check,
-  ChevronRight,
   CircleDashed,
   GitBranch,
   LoaderCircle,
@@ -13,6 +15,7 @@ import {
   Play,
   SquareTerminal,
 } from 'lucide-react';
+import { Hardware } from './infrastructure';
 import { extras, services } from './data';
 import './platform.css';
 
@@ -20,7 +23,7 @@ const examples = {
   Database: {
     title: 'Postgres',
     story:
-      'Give every project its own database and role. Keep migrations with your Rust code and check queries against the schema at build time.',
+      'Keep SQL migrations with your Rust code. Floor checks queries against your project’s schema at build time.',
     label: 'public.issues',
     columns: ['id', 'title', 'status'],
     rows: [
@@ -46,7 +49,7 @@ const examples = {
   Realtime: {
     title: 'Realtime',
     story:
-      'Publish changes from Rust to typed channels. Your TypeScript client knows what to expect and your permissions determine who receives it.',
+      'Publish updates from Rust to typed channels. Floor checks who can subscribe before delivering each event.',
     label: 'Channel activity',
     columns: ['Channel', 'Event', 'Time'],
     rows: [
@@ -72,15 +75,12 @@ const examples = {
   Deploys: {
     title: 'Deployments',
     story:
-      'Push to GitHub or run floor deploy. Floor applies migrations and checks the new release before switching traffic.',
-    label: '',
-    columns: [],
-    rows: [],
+      'Push to GitHub or run floor deploy. Floor applies migrations and checks the release before switching traffic.',
   },
   Devices: {
     title: 'Devices',
     story:
-      'Connect hardware over MQTT. Stream events, update settings, and send commands from the same backend that runs your app.',
+      'Connect hardware over MQTT. Stream readings and send commands from the same backend that runs your app.',
     label: 'Registered devices',
     columns: ['Device', 'Location', 'State'],
     rows: [
@@ -92,9 +92,9 @@ const examples = {
   },
 };
 
-const stages = ['Build backend', 'Run migrations', 'Check health', 'Switch traffic'];
+const stages = ['Build', 'Migrate', 'Health check', 'Go live'];
 const messages = ['Compiling orbit-api', 'Applying SQL migrations', 'GET /api/health', 'Routing requests'];
-const order = [services[4], services[0], services[1], services[2], services[3], services[5]];
+const order = [...services].sort((a, b) => Number(b.name === 'Deploys') - Number(a.name === 'Deploys'));
 
 function Release() {
   const [step, setStep] = useState(stages.length);
@@ -107,9 +107,10 @@ function Release() {
   }, [step, busy]);
 
   return (
-    <div className="f-release">
+    <div className="f-release" aria-busy={busy}>
       <div className="f-release-title">
         <div>
+          <Orbit size={18} />
           orbit-api <span>v1.{release}.0</span>
         </div>
         <button
@@ -141,87 +142,174 @@ function Release() {
         ))}
       </ol>
       <div className="f-output" role="status">
-        <SquareTerminal size={16} />
+        {busy ? <SquareTerminal size={15} /> : <span className="f-led" />}
         {busy ? messages[step] + '…' : 'v1.' + release + '.0 is live in production'}
       </div>
     </div>
   );
 }
 
+const filters = { Auth: 'Editor', Devices: 'Online', AI: 'Chat' };
+type TableName = Exclude<keyof typeof examples, 'Deploys'>;
+
+function Records({ name }: { name: TableName }) {
+  const { label, columns, rows } = examples[name];
+  const [query, setQuery] = useState('');
+  const [events, setEvents] = useState<string[][]>([]);
+  const filter = name === 'Database' || name === 'Realtime' ? undefined : filters[name];
+  const visible = [...events, ...rows]
+    .filter((row) => row.some((cell) => cell.toLowerCase().includes(query.trim().toLowerCase())))
+    .slice(0, 4);
+
+  function publish() {
+    setEvents((previous) => {
+      const last = (previous[0] ?? rows[0])[2];
+      const next = new Date('2000-01-01T' + last + 'Z');
+      next.setUTCSeconds(next.getUTCSeconds() + 1);
+      return [['issues', 'issue.updated', next.toISOString().slice(11, 19)], ...previous.slice(0, 3)];
+    });
+  }
+
+  return (
+    <div className="f-table">
+      <div className="f-release-title">
+        <div>{label}</div>
+        {name === 'Database' && (
+          <label className="f-query">
+            <Search size={14} />
+            <input
+              type="search"
+              aria-label="Filter rows"
+              placeholder="Filter rows"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+        )}
+        {name === 'Realtime' && (
+          <button type="button" onClick={publish}>
+            <Send size={13} />
+            Publish
+          </button>
+        )}
+        {filter && (
+          <button
+            type="button"
+            className="f-filter"
+            aria-pressed={!!query}
+            onClick={() => setQuery(query ? '' : filter)}
+          >
+            <ListFilter size={15} />
+            {filter === 'Editor' ? 'Editors' : filter} only
+          </button>
+        )}
+      </div>
+      <table aria-label={label}>
+        <thead>
+          <tr>
+            {columns.map((col) => (
+              <th key={col}>{col}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody aria-live="polite">
+          {visible.map((row, i) => (
+            <tr
+              key={row.join('-') + i}
+              className={name === 'Realtime' && i === 0 && events.length ? 'f-recent' : undefined}
+            >
+              {row.map((cell, j) => (
+                <td key={j}>
+                  {name === 'Auth' && j === 0 && (
+                    <span className="f-avatar" aria-hidden="true">
+                      {cell[0]}
+                    </span>
+                  )}
+                  {name === 'Devices' && j === 2 && (
+                    <span className="f-led" data-offline={cell === 'Offline'} />
+                  )}
+                  {name === 'AI' && j === 2 && (
+                    <span className="f-latency" style={{ width: parseFloat(cell) * 20 }} />
+                  )}
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+          {!visible.length && (
+            <tr>
+              <td colSpan={3}>No matching rows</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function Platform() {
-  const [current, setCurrent] = useState(0);
-  const service = order[current];
+  const [service, setService] = useState(order[0]);
   const example = examples[service.name];
+
   return (
     <section className="f-wrap f-section f-platform" id="platform">
-      <h2 className="f-h2">
-        Inside <em>a Floor project.</em>
-      </h2>
+      <div className="f-section-head">
+        <h2 className="f-h2">
+          Inside a <em>Floor project.</em>
+        </h2>
+        <span>
+          <MousePointerClick size={17} /> Interactive demo
+        </span>
+      </div>
       <div className="f-window">
-        <div className="f-toolbar">
-          <Orbit size={20} />
-          Orbit
-          <ChevronRight size={15} />
-          {service.name}
-          <span>
-            <GitBranch size={14} /> main
-          </span>
-          <small>Interactive demo</small>
+        <div className="f-options" role="group" aria-label="Explore platform services">
+          {order.map((item) => (
+            <button
+              type="button"
+              key={item.name}
+              aria-pressed={service === item}
+              onClick={() => setService(item)}
+            >
+              <item.icon size={18} />
+              {item.name}
+            </button>
+          ))}
         </div>
         <div className="f-console">
-          <div className="f-options" role="group" aria-label="Explore platform services">
-            {order.map(({ icon: Icon, name }, i) => (
-              <button key={name} aria-pressed={current === i} onClick={() => setCurrent(i)}>
-                <Icon size={17} />
-                {name}
-              </button>
-            ))}
+          <div className="f-visual">
+            <Hardware part={service.name.toLowerCase() as Lowercase<typeof service.name>} />
+            <div className="f-toolbar">
+              <Orbit size={16} />
+              Orbit{' '}
+              <span>
+                <GitBranch size={13} />
+                main
+              </span>
+            </div>
           </div>
           <div className="f-results">
-            <div hidden={service.name !== 'Deploys'}>
-              <Release />
+            <div className="f-explain" aria-live="polite">
+              <h3>{example.title}</h3>
+              <a className="f-link" href={service.href}>
+                Read guide <ArrowUpRight size={16} />
+              </a>
+              <p>{example.story}</p>
             </div>
-            {service.name !== 'Deploys' && (
-              <div className="f-table" key={service.name}>
-                <div>
-                  {example.label}
-                  <small>4 records</small>
-                </div>
-                <table>
-                  <thead>
-                    <tr>
-                      {example.columns.map((col) => (
-                        <th key={col}>{col}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {example.rows.map((row) => (
-                      <tr key={row[0]}>
-                        {row.map((cell, i) => (
-                          <td key={i}>{cell}</td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            <div className="f-example">
+              <div hidden={service.name !== 'Deploys'}>
+                <Release />
               </div>
-            )}
-          </div>
-          <div className="f-explain" aria-live="polite">
-            <service.icon size={27} />
-            <h3>{example.title}</h3>
-            <p>{example.story}</p>
-            <a className="f-link" href={service.href}>
-              Read the guide <ArrowRight size={15} />
-            </a>
+              {service.name !== 'Deploys' && <Records key={service.name} name={service.name} />}
+            </div>
           </div>
         </div>
       </div>
       <div className="f-more">
         {extras.map(({ name, icon: Icon, desc, href }) => (
-          <a href={href} key={name}>
-            <Icon size={21} />
+          <a key={name} href={href}>
+            <span className="f-service-icon">
+              <Icon size={21} />
+            </span>
             <div>
               {name}
               <span>{desc}</span>
