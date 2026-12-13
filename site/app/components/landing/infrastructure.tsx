@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import './infrastructure.css';
 
 // Traces share the perspective of the rendered base. Reuse the artwork in
 // each scene so switching services never has to start another WebGL context.
@@ -43,7 +44,8 @@ function Circuit() {
   );
 }
 
-type Part =
+export type Part =
+  | 'manual'
   | 'cloud'
   | 'local'
   | 'core'
@@ -66,6 +68,7 @@ export function Hardware({ part }: { part: Part }) {
         alt=""
         width={760}
         height={760}
+        loading={part === 'manual' ? 'eager' : 'lazy'}
         draggable={false}
       />
     </div>

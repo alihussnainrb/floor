@@ -122,7 +122,7 @@ export function Developer() {
           </a>
         </div>
         <div className="f-ide">
-          <div className="f-tabs" role="group" aria-label="Code examples">
+          <div className="f-tabs f-tab-strip" role="group" aria-label="Code examples">
             {examples.map(({ label, icon: Icon }, i) => (
               <button
                 type="button"
@@ -133,7 +133,7 @@ export function Developer() {
                   setStatus('');
                 }}
               >
-                <Icon size={16} />
+                <Icon size={18} />
                 {label}
               </button>
             ))}

@@ -262,7 +262,7 @@ export function Platform() {
         </span>
       </div>
       <div className="f-window">
-        <div className="f-options" role="group" aria-label="Explore platform services">
+        <div className="f-options f-tab-strip" role="group" aria-label="Explore platform services">
           {order.map((item) => (
             <button
               type="button"

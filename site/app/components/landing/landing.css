@@ -681,91 +681,10 @@ a:hover > .f-link svg {
     0 14px 32px -22px #0003;
   overflow: hidden;
 }
-.f-hardware {
-  --aura: #2676ff29;
-  --edge: #5f8bc960;
-  --pin: #3362a1;
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-}
-.dark .f-hardware {
-  --aura: #2363fb4a;
-  --edge: #679ffc50;
-  --pin: #8abeff;
-}
-.f-hardware:before,
-.f-hardware:after,
-.f-hardware img,
-.f-board-traces {
-  grid-area: 1/1;
-  position: absolute;
-}
-.f-hardware:before,
-.f-hardware:after {
-  content: '';
-  inset: 0;
-  z-index: -2;
-}
-.f-hardware:before {
-  background: radial-gradient(ellipse 46% 45% at 50% 55%, var(--aura) 0%, transparent 100%);
-}
-.f-hardware:after {
-  background:
-    linear-gradient(
-        26.565deg,
-        transparent calc(50% - 0.55px),
-        var(--edge) 50%,
-        transparent calc(50% + 0.55px)
-      )
-      center / 80px 40px,
-    linear-gradient(
-        -26.565deg,
-        transparent calc(50% - 0.55px),
-        var(--edge) 50%,
-        transparent calc(50% + 0.55px)
-      )
-      center / 80px 40px;
-  mask-image: radial-gradient(ellipse 59% 38% at center 62%, #0009, transparent);
-}
-.f-hardware img {
-  height: auto;
-  filter: drop-shadow(0 13px 11px #0011314d);
-  transition: transform 0.55s cubic-bezier(0.2, 0.72, 0.3, 1);
-}
-.f-board-traces {
-  width: 100%;
-  height: auto;
-  z-index: -1;
-  color: var(--edge);
-  mask-image: radial-gradient(ellipse 50% 46% at 50% 54%, #000 60%, transparent);
-}
-.f-board-traces circle {
-  fill: var(--pin);
-  filter: drop-shadow(0 0 5px #469dff);
-}
-.f-signal {
-  stroke: var(--pin);
-  stroke-width: 1.4;
-  stroke-dasharray: 8 110;
-  stroke-dashoffset: 10;
-  filter: drop-shadow(0 0 3px #468bff);
-}
 .f-console:has(:not([hidden]) > .f-release[aria-busy='true']) .f-signal,
 .f-host-grid > a:is(:hover, :focus-visible) .f-signal,
 .f-invite:hover .f-signal {
   animation: f-pulse 1.5s ease-in-out 2;
-}
-@keyframes f-pulse {
-  from {
-    stroke-dashoffset: 10;
-  }
-  to {
-    stroke-dashoffset: -104;
-  }
 }
 .f-window:has(.f-options :focus) .f-signal {
   animation: f-pulse 1.4s ease-out;
@@ -785,8 +704,37 @@ a:hover > .f-link svg {
   transform: translateY(-7px);
 }
 
-.f-options button[aria-pressed='true']:after,
-.f-tabs button[aria-pressed='true']:after {
+:where(.f-tab-strip) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--faint) 26%, transparent);
+}
+:where(.f-tab-strip) button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  position: relative;
+  color: var(--soft);
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 520;
+  letter-spacing: -0.012em;
+  padding-block: 22px;
+  outline-offset: -4px;
+}
+.f-tab-strip button + button {
+  border-left: 1px solid var(--line);
+}
+.f-tab-strip button:is(:hover, [aria-pressed='true']) {
+  color: var(--ink);
+  background: linear-gradient(transparent, #5185ff11);
+}
+.f-tab-strip button[aria-pressed='true'] svg {
+  color: var(--floor-accent);
+}
+.f-tab-strip button[aria-pressed='true']:after {
   content: '';
   position: absolute;
   inset: auto 0 -1px;
@@ -843,6 +791,13 @@ a:hover > .f-link svg {
   color: var(--floor-accent);
 }
 .f-ide {
+  --soft: #afb6c5;
+  --ink: #f7faff;
+  --line: #ffffff21;
+  --faint: #232731;
+  --floor-accent: #96c1ff;
+  container-type: inline-size;
+  overflow: hidden;
   --gutter-code: clamp(17px, 2vw, 31px);
   min-width: 0;
   background: linear-gradient(142deg, #171a22, #0f1117 46%, #0b0f18);
@@ -869,45 +824,23 @@ a:hover > .f-link svg {
   background: radial-gradient(#719cfa36 0.85px, transparent 1px) center/16px 16px;
   mask-image: radial-gradient(ellipse 56% 61% at 57% 50%, black 21%, transparent);
 }
-.f-ide:before {
-  content: '';
-  position: absolute;
-  inset: -1px 24% auto 9%;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, #97c5ff, transparent);
-  box-shadow: 0 0 20px #6fa6ff7a;
-}
-.f-tabs,
 .f-file,
 .f-file > div,
 .f-code-foot,
 .f-code-foot a,
-.f-tabs button,
 .f-dots,
 .f-copy {
   display: flex;
   align-items: center;
 }
-.f-tabs {
-  border-bottom: 1px solid #ffffff19;
-  padding-inline: 11px;
-  background: #ffffff03;
+@container (max-width: 500px) {
+  .f-tabs button {
+    flex-direction: column;
+    font-size: clamp(11px, 3.6cqw, 13px);
+    gap: 5px;
+    padding-block: 12px;
+  }
 }
-.f-tabs button {
-  position: relative;
-  justify-content: center;
-  font-weight: 520;
-  flex: 1;
-  padding: 19px 2px;
-  gap: 8px;
-  font-size: 14px;
-  color: #a4acbc;
-}
-.f-tabs button:is(:hover, [aria-pressed='true']) {
-  color: #f7faff;
-  background: linear-gradient(transparent, #5185ff11);
-}
-.f-tabs button[aria-pressed='true'] svg,
 .f-keyword,
 .f-code-foot a {
   color: #96c1ff;
@@ -1305,20 +1238,6 @@ a:hover > .f-link svg {
   }
   .f-line {
     padding-left: 17px;
-  }
-  .f-tabs {
-    padding-inline: 0;
-  }
-  .f-tabs button {
-    font-size: 13px;
-    padding: 15px 0;
-    gap: 4px;
-  }
-  .f-tabs button svg {
-    display: none;
-  }
-  .f-tabs button:nth-child(3) {
-    flex: 1.5;
   }
   .f-file {
     gap: 10px;

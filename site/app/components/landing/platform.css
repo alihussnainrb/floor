@@ -4,7 +4,6 @@
 .f-explain,
 .f-release-title > div,
 .f-section-head > span,
-.f-options button,
 .f-toolbar,
 .f-toolbar span,
 .f-release-title button,
@@ -25,30 +24,6 @@
   align-self: flex-end;
   margin-bottom: 6px;
 }
-.f-options {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--faint) 26%, transparent);
-}
-.f-options button {
-  position: relative;
-  color: var(--soft);
-  justify-content: center;
-  font-size: 15px;
-  font-weight: 520;
-  letter-spacing: -0.012em;
-  padding-block: 22px;
-  outline-offset: -4px;
-}
-.f-options button + button {
-  border-left: 1px solid var(--line);
-}
-.f-options button:is(:hover, [aria-pressed='true']) {
-  color: var(--ink);
-  background: linear-gradient(transparent, #5185ff11);
-}
-.f-options button[aria-pressed='true'] svg,
 .f-toolbar > svg {
   color: var(--floor-accent);
 }
@@ -421,6 +396,7 @@
 }
 @media (max-width: 700px) {
   .f-options {
+    grid-auto-flow: row;
     grid-template-columns: repeat(3, 1fr);
   }
   .f-options button {
