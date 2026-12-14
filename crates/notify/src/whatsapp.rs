@@ -269,22 +269,33 @@ enum Unseen<'a> {
 /// Meta answers "does not exist, cannot be loaded due to missing permissions" (code 100) or a
 /// permission error (10, 200, 3) both for a wrong id and for a token that can't see it: say which
 /// setting it was about and what to check, with Meta's own words after it.
+///
+/// Meta is splitting the WhatsApp Business Account in two: a Messaging account (templates,
+/// billing, webhooks), which keeps the old WABA id, and a WhatsApp account per phone number.
+/// The Messaging account id is the one the API takes; a WhatsApp account's id there answers
+/// "This API is not supported for this WhatsApp Business Account".
 fn unseen(e: GraphError, what: &Unseen) -> GraphError {
     if !matches!(e.status, Some(400..=499)) || !matches!(e.code, Some(100 | 10 | 200 | 3)) {
         return e;
     }
     let message = match what {
+        Unseen::Account(id) if e.message.contains("not supported") => format!(
+            "{id} looks like a WhatsApp account's ID, not the business account's. Use the \
+             Messaging account ID that the app's WhatsApp › API Setup shows next to the phone \
+             number ID: it is the WhatsApp Business Account ID (Business Settings › Accounts › \
+             Messaging accounts)"
+        ),
         Unseen::Number(id) => format!(
             "Meta won't show phone number ID {id} to this token. Check that it's the Phone \
              number ID from the app's WhatsApp › API Setup (not the phone number itself), and \
              that the token's system user has this WhatsApp account assigned"
         ),
         Unseen::Account(id) => format!(
-            "Meta won't show WhatsApp Business Account {id} to this token. Check that it's the \
-             WhatsApp Business Account ID: the waba_id=… in WhatsApp Manager's address (API \
-             Setup's \"Messaging account ID\" can be a different ID). Then check that the \
-             system user has this WhatsApp account assigned, with full control, and that the \
-             token has whatsapp_business_management"
+            "Meta won't show business account {id} to this token. Check that it's the \
+             Messaging account ID that the app's WhatsApp › API Setup shows next to the phone \
+             number ID. Then check that the system user has that Messaging account assigned \
+             (Business Settings › Accounts › Messaging accounts), with full control, and that \
+             the token has whatsapp_business_management"
         ),
     };
     GraphError {
