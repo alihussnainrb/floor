@@ -477,8 +477,8 @@ impl Default for MqttSection {
     }
 }
 
-/// Messaging: Floor's SMTP relay (its own email and projects' built-in email), Expo, and the
-/// OpenWA service projects link their WhatsApp numbers through.
+/// Messaging: Floor's SMTP relay (its own email and projects' built-in email), Expo, and where
+/// Meta's Graph API is for projects' WhatsApp numbers.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct NotifyConfig {
@@ -498,26 +498,36 @@ pub struct NotifyConfig {
     pub builtin_monthly: i64,
     /// Floor's own Expo access, for projects without an Expo provider; unset: projects add one.
     pub push: Option<PushConfig>,
-    /// WhatsApp through the OpenWA sidecar; unset turns WhatsApp off.
+    /// WhatsApp through Meta's Cloud API: where Graph is, and the files kept from messages.
     pub whatsapp: Option<WhatsappConfig>,
 }
 
+/// WhatsApp through Meta's Cloud API. Every setting has a default, so the section is optional;
+/// keys left from the OpenWA days (`openwa_url`, `api_key`, `webhook_secret`, `callback_url`)
+/// are ignored.
 #[derive(Debug, Deserialize)]
+#[serde(default)]
 pub struct WhatsappConfig {
-    /// OpenWA's API, e.g. `http://openwa:2785`.
-    pub openwa_url: String,
-    pub api_key: Redacted,
-    /// Signs OpenWA's webhooks to floord; 16 characters or more.
-    pub webhook_secret: Redacted,
-    /// floord's events URL as OpenWA reaches it, e.g. `http://floord:8080/v1/whatsapp/openwa-events`.
-    pub callback_url: String,
+    /// Meta's Graph API (default `https://graph.facebook.com`).
+    pub graph_url: String,
+    /// The Graph API version Floor calls (default `v26.0`).
+    pub graph_version: String,
     /// The largest image or document Floor keeps from a message that comes in (default 16 MiB).
     /// A larger one still arrives as `message.received`, with `media.error = "too_large"`.
-    #[serde(default = "default_media_max_bytes")]
     pub media_max_bytes: u64,
     /// Days a kept file stays before Floor deletes it (default 30).
-    #[serde(default = "default_media_keep_days")]
     pub media_keep_days: i32,
+}
+
+impl Default for WhatsappConfig {
+    fn default() -> Self {
+        Self {
+            graph_url: "https://graph.facebook.com".into(),
+            graph_version: "v26.0".into(),
+            media_max_bytes: default_media_max_bytes(),
+            media_keep_days: default_media_keep_days(),
+        }
+    }
 }
 
 fn default_media_max_bytes() -> u64 {

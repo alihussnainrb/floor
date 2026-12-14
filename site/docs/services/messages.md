@@ -11,7 +11,7 @@ Floor sends every message for the product: it fills the template, queues the mes
 |---|---|---|
 | Email | the project's email provider: SMTP, Resend, Amazon SES or Postmark. Without one, Floor's built-in email, for getting started | an address |
 | SMS | the project's SMS provider: Twilio, Vonage, or its own HTTPS endpoint | a phone number with its country code, `+923001234567` |
-| WhatsApp | the project's WhatsApp numbers, linked to Floor through OpenWA | a phone number in any common form; local Pakistani numbers get +92 |
+| WhatsApp | the project's numbers on Meta's WhatsApp Business Cloud API | a phone number in any common form; local Pakistani numbers get +92 |
 | Push | Expo, Firebase Cloud Messaging or Apple, by the kind of each device's token | `user:<id>`, or one device's push token |
 
 ## 1. Add the project's providers
@@ -41,7 +41,7 @@ A new provider becomes the channel's main if it has none, else its backup if it 
 | `postmark` | `from_email`, `from_name`, `reply_to`, `message_stream` | `server_token` |
 | `twilio` | `account_sid`, and `from` (a Twilio number) or `messaging_service_sid` | `auth_token` |
 | `vonage` | `api_key`, `from` | `api_secret` |
-| `openwa` | `purpose`; `session` to keep a phone OpenWA already has linked (see [WhatsApp numbers](#whatsapp-numbers)) | |
+| `whatsapp_cloud` | `phone_number_id`, `waba_id`, `verify_token` (made for you if left out), `purpose` (see [WhatsApp numbers](#whatsapp-numbers)) | `access_token`: a system user's permanent token; `app_secret` |
 | `webhook` | `url` (HTTPS) | `signing_secret` |
 | `expo` | | `access_token`, only with Expo's enhanced push security on |
 | `fcm` | (read from the key) | `service_account`: the service account's JSON key |
@@ -187,27 +187,44 @@ Each change is also posted to the project's webhooks as `message.status`.
 
 ## WhatsApp numbers
 
-Each WhatsApp number is a provider of the project (`openwa`), linked to Floor through OpenWA, an unofficial client: WhatsApp can restrict a number that uses it. Use dedicated SIMs, message people who expect it, and keep a backup number. The Floor operator must have OpenWA set up (`[notify.whatsapp]`); without it, adding a number is refused.
+Each WhatsApp number is a provider of the project (`whatsapp_cloud`): a number on Meta's WhatsApp Business Cloud API, which Floor calls directly. Set it up at Meta first:
+
+1. In [Meta for Developers](https://developers.facebook.com), create a **Business** app linked to your Meta business portfolio and add the **WhatsApp** product.
+2. In WhatsApp Manager, add and verify the number (a number still on the WhatsApp app has to be deleted there first), and set its display name.
+3. From the app's **WhatsApp › API Setup**, copy the **Phone number ID** and the **WhatsApp Business Account ID**.
+4. In Business Settings › **System users**, add a system user, assign it the app and the WhatsApp account, and generate a token that **never expires** with `whatsapp_business_messaging` and `whatsapp_business_management`.
+5. Copy the **App secret** from App settings › Basic.
+6. Add the number in the console (**Messages → Providers → WhatsApp → Add**) or with the CLI. Floor checks the token with Meta before saving, and shows the number's **callback URL** and **verify token**.
+7. In the app's **WhatsApp › Configuration**, edit the webhook: paste the callback URL and verify token, **Verify and save**, then subscribe to the **`messages`** field.
+8. In WhatsApp Manager › **Message templates**, create the templates you send outside the 24-hour window, and wait for Meta to approve them.
 
 ```bash
-floor providers add sl openwa --name "Gate desk" --set "purpose=Guest invites and replies"
-floor providers whatsapp link sl <id>                     # saves the QR code to whatsapp-qr.png
-floor providers whatsapp link sl <id> --phone "+92 345 5550977"   # or a pairing code instead
-floor providers whatsapp warmup sl <id> --start midnight
-floor providers whatsapp show sl <id>
+floor providers add sl whatsapp_cloud --name "Gate desk" \
+  --set phone_number_id=106540352242922 --set waba_id=102290129340398 \
+  --secret access_token --secret app_secret     # asked for, or read from stdin
+floor providers whatsapp show sl <id>           # state, callback URL and verify token
+floor providers whatsapp check sl <id>          # ask Meta again now
 ```
 
-Scan the QR code from WhatsApp › Settings › Linked devices › Link a device, or type the pairing code there. A phone that OpenWA already has linked can be kept without scanning again: add the number with `--set session=<OpenWA session id>`.
+The callback URL is `https://<your Floor>/v1/whatsapp/webhook/<provider id>`. Floor answers Meta's verification with the verify token, and drops any webhook whose `X-Hub-Signature-256` doesn't match the app secret.
 
-What Floor enforces for each number, which shapes how fast messages go out:
+**Text or a template.** Meta delivers free text only to someone who messaged the number in the last 24 hours. Outside that window, send a template approved in WhatsApp Manager, by its name and language, with its variables:
 
-- **Warm-up.** A new number's daily cap rises over 14 days from 20 to its full cap (1,000 by default; `floor providers whatsapp limits sl <id> --cap …`). Extra messages wait for the next day. `skip-warmup` lifts the cap at once, at the risk of a ban.
-- **Pacing.** 4 to 10 seconds, at random, between two sends.
-- **Quiet hours** (on by default). Sends only between 08:00 and 22:00 Pakistan time.
-- **Failure guard** (on by default). The number pauses when more than 2% of a day's sends fail.
-- **Failover.** Messages go through the main number; the backup is used only when the main can't send (disconnected, paused, out of today's cap or in quiet hours).
+```rust
+cx.notify(
+    Notification::whatsapp("+92 300 1234567")
+        .template("guest_alert")            // as approved in WhatsApp Manager
+        .lang("en")
+        .var("1", "Gate 2")
+        .var("2", "Imran"),
+).await?;
+```
 
-If a phone drops off, Floor reconnects it on its own five times, then shows it as disconnected (`floor providers whatsapp reconnect sl <id>`). If WhatsApp unlinks it, link it again with `relink`.
+Variables named `1`, `2`, … are sent in order; other names are sent as named parameters. Free text sent outside the window fails, and the message's error says to send a template instead.
+
+- **Statuses.** `sent` when Meta takes it, then `delivered` and `read` from Meta's status webhooks, or `failed` with a sentence about Meta's error.
+- **Retries.** Meta being unreachable, rate limits and Meta's temporary errors are retried for about four hours, through the backup number when there is one. Other errors fail at once.
+- **The number's state.** The console shows it as Meta does (connected, setup not finished, flagged, restricted, or can't reach Meta), with its quality rating, and checks it every 30 minutes.
 
 ## WhatsApp: replies and files
 

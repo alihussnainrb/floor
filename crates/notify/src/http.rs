@@ -9,9 +9,8 @@ use axum::{Extension, Json, Router};
 use floor::api::{
     AddSuppression, CreateEmailDomain, CreateEmailSender, EmailDomain, EmailOverview, EmailSender,
     Message, MessageDetail, MessageMedia, MessageProvider, MessageStats, MessagingOverview,
-    NumberLink, PairingCode, PauseNumber, PushToken, PutProvider, PutTemplate, RegisterPushToken,
-    RequestPairingCode, SendMessage, StartWarmup, Suppression, Template, TestProvider,
-    TestTemplate, UpdateWhatsappNumber, WhatsappNumber,
+    PushToken, PutProvider, PutTemplate, RegisterPushToken, SendMessage, Suppression, Template,
+    TestProvider, TestTemplate, WhatsappNumber,
 };
 use floor_core::Result;
 use floor_identity::Principal;
@@ -20,11 +19,15 @@ use uuid::Uuid;
 
 use crate::{NotifyState, email, media, messages, providers, push, templates, whatsapp};
 
-/// OpenWA's events. No bearer token: the HMAC signature is the check, so floord merges this
-/// outside the auth layers.
+/// Meta's WhatsApp webhook, one URL per number. No bearer token: the GET challenge checks the
+/// number's verify token and each POST its `X-Hub-Signature-256` (the Meta app's secret), so
+/// floord merges this outside the auth layers.
 pub fn public_router(state: NotifyState) -> Router {
     Router::new()
-        .route("/whatsapp/openwa-events", post(openwa_events))
+        .route(
+            "/whatsapp/webhook/{id}",
+            get(whatsapp_challenge).post(whatsapp_webhook),
+        )
         .with_state(state)
 }
 
@@ -76,35 +79,11 @@ pub fn project_router(state: NotifyState) -> Router {
         )
         .route(
             "/projects/{slug}/messaging/providers/{id}/whatsapp",
-            get(get_number).patch(update_number),
+            get(get_number),
         )
         .route(
-            "/projects/{slug}/messaging/providers/{id}/whatsapp/link",
-            get(link_number),
-        )
-        .route(
-            "/projects/{slug}/messaging/providers/{id}/whatsapp/pairing-code",
-            post(pairing_code),
-        )
-        .route(
-            "/projects/{slug}/messaging/providers/{id}/whatsapp/relink",
-            post(relink_number),
-        )
-        .route(
-            "/projects/{slug}/messaging/providers/{id}/whatsapp/reconnect",
-            post(reconnect_number),
-        )
-        .route(
-            "/projects/{slug}/messaging/providers/{id}/whatsapp/warmup",
-            post(start_warmup),
-        )
-        .route(
-            "/projects/{slug}/messaging/providers/{id}/whatsapp/skip-warmup",
-            post(skip_warmup),
-        )
-        .route(
-            "/projects/{slug}/messaging/providers/{id}/whatsapp/pause",
-            post(pause_number),
+            "/projects/{slug}/messaging/providers/{id}/whatsapp/check",
+            post(check_number),
         )
         .route("/projects/{slug}/messaging/media/{id}", get(media_bytes))
         .route(
@@ -431,72 +410,11 @@ async fn get_number(
     Ok(Json(whatsapp::get(&s, &slug, id).await?))
 }
 
-async fn update_number(
-    State(s): State<NotifyState>,
-    Path((slug, id)): Path<(String, Uuid)>,
-    Json(body): Json<UpdateWhatsappNumber>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::update(&s, &slug, id, body).await?))
-}
-
-async fn link_number(
-    State(s): State<NotifyState>,
-    Path((slug, id)): Path<(String, Uuid)>,
-) -> Result<Json<NumberLink>> {
-    Ok(Json(whatsapp::link(&s, &slug, id).await?))
-}
-
-async fn pairing_code(
-    State(s): State<NotifyState>,
-    Path((slug, id)): Path<(String, Uuid)>,
-    Json(body): Json<RequestPairingCode>,
-) -> Result<Json<PairingCode>> {
-    Ok(Json(PairingCode {
-        code: whatsapp::pairing_code(&s, &slug, id, &body.phone).await?,
-    }))
-}
-
-async fn relink_number(
+async fn check_number(
     State(s): State<NotifyState>,
     Path((slug, id)): Path<(String, Uuid)>,
 ) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::relink(&s, &slug, id).await?))
-}
-
-async fn reconnect_number(
-    State(s): State<NotifyState>,
-    Path((slug, id)): Path<(String, Uuid)>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::reconnect(&s, &slug, id).await?))
-}
-
-async fn start_warmup(
-    State(s): State<NotifyState>,
-    Path((slug, id)): Path<(String, Uuid)>,
-    Json(body): Json<StartWarmup>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(whatsapp::start_warmup(&s, &slug, id, body).await?))
-}
-
-async fn skip_warmup(
-    State(s): State<NotifyState>,
-    Extension(p): Extension<Principal>,
-    Path((slug, id)): Path<(String, Uuid)>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(
-        whatsapp::skip_warmup(&s, &slug, id, &p.actor()).await?,
-    ))
-}
-
-async fn pause_number(
-    State(s): State<NotifyState>,
-    Extension(p): Extension<Principal>,
-    Path((slug, id)): Path<(String, Uuid)>,
-    Json(body): Json<PauseNumber>,
-) -> Result<Json<WhatsappNumber>> {
-    Ok(Json(
-        whatsapp::pause(&s, &slug, id, body.paused, &p.actor()).await?,
-    ))
+    Ok(Json(whatsapp::check_now(&s, &slug, id).await?))
 }
 
 async fn media_info(
@@ -562,14 +480,46 @@ fn content_disposition(filename: Option<&str>, id: Uuid) -> String {
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
-async fn openwa_events(
+#[derive(Deserialize)]
+struct Challenge {
+    #[serde(rename = "hub.mode")]
+    mode: Option<String>,
+    #[serde(rename = "hub.verify_token")]
+    verify_token: Option<String>,
+    #[serde(rename = "hub.challenge")]
+    challenge: Option<String>,
+}
+
+/// Meta's check when the callback URL is saved: the challenge back, as plain text.
+async fn whatsapp_challenge(
     State(s): State<NotifyState>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<Challenge>,
+) -> Result<Response> {
+    let body = whatsapp::challenge(
+        &s,
+        id,
+        q.mode.as_deref(),
+        q.verify_token.as_deref(),
+        q.challenge.as_deref(),
+    )
+    .await?;
+    Ok((
+        [(header::CONTENT_TYPE, HeaderValue::from_static("text/plain"))],
+        body,
+    )
+        .into_response())
+}
+
+async fn whatsapp_webhook(
+    State(s): State<NotifyState>,
+    Path(id): Path<Uuid>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode> {
     let sig = headers
-        .get("x-openwa-signature")
+        .get("x-hub-signature-256")
         .and_then(|v| v.to_str().ok());
-    whatsapp::openwa_event(&s, sig, &body).await?;
-    Ok(StatusCode::NO_CONTENT)
+    whatsapp::webhook(&s, id, sig, &body).await?;
+    Ok(StatusCode::OK)
 }

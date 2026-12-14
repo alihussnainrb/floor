@@ -152,30 +152,26 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         })?,
         None => notify,
     };
-    let notify = match &cfg.notify.whatsapp {
-        Some(w) => {
-            anyhow::ensure!(
-                (1..=100 * 1024 * 1024).contains(&w.media_max_bytes),
-                "notify.whatsapp.media_max_bytes is between 1 byte and 100 MiB (files are kept in Postgres)"
-            );
-            anyhow::ensure!(
-                (1..=365).contains(&w.media_keep_days),
-                "notify.whatsapp.media_keep_days is between 1 and 365"
-            );
-            notify
-                .with_whatsapp(floor_notify::WhatsappConfig {
-                    openwa_url: w.openwa_url.clone(),
-                    api_key: w.api_key.expose().to_owned(),
-                    webhook_secret: w.webhook_secret.expose().to_owned(),
-                    callback_url: w.callback_url.clone(),
-                })?
-                .with_media_limits(floor_notify::MediaLimits {
-                    max_bytes: w.media_max_bytes,
-                    keep_days: w.media_keep_days,
-                })
-        }
-        None => notify,
-    };
+    let default_wa = config::WhatsappConfig::default();
+    let wa = cfg.notify.whatsapp.as_ref().unwrap_or(&default_wa);
+    anyhow::ensure!(
+        (1..=100 * 1024 * 1024).contains(&wa.media_max_bytes),
+        "notify.whatsapp.media_max_bytes is between 1 byte and 100 MiB (files are kept in Postgres)"
+    );
+    anyhow::ensure!(
+        (1..=365).contains(&wa.media_keep_days),
+        "notify.whatsapp.media_keep_days is between 1 and 365"
+    );
+    let notify = notify
+        .with_whatsapp(floor_notify::WhatsappConfig {
+            graph_url: wa.graph_url.clone(),
+            graph_version: wa.graph_version.clone(),
+            public_url: cfg.server.public_url.clone(),
+        })
+        .with_media_limits(floor_notify::MediaLimits {
+            max_bytes: wa.media_max_bytes,
+            keep_days: wa.media_keep_days,
+        });
     notify.spawn_workers();
     // Operators' other ways in: passkeys, links by email (sent through notify), GitHub.
     let identity = identity

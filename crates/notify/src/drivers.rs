@@ -934,8 +934,8 @@ pub(crate) async fn check(s: &NotifyState, p: &Provider) -> std::result::Result<
             forget(s, p.id);
             apns_token(s, p).map(|_| ()).map_err(why)
         }
-        // Nothing to ask without sending: the test send tells.
-        ProviderKind::Openwa => crate::whatsapp::check(s, p.id).await,
+        // What Meta says about the number, with the token.
+        ProviderKind::WhatsappCloud => crate::whatsapp::refresh(s, p).await,
         ProviderKind::Webhook | ProviderKind::Expo => Ok(()),
     }
 }

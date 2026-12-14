@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ProviderLogo } from '@/components/messaging/ProviderLogo'
-import { NumberBadge, WhatsappOff, WhatsappPanel } from '@/components/messaging/whatsapp'
+import { NumberBadge, numberLabel, WhatsappPanel } from '@/components/messaging/whatsapp'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { SecretOnce } from '@/components/SecretOnce'
 import { Alert } from '@/components/ui/alert'
@@ -24,7 +24,7 @@ import {
 } from '@/lib/api'
 import { FLOOR_DOCS } from '@/lib/floor'
 import { paths } from '@/lib/paths'
-import { CHANNELS, formatPhone, isKind, KINDS, kindsOf, newSigningSecret, type Setting } from '@/lib/providers'
+import { CHANNELS, isKind, KINDS, kindsOf, newSigningSecret, type Setting } from '@/lib/providers'
 import { keys, useAddProvider, useMessaging, useRemoveProvider, useUpdateProvider, useWhatsappNumber } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn } from '@/lib/utils'
@@ -44,7 +44,6 @@ export function ProviderNew() {
   const [params] = useSearchParams()
   const only = params.get('channel')
   const channels = CHANNELS.filter((c) => !only || c.channel === only)
-  const messaging = useMessaging(slug)
   return (
     <>
       <Back slug={slug} />
@@ -57,31 +56,27 @@ export function ProviderNew() {
           <h2 id={`pn-${c.channel}`} className="m-0 text-[13px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
             {c.title}
           </h2>
-          {c.channel === 'whatsapp' && messaging.data && !messaging.data.whatsapp ? (
-            <WhatsappOff />
-          ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
-              {kindsOf(c.channel).map((k) => (
-                <Link
-                  key={k}
-                  to={paths.providerAdd(slug, k)}
-                  className="group flex items-start gap-3.5 rounded-2xl border border-border bg-card p-4 text-inherit no-underline transition-colors hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] hover:bg-inner focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  <ProviderLogo kind={k} size="lg" />
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex items-center justify-between gap-2 text-[15px] font-medium text-heading">
-                      {KINDS[k].label}
-                      <ArrowRightIcon
-                        className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-                        aria-hidden="true"
-                      />
-                    </span>
-                    <span className="text-[14px] leading-snug text-subtle">{KINDS[k].blurb}</span>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
+            {kindsOf(c.channel).map((k) => (
+              <Link
+                key={k}
+                to={paths.providerAdd(slug, k)}
+                className="group flex items-start gap-3.5 rounded-2xl border border-border bg-card p-4 text-inherit no-underline transition-colors hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] hover:bg-inner focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                <ProviderLogo kind={k} size="lg" />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex items-center justify-between gap-2 text-[15px] font-medium text-heading">
+                    {KINDS[k].label}
+                    <ArrowRightIcon
+                      className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                      aria-hidden="true"
+                    />
                   </span>
-                </Link>
-              ))}
-            </div>
-          )}
+                  <span className="text-[14px] leading-snug text-subtle">{KINDS[k].blurb}</span>
+                </span>
+              </Link>
+            ))}
+          </div>
         </section>
       ))}
     </>
@@ -180,8 +175,8 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
   const update = useUpdateProvider()
   const remove = useRemoveProvider()
   const spec = KINDS[kind]
-  const whatsapp = kind === 'openwa'
-  // A WhatsApp number's state, polled while its page is open.
+  const whatsapp = kind === 'whatsapp_cloud'
+  // A WhatsApp number's state at Meta, refreshed while its page is open.
   const live = useWhatsappNumber(slug, editing?.id ?? '', whatsapp && !!editing)
   const number = live.data ?? editing?.whatsapp ?? undefined
   const [advanced, setAdvanced] = useState(false)
@@ -218,7 +213,7 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
     const secrets: Record<string, string> = {}
     for (const s of spec.settings) {
       const v = values[s.name]?.trim()
-      // What's set once (a number's OpenWA session) stays as it is.
+      // What's set once (a number's webhook verify token) stays as it is.
       if (!v || (editing && s.advanced)) continue
       if (s.secret) secrets[s.name] = values[s.name]
       else settings[s.name] = s.number ? Number(v) : v
@@ -235,7 +230,7 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
     ).catch(() => null)
     if (!p) return
     if (!editing && whatsapp) {
-      // Straight on to linking the phone, on the number's own page.
+      // Straight on to the number's own page: its callback URL and verify token for Meta.
       qc.setQueryData<MessagingOverview>(keys.providers(slug), (o) => (o ? { ...o, providers: [...o.providers, p] } : o))
       navigate(paths.provider(slug, p.id), { replace: true })
       return
@@ -280,7 +275,7 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
         description={
           editing && number ? (
             <span className="flex flex-wrap items-center gap-2">
-              <span className="font-mono">{formatPhone(number.phone) ?? 'Not linked yet'}</span>
+              <span className="font-mono">{numberLabel(number)}</span>
               <span aria-hidden="true">·</span>
               <NumberBadge n={number} />
             </span>
@@ -393,7 +388,7 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
                     : kind === 'webhook'
                       ? 'Add endpoint'
                       : whatsapp
-                        ? 'Add and link the phone'
+                        ? 'Check with Meta and add'
                         : `Add ${spec.label}`}
               </Button>
             </div>
@@ -424,10 +419,10 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
           {spec.risk ? <Alert tone="warning">{spec.risk}</Alert> : null}
           {whatsapp ? (
             <p className="m-0 rounded-2xl border border-border bg-card px-4 py-3.5 text-[14px] text-subtle">
-              Replies to the number show in the message log and reach the product as{' '}
-              <span className="font-mono">message.received</span> webhooks.{' '}
-              <a href={`${FLOOR_DOCS}/services/messages`} target="_blank" rel="noopener" className="font-medium">
-                How sending works
+              The token and app secret are encrypted with Floor&apos;s master key and never shown again. Replies to the number
+              show in the message log and reach the product as <span className="font-mono">message.received</span> webhooks.{' '}
+              <a href={`${FLOOR_DOCS}/services/messages#whatsapp-numbers`} target="_blank" rel="noopener" className="font-medium">
+                Setting up a number
               </a>
             </p>
           ) : (
@@ -449,7 +444,7 @@ function Form({ slug, kind, editing, providers }: { slug: string; kind: Provider
           open={removing}
           onOpenChange={setRemoving}
           title={`Remove ${editing.name}?`}
-          description="Floor logs the phone out of WhatsApp and stops using the number. Its messages stay in the log."
+          description="Floor stops sending from the number and ignores its webhooks. The number stays yours at Meta; its messages and files stay in the log."
           confirmLabel="Remove number"
           onConfirm={async () => {
             await remove.mutateAsync({ slug, id: editing.id })
@@ -483,15 +478,6 @@ export function ProviderForm() {
       <>
         <Back slug={slug} />
         <p className="m-0 text-subtle">Floor doesn&apos;t know that service.</p>
-      </>
-    )
-  }
-  if (k === 'openwa' && !editing && !q.data.whatsapp) {
-    return (
-      <>
-        <Back slug={slug} />
-        <PageHeader title="Add a WhatsApp number" leading={<ProviderLogo kind={k} size="lg" />} />
-        <WhatsappOff />
       </>
     )
   }

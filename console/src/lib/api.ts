@@ -1379,7 +1379,7 @@ export type ProviderKind =
   | 'expo'
   | 'fcm'
   | 'apns'
-  | 'openwa'
+  | 'whatsapp_cloud'
 export type ProviderRole = 'main' | 'backup' | 'off'
 
 /** One of a project's providers. Secrets are never returned: `secrets` names the ones set. */
@@ -1394,75 +1394,41 @@ export interface MessageProvider {
   secrets: string[]
   checked_at?: string | null
   check_error?: string | null
-  /** A WhatsApp number's link, warm-up and sending, for `openwa` providers. */
+  /** A WhatsApp number's state at Meta and its webhook, for `whatsapp_cloud` providers. */
   whatsapp?: WhatsappNumber | null
   created_at: string
   updated_at: string
 }
 
-export type WhatsappStatus =
-  | 'pending_link'
-  | 'connected'
-  | 'warming'
-  | 'active'
-  | 'paused'
-  | 'reconnecting'
-  | 'disconnected'
-  | 'logged_out'
-  | 'banned'
+/** A number's state, from Meta's view of it. */
+export type WhatsappStatus = 'connected' | 'pending' | 'flagged' | 'restricted' | 'unreachable'
 
-/** A WhatsApp number (an `openwa` provider): its phone, link, warm-up and sending. Days run on Pakistan time. */
+/** A WhatsApp number (a `whatsapp_cloud` provider) as Meta describes it, and where Meta sends its webhooks. */
 export interface WhatsappNumber {
-  /** `+923455550977` once linked. */
-  phone: string | null
-  push_name: string | null
+  phone_number_id: string
+  waba_id: string
+  /** `+92 345 5550977`, as Meta shows it. */
+  display_phone_number: string | null
+  verified_name: string | null
+  /** `GREEN`, `YELLOW`, `RED` or `UNKNOWN`. */
+  quality_rating: string | null
   status: WhatsappStatus
-  /** OpenWA's own session status. */
-  link_status: string
-  session: string
+  /** Meta's own word for the number's state. */
+  meta_status: string | null
+  /** Meta's review of the display name. */
+  name_status: string | null
   last_error: string | null
-  paused_reason: string | null
-  linked_at: string | null
-  disconnected_at: string | null
-  reconnect_attempts: number
-  warmup_starts_at: string | null
-  /** Day of the warm-up (1-based), while warming. */
-  warmup_day: number | null
-  warmup_days: number
-  cap_today: number
-  sent_today: number
-  full_cap: number
-  /** Only 08:00 to 22:00 Pakistan time. */
-  quiet_hours: boolean
-  /** Pause when more than 2% of a day's sends fail. */
-  pause_on_failures: boolean
+  checked_at: string | null
+  /** The callback URL to paste into the Meta app. */
+  webhook_url: string
+  verify_token: string
+  webhook_verified_at: string | null
+  subscribed_at: string | null
+  last_event_at: string | null
   sent_7d: number
   delivered_7d: number
   replies_7d: number
   failed_7d: number
-  last_activity_at: string | null
-}
-
-/** Where linking stands: polled while the QR code is up. */
-export interface WhatsappLink {
-  status: WhatsappStatus
-  link_status: string
-  /** A PNG data URL while OpenWA has a code to scan. */
-  qr: string | null
-  phone: string | null
-  last_error: string | null
-}
-
-export interface UpdateWhatsappNumber {
-  full_cap?: number
-  quiet_hours?: boolean
-  pause_on_failures?: boolean
-}
-
-export interface StartWarmup {
-  start: 'midnight' | 'now'
-  quiet_hours?: boolean
-  pause_on_failures?: boolean
 }
 
 /** What an inbound WhatsApp message carried (`MessageDetail.data`). */
@@ -1493,7 +1459,7 @@ export interface MessagingOverview {
   builtin_email: { available: boolean; from?: string | null; used_this_month: number; monthly_limit: number }
   /** Expo push without a provider of the project's own. */
   builtin_push: boolean
-  /** Whether this Floor runs OpenWA, so a project can add WhatsApp numbers. */
+  /** Whether a project can add WhatsApp numbers (always, with Meta's Cloud API). */
   whatsapp?: boolean
 }
 
@@ -2060,18 +2026,8 @@ export const api = {
   testProvider: (slug: string, id: string, to: string) =>
     request<Message>('POST', `/v1/projects/${enc(slug)}/messaging/providers/${enc(id)}/test`, { to }),
   whatsappNumber: (slug: string, id: string) => request<WhatsappNumber>('GET', waBase(slug, id)),
-  updateWhatsappNumber: (slug: string, id: string, body: UpdateWhatsappNumber) =>
-    request<WhatsappNumber>('PATCH', waBase(slug, id), body),
-  whatsappLink: (slug: string, id: string) => request<WhatsappLink>('GET', `${waBase(slug, id)}/link`),
-  whatsappPairingCode: (slug: string, id: string, phone: string) =>
-    request<{ code: string }>('POST', `${waBase(slug, id)}/pairing-code`, { phone }),
-  startWhatsappWarmup: (slug: string, id: string, body: StartWarmup) =>
-    request<WhatsappNumber>('POST', `${waBase(slug, id)}/warmup`, body),
-  skipWhatsappWarmup: (slug: string, id: string) => request<WhatsappNumber>('POST', `${waBase(slug, id)}/skip-warmup`),
-  pauseWhatsapp: (slug: string, id: string, paused: boolean) =>
-    request<WhatsappNumber>('POST', `${waBase(slug, id)}/pause`, { paused }),
-  reconnectWhatsapp: (slug: string, id: string) => request<WhatsappNumber>('POST', `${waBase(slug, id)}/reconnect`),
-  relinkWhatsapp: (slug: string, id: string) => request<WhatsappNumber>('POST', `${waBase(slug, id)}/relink`),
+  /** Ask Meta about the number now, and subscribe the app to its webhooks again. */
+  checkWhatsapp: (slug: string, id: string) => request<WhatsappNumber>('POST', `${waBase(slug, id)}/check`),
   /** A file an inbound WhatsApp message carried, fetched with the console's token (never a public link). */
   messagingMedia: (slug: string, id: string) =>
     request<KvValue>('GET', `/v1/projects/${enc(slug)}/messaging/media/${enc(id)}`, undefined, { raw: true }),

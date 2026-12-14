@@ -194,22 +194,28 @@ export const KINDS: Record<ProviderKind, Kind> = {
       { name: 'private_key', label: 'Auth key', secret: true, required: true, file: '.p8' },
     ],
   },
-  openwa: {
+  whatsapp_cloud: {
     channel: 'whatsapp',
     label: 'WhatsApp number',
-    blurb: 'A phone’s WhatsApp, linked through the OpenWA service this Floor runs: messages out, replies in.',
+    blurb: 'A number on Meta’s WhatsApp Business Cloud API: messages out, replies and files in.',
     steps: [
-      'Use a dedicated SIM with WhatsApp on it, not someone’s own number.',
-      'Next, link the phone: scan a QR code from WhatsApp › Settings › Linked devices, or type a pairing code.',
-      'Floor then warms the number up over 14 days, from 20 messages a day to its full cap.',
+      'In Meta Business Suite, make an app with the WhatsApp product, and add and register your number in WhatsApp Manager.',
+      'From the app’s WhatsApp › API Setup, copy the phone number ID and the WhatsApp Business Account ID.',
+      'Make a system user with the app and the business account, and generate a token that never expires with whatsapp_business_messaging and whatsapp_business_management.',
+      'The app secret is in App settings › Basic.',
+      'Floor checks the token with Meta before saving, then shows the callback URL and verify token for the app’s WhatsApp › Configuration.',
     ],
-    risk: 'OpenWA is not WhatsApp’s official API. WhatsApp may restrict numbers that use unofficial clients, so don’t link a number you can’t lose.',
+    risk: 'Outside 24 hours from a person’s last message, Meta only delivers approved templates: free text is refused.',
     settings: [
+      { name: 'phone_number_id', label: 'Phone number ID', required: true, placeholder: '106540352242922', hint: 'Not the phone number: the ID from WhatsApp › API Setup.' },
+      { name: 'waba_id', label: 'WhatsApp Business Account ID', required: true, placeholder: '102290129340398' },
+      { name: 'access_token', label: 'Access token', secret: true, required: true, hint: 'A system user’s permanent token. Floor seals it and never shows it again.' },
+      { name: 'app_secret', label: 'App secret', secret: true, required: true, hint: 'Floor checks each webhook’s signature with it.' },
       { name: 'purpose', label: 'Purpose', placeholder: 'Fault alerts and crew replies', hint: 'What the number is for, for whoever looks after it.' },
       {
-        name: 'session',
-        label: 'OpenWA session to keep',
-        hint: 'Only to adopt a session OpenWA already has linked. Leave it empty to link a phone now.',
+        name: 'verify_token',
+        label: 'Webhook verify token',
+        hint: 'Leave it empty and Floor makes one. You paste it into the Meta app next to the callback URL.',
         advanced: true,
       },
     ],
@@ -242,7 +248,7 @@ export const CHANNELS: ChannelInfo[] = [
   {
     channel: 'whatsapp',
     title: 'WhatsApp',
-    blurb: 'Messages from numbers linked to WhatsApp, and the replies. The backup number takes over when the main can’t send.',
+    blurb: 'Messages from your numbers on Meta’s WhatsApp Cloud API, and the replies. The backup number takes over when the main can’t send.',
     to: '+923001234567',
     toHint: 'A WhatsApp number with its country code, like +923001234567.',
   },
@@ -286,8 +292,10 @@ export function summary(p: MessageProvider) {
       return [text('bundle_id'), text('environment')].filter(Boolean).join(' · ')
     case 'expo':
       return p.secrets.includes('access_token') ? 'With an access token' : 'Without an access token'
-    case 'openwa':
-      return [formatPhone(p.whatsapp?.phone) ?? 'Not linked yet', text('purpose')].filter(Boolean).join(' · ')
+    case 'whatsapp_cloud':
+      return [p.whatsapp?.display_phone_number ?? `Number ${text('phone_number_id')}`, p.whatsapp?.verified_name ?? '', text('purpose')]
+        .filter(Boolean)
+        .join(' · ')
   }
 }
 

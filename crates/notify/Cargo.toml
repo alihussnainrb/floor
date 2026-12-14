@@ -1,6 +1,6 @@
 [package]
 name = "floor-notify"
-description = "Floor notify module: email over SMTP (later WhatsApp and push), templates, message log"
+description = "Floor notify module: email, SMS, push and WhatsApp (Meta Cloud API), templates, message log"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -28,6 +28,7 @@ rsa = { workspace = true, features = ["sha2"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+subtle.workspace = true
 sqlx.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["sync"] }

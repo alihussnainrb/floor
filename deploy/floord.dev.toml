@@ -53,14 +53,12 @@ smtp_url = "smtp://127.0.0.1:1025"
 relay = "Mailpit (dev)"
 enforce_dns = false
 
-# WhatsApp through the dev OpenWA container (deploy/compose.yml). OpenWA reaches floord on the
-# host through host.docker.internal. DEV ONLY values. Files that come in with messages are kept
-# up to media_max_bytes (16 MiB) for media_keep_days (30).
-[notify.whatsapp]
-openwa_url = "http://127.0.0.1:2785"
-api_key = "floor-dev-openwa-key-change-me-0000"
-webhook_secret = "floor-dev-openwa-webhook-secret-0000"
-callback_url = "http://host.docker.internal:8080/v1/whatsapp/openwa-events"
+# WhatsApp goes through Meta's Cloud API: each project adds its numbers with its own Meta app's
+# credentials (docs/whatsapp.md), so nothing runs here. Meta can only reach a public HTTPS URL,
+# so receiving messages in development needs a tunnel to floord. Files that come in with
+# messages are kept up to media_max_bytes (16 MiB) for media_keep_days (30).
+# [notify.whatsapp]
+# graph_version = "v26.0"
 
 # Push notifications through Expo's service (nothing is sent until a product registers a
 # device token and sends to it).

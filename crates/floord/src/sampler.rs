@@ -96,24 +96,20 @@ async fn sample(src: &Sources) -> String {
                 help(
                     &mut out,
                     "floor_whatsapp_number_connected",
-                    "1 while a linked WhatsApp number has its session, 0 when it dropped.",
+                    "1 while Meta says a WhatsApp number can send, 0 when it's restricted or Floor can't reach it.",
                 );
                 for (project, label, n) in numbers
                     .iter()
-                    .filter(|(_, _, n)| n.status != NumberStatus::PendingLink)
+                    .filter(|(_, _, n)| n.status != NumberStatus::Pending)
                 {
-                    let connected = !matches!(
-                        n.status,
-                        NumberStatus::Reconnecting
-                            | NumberStatus::Disconnected
-                            | NumberStatus::LoggedOut
-                    );
+                    let connected =
+                        matches!(n.status, NumberStatus::Connected | NumberStatus::Flagged);
                     line(
                         &mut out,
                         "floor_whatsapp_number_connected",
                         &[
                             ("project", project),
-                            ("number", n.phone.as_deref().unwrap_or("")),
+                            ("number", n.display_phone_number.as_deref().unwrap_or("")),
                             ("label", label),
                             ("status", &snake(&n.status).replace('_', " ")),
                         ],

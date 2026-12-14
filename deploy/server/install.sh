@@ -12,9 +12,6 @@
 #   FLOORD_BIN, CONSOLE_DIR
 #                install or upgrade floord and the console (optional).
 #   PUBLIC_IP    what WebRTC viewers reach MediaMTX at (default: this machine's public address).
-#   FLOOR_WHATSAPP=1
-#                run OpenWA (projects' WhatsApp numbers, docs/whatsapp.md) and start it at boot:
-#                its keys, floord's [notify.whatsapp] and the quadlet. Once set, later runs keep it.
 #   FLOOR_UPGRADE=1
 #                only floord, the console and floord's unit: what a deploy changes. floord is
 #                restarted and checked; if it doesn't come up, the previous one goes back.
@@ -358,39 +355,12 @@ fi
 rm -rf /var/lib/private/victoriametrics /var/lib/private/victorialogs /var/lib/victoriametrics \
     /var/lib/victorialogs
 
-say "Podman: the Garage quadlet, and OpenWA's where WhatsApp is wanted"
+say "Podman: the Garage quadlet"
 install -d -m 0755 /etc/containers/containers.conf.d /etc/containers/systemd
 install -m 0644 "$here/podman/containers.conf" /etc/containers/containers.conf.d/floor.conf
-# WhatsApp (OpenWA) runs only where it is wanted: FLOOR_WHATSAPP=1, or it already starts at boot.
-whatsapp="${FLOOR_WHATSAPP:-}"
-if [ -z "$whatsapp" ] && grep -q '^WantedBy=' /etc/containers/systemd/openwa.container 2>/dev/null; then
-    whatsapp=1
-fi
-if [ "$whatsapp" = 1 ]; then
-    # Its keys, once: OpenWA's API key (floord's too) and the secret that signs its events.
-    if [ ! -f /etc/floor/openwa.env ]; then
-        openwa_key="$(secret)"
-        (umask 077; printf 'API_MASTER_KEY=%s\n' "$openwa_key" > /etc/floor/openwa.env)
-        sed -i '/^FLOORD_NOTIFY__WHATSAPP__API_KEY=/d' /etc/floor/floord.env
-        printf 'FLOORD_NOTIFY__WHATSAPP__API_KEY=%s\n' "$openwa_key" >> /etc/floor/floord.env
-    fi
-    if ! grep -q '^FLOORD_NOTIFY__WHATSAPP__WEBHOOK_SECRET=.' /etc/floor/floord.env; then
-        sed -i '/^FLOORD_NOTIFY__WHATSAPP__WEBHOOK_SECRET=/d' /etc/floor/floord.env
-        printf 'FLOORD_NOTIFY__WHATSAPP__WEBHOOK_SECRET=%s\n' "$(secret)" >> /etc/floor/floord.env
-    fi
-    chmod 0600 /etc/floor/floord.env /etc/floor/openwa.env
-    if ! grep -q '^\[notify.whatsapp\]' /etc/floor/floord.toml; then
-        printf '\n[notify.whatsapp]\nopenwa_url = "http://127.0.0.1:2785"\n# Through the gateway: OpenWA'"'"'s container maps this hostname to this machine.\ncallback_url = "https://%s/v1/whatsapp/openwa-events"\n# api_key, webhook_secret: FLOORD_NOTIFY__WHATSAPP__* in floord.env\n' \
-            "$floor_host" >> /etc/floor/floord.toml
-    fi
-    # OpenWA calls floord back at floord's own hostname, through the gateway, which also
-    # listens on the container network's gateway address.
-    gateway_ip="$(podman network inspect podman --format '{{range .Subnets}}{{.Gateway}}{{end}}' 2>/dev/null || true)"
-    [ -n "$gateway_ip" ] || gateway_ip=10.88.0.1
-    sed -e "s|FLOOR_HOST|$floor_host|g" -e "s|FLOOR_GATEWAY|$gateway_ip|g" "$here/quadlets/openwa.container" \
-        > /etc/containers/systemd/openwa.container
-    printf '\n[Install]\nWantedBy=multi-user.target\n' >> /etc/containers/systemd/openwa.container
-fi
+# WhatsApp goes through Meta's Cloud API now (docs/whatsapp.md): nothing runs here for it. An
+# openwa.service an earlier install set up is left as it is, with its openwa-data volume; see
+# docs/server.md for taking it away.
 # Maps left Floor (routes, search and tiles are a product's own backend now): stop Valhalla
 # where an earlier install ran it. Its map data in /var/lib/floor/maps is left for you to remove.
 if [ -f /etc/containers/systemd/valhalla.container ]; then
@@ -409,9 +379,6 @@ if [ -f /etc/systemd/system/podman.socket.d/floor.conf ]; then
     systemctl daemon-reload
 fi
 systemctl enable mediamtx
-if [ "$whatsapp" = 1 ]; then
-    systemctl start openwa || echo "OpenWA didn't start yet (its image pull can take a while): systemctl status openwa"
-fi
 
 say "Garage: the projects' files"
 systemctl start garage || echo "Garage didn't start yet (its image pull can take a while): systemctl status garage"
