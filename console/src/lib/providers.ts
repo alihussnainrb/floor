@@ -14,6 +14,8 @@ export interface Setting {
   /** A key file or JSON: a text area, with a button to read it from a file. */
   file?: string
   number?: boolean
+  /** Tucked under "Advanced" when adding one; kept as it is afterwards (not shown to edit). */
+  advanced?: boolean
 }
 
 export interface Kind {
@@ -25,6 +27,8 @@ export interface Kind {
   settings: Setting[]
   /** Filled in for a new one. */
   defaults?: Record<string, string>
+  /** What could go wrong with it, shown beside the form. */
+  risk?: string
 }
 
 const fromFields: Setting[] = [
@@ -190,6 +194,26 @@ export const KINDS: Record<ProviderKind, Kind> = {
       { name: 'private_key', label: 'Auth key', secret: true, required: true, file: '.p8' },
     ],
   },
+  openwa: {
+    channel: 'whatsapp',
+    label: 'WhatsApp number',
+    blurb: 'A phone’s WhatsApp, linked through the OpenWA service this Floor runs: messages out, replies in.',
+    steps: [
+      'Use a dedicated SIM with WhatsApp on it, not someone’s own number.',
+      'Next, link the phone: scan a QR code from WhatsApp › Settings › Linked devices, or type a pairing code.',
+      'Floor then warms the number up over 14 days, from 20 messages a day to its full cap.',
+    ],
+    risk: 'OpenWA is not WhatsApp’s official API. WhatsApp may restrict numbers that use unofficial clients, so don’t link a number you can’t lose.',
+    settings: [
+      { name: 'purpose', label: 'Purpose', placeholder: 'Fault alerts and crew replies', hint: 'What the number is for, for whoever looks after it.' },
+      {
+        name: 'session',
+        label: 'OpenWA session to keep',
+        hint: 'Only to adopt a session OpenWA already has linked. Leave it empty to link a phone now.',
+        advanced: true,
+      },
+    ],
+  },
 }
 
 export interface ChannelInfo {
@@ -214,6 +238,13 @@ export const CHANNELS: ChannelInfo[] = [
     blurb: 'Phone sign-in codes and texts, through the main provider, then the backup.',
     to: '+923001234567',
     toHint: 'A phone number with its country code, like +923001234567.',
+  },
+  {
+    channel: 'whatsapp',
+    title: 'WhatsApp',
+    blurb: 'Messages from numbers linked to WhatsApp, and the replies. The backup number takes over when the main can’t send.',
+    to: '+923001234567',
+    toHint: 'A WhatsApp number with its country code, like +923001234567.',
   },
   {
     channel: 'push',
@@ -255,7 +286,31 @@ export function summary(p: MessageProvider) {
       return [text('bundle_id'), text('environment')].filter(Boolean).join(' · ')
     case 'expo':
       return p.secrets.includes('access_token') ? 'With an access token' : 'Without an access token'
+    case 'openwa':
+      return [formatPhone(p.whatsapp?.phone) ?? 'Not linked yet', text('purpose')].filter(Boolean).join(' · ')
   }
+}
+
+/** What a channel is called in a sentence's start or a label. */
+export function channelLabel(c: Channel) {
+  switch (c) {
+    case 'email':
+      return 'Email'
+    case 'sms':
+      return 'SMS'
+    case 'push':
+      return 'Push'
+    case 'whatsapp':
+      return 'WhatsApp'
+  }
+}
+
+/** `+923455550977` → `+92 345 555 0977`; other countries' numbers as digits after a +. */
+export function formatPhone(phone?: string | null) {
+  if (!phone) return null
+  const d = phone.replace(/\D/g, '')
+  if (d.startsWith('92') && d.length === 12) return `+92 ${d.slice(2, 5)} ${d.slice(5, 8)} ${d.slice(8)}`
+  return `+${d}`
 }
 
 /** A random signing secret, made here so it can be shown once (the server never returns it). */

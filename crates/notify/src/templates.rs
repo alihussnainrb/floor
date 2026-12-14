@@ -224,6 +224,7 @@ pub fn channel(s: &str) -> Channel {
     match s {
         "push" => Channel::Push,
         "sms" => Channel::Sms,
+        "whatsapp" => Channel::Whatsapp,
         _ => Channel::Email,
     }
 }
@@ -233,6 +234,7 @@ pub fn channel_str(c: Channel) -> &'static str {
         Channel::Email => "email",
         Channel::Sms => "sms",
         Channel::Push => "push",
+        Channel::Whatsapp => "whatsapp",
     }
 }
 

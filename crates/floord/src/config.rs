@@ -477,7 +477,8 @@ impl Default for MqttSection {
     }
 }
 
-/// Messaging: Floor's SMTP relay (its own email and projects' built-in email) and Expo.
+/// Messaging: Floor's SMTP relay (its own email and projects' built-in email), Expo, and the
+/// OpenWA service projects link their WhatsApp numbers through.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct NotifyConfig {
@@ -497,6 +498,34 @@ pub struct NotifyConfig {
     pub builtin_monthly: i64,
     /// Floor's own Expo access, for projects without an Expo provider; unset: projects add one.
     pub push: Option<PushConfig>,
+    /// WhatsApp through the OpenWA sidecar; unset turns WhatsApp off.
+    pub whatsapp: Option<WhatsappConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WhatsappConfig {
+    /// OpenWA's API, e.g. `http://openwa:2785`.
+    pub openwa_url: String,
+    pub api_key: Redacted,
+    /// Signs OpenWA's webhooks to floord; 16 characters or more.
+    pub webhook_secret: Redacted,
+    /// floord's events URL as OpenWA reaches it, e.g. `http://floord:8080/v1/whatsapp/openwa-events`.
+    pub callback_url: String,
+    /// The largest image or document Floor keeps from a message that comes in (default 16 MiB).
+    /// A larger one still arrives as `message.received`, with `media.error = "too_large"`.
+    #[serde(default = "default_media_max_bytes")]
+    pub media_max_bytes: u64,
+    /// Days a kept file stays before Floor deletes it (default 30).
+    #[serde(default = "default_media_keep_days")]
+    pub media_keep_days: i32,
+}
+
+fn default_media_max_bytes() -> u64 {
+    16 * 1024 * 1024
+}
+
+fn default_media_keep_days() -> i32 {
+    30
 }
 
 #[derive(Debug, Deserialize)]
@@ -521,6 +550,7 @@ impl Default for NotifyConfig {
             dmarc_rua: None,
             builtin_monthly: 1000,
             push: None,
+            whatsapp: None,
         }
     }
 }

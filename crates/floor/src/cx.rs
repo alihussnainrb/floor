@@ -438,6 +438,19 @@ impl Cx {
         self.call_json(Call::Notify { json }).await
     }
 
+    /// Files that came in with messages: a WhatsApp image or document's `media.id` from a
+    /// `message.received` event gets its bytes, type and name. Only the project's own files,
+    /// kept for a while (30 days by default), never at a URL.
+    ///
+    /// ```ignore
+    /// if let Some(id) = e.body["media"]["id"].as_str() {
+    ///     let file = cx.media().get(id).await?;   // file.bytes, file.mimetype, file.filename
+    /// }
+    /// ```
+    pub fn media(&self) -> Media<'_> {
+        Media { cx: self }
+    }
+
     /// A URL the caller uploads one object to, straight to the project's blob storage.
     pub async fn upload_url(&self, upload: crate::Upload) -> Result<crate::services::SignedUrl> {
         let json = serde_json::to_string(&upload)?;
@@ -1035,5 +1048,54 @@ pub(crate) fn from_floor(m: String) -> Error {
         "forbidden" => Error::Forbidden(rest),
         "unauthorized" => Error::Unauthorized(rest),
         _ => Error::Floor(m),
+    }
+}
+
+/// Files that came in with the project's messages; see [`Cx::media`].
+pub struct Media<'a> {
+    cx: &'a Cx,
+}
+
+/// How much of a file one call reads (the link's frames are 4 MiB).
+const MEDIA_CHUNK: u32 = 2 * 1024 * 1024;
+
+impl Media<'_> {
+    /// What the file is, without its bytes.
+    pub async fn info(&self, id: &str) -> Result<crate::services::MediaInfo> {
+        self.cx
+            .call_json(Call::MediaInfo { id: id.to_owned() })
+            .await
+    }
+
+    /// The file: its bytes, type and name. A file of another project, or one deleted after its
+    /// time, is not found.
+    pub async fn get(&self, id: &str) -> Result<crate::services::MediaFile> {
+        let info = self.info(id).await?;
+        let mut bytes = Vec::with_capacity(usize::try_from(info.size).unwrap_or(0));
+        while (bytes.len() as u64) < info.size {
+            let call = Call::MediaRead {
+                id: id.to_owned(),
+                offset: bytes.len() as u64,
+                len: MEDIA_CHUNK,
+            };
+            match self.cx.call(call).await? {
+                Reply::Value(Some(chunk)) if !chunk.is_empty() => bytes.extend_from_slice(&chunk),
+                Reply::Value(_) => break,
+                other => return Err(Error::Floor(format!("unexpected reply {other:?}"))),
+            }
+        }
+        if bytes.len() as u64 != info.size {
+            return Err(Error::Floor(format!(
+                "the file is {} bytes but {} came",
+                info.size,
+                bytes.len()
+            )));
+        }
+        Ok(crate::services::MediaFile {
+            id: info.id,
+            mimetype: info.mimetype,
+            filename: info.filename,
+            bytes,
+        })
     }
 }

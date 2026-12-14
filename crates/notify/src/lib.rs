@@ -1,9 +1,10 @@
-//! Floor notify module: one message API for three channels (email, SMS and push), templates in
-//! any language, and a message log.
+//! Floor notify module: one message API for four channels (email, SMS, push and WhatsApp),
+//! templates in any language, and a message log.
 //!
 //! Each project sends through providers it adds (see [`providers`]): SMTP, Resend, Amazon SES or
 //! Postmark for email; Twilio, Vonage or its own endpoint for SMS; Expo, Firebase or Apple for
-//! push. Without an email provider a project gets Floor's built-in email (Floor's SMTP relay,
+//! push; WhatsApp numbers linked through the OpenWA service Floor runs (see [`whatsapp`]), whose
+//! incoming images and documents are kept for the project (see [`media`]). Without an email provider a project gets Floor's built-in email (Floor's SMTP relay,
 //! DKIM-signed by Floor per sending domain), a small monthly allowance for getting started.
 //!
 //! A product calls `POST /v1/projects/{slug}/messages`; Floor renders the template, queues the
@@ -13,10 +14,13 @@
 pub mod drivers;
 pub mod email;
 pub mod http;
+pub mod media;
 pub mod messages;
+pub mod openwa;
 pub mod providers;
 pub mod push;
 pub mod templates;
+pub mod whatsapp;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,7 +31,9 @@ use lettre::{AsyncSmtpTransport, Tokio1Executor};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
+pub use media::MediaLimits;
 pub use push::PushConfig;
+pub use whatsapp::WhatsappConfig;
 
 /// How floord reaches its SMTP relay, Floor's own and the built-in email's.
 #[derive(Debug, Clone)]
@@ -71,6 +77,10 @@ pub struct NotifyState {
     webhooks: Option<WebhooksState>,
     /// Floor's own Expo access, for projects without an Expo provider.
     push: Option<Arc<push::Push>>,
+    /// The OpenWA service projects' WhatsApp numbers are linked through.
+    whatsapp: Option<Arc<whatsapp::Whatsapp>>,
+    /// How large an incoming file may be, and how long it's kept.
+    pub media: MediaLimits,
     /// Providers' APIs, at fixed public hosts.
     http: reqwest::Client,
     /// Projects' own endpoints: public addresses only, unless `allow_private`.
@@ -80,6 +90,7 @@ pub struct NotifyState {
     /// Wake the email and SMS sender, and the push sender, when messages are queued.
     wake: Arc<Notify>,
     push_wake: Arc<Notify>,
+    wa_wake: Arc<Notify>,
 }
 
 impl NotifyState {
@@ -102,6 +113,8 @@ impl NotifyState {
             mailer,
             webhooks: None,
             push: None,
+            whatsapp: None,
+            media: MediaLimits::default(),
             http: client().build()?,
             hook_http: client()
                 .dns_resolver(Arc::new(floor_core::net::PublicResolver))
@@ -110,6 +123,7 @@ impl NotifyState {
             tokens: drivers::new_tokens(),
             wake: Arc::default(),
             push_wake: Arc::default(),
+            wa_wake: Arc::default(),
         })
     }
 
@@ -130,6 +144,23 @@ impl NotifyState {
         Ok(self)
     }
 
+    /// WhatsApp numbers through Floor's OpenWA service.
+    pub fn with_whatsapp(mut self, cfg: WhatsappConfig) -> anyhow::Result<Self> {
+        self.whatsapp = Some(Arc::new(whatsapp::Whatsapp::new(cfg)?));
+        Ok(self)
+    }
+
+    /// How large an incoming file Floor keeps (default 16 MiB), and for how many days (30).
+    pub fn with_media_limits(mut self, limits: MediaLimits) -> Self {
+        self.media = limits;
+        self
+    }
+
+    /// Whether WhatsApp is on (floord has `[notify.whatsapp]`).
+    pub fn whatsapp_on(&self) -> bool {
+        self.whatsapp.is_some()
+    }
+
     /// Tell products about status changes (`message.status`).
     pub fn with_webhooks(mut self, webhooks: WebhooksState) -> Self {
         self.webhooks = Some(webhooks);
@@ -145,5 +176,6 @@ impl NotifyState {
         messages::spawn(self.clone());
         email::spawn_checks(self.clone());
         push::spawn(self.clone());
+        whatsapp::spawn(self.clone());
     }
 }

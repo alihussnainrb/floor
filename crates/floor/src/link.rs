@@ -304,6 +304,18 @@ pub enum Call {
         email: String,
         active: bool,
     },
+    /// What a file that came in with a message is (`message.received`'s `media.id`), as JSON:
+    /// its type, name and size. The project's own files only.
+    MediaInfo {
+        id: String,
+    },
+    /// Up to `len` bytes (2 MiB at most, under the frame limit) of such a file from `offset`, as
+    /// [`Reply::Value`].
+    MediaRead {
+        id: String,
+        offset: u64,
+        len: u32,
+    },
     // Calls below were added later: an older floord fails them as unknown.
     /// A small object (at most 3 MiB) from the project's blob storage: [`Reply::Blob`], or
     /// `Value(None)` when there's none.

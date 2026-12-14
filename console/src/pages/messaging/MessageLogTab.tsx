@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon } from 'lucide-react'
+import { CheckIcon, CopyIcon, DownloadIcon, FileIcon, ImageIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
@@ -11,11 +11,12 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { errorMessage, type Message, type MessageStats } from '@/lib/api'
+import { api, errorMessage, type Message, type MessageDetail, type MessageStats, type WhatsappInbound } from '@/lib/api'
 import { paths } from '@/lib/paths'
+import { channelLabel as nameOf } from '@/lib/providers'
 import { useMessage, useMessageStats, useMessages, useRetryMessage } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatClock } from '@/lib/utils'
+import { cn, formatBytes, formatClock } from '@/lib/utils'
 import { useForgetGone } from '@/lib/picked'
 
 const FILTERS: { value: string; label: string; count: (s: MessageStats) => number }[] = [
@@ -27,7 +28,116 @@ const FILTERS: { value: string; label: string; count: (s: MessageStats) => numbe
 ]
 
 function channelLabel(m: Message) {
-  return m.channel === 'email' ? 'Email' : m.channel === 'push' ? 'Push' : 'SMS'
+  return nameOf(m.channel)
+}
+
+/** What an inbound WhatsApp message carried, if the detail says. */
+function inbound(m: MessageDetail): WhatsappInbound | null {
+  if (m.channel !== 'whatsapp' || m.direction !== 'in' || !m.data || typeof m.data.type !== 'string') return null
+  const media = m.data.media as WhatsappInbound['media'] | undefined
+  return {
+    type: m.data.type,
+    caption: typeof m.data.caption === 'string' ? m.data.caption : null,
+    media: media && typeof media === 'object' ? media : null,
+  }
+}
+
+const NOT_KEPT: Record<string, string> = {
+  too_large: 'it was over the size limit',
+  unavailable: 'WhatsApp no longer had it to download',
+  not_kept: 'Floor doesn’t keep voice notes and videos',
+}
+
+function kindOf(type: string) {
+  return type === 'image' ? 'Image' : type === 'document' ? 'Document' : type === 'text' ? 'Text' : type.charAt(0).toUpperCase() + type.slice(1)
+}
+
+/**
+ * Fetch the file with the console's token and hand it to the browser as a download. It never
+ * gets a URL of its own (it may hold personal data), and nothing of it is logged.
+ */
+async function saveMedia(slug: string, id: string, name: string) {
+  const file = await api.messagingMedia(slug, id)
+  const url = URL.createObjectURL(new Blob([file.body], { type: file.contentType }))
+  try {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    a.rel = 'noopener'
+    a.style.display = 'none'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } finally {
+    // Give the browser a moment to start the download before the blob goes.
+    setTimeout(() => URL.revokeObjectURL(url), 1_000)
+  }
+}
+
+function fileName(m: Message, media: NonNullable<WhatsappInbound['media']>) {
+  if (media.filename) return media.filename
+  const ext = media.mimetype.split('/')[1]?.split(/[;+]/)[0]
+  return `whatsapp-${m.id}${ext ? `.${ext}` : ''}`
+}
+
+/** An inbound WhatsApp message's image or document: what it was, and the file if Floor kept it. */
+function Attachment({ m, data, text }: { m: Message; data: WhatsappInbound; text: string }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const media = data.media
+  if (!media && data.type === 'text') return null
+  const Icon = data.type === 'image' ? ImageIcon : FileIcon
+  return (
+    <div>
+      <div className="mb-1 text-[14px] font-medium text-heading">Attachment</div>
+      <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-background px-3 py-2.5 text-[14px]">
+        <div className="flex items-start gap-2.5">
+          <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <div className="break-all text-heading">{media?.filename ?? kindOf(data.type)}</div>
+            <div className="text-muted-foreground">
+              {[kindOf(data.type), media?.mimetype, media?.size != null ? formatBytes(media.size) : null].filter(Boolean).join(' · ')}
+            </div>
+          </div>
+        </div>
+        {data.caption && data.caption.trim() !== text.trim() ? (
+          <div className="break-words whitespace-pre-wrap text-heading">
+            <span className="text-muted-foreground">Caption: </span>
+            {data.caption}
+          </div>
+        ) : null}
+        {media?.error ? (
+          <p className="m-0 text-subtle">The file wasn&apos;t kept: {NOT_KEPT[media.error] ?? 'it couldn’t be saved'}.</p>
+        ) : media?.id && m.project ? (
+          <div>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              aria-busy={busy || undefined}
+              onClick={async () => {
+                setBusy(true)
+                setError(null)
+                try {
+                  await saveMedia(m.project ?? '', media.id ?? '', fileName(m, media))
+                } catch (e) {
+                  setError(errorMessage(e))
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              <DownloadIcon className="size-4" />
+              {busy ? 'Downloading…' : 'Download'}
+            </Button>
+          </div>
+        ) : media ? (
+          <p className="m-0 text-subtle">The file wasn&apos;t kept.</p>
+        ) : null}
+        {error ? <Alert tone="danger">{error}</Alert> : null}
+      </div>
+    </div>
+  )
 }
 
 /** "↑ sl_fault_alert · Urdu → crew@…" */
@@ -36,7 +146,7 @@ function headline(m: Message) {
   const what = m.template
     ? `${m.channel === 'email' ? 'Email · ' : ''}${m.template}${m.lang ? ` · ${m.lang === 'ur' ? 'Urdu' : 'English'}` : ''}`
     : `${channelLabel(m)} · ${m.subject ?? 'message'}`
-  return `${arrow} ${what} → ${maskRecipient(m.to)}`
+  return m.direction === 'in' ? `${arrow} ${what} from ${maskRecipient(m.from)}` : `${arrow} ${what} → ${maskRecipient(m.to)}`
 }
 
 /** The request a product would make to send this again. */
@@ -58,6 +168,7 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
   const retry = useRetryMessage(m.project ?? undefined)
   const [copied, setCopied] = useState(false)
   const full = detail.data
+  const got = full ? inbound(full) : null
   return (
     <aside
       aria-labelledby="ml-detail"
@@ -142,6 +253,8 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
         </ScrollArea>
       </div>
 
+      {got && full ? <Attachment m={m} data={got} text={full.text} /> : null}
+
       {full?.devices?.length ? (
         <div>
           <div className="mb-1 text-[14px] font-medium text-heading">Devices</div>
@@ -167,8 +280,8 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
       <div className="rounded-lg bg-background px-3 py-2.5 text-[14px] text-subtle">
         {m.project ? (
           <>
-            The {m.project} backend gets every change as a{' '}
-            <span className="font-mono">message.status</span>{' '}
+            {m.direction === 'in' ? `The ${m.project} backend got it as a` : `The ${m.project} backend gets every change as a`}{' '}
+            <span className="font-mono">{m.direction === 'in' ? 'message.received' : 'message.status'}</span>{' '}
             <Link to={paths.webhooks(m.project)}>webhook</Link>.
           </>
         ) : (
@@ -178,22 +291,24 @@ function MessageDetailPanel({ m, pin }: { m: Message; pin: () => void }) {
 
       {retry.error ? <Alert tone="danger">{errorMessage(retry.error)}</Alert> : null}
       <div className="flex flex-wrap gap-2">
-        <Button
-          variant="secondary"
-          className="flex-1"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(requestFor(m))
-              setCopied(true)
-              setTimeout(() => setCopied(false), 2000)
-            } catch {
-              // clipboard blocked
-            }
-          }}
-        >
-          {copied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-          {copied ? 'Copied' : 'Copy request'}
-        </Button>
+        {m.direction === 'in' ? null : (
+          <Button
+            variant="secondary"
+            className="flex-1"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(requestFor(m))
+                setCopied(true)
+                setTimeout(() => setCopied(false), 2000)
+              } catch {
+                // clipboard blocked
+              }
+            }}
+          >
+            {copied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
+            {copied ? 'Copied' : 'Copy request'}
+          </Button>
+        )}
         {m.status === 'failed' ? (
           <Button
             className="flex-1"
@@ -233,8 +348,8 @@ export function MessageLogTab() {
         title="Message log"
         description={
           scoped
-            ? 'Every email, SMS and push message Floor queued or sent for this project. Kept 30 days.'
-            : 'Every email, SMS and push message Floor queued or sent for a product. Kept 30 days.'
+            ? 'Every email, SMS, WhatsApp and push message Floor queued or sent for this project, and the WhatsApp replies. Kept 30 days.'
+            : 'Every email, SMS, WhatsApp and push message Floor queued or sent for a product, and the WhatsApp replies. Kept 30 days.'
         }
       />
 

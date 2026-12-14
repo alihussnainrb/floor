@@ -1,8 +1,9 @@
-//! A project's providers: the services its email, SMS and push go out through.
+//! A project's providers: the services its email, SMS, push and WhatsApp go out through.
 //!
 //! Email and SMS go through the channel's main provider and, when it can't be reached, its
 //! backup. Push sends each device's token through the provider for its service (Expo, Firebase,
-//! Apple). A project without an email provider gets Floor's built-in email, a small monthly
+//! Apple). WhatsApp goes out on the main number, then the backup, each an `openwa` provider
+//! linked through Floor's OpenWA (see [`crate::whatsapp`]). A project without an email provider gets Floor's built-in email, a small monthly
 //! allowance for getting started; without an Expo provider, Floor's own Expo access.
 //!
 //! Settings that aren't secret (addresses, hosts, account ids) are stored as JSON and shown;
@@ -21,7 +22,7 @@ use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{NotifyState, drivers, email, templates};
+use crate::{NotifyState, drivers, email, templates, whatsapp};
 
 /// One setting of a provider kind.
 pub(crate) struct Field {
@@ -97,6 +98,9 @@ const FCM: &[Field] = &[
     f("project_id", false, false),
     f("client_email", false, false),
 ];
+/// A WhatsApp number. `session` adopts a session OpenWA already has (a phone linked before),
+/// when it's added; otherwise Floor makes one and the phone links with a QR code.
+const OPENWA: &[Field] = &[f("purpose", false, false), f("session", false, false)];
 const APNS: &[Field] = &[
     f("team_id", false, true),
     f("key_id", false, true),
@@ -122,6 +126,7 @@ pub(crate) fn fields(kind: ProviderKind) -> &'static [Field] {
         ProviderKind::Expo => EXPO,
         ProviderKind::Fcm => FCM,
         ProviderKind::Apns => APNS,
+        ProviderKind::Openwa => OPENWA,
     }
 }
 
@@ -137,6 +142,7 @@ pub(crate) fn display(kind: ProviderKind) -> &'static str {
         ProviderKind::Expo => "Expo",
         ProviderKind::Fcm => "Firebase Cloud Messaging",
         ProviderKind::Apns => "Apple Push Notification service",
+        ProviderKind::Openwa => "WhatsApp number",
     }
 }
 
@@ -237,7 +243,11 @@ impl Row {
             .map_err(|e| Error::Internal(anyhow::anyhow!("a provider's secrets: {e}")))
     }
 
-    fn public(&self, s: &NotifyState) -> MessageProvider {
+    fn public(
+        &self,
+        s: &NotifyState,
+        numbers: &HashMap<Uuid, floor::api::WhatsappNumber>,
+    ) -> MessageProvider {
         let k = kind(&self.kind);
         let mut secrets: Vec<String> = self
             .secrets(s)
@@ -260,6 +270,7 @@ impl Row {
             secrets,
             checked_at: self.checked_at,
             check_error: self.check_error.clone(),
+            whatsapp: numbers.get(&self.id).cloned(),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }
@@ -277,6 +288,16 @@ impl Row {
     }
 }
 
+/// A provider as the API shows it, with its number's state when it's a WhatsApp number.
+async fn public(s: &NotifyState, r: &Row) -> Result<MessageProvider> {
+    let numbers = if r.kind == "openwa" {
+        whatsapp::numbers(s, r.project_id).await?
+    } else {
+        HashMap::new()
+    };
+    Ok(r.public(s, &numbers))
+}
+
 async fn row(s: &NotifyState, slug: &str, id: Uuid) -> Result<Row> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{SELECT} WHERE r.id = $1 AND p.slug = $2"
@@ -289,7 +310,7 @@ async fn row(s: &NotifyState, slug: &str, id: Uuid) -> Result<Row> {
 }
 
 pub async fn list(s: &NotifyState, slug: &str) -> Result<Vec<MessageProvider>> {
-    projects::id_for_slug(&s.db, slug).await?;
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{SELECT} WHERE p.slug = $1
          ORDER BY r.channel, CASE r.role WHEN 'main' THEN 0 WHEN 'backup' THEN 1 ELSE 2 END,
@@ -298,7 +319,12 @@ pub async fn list(s: &NotifyState, slug: &str) -> Result<Vec<MessageProvider>> {
     .bind(slug)
     .fetch_all(&s.db)
     .await?;
-    Ok(rows.iter().map(|r| r.public(s)).collect())
+    let numbers = if rows.iter().any(|r| r.kind == "openwa") {
+        whatsapp::numbers(s, project_id).await?
+    } else {
+        HashMap::new()
+    };
+    Ok(rows.iter().map(|r| r.public(s, &numbers)).collect())
 }
 
 /// This month's sends through Floor's built-in email.
@@ -331,6 +357,7 @@ pub async fn overview(s: &NotifyState, slug: &str) -> Result<MessagingOverview> 
             monthly_limit: s.email.builtin_monthly,
         },
         builtin_push: s.push.is_some(),
+        whatsapp: s.whatsapp_on(),
     })
 }
 
@@ -571,6 +598,15 @@ fn check_values(
             let key = get(secrets, "private_key");
             drivers::apns_key(&key)?;
         }
+        ProviderKind::Openwa => {
+            if get(settings, "purpose").chars().count() > 200 {
+                return Err(Error::invalid("purpose is up to 200 characters"));
+            }
+            let session = get(settings, "session");
+            if session.chars().any(|c| c.is_whitespace() || c == '/') {
+                return Err(Error::invalid("session is an OpenWA session id"));
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -709,7 +745,7 @@ pub async fn create(
     let project_id = projects::id_for_slug(&s.db, slug).await?;
     let Some(kind) = input.kind else {
         return Err(Error::invalid(
-            "kind is smtp, resend, ses, postmark, twilio, vonage, webhook, expo, fcm or apns",
+            "kind is smtp, resend, ses, postmark, twilio, vonage, webhook, expo, fcm, apns or openwa",
         ));
     };
     let count: i64 =
@@ -739,7 +775,78 @@ pub async fn create(
     };
     let name = check_name(input.name.as_deref().unwrap_or(display(kind)))?;
     let id = Uuid::now_v7();
+    // A WhatsApp number's OpenWA session: a new one, or the one asked to be adopted.
+    let session = if kind == ProviderKind::Openwa {
+        let adopt = text(settings.get("session"));
+        let session =
+            whatsapp::open_session(s, id, (!adopt.is_empty()).then_some(adopt.as_str())).await?;
+        settings.insert("session".into(), Value::String(session.id.clone()));
+        Some(session)
+    } else {
+        None
+    };
     let (key_id, bytes) = seal(s, project_id, id, &secrets)?;
+    let stored = store_new(
+        s,
+        NewProvider {
+            id,
+            project_id,
+            kind,
+            name: &name,
+            role,
+            settings: &settings,
+            key_id,
+            bytes,
+            session: session.as_ref(),
+            actor,
+        },
+    )
+    .await;
+    if let Err(e) = stored {
+        if let Some(session) = &session
+            && text(input.settings.as_ref().and_then(|m| m.get("session"))).is_empty()
+        {
+            whatsapp::drop_session(s, &session.id).await;
+        }
+        return Err(e);
+    }
+    if session.is_some()
+        && let Err(e) = whatsapp::started(s, id).await
+    {
+        tracing::warn!(provider = %id, error = %e, "following a new WhatsApp number failed");
+    }
+    if let Some(p) = by_id(s, id).await? {
+        note_check(s, &p).await?;
+    }
+    public(s, &row(s, slug, id).await?).await
+}
+
+struct NewProvider<'a> {
+    id: Uuid,
+    project_id: Uuid,
+    kind: ProviderKind,
+    name: &'a str,
+    role: ProviderRole,
+    settings: &'a Map<String, Value>,
+    key_id: Option<i16>,
+    bytes: Option<Vec<u8>>,
+    session: Option<&'a crate::openwa::Session>,
+    actor: &'a str,
+}
+
+async fn store_new(s: &NotifyState, n: NewProvider<'_>) -> Result<()> {
+    let NewProvider {
+        id,
+        project_id,
+        kind,
+        name,
+        role,
+        settings,
+        key_id,
+        bytes,
+        session,
+        actor,
+    } = n;
     let mut tx = s.db.begin().await?;
     make_room(&mut tx, project_id, id, kind, role).await?;
     sqlx::query(
@@ -751,19 +858,19 @@ pub async fn create(
     .bind(project_id)
     .bind(templates::channel_str(kind.channel()))
     .bind(kind.as_str())
-    .bind(&name)
+    .bind(name)
     .bind(role_str(role))
-    .bind(Json(&settings))
+    .bind(Json(settings))
     .bind(key_id)
     .bind(bytes)
     .bind(actor)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
-    if let Some(p) = by_id(s, id).await? {
-        note_check(s, &p).await?;
+    if let Some(session) = session {
+        whatsapp::insert(&mut tx, id, session).await?;
     }
-    Ok(row(s, slug, id).await?.public(s))
+    tx.commit().await?;
+    Ok(())
 }
 
 pub async fn update(
@@ -787,6 +894,17 @@ pub async fn update(
         &input.secrets,
         &r.secrets(s)?,
     )?;
+    if k == ProviderKind::Openwa {
+        // A number keeps its session; another phone is another number.
+        let old = text(r.settings.0.get("session"));
+        let asked = text(settings.get("session"));
+        if !asked.is_empty() && asked != old {
+            return Err(Error::invalid(
+                "a WhatsApp number's session can't change; add another number instead",
+            ));
+        }
+        settings.insert("session".into(), Value::String(old));
+    }
     check_values(k, &mut settings, &mut secrets)?;
     let role = input.role.unwrap_or_else(|| role(&r.role));
     if role == ProviderRole::Backup && k.channel() == Channel::Push {
@@ -817,12 +935,23 @@ pub async fn update(
         drivers::forget(s, id);
         note_check(s, &p).await?;
     }
-    Ok(row(s, slug, id).await?.public(s))
+    if k == ProviderKind::Openwa {
+        s.wa_wake.notify_one();
+    }
+    public(s, &row(s, slug, id).await?).await
+}
+
+/// One of the project's providers.
+pub async fn get(s: &NotifyState, slug: &str, id: Uuid) -> Result<MessageProvider> {
+    public(s, &row(s, slug, id).await?).await
 }
 
 /// Remove a provider. When it was a channel's main, its backup becomes the main.
 pub async fn delete(s: &NotifyState, slug: &str, id: Uuid) -> Result<()> {
     let r = row(s, slug, id).await?;
+    if r.kind == "openwa" {
+        whatsapp::remove(s, id).await?;
+    }
     let mut tx = s.db.begin().await?;
     sqlx::query("DELETE FROM notify.providers WHERE id = $1")
         .bind(id)
@@ -832,6 +961,7 @@ pub async fn delete(s: &NotifyState, slug: &str, id: Uuid) -> Result<()> {
         Channel::Email => "email",
         Channel::Sms => "sms",
         Channel::Push => "push",
+        Channel::Whatsapp => "whatsapp",
     };
     if r.role == "main" && channel != "push" {
         sqlx::query(

@@ -76,7 +76,7 @@ extern crate self as floor;
 #[cfg(feature = "app")]
 pub use app::{App, Auth, Limits, Permissions, RouteFlags};
 #[cfg(feature = "app")]
-pub use cx::{Audit, Blob, BlobInfo, Cx, FloorApi, Lock, RateLimit, Subscription};
+pub use cx::{Audit, Blob, BlobInfo, Cx, FloorApi, Lock, Media, RateLimit, Subscription};
 #[cfg(feature = "app")]
 pub use error::{DeviceRefusal, Error, OrNotFound, Result};
 #[cfg(feature = "app")]

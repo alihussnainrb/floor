@@ -212,7 +212,7 @@ export function ProjectHome() {
   const watching = mine.cameras.reduce((n, c) => n + c.readers, 0)
   const providers = messaging.data?.providers ?? []
   const troubled = providers.filter((p) => p.role !== 'off' && p.check_error)
-  const channels = (['email', 'sms', 'push'] as const).filter((c) => providers.some((p) => p.channel === c && p.role !== 'off'))
+  const channels = (['email', 'sms', 'whatsapp', 'push'] as const).filter((c) => providers.some((p) => p.channel === c && p.role !== 'off'))
   const [today] = useState(() => new Date().toDateString())
   const sentToday = mine.messages.filter((m) => m.direction === 'out' && new Date(m.created_at).toDateString() === today)
 
@@ -242,7 +242,7 @@ export function ProjectHome() {
       out.push({ at: a.fired_at ?? a.started_at, tone: 'bad', text: a.summary, to: paths.alerts(slug) })
     }
     for (const m of mine.messages.filter((x) => x.status === 'failed').slice(0, 3)) {
-      out.push({ at: m.updated_at, tone: 'bad', text: `A${m.channel === 'sms' ? 'n SMS' : m.channel === 'email' ? 'n email' : ' push message'} failed`, sub: m.error ?? m.template ?? undefined, to: paths.messageLog(slug) })
+      out.push({ at: m.updated_at, tone: 'bad', text: `A${m.channel === 'sms' ? 'n SMS' : m.channel === 'email' ? 'n email' : m.channel === 'whatsapp' ? ' WhatsApp message' : ' push message'} failed`, sub: m.error ?? m.template ?? undefined, to: paths.messageLog(slug) })
     }
     if (sentToday.length) {
       out.push({
@@ -345,7 +345,7 @@ export function ProjectHome() {
               troubled.length
                 ? `${troubled.length} provider${troubled.length === 1 ? '' : 's'} failing`
                 : channels.length
-                  ? `Through ${channels.map((c) => (c === 'sms' ? 'SMS' : c)).join(', ')}`
+                  ? `Through ${channels.map((c) => (c === 'sms' ? 'SMS' : c === 'whatsapp' ? 'WhatsApp' : c)).join(', ')}`
                   : 'No providers yet'
             }
             footTone={troubled.length ? 'danger' : 'muted'}

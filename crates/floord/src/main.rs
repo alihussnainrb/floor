@@ -152,6 +152,30 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         })?,
         None => notify,
     };
+    let notify = match &cfg.notify.whatsapp {
+        Some(w) => {
+            anyhow::ensure!(
+                (1..=100 * 1024 * 1024).contains(&w.media_max_bytes),
+                "notify.whatsapp.media_max_bytes is between 1 byte and 100 MiB (files are kept in Postgres)"
+            );
+            anyhow::ensure!(
+                (1..=365).contains(&w.media_keep_days),
+                "notify.whatsapp.media_keep_days is between 1 and 365"
+            );
+            notify
+                .with_whatsapp(floor_notify::WhatsappConfig {
+                    openwa_url: w.openwa_url.clone(),
+                    api_key: w.api_key.expose().to_owned(),
+                    webhook_secret: w.webhook_secret.expose().to_owned(),
+                    callback_url: w.callback_url.clone(),
+                })?
+                .with_media_limits(floor_notify::MediaLimits {
+                    max_bytes: w.media_max_bytes,
+                    keep_days: w.media_keep_days,
+                })
+        }
+        None => notify,
+    };
     notify.spawn_workers();
     // Operators' other ways in: passkeys, links by email (sent through notify), GitHub.
     let identity = identity
@@ -402,6 +426,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         ops: ops.clone(),
         metrics,
         db: db.clone(),
+        notify: notify.clone(),
         media: cfg.media.is_some().then(|| media.clone()),
         data: data.clone(),
     });

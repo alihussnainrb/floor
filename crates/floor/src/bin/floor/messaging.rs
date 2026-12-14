@@ -28,12 +28,15 @@ pub enum MessagesCmd {
         #[arg(long)]
         to: String,
         /// Send an SMS instead of an email.
-        #[arg(long, conflicts_with = "push")]
+        #[arg(long, conflicts_with_all = ["push", "whatsapp"])]
         sms: bool,
         /// Send a push notification: --to user:<id> or a device's push token; --subject is the
         /// title.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "whatsapp")]
         push: bool,
+        /// Send a WhatsApp message, from the project's main number (its backup when it can't).
+        #[arg(long)]
+        whatsapp: bool,
         /// Push only: JSON data for the app.
         #[arg(long)]
         data: Option<String>,
@@ -210,6 +213,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             project,
             to,
             sms,
+            whatsapp,
             push,
             data,
             template,
@@ -237,6 +241,8 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
                             Channel::Sms
                         } else if push {
                             Channel::Push
+                        } else if whatsapp {
+                            Channel::Whatsapp
                         } else {
                             Channel::Email
                         }),

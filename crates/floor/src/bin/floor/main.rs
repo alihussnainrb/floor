@@ -21,6 +21,7 @@ mod settings;
 mod storage;
 mod tokens;
 mod webhooks;
+mod whatsapp;
 
 use std::io::{IsTerminal, Read};
 

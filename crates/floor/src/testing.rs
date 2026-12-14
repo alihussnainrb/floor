@@ -17,6 +17,18 @@
 //! The database comes from `FLOOR_TEST_DATABASE_URL` (a server where the test may create
 //! databases, e.g. `postgres://floor:floor@127.0.0.1:5432/postgres`): each `TestApp` makes its
 //! own, applies the app's migrations, and drops it on `close`.
+//!
+//! A WhatsApp message with a file, as Floor delivers it: keep the file with `add_media`, then
+//! send the event with its id; the handler reads it back with `cx.media().get(id)`.
+//!
+//! ```ignore
+//! let id = t.add_media("text/csv", Some("guests.csv"), b"name,cnic\nAli,35202-1234567-1\n");
+//! t.event("message.received", serde_json::json!({
+//!     "id": "m-1", "channel": "whatsapp", "from": "+923001234567", "type": "document",
+//!     "text": "Guests for Friday", "caption": "Guests for Friday",
+//!     "media": { "id": id, "mimetype": "text/csv", "filename": "guests.csv", "size": 37 },
+//! })).await.unwrap();
+//! ```
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,6 +67,8 @@ pub struct FakeFloor {
     unreachable: std::sync::atomic::AtomicBool,
     answers: Mutex<std::collections::VecDeque<String>>,
     ocr_text: Mutex<String>,
+    /// Files that came in with messages (`add_media`), by id: (info JSON, bytes).
+    media: Mutex<HashMap<String, (serde_json::Value, Vec<u8>)>>,
     next: AtomicU64,
     blobs: Mutex<HashMap<String, Stored>>,
     /// Locks held: name → (token, until).
@@ -397,6 +411,22 @@ impl FloorApi for FakeFloor {
                         .to_string(),
                 ))
             }
+            Call::MediaInfo { id } => match self.media.lock().unwrap().get(id) {
+                Some((info, _)) => Ok(Reply::Json(info.to_string())),
+                None => Err("not_found: no such file in this project".into()),
+            },
+            Call::MediaRead { id, offset, len } => match self.media.lock().unwrap().get(id) {
+                Some((_, bytes)) => {
+                    let start = usize::try_from(*offset)
+                        .unwrap_or(usize::MAX)
+                        .min(bytes.len());
+                    let end = start
+                        .saturating_add((*len).min(2 * 1024 * 1024) as usize)
+                        .min(bytes.len());
+                    Ok(Reply::Value(Some(bytes[start..end].to_vec())))
+                }
+                None => Err("not_found: no such file in this project".into()),
+            },
             Call::AiOcr { .. } => {
                 let text = self.ocr_text.lock().unwrap().clone();
                 Ok(Reply::Json(
@@ -1219,6 +1249,25 @@ impl TestApp {
             .lock()
             .unwrap()
             .push_back(text.to_owned());
+    }
+
+    /// Keeps a file as Floor keeps one that came in with a WhatsApp message; returns its id, the
+    /// `media.id` to put in a `message.received` event for `cx.media().get(id)`. Ids that weren't
+    /// added (another project's, say) are not found.
+    pub fn add_media(&self, mimetype: &str, filename: Option<&str>, bytes: &[u8]) -> String {
+        let n = self.floor.next.fetch_add(1, Ordering::Relaxed);
+        let id = format!("00000000-0000-7000-8000-{n:012x}");
+        let info = serde_json::json!({
+            "id": id, "message_id": null, "mimetype": mimetype, "filename": filename,
+            "size": bytes.len(), "created_at": "2026-12-14T00:00:00Z",
+            "expires_at": "2099-01-01T00:00:00Z",
+        });
+        self.floor
+            .media
+            .lock()
+            .unwrap()
+            .insert(id.clone(), (info, bytes.to_vec()));
+        id
     }
 
     /// What `cx.ocr` finds in any image.
