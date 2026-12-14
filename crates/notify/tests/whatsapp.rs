@@ -948,12 +948,15 @@ async fn sending_text_templates_statuses_and_errors(db: PgPool) {
         );
     }
     assert_eq!(detail(&app, &text).await["status"], "read");
-    let changes: Vec<String> = events(&db, "sl", "message.status", 3)
+    // Each change once, none backwards. The webhook events are emitted from spawned tasks, so
+    // they can be stored in any order: compare them as a set.
+    let mut changes: Vec<String> = events(&db, "sl", "message.status", 3)
         .await
         .iter()
         .map(|e| e["status"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(changes, ["sent", "delivered", "read"]);
+    changes.sort();
+    assert_eq!(changes, ["delivered", "read", "sent"]);
 
     // An approved template with positional variables, in Meta's language code.
     let tpl = send(
