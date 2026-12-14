@@ -260,6 +260,52 @@ fn str_of(v: &Value, key: &str) -> Option<String> {
         .map(|x| x.chars().take(100).collect())
 }
 
+/// Which of a number's settings Meta wouldn't show the token.
+enum Unseen<'a> {
+    Number(&'a str),
+    Account(&'a str),
+}
+
+/// Meta answers "does not exist, cannot be loaded due to missing permissions" (code 100) or a
+/// permission error (10, 200, 3) both for a wrong id and for a token that can't see it: say which
+/// setting it was about and what to check, with Meta's own words after it.
+///
+/// Meta is splitting the WhatsApp Business Account in two: a Messaging account (templates,
+/// billing, webhooks), which keeps the old WABA id, and a WhatsApp account per phone number.
+/// The Messaging account id is the one the API takes; a WhatsApp account's id there answers
+/// "This API is not supported for this WhatsApp Business Account".
+fn unseen(e: GraphError, what: &Unseen) -> GraphError {
+    if !matches!(e.status, Some(400..=499)) || !matches!(e.code, Some(100 | 10 | 200 | 3)) {
+        return e;
+    }
+    let message = match what {
+        Unseen::Account(id) if e.message.contains("not supported") => format!(
+            "{id} looks like a WhatsApp account's ID, not the business account's. Use the \
+             Messaging account ID that the app's WhatsApp › API Setup shows next to the phone \
+             number ID: it is the WhatsApp Business Account ID (Business Settings › Accounts › \
+             Messaging accounts)"
+        ),
+        Unseen::Number(id) => format!(
+            "Meta won't show phone number ID {id} to this token. Check that it's the Phone \
+             number ID from the app's WhatsApp › API Setup (not the phone number itself), and \
+             that the token's system user has this WhatsApp account assigned"
+        ),
+        Unseen::Account(id) => format!(
+            "Meta won't show business account {id} to this token. Check that it's the \
+             Messaging account ID that the app's WhatsApp › API Setup shows next to the phone \
+             number ID. Then check that the system user has that Messaging account assigned \
+             (Business Settings › Accounts › Messaging accounts), with full control, and that \
+             the token has whatsapp_business_management"
+        ),
+    };
+    GraphError {
+        status: e.status,
+        code: None,
+        message,
+        details: Some(format!("Meta said: {}", e.describe())),
+    }
+}
+
 /// Ask Meta for the number with the token, and check it belongs to the business account.
 pub(crate) async fn look_up(
     s: &NotifyState,
@@ -282,7 +328,7 @@ pub(crate) async fn look_up(
             )
             .await?
         }
-        other => other?,
+        other => other.map_err(|e| unseen(e, &Unseen::Number(phone_number_id)))?,
     };
     let numbers = call(
         token,
@@ -290,7 +336,8 @@ pub(crate) async fn look_up(
             .get(graph(s, &format!("{waba_id}/phone_numbers")))
             .query(&[("fields", "id"), ("limit", "100")]),
     )
-    .await?;
+    .await
+    .map_err(|e| unseen(e, &Unseen::Account(waba_id)))?;
     let listed = numbers["data"]
         .as_array()
         .is_some_and(|d| d.iter().any(|n| n["id"].as_str() == Some(phone_number_id)));
@@ -347,6 +394,11 @@ pub(crate) async fn verify(
         .map_err(|e| match e.status {
             None | Some(500..) => Error::Upstream(format!(
                 "couldn't check the number with Meta: {}",
+                e.describe()
+            )),
+            // Floor's own sentence about which setting is wrong.
+            _ if e.code.is_none() => Error::invalid(format!(
+                "Meta didn't accept these settings: {}",
                 e.describe()
             )),
             _ => Error::invalid(format!(

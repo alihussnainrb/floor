@@ -21,11 +21,20 @@ Once per business, in [Meta Business Suite](https://business.facebook.com) and
 3. **Number.** In WhatsApp Manager › Phone numbers, add the number, verify it by SMS or a call,
    and set its display name. A number that is on the WhatsApp app must be deleted from the app
    first. Meta reviews the display name; the number can send while the review is pending.
-4. **IDs.** The app's **WhatsApp › API Setup** shows the **Phone number ID** and the
-   **WhatsApp Business Account ID**. (The phone number ID is not the phone number.)
+4. **IDs.** In the app, **Use cases › Connect on WhatsApp › Customise › API Setup**: pick the
+   number under **From** and copy its **Phone number ID** (not the phone number) and the
+   **Messaging account ID** next to it. An app made for another use case (Facebook Login, say)
+   needs the WhatsApp use case added first (**Use cases › Add use case**).
+
+   Meta is splitting the WhatsApp Business Account (WABA) in two: a **Messaging account**
+   (templates, billing, webhooks), which keeps the old WABA ID and is what the API takes, and a
+   **WhatsApp account** per phone number, with an ID of its own (Business Settings › Accounts ›
+   WhatsApp accounts). Floor's `waba_id` is the Messaging account ID; a WhatsApp account's ID
+   there is refused ("This API is not supported for this WhatsApp Business Account"), and Floor
+   says which one to use.
 5. **Permanent token.** In Business Settings › Users › **System users**, add a system user
-   (admin), then **Assign assets**: the app (full control) and the WhatsApp account (full
-   control). **Generate new token** for the app, with expiry **Never** and the permissions
+   (admin), then **Assign assets**: the app, the Messaging account and the WhatsApp account,
+   each with full control. **Generate new token** for the app, with expiry **Never** and the permissions
    `whatsapp_business_messaging` and `whatsapp_business_management`. Copy it once: Meta won't show
    it again. (The temporary token on API Setup lasts 24 hours: don't use it.)
 6. **App secret.** App settings › Basic › **App secret** (Show). Floor checks every webhook's
@@ -64,7 +73,7 @@ floor providers whatsapp check sac <id>            # ask Meta again now
 | Setting | | |
 |---|---|---|
 | `phone_number_id` | required | WhatsApp › API Setup (digits) |
-| `waba_id` | required | the WhatsApp Business Account ID (digits) |
+| `waba_id` | required | the Messaging account ID next to the phone number ID in API Setup: the WhatsApp Business Account ID (digits) |
 | `access_token` | secret, required | the system user's permanent token |
 | `app_secret` | secret, required | App settings › Basic |
 | `verify_token` | optional | what Meta sends back on the GET challenge; Floor makes one (`floor_…`) if it's left out, and keeps it on later changes |
@@ -72,7 +81,9 @@ floor providers whatsapp check sac <id>            # ask Meta again now
 
 - **Checked before saving.** Floor reads the number from Graph with the token and checks that it
   belongs to the WABA. A token Meta refuses, a wrong id or a number in another WABA is a 422 with
-  Meta's reason (the token is never in it); Meta being unreachable is a 502. The same number can
+  Meta's reason (the token is never in it). When Meta won't show the token the phone number or the
+  account (its code 100, or a permission error), which can be a wrong id or a token that wasn't
+  given that account, Floor says which setting it was and what to check; Meta being unreachable is a 502. The same number can
   be in one project only (409).
 - **Secrets.** The token and app secret are sealed with the project's key (`provider:{id}`),
   never returned by the API, never logged, and taken out of any Graph error text before it is

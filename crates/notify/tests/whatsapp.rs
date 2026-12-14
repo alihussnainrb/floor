@@ -30,6 +30,8 @@ const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 const V: &str = "v26.0";
 /// Two numbers in one business account: SL's (main and backup) and STC's.
 const WABA: &str = "102030405060708";
+/// A WhatsApp account (Meta's new per-number account), not the business account.
+const WAAC: &str = "1687658633036276";
 const SL_PNID: &str = "111111111111111";
 const SL_BACKUP_PNID: &str = "222222222222222";
 const STC_PNID: &str = "333333333333333";
@@ -118,6 +120,13 @@ async fn fake_graph() -> (String, Fake) {
                 |Path((id, what)): Path<(String, String)>, h: HeaderMap| async move {
                     if !authed(&h) {
                         return meta_error(401, 190, "Invalid OAuth access token.");
+                    }
+                    if id == WAAC && what == "phone_numbers" {
+                        return meta_error(
+                            400,
+                            100,
+                            "This API is not supported for this WhatsApp Business Account.",
+                        );
                     }
                     if id == WABA && what == "phone_numbers" {
                         return axum::Json(json!({ "data": [
@@ -409,9 +418,53 @@ async fn adding_a_number_checks_it_with_meta(db: PgPool) {
         !msg.contains("EAAGwrongtoken"),
         "the token never comes back: {msg}"
     );
-    // A number that isn't in the business account.
+    // A phone number ID Meta won't show the token: says which setting, and what to check.
     let (status, err) = call(&app, Method::POST, providers, body("999999999999", TOKEN)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{err}");
+    let msg = err["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("phone number ID 999999999999") && msg.contains("API Setup"),
+        "{msg}"
+    );
+    // A business account Meta won't show the token (a wrong id, or a token without it): the
+    // same, pointing at WhatsApp Manager's waba_id and the token's permission.
+    let (status, err) = call(
+        &app,
+        Method::POST,
+        providers,
+        json!({ "kind": "whatsapp_cloud", "name": "Gate desk",
+                "settings": { "phone_number_id": SL_PNID, "waba_id": "2091510858171249" },
+                "secrets": { "access_token": TOKEN, "app_secret": SL_SECRET } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{err}");
+    let msg = err["error"]["message"].as_str().unwrap();
+    for want in [
+        "business account 2091510858171249",
+        "Messaging account ID",
+        "whatsapp_business_management",
+        "Meta said: Unsupported get request",
+    ] {
+        assert!(msg.contains(want), "{want}: {msg}");
+    }
+    assert!(!msg.contains(TOKEN), "the token never comes back: {msg}");
+    // A WhatsApp account's id (Meta's new per-number account) where the business account goes:
+    // says to use the Messaging account ID instead.
+    let (status, err) = call(
+        &app,
+        Method::POST,
+        providers,
+        json!({ "kind": "whatsapp_cloud", "name": "Gate desk",
+                "settings": { "phone_number_id": SL_PNID, "waba_id": WAAC },
+                "secrets": { "access_token": TOKEN, "app_secret": SL_SECRET } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{err}");
+    let msg = err["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("WhatsApp account's ID") && msg.contains("Messaging account ID"),
+        "{msg}"
+    );
     // Settings that aren't Meta ids.
     let (status, _) = call(&app, Method::POST, providers, body("my-number", TOKEN)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
