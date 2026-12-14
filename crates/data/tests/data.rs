@@ -944,13 +944,11 @@ async fn ingest_writes_rows_into_the_project_database(db: PgPool) {
     let now = time::OffsetDateTime::now_utc();
     let topic = format!("{slug}/GW-1/telemetry");
     ingest::flush(&s).await.unwrap(); // loads the rules
-    ingest::offer(
-        &s,
-        &slug,
-        &topic,
-        br#"{"lux": 31.5, "sensors": {"temp": 40.1}, "ts": 1794000000}"#,
-        now,
-    );
+    // The device's own time, a day back: inside the rule's 30-day retention, which TimescaleDB
+    // may apply as soon as the policy is added (a fixed date drifts out of it as time passes).
+    let ts = now.unix_timestamp() - 86_400;
+    let first = format!(r#"{{"lux": 31.5, "sensors": {{"temp": 40.1}}, "ts": {ts}}}"#);
+    ingest::offer(&s, &slug, &topic, first.as_bytes(), now);
     ingest::offer(&s, &slug, &topic, br#"{"lux": "32"}"#, now);
     ingest::offer(&s, &slug, &topic, b"not json", now);
     ingest::offer(&s, &slug, &topic, b"[1, 2]", now);
@@ -981,10 +979,7 @@ async fn ingest_writes_rows_into_the_project_database(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(rows.len(), 2);
-    assert_eq!(
-        rows[0],
-        ("GW-1".to_owned(), Some(31.5), Some(40.1), 1_794_000_000)
-    );
+    assert_eq!(rows[0], ("GW-1".to_owned(), Some(31.5), Some(40.1), ts));
     assert_eq!(rows[1].1, Some(32.0));
     let hyper: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM timescaledb_information.hypertables WHERE hypertable_name = 'readings')",
