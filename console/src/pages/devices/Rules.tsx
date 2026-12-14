@@ -124,7 +124,7 @@ function conditionText(def: RuleDefinition, unit?: string | null) {
 function actionTitle(a: RuleAction) {
   if (a.type === 'open_alert') return 'Open alert'
   if (a.type === 'notify') {
-    const ch = a.channel === 'sms' ? 'SMS' : a.channel === 'email' ? 'email' : 'push'
+    const ch = a.channel === 'sms' ? 'SMS' : a.channel === 'whatsapp' ? 'WhatsApp' : a.channel === 'email' ? 'email' : 'push'
     return `Notify ${a.to} on ${ch}`
   }
   return 'Call webhooks'
@@ -1017,6 +1017,7 @@ function NodeEditor({
               options={[
                 { value: 'email', label: 'Email' },
                 { value: 'sms', label: 'SMS' },
+                { value: 'whatsapp', label: 'WhatsApp' },
                 { value: 'push', label: 'Push' },
               ]}
             />

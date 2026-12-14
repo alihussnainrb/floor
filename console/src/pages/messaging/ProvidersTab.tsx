@@ -1,10 +1,11 @@
-import { BellRingIcon, EllipsisIcon, MailIcon, MessageSquareTextIcon, PlusIcon } from 'lucide-react'
+import { BellRingIcon, EllipsisIcon, MailIcon, MessageCircleIcon, MessageSquareTextIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { MessagingHeader } from '@/components/messaging/shared'
 import { ProviderLogo } from '@/components/messaging/ProviderLogo'
+import { NumberBadge, SentToday, WhatsappOff } from '@/components/messaging/whatsapp'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -32,7 +33,7 @@ import { useMessaging, useRemoveProvider, useTestProvider, useUpdateProvider } f
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatWhen } from '@/lib/utils'
 
-const ICONS = { email: MailIcon, sms: MessageSquareTextIcon, push: BellRingIcon } as const
+const ICONS = { email: MailIcon, sms: MessageSquareTextIcon, whatsapp: MessageCircleIcon, push: BellRingIcon } as const
 const ORDER = ['main', 'backup', 'off']
 
 function roleBadge(p: MessageProvider) {
@@ -54,6 +55,12 @@ function Health({ p }: { p: MessageProvider }) {
       {text}
     </span>
   )
+}
+
+/** A WhatsApp number that's linked and not stopped: a test can go out through it. */
+function canSend(p: MessageProvider) {
+  const s = p.whatsapp?.status
+  return !s || s === 'connected' || s === 'warming' || s === 'active'
 }
 
 function TestDialog({ open, onOpenChange, slug, p }: { open: boolean; onOpenChange: (o: boolean) => void; slug: string; p: MessageProvider }) {
@@ -116,7 +123,9 @@ function Empty({ c, o, slug }: { c: ChannelInfo; o: MessagingOverview; slug: str
   const pct = builtin ? Math.min(100, (b.used_this_month / b.monthly_limit) * 100) : 0
   return (
     <div className="flex flex-col gap-4">
-      {builtin ? (
+      {c.channel === 'whatsapp' && !o.whatsapp ? (
+        <WhatsappOff />
+      ) : builtin ? (
         <div className="flex flex-col gap-2">
           <p className="m-0 text-[14px] text-subtle">
             Until you add one, email goes out through Floor&apos;s built-in sender
@@ -137,23 +146,27 @@ function Empty({ c, o, slug }: { c: ChannelInfo; o: MessagingOverview; slug: str
             ? 'No email provider yet. Add one to send email.'
             : c.channel === 'sms'
               ? 'No SMS provider yet. Add one to send texts and phone sign-in codes.'
-              : o.builtin_push
-                ? 'Expo tokens go through Floor’s own Expo access. Add Firebase or Apple for native apps’ own tokens.'
-                : 'No push provider yet.'}
+              : c.channel === 'whatsapp'
+                ? 'No WhatsApp number yet. Add one to send WhatsApp messages and get the replies.'
+                : o.builtin_push
+                  ? 'Expo tokens go through Floor’s own Expo access. Add Firebase or Apple for native apps’ own tokens.'
+                  : 'No push provider yet.'}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        {kindsOf(c.channel).map((k) => (
-          <Link
-            key={k}
-            to={paths.providerAdd(slug, k)}
-            className="inline-flex items-center gap-2.5 rounded-xl border border-border bg-card py-1.5 pr-3.5 pl-1.5 text-[14px] font-medium text-heading no-underline hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] hover:bg-inner"
-          >
-            <ProviderLogo kind={k} size="sm" />
-            {KINDS[k].label}
-          </Link>
-        ))}
-      </div>
+      {c.channel === 'whatsapp' && !o.whatsapp ? null : (
+        <div className="flex flex-wrap gap-2">
+          {kindsOf(c.channel).map((k) => (
+            <Link
+              key={k}
+              to={paths.providerAdd(slug, k)}
+              className="inline-flex items-center gap-2.5 rounded-xl border border-border bg-card py-1.5 pr-3.5 pl-1.5 text-[14px] font-medium text-heading no-underline hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)] hover:bg-inner"
+            >
+              <ProviderLogo kind={k} size="sm" />
+              {KINDS[k].label}
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -181,7 +194,7 @@ export function ProvidersTab() {
     <>
       <MessagingHeader
         title="Providers"
-        description="The services this project's email, SMS and push go out through."
+        description="The services this project's email, SMS, WhatsApp and push go out through."
         actions={
           <Button onClick={() => navigate(paths.providerNew(slug))}>
             <PlusIcon className="size-4" />
@@ -197,6 +210,8 @@ export function ProvidersTab() {
             const Icon = ICONS[c.channel as Channel]
             const list = o.providers.filter((p) => p.channel === c.channel).sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role))
             const noMain = c.channel !== 'push' && list.length > 0 && !list.some((p) => p.role === 'main')
+            // WhatsApp numbers are added only where this Floor runs OpenWA.
+            const canAdd = c.channel !== 'whatsapp' || !!o.whatsapp
             return (
               <Card key={c.channel} aria-labelledby={`pv-${c.channel}`}>
                 <CardHeader className="items-center">
@@ -211,8 +226,12 @@ export function ProvidersTab() {
                       <p className="m-0 text-[14px] text-muted-foreground">{c.blurb}</p>
                     </div>
                   </div>
-                  {list.length ? (
-                    <Button variant="secondary" size="sm" onClick={() => navigate(paths.providerNew(slug, c.channel))}>
+                  {list.length && canAdd ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => navigate(c.channel === 'whatsapp' ? paths.providerAdd(slug, 'openwa') : paths.providerNew(slug, c.channel))}
+                    >
                       <PlusIcon className="size-4" />
                       Add
                     </Button>
@@ -240,11 +259,24 @@ export function ProvidersTab() {
                               {p.check_error ? <span className="text-[13px] break-words text-destructive">{p.check_error}</span> : null}
                             </span>
                           </Link>
-                          <Health p={p} />
+                          {p.whatsapp ? (
+                            <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                              <NumberBadge n={p.whatsapp} />
+                              {canSend(p) ? <SentToday n={p.whatsapp} compact /> : null}
+                            </span>
+                          ) : (
+                            <Health p={p} />
+                          )}
                           <div className="ml-auto flex items-center gap-1">
-                            <Button variant="secondary" size="sm" onClick={() => setTestId(p.id)}>
-                              Send test
-                            </Button>
+                            {p.whatsapp && !canSend(p) ? (
+                              <Button variant="secondary" size="sm" onClick={() => navigate(paths.provider(slug, p.id))}>
+                                {p.whatsapp.status === 'pending_link' ? 'Link the phone' : 'Open'}
+                              </Button>
+                            ) : (
+                              <Button variant="secondary" size="sm" onClick={() => setTestId(p.id)}>
+                                Send test
+                              </Button>
+                            )}
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <Button variant="ghost" size="icon" aria-label={`Actions for ${p.name}`}>
@@ -252,7 +284,9 @@ export function ProvidersTab() {
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                <DropdownMenuItem onSelect={() => navigate(paths.provider(slug, p.id))}>Edit settings</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => navigate(paths.provider(slug, p.id))}>
+                                  {p.whatsapp ? 'Open number' : 'Edit settings'}
+                                </DropdownMenuItem>
                                 {p.role !== 'main' ? (
                                   <DropdownMenuItem onSelect={() => setRole(p, 'main')}>{c.channel === 'push' ? 'Turn on' : 'Make main'}</DropdownMenuItem>
                                 ) : null}
@@ -275,6 +309,11 @@ export function ProvidersTab() {
                           </div>
                         </li>
                       ))}
+                      {canAdd ? null : (
+                        <li className="px-5 py-3 text-[14px] text-warning-ink">
+                          This Floor no longer runs OpenWA (<span className="font-mono">[notify.whatsapp]</span>): these numbers can&apos;t send.
+                        </li>
+                      )}
                       {noMain ? (
                         <li className="px-5 py-3 text-[14px] text-warning-ink">
                           No main provider:{' '}
@@ -282,7 +321,9 @@ export function ProvidersTab() {
                             ? 'messages go through the backup alone'
                             : c.channel === 'email'
                               ? 'email goes through Floor’s built-in sender'
-                              : 'no SMS can be sent'}
+                              : c.channel === 'whatsapp'
+                                ? 'no WhatsApp message can be sent'
+                                : 'no SMS can be sent'}
                           . Make one main.
                         </li>
                       ) : null}
@@ -302,11 +343,13 @@ export function ProvidersTab() {
         onOpenChange={setRemoveOpen}
         title={`Remove ${removing?.name ?? 'this provider'}?`}
         description={
-          removing?.role === 'main' && removing.channel !== 'push'
+          removing?.channel === 'whatsapp'
+            ? 'Floor logs the phone out of WhatsApp and stops using the number. Its messages stay in the log.'
+            : removing?.role === 'main' && removing.channel !== 'push'
             ? 'It’s the main provider: the backup, if there is one, becomes the main. Its keys are deleted.'
             : 'Its keys are deleted, and it sends nothing more.'
         }
-        confirmLabel="Remove provider"
+        confirmLabel={removing?.channel === 'whatsapp' ? 'Remove number' : 'Remove provider'}
         onConfirm={() => remove.mutateAsync({ slug, id: removing?.id ?? '' })}
       />
     </>

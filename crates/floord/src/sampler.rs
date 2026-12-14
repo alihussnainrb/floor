@@ -5,13 +5,14 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use floor::api::{CameraStatus, DeviceStatus};
+use floor::api::{CameraStatus, DeviceStatus, NumberStatus};
 use metrics_exporter_prometheus::PrometheusHandle;
 
 pub struct Sources {
     pub ops: floor_ops::OpsState,
     pub metrics: PrometheusHandle,
     pub db: sqlx::PgPool,
+    pub notify: floor_notify::NotifyState,
     pub media: Option<floor_media::MediaState>,
     pub data: floor_data::DataState,
 }
@@ -87,6 +88,41 @@ async fn sample(src: &Sources) -> String {
             }
         }
         Err(e) => tracing::debug!(error = %e, "sampling devices failed"),
+    }
+
+    if src.notify.whatsapp_on() {
+        match floor_notify::whatsapp::all(&src.notify).await {
+            Ok(numbers) => {
+                help(
+                    &mut out,
+                    "floor_whatsapp_number_connected",
+                    "1 while a linked WhatsApp number has its session, 0 when it dropped.",
+                );
+                for (project, label, n) in numbers
+                    .iter()
+                    .filter(|(_, _, n)| n.status != NumberStatus::PendingLink)
+                {
+                    let connected = !matches!(
+                        n.status,
+                        NumberStatus::Reconnecting
+                            | NumberStatus::Disconnected
+                            | NumberStatus::LoggedOut
+                    );
+                    line(
+                        &mut out,
+                        "floor_whatsapp_number_connected",
+                        &[
+                            ("project", project),
+                            ("number", n.phone.as_deref().unwrap_or("")),
+                            ("label", label),
+                            ("status", &snake(&n.status).replace('_', " ")),
+                        ],
+                        if connected { 1.0 } else { 0.0 },
+                    );
+                }
+            }
+            Err(e) => tracing::debug!(error = %e, "sampling WhatsApp numbers failed"),
+        }
     }
 
     if let Some(media) = &src.media {

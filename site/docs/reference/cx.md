@@ -526,7 +526,7 @@ let Some(key) = cx.secret("EXCISE_API_KEY").await? else {
 pub async fn notify(&self, message: Notification) -> Result<Sent>
 ```
 
-Sends an email, an SMS or a push notification through the project's providers. Floor queues it
+Sends an email, an SMS, a WhatsApp message or a push notification through the project's providers. Floor queues it
 and retries. Returns the message as Floor took it, usually with status `queued`. See
 [`Notification`](#notification) and [Messages](/docs/services/messages).
 
@@ -538,6 +538,28 @@ cx.notify(
 )
 .await?;
 cx.notify(Notification::sms("+923001234567").text("Gate 3 is open")).await?;
+```
+
+### `cx.media`
+
+```rust
+pub fn media(&self) -> Media<'_>
+pub async fn info(&self, id: &str) -> Result<MediaInfo>   // on Media
+pub async fn get(&self, id: &str) -> Result<MediaFile>    // on Media
+```
+
+A file that came in with a WhatsApp message (an image or a document), by the `media.id` of its
+`message.received` event. `get` returns the bytes with the type and name; `info` returns
+[`MediaInfo`](#mediainfo) without them. Floor keeps these files for the project only, for 30 days
+by default; another project's id, or one past its time, is a not-found error. See
+[Messages that come in](/docs/build/triggers#messages-that-come-in).
+
+```rust
+let file = cx.media().get(id).await?;
+if file.mimetype == "text/csv" {
+    let text = String::from_utf8_lossy(&file.bytes);
+    // …
+}
 ```
 
 ## Files
@@ -629,7 +651,7 @@ Floor adds to its answers are ignored.
 
 ```rust
 pub struct Notification {
-    /// `email`, `sms` or `push`.
+    /// `email`, `sms`, `whatsapp` or `push`.
     pub channel: Option<String>,
     /// An address, a phone number (E.164) or a push token, as the channel needs.
     pub to: String,
@@ -648,13 +670,14 @@ pub struct Notification {
 }
 ```
 
-A message to send. Start with `email`, `sms` or `push`, then give a template or a text.
+A message to send. Start with `email`, `sms`, `whatsapp` or `push`, then give a template or a text.
 Each builder method takes `self` and returns it.
 
 | Method | Sets |
 |---|---|
 | `Notification::email(to: impl Into<String>) -> Self` | an email to an address |
 | `Notification::sms(to: impl Into<String>) -> Self` | an SMS to a phone number with its country code (`+923001234567`) |
+| `Notification::whatsapp(to: impl Into<String>) -> Self` | a WhatsApp message to a phone number, in any common form (`+92 300 1234567`, `03001234567`) |
 | `Notification::push(to: impl Into<String>) -> Self` | a push notification to `user:<id>` or one device's push token |
 | `.template(name: impl Into<String>)` | the template to send |
 | `.var(name: impl Into<String>, value: impl Serialize)` | one template variable |
@@ -688,6 +711,34 @@ pub struct Sent {
 ```
 
 A message Floor took: it is queued and sent, with retries, by Floor's messaging service.
+
+### `MediaInfo`
+
+```rust
+pub struct MediaInfo {
+    /// The `media.id` of a `message.received` event.
+    pub id: String,
+    /// The message it came with.
+    pub message_id: Option<String>,
+    pub mimetype: String,
+    pub filename: Option<String>,
+    /// Bytes.
+    pub size: u64,
+    /// RFC 3339: when Floor deletes it.
+    pub expires_at: String,
+}
+```
+
+### `MediaFile`
+
+```rust
+pub struct MediaFile {
+    pub id: String,
+    pub mimetype: String,
+    pub filename: Option<String>,
+    pub bytes: Vec<u8>,
+}
+```
 
 ### `Upload`
 

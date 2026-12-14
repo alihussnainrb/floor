@@ -138,6 +138,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         // The console's hosts (public: it reads them before sign-in).
         .merge(crate::settings::public_router(parts.settings))
         .merge(floor_devices::http::device_router(identity))
+        // OpenWA's events carry an HMAC signature instead of a token.
+        .merge(floor_notify::http::public_router(parts.notify.clone()))
         // Every change made through the API, whoever made it (auth hands the caller back).
         .layer(middleware::from_fn_with_state(
             db.clone(),

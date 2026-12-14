@@ -1,21 +1,22 @@
 ---
-title: "Email, SMS and push"
-description: "Send email, SMS and push notifications from a backend with one call, through the providers the project adds: SMTP, Resend, SES, Postmark, Twilio, Vonage, Expo, Firebase and Apple."
+title: "Email, SMS, WhatsApp and push"
+description: "Send email, SMS, WhatsApp messages and push notifications from a backend with one call, through the providers the project adds: SMTP, Resend, SES, Postmark, Twilio, Vonage, WhatsApp numbers, Expo, Firebase and Apple. Read the files people send on WhatsApp."
 ---
 
-This page shows how a backend sends a message through Floor, how the project's providers carry it, and how templates work. You need a backend (see [Your first backend](/docs/start/first-backend)) and, for SMS and native push, a provider of the project's own.
+This page shows how a backend sends a message through Floor, how the project's providers carry it, and how templates work. You need a backend (see [Your first backend](/docs/start/first-backend)) and, for SMS, WhatsApp and native push, a provider of the project's own.
 
-Floor sends every message for the product: it fills the template, queues the message, sends it through the project's provider for that channel, retries what can be retried, and keeps a log for 30 days. One call covers all three channels:
+Floor sends every message for the product: it fills the template, queues the message, sends it through the project's provider for that channel, retries what can be retried, and keeps a log for 30 days. One call covers every channel:
 
 | Channel | Goes through | `to` |
 |---|---|---|
 | Email | the project's email provider: SMTP, Resend, Amazon SES or Postmark. Without one, Floor's built-in email, for getting started | an address |
 | SMS | the project's SMS provider: Twilio, Vonage, or its own HTTPS endpoint | a phone number with its country code, `+923001234567` |
+| WhatsApp | the project's WhatsApp numbers, linked to Floor through OpenWA | a phone number in any common form; local Pakistani numbers get +92 |
 | Push | Expo, Firebase Cloud Messaging or Apple, by the kind of each device's token | `user:<id>`, or one device's push token |
 
 ## 1. Add the project's providers
 
-Each channel sends through its **main** provider. Email and SMS can have a **backup** too: when the main can't be reached (it times out, or answers that it's busy or down), the message goes through the backup instead. A provider can also be **off**: kept, but sending nothing.
+Each channel sends through its **main** provider. Email, SMS and WhatsApp can have a **backup** too: when the main can't be reached (it times out, or answers that it's busy or down), the message goes through the backup instead. A provider can also be **off**: kept, but sending nothing.
 
 In the console: the project's **Messages › Providers**, a section per channel. **Add provider**, choose the service, fill in its settings, then **Send test** to check it works. Keys are kept encrypted and are never shown again; to change one, type the new value.
 
@@ -40,6 +41,7 @@ A new provider becomes the channel's main if it has none, else its backup if it 
 | `postmark` | `from_email`, `from_name`, `reply_to`, `message_stream` | `server_token` |
 | `twilio` | `account_sid`, and `from` (a Twilio number) or `messaging_service_sid` | `auth_token` |
 | `vonage` | `api_key`, `from` | `api_secret` |
+| `openwa` | `purpose`; `session` to keep a phone OpenWA already has linked (see [WhatsApp numbers](#whatsapp-numbers)) | |
 | `webhook` | `url` (HTTPS) | `signing_secret` |
 | `expo` | | `access_token`, only with Expo's enhanced push security on |
 | `fcm` | (read from the key) | `service_account`: the service account's JSON key |
@@ -84,7 +86,7 @@ floor templates put sl sl_fault_alert --file sl_fault_alert.json
 floor templates test sl sl_fault_alert --to you@example.com      # sends it with the sample values
 ```
 
-- **`channel`** is `email`, `sms` or `push`, and a template is sent only on its own channel. An email version needs a `subject`; an SMS one only `text`; a push one uses `subject` as the title.
+- **`channel`** is `email`, `sms`, `whatsapp` or `push`, and a template is sent only on its own channel. An email version needs a `subject`; an SMS or WhatsApp one only `text`; a push one uses `subject` as the title. Variables may be named `1`, `2`, … for positional values.
 - **SMS length.** An SMS is at most 1,600 characters. Plain Latin text fits 160 characters in one SMS (153 a part when longer); Urdu and other scripts fit 70 (67), and providers charge per part. The template editor counts them.
 - **Variables.** Values are HTML-escaped in the HTML body. A required variable must be present and non-empty; an unknown name becomes empty.
 - **HTML.** Without an `html` version the email is plain text; with one, it's sent with both.
@@ -122,6 +124,16 @@ cx.notify(
 )
 .await?;
 
+// WhatsApp: the template must be a WhatsApp one ("channel": "whatsapp").
+cx.notify(
+    Notification::whatsapp("+92 300 1234567")
+        .template("sl_fault_whatsapp")
+        .var("1", "SL-GW-0217")
+        .var("2", 3)
+        .idempotency_key("fault-SL-GW-0217-3-wa"),
+)
+.await?;
+
 // One-off text, no template.
 cx.notify(
     Notification::email("ops@example.com")
@@ -142,7 +154,7 @@ cx.notify(
 
 | Builder | |
 |---|---|
-| `Notification::email(to)`, `::sms(to)`, `::push(to)` | the channel and recipient |
+| `Notification::email(to)`, `::sms(to)`, `::whatsapp(to)`, `::push(to)` | the channel and recipient |
 | `.template(name)`, `.var(name, value)` | a template and its variables |
 | `.lang("en" \| "ur")` | the version; English by default, else the template's only one |
 | `.subject(s)`, `.text(s)`, `.html(s)` | a message without a template |
@@ -152,7 +164,7 @@ cx.notify(
 
 **Idempotency.** Triggers are delivered at least once, so a handler can run twice for one fault. Give each message a key made from what it's about (`fault-SL-GW-0217-3`): the same key within 30 days returns the first message instead of sending another.
 
-**When Floor refuses.** An unknown template, a missing required variable, an SMS for a project with no SMS provider, a project past its built-in email allowance, a phone number without its country code, or a person with no push device: nothing is queued, and `cx.notify` returns an error. Returned from a route with `?`, it answers 502.
+**When Floor refuses.** An unknown template, a missing required variable, an SMS for a project with no SMS provider, a WhatsApp message for a project with no WhatsApp number, a project past its built-in email allowance, a phone number without its country code, or a person with no push device: nothing is queued, and `cx.notify` returns an error. Returned from a route with `?`, it answers 502.
 
 ## 4. Follow what happened
 
@@ -164,13 +176,79 @@ floor messages retry <id>            # a failed one, with fresh attempts
 
 In the console: **Messages › Message log**, filtered by status, with each message's timeline, the provider it went through, and a retry button.
 
-Statuses only move forward: `queued` → `sent` (the provider took it), or `failed`. Push goes on to `delivered` when Apple or Google took it from Expo.
+Statuses only move forward: `queued` → `sent` (the provider took it), or `failed`. Push goes on to `delivered` when Apple or Google took it from Expo; WhatsApp goes on to `delivered` and `read` as the phone reports them.
 
 - **Retries.** When a provider can't be reached or says it's busy, Floor tries the backup at once, then both again after 1 min, 5 min, 15 min, 1 h and 3 h; after that the message fails. A refusal that won't change (a bad address, a number that can't get SMS) fails at once. Keys the provider rejects count as a problem to retry, so fixing them in time lets the message go.
 - **Suppressions.** When an email bounces because the address doesn't exist, the address goes on the suppression list and later mail to it fails without being sent. `floor email suppressions` lists them; `floor email unsuppress <address>` lifts one.
+- **WhatsApp recipients.** A number that isn't on WhatsApp fails at once.
 - **Push devices.** When Expo, Firebase or Apple says the app is gone from a device, Floor stops sending to it until the app registers again.
 
 Each change is also posted to the project's webhooks as `message.status`.
+
+## WhatsApp numbers
+
+Each WhatsApp number is a provider of the project (`openwa`), linked to Floor through OpenWA, an unofficial client: WhatsApp can restrict a number that uses it. Use dedicated SIMs, message people who expect it, and keep a backup number. The Floor operator must have OpenWA set up (`[notify.whatsapp]`); without it, adding a number is refused.
+
+```bash
+floor providers add sl openwa --name "Gate desk" --set "purpose=Guest invites and replies"
+floor providers whatsapp link sl <id>                     # saves the QR code to whatsapp-qr.png
+floor providers whatsapp link sl <id> --phone "+92 345 5550977"   # or a pairing code instead
+floor providers whatsapp warmup sl <id> --start midnight
+floor providers whatsapp show sl <id>
+```
+
+Scan the QR code from WhatsApp › Settings › Linked devices › Link a device, or type the pairing code there. A phone that OpenWA already has linked can be kept without scanning again: add the number with `--set session=<OpenWA session id>`.
+
+What Floor enforces for each number, which shapes how fast messages go out:
+
+- **Warm-up.** A new number's daily cap rises over 14 days from 20 to its full cap (1,000 by default; `floor providers whatsapp limits sl <id> --cap …`). Extra messages wait for the next day. `skip-warmup` lifts the cap at once, at the risk of a ban.
+- **Pacing.** 4 to 10 seconds, at random, between two sends.
+- **Quiet hours** (on by default). Sends only between 08:00 and 22:00 Pakistan time.
+- **Failure guard** (on by default). The number pauses when more than 2% of a day's sends fail.
+- **Failover.** Messages go through the main number; the backup is used only when the main can't send (disconnected, paused, out of today's cap or in quiet hours).
+
+If a phone drops off, Floor reconnects it on its own five times, then shows it as disconnected (`floor providers whatsapp reconnect sl <id>`). If WhatsApp unlinks it, link it again with `relink`.
+
+## WhatsApp: replies and files
+
+A message to one of the project's numbers is kept in the message log and reaches the backend as a `message.received` event ([Triggers](/docs/build/triggers#messages-that-come-in)):
+
+```json
+{ "id": "0193…", "channel": "whatsapp", "from": "+923001234567", "from_name": "Imran",
+  "to": "+923455550977", "number": { "id": "…", "label": "Gate desk" },
+  "type": "document", "text": "Guests for Friday", "caption": "Guests for Friday",
+  "media": { "id": "0193…", "mimetype": "text/csv", "filename": "guests.csv", "size": 18342 },
+  "received_at": "2026-12-14T09:30:12Z" }
+```
+
+| Field | |
+|---|---|
+| `type` | `text`, `image` or `document`; other kinds keep WhatsApp's word (`video`, `voice`, `sticker`, `location`, …) |
+| `text` | the message; for an image or document, its caption, empty when there is none |
+| `caption` | the caption alone; `null` for text and media without one |
+| `media` | `null` for text. For an image or document: the kept file's `id`, `mimetype`, `filename` (often `null` for photos) and `size` in bytes |
+| `media.error` | when the file wasn't kept, with `id` `null`: `too_large` (over the operator's cap, 16 MiB by default), `unavailable` (WhatsApp had no file to give), or `not_kept` for kinds Floor doesn't keep, such as voice notes and videos |
+
+Floor downloads the file when the message comes in and keeps it encrypted for the project, for 30 days by default. There is no link to it: only the project's own backend (or its service clients) can read it, by id.
+
+```rust
+#[event("message.received")]
+async fn guest_list(cx: Cx, e: Event<serde_json::Value>) -> Result<()> {
+    let Some(id) = e.body["media"]["id"].as_str() else { return Ok(()) };
+    let file = cx.media().get(id).await?;   // file.bytes, file.mimetype, file.filename
+    // … parse the CSV, spreadsheet, PDF or photo, then reply on WhatsApp:
+    cx.notify(Notification::whatsapp(e.body["from"].as_str().unwrap_or_default())
+        .text("Got it, adding your guests")
+        .idempotency_key(format!("guests-{}", e.body["id"].as_str().unwrap_or_default())))
+        .await?;
+    Ok(())
+}
+```
+
+- **`cx.media().info(id)`** gives the type, name, size and when it will be deleted, without the bytes.
+- **Over HTTP**, with a service client's token: `GET /v1/projects/sl/messaging/media/<id>` returns the bytes, `…/media/<id>/info` the JSON.
+- **Another project's file**, or one past its time, is not found.
+- Files hold what people send, such as guest lists with ID numbers: keep them out of your own logs too.
 
 ## Push: register devices
 
@@ -191,4 +269,4 @@ PUT /v1/projects/sl/push/tokens
 
 ## Testing
 
-`floor::testing::TestApp`'s fake Floor takes every `notify` call and records it; `t.sent()` returns them. See [Testing](/docs/build/testing).
+`floor::testing::TestApp`'s fake Floor takes every `notify` call and records it; `t.sent()` returns them. For a WhatsApp file, `t.add_media("text/csv", Some("guests.csv"), bytes)` keeps one and returns its id to put in a `t.event("message.received", …)` body; `cx.media().get(id)` then reads it back. See [Testing](/docs/build/testing).

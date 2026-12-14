@@ -2133,6 +2133,8 @@ pub enum Channel {
     Sms,
     /// Push notifications to a person's devices (Expo, Firebase or Apple).
     Push,
+    /// WhatsApp, through the project's linked numbers (OpenWA on the Floor server).
+    Whatsapp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2480,10 +2482,12 @@ pub enum ProviderKind {
     Expo,
     Fcm,
     Apns,
+    /// A WhatsApp number linked through the OpenWA service Floor runs.
+    Openwa,
 }
 
 impl ProviderKind {
-    pub const ALL: [ProviderKind; 10] = [
+    pub const ALL: [ProviderKind; 11] = [
         Self::Smtp,
         Self::Resend,
         Self::Ses,
@@ -2494,6 +2498,7 @@ impl ProviderKind {
         Self::Expo,
         Self::Fcm,
         Self::Apns,
+        Self::Openwa,
     ];
 
     pub fn channel(self) -> Channel {
@@ -2501,6 +2506,7 @@ impl ProviderKind {
             Self::Smtp | Self::Resend | Self::Ses | Self::Postmark => Channel::Email,
             Self::Twilio | Self::Vonage | Self::Webhook => Channel::Sms,
             Self::Expo | Self::Fcm | Self::Apns => Channel::Push,
+            Self::Openwa => Channel::Whatsapp,
         }
     }
 
@@ -2516,6 +2522,7 @@ impl ProviderKind {
             Self::Expo => "expo",
             Self::Fcm => "fcm",
             Self::Apns => "apns",
+            Self::Openwa => "openwa",
         }
     }
 
@@ -2559,10 +2566,145 @@ pub struct MessageProvider {
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub checked_at: Option<OffsetDateTime>,
     pub check_error: Option<String>,
+    /// A WhatsApp number's link, warm-up and sending, for `openwa` providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whatsapp: Option<WhatsappNumber>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
+}
+
+/// A WhatsApp number's state as the console shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberStatus {
+    /// Waiting for the phone to scan the QR code or type the pairing code.
+    PendingLink,
+    /// Linked; warm-up not started yet (sends up to the first day's cap).
+    Connected,
+    Warming,
+    Active,
+    /// Linked, but sending is paused (by hand, or after too many failures).
+    Paused,
+    /// The phone dropped off; Floor is reconnecting (up to 5 tries).
+    Reconnecting,
+    /// Reconnecting gave up; check the phone, then reconnect.
+    Disconnected,
+    /// WhatsApp unlinked Floor; link the phone again.
+    LoggedOut,
+    /// WhatsApp restricted the number.
+    Banned,
+}
+
+/// A WhatsApp number (an `openwa` provider): its phone, link, warm-up and sending. Its name,
+/// role (main, backup or off) and purpose are the provider's.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhatsappNumber {
+    /// `+923455550977` once linked.
+    pub phone: Option<String>,
+    pub push_name: Option<String>,
+    pub status: NumberStatus,
+    /// OpenWA's own session status.
+    pub link_status: String,
+    /// OpenWA's session.
+    pub session: String,
+    pub last_error: Option<String>,
+    pub paused_reason: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub linked_at: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub disconnected_at: Option<OffsetDateTime>,
+    pub reconnect_attempts: i32,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub warmup_starts_at: Option<OffsetDateTime>,
+    /// Day of the 14-day warm-up (1-based), while warming.
+    pub warmup_day: Option<i32>,
+    pub warmup_days: i32,
+    /// Today's cap (Pakistan time), and what's been sent against it.
+    pub cap_today: i32,
+    pub sent_today: i64,
+    pub full_cap: i32,
+    /// Only 08:00 to 22:00 Pakistan time.
+    pub quiet_hours: bool,
+    /// Pause when more than 2% of a day's sends fail.
+    pub pause_on_failures: bool,
+    /// Over 7 days: sends, how many were delivered (or read), replies received, failures.
+    pub sent_7d: i64,
+    pub delivered_7d: i64,
+    pub replies_7d: i64,
+    pub failed_7d: i64,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_activity_at: Option<OffsetDateTime>,
+}
+
+/// `PATCH …/providers/{id}/whatsapp`: a number's sending limits.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateWhatsappNumber {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_hours: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_on_failures: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_cap: Option<i32>,
+}
+
+/// Where linking stands, polled by the console while the QR code is up.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NumberLink {
+    pub status: NumberStatus,
+    pub link_status: String,
+    /// A PNG data URL while OpenWA has a code to scan.
+    pub qr: Option<String>,
+    pub phone: Option<String>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RequestPairingCode {
+    /// The number on the SIM, e.g. `+92 345 5550977`.
+    pub phone: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairingCode {
+    /// Eight characters, typed on the phone.
+    pub code: String,
+}
+
+/// `POST …/providers/{id}/whatsapp/warmup`: start the 14-day warm-up.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StartWarmup {
+    /// `midnight` (tonight at 00:00 Pakistan time, the default) or `now`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_hours: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_on_failures: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PauseNumber {
+    pub paused: bool,
+}
+
+/// A file that came in with a message (a WhatsApp image or document), kept privately for the
+/// project: `GET /v1/projects/{slug}/messaging/media/{id}` has its bytes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageMedia {
+    pub id: Uuid,
+    /// The message it came with.
+    pub message_id: Option<Uuid>,
+    pub mimetype: String,
+    pub filename: Option<String>,
+    /// Bytes.
+    pub size: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    /// When Floor deletes it.
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
 }
 
 /// Add a provider (`kind` set) or change one (`kind` left out). Secrets left out stay as they
@@ -2607,6 +2749,9 @@ pub struct MessagingOverview {
     pub builtin_email: BuiltinEmail,
     /// Expo push without a provider of the project's own.
     pub builtin_push: bool,
+    /// Whether this Floor runs OpenWA, so the project can add WhatsApp numbers.
+    #[serde(default)]
+    pub whatsapp: bool,
 }
 
 // --- data: telemetry ingest ----------------------------------------------------------------

@@ -140,6 +140,12 @@ fn lease_id(id: &str) -> Result<uuid::Uuid, String> {
     id.parse().map_err(|_| format!("{id:?} isn't a lease id"))
 }
 
+/// A file's id from `message.received`'s `media.id`; anything else is no file at all.
+fn media_id(id: &str) -> Result<uuid::Uuid, String> {
+    id.parse()
+        .map_err(|_| "not_found: no such file in this project".to_owned())
+}
+
 fn actor(who: &Who) -> String {
     format!(
         "backend:{}",
@@ -498,6 +504,23 @@ impl FloorServices {
             Call::UserGet { email } => json_reply(&self.person(project, &email).await?),
             Call::UserStatus { email, active } => {
                 json_reply(&self.set_status(who, &email, active).await?)
+            }
+            Call::MediaInfo { id } => {
+                let notify = self.notify.as_ref().ok_or("messages aren't available")?;
+                let id = media_id(&id)?;
+                json_reply(
+                    &floor_notify::media::info(notify, project, id)
+                        .await
+                        .map_err(msg)?,
+                )
+            }
+            Call::MediaRead { id, offset, len } => {
+                let notify = self.notify.as_ref().ok_or("messages aren't available")?;
+                let id = media_id(&id)?;
+                let bytes = floor_notify::media::read(notify, project, id, offset, u64::from(len))
+                    .await
+                    .map_err(msg)?;
+                Ok(Reply::Value(Some(bytes)))
             }
         }
     }

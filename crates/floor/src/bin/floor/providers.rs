@@ -1,5 +1,6 @@
-//! `floor providers`: the services a project sends email, SMS and push through (SMTP, Resend,
-//! SES, Postmark; Twilio, Vonage, its own endpoint; Expo, Firebase, Apple).
+//! `floor providers`: the services a project sends email, SMS, push and WhatsApp through (SMTP,
+//! Resend, SES, Postmark; Twilio, Vonage, its own endpoint; Expo, Firebase, Apple; WhatsApp
+//! numbers linked through Floor's OpenWA, managed further with `floor providers whatsapp`).
 //!
 //! Secrets are never arguments: `--secret api_key` asks for the value (or reads stdin), and
 //! `--secret-file private_key=AuthKey.p8` reads a file, so they stay out of shell history.
@@ -16,6 +17,7 @@ use reqwest::Method;
 use serde_json::{Map, Value};
 
 use crate::client::Client;
+use crate::whatsapp::WhatsappCmd;
 use crate::{print_json, print_table, read_secret};
 
 #[derive(Subcommand)]
@@ -25,7 +27,9 @@ pub enum ProvidersCmd {
         project: String,
     },
     /// Add a provider. Kinds: smtp, resend, ses, postmark (email); twilio, vonage, webhook
-    /// (SMS); expo, fcm, apns (push). Without --role it becomes the channel's main provider if
+    /// (SMS); expo, fcm, apns (push); openwa (a WhatsApp number: link its phone next with
+    /// `floor providers whatsapp link`, or adopt a linked one with `--set session=<OpenWA id>`).
+    /// Without --role it becomes the channel's main provider if
     /// it has none, else its backup if it has none, else it's added off.
     Add {
         project: String,
@@ -73,6 +77,9 @@ pub enum ProvidersCmd {
         project: String,
         id: String,
     },
+    /// A WhatsApp number's phone link, warm-up and limits.
+    #[command(subcommand)]
+    Whatsapp(WhatsappCmd),
 }
 
 fn parse_pair(s: &str) -> Result<(String, String), String> {
@@ -149,6 +156,14 @@ fn show(p: &MessageProvider) {
     for s in &p.secrets {
         println!("  {s:<18}(set)");
     }
+    if let Some(n) = &p.whatsapp {
+        println!(
+            "  {:<18}{} · {}",
+            "number",
+            n.phone.as_deref().unwrap_or("not linked"),
+            word(&n.status).replace('_', " ")
+        );
+    }
     if let Some(e) = &p.check_error {
         println!("  last check failed: {e}");
     }
@@ -217,7 +232,15 @@ pub async fn providers(client: &Client, cmd: ProvidersCmd, json: bool) -> anyhow
                 return print_json(&p);
             }
             show(&p);
-            println!("Next: floor providers test {project} {} --to …", p.id);
+            if p.kind == ProviderKind::Openwa
+                && p.whatsapp
+                    .as_ref()
+                    .is_some_and(|n| n.status == floor::api::NumberStatus::PendingLink)
+            {
+                println!("Next: floor providers whatsapp link {project} {}", p.id);
+            } else {
+                println!("Next: floor providers test {project} {} --to …", p.id);
+            }
         }
         ProvidersCmd::Update {
             project,
@@ -267,6 +290,7 @@ pub async fn providers(client: &Client, cmd: ProvidersCmd, json: bool) -> anyhow
                 .await?;
             println!("Removed {id}");
         }
+        ProvidersCmd::Whatsapp(cmd) => return crate::whatsapp::whatsapp(client, cmd, json).await,
     }
     Ok(())
 }

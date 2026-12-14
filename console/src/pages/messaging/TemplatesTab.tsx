@@ -42,12 +42,27 @@ import {
   useTemplates,
   useTestTemplate,
 } from '@/lib/queries'
+import { channelLabel } from '@/lib/providers'
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatDate } from '@/lib/utils'
 import { useForgetGone } from '@/lib/picked'
 
-function channelName(c: Channel) {
-  return c === 'email' ? 'Email' : c === 'push' ? 'Push' : 'SMS'
+const channelName = channelLabel
+
+/** A WhatsApp message's longest text. */
+const WHATSAPP_MAX = 4096
+
+/** Where a test of a channel's template goes, and whether `to` looks like one. */
+function recipient(c: Channel) {
+  switch (c) {
+    case 'email':
+      return { placeholder: 'you@example.com', ok: (to: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to) }
+    case 'push':
+      return { placeholder: 'user:42', ok: (to: string) => to.length > 0 }
+    case 'sms':
+    case 'whatsapp':
+      return { placeholder: '+923005550731', ok: (to: string) => to.replace(/\D/g, '').length >= 8 }
+  }
 }
 
 const LANGS = [
@@ -136,6 +151,31 @@ function segments(text: string) {
   const one = gsm ? 160 : 70
   const part = gsm ? 153 : 67
   return { n, parts: n <= one ? 1 : Math.ceil(n / part), gsm }
+}
+
+/** The message as WhatsApp shows it, from the sample values, against WhatsApp's length limit. */
+function WhatsappPreview({ c, lang, vars }: { c: TemplateContent; lang: string; vars: Record<string, string> }) {
+  const ur = lang === 'ur'
+  const text = fill(c.text, vars)
+  const n = [...text].length
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div
+        lang={ur ? 'ur' : undefined}
+        dir={ur ? 'rtl' : undefined}
+        className={cn(
+          'max-w-[92%] self-start rounded-[4px_14px_14px_14px] border border-success-border bg-success-bg px-3 py-2 text-[14px] break-words whitespace-pre-wrap text-heading',
+          ur ? 'font-urdu leading-[2.1]' : '',
+        )}
+      >
+        {text || '(empty)'}
+      </div>
+      <span className={cn('text-[13px]', n > WHATSAPP_MAX ? 'text-destructive' : 'text-muted-foreground')}>
+        {n.toLocaleString('en-US')} of {WHATSAPP_MAX.toLocaleString('en-US')} characters
+        {n > WHATSAPP_MAX ? ': too long for one WhatsApp message' : ''}
+      </span>
+    </div>
+  )
 }
 
 /** The message as an SMS, from the sample values, with how many parts it takes. */
@@ -248,6 +288,8 @@ function LanguageEditor({
         <EmailPreview c={c} lang={code} vars={vars} />
       ) : pushed ? (
         <PushPreview c={c} lang={code} vars={vars} />
+      ) : channel === 'whatsapp' ? (
+        <WhatsappPreview c={c} lang={code} vars={vars} />
       ) : (
         <SmsPreview c={c} lang={code} vars={vars} />
       )}
@@ -349,7 +391,8 @@ function TestDialog({ t, open, onOpenChange }: { t: MessageTemplate; open: boole
   const langs = Object.keys(t.content)
   const [lang, setLang] = useState(langs[0] ?? 'en')
   const [sent, setSent] = useState(false)
-  const valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)
+  const r = recipient(t.channel)
+  const valid = r.ok(to)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[480px]">
@@ -369,7 +412,7 @@ function TestDialog({ t, open, onOpenChange }: { t: MessageTemplate; open: boole
           }}
         >
           <Field label="To" htmlFor="tpl-test-to">
-            <Input id="tpl-test-to" value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder="you@example.com" />
+            <Input id="tpl-test-to" value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder={r.placeholder} />
           </Field>
           {langs.length > 1 ? (
             <Field label="Language" htmlFor="tpl-test-lang">
@@ -431,7 +474,7 @@ function TemplateEditor({
   }
   const example = {
     channel: t.channel,
-    to: t.channel === 'email' ? 'crew@example.com' : t.channel === 'push' ? 'user:42' : '+923005550731',
+    to: t.channel === 'email' ? 'crew@example.com' : recipient(t.channel).placeholder,
     template: t.name,
     ...(langs.length > 1 ? { lang: 'ur' } : {}),
     vars,
@@ -618,7 +661,10 @@ function NewTemplateDialog({
   const [subject, setSubject] = useState('')
   const [text, setText] = useState('')
   const nameOk = /^[a-z0-9][a-z0-9_]{0,63}$/.test(name)
-  const ready = project && nameOk && (channel !== 'email' || subject.trim()) && text.trim()
+  // SMS and WhatsApp are text alone.
+  const textOnly = channel === 'sms' || channel === 'whatsapp'
+  const tooLong = channel === 'whatsapp' && [...text].length > WHATSAPP_MAX
+  const ready = project && nameOk && (channel !== 'email' || subject.trim()) && text.trim() && !tooLong
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -630,8 +676,8 @@ function NewTemplateDialog({
         body: {
           channel,
           description: '',
-          content: { en: channel === 'sms' || !subject.trim() ? { text } : { subject, text } },
-          variables: markers(channel === 'sms' ? '' : subject, text).map((n) => ({ name: n, required: true, sample: '' })),
+          content: { en: textOnly || !subject.trim() ? { text } : { subject, text } },
+          variables: markers(textOnly ? '' : subject, text).map((n) => ({ name: n, required: true, sample: '' })),
         },
       })
       .catch(() => null)
@@ -675,16 +721,26 @@ function NewTemplateDialog({
               options={[
                 { value: 'email', label: 'Email' },
                 { value: 'sms', label: 'SMS' },
+                { value: 'whatsapp', label: 'WhatsApp' },
                 { value: 'push', label: 'Push notification' },
               ]}
             />
           </Field>
-          {channel !== 'sms' ? (
+          {!textOnly ? (
             <Field label={channel === 'push' ? 'Title' : 'Subject'} htmlFor="nt-subject">
               <Input id="nt-subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Fault at {{device}}" />
             </Field>
           ) : null}
-          <Field label="Text" htmlFor="nt-text" hint="Mark variables as {{name}}; they're listed for you.">
+          <Field
+            label="Text"
+            htmlFor="nt-text"
+            error={tooLong ? `Up to ${WHATSAPP_MAX.toLocaleString('en-US')} characters for WhatsApp` : null}
+            hint={
+              channel === 'whatsapp'
+                ? 'Text only, up to 4,096 characters. Mark variables as {{name}} or {{1}}, {{2}}; they’re listed for you.'
+                : 'Mark variables as {{name}}; they’re listed for you.'
+            }
+          >
             <Textarea
               id="nt-text"
               rows={5}

@@ -235,6 +235,7 @@ fn channel_text(c: Channel) -> &'static str {
         Channel::Email => "email",
         Channel::Sms => "sms",
         Channel::Push => "push",
+        Channel::Whatsapp => "whatsapp",
     }
 }
 
@@ -389,9 +390,10 @@ fn action(v: &Toml, i: usize) -> Result<RuleAction> {
                 Some("sms") => Channel::Sms,
                 Some("email") => Channel::Email,
                 Some("push") => Channel::Push,
+                Some("whatsapp") => Channel::Whatsapp,
                 _ => {
                     return Err(Error::invalid(format!(
-                        "{what}.channel is sms, email or push"
+                        "{what}.channel is sms, email, push or whatsapp"
                     )));
                 }
             },

@@ -1230,7 +1230,7 @@ export interface WebhookDeliveryDetail extends WebhookDelivery {
 
 // Messaging -----------------------------------------------------------------------------------
 
-export type Channel = 'email' | 'sms' | 'push'
+export type Channel = 'email' | 'sms' | 'push' | 'whatsapp'
 export type MessageStatus = 'queued' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'received'
 
 export interface MessageEvent {
@@ -1379,6 +1379,7 @@ export type ProviderKind =
   | 'expo'
   | 'fcm'
   | 'apns'
+  | 'openwa'
 export type ProviderRole = 'main' | 'backup' | 'off'
 
 /** One of a project's providers. Secrets are never returned: `secrets` names the ones set. */
@@ -1393,8 +1394,89 @@ export interface MessageProvider {
   secrets: string[]
   checked_at?: string | null
   check_error?: string | null
+  /** A WhatsApp number's link, warm-up and sending, for `openwa` providers. */
+  whatsapp?: WhatsappNumber | null
   created_at: string
   updated_at: string
+}
+
+export type WhatsappStatus =
+  | 'pending_link'
+  | 'connected'
+  | 'warming'
+  | 'active'
+  | 'paused'
+  | 'reconnecting'
+  | 'disconnected'
+  | 'logged_out'
+  | 'banned'
+
+/** A WhatsApp number (an `openwa` provider): its phone, link, warm-up and sending. Days run on Pakistan time. */
+export interface WhatsappNumber {
+  /** `+923455550977` once linked. */
+  phone: string | null
+  push_name: string | null
+  status: WhatsappStatus
+  /** OpenWA's own session status. */
+  link_status: string
+  session: string
+  last_error: string | null
+  paused_reason: string | null
+  linked_at: string | null
+  disconnected_at: string | null
+  reconnect_attempts: number
+  warmup_starts_at: string | null
+  /** Day of the warm-up (1-based), while warming. */
+  warmup_day: number | null
+  warmup_days: number
+  cap_today: number
+  sent_today: number
+  full_cap: number
+  /** Only 08:00 to 22:00 Pakistan time. */
+  quiet_hours: boolean
+  /** Pause when more than 2% of a day's sends fail. */
+  pause_on_failures: boolean
+  sent_7d: number
+  delivered_7d: number
+  replies_7d: number
+  failed_7d: number
+  last_activity_at: string | null
+}
+
+/** Where linking stands: polled while the QR code is up. */
+export interface WhatsappLink {
+  status: WhatsappStatus
+  link_status: string
+  /** A PNG data URL while OpenWA has a code to scan. */
+  qr: string | null
+  phone: string | null
+  last_error: string | null
+}
+
+export interface UpdateWhatsappNumber {
+  full_cap?: number
+  quiet_hours?: boolean
+  pause_on_failures?: boolean
+}
+
+export interface StartWarmup {
+  start: 'midnight' | 'now'
+  quiet_hours?: boolean
+  pause_on_failures?: boolean
+}
+
+/** What an inbound WhatsApp message carried (`MessageDetail.data`). */
+export interface WhatsappInbound {
+  type: 'text' | 'image' | 'document' | (string & {})
+  caption: string | null
+  media: null | {
+    id: string | null
+    mimetype: string
+    filename: string | null
+    size: number | null
+    /** Why the file wasn't kept. */
+    error?: 'too_large' | 'unavailable' | 'not_kept' | (string & {})
+  }
 }
 
 /** Add a provider (`kind` set) or change one. Secrets left out stay; settings replace the old. */
@@ -1411,6 +1493,8 @@ export interface MessagingOverview {
   builtin_email: { available: boolean; from?: string | null; used_this_month: number; monthly_limit: number }
   /** Expo push without a provider of the project's own. */
   builtin_push: boolean
+  /** Whether this Floor runs OpenWA, so a project can add WhatsApp numbers. */
+  whatsapp?: boolean
 }
 
 export class ApiError extends Error {
@@ -1474,6 +1558,7 @@ async function request<T>(
 }
 
 const enc = encodeURIComponent
+const waBase = (slug: string, id: string) => `/v1/projects/${enc(slug)}/messaging/providers/${enc(id)}/whatsapp`
 /** A key in a URL path: each segment escaped, slashes kept. */
 const encKey = (key: string) => key.split('/').map(enc).join('/')
 const qs = (params: Record<string, string | number | undefined>) => {
@@ -1974,6 +2059,22 @@ export const api = {
     request<void>('DELETE', `/v1/projects/${enc(slug)}/messaging/providers/${enc(id)}`),
   testProvider: (slug: string, id: string, to: string) =>
     request<Message>('POST', `/v1/projects/${enc(slug)}/messaging/providers/${enc(id)}/test`, { to }),
+  whatsappNumber: (slug: string, id: string) => request<WhatsappNumber>('GET', waBase(slug, id)),
+  updateWhatsappNumber: (slug: string, id: string, body: UpdateWhatsappNumber) =>
+    request<WhatsappNumber>('PATCH', waBase(slug, id), body),
+  whatsappLink: (slug: string, id: string) => request<WhatsappLink>('GET', `${waBase(slug, id)}/link`),
+  whatsappPairingCode: (slug: string, id: string, phone: string) =>
+    request<{ code: string }>('POST', `${waBase(slug, id)}/pairing-code`, { phone }),
+  startWhatsappWarmup: (slug: string, id: string, body: StartWarmup) =>
+    request<WhatsappNumber>('POST', `${waBase(slug, id)}/warmup`, body),
+  skipWhatsappWarmup: (slug: string, id: string) => request<WhatsappNumber>('POST', `${waBase(slug, id)}/skip-warmup`),
+  pauseWhatsapp: (slug: string, id: string, paused: boolean) =>
+    request<WhatsappNumber>('POST', `${waBase(slug, id)}/pause`, { paused }),
+  reconnectWhatsapp: (slug: string, id: string) => request<WhatsappNumber>('POST', `${waBase(slug, id)}/reconnect`),
+  relinkWhatsapp: (slug: string, id: string) => request<WhatsappNumber>('POST', `${waBase(slug, id)}/relink`),
+  /** A file an inbound WhatsApp message carried, fetched with the console's token (never a public link). */
+  messagingMedia: (slug: string, id: string) =>
+    request<KvValue>('GET', `/v1/projects/${enc(slug)}/messaging/media/${enc(id)}`, undefined, { raw: true }),
   ingestRules: () => request<IngestRule[]>('GET', '/v1/ingest'),
   projectIngestRules: (slug: string) => request<IngestRule[]>('GET', `/v1/projects/${slug}/ingest`),
   putIngestRule: (slug: string, name: string, body: PutIngestRule) =>

@@ -1,9 +1,9 @@
-# Messaging: email, SMS and push
+# Messaging: email, SMS, WhatsApp and push
 
-(Push devices and receipts: [push.md](push.md). The public page is
-`site/docs/services/messages.md`.)
+(Push devices and receipts: [push.md](push.md). WhatsApp numbers, replies and the files that
+come in: [whatsapp.md](whatsapp.md). The public page is `site/docs/services/messages.md`.)
 
-Products send email, SMS and push through Floor instead of each running its own sender. Floor
+Products send email, SMS, WhatsApp and push through Floor instead of each running its own sender. Floor
 keeps the wording in templates (English and Urdu), queues each message, sends it through the
 project's **provider** for that channel, retries what can be retried, and logs everything for
 30 days. The code is `crates/notify`; its tables are the `notify` schema.
@@ -21,11 +21,11 @@ Authorization: Bearer <service token or operator session>
 → 202 { "id": "…", "status": "queued", "subject": "…", "events": [ … ], … }
 ```
 
-- **`channel`**: `email` (the default), `sms` or `push`.
+- **`channel`**: `email` (the default), `sms`, `whatsapp` or `push`.
 - **`to`**: an address; a phone number with its country code (`+923001234567`, or `0092…`);
   or for push `user:<id>` or one device's token ([push.md](push.md)).
 - **`template` + `vars`**, or **`subject` + `text`** (email: also `html`; push: also `data`).
-  SMS needs only `text`.
+  SMS and WhatsApp need only `text`.
 - **`lang`**: `en` or `ur`. Defaults to English, else the template's only language.
 - **`from`**: email only. An address on the main provider's domain; defaults to the provider's
   `from_email`. With built-in email, one of the project's senders, then Floor's.
@@ -33,13 +33,14 @@ Authorization: Bearer <service token or operator session>
   instead of sending twice.
 - **Refused at once** (`422`, nothing queued): an unknown template or one of another channel, a
   missing required variable, a `from` the project may not use, an SMS for a project with no SMS
-  provider, a project past its built-in email allowance, a phone number without its country
+  provider or WhatsApp with no WhatsApp number, a project past its built-in email allowance, a phone number without its country
   code, a push to a person with no active device, an SMS over 1,600 characters.
 
-From Rust: `cx.notify(Notification::email(to) | ::sms(to) | ::push(to) …)`
-([framework.md](framework.md)). From the CLI: `floor messages send sl --to … [--sms | --push]`.
+From Rust: `cx.notify(Notification::email(to) | ::sms(to) | ::whatsapp(to) | ::push(to) …)`
+([framework.md](framework.md)). From the CLI: `floor messages send sl --to … [--sms | --whatsapp | --push]`.
 
-Statuses: `queued` → `sent` (the provider took it), or `failed`. Push goes on to `delivered`.
+Statuses: `queued` → `sent` (the provider took it), or `failed`. Push goes on to `delivered`;
+WhatsApp to `delivered` and `read`.
 Each change reaches the project's backend as a `message.status` webhook
 ([webhooks.md](webhooks.md)):
 
@@ -63,6 +64,7 @@ Each project adds the services its messages go out through (`notify.providers`,
 | SMS | `twilio` | Twilio's Messages API, from a number or a messaging service |
 | SMS | `vonage` | Vonage's SMS API; non-ASCII text goes as `unicode` |
 | SMS | `webhook` | "Your own endpoint": a signed JSON POST (below) |
+| WhatsApp | `openwa` | A number linked through Floor's OpenWA service: warm-up, caps, pacing and quiet hours per number ([whatsapp.md](whatsapp.md)) |
 | Push | `expo` | Expo's push service, with the project's access token if it has one |
 | Push | `fcm` | Firebase Cloud Messaging v1, with an OAuth token made from the service account (RS256 JWT) |
 | Push | `apns` | Apple's HTTP API, with a provider token (ES256 JWT from the `.p8` key, reused for 50 minutes) |
@@ -73,7 +75,7 @@ the webhook's `https://` URL, that the Firebase key is a service account's JSON 
 `project_id` and `client_email` become settings), and that the Apple key is a P-256 `.p8`.
 
 **Roles.**
-- **Email and SMS** send through the channel's `main`, then its `backup` when the main can't be
+- **Email, SMS and WhatsApp** send through the channel's `main`, then its `backup` when the main can't be
   reached. A channel has at most one of each (unique indexes).
 - **Push** has no backup. Each device token has a kind (`expo`, `fcm`, `apns`) and goes through
   the project's main provider of that kind; a project has one main per kind.
@@ -91,7 +93,7 @@ secret out keeps it; an empty value removes it. A webhook provider saved without
 
 **Checks.** On save, Floor asks the provider whether it can use it without sending anything
 (SMTP's handshake, Resend's domains, Postmark's server, SES's account, Twilio's account,
-Vonage's balance, a Firebase or Apple token) and notes the answer as `checked_at` /
+Vonage's balance, a Firebase or Apple token, whether a WhatsApp number is linked) and notes the answer as `checked_at` /
 `check_error`. Webhook and Expo providers have nothing to ask. **Send test** sends one real
 message through a provider, whatever its role, logs it, and notes the result the same way.
 
@@ -229,8 +231,8 @@ floor templates list
 }
 ```
 
-- **`channel`** is `email`, `sms` or `push`, and can't change once saved. A template is sent
-  only on its own channel. Email versions need a `subject`; SMS uses only `text`; push uses
+- **`channel`** is `email`, `sms`, `whatsapp` or `push`, and can't change once saved. A template is sent
+  only on its own channel. Email versions need a `subject`; SMS and WhatsApp use only `text`; push uses
   `subject` as the title.
 - **`{{name}}`** is a variable. Values are HTML-escaped in the HTML body, and unknown names
   become empty. Required variables must be present and non-empty.
@@ -251,6 +253,9 @@ builtin_monthly = 1000                  # built-in emails per project per month;
 
 [notify.push]                           # Floor's own Expo access; see push.md
 expo_url = "https://exp.host"
+
+[notify.whatsapp]                       # the OpenWA service numbers link through; see whatsapp.md
+openwa_url = "http://openwa:2785"
 ```
 
 - **The relay** is Floor's only: it carries Floor's own mail and projects' built-in email.
@@ -290,6 +295,7 @@ expo_url = "https://exp.host"
 - Firebase and Apple access tokens are cached per provider, and dropped when the provider
   changes or a provider answers that the token is no good.
 - A message stuck mid-send for 5 minutes is put back in the queue.
-- Messages older than 30 days are removed hourly (`notify.retention`).
+- Messages older than 30 days are removed hourly (`notify.retention`), and so are files that
+  came in with WhatsApp messages once past `media_keep_days` ([whatsapp.md](whatsapp.md)).
 - Sign-in codes ([auth.md](auth.md)) and ops alerts ([observability.md](observability.md)) are
   ordinary messages through the same providers.
