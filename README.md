@@ -40,7 +40,7 @@ crates/data     floor-data: per-project database, cache, KV and blob storage
 crates/jobs     floor-jobs: per-project job queues, cron, platform task log
 crates/realtime floor-realtime: MQTT bridge, device presence, WebSocket/SSE hub
 crates/webhooks floor-webhooks: signed callbacks to products, retries, delivery log
-crates/notify   floor-notify: email over SMTP, WhatsApp through OpenWA, Expo push, templates, message log
+crates/notify   floor-notify: email over SMTP, WhatsApp on Meta's Cloud API, Expo push, templates, message log
 crates/floord   floord: the server binary
 console         Floor console: React + Vite + Tailwind + shadcn, Floor's theme
 migrations      Postgres migrations for every module (one schema per module)
@@ -96,7 +96,7 @@ GitHub's OIDC (trusted publishing), so no token is kept once each package exists
 You need Rust (stable), Bun (for the console) and Docker.
 
 1. Start the data plane: Postgres (TimescaleDB, PostGIS, pgvector), Valkey, MediaMTX,
-   Garage, Mailpit and OpenWA (WhatsApp). Everything binds to 127.0.0.1. floord keeps its own
+   Garage and Mailpit. Everything binds to 127.0.0.1. floord keeps its own
    metrics and reads logs from the system journal, so no metrics or log server runs. Production runs none of this in Docker: see
    [docs/server.md](docs/server.md).
 

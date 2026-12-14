@@ -2,9 +2,10 @@
 //!
 //! Email and SMS go through the channel's main provider and, when it can't be reached, its
 //! backup. Push sends each device's token through the provider for its service (Expo, Firebase,
-//! Apple). WhatsApp goes out on the main number, then the backup, each an `openwa` provider
-//! linked through Floor's OpenWA (see [`crate::whatsapp`]). A project without an email provider gets Floor's built-in email, a small monthly
-//! allowance for getting started; without an Expo provider, Floor's own Expo access.
+//! Apple). WhatsApp goes out on the main number, then the backup, each a `whatsapp_cloud`
+//! provider on Meta's Cloud API (see [`crate::whatsapp`]). A project without an email provider
+//! gets Floor's built-in email, a small monthly allowance for getting started; without an Expo
+//! provider, Floor's own Expo access.
 //!
 //! Settings that aren't secret (addresses, hosts, account ids) are stored as JSON and shown;
 //! secrets are sealed under the master key and never returned.
@@ -98,9 +99,18 @@ const FCM: &[Field] = &[
     f("project_id", false, false),
     f("client_email", false, false),
 ];
-/// A WhatsApp number. `session` adopts a session OpenWA already has (a phone linked before),
-/// when it's added; otherwise Floor makes one and the phone links with a QR code.
-const OPENWA: &[Field] = &[f("purpose", false, false), f("session", false, false)];
+/// A WhatsApp number on Meta's Cloud API: Meta's ids for it and its business account, the
+/// token Floor calls Graph with (a system user's permanent token), the Meta app's secret (it
+/// signs the webhooks), and the token Meta's webhook check sends back (Floor makes one when
+/// it's left out).
+const WHATSAPP_CLOUD: &[Field] = &[
+    f("phone_number_id", false, true),
+    f("waba_id", false, true),
+    f("verify_token", false, false),
+    f("purpose", false, false),
+    f("access_token", true, true),
+    f("app_secret", true, true),
+];
 const APNS: &[Field] = &[
     f("team_id", false, true),
     f("key_id", false, true),
@@ -126,7 +136,7 @@ pub(crate) fn fields(kind: ProviderKind) -> &'static [Field] {
         ProviderKind::Expo => EXPO,
         ProviderKind::Fcm => FCM,
         ProviderKind::Apns => APNS,
-        ProviderKind::Openwa => OPENWA,
+        ProviderKind::WhatsappCloud => WHATSAPP_CLOUD,
     }
 }
 
@@ -142,7 +152,7 @@ pub(crate) fn display(kind: ProviderKind) -> &'static str {
         ProviderKind::Expo => "Expo",
         ProviderKind::Fcm => "Firebase Cloud Messaging",
         ProviderKind::Apns => "Apple Push Notification service",
-        ProviderKind::Openwa => "WhatsApp number",
+        ProviderKind::WhatsappCloud => "WhatsApp number",
     }
 }
 
@@ -221,10 +231,12 @@ struct Row {
     updated_at: OffsetDateTime,
 }
 
+/// Providers of kinds Floor no longer has (`openwa`, before WhatsApp moved to Meta's Cloud API)
+/// stay in the table, switched off, but aren't listed or used.
 const SELECT: &str = "SELECT r.id, r.project_id, p.slug AS project, r.kind, r.name, r.role,
         r.settings, r.secret_key_id, r.secret, r.checked_at, r.check_error, r.created_at,
         r.updated_at
-     FROM notify.providers r JOIN core.projects p ON p.id = r.project_id";
+     FROM notify.providers r JOIN core.projects p ON p.id = r.project_id AND r.kind <> 'openwa'";
 
 impl Row {
     fn secrets(&self, s: &NotifyState) -> Result<Map<String, Value>> {
@@ -290,7 +302,7 @@ impl Row {
 
 /// A provider as the API shows it, with its number's state when it's a WhatsApp number.
 async fn public(s: &NotifyState, r: &Row) -> Result<MessageProvider> {
-    let numbers = if r.kind == "openwa" {
+    let numbers = if r.kind == "whatsapp_cloud" {
         whatsapp::numbers(s, r.project_id).await?
     } else {
         HashMap::new()
@@ -319,7 +331,7 @@ pub async fn list(s: &NotifyState, slug: &str) -> Result<Vec<MessageProvider>> {
     .bind(slug)
     .fetch_all(&s.db)
     .await?;
-    let numbers = if rows.iter().any(|r| r.kind == "openwa") {
+    let numbers = if rows.iter().any(|r| r.kind == "whatsapp_cloud") {
         whatsapp::numbers(s, project_id).await?
     } else {
         HashMap::new()
@@ -598,13 +610,43 @@ fn check_values(
             let key = get(secrets, "private_key");
             drivers::apns_key(&key)?;
         }
-        ProviderKind::Openwa => {
+        ProviderKind::WhatsappCloud => {
             if get(settings, "purpose").chars().count() > 200 {
                 return Err(Error::invalid("purpose is up to 200 characters"));
             }
-            let session = get(settings, "session");
-            if session.chars().any(|c| c.is_whitespace() || c == '/') {
-                return Err(Error::invalid("session is an OpenWA session id"));
+            for (key, what) in [
+                (
+                    "phone_number_id",
+                    "the Phone number ID WhatsApp Manager shows",
+                ),
+                ("waba_id", "the WhatsApp Business Account ID"),
+            ] {
+                let v = get(settings, key);
+                if !(5..=32).contains(&v.len()) || !v.chars().all(|c| c.is_ascii_digit()) {
+                    return Err(Error::invalid(format!("{key} is {what}: digits only")));
+                }
+            }
+            let verify = get(settings, "verify_token");
+            if verify.is_empty() {
+                settings.insert(
+                    "verify_token".into(),
+                    Value::String(format!("floor_{}", drivers::random_hex(16))),
+                );
+            } else if verify.len() < 8
+                || verify.len() > 100
+                || !verify.chars().all(|c| c.is_ascii_graphic())
+            {
+                return Err(Error::invalid(
+                    "verify_token is 8 to 100 characters without spaces",
+                ));
+            }
+            for key in ["access_token", "app_secret"] {
+                let v = get(secrets, key);
+                if v.chars().any(char::is_whitespace) || v.len() > 1000 {
+                    return Err(Error::invalid(format!(
+                        "{key} is the value Meta shows, without spaces"
+                    )));
+                }
             }
         }
         _ => {}
@@ -745,7 +787,8 @@ pub async fn create(
     let project_id = projects::id_for_slug(&s.db, slug).await?;
     let Some(kind) = input.kind else {
         return Err(Error::invalid(
-            "kind is smtp, resend, ses, postmark, twilio, vonage, webhook, expo, fcm, apns or openwa",
+            "kind is smtp, resend, ses, postmark, twilio, vonage, webhook, expo, fcm, apns or \
+             whatsapp_cloud",
         ));
     };
     let count: i64 =
@@ -775,18 +818,20 @@ pub async fn create(
     };
     let name = check_name(input.name.as_deref().unwrap_or(display(kind)))?;
     let id = Uuid::now_v7();
-    // A WhatsApp number's OpenWA session: a new one, or the one asked to be adopted.
-    let session = if kind == ProviderKind::Openwa {
-        let adopt = text(settings.get("session"));
-        let session =
-            whatsapp::open_session(s, id, (!adopt.is_empty()).then_some(adopt.as_str())).await?;
-        settings.insert("session".into(), Value::String(session.id.clone()));
-        Some(session)
+    // A WhatsApp number: Meta must know it, with this token, before it's saved.
+    let number = if kind == ProviderKind::WhatsappCloud {
+        let (pnid, waba) = (
+            text(settings.get("phone_number_id")),
+            text(settings.get("waba_id")),
+        );
+        whatsapp::ensure_free(s, &pnid, None).await?;
+        let info = whatsapp::verify(s, &pnid, &waba, &text(secrets.get("access_token"))).await?;
+        Some((pnid, waba, info))
     } else {
         None
     };
     let (key_id, bytes) = seal(s, project_id, id, &secrets)?;
-    let stored = store_new(
+    store_new(
         s,
         NewProvider {
             id,
@@ -797,25 +842,22 @@ pub async fn create(
             settings: &settings,
             key_id,
             bytes,
-            session: session.as_ref(),
+            number: number.as_ref(),
             actor,
         },
     )
-    .await;
-    if let Err(e) = stored {
-        if let Some(session) = &session
-            && text(input.settings.as_ref().and_then(|m| m.get("session"))).is_empty()
-        {
-            whatsapp::drop_session(s, &session.id).await;
+    .await
+    .map_err(|e| match e {
+        // Two adds of one number at once: the table's unique key caught the second.
+        Error::Internal(ref err) if err.to_string().contains("wa_cloud_phone_number_id_key") => {
+            Error::conflict("this WhatsApp number is already added on this Floor")
         }
-        return Err(e);
-    }
-    if session.is_some()
-        && let Err(e) = whatsapp::started(s, id).await
-    {
-        tracing::warn!(provider = %id, error = %e, "following a new WhatsApp number failed");
-    }
+        e => e,
+    })?;
     if let Some(p) = by_id(s, id).await? {
+        if kind == ProviderKind::WhatsappCloud {
+            whatsapp::subscribe(s, &p).await;
+        }
         note_check(s, &p).await?;
     }
     public(s, &row(s, slug, id).await?).await
@@ -830,7 +872,8 @@ struct NewProvider<'a> {
     settings: &'a Map<String, Value>,
     key_id: Option<i16>,
     bytes: Option<Vec<u8>>,
-    session: Option<&'a crate::openwa::Session>,
+    /// A WhatsApp number's ids and what Meta said about it.
+    number: Option<&'a (String, String, whatsapp::NumberInfo)>,
     actor: &'a str,
 }
 
@@ -844,7 +887,7 @@ async fn store_new(s: &NotifyState, n: NewProvider<'_>) -> Result<()> {
         settings,
         key_id,
         bytes,
-        session,
+        number,
         actor,
     } = n;
     let mut tx = s.db.begin().await?;
@@ -866,8 +909,8 @@ async fn store_new(s: &NotifyState, n: NewProvider<'_>) -> Result<()> {
     .bind(actor)
     .execute(&mut *tx)
     .await?;
-    if let Some(session) = session {
-        whatsapp::insert(&mut tx, id, session).await?;
+    if let Some((pnid, waba, info)) = number {
+        whatsapp::save(&mut tx, id, pnid, waba, info).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -894,18 +937,25 @@ pub async fn update(
         &input.secrets,
         &r.secrets(s)?,
     )?;
-    if k == ProviderKind::Openwa {
-        // A number keeps its session; another phone is another number.
-        let old = text(r.settings.0.get("session"));
-        let asked = text(settings.get("session"));
-        if !asked.is_empty() && asked != old {
-            return Err(Error::invalid(
-                "a WhatsApp number's session can't change; add another number instead",
-            ));
+    if k == ProviderKind::WhatsappCloud && text(settings.get("verify_token")).is_empty() {
+        // A verify token Meta already has stays unless another is given.
+        if let Some(old) = r.settings.0.get("verify_token") {
+            settings.insert("verify_token".into(), old.clone());
         }
-        settings.insert("session".into(), Value::String(old));
     }
     check_values(k, &mut settings, &mut secrets)?;
+    // A WhatsApp number whose ids or token change is checked with Meta again before it's saved.
+    let number = if k == ProviderKind::WhatsappCloud && changes_config {
+        let (pnid, waba) = (
+            text(settings.get("phone_number_id")),
+            text(settings.get("waba_id")),
+        );
+        whatsapp::ensure_free(s, &pnid, Some(id)).await?;
+        let info = whatsapp::verify(s, &pnid, &waba, &text(secrets.get("access_token"))).await?;
+        Some((pnid, waba, info))
+    } else {
+        None
+    };
     let role = input.role.unwrap_or_else(|| role(&r.role));
     if role == ProviderRole::Backup && k.channel() == Channel::Push {
         return Err(Error::invalid("push providers are main or off"));
@@ -930,13 +980,16 @@ pub async fn update(
     .bind(bytes)
     .execute(&mut *tx)
     .await?;
+    if let Some((pnid, waba, info)) = &number {
+        whatsapp::save(&mut tx, id, pnid, waba, info).await?;
+    }
     tx.commit().await?;
     if changes_config && let Some(p) = by_id(s, id).await? {
         drivers::forget(s, id);
+        if number.is_some() {
+            whatsapp::subscribe(s, &p).await;
+        }
         note_check(s, &p).await?;
-    }
-    if k == ProviderKind::Openwa {
-        s.wa_wake.notify_one();
     }
     public(s, &row(s, slug, id).await?).await
 }
@@ -949,9 +1002,6 @@ pub async fn get(s: &NotifyState, slug: &str, id: Uuid) -> Result<MessageProvide
 /// Remove a provider. When it was a channel's main, its backup becomes the main.
 pub async fn delete(s: &NotifyState, slug: &str, id: Uuid) -> Result<()> {
     let r = row(s, slug, id).await?;
-    if r.kind == "openwa" {
-        whatsapp::remove(s, id).await?;
-    }
     let mut tx = s.db.begin().await?;
     sqlx::query("DELETE FROM notify.providers WHERE id = $1")
         .bind(id)

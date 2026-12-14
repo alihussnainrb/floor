@@ -36,7 +36,7 @@ const MARKS: Partial<Record<ProviderKind, Mark>> = {
   ses: { src: aws },
   postmark: { text: 'P', bg: '#FFDE00', fg: '#000000' },
   twilio: { src: twilio },
-  openwa: siWhatsapp,
+  whatsapp_cloud: siWhatsapp,
 }
 
 // An SMTP provider shows the mail service it goes through, known by its host, or else by the

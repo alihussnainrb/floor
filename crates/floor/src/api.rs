@@ -2133,7 +2133,7 @@ pub enum Channel {
     Sms,
     /// Push notifications to a person's devices (Expo, Firebase or Apple).
     Push,
-    /// WhatsApp, through the project's linked numbers (OpenWA on the Floor server).
+    /// WhatsApp, through the project's numbers on Meta's Cloud API.
     Whatsapp,
 }
 
@@ -2482,8 +2482,8 @@ pub enum ProviderKind {
     Expo,
     Fcm,
     Apns,
-    /// A WhatsApp number linked through the OpenWA service Floor runs.
-    Openwa,
+    /// A WhatsApp number on Meta's WhatsApp Business Platform (Cloud API).
+    WhatsappCloud,
 }
 
 impl ProviderKind {
@@ -2498,7 +2498,7 @@ impl ProviderKind {
         Self::Expo,
         Self::Fcm,
         Self::Apns,
-        Self::Openwa,
+        Self::WhatsappCloud,
     ];
 
     pub fn channel(self) -> Channel {
@@ -2506,7 +2506,7 @@ impl ProviderKind {
             Self::Smtp | Self::Resend | Self::Ses | Self::Postmark => Channel::Email,
             Self::Twilio | Self::Vonage | Self::Webhook => Channel::Sms,
             Self::Expo | Self::Fcm | Self::Apns => Channel::Push,
-            Self::Openwa => Channel::Whatsapp,
+            Self::WhatsappCloud => Channel::Whatsapp,
         }
     }
 
@@ -2522,7 +2522,7 @@ impl ProviderKind {
             Self::Expo => "expo",
             Self::Fcm => "fcm",
             Self::Apns => "apns",
-            Self::Openwa => "openwa",
+            Self::WhatsappCloud => "whatsapp_cloud",
         }
     }
 
@@ -2566,7 +2566,7 @@ pub struct MessageProvider {
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub checked_at: Option<OffsetDateTime>,
     pub check_error: Option<String>,
-    /// A WhatsApp number's link, warm-up and sending, for `openwa` providers.
+    /// A WhatsApp number's state at Meta and its webhook, for `whatsapp_cloud` providers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whatsapp: Option<WhatsappNumber>,
     #[serde(with = "time::serde::rfc3339")]
@@ -2575,118 +2575,63 @@ pub struct MessageProvider {
     pub updated_at: OffsetDateTime,
 }
 
-/// A WhatsApp number's state as the console shows it.
+/// A WhatsApp number's state as the console shows it, from Meta's view of the number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NumberStatus {
-    /// Waiting for the phone to scan the QR code or type the pairing code.
-    PendingLink,
-    /// Linked; warm-up not started yet (sends up to the first day's cap).
+    /// Registered with the Cloud API and able to send.
     Connected,
-    Warming,
-    Active,
-    /// Linked, but sending is paused (by hand, or after too many failures).
-    Paused,
-    /// The phone dropped off; Floor is reconnecting (up to 5 tries).
-    Reconnecting,
-    /// Reconnecting gave up; check the phone, then reconnect.
-    Disconnected,
-    /// WhatsApp unlinked Floor; link the phone again.
-    LoggedOut,
-    /// WhatsApp restricted the number.
-    Banned,
+    /// Not registered or verified yet (Meta says `PENDING`, `UNVERIFIED`, …): finish its setup
+    /// in WhatsApp Manager.
+    Pending,
+    /// Meta flagged the number for low quality; sending still works for now.
+    Flagged,
+    /// Meta restricted, banned or rate-limited the number, or it moved elsewhere.
+    Restricted,
+    /// Floor couldn't read the number from Meta (the token or ids are wrong, or Meta is down).
+    Unreachable,
 }
 
-/// A WhatsApp number (an `openwa` provider): its phone, link, warm-up and sending. Its name,
-/// role (main, backup or off) and purpose are the provider's.
+/// A WhatsApp number (a `whatsapp_cloud` provider) as Meta describes it, and where Meta sends its
+/// webhook. Its name and role (main, backup or off) are the provider's.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WhatsappNumber {
-    /// `+923455550977` once linked.
-    pub phone: Option<String>,
-    pub push_name: Option<String>,
+    pub phone_number_id: String,
+    /// The WhatsApp Business Account the number belongs to.
+    pub waba_id: String,
+    /// `+92 345 5550977`, as Meta shows it.
+    pub display_phone_number: Option<String>,
+    /// The business name people see, once Meta approved it.
+    pub verified_name: Option<String>,
+    /// Meta's quality rating: `GREEN`, `YELLOW`, `RED` or `UNKNOWN`.
+    pub quality_rating: Option<String>,
     pub status: NumberStatus,
-    /// OpenWA's own session status.
-    pub link_status: String,
-    /// OpenWA's session.
-    pub session: String,
+    /// Meta's own word for the number's state (`CONNECTED`, `PENDING`, `FLAGGED`, …).
+    pub meta_status: Option<String>,
+    /// Meta's review of the display name (`APPROVED`, `PENDING_REVIEW`, `DECLINED`, …).
+    pub name_status: Option<String>,
+    /// What went wrong the last time Floor asked Meta about the number.
     pub last_error: Option<String>,
-    pub paused_reason: Option<String>,
     #[serde(default, with = "time::serde::rfc3339::option")]
-    pub linked_at: Option<OffsetDateTime>,
+    pub checked_at: Option<OffsetDateTime>,
+    /// The callback URL to paste into the Meta app's WhatsApp → Configuration.
+    pub webhook_url: String,
+    /// The verify token to paste next to it.
+    pub verify_token: String,
+    /// When Meta last verified the callback URL (its GET challenge).
     #[serde(default, with = "time::serde::rfc3339::option")]
-    pub disconnected_at: Option<OffsetDateTime>,
-    pub reconnect_attempts: i32,
+    pub webhook_verified_at: Option<OffsetDateTime>,
+    /// When Floor subscribed the Meta app to the business account's webhooks.
     #[serde(default, with = "time::serde::rfc3339::option")]
-    pub warmup_starts_at: Option<OffsetDateTime>,
-    /// Day of the 14-day warm-up (1-based), while warming.
-    pub warmup_day: Option<i32>,
-    pub warmup_days: i32,
-    /// Today's cap (Pakistan time), and what's been sent against it.
-    pub cap_today: i32,
-    pub sent_today: i64,
-    pub full_cap: i32,
-    /// Only 08:00 to 22:00 Pakistan time.
-    pub quiet_hours: bool,
-    /// Pause when more than 2% of a day's sends fail.
-    pub pause_on_failures: bool,
+    pub subscribed_at: Option<OffsetDateTime>,
+    /// When a signed webhook last came in for the number.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_event_at: Option<OffsetDateTime>,
     /// Over 7 days: sends, how many were delivered (or read), replies received, failures.
     pub sent_7d: i64,
     pub delivered_7d: i64,
     pub replies_7d: i64,
     pub failed_7d: i64,
-    #[serde(default, with = "time::serde::rfc3339::option")]
-    pub last_activity_at: Option<OffsetDateTime>,
-}
-
-/// `PATCH …/providers/{id}/whatsapp`: a number's sending limits.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct UpdateWhatsappNumber {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quiet_hours: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pause_on_failures: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub full_cap: Option<i32>,
-}
-
-/// Where linking stands, polled by the console while the QR code is up.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NumberLink {
-    pub status: NumberStatus,
-    pub link_status: String,
-    /// A PNG data URL while OpenWA has a code to scan.
-    pub qr: Option<String>,
-    pub phone: Option<String>,
-    pub last_error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RequestPairingCode {
-    /// The number on the SIM, e.g. `+92 345 5550977`.
-    pub phone: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PairingCode {
-    /// Eight characters, typed on the phone.
-    pub code: String,
-}
-
-/// `POST …/providers/{id}/whatsapp/warmup`: start the 14-day warm-up.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct StartWarmup {
-    /// `midnight` (tonight at 00:00 Pakistan time, the default) or `now`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quiet_hours: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pause_on_failures: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PauseNumber {
-    pub paused: bool,
 }
 
 /// A file that came in with a message (a WhatsApp image or document), kept privately for the
@@ -2749,7 +2694,7 @@ pub struct MessagingOverview {
     pub builtin_email: BuiltinEmail,
     /// Expo push without a provider of the project's own.
     pub builtin_push: bool,
-    /// Whether this Floor runs OpenWA, so the project can add WhatsApp numbers.
+    /// Whether the project can add WhatsApp numbers (Meta's Cloud API; always on).
     #[serde(default)]
     pub whatsapp: bool,
 }

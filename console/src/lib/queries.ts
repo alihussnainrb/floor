@@ -17,8 +17,6 @@ import {
   type SaveAuthRole,
   type UpdateAuthOrg,
   type PutProvider,
-  type StartWarmup,
-  type UpdateWhatsappNumber,
   type RedirectUrl,
   type UpdateAuthUser,
   api,
@@ -94,7 +92,6 @@ export const keys = {
   suppressions: ['messaging', 'suppressions'] as const,
   providers: (slug: string) => ['messaging', 'providers', slug] as const,
   whatsapp: (slug: string, id: string) => ['messaging', 'whatsapp', slug, id] as const,
-  whatsappLink: (slug: string, id: string) => ['messaging', 'whatsapp', slug, id, 'link'] as const,
   deliveries: (status: string, project = '') => ['webhooks', 'deliveries', status, project] as const,
   delivery: (id: string) => ['webhooks', 'delivery', id] as const,
 }
@@ -974,51 +971,13 @@ export function useWhatsappNumber(slug: string, id: string, enabled = true) {
     queryKey: keys.whatsapp(slug, id),
     queryFn: () => api.whatsappNumber(slug, id),
     enabled: !!slug && !!id && enabled,
-    refetchInterval: 10_000,
+    refetchInterval: 30_000,
   })
 }
 
-/** Polled while linking: the QR code changes about every 20 seconds. */
-export function useWhatsappLink(slug: string, id: string, enabled: boolean) {
-  return useQuery({
-    queryKey: keys.whatsappLink(slug, id),
-    queryFn: () => api.whatsappLink(slug, id),
-    enabled: !!slug && !!id && enabled,
-    refetchInterval: 3_000,
-  })
-}
-
-export function useWhatsappPairingCode() {
-  return useMutation({
-    mutationFn: (v: { slug: string; id: string; phone: string }) => api.whatsappPairingCode(v.slug, v.id, v.phone),
-  })
-}
-
-export type WhatsappAction =
-  | { action: 'limits'; body: UpdateWhatsappNumber }
-  | { action: 'warmup'; body: StartWarmup }
-  | { action: 'skip' | 'pause' | 'resume' | 'reconnect' | 'relink' }
-
-/** Everything done to a number: each answers with its new state, and the providers list refreshes. */
-export function useWhatsappAction() {
-  return useDataMutation(keys.messaging, (v: { slug: string; id: string } & WhatsappAction) => {
-    switch (v.action) {
-      case 'limits':
-        return api.updateWhatsappNumber(v.slug, v.id, v.body)
-      case 'warmup':
-        return api.startWhatsappWarmup(v.slug, v.id, v.body)
-      case 'skip':
-        return api.skipWhatsappWarmup(v.slug, v.id)
-      case 'pause':
-        return api.pauseWhatsapp(v.slug, v.id, true)
-      case 'resume':
-        return api.pauseWhatsapp(v.slug, v.id, false)
-      case 'reconnect':
-        return api.reconnectWhatsapp(v.slug, v.id)
-      case 'relink':
-        return api.relinkWhatsapp(v.slug, v.id)
-    }
-  })
+/** Ask Meta about a number now: answers with its new state, and the providers list refreshes. */
+export function useCheckWhatsapp() {
+  return useDataMutation(keys.messaging, (v: { slug: string; id: string }) => api.checkWhatsapp(v.slug, v.id))
 }
 
 export function useGatewayRoutes() {

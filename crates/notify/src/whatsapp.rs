@@ -1,281 +1,585 @@
-//! WhatsApp numbers through OpenWA: linking phones, following their sessions, warm-up and daily
-//! caps, pacing, quiet hours, failover from a project's main number to its backup, and the
-//! messages that go out and come in on them (with the images and documents that come in, kept
-//! through [`crate::media`]).
+//! WhatsApp numbers on Meta's WhatsApp Business Platform (the Cloud API, through the Graph API):
+//! checking a number against Meta, sending text and approved templates, Meta's webhook (its GET
+//! challenge, the `X-Hub-Signature-256` check, delivery statuses and the messages that come in),
+//! and the images and documents people send, kept through [`crate::media`].
 //!
-//! Each number is one of the project's providers (kind `openwa`, channel `whatsapp`): its name
-//! is the number's label and its role says whether it's the main number, the backup or off. The
-//! OpenWA service itself is Floor's, set in floord's `[notify.whatsapp]`.
+//! Each number is one of the project's providers (kind `whatsapp_cloud`, channel `whatsapp`): its
+//! name is the number's label and its role says whether it's the main number, the backup or off.
+//! Its settings are Meta's phone number id and business account id and the webhook's verify
+//! token; its permanent access token and the Meta app's secret are sealed. What Meta last said
+//! about the number is in `notify.wa_cloud`.
+//!
+//! Sending goes through the messages queue like SMS (idempotency keys, retries, failover to the
+//! backup); this module holds the Graph calls and what Meta's error codes mean.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::collections::HashMap;
 use std::time::Duration;
 
-use base64::Engine;
-use floor::api::{
-    Channel, MessageStatus, NumberLink, NumberStatus, StartWarmup, UpdateWhatsappNumber,
-    WhatsappNumber,
-};
+use floor::api::{MessageStatus, NumberStatus, WhatsappNumber};
 use floor_core::{Error, Result};
-use rand_core::RngCore;
-use serde_json::{Value, json};
+use hmac::{Hmac, KeyInit, Mac};
+use serde_json::{Map, Value, json};
+use sha2::Sha256;
 use sqlx::types::Json;
-use time::{Date, OffsetDateTime, Time, UtcOffset};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::drivers::{Accepted, Failure};
 use crate::messages::{self, event, status_str};
-use crate::openwa::{self, Openwa};
-use crate::{NotifyState, media, providers};
+use crate::providers::{self, Provider};
+use crate::{NotifyState, media};
 
-/// How floord reaches OpenWA, and where OpenWA posts its events.
+/// Where floord reaches Meta's Graph API, and how Meta reaches floord.
 #[derive(Debug, Clone)]
 pub struct WhatsappConfig {
-    /// OpenWA's API, e.g. `http://openwa:2785`.
-    pub openwa_url: String,
-    pub api_key: String,
-    /// Signs OpenWA's webhooks to floord (16 characters or more).
-    pub webhook_secret: String,
-    /// floord's events URL as OpenWA reaches it, e.g. `http://floord:8080/v1/whatsapp/openwa-events`.
-    pub callback_url: String,
+    /// `https://graph.facebook.com`; tests point it at a fake.
+    pub graph_url: String,
+    /// The Graph API version, e.g. `v26.0`.
+    pub graph_version: String,
+    /// floord's public address (`server.public_url`), for the webhook URL shown to people.
+    pub public_url: String,
 }
 
-pub(crate) struct Whatsapp {
-    pub client: Openwa,
-    pub cfg: WhatsappConfig,
-    /// Sessions whose webhook is known to be registered in this run.
-    hooked: Mutex<HashSet<String>>,
-}
-
-impl Whatsapp {
-    pub fn new(cfg: WhatsappConfig) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            cfg.webhook_secret.len() >= 16,
-            "notify.whatsapp.webhook_secret must be 16 characters or more"
-        );
-        Ok(Self {
-            client: Openwa::new(&cfg.openwa_url, &cfg.api_key)?,
-            cfg,
-            hooked: Mutex::default(),
-        })
+impl Default for WhatsappConfig {
+    fn default() -> Self {
+        Self {
+            graph_url: "https://graph.facebook.com".into(),
+            graph_version: "v26.0".into(),
+            public_url: String::new(),
+        }
     }
 }
 
-fn wa(s: &NotifyState) -> Result<&Whatsapp> {
-    s.whatsapp.as_deref().ok_or_else(|| {
-        Error::conflict("WhatsApp is off on this Floor: floord has no [notify.whatsapp] settings")
+fn graph(s: &NotifyState, path: &str) -> String {
+    format!(
+        "{}/{}/{}",
+        s.whatsapp.graph_url.trim_end_matches('/'),
+        s.whatsapp.graph_version,
+        path.trim_start_matches('/')
+    )
+}
+
+/// The webhook URL of a number, to paste into the Meta app.
+pub fn webhook_url(s: &NotifyState, id: Uuid) -> String {
+    format!(
+        "{}/v1/whatsapp/webhook/{id}",
+        s.whatsapp.public_url.trim_end_matches('/')
+    )
+}
+
+// --- the Graph API ---------------------------------------------------------------------------
+
+/// What went wrong talking to Meta. Never holds the access token.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphError {
+    /// The HTTP status; None when Meta couldn't be reached.
+    pub status: Option<u16>,
+    /// Meta's error code (`error.code`), e.g. 131047.
+    pub code: Option<i64>,
+    pub message: String,
+    /// `error.error_data.details`, Meta's explanation when there is one.
+    pub details: Option<String>,
+}
+
+impl GraphError {
+    fn unreachable(e: &reqwest::Error) -> Self {
+        // reqwest's text has the URL; Floor never puts the token in a URL.
+        Self {
+            status: None,
+            code: None,
+            message: format!("couldn't reach Meta's Graph API: {e}"),
+            details: None,
+        }
+    }
+
+    /// Meta's words for it, the code and the details.
+    pub fn describe(&self) -> String {
+        let mut out = self.message.clone();
+        if let Some(d) = self
+            .details
+            .as_deref()
+            .filter(|d| !d.is_empty() && *d != out)
+        {
+            out.push_str(": ");
+            out.push_str(d);
+        }
+        if let Some(c) = self.code {
+            out.push_str(&format!(" (code {c})"));
+        }
+        out
+    }
+}
+
+/// Take any trace of `secret` out of a text that is going to a log or the message log.
+fn redact(text: &str, secret: &str) -> String {
+    if secret.len() >= 8 {
+        text.replace(secret, "[redacted]")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Meta's error object, from a failed call's body.
+fn graph_error(status: u16, body: &str, token: &str) -> GraphError {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let e = &v["error"];
+    let message = e["error_user_msg"]
+        .as_str()
+        .or_else(|| e["message"].as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("Meta answered {status}"));
+    GraphError {
+        status: Some(status),
+        code: e["code"].as_i64(),
+        message: redact(&message.chars().take(300).collect::<String>(), token),
+        details: e["error_data"]["details"]
+            .as_str()
+            .map(|d| redact(&d.chars().take(300).collect::<String>(), token)),
+    }
+}
+
+async fn call(token: &str, req: reqwest::RequestBuilder) -> std::result::Result<Value, GraphError> {
+    let res = req
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| GraphError::unreachable(&e))?;
+    let status = res.status().as_u16();
+    let body = res.text().await.unwrap_or_default();
+    if (200..300).contains(&status) {
+        Ok(serde_json::from_str(&body).unwrap_or(Value::Null))
+    } else {
+        Err(graph_error(status, &body, token))
+    }
+}
+
+// --- what Meta's error codes mean ------------------------------------------------------------
+
+/// A sentence for a Meta error, saying what to do about it where that's clear.
+pub fn explain(e: &GraphError) -> String {
+    let said = e.describe();
+    let what = match e.code {
+        Some(131047) => {
+            "more than 24 hours have passed since this person last messaged the number, so \
+             WhatsApp only takes an approved template now: send a `template` instead of text"
+        }
+        Some(131026) => {
+            "WhatsApp couldn't deliver it: the number may not be on WhatsApp, or the person \
+             hasn't accepted WhatsApp's latest terms"
+        }
+        Some(131049) => {
+            "Meta held back this marketing message to keep people's experience healthy; try \
+             later or send a utility template"
+        }
+        Some(131050) => "this person has stopped marketing messages from the business",
+        Some(131021) => "the recipient is the sending number itself",
+        Some(131051) => "WhatsApp doesn't support this kind of message",
+        Some(131052) => "WhatsApp couldn't download the media this message sent",
+        Some(131053) => "WhatsApp couldn't upload the media this message sent",
+        Some(132000) => {
+            "the number of variables doesn't match the approved template: send one `vars` \
+             entry for each {{n}} in it"
+        }
+        Some(132001) => {
+            "there's no approved template with this name in this language: check the name and \
+             `lang` (e.g. en or en_US) in WhatsApp Manager"
+        }
+        Some(132005) => "the template's text with these variables is too long",
+        Some(132007) => "the template's text breaks WhatsApp's formatting rules",
+        Some(132012) => "a variable isn't in the format the template expects",
+        Some(132015) => "the template is paused for low quality: edit it or use another",
+        Some(132016) => "the template was disabled for low quality",
+        Some(131056) => "too many messages to this person in a short time; Floor tries again later",
+        Some(130429) => "the number's throughput limit was reached; Floor tries again later",
+        Some(131048) => "the number is limited for spam reports; Floor tries again later",
+        Some(4) | Some(80007) => "Meta's rate limit was reached; Floor tries again later",
+        Some(190) => {
+            "Meta refused the access token (it expired or was revoked): save a new permanent \
+             system-user token on this number"
+        }
+        Some(10) | Some(200) | Some(3) | Some(131005) => {
+            "the access token lacks permission for this number: give the system user \
+             whatsapp_business_messaging and whatsapp_business_management on the business account"
+        }
+        Some(133010) => {
+            "the number isn't registered with the Cloud API yet: finish its registration in \
+             WhatsApp Manager"
+        }
+        Some(131031) => "Meta locked the business account; see WhatsApp Manager",
+        Some(131042) => {
+            "the business account has a payment problem: add a payment method in WhatsApp \
+             Manager"
+        }
+        Some(368) => "Meta temporarily blocked the number for a policy violation",
+        Some(131016) | Some(131000) | Some(1) | Some(2) | Some(133004) => {
+            "WhatsApp is having trouble; Floor tries again later"
+        }
+        Some(100) | Some(131008) | Some(131009) => "WhatsApp refused the request",
+        _ => return format!("WhatsApp refused it: {said}"),
+    };
+    format!("{what} [{said}]")
+}
+
+/// Whether another try (later, or through the backup) could work. Meta being down or busy,
+/// limits, and the number's own trouble (its token, registration, account) are worth another
+/// try or the backup; anything about the message itself or its recipient isn't.
+pub(crate) fn failure(e: &GraphError) -> Failure {
+    let why = explain(e);
+    let transient = match e.code {
+        Some(
+            1 | 2 | 3 | 4 | 10 | 190 | 200 | 368 | 80007 | 130429 | 131000 | 131005 | 131016
+            | 131031 | 131042 | 131048 | 131056 | 133004 | 133010,
+        ) => true,
+        Some(_) => matches!(e.status, Some(429) | Some(500..)),
+        None => e.status.is_none_or(|st| st == 429 || st >= 500),
+    };
+    if transient {
+        Failure::Transient(why)
+    } else {
+        Failure::Permanent(why)
+    }
+}
+
+// --- checking a number -----------------------------------------------------------------------
+
+/// What Meta says about a number.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NumberInfo {
+    pub display_phone_number: Option<String>,
+    pub verified_name: Option<String>,
+    pub quality_rating: Option<String>,
+    pub meta_status: Option<String>,
+    pub name_status: Option<String>,
+    pub code_verification: Option<String>,
+}
+
+fn str_of(v: &Value, key: &str) -> Option<String> {
+    v[key]
+        .as_str()
+        .filter(|x| !x.is_empty())
+        .map(|x| x.chars().take(100).collect())
+}
+
+/// Ask Meta for the number with the token, and check it belongs to the business account.
+pub(crate) async fn look_up(
+    s: &NotifyState,
+    phone_number_id: &str,
+    waba_id: &str,
+    token: &str,
+) -> std::result::Result<NumberInfo, GraphError> {
+    const FIELDS: &str = "display_phone_number,verified_name,quality_rating,code_verification_status,name_status,status";
+    let get = |fields: &'static str| {
+        s.http
+            .get(graph(s, phone_number_id))
+            .query(&[("fields", fields)])
+    };
+    let v = match call(token, get(FIELDS)).await {
+        // A field Meta no longer knows: the essentials alone.
+        Err(e) if e.code == Some(100) && e.message.contains("field") => {
+            call(
+                token,
+                get("display_phone_number,verified_name,quality_rating"),
+            )
+            .await?
+        }
+        other => other?,
+    };
+    let numbers = call(
+        token,
+        s.http
+            .get(graph(s, &format!("{waba_id}/phone_numbers")))
+            .query(&[("fields", "id"), ("limit", "100")]),
+    )
+    .await?;
+    let listed = numbers["data"]
+        .as_array()
+        .is_some_and(|d| d.iter().any(|n| n["id"].as_str() == Some(phone_number_id)));
+    if !listed {
+        return Err(GraphError {
+            status: Some(400),
+            code: None,
+            message: format!(
+                "phone number {phone_number_id} isn't in WhatsApp Business Account {waba_id}"
+            ),
+            details: None,
+        });
+    }
+    Ok(NumberInfo {
+        display_phone_number: str_of(&v, "display_phone_number"),
+        verified_name: str_of(&v, "verified_name"),
+        quality_rating: str_of(&v, "quality_rating"),
+        meta_status: str_of(&v, "status"),
+        name_status: str_of(&v, "name_status"),
+        code_verification: str_of(&v, "code_verification_status"),
     })
 }
 
-fn openwa_err(e: openwa::OpenwaError) -> Error {
-    if e.is_transient() {
-        Error::Internal(anyhow::anyhow!(e))
-    } else {
-        Error::invalid(e.to_string())
-    }
-}
-
-// --- warm-up, caps, quiet hours (Pakistan time, UTC+5 all year) ------------------------------
-
-/// The daily cap on each of the 14 warm-up days.
-pub const WARMUP: [i32; 14] = [
-    20, 30, 45, 60, 80, 100, 130, 160, 200, 240, 280, 320, 360, 400,
-];
-/// Sends only go out between these hours when quiet hours are on.
-const SEND_FROM: u8 = 8;
-const SEND_UNTIL: u8 = 22;
-/// Random pause between two sends from one number.
-const GAP_SECS: (u64, u64) = (4, 10);
-const MAX_RECONNECTS: i32 = 5;
-const BACKOFF: [u64; 5] = [60, 300, 900, 3600, 10_800];
-
-fn pkt() -> UtcOffset {
-    UtcOffset::from_hms(5, 0, 0).expect("valid offset")
-}
-
-fn pkt_date(t: OffsetDateTime) -> Date {
-    t.to_offset(pkt()).date()
-}
-
-/// The next midnight, Pakistan time.
-pub fn next_midnight(now: OffsetDateTime) -> OffsetDateTime {
-    pkt_date(now)
-        .next_day()
-        .unwrap_or(pkt_date(now))
-        .with_time(Time::MIDNIGHT)
-        .assume_offset(pkt())
-}
-
-/// Within the sending window, or when it next opens.
-pub fn send_window(now: OffsetDateTime) -> std::result::Result<(), OffsetDateTime> {
-    let local = now.to_offset(pkt());
-    let hour = local.hour();
-    if (SEND_FROM..SEND_UNTIL).contains(&hour) {
-        return Ok(());
-    }
-    let day = if hour < SEND_FROM {
-        local.date()
-    } else {
-        local.date().next_day().unwrap_or(local.date())
+/// A number's state from what Meta said (None: Floor couldn't ask).
+pub fn status_of(info: Option<&NumberInfo>) -> NumberStatus {
+    let Some(info) = info else {
+        return NumberStatus::Unreachable;
     };
-    Err(day
-        .with_time(Time::from_hms(SEND_FROM, 0, 0).expect("valid time"))
-        .assume_offset(pkt()))
-}
-
-#[derive(Debug, PartialEq)]
-pub enum Warmup {
-    NotStarted,
-    Day(i32),
-    Done,
-}
-
-pub fn warmup(starts: Option<OffsetDateTime>, skipped: bool, now: OffsetDateTime) -> Warmup {
-    if skipped {
-        return Warmup::Done;
+    match info
+        .meta_status
+        .as_deref()
+        .map(str::to_ascii_uppercase)
+        .as_deref()
+    {
+        None | Some("CONNECTED") => NumberStatus::Connected,
+        Some("FLAGGED") => NumberStatus::Flagged,
+        Some(
+            "RESTRICTED" | "BANNED" | "RATE_LIMITED" | "DISCONNECTED" | "DELETED" | "MIGRATED",
+        ) => NumberStatus::Restricted,
+        Some(_) => NumberStatus::Pending,
     }
-    match starts {
-        Some(at) if at <= now => {
-            let day = (pkt_date(now) - pkt_date(at)).whole_days() as i32 + 1;
-            if day > WARMUP.len() as i32 {
-                Warmup::Done
-            } else {
-                Warmup::Day(day)
+}
+
+/// Ask Meta about a number for adding or changing it: a clear error people can act on, never
+/// an internal one.
+pub(crate) async fn verify(
+    s: &NotifyState,
+    phone_number_id: &str,
+    waba_id: &str,
+    token: &str,
+) -> Result<NumberInfo> {
+    look_up(s, phone_number_id, waba_id, token)
+        .await
+        .map_err(|e| match e.status {
+            None | Some(500..) => Error::Upstream(format!(
+                "couldn't check the number with Meta: {}",
+                e.describe()
+            )),
+            _ => Error::invalid(format!(
+                "Meta didn't accept these settings: {}",
+                explain(&e)
+            )),
+        })
+}
+
+/// One phone number id belongs to one provider on this Floor (webhooks are routed by it).
+pub(crate) async fn ensure_free(
+    s: &NotifyState,
+    phone_number_id: &str,
+    except: Option<Uuid>,
+) -> Result<()> {
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM notify.wa_cloud WHERE phone_number_id = $1
+                          AND provider_id IS DISTINCT FROM $2)",
+    )
+    .bind(phone_number_id)
+    .bind(except)
+    .fetch_one(&s.db)
+    .await?;
+    if taken {
+        return Err(Error::conflict(
+            "this WhatsApp number is already added on this Floor (here or in another project); \
+             remove it there first",
+        ));
+    }
+    Ok(())
+}
+
+/// Store a number's ids and what Meta said (inside the provider's transaction).
+pub(crate) async fn save(
+    tx: &mut sqlx::PgConnection,
+    id: Uuid,
+    phone_number_id: &str,
+    waba_id: &str,
+    info: &NumberInfo,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO notify.wa_cloud (provider_id, phone_number_id, waba_id, display_phone_number,
+                verified_name, quality_rating, meta_status, name_status, code_verification,
+                last_error, checked_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, now())
+         ON CONFLICT (provider_id) DO UPDATE SET phone_number_id = $2, waba_id = $3,
+                display_phone_number = $4, verified_name = $5, quality_rating = $6,
+                meta_status = $7, name_status = $8, code_verification = $9, last_error = NULL,
+                checked_at = now(),
+                subscribed_at = CASE WHEN notify.wa_cloud.waba_id = $3
+                                     THEN notify.wa_cloud.subscribed_at END",
+    )
+    .bind(id)
+    .bind(phone_number_id)
+    .bind(waba_id)
+    .bind(&info.display_phone_number)
+    .bind(&info.verified_name)
+    .bind(&info.quality_rating)
+    .bind(&info.meta_status)
+    .bind(&info.name_status)
+    .bind(&info.code_verification)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// Subscribe the Meta app to the business account's webhooks (`POST /{waba}/subscribed_apps`),
+/// without which no message reaches the callback URL. Noted on the number either way.
+pub(crate) async fn subscribe(s: &NotifyState, p: &Provider) {
+    let token = p.secret("access_token");
+    let res = call(
+        &token,
+        s.http
+            .post(graph(s, &format!("{}/subscribed_apps", p.s("waba_id")))),
+    )
+    .await;
+    let error = match &res {
+        Ok(_) => None,
+        Err(e) => {
+            tracing::warn!(number = %p.id, error = %e.describe(), "subscribing the Meta app to the business account failed");
+            Some(format!(
+                "subscribing the app to the business account's webhooks failed: {}",
+                explain(e)
+            ))
+        }
+    };
+    let _ = sqlx::query(
+        "UPDATE notify.wa_cloud SET
+                subscribed_at = CASE WHEN $2::text IS NULL THEN now() ELSE subscribed_at END,
+                last_error = coalesce($2, last_error)
+         WHERE provider_id = $1",
+    )
+    .bind(p.id)
+    .bind(error)
+    .execute(&s.db)
+    .await;
+}
+
+/// Ask Meta about the number again and note what it said: the provider's check.
+pub(crate) async fn refresh(s: &NotifyState, p: &Provider) -> std::result::Result<(), String> {
+    let res = look_up(
+        s,
+        &p.s("phone_number_id"),
+        &p.s("waba_id"),
+        &p.secret("access_token"),
+    )
+    .await;
+    match res {
+        Ok(info) => {
+            sqlx::query(
+                "UPDATE notify.wa_cloud SET display_phone_number = $2, verified_name = $3,
+                        quality_rating = $4, meta_status = $5, name_status = $6,
+                        code_verification = $7, last_error = NULL, checked_at = now()
+                 WHERE provider_id = $1",
+            )
+            .bind(p.id)
+            .bind(&info.display_phone_number)
+            .bind(&info.verified_name)
+            .bind(&info.quality_rating)
+            .bind(&info.meta_status)
+            .bind(&info.name_status)
+            .bind(&info.code_verification)
+            .execute(&s.db)
+            .await
+            .map_err(|e| e.to_string())?;
+            match status_of(Some(&info)) {
+                NumberStatus::Connected | NumberStatus::Flagged => Ok(()),
+                NumberStatus::Pending => Err(format!(
+                    "Meta says the number is {}: finish its registration in WhatsApp Manager",
+                    info.meta_status.as_deref().unwrap_or("not ready")
+                )),
+                _ => Err(format!(
+                    "Meta says the number is {}",
+                    info.meta_status.as_deref().unwrap_or("restricted")
+                )),
             }
         }
-        _ => Warmup::NotStarted,
-    }
-}
-
-pub fn cap_today(w: &Warmup, full_cap: i32) -> i32 {
-    match w {
-        Warmup::NotStarted => WARMUP[0].min(full_cap),
-        Warmup::Day(d) => {
-            WARMUP[(*d as usize).saturating_sub(1).min(WARMUP.len() - 1)].min(full_cap)
+        Err(e) => {
+            let why = explain(&e);
+            let _ = sqlx::query(
+                "UPDATE notify.wa_cloud SET last_error = $2, checked_at = now() WHERE provider_id = $1",
+            )
+            .bind(p.id)
+            .bind(why.chars().take(500).collect::<String>())
+            .execute(&s.db)
+            .await;
+            Err(why)
         }
-        Warmup::Done => full_cap,
     }
 }
 
-// --- numbers ---------------------------------------------------------------------------------
+// --- numbers as the API shows them -----------------------------------------------------------
 
 #[derive(sqlx::FromRow)]
 struct Row {
     id: Uuid,
-    project_id: Uuid,
     project: String,
     label: String,
-    session_id: String,
-    session_name: String,
-    link_status: String,
-    state: String,
-    phone: Option<String>,
-    push_name: Option<String>,
+    phone_number_id: String,
+    waba_id: String,
+    display_phone_number: Option<String>,
+    verified_name: Option<String>,
+    quality_rating: Option<String>,
+    meta_status: Option<String>,
+    name_status: Option<String>,
+    code_verification: Option<String>,
     last_error: Option<String>,
-    linked_at: Option<OffsetDateTime>,
-    disconnected_at: Option<OffsetDateTime>,
-    reconnect_attempts: i32,
-    warmup_starts_at: Option<OffsetDateTime>,
-    warmup_skipped: bool,
-    full_cap: i32,
-    quiet_hours: bool,
-    pause_on_failures: bool,
-    paused: bool,
-    paused_reason: Option<String>,
-    next_send_at: OffsetDateTime,
-    last_activity_at: Option<OffsetDateTime>,
-    sent_today: i64,
+    checked_at: Option<OffsetDateTime>,
+    verify_token: Option<String>,
+    webhook_verified_at: Option<OffsetDateTime>,
+    subscribed_at: Option<OffsetDateTime>,
+    last_event_at: Option<OffsetDateTime>,
     sent_7d: i64,
     delivered_7d: i64,
     replies_7d: i64,
     failed_7d: i64,
 }
 
-/// A number is an `openwa` provider; `id` is the provider's.
-const SELECT: &str = "SELECT n.provider_id AS id, pr.project_id, p.slug AS project, pr.name AS label,
-        n.session_id, n.session_name, n.link_status, n.state, n.phone, n.push_name,
-        n.last_error, n.linked_at, n.disconnected_at, n.reconnect_attempts, n.warmup_starts_at,
-        n.warmup_skipped, n.full_cap, n.quiet_hours, n.pause_on_failures, n.paused,
-        n.paused_reason, n.next_send_at, n.last_activity_at,
-        (SELECT count(*) FROM notify.messages m WHERE m.provider_id = n.provider_id AND m.direction = 'out'
-           AND m.sent_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Karachi') AT TIME ZONE 'Asia/Karachi') AS sent_today,
-        (SELECT count(*) FROM notify.messages m WHERE m.provider_id = n.provider_id AND m.direction = 'out'
+const SELECT: &str = "SELECT c.provider_id AS id, p.slug AS project, pr.name AS label,
+        c.phone_number_id, c.waba_id, c.display_phone_number, c.verified_name, c.quality_rating,
+        c.meta_status, c.name_status, c.code_verification, c.last_error, c.checked_at,
+        pr.settings->>'verify_token' AS verify_token, c.webhook_verified_at, c.subscribed_at,
+        c.last_event_at,
+        (SELECT count(*) FROM notify.messages m WHERE m.provider_id = c.provider_id AND m.direction = 'out'
            AND m.sent_at > now() - interval '7 days') AS sent_7d,
-        (SELECT count(*) FROM notify.messages m WHERE m.provider_id = n.provider_id AND m.direction = 'out'
+        (SELECT count(*) FROM notify.messages m WHERE m.provider_id = c.provider_id AND m.direction = 'out'
            AND m.sent_at > now() - interval '7 days' AND m.status IN ('delivered', 'read')) AS delivered_7d,
-        (SELECT count(*) FROM notify.messages m WHERE m.provider_id = n.provider_id AND m.direction = 'in'
+        (SELECT count(*) FROM notify.messages m WHERE m.provider_id = c.provider_id AND m.direction = 'in'
            AND m.created_at > now() - interval '7 days') AS replies_7d,
-        (SELECT count(*) FROM notify.messages m WHERE m.provider_id = n.provider_id AND m.direction = 'out'
+        (SELECT count(*) FROM notify.messages m WHERE m.provider_id = c.provider_id AND m.direction = 'out'
            AND m.status = 'failed' AND m.updated_at > now() - interval '7 days') AS failed_7d
-     FROM notify.wa_numbers n JOIN notify.providers pr ON pr.id = n.provider_id
+     FROM notify.wa_cloud c JOIN notify.providers pr ON pr.id = c.provider_id
      JOIN core.projects p ON p.id = pr.project_id";
 
 impl Row {
-    fn status(&self, now: OffsetDateTime) -> NumberStatus {
-        match self.state.as_str() {
-            "pending_link" => NumberStatus::PendingLink,
-            "reconnecting" => NumberStatus::Reconnecting,
-            "disconnected" => NumberStatus::Disconnected,
-            "logged_out" => NumberStatus::LoggedOut,
-            "banned" => NumberStatus::Banned,
-            _ if self.paused => NumberStatus::Paused,
-            _ => match warmup(self.warmup_starts_at, self.warmup_skipped, now) {
-                Warmup::NotStarted => NumberStatus::Connected,
-                Warmup::Day(_) => NumberStatus::Warming,
-                Warmup::Done => NumberStatus::Active,
-            },
-        }
-    }
-
-    fn api(&self, now: OffsetDateTime) -> WhatsappNumber {
-        let w = warmup(self.warmup_starts_at, self.warmup_skipped, now);
+    fn api(&self, s: &NotifyState) -> WhatsappNumber {
+        let info = NumberInfo {
+            display_phone_number: self.display_phone_number.clone(),
+            verified_name: self.verified_name.clone(),
+            quality_rating: self.quality_rating.clone(),
+            meta_status: self.meta_status.clone(),
+            name_status: self.name_status.clone(),
+            code_verification: self.code_verification.clone(),
+        };
+        // A number Floor couldn't read the last time it asked.
+        let reachable = self.last_error.is_none() || self.display_phone_number.is_some();
+        let status = if self.checked_at.is_some() && self.display_phone_number.is_none() {
+            NumberStatus::Unreachable
+        } else {
+            status_of(reachable.then_some(&info))
+        };
         WhatsappNumber {
-            phone: self.phone.clone(),
-            push_name: self.push_name.clone(),
-            status: self.status(now),
-            link_status: self.link_status.clone(),
-            session: self.session_name.clone(),
+            phone_number_id: self.phone_number_id.clone(),
+            waba_id: self.waba_id.clone(),
+            display_phone_number: self.display_phone_number.clone(),
+            verified_name: self.verified_name.clone(),
+            quality_rating: self.quality_rating.clone(),
+            status,
+            meta_status: self.meta_status.clone(),
+            name_status: self.name_status.clone(),
             last_error: self.last_error.clone(),
-            paused_reason: self.paused_reason.clone(),
-            linked_at: self.linked_at,
-            disconnected_at: self.disconnected_at,
-            reconnect_attempts: self.reconnect_attempts,
-            warmup_starts_at: self.warmup_starts_at,
-            warmup_day: match w {
-                Warmup::Day(d) => Some(d),
-                _ => None,
-            },
-            warmup_days: WARMUP.len() as i32,
-            cap_today: cap_today(&w, self.full_cap),
-            sent_today: self.sent_today,
-            full_cap: self.full_cap,
-            quiet_hours: self.quiet_hours,
-            pause_on_failures: self.pause_on_failures,
+            checked_at: self.checked_at,
+            webhook_url: webhook_url(s, self.id),
+            verify_token: self.verify_token.clone().unwrap_or_default(),
+            webhook_verified_at: self.webhook_verified_at,
+            subscribed_at: self.subscribed_at,
+            last_event_at: self.last_event_at,
             sent_7d: self.sent_7d,
             delivered_7d: self.delivered_7d,
             replies_7d: self.replies_7d,
             failed_7d: self.failed_7d,
-            last_activity_at: self.last_activity_at,
         }
     }
-}
-
-async fn row(s: &NotifyState, id: Uuid) -> Result<Row> {
-    sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SELECT} WHERE n.provider_id = $1"
-    )))
-    .bind(id)
-    .fetch_optional(&s.db)
-    .await?
-    .ok_or_else(|| Error::not_found("no such WhatsApp number"))
-}
-
-/// One of `slug`'s numbers; another project's reads as none.
-async fn project_row(s: &NotifyState, slug: &str, id: Uuid) -> Result<Row> {
-    let r = row(s, id).await?;
-    if r.project != slug {
-        return Err(Error::not_found("no such WhatsApp number in this project"));
-    }
-    Ok(r)
 }
 
 /// The numbers of a project, by provider id, for its providers list.
@@ -289,8 +593,7 @@ pub(crate) async fn numbers(
     .bind(project_id)
     .fetch_all(&s.db)
     .await?;
-    let now = OffsetDateTime::now_utc();
-    Ok(rows.iter().map(|r| (r.id, r.api(now))).collect())
+    Ok(rows.iter().map(|r| (r.id, r.api(s))).collect())
 }
 
 /// Every number on this Floor, for the metrics sampler: (project, label, number).
@@ -300,18 +603,80 @@ pub async fn all(s: &NotifyState) -> Result<Vec<(String, String, WhatsappNumber)
     )))
     .fetch_all(&s.db)
     .await?;
-    let now = OffsetDateTime::now_utc();
     Ok(rows
         .iter()
-        .map(|r| (r.project.clone(), r.label.clone(), r.api(now)))
+        .map(|r| (r.project.clone(), r.label.clone(), r.api(s)))
         .collect())
 }
 
+/// One of `slug`'s numbers; another project's reads as none.
 pub async fn get(s: &NotifyState, slug: &str, id: Uuid) -> Result<WhatsappNumber> {
-    Ok(project_row(s, slug, id)
-        .await?
-        .api(OffsetDateTime::now_utc()))
+    let r: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} WHERE c.provider_id = $1 AND p.slug = $2"
+    )))
+    .bind(id)
+    .bind(slug)
+    .fetch_optional(&s.db)
+    .await?
+    .ok_or_else(|| Error::not_found("no such WhatsApp number in this project"))?;
+    Ok(r.api(s))
 }
+
+/// Ask Meta about one of `slug`'s numbers now (and subscribe the app again).
+pub async fn check_now(s: &NotifyState, slug: &str, id: Uuid) -> Result<WhatsappNumber> {
+    get(s, slug, id).await?;
+    let p = providers::by_id(s, id)
+        .await?
+        .ok_or_else(|| Error::not_found("no such WhatsApp number in this project"))?;
+    let checked = refresh(s, &p).await;
+    if checked.is_ok() {
+        subscribe(s, &p).await;
+    }
+    sqlx::query("UPDATE notify.providers SET checked_at = now(), check_error = $2 WHERE id = $1")
+        .bind(id)
+        .bind(
+            checked
+                .err()
+                .map(|e| e.chars().take(500).collect::<String>()),
+        )
+        .execute(&s.db)
+        .await?;
+    get(s, slug, id).await
+}
+
+/// Ask Meta about every number now and then, so quality and status stay current.
+pub(crate) fn spawn(s: NotifyState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(30 * 60));
+        loop {
+            tick.tick().await;
+            let ids: Vec<Uuid> = match sqlx::query_scalar("SELECT provider_id FROM notify.wa_cloud")
+                .fetch_all(&s.db)
+                .await
+            {
+                Ok(ids) => ids,
+                Err(e) => {
+                    tracing::warn!(error = %e, "listing WhatsApp numbers failed");
+                    continue;
+                }
+            };
+            for id in ids {
+                if let Ok(Some(p)) = providers::by_id(&s, id).await {
+                    let checked = refresh(&s, &p).await;
+                    let _ = sqlx::query(
+                        "UPDATE notify.providers SET checked_at = now(), check_error = $2 WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(checked.err().map(|e| e.chars().take(500).collect::<String>()))
+                    .execute(&s.db)
+                    .await;
+                }
+            }
+        }
+    });
+}
+
+// --- sending ---------------------------------------------------------------------------------
 
 /// Digits with the country code: `+92 345 555-0977`, `923455550977` and `03455550977` (a
 /// Pakistani number written locally) all become `923455550977`.
@@ -333,874 +698,255 @@ pub fn normalize_phone(raw: &str) -> Result<String> {
     }
 }
 
-/// An OpenWA session for a new number: a new one (the phone links next), or with `adopt` one
-/// OpenWA already has (a phone linked before, e.g. while WhatsApp was out of Floor).
-pub(crate) async fn open_session(
-    s: &NotifyState,
-    id: Uuid,
-    adopt: Option<&str>,
-) -> Result<openwa::Session> {
-    let w = wa(s)?;
-    match adopt {
-        Some(session) => {
-            let taken: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM notify.wa_numbers WHERE session_id = $1)",
-            )
-            .bind(session)
-            .fetch_one(&s.db)
-            .await?;
-            if taken {
-                return Err(Error::conflict(
-                    "another number already uses that OpenWA session",
-                ));
-            }
-            w.client.session(session).await.map_err(|e| match e.status {
-                Some(404) => Error::invalid("OpenWA has no such session"),
-                _ => openwa_err(e),
-            })
-        }
-        None => {
-            let name = format!("floor-{}", &id.simple().to_string()[20..]);
-            w.client.create_session(&name).await.map_err(openwa_err)
-        }
-    }
-}
-
-/// Store the number of a new `openwa` provider (inside the provider's transaction).
-pub(crate) async fn insert(
-    tx: &mut sqlx::PgConnection,
-    id: Uuid,
-    session: &openwa::Session,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO notify.wa_numbers (provider_id, session_id, session_name, link_status)
-         VALUES ($1, $2, $3, $4)",
-    )
-    .bind(id)
-    .bind(&session.id)
-    .bind(&session.name)
-    .bind(&session.status)
-    .execute(&mut *tx)
-    .await?;
-    Ok(())
-}
-
-/// After a number is stored: Floor's webhook on its session, the session started (a QR code
-/// comes up, or an adopted phone reconnects), and Floor's view brought up to date.
-pub(crate) async fn started(s: &NotifyState, id: Uuid) -> Result<()> {
-    let w = wa(s)?;
-    let r = row(s, id).await?;
-    hook(s, &r.session_id).await;
-    if r.link_status != "ready"
-        && let Err(e) = w.client.start(&r.session_id).await
-    {
-        tracing::warn!(number = %id, error = %e, "starting a WhatsApp session failed");
-    }
-    reconcile_one(s, id).await
-}
-
-/// Give up on a session made for a number that couldn't be stored.
-pub(crate) async fn drop_session(s: &NotifyState, session: &str) {
-    if let Some(w) = s.whatsapp.as_deref()
-        && let Err(e) = w.client.delete(session).await
-    {
-        tracing::warn!(error = %e, "removing an unused OpenWA session failed");
-    }
-}
-
-/// Register Floor's webhook on the session, once per run.
-async fn hook(s: &NotifyState, session_id: &str) {
-    let Some(w) = s.whatsapp.as_deref() else {
-        return;
-    };
-    if w.hooked.lock().expect("hooked lock").contains(session_id) {
-        return;
-    }
-    match w
-        .client
-        .ensure_webhook(session_id, &w.cfg.callback_url, &w.cfg.webhook_secret)
-        .await
-    {
-        Ok(()) => {
-            w.hooked
-                .lock()
-                .expect("hooked lock")
-                .insert(session_id.to_owned());
-        }
-        Err(e) => {
-            tracing::warn!(session = %session_id, error = %e, "registering Floor's OpenWA webhook failed")
-        }
-    }
-}
-
-/// Where linking stands; starts the session again when it isn't running.
-pub async fn link(s: &NotifyState, slug: &str, id: Uuid) -> Result<NumberLink> {
-    let w = wa(s)?;
-    let r = project_row(s, slug, id).await?;
-    let mut session = w.client.session(&r.session_id).await.map_err(openwa_err)?;
-    if matches!(r.state.as_str(), "pending_link" | "logged_out")
-        && matches!(
-            session.status.as_str(),
-            "created" | "disconnected" | "failed"
-        )
-    {
-        session = w.client.start(&r.session_id).await.map_err(openwa_err)?;
-    }
-    apply(s, &r, &session).await?;
-    let qr = if session.status == "qr_ready" {
-        w.client.qr(&r.session_id).await.map_err(openwa_err)?
+/// A template language as Meta names them: `en`, `en_US`, `ur`, `pt_BR`.
+pub fn check_lang(lang: &str) -> Result<()> {
+    let ok = (2..=8).contains(&lang.len())
+        && lang.chars().all(|c| c.is_ascii_alphabetic() || c == '_')
+        && lang.chars().next().is_some_and(|c| c.is_ascii_lowercase());
+    if ok {
+        Ok(())
     } else {
-        None
-    };
-    let now = OffsetDateTime::now_utc();
-    let r = row(s, id).await?;
-    Ok(NumberLink {
-        status: r.status(now),
-        link_status: r.link_status.clone(),
-        qr,
-        phone: r.phone.clone(),
-        last_error: r.last_error.clone(),
+        Err(Error::invalid(
+            "lang is the template's language as WhatsApp Manager names it, like en, en_US or ur",
+        ))
+    }
+}
+
+/// The body parameters of a WhatsApp template from a message's `vars`: positional when every
+/// name is a number (`1`, `2`, …, in that order), else named (`parameter_name`). Meta refuses
+/// line breaks, tabs and runs of spaces in a parameter, so whitespace is folded to one space.
+pub fn template_params(vars: &Map<String, Value>) -> Result<Vec<Value>> {
+    let positional = vars.keys().all(|k| k.parse::<u32>().is_ok_and(|n| n > 0));
+    let mut entries: Vec<(&String, &Value)> = vars.iter().collect();
+    if positional {
+        entries.sort_by_key(|(k, _)| k.parse::<u32>().unwrap_or(0));
+    }
+    entries
+        .into_iter()
+        .map(|(k, v)| {
+            let raw = match v {
+                Value::String(s) => s.clone(),
+                Value::Null => String::new(),
+                other => other.to_string(),
+            };
+            let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            if text.is_empty() {
+                return Err(Error::invalid(format!(
+                    "WhatsApp template variable {k} is empty, and WhatsApp refuses empty ones"
+                )));
+            }
+            if text.chars().count() > 1024 {
+                return Err(Error::invalid(format!(
+                    "WhatsApp template variable {k} is over 1,024 characters"
+                )));
+            }
+            Ok(if positional {
+                json!({ "type": "text", "text": text })
+            } else {
+                json!({ "type": "text", "parameter_name": k, "text": text })
+            })
+        })
+        .collect()
+}
+
+/// A readable line for the message log when Floor has no copy of the template.
+pub fn template_preview(name: &str, lang: &str, params: &[Value]) -> String {
+    let values: Vec<&str> = params.iter().filter_map(|p| p["text"].as_str()).collect();
+    if values.is_empty() {
+        format!("[{name} · {lang}]")
+    } else {
+        format!("[{name} · {lang}] {}", values.join(" · "))
+    }
+}
+
+/// The body sent to `POST /{phone_number_id}/messages`: a text, or the template in `template`
+/// (`{"name", "lang", "params"}` as kept on the message).
+pub fn message_body(to: &str, text: &str, template: Option<&Value>) -> Value {
+    let to = to.trim_start_matches('+');
+    match template {
+        Some(t) => {
+            let params = t["params"].as_array().cloned().unwrap_or_default();
+            let mut tpl = json!({
+                "name": t["name"],
+                "language": { "code": t["lang"].as_str().unwrap_or("en") },
+            });
+            if !params.is_empty() {
+                tpl["components"] = json!([{ "type": "body", "parameters": params }]);
+            }
+            json!({ "messaging_product": "whatsapp", "recipient_type": "individual", "to": to,
+                    "type": "template", "template": tpl })
+        }
+        None => json!({
+            "messaging_product": "whatsapp", "recipient_type": "individual", "to": to,
+            "type": "text", "text": { "preview_url": false, "body": text },
+        }),
+    }
+}
+
+/// Send one message through a number.
+pub(crate) async fn send(
+    s: &NotifyState,
+    p: &Provider,
+    to: &str,
+    text: &str,
+    template: Option<&Value>,
+) -> std::result::Result<Accepted, Failure> {
+    let body = message_body(to, text, template);
+    let v = call(
+        &p.secret("access_token"),
+        s.http
+            .post(graph(s, &format!("{}/messages", p.s("phone_number_id"))))
+            .json(&body),
+    )
+    .await
+    .map_err(|e| failure(&e))?;
+    let id = v["messages"][0]["id"].as_str().map(str::to_owned);
+    Ok(Accepted {
+        note: format!(
+            "Meta took it{}",
+            match v["messages"][0]["message_status"].as_str() {
+                Some(st) => format!(" ({st})"),
+                None => String::new(),
+            }
+        ),
+        reference: id,
     })
 }
 
-pub async fn pairing_code(s: &NotifyState, slug: &str, id: Uuid, phone: &str) -> Result<String> {
-    let w = wa(s)?;
-    let r = project_row(s, slug, id).await?;
-    let digits = normalize_phone(phone)?;
-    w.client
-        .pairing_code(&r.session_id, &digits)
+// --- Meta's webhook --------------------------------------------------------------------------
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// `X-Hub-Signature-256: sha256=<hex>`: an HMAC-SHA256 of the raw body keyed with the app
+/// secret, compared in constant time.
+pub fn valid_signature(app_secret: &str, header: &str, body: &[u8]) -> bool {
+    if app_secret.is_empty() {
+        return false;
+    }
+    let Some(hex_sig) = header.trim().strip_prefix("sha256=") else {
+        return false;
+    };
+    let Ok(want) = hex::decode(hex_sig) else {
+        return false;
+    };
+    let mut mac =
+        <HmacSha256 as KeyInit>::new_from_slice(app_secret.as_bytes()).expect("HMAC takes any key");
+    mac.update(body);
+    mac.verify_slice(&want).is_ok()
+}
+
+fn same(a: &str, b: &str) -> bool {
+    use subtle::ConstantTimeEq;
+    a.len() == b.len() && bool::from(a.as_bytes().ct_eq(b.as_bytes()))
+}
+
+async fn number_provider(s: &NotifyState, id: Uuid) -> Option<Provider> {
+    providers::by_id(s, id)
         .await
-        .map_err(|e| match e.status {
-            Some(409) => Error::conflict(
-                "the phone link isn't ready for a code yet; try again in a few seconds",
-            ),
-            _ => openwa_err(e),
-        })
+        .ok()
+        .flatten()
+        .filter(|p| p.kind == floor::api::ProviderKind::WhatsappCloud)
 }
 
-/// Start over after WhatsApp unlinked the phone (or it was banned): a new QR code.
-pub async fn relink(s: &NotifyState, slug: &str, id: Uuid) -> Result<WhatsappNumber> {
-    let w = wa(s)?;
-    let r = project_row(s, slug, id).await?;
-    if let Err(e) = w.client.logout(&r.session_id).await {
-        tracing::debug!(number = %id, error = %e, "logout before relinking");
-    }
-    sqlx::query(
-        "UPDATE notify.wa_numbers SET state = 'pending_link', phone = NULL, linked_at = NULL,
-                disconnected_at = NULL, reconnect_attempts = 0, last_error = NULL
-         WHERE provider_id = $1",
-    )
-    .bind(id)
-    .execute(&s.db)
-    .await?;
-    if let Err(e) = w.client.start(&r.session_id).await {
-        tracing::warn!(number = %id, error = %e, "restarting the session to relink failed");
-    }
-    get(s, slug, id).await
-}
-
-/// Try again after reconnecting gave up.
-pub async fn reconnect(s: &NotifyState, slug: &str, id: Uuid) -> Result<WhatsappNumber> {
-    let w = wa(s)?;
-    let r = project_row(s, slug, id).await?;
-    sqlx::query(
-        "UPDATE notify.wa_numbers SET state = 'reconnecting', reconnect_attempts = 1,
-                disconnected_at = coalesce(disconnected_at, now())
-         WHERE provider_id = $1 AND state IN ('disconnected', 'reconnecting')",
-    )
-    .bind(id)
-    .execute(&s.db)
-    .await?;
-    w.client.start(&r.session_id).await.map_err(openwa_err)?;
-    get(s, slug, id).await
-}
-
-pub async fn update(
+/// Meta's GET when the callback URL is saved: the challenge back when the verify token matches.
+pub async fn challenge(
     s: &NotifyState,
-    slug: &str,
     id: Uuid,
-    input: UpdateWhatsappNumber,
-) -> Result<WhatsappNumber> {
-    project_row(s, slug, id).await?;
-    if input.full_cap.is_some_and(|c| !(1..=100_000).contains(&c)) {
-        return Err(Error::invalid("the daily cap is between 1 and 100,000"));
-    }
-    sqlx::query(
-        "UPDATE notify.wa_numbers SET quiet_hours = coalesce($2, quiet_hours),
-                pause_on_failures = coalesce($3, pause_on_failures), full_cap = coalesce($4, full_cap)
-         WHERE provider_id = $1",
-    )
-    .bind(id)
-    .bind(input.quiet_hours)
-    .bind(input.pause_on_failures)
-    .bind(input.full_cap)
-    .execute(&s.db)
-    .await?;
-    s.wa_wake.notify_one();
-    get(s, slug, id).await
-}
-
-pub async fn start_warmup(
-    s: &NotifyState,
-    slug: &str,
-    id: Uuid,
-    input: StartWarmup,
-) -> Result<WhatsappNumber> {
-    let r = project_row(s, slug, id).await?;
-    if r.state != "linked" {
-        return Err(Error::conflict("link the phone first"));
-    }
-    let now = OffsetDateTime::now_utc();
-    let starts = match input.start.as_deref().unwrap_or("midnight") {
-        "now" => now,
-        "midnight" => next_midnight(now),
-        other => {
-            return Err(Error::invalid(format!(
-                "start must be now or midnight, not {other:?}"
-            )));
-        }
+    mode: Option<&str>,
+    token: Option<&str>,
+    challenge: Option<&str>,
+) -> Result<String> {
+    let deny = || Error::forbidden("the verify token doesn't match this number's");
+    let Some(p) = number_provider(s, id).await else {
+        return Err(deny());
     };
-    sqlx::query(
-        "UPDATE notify.wa_numbers SET warmup_starts_at = $2, warmup_skipped = false,
-                quiet_hours = coalesce($3, quiet_hours), pause_on_failures = coalesce($4, pause_on_failures)
-         WHERE provider_id = $1",
-    )
-    .bind(id)
-    .bind(starts)
-    .bind(input.quiet_hours)
-    .bind(input.pause_on_failures)
-    .execute(&s.db)
-    .await?;
-    s.wa_wake.notify_one();
-    get(s, slug, id).await
-}
-
-pub async fn skip_warmup(
-    s: &NotifyState,
-    slug: &str,
-    id: Uuid,
-    actor: &str,
-) -> Result<WhatsappNumber> {
-    project_row(s, slug, id).await?;
-    sqlx::query(
-        "UPDATE notify.wa_numbers SET warmup_skipped = true,
-                warmup_starts_at = coalesce(warmup_starts_at, now())
-         WHERE provider_id = $1",
-    )
-    .bind(id)
-    .execute(&s.db)
-    .await?;
-    tracing::warn!(number = %id, %actor, "WhatsApp warm-up skipped: full cap from now");
-    s.wa_wake.notify_one();
-    get(s, slug, id).await
-}
-
-pub async fn pause(
-    s: &NotifyState,
-    slug: &str,
-    id: Uuid,
-    paused: bool,
-    actor: &str,
-) -> Result<WhatsappNumber> {
-    project_row(s, slug, id).await?;
-    sqlx::query(
-        "UPDATE notify.wa_numbers SET paused = $2, paused_reason = $3 WHERE provider_id = $1",
-    )
-    .bind(id)
-    .bind(paused)
-    .bind(paused.then(|| format!("Paused by {actor}")))
-    .execute(&s.db)
-    .await?;
-    if !paused {
-        s.wa_wake.notify_one();
-    }
-    get(s, slug, id).await
-}
-
-/// Before its provider is removed: log the phone out of Floor and remove its OpenWA session.
-/// Its messages stay in the log.
-pub(crate) async fn remove(s: &NotifyState, id: Uuid) -> Result<()> {
-    let Ok(r) = row(s, id).await else {
-        return Ok(());
+    let (Some("subscribe"), Some(token), Some(challenge)) = (mode, token, challenge) else {
+        return Err(deny());
     };
-    if let Some(w) = s.whatsapp.as_deref() {
-        if let Err(e) = w.client.logout(&r.session_id).await {
-            tracing::debug!(number = %id, error = %e, "logout before removing");
-        }
-        if let Err(e) = w.client.delete(&r.session_id).await {
-            tracing::warn!(number = %id, error = %e, "removing the OpenWA session failed");
-        }
+    let want = p.s("verify_token");
+    if want.is_empty() || !same(token, &want) || challenge.len() > 200 {
+        return Err(deny());
     }
-    tracing::info!(number = %id, label = %r.label, "WhatsApp number removed");
-    Ok(())
-}
-
-/// Whether Floor can use the number: for the provider's check.
-pub(crate) async fn check(s: &NotifyState, id: Uuid) -> std::result::Result<(), String> {
-    let r = row(s, id).await.map_err(|e| e.to_string())?;
-    match r.status(OffsetDateTime::now_utc()) {
-        NumberStatus::PendingLink => {
-            Err("link the phone: scan the QR code or use a pairing code".into())
-        }
-        NumberStatus::Reconnecting => Err("the phone dropped off; Floor is reconnecting".into()),
-        NumberStatus::Disconnected => {
-            Err("reconnecting gave up; check the phone, then reconnect".into())
-        }
-        NumberStatus::LoggedOut => Err("WhatsApp unlinked Floor; link the phone again".into()),
-        NumberStatus::Banned => Err("WhatsApp restricted this number".into()),
-        _ => Ok(()),
-    }
-}
-
-// --- following sessions ----------------------------------------------------------------------
-
-fn restricted(v: &Option<Value>) -> Option<String> {
-    match v {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(o)) if o.is_empty() => None,
-        Some(Value::Bool(false)) => None,
-        Some(other) => Some(other.to_string().chars().take(300).collect()),
-    }
-}
-
-/// Bring Floor's view of a number up to date with its OpenWA session.
-async fn apply(s: &NotifyState, r: &Row, session: &openwa::Session) -> Result<()> {
-    let phone = session
-        .phone
-        .as_deref()
-        .and_then(|p| normalize_phone(p).ok())
-        .map(|d| format!("+{d}"));
-    let was_linked = matches!(r.state.as_str(), "linked" | "reconnecting" | "disconnected");
-    let logged_out = session.last_error.as_deref().is_some_and(|e| {
-        let e = e.to_ascii_lowercase();
-        e.contains("logged out") || e.contains("loggedout") || e.contains("401")
-    });
-    let (state, start) = if let Some(why) = restricted(&session.restriction) {
-        tracing::warn!(number = %r.id, %why, "WhatsApp restricted the number");
-        ("banned", false)
-    } else {
-        match session.status.as_str() {
-            "ready" => ("linked", false),
-            "qr_ready" if was_linked => ("logged_out", false),
-            "disconnected" | "failed" | "action_required" if was_linked && logged_out => {
-                ("logged_out", false)
-            }
-            "disconnected" | "failed" | "action_required" if r.state == "linked" => {
-                ("reconnecting", true)
-            }
-            "disconnected" | "failed" | "action_required" if r.state == "reconnecting" => {
-                if r.reconnect_attempts >= MAX_RECONNECTS {
-                    ("disconnected", false)
-                } else {
-                    ("reconnecting", true)
-                }
-            }
-            _ => (r.state.as_str(), false),
-        }
-    };
-    let state = if matches!(r.state.as_str(), "banned" | "logged_out") && session.status != "ready"
-    {
-        r.state.as_str()
-    } else {
-        state
-    };
-    sqlx::query(
-        "UPDATE notify.wa_numbers SET link_status = $2, state = $3,
-                phone = coalesce($4, phone), push_name = coalesce($5, push_name), last_error = $6,
-                linked_at = CASE WHEN $3 = 'linked' THEN coalesce(linked_at, now()) ELSE linked_at END,
-                disconnected_at = CASE WHEN $3 = 'linked' THEN NULL
-                                       WHEN $3 = 'reconnecting' THEN coalesce(disconnected_at, now())
-                                       ELSE disconnected_at END,
-                reconnect_attempts = CASE WHEN $3 = 'linked' THEN 0
-                                          WHEN $7 THEN reconnect_attempts + 1 ELSE reconnect_attempts END
-         WHERE provider_id = $1",
-    )
-    .bind(r.id)
-    .bind(&session.status)
-    .bind(state)
-    .bind(&phone)
-    .bind(&session.push_name)
-    .bind(session.last_error.as_deref().map(|e| e.chars().take(500).collect::<String>()))
-    .bind(start)
-    .execute(&s.db)
-    .await?;
-    if state != r.state {
-        tracing::info!(number = %r.id, from = %r.state, to = %state, "WhatsApp number state");
-        if state == "linked" {
-            s.wa_wake.notify_one();
-        }
-    }
-    if start
-        && let Some(w) = s.whatsapp.as_deref()
-        && let Err(e) = w.client.start(&r.session_id).await
-    {
-        tracing::debug!(number = %r.id, error = %e, "reconnect attempt");
-    }
-    Ok(())
-}
-
-pub async fn reconcile_one(s: &NotifyState, id: Uuid) -> Result<()> {
-    let w = wa(s)?;
-    let r = row(s, id).await?;
-    hook(s, &r.session_id).await;
-    match w.client.session(&r.session_id).await {
-        Ok(session) => apply(s, &r, &session).await,
-        Err(e) if e.status == Some(404) => {
-            sqlx::query(
-                "UPDATE notify.wa_numbers SET state = 'logged_out',
-                        last_error = 'OpenWA no longer has this session; link the phone again'
-                 WHERE provider_id = $1 AND state <> 'logged_out'",
-            )
-            .bind(id)
-            .execute(&s.db)
-            .await?;
-            Ok(())
-        }
-        Err(e) => {
-            tracing::debug!(number = %id, error = %e, "following a WhatsApp session");
-            Ok(())
-        }
-    }
-}
-
-pub async fn reconcile(s: &NotifyState) -> Result<()> {
-    if s.whatsapp.is_none() {
-        return Ok(());
-    }
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT provider_id FROM notify.wa_numbers")
-        .fetch_all(&s.db)
-        .await?;
-    for id in ids {
-        reconcile_one(s, id).await?;
-    }
-    Ok(())
-}
-
-// --- sending ---------------------------------------------------------------------------------
-
-/// One of a project's numbers, as the sender sees it.
-#[derive(Debug, Clone)]
-pub struct Candidate {
-    pub id: Uuid,
-    pub label: String,
-    pub ready: bool,
-    pub paused: bool,
-    pub cap: i32,
-    pub sent_today: i64,
-    pub quiet_hours: bool,
-    pub next_send_at: OffsetDateTime,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum Pick {
-    Send(Uuid),
-    Wait { until: OffsetDateTime, why: String },
-}
-
-/// The number to send from, in order (primary first). A number that can send but is pacing is
-/// waited for; backups are used only when the ones before them can't send at all.
-pub fn pick(numbers: &[Candidate], now: OffsetDateTime) -> Pick {
-    let mut why = Vec::new();
-    let mut soonest: Option<OffsetDateTime> = None;
-    for n in numbers {
-        let blocked = if !n.ready {
-            Some((
-                format!("{} isn't connected", n.label),
-                now + Duration::from_secs(120),
-            ))
-        } else if n.paused {
-            Some((
-                format!("{} is paused", n.label),
-                now + Duration::from_secs(600),
-            ))
-        } else if n.sent_today >= i64::from(n.cap) {
-            Some((
-                format!("{} reached today's cap of {}", n.label, n.cap),
-                next_midnight(now),
-            ))
-        } else if n.quiet_hours
-            && let Err(opens) = send_window(now)
-        {
-            Some((format!("{} sends between 08:00 and 22:00", n.label), opens))
-        } else {
-            None
-        };
-        match blocked {
-            Some((w, until)) => {
-                why.push(w);
-                soonest = Some(soonest.map_or(until, |s| s.min(until)));
-            }
-            None if n.next_send_at > now => {
-                return Pick::Wait {
-                    until: n.next_send_at,
-                    why: format!("pacing on {}", n.label),
-                };
-            }
-            None => return Pick::Send(n.id),
-        }
-    }
-    Pick::Wait {
-        until: soonest.unwrap_or(now + Duration::from_secs(600)),
-        why: if why.is_empty() {
-            "no WhatsApp number for this project".into()
-        } else {
-            why.join("; ")
-        },
-    }
-}
-
-async fn candidates(
-    s: &NotifyState,
-    project_id: Option<Uuid>,
-    now: OffsetDateTime,
-) -> Result<Vec<(Candidate, Row)>> {
-    // The project's main number first, then its backup; numbers switched off send nothing.
-    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SELECT} WHERE pr.project_id = $1 AND pr.role IN ('main', 'backup')
-         ORDER BY pr.role = 'backup', pr.created_at"
-    )))
-    .bind(project_id)
-    .fetch_all(&s.db)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            let w = warmup(r.warmup_starts_at, r.warmup_skipped, now);
-            (
-                Candidate {
-                    id: r.id,
-                    label: r.label.clone(),
-                    ready: r.state == "linked" && r.link_status == "ready",
-                    paused: r.paused,
-                    cap: cap_today(&w, r.full_cap),
-                    sent_today: r.sent_today,
-                    quiet_hours: r.quiet_hours,
-                    next_send_at: r.next_send_at,
-                },
-                r,
-            )
-        })
-        .collect())
-}
-
-/// Whether the project can send WhatsApp at all: a number that's its main or backup.
-pub(crate) async fn has_numbers(s: &NotifyState, project_id: Uuid) -> Result<bool> {
-    Ok(!providers::route(s, project_id, Channel::Whatsapp)
-        .await?
-        .is_empty())
-}
-
-fn gap() -> Duration {
-    let span = GAP_SECS.1 - GAP_SECS.0;
-    Duration::from_millis(
-        GAP_SECS.0 * 1000 + u64::from(rand_core::OsRng.next_u32()) % (span * 1000),
-    )
-}
-
-#[derive(sqlx::FromRow)]
-struct Pending {
-    id: Uuid,
-    project_id: Option<Uuid>,
-    to_addr: String,
-    body_text: String,
-    attempts: i32,
-    error: Option<String>,
-}
-
-async fn wait(s: &NotifyState, m: &Pending, until: OffsetDateTime, why: &str) -> Result<()> {
-    let note = (m.error.as_deref() != Some(why)).then(|| format!("waiting: {why}"));
-    sqlx::query(
-        "UPDATE notify.messages SET status = 'queued', next_attempt_at = $2, error = $3,
-                events = CASE WHEN $4::text IS NULL THEN events ELSE events || $5 END, updated_at = now()
-         WHERE id = $1",
-    )
-    .bind(m.id)
-    .bind(until)
-    .bind(why)
-    .bind(&note)
-    .bind(Json(event(MessageStatus::Queued, note.clone())))
-    .execute(&s.db)
-    .await?;
-    Ok(())
-}
-
-async fn fail(s: &NotifyState, m: &Pending, number: Option<Uuid>, why: &str) -> Result<()> {
-    sqlx::query(
-        "UPDATE notify.messages SET status = 'failed', next_attempt_at = NULL, error = $2,
-                provider_id = coalesce($3, provider_id), attempts = attempts + 1,
-                events = events || $4, updated_at = now()
-         WHERE id = $1",
-    )
-    .bind(m.id)
-    .bind(why.chars().take(500).collect::<String>())
-    .bind(number)
-    .bind(Json(event(MessageStatus::Failed, Some(why.to_owned()))))
-    .execute(&s.db)
-    .await?;
-    if let Some(n) = number {
-        guard_failures(s, n).await?;
-    }
-    messages::finish(s, m.id).await
-}
-
-/// Pause a number when more than 2% of its last day's sends (at least 20) failed.
-async fn guard_failures(s: &NotifyState, number: Uuid) -> Result<()> {
-    let (total, failed): (i64, i64) = sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE status = 'failed') FROM notify.messages
-         WHERE provider_id = $1 AND direction = 'out' AND updated_at > now() - interval '1 day'
-           AND (sent_at IS NOT NULL OR status = 'failed')",
-    )
-    .bind(number)
-    .fetch_one(&s.db)
-    .await?;
-    if total >= 20 && failed * 50 > total {
-        let paused = sqlx::query(
-            "UPDATE notify.wa_numbers SET paused = true,
-                    paused_reason = $2
-             WHERE provider_id = $1 AND pause_on_failures AND NOT paused",
-        )
-        .bind(number)
-        .bind(format!(
-            "{failed} of the last {total} sends failed (over 2%)"
-        ))
+    sqlx::query("UPDATE notify.wa_cloud SET webhook_verified_at = now() WHERE provider_id = $1")
+        .bind(id)
         .execute(&s.db)
         .await?;
-        if paused.rows_affected() > 0 {
-            tracing::warn!(%number, failed, total, "WhatsApp number paused after failures");
-        }
-    }
-    Ok(())
+    tracing::info!(number = %id, "Meta verified the WhatsApp webhook");
+    Ok(challenge.to_owned())
 }
 
-async fn attempt(s: &NotifyState, w: &Whatsapp, m: Pending) -> Result<()> {
-    let now = OffsetDateTime::now_utc();
-    let numbers = candidates(s, m.project_id, now).await?;
-    let only: Vec<Candidate> = numbers.iter().map(|(c, _)| c.clone()).collect();
-    let id = match pick(&only, now) {
-        Pick::Wait { until, why } => return wait(s, &m, until, &why).await,
-        Pick::Send(id) => id,
-    };
-    let Some((_, number)) = numbers.into_iter().find(|(c, _)| c.id == id) else {
-        return Ok(());
-    };
-    hand_over(s, w, m, number, true).await
-}
-
-/// Send one message through one number now (a provider's test), whatever its role and pacing.
-pub(crate) async fn send_now(s: &NotifyState, message: Uuid, number: Uuid) -> Result<()> {
-    let w = wa(s)?;
-    let m: Pending = sqlx::query_as(
-        "SELECT id, project_id, to_addr, body_text, attempts, error FROM notify.messages WHERE id = $1",
-    )
-    .bind(message)
-    .fetch_one(&s.db)
-    .await?;
-    let n = row(s, number).await?;
-    if n.state != "linked" {
-        return fail(s, &m, Some(n.id), &format!("{} isn't linked", n.label)).await;
-    }
-    hand_over(s, w, m, n, false).await
-}
-
-/// Through OpenWA on `number`. A transient failure puts the message back in the queue when
-/// `queued`, else fails it.
-async fn hand_over(
+/// A signed delivery from Meta to a number's callback URL: delivery statuses and the messages
+/// that came in, for that number and any other on the same Meta app.
+pub async fn webhook(
     s: &NotifyState,
-    w: &Whatsapp,
-    m: Pending,
-    number: Row,
-    queued: bool,
+    id: Uuid,
+    signature: Option<&str>,
+    body: &[u8],
 ) -> Result<()> {
-    let phone = m.to_addr.trim_start_matches('+');
-    match w.client.exists(&number.session_id, phone).await {
-        Ok(false) => return fail(s, &m, Some(number.id), "this number isn't on WhatsApp").await,
-        Ok(true) => {}
-        Err(e) if e.is_transient() => {
-            return transient(s, &m, number.id, queued, &e.to_string()).await;
-        }
-        Err(e) => return fail(s, &m, Some(number.id), &e.to_string()).await,
-    }
-    match w
-        .client
-        .send_text(&number.session_id, phone, &m.body_text)
-        .await
-    {
-        Ok(sent) => {
-            let from = number.phone.clone().unwrap_or_default();
-            // It is sent: never let a failed write put it back in the queue (it would go out
-            // twice). Ride out a database blip instead.
-            let mut tries = 0;
-            loop {
-                let done = sqlx::query(
-                    "UPDATE notify.messages SET status = 'sent', next_attempt_at = NULL, error = NULL,
-                            provider_ref = $2, provider_id = $3, from_addr = $4, from_name = $5,
-                            sent_at = now(), attempts = attempts + 1, events = events || $6, updated_at = now()
-                     WHERE id = $1",
-                )
-                .bind(m.id)
-                .bind(&sent.message_id)
-                .bind(number.id)
-                .bind(&from)
-                .bind(&number.label)
-                .bind(Json(event(
-                    MessageStatus::Sent,
-                    Some(format!("handed to OpenWA on {from} ({})", number.label)),
-                )))
-                .execute(&s.db)
-                .await;
-                match done {
-                    Ok(_) => break,
-                    Err(e) if tries < 5 => {
-                        tries += 1;
-                        tracing::warn!(message = %m.id, error = %e, "recording a sent message failed; retrying");
-                        tokio::time::sleep(Duration::from_secs(2u64 << tries)).await;
-                    }
-                    Err(e) => {
-                        tracing::error!(message = %m.id, error = %e, "a sent message could not be recorded as sent");
-                        return Ok(());
-                    }
-                }
-            }
-            sqlx::query(
-                "UPDATE notify.wa_numbers SET next_send_at = now() + make_interval(secs => $2),
-                        last_activity_at = now()
-                 WHERE provider_id = $1",
-            )
-            .bind(number.id)
-            .bind(gap().as_secs_f64())
-            .execute(&s.db)
-            .await?;
-            messages::finish(s, m.id).await
-        }
-        Err(e) if e.is_transient() => transient(s, &m, number.id, queued, &e.to_string()).await,
-        Err(e) => fail(s, &m, Some(number.id), &e.to_string()).await,
-    }
-}
-
-/// OpenWA couldn't take it for now: later, from the queue, or failed for a test.
-async fn transient(
-    s: &NotifyState,
-    m: &Pending,
-    number: Uuid,
-    queued: bool,
-    why: &str,
-) -> Result<()> {
-    if queued {
-        retry(s, m, why).await
-    } else {
-        fail(s, m, Some(number), why).await
-    }
-}
-
-async fn retry(s: &NotifyState, m: &Pending, why: &str) -> Result<()> {
-    let attempt_no = m.attempts + 1;
-    if attempt_no >= messages::MAX_ATTEMPTS {
-        return fail(
-            s,
-            m,
-            None,
-            &format!("gave up after {attempt_no} attempts: {why}"),
-        )
-        .await;
-    }
-    let wait_secs = BACKOFF[usize::try_from(attempt_no - 1)
-        .unwrap_or(0)
-        .min(BACKOFF.len() - 1)];
-    sqlx::query(
-        "UPDATE notify.messages SET status = 'queued', attempts = attempts + 1,
-                next_attempt_at = now() + make_interval(secs => $2), error = $3, updated_at = now()
-         WHERE id = $1",
-    )
-    .bind(m.id)
-    .bind(wait_secs as f64)
-    .bind(why.chars().take(500).collect::<String>())
-    .execute(&s.db)
-    .await?;
-    Ok(())
-}
-
-/// Hand due WhatsApp messages to OpenWA, one at a time so each number's pacing holds.
-pub async fn run_due(s: &NotifyState) -> Result<usize> {
-    let Some(w) = s.whatsapp.as_deref() else {
-        return Ok(0);
+    let Some(p) = number_provider(s, id).await else {
+        return Err(Error::not_found("no such WhatsApp number"));
     };
-    let due: Vec<Pending> = sqlx::query_as(
-        "UPDATE notify.messages m SET status = 'sending', updated_at = now()
-         FROM (SELECT id FROM notify.messages
-               WHERE status = 'queued' AND channel = 'whatsapp' AND direction = 'out'
-                 AND next_attempt_at <= now()
-               ORDER BY next_attempt_at LIMIT 20 FOR UPDATE SKIP LOCKED) due
-         WHERE m.id = due.id
-         RETURNING m.id, m.project_id, m.to_addr, m.body_text, m.attempts, m.error",
-    )
-    .fetch_all(&s.db)
-    .await?;
-    let n = due.len();
-    for m in due {
-        let id = m.id;
-        if let Err(e) = attempt(s, w, m).await {
-            tracing::warn!(message = %id, error = %e, "sending a WhatsApp message failed");
-            let _ = sqlx::query(
-                "UPDATE notify.messages SET status = 'queued', next_attempt_at = now() + interval '1 minute'
-                 WHERE id = $1 AND status = 'sending'",
-            )
-            .bind(id)
-            .execute(&s.db)
-            .await;
-        }
-    }
-    Ok(n)
-}
-
-pub(crate) fn spawn(s: NotifyState) {
-    if s.whatsapp.is_none() {
-        tracing::info!("notify.whatsapp not set: WhatsApp is off");
-        return;
-    }
-    let sender = s.clone();
-    tokio::spawn(async move {
-        loop {
-            if let Err(e) = run_due(&sender).await {
-                tracing::warn!(error = %e, "sending WhatsApp messages failed");
-            }
-            let _ = tokio::time::timeout(Duration::from_secs(2), sender.wa_wake.notified()).await;
-        }
-    });
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(15));
-        loop {
-            tick.tick().await;
-            if let Err(e) = reconcile(&s).await {
-                tracing::warn!(error = %e, "following WhatsApp sessions failed");
-            }
-        }
-    });
-}
-
-// --- OpenWA's events -------------------------------------------------------------------------
-
-/// A signed event from OpenWA: acks, incoming messages, session changes.
-pub async fn openwa_event(s: &NotifyState, signature: Option<&str>, body: &[u8]) -> Result<()> {
-    let w = wa(s)?;
-    if !signature.is_some_and(|sig| openwa::verify(&w.cfg.webhook_secret, sig, body)) {
+    let Some(sig) = signature else {
+        return Err(Error::Unauthorized);
+    };
+    if !valid_signature(&p.secret("app_secret"), sig, body) {
+        tracing::warn!(number = %id, "a WhatsApp webhook with a bad signature was refused");
         return Err(Error::Unauthorized);
     }
-    let ev: openwa::Event = serde_json::from_slice(body)
-        .map_err(|e| Error::invalid(format!("not an OpenWA event: {e}")))?;
-    let number: Option<Uuid> =
-        sqlx::query_scalar("SELECT provider_id FROM notify.wa_numbers WHERE session_id = $1")
-            .bind(&ev.session_id)
-            .fetch_optional(&s.db)
-            .await?;
-    let Some(number) = number else {
-        tracing::debug!(session = %ev.session_id, event = %ev.event, "event for a session Floor doesn't know");
+    let v: Value =
+        serde_json::from_slice(body).map_err(|_| Error::invalid("not a WhatsApp webhook"))?;
+    if v["object"].as_str() != Some("whatsapp_business_account") {
         return Ok(());
-    };
-    match ev.event.as_str() {
-        "message.ack" => ack(s, &ev.data).await,
-        "message.received" => received(s, number, &ev.data).await,
-        e if e.starts_with("session.") => reconcile_one(s, number).await,
-        _ => Ok(()),
+    }
+    // Numbers of the same app share its callback URL: each change goes to the number it's for,
+    // when that number's app secret signed it too.
+    let mut targets: HashMap<String, Option<Provider>> = HashMap::new();
+    targets.insert(p.s("phone_number_id"), Some(p));
+    for entry in v["entry"].as_array().into_iter().flatten() {
+        for change in entry["changes"].as_array().into_iter().flatten() {
+            if change["field"].as_str() != Some("messages") {
+                continue;
+            }
+            let value = &change["value"];
+            let Some(pnid) = value["metadata"]["phone_number_id"].as_str() else {
+                continue;
+            };
+            if !targets.contains_key(pnid) {
+                let found = route(s, pnid).await?;
+                let found = found.filter(|q| valid_signature(&q.secret("app_secret"), sig, body));
+                targets.insert(pnid.to_owned(), found);
+            }
+            let Some(number) = targets.get(pnid).cloned().flatten() else {
+                tracing::debug!(number = %id, "a WhatsApp webhook for a number this app doesn't own here");
+                continue;
+            };
+            sqlx::query("UPDATE notify.wa_cloud SET last_event_at = now() WHERE provider_id = $1")
+                .bind(number.id)
+                .execute(&s.db)
+                .await?;
+            for st in value["statuses"].as_array().into_iter().flatten() {
+                status_update(s, &number, st).await?;
+            }
+            for m in value["messages"].as_array().into_iter().flatten() {
+                received(s, &number, value, m).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The number with Meta's phone number id.
+async fn route(s: &NotifyState, phone_number_id: &str) -> Result<Option<Provider>> {
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT c.provider_id FROM notify.wa_cloud c JOIN notify.providers pr ON pr.id = c.provider_id
+         WHERE c.phone_number_id = $1 AND pr.kind = 'whatsapp_cloud'",
+    )
+    .bind(phone_number_id)
+    .fetch_optional(&s.db)
+    .await?;
+    match id {
+        Some(id) => providers::by_id(s, id).await,
+        None => Ok(None),
     }
 }
 
@@ -1213,67 +959,68 @@ fn rank(st: &str) -> i32 {
     }
 }
 
-async fn ack(s: &NotifyState, data: &Value) -> Result<()> {
-    let (Some(wa_id), Some(st)) = (data["messageId"].as_str(), data["status"].as_str()) else {
+/// A delivery status for a message sent through `number`. Statuses only move forward; a
+/// failure after Meta took the message (e.g. 131047 outside the 24-hour window) fails it with
+/// Meta's reason.
+async fn status_update(s: &NotifyState, number: &Provider, st: &Value) -> Result<()> {
+    let (Some(wamid), Some(status)) = (st["id"].as_str(), st["status"].as_str()) else {
         return Ok(());
     };
     let row: Option<(Uuid, String)> = sqlx::query_as(
         "SELECT id, status FROM notify.messages
-         WHERE channel = 'whatsapp' AND direction = 'out' AND provider_ref = $1",
+         WHERE channel = 'whatsapp' AND direction = 'out' AND provider_ref = $1 AND provider_id = $2",
     )
-    .bind(wa_id)
+    .bind(wamid)
+    .bind(number.id)
     .fetch_optional(&s.db)
     .await?;
     let Some((id, current)) = row else {
         return Ok(());
     };
-    let next = match st {
-        "delivered" | "read" if rank(st) > rank(&current) => messages::status(st),
-        "failed" if current == "sent" => MessageStatus::Failed,
+    let (next, error) = match status {
+        "sent" | "delivered" | "read" if rank(status) > rank(&current) => {
+            (messages::status(status), None)
+        }
+        "failed" if matches!(current.as_str(), "sent" | "sending" | "queued") => {
+            let e = &st["errors"][0];
+            let why = explain(&GraphError {
+                status: None,
+                code: e["code"].as_i64(),
+                message: e["title"]
+                    .as_str()
+                    .or_else(|| e["message"].as_str())
+                    .unwrap_or("WhatsApp reported it failed")
+                    .chars()
+                    .take(300)
+                    .collect(),
+                details: e["error_data"]["details"]
+                    .as_str()
+                    .map(|d| d.chars().take(300).collect()),
+            });
+            (MessageStatus::Failed, Some(why))
+        }
         _ => return Ok(()),
     };
     sqlx::query(
-        "UPDATE notify.messages SET status = $2, error = CASE WHEN $2 = 'failed' THEN 'WhatsApp reported it failed' ELSE error END,
-                events = events || $3, updated_at = now()
+        "UPDATE notify.messages SET status = $2, error = coalesce($3, error),
+                events = events || $4, updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
     .bind(status_str(next))
-    .bind(Json(event(next, None)))
+    .bind(&error)
+    .bind(Json(event(next, error.clone())))
     .execute(&s.db)
     .await?;
     messages::finish(s, id).await
 }
 
-/// A message's type as products see it: `text`, `image`, `document`, or OpenWA's own word for
-/// anything else (`video`, `audio`, `sticker`, `location`, …).
-pub fn message_type(raw: &str) -> &str {
-    match raw {
-        "" | "chat" | "text" | "conversation" | "extendedTextMessage" => "text",
-        "imageMessage" => "image",
-        "documentMessage" | "documentWithCaptionMessage" => "document",
-        other => other,
-    }
-}
-
-/// The caption of a media message: its own field when OpenWA gives one, else the body (where
-/// OpenWA puts a media message's caption).
-fn caption_of(d: &Value) -> String {
-    d["caption"]
-        .as_str()
-        .filter(|c| !c.trim().is_empty())
-        .or_else(|| d["body"].as_str())
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
-}
-
 /// Why a file that came in wasn't kept.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum NotKept {
-    /// Over `[notify.whatsapp] media_max_bytes`.
+pub enum NotKept {
+    /// Over `media_max_bytes`.
     TooLarge,
-    /// OpenWA had none, or couldn't be reached.
+    /// Meta had none to give, or couldn't be reached.
     Unavailable,
 }
 
@@ -1286,117 +1033,171 @@ impl NotKept {
     }
 }
 
-/// The bytes of an incoming message's media: inline in the event when OpenWA put them there,
-/// else downloaded from OpenWA. Never more than `max`.
-async fn fetch_media(
+/// Whether a media URL from Meta may get the access token: Meta's own hosts, or the Graph
+/// API's host itself.
+fn media_host_ok(s: &NotifyState, url: &reqwest::Url) -> bool {
+    let graph_host = reqwest::Url::parse(&s.whatsapp.graph_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned));
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if graph_host.as_deref() == Some(host) {
+        return true;
+    }
+    url.scheme() == "https"
+        && [".fbsbx.com", ".facebook.com", ".fbcdn.net", ".whatsapp.net"]
+            .iter()
+            .any(|d| host.ends_with(d))
+}
+
+/// A file people sent: its URL from Graph (`GET /{media_id}`), then the bytes with the token,
+/// never more than `max`.
+pub(crate) async fn download(
     s: &NotifyState,
-    session: &str,
-    d: &Value,
+    p: &Provider,
+    media_id: &str,
     max: u64,
 ) -> std::result::Result<(Vec<u8>, Option<String>), NotKept> {
-    let m = &d["media"];
-    if m["sizeBytes"].as_u64().is_some_and(|n| n > max) {
+    let token = p.secret("access_token");
+    let fail = |e: GraphError| {
+        // Meta's status and message: never the file or who sent it.
+        tracing::warn!(number = %p.id, error = %e.describe(), "downloading a WhatsApp file failed");
+        NotKept::Unavailable
+    };
+    let meta = call(
+        &token,
+        s.http
+            .get(graph(s, media_id))
+            .query(&[("phone_number_id", p.s("phone_number_id"))]),
+    )
+    .await
+    .map_err(fail)?;
+    if meta["file_size"].as_u64().is_some_and(|n| n > max) {
         return Err(NotKept::TooLarge);
     }
-    if let Some(data) = m["data"].as_str().filter(|x| !x.is_empty())
-        && m["omitted"].as_bool() != Some(true)
-    {
-        // Plain base64, or a data URL.
-        let b64 = data.split_once(";base64,").map_or(data, |(_, b)| b);
-        if (b64.len() as u64) / 4 * 3 > max + 3 {
-            return Err(NotKept::TooLarge);
-        }
-        return match base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
-            Ok(bytes) if bytes.len() as u64 > max => Err(NotKept::TooLarge),
-            Ok(bytes) => Ok((bytes, None)),
-            Err(_) => Err(NotKept::Unavailable),
-        };
-    }
-    let Some(w) = s.whatsapp.as_deref() else {
+    let Some(url) = meta["url"]
+        .as_str()
+        .and_then(|u| reqwest::Url::parse(u).ok())
+    else {
         return Err(NotKept::Unavailable);
     };
-    let chat = d["chatId"]
-        .as_str()
-        .or_else(|| d["from"].as_str())
-        .unwrap_or_default();
-    let message = d["id"].as_str().unwrap_or_default();
-    if chat.is_empty() || message.is_empty() {
+    if !media_host_ok(s, &url) {
+        tracing::warn!(number = %p.id, "a WhatsApp file's URL isn't on Meta's hosts; not fetched");
         return Err(NotKept::Unavailable);
     }
-    match w.client.media(session, chat, message, max).await {
-        Ok(Some(openwa::Media::Bytes { bytes, mimetype })) => Ok((bytes, mimetype)),
-        Ok(Some(openwa::Media::TooLarge)) => Err(NotKept::TooLarge),
-        Ok(None) => Err(NotKept::Unavailable),
-        Err(e) => {
-            // The error is OpenWA's status and message, never the file or who sent it.
-            tracing::warn!(session = %session, error = %e, "downloading a WhatsApp message's media failed");
-            Err(NotKept::Unavailable)
+    let mut res = s
+        .http
+        .get(url)
+        .bearer_auth(&token)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| fail(GraphError::unreachable(&e)))?;
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        return Err(fail(GraphError {
+            status: Some(status),
+            code: None,
+            message: format!("the media download answered {status}"),
+            details: None,
+        }));
+    }
+    if res.content_length().is_some_and(|n| n > max) {
+        return Err(NotKept::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    loop {
+        match res.chunk().await {
+            Ok(Some(c)) => {
+                if bytes.len() as u64 + c.len() as u64 > max {
+                    return Err(NotKept::TooLarge);
+                }
+                bytes.extend_from_slice(&c);
+            }
+            Ok(None) => break,
+            Err(e) => return Err(fail(GraphError::unreachable(&e))),
         }
+    }
+    Ok((bytes, meta["mime_type"].as_str().map(media::clean_mimetype)))
+}
+
+/// A message's type as products see it: `text`, `image`, `document`, or Meta's own word for
+/// anything else (`video`, `audio`, `voice`, `sticker`, `location`, `contacts`, `button`, …).
+pub fn message_type(m: &Value) -> String {
+    match m["type"].as_str().unwrap_or("text") {
+        "audio" if m["audio"]["voice"].as_bool() == Some(true) => "voice".into(),
+        other => other.to_owned(),
     }
 }
 
-async fn received(s: &NotifyState, number: Uuid, d: &Value) -> Result<()> {
-    if d["fromMe"].as_bool() == Some(true)
-        || d["isGroup"].as_bool() == Some(true)
-        || d["isStatusBroadcast"].as_bool() == Some(true)
-    {
+/// A message that came in on `number`: stored once, its image or document kept, and announced
+/// as `message.received` (the same body whatever the provider).
+async fn received(s: &NotifyState, number: &Provider, value: &Value, m: &Value) -> Result<()> {
+    // Groups, reactions and WhatsApp's own notices aren't messages to the business.
+    let raw_type = m["type"].as_str().unwrap_or("text");
+    if !m["group_id"].is_null() || matches!(raw_type, "reaction" | "system" | "ephemeral") {
         return Ok(());
     }
-    let raw_from = d["from"].as_str().unwrap_or_default();
-    if raw_from.ends_with("@broadcast")
-        || raw_from.ends_with("@g.us")
-        || raw_from.ends_with("@newsletter")
-    {
-        return Ok(());
-    }
-    let n = row(s, number).await?;
-    // The sender's number: given outright, in the chat id, or (for WhatsApp's private
-    // `…@lid` ids) looked up through OpenWA. A sender we can't put a number to is kept under
-    // its id rather than dropped. Senders stay out of the log.
-    let mut from = d["senderPhone"]
-        .as_str()
-        .and_then(|p| normalize_phone(p).ok())
-        .or_else(|| openwa::phone_of(raw_from))
-        .map(|p| format!("+{p}"));
-    if from.is_none() && raw_from.ends_with("@lid") {
-        from = match wa(s)?.client.phone_for(&n.session_id, raw_from).await {
-            Ok(Some(p)) => Some(format!("+{p}")),
-            Ok(None) => Some(raw_from.to_owned()),
-            Err(e) => {
-                tracing::debug!(number = %number, error = %e, "resolving a WhatsApp id to a number");
-                Some(raw_from.to_owned())
-            }
-        };
-    }
-    let Some(from) = from else {
-        tracing::debug!(number = %number, "ignoring a message from a non-person sender");
+    let Some(wamid) = m["id"].as_str().filter(|x| !x.is_empty()) else {
         return Ok(());
     };
-    let wa_id = d["id"].as_str().unwrap_or_default().to_owned();
-    if !wa_id.is_empty() {
-        let seen: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM notify.messages WHERE channel = 'whatsapp' AND direction = 'in' AND provider_ref = $1)",
-        )
-        .bind(&wa_id)
-        .fetch_one(&s.db)
-        .await?;
-        if seen {
-            return Ok(());
-        }
-    }
-    let kind = message_type(d["type"].as_str().unwrap_or("text")).to_owned();
-    let has_media = d["media"].is_object();
-    // A media message's text is its caption (empty without one); anything else, its body.
-    let caption = (has_media || matches!(kind.as_str(), "image" | "document" | "video"))
-        .then(|| caption_of(d));
-    let text = match &caption {
-        Some(c) => c.clone(),
-        None => d["body"].as_str().unwrap_or_default().to_owned(),
+    // The sender's number, or (for someone who uses a WhatsApp username and shares no number)
+    // their business-scoped user id. Senders stay out of the log.
+    let from = match m["from"].as_str().filter(|x| !x.is_empty()) {
+        Some(digits) => match normalize_phone(digits) {
+            Ok(d) => format!("+{d}"),
+            Err(_) => digits.to_owned(),
+        },
+        None => match m["from_user_id"].as_str().filter(|x| !x.is_empty()) {
+            Some(u) => u.to_owned(),
+            None => return Ok(()),
+        },
     };
-    let name = d["contact"]["pushName"]
+    let seen: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM notify.messages WHERE channel = 'whatsapp' AND direction = 'in' AND provider_ref = $1)",
+    )
+    .bind(wamid)
+    .fetch_one(&s.db)
+    .await?;
+    if seen {
+        return Ok(());
+    }
+    let sender_id = m["from"].as_str().or_else(|| m["from_user_id"].as_str());
+    let name = value["contacts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| {
+            c["wa_id"].as_str().is_some_and(|w| Some(w) == sender_id)
+                || c["user_id"].as_str().is_some_and(|u| Some(u) == sender_id)
+        })
+        .and_then(|c| c["profile"]["name"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let to = value["metadata"]["display_phone_number"]
         .as_str()
-        .or_else(|| d["pushName"].as_str())
-        .unwrap_or_default();
+        .and_then(|d| normalize_phone(d).ok())
+        .map(|d| format!("+{d}"));
+    let kind = message_type(m);
+    let media_obj = match raw_type {
+        "image" | "document" | "video" | "audio" | "sticker" => Some(&m[raw_type]),
+        _ => None,
+    };
+    // A media message's text is its caption (empty without one); a button or list reply, what
+    // was tapped; text, its body.
+    let caption = media_obj.map(|o| o["caption"].as_str().unwrap_or_default().trim().to_owned());
+    let text = match (&caption, raw_type) {
+        (Some(c), _) => c.clone(),
+        (None, "text") => m["text"]["body"].as_str().unwrap_or_default().to_owned(),
+        (None, "button") => m["button"]["text"].as_str().unwrap_or_default().to_owned(),
+        (None, "interactive") => m["interactive"]["button_reply"]["title"]
+            .as_str()
+            .or_else(|| m["interactive"]["list_reply"]["title"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        _ => String::new(),
+    };
     let id = Uuid::now_v7();
     let inserted = sqlx::query(
         "INSERT INTO notify.messages
@@ -1408,13 +1209,13 @@ async fn received(s: &NotifyState, number: Uuid, d: &Value) -> Result<()> {
              DO NOTHING",
     )
     .bind(id)
-    .bind(n.project_id)
-    .bind(n.phone.clone().unwrap_or_default())
+    .bind(number.project_id)
+    .bind(to.clone().unwrap_or_default())
     .bind(&from)
-    .bind(name)
+    .bind(&name)
     .bind(&text)
-    .bind(number)
-    .bind((!wa_id.is_empty()).then_some(&wa_id))
+    .bind(number.id)
+    .bind(wamid)
     .bind(Json(event(MessageStatus::Received, None)))
     .execute(&s.db)
     .await?;
@@ -1423,57 +1224,57 @@ async fn received(s: &NotifyState, number: Uuid, d: &Value) -> Result<()> {
     if inserted.rows_affected() == 0 {
         return Ok(());
     }
-    sqlx::query("UPDATE notify.wa_numbers SET last_activity_at = now() WHERE provider_id = $1")
-        .bind(number)
-        .execute(&s.db)
-        .await?;
 
     // Images and documents are kept for the project; other media is described only.
-    let media = if has_media {
-        let m = &d["media"];
-        let mimetype = m["mimetype"].as_str().map(media::clean_mimetype);
-        let filename = m["filename"].as_str().and_then(media::clean_filename);
-        let mut out = json!({
-            "id": null, "mimetype": mimetype, "filename": filename,
-            "size": m["sizeBytes"].as_u64(),
-        });
-        if matches!(kind.as_str(), "image" | "document") {
-            match fetch_media(s, &n.session_id, d, s.media.max_bytes).await {
-                Ok((bytes, served)) => {
-                    let mimetype = mimetype
-                        .clone()
-                        .filter(|t| t != "application/octet-stream")
-                        .or(served)
-                        .unwrap_or_else(|| "application/octet-stream".into());
-                    let kept = media::store(
-                        s,
-                        n.project_id,
-                        Some(id),
-                        &mimetype,
-                        filename.as_deref(),
-                        &bytes,
-                    )
-                    .await?;
-                    out = json!({
-                        "id": kept.id, "mimetype": kept.mimetype, "filename": kept.filename,
-                        "size": kept.size,
-                    });
-                }
-                Err(why) => {
-                    if why == NotKept::TooLarge {
-                        tracing::info!(number = %number, message = %id, max = s.media.max_bytes, "a WhatsApp file was over the size Floor keeps");
+    let media = match media_obj {
+        Some(o) => {
+            let mimetype = o["mime_type"].as_str().map(media::clean_mimetype);
+            let filename = o["filename"].as_str().and_then(media::clean_filename);
+            let mut out =
+                json!({ "id": null, "mimetype": mimetype, "filename": filename, "size": null });
+            let media_id = o["id"].as_str().unwrap_or_default();
+            if matches!(kind.as_str(), "image" | "document") && !media_id.is_empty() {
+                match download(s, number, media_id, s.media.max_bytes).await {
+                    Ok((bytes, served)) => {
+                        let mimetype = mimetype
+                            .clone()
+                            .filter(|t| t != "application/octet-stream")
+                            .or(served)
+                            .unwrap_or_else(|| "application/octet-stream".into());
+                        let kept = media::store(
+                            s,
+                            number.project_id,
+                            Some(id),
+                            &mimetype,
+                            filename.as_deref(),
+                            &bytes,
+                        )
+                        .await?;
+                        out = json!({
+                            "id": kept.id, "mimetype": kept.mimetype, "filename": kept.filename,
+                            "size": kept.size,
+                        });
                     }
-                    out["error"] = json!(why.as_str());
+                    Err(why) => {
+                        if why == NotKept::TooLarge {
+                            tracing::info!(number = %number.id, message = %id, max = s.media.max_bytes, "a WhatsApp file was over the size Floor keeps");
+                        }
+                        out["error"] = json!(why.as_str());
+                    }
                 }
+            } else {
+                out["error"] = json!(if media_id.is_empty() {
+                    "unavailable"
+                } else {
+                    "not_kept"
+                });
             }
-        } else {
-            out["error"] = json!("not_kept");
+            Some(out)
         }
-        Some(out)
-    } else {
-        None
+        None => None,
     };
-    let data = json!({ "type": kind, "caption": caption.as_ref().filter(|c| !c.is_empty()), "media": media });
+    let caption_out = caption.as_ref().filter(|c| !c.is_empty());
+    let data = json!({ "type": kind, "caption": caption_out, "media": media });
     sqlx::query("UPDATE notify.messages SET data = $2 WHERE id = $1")
         .bind(id)
         .bind(Json(&data))
@@ -1483,13 +1284,13 @@ async fn received(s: &NotifyState, number: Uuid, d: &Value) -> Result<()> {
     if let Some(hooks) = &s.webhooks {
         hooks
             .emit(
-                &n.project,
+                &number_project(s, number).await?,
                 "message.received",
                 json!({
                     "id": id, "channel": "whatsapp", "from": from, "from_name": name,
-                    "to": n.phone, "number": { "id": n.id, "label": n.label },
-                    "text": text, "caption": data["caption"], "type": kind, "media": media,
-                    "received_at": time::OffsetDateTime::now_utc()
+                    "to": to, "number": { "id": number.id, "label": number.name },
+                    "text": text, "caption": caption_out, "type": kind, "media": media,
+                    "received_at": OffsetDateTime::now_utc()
                         .format(&time::format_description::well_known::Rfc3339)
                         .unwrap_or_default(),
                 }),
@@ -1499,143 +1300,128 @@ async fn received(s: &NotifyState, number: Uuid, d: &Value) -> Result<()> {
     Ok(())
 }
 
+async fn number_project(s: &NotifyState, p: &Provider) -> Result<String> {
+    Ok(
+        sqlx::query_scalar("SELECT slug FROM core.projects WHERE id = $1")
+            .bind(p.project_id)
+            .fetch_one(&s.db)
+            .await?,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use time::macros::datetime;
 
-    #[test]
-    fn warmup_days_and_caps() {
-        let start = datetime!(2026-11-12 19:00 UTC); // Nov 13, 00:00 Pakistan time
-        assert_eq!(
-            warmup(Some(start), false, datetime!(2026-11-12 18:00 UTC)),
-            Warmup::NotStarted
-        );
-        assert_eq!(
-            warmup(Some(start), false, datetime!(2026-11-13 10:00 UTC)),
-            Warmup::Day(1)
-        );
-        // 18:59 UTC on the 13th is still the 13th in Pakistan; 19:00 is the 14th.
-        assert_eq!(
-            warmup(Some(start), false, datetime!(2026-11-13 18:59 UTC)),
-            Warmup::Day(1)
-        );
-        assert_eq!(
-            warmup(Some(start), false, datetime!(2026-11-13 19:00 UTC)),
-            Warmup::Day(2)
-        );
-        assert_eq!(
-            warmup(Some(start), false, datetime!(2026-11-26 10:00 UTC)),
-            Warmup::Day(14)
-        );
-        assert_eq!(
-            warmup(Some(start), false, datetime!(2026-11-26 19:00 UTC)),
-            Warmup::Done
-        );
-        assert_eq!(
-            warmup(None, true, datetime!(2026-11-12 18:00 UTC)),
-            Warmup::Done
-        );
-        assert_eq!(cap_today(&Warmup::Day(4), 1000), 60);
-        assert_eq!(
-            cap_today(&Warmup::Day(14), 300),
-            300,
-            "never above the full cap"
-        );
-        assert_eq!(cap_today(&Warmup::NotStarted, 1000), 20);
-        assert_eq!(
-            next_midnight(datetime!(2026-11-12 18:00 UTC)),
-            datetime!(2026-11-12 19:00 UTC)
-        );
+    fn err(code: i64) -> GraphError {
+        GraphError {
+            status: Some(400),
+            code: Some(code),
+            message: "(#131047) Re-engagement message".into(),
+            details: Some("Message failed to send because more than 24 hours have passed".into()),
+        }
     }
 
     #[test]
-    fn quiet_hours_and_phones() {
-        assert!(
-            send_window(datetime!(2026-11-12 03:00 UTC)).is_ok(),
-            "08:00 Pakistan time"
+    fn error_codes_say_what_to_do() {
+        let outside = failure(&err(131047));
+        assert!(matches!(outside, Failure::Permanent(_)), "{outside:?}");
+        assert!(outside.why().contains("template"), "{}", outside.why());
+        assert!(outside.why().contains("131047"), "{}", outside.why());
+
+        for code in [131026, 132000, 132001, 132012, 131050, 100] {
+            assert!(
+                matches!(failure(&err(code)), Failure::Permanent(_)),
+                "{code}"
+            );
+        }
+        for code in [130429, 131056, 190, 133010, 131016, 80007] {
+            assert!(
+                matches!(failure(&err(code)), Failure::Transient(_)),
+                "{code}"
+            );
+        }
+        assert!(failure(&err(190)).why().contains("token"));
+        assert!(failure(&err(132001)).why().contains("approved template"));
+        // Meta unreachable, or a 5xx without a code: another try.
+        let down = GraphError {
+            status: None,
+            code: None,
+            message: "couldn't reach".into(),
+            details: None,
+        };
+        assert!(matches!(failure(&down), Failure::Transient(_)));
+    }
+
+    #[test]
+    fn errors_never_carry_the_token() {
+        let token = "EAAGtokentokentoken123";
+        let e = graph_error(
+            401,
+            &json!({ "error": { "message": format!("Invalid OAuth access token {token}"), "code": 190 } })
+                .to_string(),
+            token,
         );
+        assert_eq!(e.code, Some(190));
+        assert!(!e.describe().contains(token), "{}", e.describe());
+    }
+
+    #[test]
+    fn signatures() {
+        let body = br#"{"object":"whatsapp_business_account"}"#;
+        let mut mac = <HmacSha256 as KeyInit>::new_from_slice(b"app-secret").unwrap();
+        mac.update(body);
+        let sig = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+        assert!(valid_signature("app-secret", &sig, body));
+        assert!(!valid_signature("other-secret", &sig, body));
+        assert!(!valid_signature("app-secret", &sig, b"{}"));
+        assert!(!valid_signature("app-secret", "sha1=abc", body));
+        assert!(!valid_signature("", &sig, body));
+    }
+
+    #[test]
+    fn template_bodies() {
+        let vars: Map<String, Value> =
+            serde_json::from_value(json!({ "2": 3, "1": "SL-GW\n0217", "10": "x" })).unwrap();
+        let params = template_params(&vars).unwrap();
+        assert_eq!(params[0]["text"], "SL-GW 0217", "whitespace folded");
+        assert_eq!(params[1]["text"], "3");
+        assert_eq!(params[2]["text"], "x", "10 comes after 2");
+        assert!(params[0].get("parameter_name").is_none());
+        let named: Map<String, Value> =
+            serde_json::from_value(json!({ "gate": "Gate 3" })).unwrap();
         assert_eq!(
-            send_window(datetime!(2026-11-12 02:59 UTC)),
-            Err(datetime!(2026-11-12 03:00 UTC))
+            template_params(&named).unwrap()[0]["parameter_name"],
+            "gate"
         );
-        assert_eq!(
-            send_window(datetime!(2026-11-12 17:00 UTC)),
-            Err(datetime!(2026-11-13 03:00 UTC)),
-            "22:00"
-        );
+        let empty: Map<String, Value> = serde_json::from_value(json!({ "1": " " })).unwrap();
+        assert!(template_params(&empty).is_err());
+
+        let t = json!({ "name": "gate_alert", "lang": "en_US", "params": params });
+        let body = message_body("+923001234567", "", Some(&t));
+        assert_eq!(body["to"], "923001234567");
+        assert_eq!(body["template"]["language"]["code"], "en_US");
+        assert_eq!(body["template"]["components"][0]["type"], "body");
+        let text = message_body("+923001234567", "hi", None);
+        assert_eq!(text["text"]["body"], "hi");
+        assert_eq!(text["type"], "text");
+        assert!(check_lang("en_US").is_ok() && check_lang("ur").is_ok());
+        assert!(check_lang("EN").is_err() && check_lang("en-US").is_err());
+    }
+
+    #[test]
+    fn statuses_and_phones() {
+        let info = |st: &str| NumberInfo {
+            meta_status: Some(st.into()),
+            ..Default::default()
+        };
+        assert_eq!(status_of(Some(&info("CONNECTED"))), NumberStatus::Connected);
+        assert_eq!(status_of(Some(&info("PENDING"))), NumberStatus::Pending);
+        assert_eq!(status_of(Some(&info("FLAGGED"))), NumberStatus::Flagged);
+        assert_eq!(status_of(Some(&info("BANNED"))), NumberStatus::Restricted);
+        assert_eq!(status_of(None), NumberStatus::Unreachable);
         assert_eq!(normalize_phone("+92 345 555-0977").unwrap(), "923455550977");
         assert_eq!(normalize_phone("03455550977").unwrap(), "923455550977");
-        assert_eq!(normalize_phone("0092 345 5550977").unwrap(), "923455550977");
         assert!(normalize_phone("12345").is_err());
-    }
-
-    #[test]
-    fn picks_primary_then_backup() {
-        let now = datetime!(2026-11-12 06:00 UTC); // 11:00 in Pakistan
-        let n = |label: &str, ready: bool| Candidate {
-            id: Uuid::now_v7(),
-            label: label.into(),
-            ready,
-            paused: false,
-            cap: 60,
-            sent_today: 0,
-            quiet_hours: true,
-            next_send_at: now,
-        };
-        let primary = n("primary", true);
-        let backup = n("backup", true);
-        assert_eq!(
-            pick(&[primary.clone(), backup.clone()], now),
-            Pick::Send(primary.id)
-        );
-        // Pacing on the primary waits for it rather than spilling onto the backup.
-        let pacing = Candidate {
-            next_send_at: now + Duration::from_secs(5),
-            ..primary.clone()
-        };
-        assert!(matches!(
-            pick(&[pacing, backup.clone()], now),
-            Pick::Wait { .. }
-        ));
-        // A primary that can't send (down, paused, out of cap) fails over.
-        let down = Candidate {
-            ready: false,
-            ..primary.clone()
-        };
-        assert_eq!(
-            pick(&[down.clone(), backup.clone()], now),
-            Pick::Send(backup.id)
-        );
-        let full = Candidate {
-            sent_today: 60,
-            ..primary.clone()
-        };
-        assert_eq!(pick(&[full, backup.clone()], now), Pick::Send(backup.id));
-        // Nobody can send: wait for the soonest of the reasons.
-        let night = datetime!(2026-11-12 18:00 UTC); // 23:00 in Pakistan
-        match pick(
-            &[
-                down,
-                Candidate {
-                    next_send_at: night,
-                    ..backup
-                },
-            ],
-            night,
-        ) {
-            Pick::Wait { until, why } => {
-                assert_eq!(
-                    until,
-                    datetime!(2026-11-12 18:02 UTC),
-                    "the primary is checked again in 2 minutes"
-                );
-                assert!(
-                    why.contains("isn't connected") && why.contains("08:00"),
-                    "{why}"
-                );
-            }
-            other => panic!("{other:?}"),
-        }
     }
 }

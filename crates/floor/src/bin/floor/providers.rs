@@ -1,6 +1,6 @@
 //! `floor providers`: the services a project sends email, SMS, push and WhatsApp through (SMTP,
 //! Resend, SES, Postmark; Twilio, Vonage, its own endpoint; Expo, Firebase, Apple; WhatsApp
-//! numbers linked through Floor's OpenWA, managed further with `floor providers whatsapp`).
+//! numbers on Meta's Cloud API, looked at further with `floor providers whatsapp`).
 //!
 //! Secrets are never arguments: `--secret api_key` asks for the value (or reads stdin), and
 //! `--secret-file private_key=AuthKey.p8` reads a file, so they stay out of shell history.
@@ -27,8 +27,8 @@ pub enum ProvidersCmd {
         project: String,
     },
     /// Add a provider. Kinds: smtp, resend, ses, postmark (email); twilio, vonage, webhook
-    /// (SMS); expo, fcm, apns (push); openwa (a WhatsApp number: link its phone next with
-    /// `floor providers whatsapp link`, or adopt a linked one with `--set session=<OpenWA id>`).
+    /// (SMS); expo, fcm, apns (push); whatsapp_cloud (a WhatsApp number on Meta's Cloud API:
+    /// `--set phone_number_id=… --set waba_id=… --secret access_token --secret app_secret`).
     /// Without --role it becomes the channel's main provider if
     /// it has none, else its backup if it has none, else it's added off.
     Add {
@@ -77,7 +77,7 @@ pub enum ProvidersCmd {
         project: String,
         id: String,
     },
-    /// A WhatsApp number's phone link, warm-up and limits.
+    /// A WhatsApp number's state at Meta and its webhook.
     #[command(subcommand)]
     Whatsapp(WhatsappCmd),
 }
@@ -160,9 +160,11 @@ fn show(p: &MessageProvider) {
         println!(
             "  {:<18}{} · {}",
             "number",
-            n.phone.as_deref().unwrap_or("not linked"),
+            n.display_phone_number.as_deref().unwrap_or("not read yet"),
             word(&n.status).replace('_', " ")
         );
+        println!("  {:<18}{}", "webhook URL", n.webhook_url);
+        println!("  {:<18}{}", "verify token", n.verify_token);
     }
     if let Some(e) = &p.check_error {
         println!("  last check failed: {e}");
@@ -232,12 +234,11 @@ pub async fn providers(client: &Client, cmd: ProvidersCmd, json: bool) -> anyhow
                 return print_json(&p);
             }
             show(&p);
-            if p.kind == ProviderKind::Openwa
-                && p.whatsapp
-                    .as_ref()
-                    .is_some_and(|n| n.status == floor::api::NumberStatus::PendingLink)
-            {
-                println!("Next: floor providers whatsapp link {project} {}", p.id);
+            if p.kind == ProviderKind::WhatsappCloud {
+                println!(
+                    "Next: in the Meta app, WhatsApp → Configuration: paste the webhook URL and \
+                     verify token above, and subscribe to `messages`."
+                );
             } else {
                 println!("Next: floor providers test {project} {} --to …", p.id);
             }

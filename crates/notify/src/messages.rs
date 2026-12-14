@@ -168,7 +168,7 @@ async fn content(
     input: &SendMessage,
     channel: Channel,
     need_subject: bool,
-) -> Result<(Option<(String, i32)>, templates::Rendered)> {
+) -> Result<(Option<(String, Option<i32>)>, templates::Rendered)> {
     match &input.template {
         Some(name) => {
             let t = templates::get(s, slug, name).await?;
@@ -185,7 +185,7 @@ async fn content(
             }
             let r =
                 templates::render(&t.content, &t.variables, input.lang.as_deref(), &input.vars)?;
-            Ok((Some((t.name, t.version)), r))
+            Ok((Some((t.name, Some(t.version))), r))
         }
         None => {
             let subject = input.subject.clone().filter(|x| !x.trim().is_empty());
@@ -221,7 +221,9 @@ struct Queued<'a> {
     to: &'a str,
     from: &'a str,
     from_name: &'a str,
-    template: Option<(String, i32)>,
+    /// The template's name, and its Floor version (none for a WhatsApp template Floor keeps no
+    /// copy of).
+    template: Option<(String, Option<i32>)>,
     rendered: &'a templates::Rendered,
     data: Option<&'a Value>,
     idempotency_key: Option<&'a str>,
@@ -252,7 +254,7 @@ async fn insert(s: &NotifyState, q: Queued<'_>) -> Result<(Message, bool)> {
     .bind(q.from)
     .bind(q.from_name)
     .bind(q.template.as_ref().map(|t| t.0.clone()))
-    .bind(q.template.as_ref().map(|t| t.1))
+    .bind(q.template.as_ref().and_then(|t| t.1))
     .bind(&q.rendered.lang)
     .bind(&q.rendered.subject)
     .bind(&q.rendered.text)
@@ -283,8 +285,7 @@ async fn insert(s: &NotifyState, q: Queued<'_>) -> Result<(Message, bool)> {
 fn wake(s: &NotifyState, channel: Channel) {
     match channel {
         Channel::Push => s.push_wake.notify_one(),
-        Channel::Whatsapp => s.wa_wake.notify_one(),
-        Channel::Email | Channel::Sms => s.wake.notify_one(),
+        Channel::Email | Channel::Sms | Channel::Whatsapp => s.wake.notify_one(),
     }
 }
 
@@ -452,8 +453,9 @@ async fn send_sms(
 /// A WhatsApp message is at most this long.
 const WHATSAPP_MAX_CHARS: usize = 4096;
 
-/// Queue a WhatsApp message; the sender picks the number (the main one, else the backup) when it
-/// goes out, keeping each number's pacing, cap and quiet hours.
+/// Queue a WhatsApp message: text (which WhatsApp delivers only within 24 hours of the person's
+/// last message to the number), or an approved WhatsApp template by name with its variables
+/// (which reaches people any time). It goes out through the main number, else the backup.
 async fn send_whatsapp(
     s: &NotifyState,
     slug: &str,
@@ -462,12 +464,76 @@ async fn send_whatsapp(
     actor: &str,
 ) -> Result<(Message, bool)> {
     let to = format!("+{}", whatsapp::normalize_phone(&input.to)?);
-    if !whatsapp::has_numbers(s, project_id).await? {
+    if providers::route(s, project_id, Channel::Whatsapp)
+        .await?
+        .is_empty()
+    {
         return Err(Error::invalid(format!(
             "{slug} has no WhatsApp number: add one under Messages → Providers"
         )));
     }
-    let (template, rendered) = content(s, slug, &input, Channel::Whatsapp, false).await?;
+    let (template, rendered, data) = match &input.template {
+        Some(name) => {
+            let name = name.trim();
+            if name.is_empty()
+                || name.len() > 512
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            {
+                return Err(Error::invalid(
+                    "a WhatsApp template's name is as approved in WhatsApp Manager: lower-case \
+                     letters, digits and _",
+                ));
+            }
+            let lang = input.lang.clone().unwrap_or_else(|| "en".into());
+            whatsapp::check_lang(&lang)?;
+            let params = whatsapp::template_params(&input.vars)?;
+            // Floor's own copy of the template, when the project keeps one, gives the log a
+            // readable body; WhatsApp sends its approved version either way.
+            let (kept, preview) = match templates::get(s, slug, name).await {
+                Ok(t) if t.channel != Channel::Whatsapp => {
+                    return Err(Error::invalid(format!(
+                        "{name} is a{} {} template",
+                        if t.channel == Channel::Email { "n" } else { "" },
+                        match t.channel {
+                            Channel::Sms => "SMS",
+                            c => templates::channel_str(c),
+                        }
+                    )));
+                }
+                Ok(t) => {
+                    let short = lang.split('_').next().unwrap_or("en");
+                    let text =
+                        templates::render(&t.content, &t.variables, Some(short), &input.vars)
+                            .or_else(|_| {
+                                templates::render(&t.content, &t.variables, None, &input.vars)
+                            })
+                            .ok()
+                            .map(|r| r.text);
+                    (Some((t.name, Some(t.version))), text)
+                }
+                Err(Error::NotFound(_)) => (Some((name.to_owned(), None)), None),
+                Err(e) => return Err(e),
+            };
+            let text = preview.unwrap_or_else(|| whatsapp::template_preview(name, &lang, &params));
+            let data = json!({ "whatsapp": { "name": name, "lang": lang, "params": params } });
+            (
+                kept,
+                templates::Rendered {
+                    lang,
+                    subject: None,
+                    text,
+                    html: None,
+                },
+                Some(data),
+            )
+        }
+        None => {
+            let (_, rendered) = content(s, slug, &input, Channel::Whatsapp, false).await?;
+            (None, rendered, None)
+        }
+    };
     if rendered.text.chars().count() > WHATSAPP_MAX_CHARS {
         return Err(Error::invalid(
             "a WhatsApp message is at most 4,096 characters",
@@ -484,7 +550,7 @@ async fn send_whatsapp(
             from_name: "",
             template,
             rendered: &rendered,
-            data: None,
+            data: data.as_ref(),
             idempotency_key: input.idempotency_key.as_deref(),
             actor,
             error: None,
@@ -572,8 +638,6 @@ pub(crate) async fn send_test(
     .await?;
     if channel == Channel::Push {
         push::send_now(s, m.id, Some(p)).await?;
-    } else if channel == Channel::Whatsapp {
-        whatsapp::send_now(s, m.id, p.id).await?;
     } else {
         let r = row(s, m.id).await?;
         deliver(s, &r, std::slice::from_ref(p), false).await?;
@@ -871,10 +935,16 @@ async fn deliver(s: &NotifyState, r: &Row, routes: &[Provider], retry: bool) -> 
                 )
                 .await
             }
-            Channel::Push | Channel::Whatsapp => {
-                return Err(Error::Internal(anyhow::anyhow!(
-                    "push and WhatsApp have their own senders"
-                )));
+            Channel::Whatsapp => {
+                let template = r
+                    .data
+                    .as_ref()
+                    .map(|d| &d.0["whatsapp"])
+                    .filter(|t| t.is_object());
+                whatsapp::send(s, p, &r.to_addr, &r.body_text, template).await
+            }
+            Channel::Push => {
+                return Err(Error::Internal(anyhow::anyhow!("push has its own sender")));
             }
         };
         match sent {
@@ -1167,13 +1237,14 @@ pub(crate) async fn finish(s: &NotifyState, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Hand due email and SMS to their providers (or the relay); returns how many were tried.
+/// Hand due email, SMS and WhatsApp to their providers (or the relay); returns how many were
+/// tried.
 /// Built-in email waits while Floor has no relay.
 pub async fn run_due(s: &NotifyState) -> Result<usize> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE notify.messages SET status = 'sending', updated_at = now()
          WHERE id IN (SELECT id FROM notify.messages
-                      WHERE status = 'queued' AND channel IN ('email', 'sms')
+                      WHERE status = 'queued' AND channel IN ('email', 'sms', 'whatsapp')
                         AND next_attempt_at <= now() AND (NOT builtin OR $2)
                       ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED)
          RETURNING id",

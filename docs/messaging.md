@@ -64,7 +64,7 @@ Each project adds the services its messages go out through (`notify.providers`,
 | SMS | `twilio` | Twilio's Messages API, from a number or a messaging service |
 | SMS | `vonage` | Vonage's SMS API; non-ASCII text goes as `unicode` |
 | SMS | `webhook` | "Your own endpoint": a signed JSON POST (below) |
-| WhatsApp | `openwa` | A number linked through Floor's OpenWA service: warm-up, caps, pacing and quiet hours per number ([whatsapp.md](whatsapp.md)) |
+| WhatsApp | `whatsapp_cloud` | A number on Meta's WhatsApp Business Cloud API (Graph): text in the 24-hour window, approved templates outside it, statuses and replies from Meta's signed webhook ([whatsapp.md](whatsapp.md)) |
 | Push | `expo` | Expo's push service, with the project's access token if it has one |
 | Push | `fcm` | Firebase Cloud Messaging v1, with an OAuth token made from the service account (RS256 JWT) |
 | Push | `apns` | Apple's HTTP API, with a provider token (ES256 JWT from the `.p8` key, reused for 50 minutes) |
@@ -254,8 +254,8 @@ builtin_monthly = 1000                  # built-in emails per project per month;
 [notify.push]                           # Floor's own Expo access; see push.md
 expo_url = "https://exp.host"
 
-[notify.whatsapp]                       # the OpenWA service numbers link through; see whatsapp.md
-openwa_url = "http://openwa:2785"
+[notify.whatsapp]                       # optional: Meta's Graph API and kept files; see whatsapp.md
+graph_version = "v26.0"
 ```
 
 - **The relay** is Floor's only: it carries Floor's own mail and projects' built-in email.
