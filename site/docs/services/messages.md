@@ -191,8 +191,8 @@ Each WhatsApp number is a provider of the project (`whatsapp_cloud`): a number o
 
 1. In [Meta for Developers](https://developers.facebook.com), create a **Business** app linked to your Meta business portfolio and add the **WhatsApp** product.
 2. In WhatsApp Manager, add and verify the number (a number still on the WhatsApp app has to be deleted there first), and set its display name.
-3. From the app's **WhatsApp › API Setup**, copy the **Phone number ID** and the **WhatsApp Business Account ID**.
-4. In Business Settings › **System users**, add a system user, assign it the app and the WhatsApp account, and generate a token that **never expires** with `whatsapp_business_messaging` and `whatsapp_business_management`.
+3. In the app, open **Use cases › Connect on WhatsApp › Customise › API Setup**, pick the number under **From** and copy its **Phone number ID**. The **WhatsApp Business Account ID** is the `waba_id=…` in WhatsApp Manager's address (API Setup's "Messaging account ID" can be a different ID). If the app has no WhatsApp yet, add it under **Use cases › Add use case**.
+4. In Business Settings › **System users**, add a system user, assign it the app and the WhatsApp account (full control), and generate a token that **never expires** with `whatsapp_business_messaging` and `whatsapp_business_management`.
 5. Copy the **App secret** from App settings › Basic.
 6. Add the number in the console (**Messages → Providers → WhatsApp → Add**) or with the CLI. Floor checks the token with Meta before saving, and shows the number's **callback URL** and **verify token**.
 7. In the app's **WhatsApp › Configuration**, edit the webhook: paste the callback URL and verify token, **Verify and save**, then subscribe to the **`messages`** field.

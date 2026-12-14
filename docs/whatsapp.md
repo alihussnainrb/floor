@@ -21,8 +21,13 @@ Once per business, in [Meta Business Suite](https://business.facebook.com) and
 3. **Number.** In WhatsApp Manager › Phone numbers, add the number, verify it by SMS or a call,
    and set its display name. A number that is on the WhatsApp app must be deleted from the app
    first. Meta reviews the display name; the number can send while the review is pending.
-4. **IDs.** The app's **WhatsApp › API Setup** shows the **Phone number ID** and the
-   **WhatsApp Business Account ID**. (The phone number ID is not the phone number.)
+4. **IDs.** In the app, **Use cases › Connect on WhatsApp › Customise › API Setup**: pick the
+   number under **From** and copy its **Phone number ID** (not the phone number). The
+   **WhatsApp Business Account ID** is the `waba_id=…` in WhatsApp Manager's address, or the
+   account's ID in Business Settings › Accounts › WhatsApp accounts. API Setup's "Messaging
+   account ID" can be a different ID: Meta then refuses it, and Floor says so. An app made for
+   another use case (Facebook Login, say) needs the WhatsApp use case added first (**Use cases ›
+   Add use case**).
 5. **Permanent token.** In Business Settings › Users › **System users**, add a system user
    (admin), then **Assign assets**: the app (full control) and the WhatsApp account (full
    control). **Generate new token** for the app, with expiry **Never** and the permissions
@@ -72,7 +77,9 @@ floor providers whatsapp check sac <id>            # ask Meta again now
 
 - **Checked before saving.** Floor reads the number from Graph with the token and checks that it
   belongs to the WABA. A token Meta refuses, a wrong id or a number in another WABA is a 422 with
-  Meta's reason (the token is never in it); Meta being unreachable is a 502. The same number can
+  Meta's reason (the token is never in it). When Meta won't show the token the phone number or the
+  account (its code 100, or a permission error), which can be a wrong id or a token that wasn't
+  given that account, Floor says which setting it was and what to check; Meta being unreachable is a 502. The same number can
   be in one project only (409).
 - **Secrets.** The token and app secret are sealed with the project's key (`provider:{id}`),
   never returned by the API, never logged, and taken out of any Graph error text before it is
