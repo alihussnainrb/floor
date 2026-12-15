@@ -13,11 +13,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
-import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type DeployVariable, errorMessage } from '@/lib/api'
 import { useDeleteDeployVariable, useDeployVariables, usePutDeployVariable } from '@/lib/queries'
 import { formatWhen } from '@/lib/utils'
+
+import { KindBadge, SecureSwitch, ShownValue } from './ValueKind'
 
 
 function VariableDialog({
@@ -53,8 +54,10 @@ function VariableDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{editing ? `Change ${editing.name}` : 'Add a variable'}</DialogTitle>
-          <DialogDescription>Apps and sites get it as an environment variable on their next deploy.</DialogDescription>
+          <DialogTitle>{editing ? `Change ${editing.name}` : 'Add a value for deploys'}</DialogTitle>
+          <DialogDescription>
+            Apps and sites get it as an environment variable on their next deploy.
+          </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <div className="grid grid-cols-1 gap-3">
@@ -76,7 +79,7 @@ function VariableDialog({
           <Field
             label="Value"
             htmlFor="dv-value"
-            hint={editing?.secret ? "A secret: type the new value; the old one can't be shown." : undefined}
+            hint={editing?.secret ? "Type the new value: the old one is secret and can't be shown." : undefined}
           >
             <Textarea
               id="dv-value"
@@ -88,13 +91,7 @@ function VariableDialog({
               autoFocus={!!editing}
             />
           </Field>
-          <label className="flex items-center gap-3 text-[14px]">
-            <Switch checked={secret} onCheckedChange={setSecret} />
-            <span>
-              <span className="font-medium text-heading">Secret</span>
-              <span className="block text-muted-foreground">Can&apos;t be shown again after saving.</span>
-            </span>
-          </label>
+          <SecureSwitch checked={secret} onCheckedChange={setSecret} />
           {put.error ? (
             <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(put.error)}
@@ -128,10 +125,12 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
       <CardHeader className="flex-wrap">
         <div className="flex flex-col gap-0.5">
           <CardTitle id="pv-vars">For deploys</CardTitle>
-          <span className="text-[14px] text-subtle">Apps and sites get these when they deploy.</span>
+          <span className="text-[14px] text-subtle">
+            Environment variables that apps and sites get when they deploy.
+          </span>
         </div>
         <Button size="sm" onClick={() => setAdding(true)}>
-          Add a variable
+          Add
         </Button>
       </CardHeader>
       {vars.error ? (
@@ -139,12 +138,13 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
       ) : vars.isPending ? (
         <p className="m-0 px-5 pb-4 text-[14px] text-muted-foreground">Loading…</p>
       ) : list.length === 0 ? (
-        <p className="m-0 px-5 pb-4 text-[14px] text-subtle">No variables yet.</p>
+        <p className="m-0 px-5 pb-4 text-[14px] text-subtle">Nothing for deploys yet.</p>
       ) : (
         <Table stackBelow={700} className="text-[14px]">
           <TableHeader>
             <tr>
               <TableHead>Name</TableHead>
+              <TableHead>Kind</TableHead>
               <TableHead>Value</TableHead>
               <TableHead>Changed</TableHead>
               <TableHead>
@@ -156,8 +156,11 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
             {list.map((v) => (
               <TableRow key={`${v.environment}/${v.name}`}>
                 <TableCell className="font-mono text-heading">{v.name}</TableCell>
-                <TableCell className={v.secret ? 'text-muted-foreground' : 'font-mono break-all'}>
-                  {v.secret ? "Secret, can't be shown" : v.value}
+                <TableCell>
+                  <KindBadge secret={v.secret} />
+                </TableCell>
+                <TableCell>
+                  <ShownValue secret={v.secret} value={v.value} />
                 </TableCell>
                 <TableCell className="text-subtle">{formatWhen(v.updated_at)}</TableCell>
                 <TableCell data-actions>
@@ -176,7 +179,7 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
         </Table>
       )}
       <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
-        Each environment has its own. A change reaches apps on their next deploy.
+        Each environment has its own. A change reaches apps and sites on their next deploy.
       </p>
       {adding ? <VariableDialog slug={slug} editing={null} open onOpenChange={setAdding} /> : null}
       {editing ? (

@@ -3,7 +3,7 @@ import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -14,98 +14,98 @@ import {
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { errorMessage } from '@/lib/api'
+import { errorMessage, type SecretInfo } from '@/lib/api'
 import { useDeleteSecret, usePutSecret, useSecrets } from '@/lib/queries'
-import { formatDateTime } from '@/lib/utils'
+import { formatWhen } from '@/lib/utils'
 import { secretNameError } from '@/lib/validate'
 
-/** Create a secret, or replace an existing one when `name` is given. */
-function SecretDialog({
+import { KindBadge, SecureSwitch, ShownValue } from './ValueKind'
+
+/** Add a value apps read while they run, or change one when `editing` is given. */
+function AppValueDialog({
   slug,
-  name: fixedName,
+  editing,
   open,
   onOpenChange,
 }: {
   slug: string
-  name: string | null
+  editing: SecretInfo | null
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const put = usePutSecret(slug)
-  const [name, setName] = useState('')
-  const [value, setValue] = useState('')
+  const [name, setName] = useState(editing?.name ?? '')
+  const [value, setValue] = useState(editing && !editing.secret ? (editing.value ?? '') : '')
+  const [secret, setSecret] = useState(editing?.secret ?? true)
   const [touched, setTouched] = useState(false)
-  const finalName = fixedName ?? name
-  const nameErr = fixedName ? null : secretNameError(name)
+  const nameErr = editing ? null : secretNameError(name)
   const valueErr = value ? null : 'Enter a value.'
-
-  function close(o: boolean) {
-    onOpenChange(o)
-    if (!o) {
-      setName('')
-      setValue('')
-      setTouched(false)
-      put.reset()
-    }
-  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     setTouched(true)
     if (nameErr || valueErr) return
-    const ok = await put
-      .mutateAsync({ name: finalName, value })
-      .then(() => true)
-      .catch(() => false)
-    if (ok) close(false)
+    try {
+      await put.mutateAsync({ name, value, secret })
+      onOpenChange(false)
+    } catch {
+      // shown below
+    }
   }
 
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{fixedName ? `Replace ${fixedName}` : 'Add secret'}</DialogTitle>
+          <DialogTitle>{editing ? `Change ${editing.name}` : 'Add a value for apps'}</DialogTitle>
           <DialogDescription>
-            Values are encrypted at rest and write-only: nobody can read them back here. Floor
-            services and apps read them at runtime.
+            Apps and Floor services read it while they run, with <code>cx.secret</code>. A change
+            is read the next time they ask, with no deploy.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          {fixedName ? null : (
-            <Field label="Name" htmlFor="sd-name" error={touched ? nameErr : null}>
-              <Input
-                id="sd-name"
-                value={name}
-                onChange={(e) => setName(e.target.value.toUpperCase())}
-                className="font-mono"
-                placeholder="SMTP_PASSWORD"
-                autoFocus
-                autoComplete="off"
-              />
-            </Field>
-          )}
-          <Field label="Value" htmlFor="sd-value" error={touched ? valueErr : null}>
-            <Textarea
-              id="sd-value"
-              data-agent-secret=""
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
+          <Field label="Name" htmlFor="av-name" error={touched ? nameErr : null}>
+            <Input
+              id="av-name"
+              value={name}
+              onChange={(e) => setName(e.target.value.toUpperCase())}
+              disabled={!!editing}
+              className="font-mono"
+              placeholder="SMTP_PASSWORD"
+              autoFocus={!editing}
               autoComplete="off"
-              spellCheck={false}
-              autoFocus={!!fixedName}
             />
           </Field>
+          <Field
+            label="Value"
+            htmlFor="av-value"
+            error={touched ? valueErr : null}
+            hint={editing?.secret ? "Type the new value: the old one is secret and can't be shown." : undefined}
+          >
+            <Textarea
+              id="av-value"
+              data-agent-secret={secret ? '' : undefined}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              rows={3}
+              className="font-mono text-[13px]"
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus={!!editing}
+            />
+          </Field>
+          <SecureSwitch checked={secret} onCheckedChange={setSecret} />
           {put.error ? (
             <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(put.error)}
             </p>
           ) : null}
           <DialogFooter>
-            <Button variant="secondary" onClick={() => close(false)}>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <Button type="submit" disabled={put.isPending}>
-              {put.isPending ? 'Saving…' : fixedName ? 'Replace value' : 'Add secret'}
+              {put.isPending ? 'Saving…' : 'Save'}
             </Button>
           </DialogFooter>
         </form>
@@ -114,93 +114,97 @@ function SecretDialog({
   )
 }
 
-/** Secrets that apps and Floor services read while they run. */
+/** Values, secret or plain, that apps and Floor services read while they run. */
 export function SecretsCard({ slug }: { slug: string }) {
-  const secrets = useSecrets(slug)
+  const values = useSecrets(slug)
   const del = useDeleteSecret(slug)
-  const [editing, setEditing] = useState<{ name: string | null } | null>(null)
-  const [deleting, setDeleting] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState<SecretInfo | null>(null)
+  const [removing, setRemoving] = useState<SecretInfo | null>(null)
+  const list = values.data ?? []
 
   return (
-    <Card aria-labelledby="pd-secrets">
-      <CardHeader>
+    <Card aria-labelledby="pd-secrets" className="overflow-hidden">
+      <CardHeader className="flex-wrap">
         <div className="flex flex-col gap-0.5">
           <CardTitle id="pd-secrets">For apps</CardTitle>
-          <span className="text-[14px] text-subtle">Secrets that apps and Floor services read while they run.</span>
+          <span className="text-[14px] text-subtle">
+            Values that apps and Floor services read while they run.
+          </span>
         </div>
-        <Button size="sm" onClick={() => setEditing({ name: null })}>
-          Add a secret
+        <Button size="sm" onClick={() => setAdding(true)}>
+          Add
         </Button>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2.5">
-        {secrets.isPending ? (
-          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
-        ) : secrets.error ? (
-          <p className="m-0 text-destructive" role="alert">
-            {errorMessage(secrets.error)}
-          </p>
-        ) : secrets.data.length === 0 ? (
-          <p className="m-0 text-[14px] text-subtle">No secrets yet.</p>
-        ) : (
-          <Table stackBelow={440} className="text-[14px]">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Version</TableHead>
-                <TableHead>Updated</TableHead>
-                <TableHead>
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {secrets.data.map((s) => (
-                <TableRow key={s.name}>
-                  <TableCell className="font-mono break-all text-heading">{s.name}</TableCell>
-                  <TableCell>v{s.version}</TableCell>
-                  <TableCell className="text-subtle">{formatDateTime(s.updated_at)}</TableCell>
-                  <TableCell data-actions className="text-right">
-                    <button
-                      type="button"
-                      onClick={() => setEditing({ name: s.name })}
-                      aria-label={`Replace ${s.name}`}
-                      className="cursor-pointer rounded-sm px-2 py-1 font-medium text-brand hover:bg-accent"
-                    >
-                      Replace
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleting(s.name)}
-                      aria-label={`Delete ${s.name}`}
-                      className="cursor-pointer rounded-sm px-2 py-1 font-medium text-destructive hover:bg-destructive-bg"
-                    >
-                      Delete
-                    </button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-        <p className="m-0 text-[14px] text-muted-foreground">
-          Values are encrypted, and nobody can read them back here. A change reaches apps the
-          next time they read the secret.
+      {values.error ? (
+        <p className="m-0 px-5 pb-4 text-destructive" role="alert">
+          {errorMessage(values.error)}
         </p>
-      </CardContent>
-
-      <SecretDialog
-        slug={slug}
-        name={editing?.name ?? null}
-        open={editing !== null}
-        onOpenChange={(o) => !o && setEditing(null)}
-      />
+      ) : values.isPending ? (
+        <p className="m-0 px-5 pb-4 text-[14px] text-muted-foreground">Loading…</p>
+      ) : list.length === 0 ? (
+        <p className="m-0 px-5 pb-4 text-[14px] text-subtle">Nothing for apps yet.</p>
+      ) : (
+        <Table stackBelow={700} className="text-[14px]">
+          <TableHeader>
+            <tr>
+              <TableHead>Name</TableHead>
+              <TableHead>Kind</TableHead>
+              <TableHead>Value</TableHead>
+              <TableHead>Changed</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </tr>
+          </TableHeader>
+          <TableBody>
+            {list.map((v) => (
+              <TableRow key={v.name}>
+                <TableCell className="font-mono break-all text-heading">{v.name}</TableCell>
+                <TableCell>
+                  <KindBadge secret={v.secret} />
+                </TableCell>
+                <TableCell>
+                  <ShownValue secret={v.secret} value={v.value} />
+                </TableCell>
+                <TableCell className="text-subtle">
+                  {formatWhen(v.updated_at)} · v{v.version}
+                </TableCell>
+                <TableCell data-actions>
+                  <div className="flex justify-end gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => setEditing(v)}>
+                      {v.secret ? 'Replace' : 'Change'}
+                    </Button>
+                    <Button size="sm" variant="danger-outline" onClick={() => setRemoving(v)}>
+                      Remove
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
+        A change is read the next time an app asks for the value, with no deploy.
+      </p>
+      {adding ? <AppValueDialog slug={slug} editing={null} open onOpenChange={setAdding} /> : null}
+      {editing ? (
+        <AppValueDialog
+          key={editing.name}
+          slug={slug}
+          editing={editing}
+          open
+          onOpenChange={(o) => !o && setEditing(null)}
+        />
+      ) : null}
       <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(o) => !o && setDeleting(null)}
-        title={`Delete ${deleting}?`}
-        description="Anything that reads this secret will stop working until it's set again. This can't be undone."
-        confirmLabel="Delete secret"
-        onConfirm={() => del.mutateAsync(deleting ?? '')}
+        open={removing !== null}
+        onOpenChange={(o) => !o && setRemoving(null)}
+        title={`Remove ${removing?.name ?? ''}?`}
+        description="Anything that reads it will get nothing until it's set again. This can't be undone."
+        confirmLabel="Remove"
+        onConfirm={() => del.mutateAsync(removing?.name ?? '')}
       />
     </Card>
   )

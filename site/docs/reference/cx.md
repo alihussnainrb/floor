@@ -510,7 +510,7 @@ any role.
 pub async fn secret(&self, name: &str) -> Result<Option<String>>
 ```
 
-One of the project's secrets, or `None` when it isn't set. Set them with `floor secrets set`.
+One of the values the project's apps read, secret or plain, or `None` when it isn't set. Set them in the console (Settings › Variables and secrets › For apps) or with `floor secrets set` (add `--plain` for a value that isn't sensitive, such as `WHATSAPP_REPLIES=on`). A change is read the next call, with no deploy.
 
 ```rust
 let Some(key) = cx.secret("EXCISE_API_KEY").await? else {

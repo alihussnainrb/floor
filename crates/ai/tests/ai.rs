@@ -247,9 +247,16 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
     }
 
     // A project's own key wins; a multi-turn conversation keeps its order.
-    floor_core::secrets::put(&db, &secrets, "sl", "ANTHROPIC_API_KEY", "sk-ant-project")
-        .await
-        .unwrap();
+    floor_core::secrets::put(
+        &db,
+        &secrets,
+        "sl",
+        "ANTHROPIC_API_KEY",
+        "sk-ant-project",
+        true,
+    )
+    .await
+    .unwrap();
     let (status, _) = chat(
         &app,
         json!({
@@ -332,7 +339,7 @@ async fn chat_ocr_limits_and_usage(db: PgPool) {
             .unwrap()
             .contains("OPENAI_API_KEY")
     );
-    floor_core::secrets::put(&db, &secrets, "sl", "OPENAI_API_KEY", "gsk-project")
+    floor_core::secrets::put(&db, &secrets, "sl", "OPENAI_API_KEY", "gsk-project", true)
         .await
         .unwrap();
     let (status, r) = chat(&app, ask).await;

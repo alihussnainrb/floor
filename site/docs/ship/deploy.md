@@ -155,7 +155,7 @@ floor deployments vars sac
 
 Secret values are never shown again and are masked in CI logs. A change applies on the next deploy. In the console: Settings › Variables and secrets.
 
-A backend can also read project secrets at run time with `cx.secret("NAME")` (set them with `floor secrets set sac NAME`, which reads the value from stdin).
+A backend can also read values while it runs with `cx.secret("NAME")`. These are the page's "For apps" section, or `floor secrets set sac NAME` (which reads the value from stdin; add `--plain` for one that isn't sensitive). Each is a secret or a plain value, and a change is read the next call, with no deploy.
 
 To use Floor's variables in a build step of your own, `floor build-env` adds them to `$GITHUB_ENV` in GitHub Actions (secrets masked), or prints them as `export` lines elsewhere.
 

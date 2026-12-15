@@ -142,11 +142,12 @@ impl Client {
         project: &str,
         name: &str,
         value: String,
+        secret: bool,
     ) -> anyhow::Result<SecretInfo> {
         self.call(
             Method::PUT,
             &format!("/v1/projects/{project}/secrets/{name}"),
-            &PutSecret { value },
+            &PutSecret { value, secret },
         )
         .await
     }

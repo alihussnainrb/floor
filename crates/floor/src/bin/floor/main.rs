@@ -115,7 +115,7 @@ enum Command {
     /// Manage projects (one per product: sac, stc, sl, ...).
     #[command(subcommand, alias = "project")]
     Projects(ProjectsCmd),
-    /// Manage a project's encrypted secrets. Values are write-only.
+    /// Manage the values a project's apps read while they run: secrets (write-only) or plain.
     #[command(subcommand, alias = "secret")]
     Secrets(SecretsCmd),
     /// Manage each project's Postgres database.
@@ -250,8 +250,8 @@ enum SecretsCmd {
     List {
         project: String,
     },
-    /// Set a secret. Without --value the value is read from stdin, keeping it out of shell
-    /// history.
+    /// Set a value: a secret unless --plain. Without --value the value is read from stdin,
+    /// keeping it out of shell history.
     Set(SetSecret),
     Delete {
         project: String,
@@ -265,6 +265,9 @@ struct SetSecret {
     name: String,
     #[arg(long)]
     value: Option<String>,
+    /// A plain value, not a secret: `floor secrets list` and the console show it.
+    #[arg(long)]
+    plain: bool,
 }
 
 #[tokio::main]
@@ -624,22 +627,25 @@ async fn secrets(client: &Client, cmd: SecretsCmd, json: bool) -> anyhow::Result
             if json {
                 return print_json(&list);
             }
-            let rows: Vec<[String; 3]> = list
+            let rows: Vec<[String; 5]> = list
                 .iter()
                 .map(|s| {
                     [
                         s.name.clone(),
+                        if s.secret { "secret" } else { "variable" }.to_owned(),
+                        s.value.clone().unwrap_or_else(|| "-".to_owned()),
                         s.version.to_string(),
                         fmt_time(s.updated_at),
                     ]
                 })
                 .collect();
-            print_table(["NAME", "VERSION", "UPDATED"], &rows);
+            print_table(["NAME", "KIND", "VALUE", "VERSION", "UPDATED"], &rows);
         }
         SecretsCmd::Set(SetSecret {
             project,
             name,
             value,
+            plain,
         }) => {
             let value = match value {
                 Some(v) => v,
@@ -650,8 +656,12 @@ async fn secrets(client: &Client, cmd: SecretsCmd, json: bool) -> anyhow::Result
                     read_stdin_line()?
                 }
             };
-            let info = client.put_secret(&project, &name, value).await?;
-            println!("Set {project}/{} (version {})", info.name, info.version);
+            let info = client.put_secret(&project, &name, value, !plain).await?;
+            let kind = if info.secret { "secret" } else { "plain value" };
+            println!(
+                "Set {project}/{}, a {kind} (version {})",
+                info.name, info.version
+            );
         }
         SecretsCmd::Delete { project, name } => {
             client.delete_secret(&project, &name).await?;

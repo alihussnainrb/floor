@@ -253,3 +253,104 @@ async fn secrets_are_write_only_and_versioned(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn app_values_can_be_plain_and_stay_secret_by_default(db: PgPool) {
+    let app = app(db.clone());
+    call(
+        &app,
+        Method::POST,
+        "/projects",
+        Some(json!({ "slug": "sac", "name": "SAC" })),
+    )
+    .await;
+    let project_id = floor_core::projects::id_for_slug(&db, "sac").await.unwrap();
+
+    // A value stored before plain values existed, written without the new column: still secret.
+    let sealed = secret_box()
+        .seal(project_id, "OLD_KEY", b"old-secret")
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.secrets (project_id, name, key_id, ciphertext) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(project_id)
+    .bind("OLD_KEY")
+    .bind(sealed.key_id)
+    .bind(&sealed.bytes)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // Plain: shown in the response and the list, and read at runtime like a secret.
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        "/projects/sac/secrets/WHATSAPP_REPLIES",
+        Some(json!({ "value": "on", "secret": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let info: SecretInfo = serde_json::from_value(body).unwrap();
+    assert!(!info.secret);
+    assert_eq!(info.value.as_deref(), Some("on"));
+    // Plain values are sealed at rest too.
+    let raw: Vec<u8> =
+        sqlx::query_scalar("SELECT ciphertext FROM core.secrets WHERE name = 'WHATSAPP_REPLIES'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_ne!(raw, b"on");
+    let v = secrets::reveal(&db, &secret_box(), project_id, "WHATSAPP_REPLIES")
+        .await
+        .unwrap();
+    assert_eq!(v.as_deref(), Some("on"));
+
+    // Left out, `secret` means secret.
+    let (_, body) = call(
+        &app,
+        Method::PUT,
+        "/projects/sac/secrets/SMTP_PASSWORD",
+        Some(json!({ "value": "hunter2" })),
+    )
+    .await;
+    let info: SecretInfo = serde_json::from_value(body.clone()).unwrap();
+    assert!(info.secret);
+    assert!(!body.to_string().contains("hunter2"), "{body}");
+
+    let (_, body) = call(&app, Method::GET, "/projects/sac/secrets", None).await;
+    let text = body.to_string();
+    assert!(
+        !text.contains("hunter2") && !text.contains("old-secret"),
+        "{text}"
+    );
+    let list: Vec<SecretInfo> = serde_json::from_value(body).unwrap();
+    let kinds: Vec<(&str, bool, Option<&str>)> = list
+        .iter()
+        .map(|s| (s.name.as_str(), s.secret, s.value.as_deref()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("OLD_KEY", true, None),
+            ("SMTP_PASSWORD", true, None),
+            ("WHATSAPP_REPLIES", false, Some("on")),
+        ]
+    );
+
+    // Turning a plain value secret hides it from then on; the version still counts up.
+    let (_, body) = call(
+        &app,
+        Method::PUT,
+        "/projects/sac/secrets/WHATSAPP_REPLIES",
+        Some(json!({ "value": "off", "secret": true })),
+    )
+    .await;
+    let info: SecretInfo = serde_json::from_value(body).unwrap();
+    assert_eq!((info.secret, info.version, info.value), (true, 2, None));
+    let (_, body) = call(&app, Method::GET, "/projects/sac/secrets", None).await;
+    assert!(!body.to_string().contains("off"), "{body}");
+    let v = secrets::reveal(&db, &secret_box(), project_id, "WHATSAPP_REPLIES")
+        .await
+        .unwrap();
+    assert_eq!(v.as_deref(), Some("off"));
+}

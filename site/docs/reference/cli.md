@@ -121,8 +121,8 @@ id-token: write`), and the branch decides the environment. See [Deploy](/docs/sh
 | `floor projects add-env <slug> <name> [--host <hostname>]…` | Add an environment (`staging`): a project of its own, `<slug>-<name>`, with its own data. |
 | `floor projects update <slug> [--name <name>] [--host <hostname>]… [--color <#rrggbb>]` | Change one. `--host` replaces all its hostnames. |
 | `floor projects delete <slug> --yes` | Delete one, and its secrets. |
-| `floor secrets list <project>` | A project's secrets, without their values. |
-| `floor secrets set <project> <name> [--value <value>]` | Set a secret. Without `--value` it is read from stdin, which keeps it out of shell history. |
+| `floor secrets list <project>` | The values a project's apps read: plain ones with their value, secrets without. |
+| `floor secrets set <project> <name> [--value <value>] [--plain]` | Set a value, a secret unless `--plain`. Without `--value` it is read from stdin, which keeps it out of shell history. |
 | `floor secrets delete <project> <name>` | Delete one. |
 | `floor users …` | Floor accounts: `list`, `show`, `create`, `set-password`, `roles <user> --role <project:role>…`, `disable`, `enable`, `link`, `delete`. |
 | `floor invite --email <email> --name <name> [--org <slug>] [--role <project:role>]…` | Invite someone: makes their account and prints a link to set a password. |

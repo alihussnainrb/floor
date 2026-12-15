@@ -125,7 +125,7 @@ async fn list_secrets(
     State(s): State<CoreState>,
     Path(slug): Path<String>,
 ) -> Result<Json<Vec<SecretInfo>>> {
-    Ok(Json(secrets::list(&s.db, &slug).await?))
+    Ok(Json(secrets::list(&s.db, &s.secrets, &slug).await?))
 }
 
 async fn put_secret(
@@ -134,7 +134,7 @@ async fn put_secret(
     Json(body): Json<PutSecret>,
 ) -> Result<Json<SecretInfo>> {
     Ok(Json(
-        secrets::put(&s.db, &s.secrets, &slug, &name, &body.value).await?,
+        secrets::put(&s.db, &s.secrets, &slug, &name, &body.value, body.secret).await?,
     ))
 }
 
