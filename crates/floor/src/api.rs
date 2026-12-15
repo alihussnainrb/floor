@@ -68,18 +68,27 @@ pub struct UpdateProject {
     pub color: Option<String>,
 }
 
-/// Secret metadata. Values are write-only over the API; only Floor modules read them.
+/// A value apps read while they run. A secret one is write-only over the API (only Floor
+/// modules read it); a plain one comes back in `value`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretInfo {
     pub name: String,
     pub version: i32,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
+    #[serde(default = "yes")]
+    pub secret: bool,
+    /// Only for a plain value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PutSecret {
     pub value: String,
+    /// False stores a plain value that the console shows. Left out, the value is a secret.
+    #[serde(default = "yes")]
+    pub secret: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

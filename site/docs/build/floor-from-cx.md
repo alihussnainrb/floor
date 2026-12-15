@@ -149,7 +149,7 @@ A `#[job(queue = "receipts")]` handler runs them; see [Triggers](/docs/build/tri
 let key: Option<String> = cx.secret("ANPR_API_KEY").await?;
 ```
 
-It's `None` when the project doesn't have it. Secrets are set with `floor secrets set <project> <name>` (the value is read from stdin) and never shown again.
+It's `None` when the project doesn't have it. Values are set in the console (Settings › Variables and secrets › For apps) or with `floor secrets set <project> <name>` (the value is read from stdin). A secret is never shown again; `--plain` stores a value the console shows, for settings that aren't sensitive. A change is read the next call, with no deploy.
 
 ## Messages
 

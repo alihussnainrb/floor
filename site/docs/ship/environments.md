@@ -130,5 +130,5 @@ Everything here is on the project's own pages:
 - **Code › Deploys:** what's live per target, which deploy failed, then every deployment.
 - **A deployment's page:** what it deployed (commit, branch, author, the CI run), its history with roll back and serve again, and its deploy log, updated as it runs.
 - **Settings › Environments:** add an environment with its branch, see what each deploys from and where, and delete one.
-- **Settings › Variables and secrets:** the variables each environment's deploys get. Secret values are never shown again.
+- **Settings › Variables and secrets:** the values each environment's deploys get, applied on the next deploy, and the values its apps read while they run. Each is a secret (never shown again) or a plain variable.
 - **Settings › General › Repository:** link and unlink the repository, and see whether the GitHub App reaches it.

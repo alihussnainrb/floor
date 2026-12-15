@@ -264,8 +264,8 @@ export function useDeleteProject() {
 export function usePutSecret(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ name, value }: { name: string; value: string }) =>
-      api.putSecret(slug, name, value),
+    mutationFn: ({ name, value, secret }: { name: string; value: string; secret: boolean }) =>
+      api.putSecret(slug, name, { value, secret }),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.secrets(slug) }),
   })
 }

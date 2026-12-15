@@ -191,8 +191,9 @@ Everything here is on the project's own pages (`/p/<slug>`):
   deploy log, updated as it runs.
 - **Settings › General › Repository:** link and unlink the project's repository, and see whether
   the GitHub App reaches it.
-- **Settings › Variables and secrets:** the variables its deploys get, per environment, and the
-  secrets its apps read. Secret values are never shown again.
+- **Settings › Variables and secrets:** the values its deploys get, per environment (applied on
+  the next deploy), and the values its apps read while they run. In both, each value is a secret
+  (encrypted, never shown again) or a plain variable; the dialog's Secure switch picks which.
 - **New project** (from the project switcher): make a project and link its repository in one go.
 
 ## Rollback and promote

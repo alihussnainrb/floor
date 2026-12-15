@@ -39,10 +39,13 @@ export interface UpdateProject {
   color?: string
 }
 
+/** A value apps read while they run. Only a plain one (`secret` false) carries its value. */
 export interface SecretInfo {
   name: string
   version: number
   updated_at: string
+  secret: boolean
+  value?: string
 }
 
 export interface HealthCheck {
@@ -1677,8 +1680,8 @@ export const api = {
     request<Project>('POST', `/v1/projects/${enc(slug)}/environments`, body),
 
   listSecrets: (slug: string) => request<SecretInfo[]>('GET', `/v1/projects/${enc(slug)}/secrets`),
-  putSecret: (slug: string, name: string, value: string) =>
-    request<SecretInfo>('PUT', `/v1/projects/${enc(slug)}/secrets/${enc(name)}`, { value }),
+  putSecret: (slug: string, name: string, body: { value: string; secret: boolean }) =>
+    request<SecretInfo>('PUT', `/v1/projects/${enc(slug)}/secrets/${enc(name)}`, body),
   deleteSecret: (slug: string, name: string) =>
     request<void>('DELETE', `/v1/projects/${enc(slug)}/secrets/${enc(name)}`),
 
