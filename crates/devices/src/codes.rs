@@ -65,6 +65,7 @@ struct CodeRow {
     created_at: OffsetDateTime,
     expires_at: Option<OffsetDateTime>,
     group_id: Option<Uuid>,
+    org_id: Option<Uuid>,
 }
 
 impl From<CodeRow> for ClaimCode {
@@ -80,6 +81,7 @@ impl From<CodeRow> for ClaimCode {
             created_at: r.created_at,
             expires_at: r.expires_at,
             group_id: r.group_id,
+            org_id: r.org_id,
         }
     }
 }
@@ -88,7 +90,7 @@ pub async fn list(db: &PgPool, project_slug: &str) -> Result<Vec<ClaimCode>> {
     let project_id = projects::id_for_slug(db, project_slug).await?;
     let rows: Vec<CodeRow> = sqlx::query_as(
         "SELECT id, hint, label, auto_approve, max_uses, uses, created_by, created_at, expires_at,
-                group_id
+                group_id, org_id
          FROM devices.claim_codes WHERE project_id = $1 ORDER BY created_at DESC",
     )
     .bind(project_id)
@@ -122,6 +124,15 @@ pub async fn create(
     }
     // A group's codes admit into it; the group decides, not the code.
     let auto_approve = input.auto_approve || input.group_id.is_some();
+    let org_id = match input
+        .org
+        .as_deref()
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+    {
+        Some(o) => Some(crate::registry::org_id(db, project_id, o).await?),
+        None => None,
+    };
 
     let mut tx = db.begin().await?;
     let mut codes = Vec::with_capacity(input.count as usize);
@@ -132,10 +143,10 @@ pub async fn create(
         let row: CodeRow = sqlx::query_as(
             "INSERT INTO devices.claim_codes
                 (id, project_id, code_hash, hint, label, auto_approve, max_uses, created_by,
-                 expires_at, group_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                 expires_at, group_id, org_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              RETURNING id, hint, label, auto_approve, max_uses, uses, created_by, created_at,
-                       expires_at, group_id",
+                       expires_at, group_id, org_id",
         )
         .bind(Uuid::now_v7())
         .bind(project_id)
@@ -147,6 +158,7 @@ pub async fn create(
         .bind(actor)
         .bind(expires_at)
         .bind(input.group_id)
+        .bind(org_id)
         .fetch_one(&mut *tx)
         .await?;
         codes.push(code);

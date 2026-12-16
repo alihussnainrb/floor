@@ -3,7 +3,10 @@
 //! ```text
 //! #[get(public)]  #[get(signed_in)]  #[post(device)]  #[get(role = "admin")]  #[get(roles = "admin, guard")]
 //! #[get(can = "visits:read")]        (also post, put, patch, delete)
+//! #[get(signed_in, org, audit)]      org: an active organization is needed; audit: each call is logged
 //! #[mqtt("+/events")]                MQTT messages inside the project's prefix
+//! #[mqtt("+/telemetry", batch = 500, window = "1s")]   the same, in batches
+//! #[before] #[after(prefix = "/api/admin")]            hooks around routes (hooks.rs)
 //! #[every("30s")]                    a tick: ms, s, m or h; 100 ms or more
 //! #[cron("0 2 * * *")]               a schedule in Asia/Karachi; tz = "UTC" for another zone
 //! #[device(online, offline)]         device events; no list means all
@@ -38,6 +41,10 @@ pub struct Limits {
     pub body: Option<u64>,
     /// How long the handler may take (`timeout = "2m"`).
     pub timeout_ms: Option<u64>,
+    /// `org`: the caller must have an active organization (a device must be in one).
+    pub org: bool,
+    /// `audit`: every call is written to the project's audit log.
+    pub audit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +59,14 @@ pub enum Kind {
         auth: Auth,
     },
     Mqtt(String),
+    MqttBatch {
+        filter: String,
+        max: u32,
+        window_ms: u64,
+    },
+    /// A hook before every route (under `prefix`), or after each response.
+    Before(Option<String>),
+    After(Option<String>),
     /// Milliseconds.
     Every(u64),
     Cron {
@@ -96,6 +111,11 @@ pub fn parse(name: &str, tokens: TokenStream) -> syn::Result<Kind> {
     match name {
         "ws" => {
             let (auth, limits) = route_spec(tokens)?;
+            if limits.org || limits.audit {
+                return Err(err(
+                    "a WebSocket takes no org or audit flag: check cx.org_id() in its handler",
+                ));
+            }
             if limits != Limits::default() {
                 return Err(err(
                     "a WebSocket takes no body or timeout: it lasts as long as the caller stays",
@@ -104,13 +124,70 @@ pub fn parse(name: &str, tokens: TokenStream) -> syn::Result<Kind> {
             Ok(Kind::Ws { auth })
         }
         "mqtt" => {
-            let filter: LitStr =
-                syn::parse2(tokens).map_err(|_| err("write #[mqtt(\"+/events\")]"))?;
-            let f = filter.value();
+            let hint = "write #[mqtt(\"+/events\")] or #[mqtt(\"+/telemetry\", batch = 500, window = \"1s\")]";
+            let parser = |input: syn::parse::ParseStream| -> syn::Result<(String, Option<u32>, Option<u64>)> {
+                let filter: LitStr = input.parse().map_err(|_| err(hint))?;
+                let (mut batch, mut window) = (None, None);
+                while input.parse::<Option<syn::Token![,]>>()?.is_some() && !input.is_empty() {
+                    let key: syn::Ident = input.parse()?;
+                    input.parse::<syn::Token![=]>()?;
+                    if key == "batch" {
+                        batch = Some(input.parse::<LitInt>()?.base10_parse()?);
+                    } else if key == "window" {
+                        let v = input.parse::<LitStr>()?.value();
+                        window = Some(duration_ms(&v).map_err(|e| syn::Error::new(key.span(), e))?);
+                    } else {
+                        return Err(syn::Error::new(key.span(), hint));
+                    }
+                }
+                if !input.is_empty() {
+                    return Err(input.error(hint));
+                }
+                Ok((filter.value(), batch, window))
+            };
+            let (f, batch, window) = parser.parse2(tokens)?;
             if f.is_empty() || f.starts_with('/') || f.starts_with('$') {
                 return Err(err(format!("{f:?} isn't a filter inside the project")));
             }
-            Ok(Kind::Mqtt(f))
+            match (batch, window) {
+                (None, None) => Ok(Kind::Mqtt(f)),
+                (None, Some(_)) => Err(err("a window goes with batch = n")),
+                (Some(max), window) => {
+                    if !(1..=5000).contains(&max) {
+                        return Err(err("batch is 1 to 5000 messages"));
+                    }
+                    let window_ms = window.unwrap_or(1000);
+                    if !(10..=60_000).contains(&window_ms) {
+                        return Err(err("window is 10ms to 60s"));
+                    }
+                    Ok(Kind::MqttBatch {
+                        filter: f,
+                        max,
+                        window_ms,
+                    })
+                }
+            }
+        }
+        "before" | "after" => {
+            let mut prefix = None;
+            syn::meta::parser(|m| {
+                if m.path.is_ident("prefix") {
+                    let p = m.value()?.parse::<LitStr>()?.value();
+                    if !p.starts_with('/') {
+                        return Err(m.error("a prefix starts with /, like \"/api/admin\""));
+                    }
+                    prefix = Some(p);
+                    Ok(())
+                } else {
+                    Err(m.error(format!("#[{name}] takes prefix = \"/api/…\" or nothing")))
+                }
+            })
+            .parse2(tokens)?;
+            Ok(if name == "before" {
+                Kind::Before(prefix)
+            } else {
+                Kind::After(prefix)
+            })
         }
         "every" => {
             let d: LitStr = syn::parse2(tokens).map_err(|_| err("write #[every(\"30s\")]"))?;
@@ -278,6 +355,14 @@ fn route_spec(tokens: TokenStream) -> syn::Result<(Auth, Limits)> {
             limits.timeout_ms = Some(ms);
             return Ok(());
         }
+        if m.path.is_ident("org") {
+            limits.org = true;
+            return Ok(());
+        }
+        if m.path.is_ident("audit") {
+            limits.audit = true;
+            return Ok(());
+        }
         let a = if m.path.is_ident("public") {
             Auth::Public
         } else if m.path.is_ident("signed_in") {
@@ -381,7 +466,8 @@ mod tests {
                 auth: Auth::Can("files:write".into()),
                 limits: Limits {
                     body: Some(20 << 20),
-                    timeout_ms: Some(120_000)
+                    timeout_ms: Some(120_000),
+                    ..Limits::default()
                 },
             }
         );
@@ -432,6 +518,45 @@ mod tests {
         assert!(parse("cron", ts("\"@sometimes\"")).is_err());
         assert!(parse("cron", ts("")).is_err());
         assert!(parse("mqtt", ts("\"$SYS/#\"")).is_err());
+        assert_eq!(
+            parse("mqtt", ts("\"+/telemetry\", batch = 500, window = \"2s\"")).unwrap(),
+            Kind::MqttBatch {
+                filter: "+/telemetry".into(),
+                max: 500,
+                window_ms: 2000
+            }
+        );
+        assert_eq!(
+            parse("mqtt", ts("\"+/telemetry\", batch = 10")).unwrap(),
+            Kind::MqttBatch {
+                filter: "+/telemetry".into(),
+                max: 10,
+                window_ms: 1000
+            }
+        );
+        assert!(parse("mqtt", ts("\"+/t\", window = \"1s\"")).is_err());
+        assert!(parse("mqtt", ts("\"+/t\", batch = 0")).is_err());
+        assert!(parse("mqtt", ts("\"+/t\", batch = 10, window = \"5ms\"")).is_err());
+        assert!(parse("mqtt", ts("\"+/t\", batch = 10, window = \"2m\"")).is_err());
+        assert_eq!(parse("before", ts("")).unwrap(), Kind::Before(None));
+        assert_eq!(
+            parse("after", ts("prefix = \"/api/admin\"")).unwrap(),
+            Kind::After(Some("/api/admin".into()))
+        );
+        assert!(parse("before", ts("prefix = \"api\"")).is_err());
+        assert_eq!(
+            parse("post", ts("signed_in, org, audit")).unwrap(),
+            Kind::Route {
+                method: "post".into(),
+                auth: Auth::SignedIn,
+                limits: Limits {
+                    org: true,
+                    audit: true,
+                    ..Limits::default()
+                },
+            }
+        );
+        assert!(parse("ws", ts("signed_in, org")).is_err());
         assert!(parse("job", ts("concurrency = 2")).is_err());
         assert_eq!(duration_ms("500ms").unwrap(), 500);
         assert_eq!(duration_ms("1h").unwrap(), 3_600_000);

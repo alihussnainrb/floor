@@ -32,6 +32,42 @@ pub struct SiteRef {
     /// Under the project's blob prefix, e.g. `deploys/<id>/`.
     pub prefix: String,
     pub spa: bool,
+    /// Path prefixes (`/api`) the SPA fallback never answers: `spa_exclude`, and every app
+    /// mounted under this hostname. An unknown path there is a JSON 404, not index.html.
+    pub spa_exclude: Vec<String>,
+}
+
+impl SiteRef {
+    /// Whether `path` (with its leading `/`) falls under one of [`SiteRef::spa_exclude`].
+    pub fn excluded(&self, path: &str) -> bool {
+        self.spa_exclude.iter().any(|p| {
+            let p = p.trim_end_matches('/');
+            p.is_empty()
+                || path == p
+                || path
+                    .strip_prefix(p)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+}
+
+/// Whether the client takes HTML: browsers navigating do (`text/html`); firmware, `fetch` and
+/// API clients asking for JSON or `*/*` don't, so they never get index.html for a missing path.
+fn wants_html(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| v.to_ascii_lowercase().contains("text/html"))
+}
+
+fn json_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CONTENT_TYPE, "application/json")],
+        r#"{"error":"not found"}"#,
+    )
+        .into_response()
 }
 
 /// Files read from blob storage, kept until the budget is spent (then it starts over).
@@ -74,10 +110,19 @@ impl Cache {
 
 /// Which hostnames serve which site deployments, from `deploys.active`.
 pub async fn reload(s: &DeploysState) -> Result<()> {
-    type Site = (String, String, Uuid, Option<String>, Option<bool>);
+    type Site = (
+        String,
+        String,
+        Uuid,
+        Option<String>,
+        Option<bool>,
+        Option<sqlx::types::Json<Vec<String>>>,
+    );
     let rows: Vec<Site> = sqlx::query_as(
         "SELECT a.hostname, p.slug, d.id, d.artifact->>'prefix',
-                (coalesce(d.settings, t.settings)->>'spa')::boolean
+                (coalesce(d.settings, t.settings)->>'spa')::boolean,
+                CASE WHEN jsonb_typeof(coalesce(d.settings, t.settings)->'spa_exclude') = 'array'
+                     THEN coalesce(d.settings, t.settings)->'spa_exclude' END
            FROM deploys.active a
            JOIN deploys.deployments d ON d.id = a.deployment_id
            JOIN deploys.targets t ON t.id = a.target_id
@@ -86,9 +131,26 @@ pub async fn reload(s: &DeploysState) -> Result<()> {
     )
     .fetch_all(&s.db)
     .await?;
+    // Apps mounted under a path of a hostname (`gate.example.com/api`): the site on that
+    // hostname never answers their paths with index.html, even while the app isn't deployed.
+    let mounts: Vec<String> = sqlx::query_scalar(
+        "SELECT a.hostname FROM deploys.active a
+           JOIN deploys.targets t ON t.id = a.target_id
+          WHERE t.kind = 'app' AND strpos(a.hostname, '/') > 0",
+    )
+    .fetch_all(&s.db)
+    .await?;
     let map = rows
         .into_iter()
-        .filter_map(|(host, project, deployment, prefix, spa)| {
+        .filter_map(|(host, project, deployment, prefix, spa, exclude)| {
+            let mut spa_exclude = exclude.map(|j| j.0).unwrap_or_default();
+            for m in &mounts {
+                if let Some((h, path)) = m.split_once('/')
+                    && h == host
+                {
+                    spa_exclude.push(format!("/{}", path.trim_end_matches('/')));
+                }
+            }
             Some((
                 host,
                 SiteRef {
@@ -96,6 +158,7 @@ pub async fn reload(s: &DeploysState) -> Result<()> {
                     deployment,
                     prefix: prefix?,
                     spa: spa.unwrap_or(false),
+                    spa_exclude,
                 },
             ))
         })
@@ -329,6 +392,8 @@ pub async fn serve(State(s): State<DeploysState>, req: Request, next: Next) -> R
         path.push_str("index.html");
     }
     let head = req.method() == Method::HEAD;
+    let html = wants_html(req.headers());
+    let excluded = site.excluded(&format!("/{}", raw.trim_start_matches('/')));
     let if_none_match = req
         .headers()
         .get(header::IF_NONE_MATCH)
@@ -341,7 +406,7 @@ pub async fn serve(State(s): State<DeploysState>, req: Request, next: Next) -> R
         candidates.push(format!("{path}/index.html"));
         candidates.push(format!("{path}.html"));
     }
-    if site.spa && !last.contains('.') {
+    if site.spa && !last.contains('.') && html && !excluded {
         candidates.push("index.html".into());
     }
     let mut status = StatusCode::OK;
@@ -364,6 +429,10 @@ pub async fn serve(State(s): State<DeploysState>, req: Request, next: Next) -> R
         }
     }
     if found.is_none() {
+        // Firmware and API clients get a 404 they can parse, never a page.
+        if excluded || !html {
+            return json_not_found();
+        }
         status = StatusCode::NOT_FOUND;
         if let Ok(Some(f)) = fetch(&s, &site, "404.html").await {
             found = Some(("404.html".into(), f));
@@ -411,6 +480,37 @@ mod tests {
         );
         assert_eq!(clean(std::path::Path::new("../etc/passwd")), None);
         assert_eq!(clean(std::path::Path::new("/abs")), None);
+    }
+
+    #[test]
+    fn spa_exclude_matches_whole_segments() {
+        let site = SiteRef {
+            project: "gate".into(),
+            deployment: Uuid::nil(),
+            prefix: String::new(),
+            spa: true,
+            spa_exclude: vec!["/api".into(), "/v1/".into()],
+        };
+        assert!(site.excluded("/api"));
+        assert!(site.excluded("/api/devices/schedule"));
+        assert!(site.excluded("/v1/x"));
+        assert!(!site.excluded("/apix"));
+        assert!(!site.excluded("/settings"));
+    }
+
+    #[test]
+    fn only_html_clients_get_the_spa() {
+        let mut h = axum::http::HeaderMap::new();
+        assert!(!wants_html(&h));
+        h.insert(header::ACCEPT, HeaderValue::from_static("*/*"));
+        assert!(!wants_html(&h));
+        h.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
+        assert!(!wants_html(&h));
+        h.insert(
+            header::ACCEPT,
+            HeaderValue::from_static("text/html,application/xhtml+xml,*/*;q=0.8"),
+        );
+        assert!(wants_html(&h));
     }
 
     #[test]

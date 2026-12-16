@@ -143,7 +143,13 @@ impl IntoResponse for Error {
             }
             other => other.to_string(),
         };
-        Response::json(status, &serde_json::json!({ "error": message }))
+        let r = Response::json(status, &serde_json::json!({ "error": message }));
+        match self {
+            Error::TooManyRequests { retry_after_secs } => {
+                r.header("retry-after", &retry_after_secs.to_string())
+            }
+            _ => r,
+        }
     }
 }
 

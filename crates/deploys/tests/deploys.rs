@@ -121,9 +121,11 @@ async fn page(
     path: &str,
     etag: Option<&str>,
 ) -> (StatusCode, String, Option<String>, String) {
+    // As a browser asks: the SPA fallback is for clients that want HTML.
     let mut req = Request::builder()
         .uri(path)
-        .header("x-forwarded-host", host);
+        .header("x-forwarded-host", host)
+        .header("accept", "text/html,application/xhtml+xml,*/*;q=0.8");
     if let Some(e) = etag {
         req = req.header("if-none-match", e);
     }
@@ -418,6 +420,20 @@ async fn sites_environments_and_rollback(db: PgPool) {
         page(&app, &prod_host, "/settings/team", None).await.1,
         "<h1>v1</h1>"
     );
+    // A fetch or a device asking for JSON gets a JSON 404, not the SPA's HTML.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/settings/team")
+                .header("x-forwarded-host", &prod_host)
+                .header("accept", "application/json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert_eq!(
         page(&app, &prod_host, "/missing.png", None).await.0,
         StatusCode::NOT_FOUND

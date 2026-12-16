@@ -288,6 +288,19 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
             (id, true)
         }
     };
+    // A code made for one organization puts the device there (a re-claim with another
+    // organization's code moves it: the fleet changed hands).
+    if let Some(code) = code_id {
+        sqlx::query(
+            "UPDATE devices.devices d SET org_id = c.org_id
+               FROM devices.claim_codes c
+              WHERE d.id = $1 AND c.id = $2 AND c.org_id IS NOT NULL",
+        )
+        .bind(device_id)
+        .bind(code)
+        .execute(&mut *tx)
+        .await?;
+    }
     if news {
         let proof = match (&cert, code_id) {
             (Some(c), _) if trusted_cert => format!(

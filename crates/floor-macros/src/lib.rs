@@ -52,10 +52,15 @@ fn register(kind: &Kind, f: &syn::Ident) -> proc_macro2::TokenStream {
             let a = auth(a);
             if *limits == Limits::default() {
                 quote!(app.route(::floor::Method::#m, at, #a, #f);)
-            } else {
+            } else if !limits.org && !limits.audit {
                 let body = option(&limits.body);
                 let timeout = option(&limits.timeout_ms);
                 quote!(app.route_with(::floor::Method::#m, at, #a, ::floor::Limits { body: #body, timeout_ms: #timeout }, #f);)
+            } else {
+                let body = option(&limits.body);
+                let timeout = option(&limits.timeout_ms);
+                let (org, audit) = (limits.org, limits.audit);
+                quote!(app.route_full(::floor::Method::#m, at, #a, ::floor::Limits { body: #body, timeout_ms: #timeout }, ::floor::RouteFlags { org: #org, audit: #audit }, #f);)
             }
         }
         Kind::Ws { auth: a } => {
@@ -63,6 +68,19 @@ fn register(kind: &Kind, f: &syn::Ident) -> proc_macro2::TokenStream {
             quote!(app.ws(at, #a, #f);)
         }
         Kind::Mqtt(filter) => quote!(let _ = at; app.mqtt(#filter, #f);),
+        Kind::MqttBatch {
+            filter,
+            max,
+            window_ms,
+        } => quote!(let _ = at; app.mqtt_batch(#filter, #max, #window_ms, #f);),
+        Kind::Before(prefix) => {
+            let p = option(prefix);
+            quote!(let _ = at; app.before(#p, #f);)
+        }
+        Kind::After(prefix) => {
+            let p = option(prefix);
+            quote!(let _ = at; app.after(#p, #f);)
+        }
         Kind::Every(ms) => quote!(app.every(at, #ms, #f);),
         Kind::Cron { schedule, tz } => {
             let tz = option(tz);
@@ -134,5 +152,6 @@ macro_rules! attribute {
 }
 
 attribute!(
-    get, post, put, patch, delete, ws, mqtt, every, cron, device, event, job, background
+    get, post, put, patch, delete, ws, mqtt, every, cron, device, event, job, background, before,
+    after
 );

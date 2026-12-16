@@ -1000,6 +1000,111 @@ pub async fn get_bytes(s: &DataState, slug: &str, key: &str) -> Result<Option<Ob
     }))
 }
 
+/// The largest object a backend reads or writes through floord (`cx.blob_get`, `cx.blob_put`):
+/// it travels in one link frame. Bigger files go through signed URLs.
+pub const MAX_SMALL_BYTES: usize = 3 << 20;
+
+/// What a HEAD of an object tells.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ObjectInfo {
+    pub size: u64,
+    pub content_type: Option<String>,
+    pub etag: Option<String>,
+}
+
+/// An object's size, type and ETag, or `None` when it doesn't exist.
+pub async fn head(s: &DataState, slug: &str, key: &str) -> Result<Option<ObjectInfo>> {
+    let st = store(s)?;
+    let key = full_key(slug, key)?;
+    let url = HeadObject::new(&st.bucket, Some(&st.creds), &key).sign(SERVER_SIGN);
+    let res = st.http.head(url).send().await.map_err(|e| {
+        Error::Internal(anyhow::Error::from(e).context("reading from blob storage"))
+    })?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !res.status().is_success() {
+        return Err(Error::Internal(anyhow!(
+            "blob storage answered {}",
+            res.status()
+        )));
+    }
+    let header = |name: &str| {
+        res.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    Ok(Some(ObjectInfo {
+        size: header("content-length")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        content_type: header("content-type"),
+        etag: header("etag"),
+    }))
+}
+
+/// A backend reading a small object (a signature, a config file): refused past
+/// [`MAX_SMALL_BYTES`] before the body is fetched.
+pub async fn get_small(s: &DataState, slug: &str, key: &str) -> Result<Option<Object>> {
+    let Some(info) = head(s, slug, key).await? else {
+        return Ok(None);
+    };
+    if info.size > MAX_SMALL_BYTES as u64 {
+        return Err(Error::invalid(format!(
+            "{key} is {} bytes; read objects over {} MiB with a download URL",
+            info.size,
+            MAX_SMALL_BYTES >> 20
+        )));
+    }
+    let obj = get_bytes(s, slug, key).await?;
+    if obj.as_ref().is_some_and(|o| o.body.len() > MAX_SMALL_BYTES) {
+        return Err(Error::invalid(format!(
+            "{key} grew past {} MiB while it was read; use a download URL",
+            MAX_SMALL_BYTES >> 20
+        )));
+    }
+    Ok(obj)
+}
+
+/// A backend writing a small object: checked against the project's quota like an upload URL.
+pub async fn put_small(
+    s: &DataState,
+    slug: &str,
+    key: &str,
+    body: Vec<u8>,
+    content_type: Option<&str>,
+) -> Result<()> {
+    if body.len() > MAX_SMALL_BYTES {
+        return Err(Error::invalid(format!(
+            "write objects over {} MiB with an upload URL",
+            MAX_SMALL_BYTES >> 20
+        )));
+    }
+    let content_type = content_type
+        .filter(|c| !c.is_empty())
+        .unwrap_or("application/octet-stream");
+    if content_type.len() > 200 || content_type.chars().any(char::is_control) {
+        return Err(Error::invalid("that isn't a content type"));
+    }
+    let st = store(s)?;
+    full_key(slug, key)?;
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
+    {
+        let _reserving = st.reserving.lock().await;
+        check_quota(s, st, slug, project_id, body.len() as u64).await?;
+        // Counted until the next scan sees the object itself.
+        reserve(
+            s,
+            project_id,
+            body.len() as u64,
+            OffsetDateTime::now_utc() + Duration::from_secs(900),
+        )
+        .await?;
+    }
+    put_bytes(s, slug, key, body, content_type).await
+}
+
 /// Stream a large object (map data, gigabytes) to a local file, calling `progress` with the
 /// bytes so far. No overall timeout, only one between reads. Returns the size.
 pub async fn download_to_file(

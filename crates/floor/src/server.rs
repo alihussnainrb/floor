@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use crate::link::{Call, Client, Hello, Incoming, Reply, VERSION};
+use crate::link::{Call, Client, Hello, Incoming, RealtimeMessage, Reply, VERSION};
 use anyhow::Context;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -169,7 +169,7 @@ fn generate(
 
 /// floord over the link; the client is swapped when the link is made again.
 struct Linked {
-    client: std::sync::Mutex<Option<Arc<Client>>>,
+    client: Arc<std::sync::Mutex<Option<Arc<Client>>>>,
 }
 
 impl FloorApi for Linked {
@@ -179,6 +179,94 @@ impl FloorApi for Linked {
             let client = client.ok_or("not connected to floord")?;
             client.call(call).await.map_err(|e| e.to_string())
         })
+    }
+
+    fn subscribe(
+        &self,
+        channels: Vec<String>,
+        org: Option<String>,
+    ) -> BoxFuture<Result<tokio::sync::mpsc::Receiver<RealtimeMessage>, String>> {
+        let slot = self.client.clone();
+        Box::pin(async move {
+            let client = slot
+                .lock()
+                .expect("link client")
+                .clone()
+                .ok_or("not connected to floord")?;
+            let (sub, inner) = client
+                .subscribe(channels.clone(), org.clone())
+                .await
+                .map_err(|e| e.to_string())?;
+            let (tx, rx) = tokio::sync::mpsc::channel(crate::link::SUB_BUFFER);
+            tokio::spawn(follow(slot, client, sub, inner, tx, channels, org));
+            Ok(rx)
+        })
+    }
+}
+
+/// Passes a subscription's messages on to its reader, and subscribes again on each new link
+/// (telling the reader `_resubscribed`), until the reader goes away.
+async fn follow(
+    slot: Arc<std::sync::Mutex<Option<Arc<Client>>>>,
+    mut client: Arc<Client>,
+    mut sub: u64,
+    mut inner: tokio::sync::mpsc::Receiver<RealtimeMessage>,
+    tx: tokio::sync::mpsc::Sender<RealtimeMessage>,
+    channels: Vec<String>,
+    org: Option<String>,
+) {
+    loop {
+        loop {
+            tokio::select! {
+                m = inner.recv() => match m {
+                    Some(m) => {
+                        if tx.send(m).await.is_err() {
+                            let _ = client.unsubscribe(sub).await;
+                            return;
+                        }
+                    }
+                    // The link closed.
+                    None => break,
+                },
+                () = tx.closed() => {
+                    let _ = client.unsubscribe(sub).await;
+                    return;
+                }
+            }
+        }
+        let mut wait = Duration::from_millis(250);
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = tx.closed() => return,
+            }
+            wait = (wait * 2).min(Duration::from_secs(5));
+            let next = slot.lock().expect("link client").clone();
+            let Some(c) = next.filter(|c| !Arc::ptr_eq(c, &client)) else {
+                continue;
+            };
+            match c.subscribe(channels.clone(), org.clone()).await {
+                Ok((s, i)) => {
+                    (client, sub, inner) = (c, s, i);
+                    let at = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as i64);
+                    let _ = tx
+                        .send(RealtimeMessage {
+                            channel: "_resubscribed".into(),
+                            json: "{}".into(),
+                            at,
+                        })
+                        .await;
+                    break;
+                }
+                Err(crate::link::Error::Call(e)) => {
+                    tracing::warn!(error = %e, "floord refused a realtime subscription again; it ends");
+                    return;
+                }
+                Err(e) => tracing::debug!(error = %e, "subscribing again failed; retrying"),
+            }
+        }
     }
 }
 
@@ -257,7 +345,7 @@ async fn serve(app: App) -> anyhow::Result<()> {
                 .with_context(|| format!("connecting to floord at {addr}"))?;
             let project = client.welcome.project.clone();
             let linked = Arc::new(Linked {
-                client: std::sync::Mutex::new(Some(Arc::new(client))),
+                client: Arc::new(std::sync::Mutex::new(Some(Arc::new(client)))),
             });
             (Some(linked.clone()), linked, Some(rx), project)
         }

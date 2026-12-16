@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { DetailState } from '@/components/layout/DetailState'
+import { EnginePanel } from '@/components/deploys/EnginePanel'
 import { artifactText, envLabel, hostOf, prUrl, shortSha, StatusBadge } from '@/components/deploys/shared'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -228,6 +229,8 @@ export function DeploymentDetail() {
           </CardContent>
         </Card>
       </div>
+
+      {d.kind === 'app' && d.active && d.environment === 'production' ? <EnginePanel slug={d.project} /> : null}
 
       <Card aria-labelledby="dd-log">
         <CardHeader>

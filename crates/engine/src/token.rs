@@ -61,6 +61,7 @@ pub fn verify(sb: &SecretBox, token: &str) -> Result<Who, String> {
         project: c.p,
         project_id: c.i,
         deployment: c.d,
+        link: String::new(),
     })
 }
 
@@ -83,7 +84,8 @@ mod tests {
             Who {
                 project: "sac".into(),
                 project_id: id,
-                deployment: Some("dep-1".into())
+                deployment: Some("dep-1".into()),
+                link: String::new(),
             }
         );
         // Another master key, a flipped character, or garbage: refused.

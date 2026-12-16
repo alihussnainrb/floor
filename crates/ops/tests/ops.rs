@@ -75,10 +75,16 @@ async fn audit_and_alerts(db: PgPool) {
         ));
     let app = Router::new().nest("/v1", v1);
 
-    // The six rules that ship with Floor.
+    // The seven rules that ship with Floor.
     let (status, o) = call(&app, Method::GET, "/v1/alerts", None).await;
     assert_eq!(status, StatusCode::OK, "{o}");
-    assert_eq!(o["rules"].as_array().unwrap().len(), 6);
+    let rules = o["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 7);
+    assert!(
+        rules
+            .iter()
+            .any(|r| r["name"] == "Backend dropping triggers")
+    );
 
     // A rule whose query isn't valid PromQL is refused, and the refusal is audited.
     let (status, e) = call(

@@ -50,6 +50,8 @@ struct DeviceRow {
     health: Option<Json<serde_json::Value>>,
     health_at: Option<OffsetDateTime>,
     type_version: Option<i32>,
+    org_id: Option<Uuid>,
+    org: Option<String>,
 }
 
 impl From<DeviceRow> for Device {
@@ -80,6 +82,8 @@ impl From<DeviceRow> for Device {
             health: r.health.map(|h| h.0),
             health_at: r.health_at,
             type_version: r.type_version,
+            org_id: r.org_id,
+            org: r.org,
         }
     }
 }
@@ -91,8 +95,9 @@ macro_rules! select_devices {
                     d.labels, d.claim_code_hint, d.claim_code_id IS NOT NULL AS claim_code_registered,
                     d.firmware_version, d.claimed_at, d.approved_at, d.approved_by, d.last_token_at,
                     d.token_count, d.online, d.connected_at, d.last_seen_at, d.client_ip,
-                    d.health, d.health_at, d.type_version
-             FROM devices.devices d JOIN core.projects p ON p.id = d.project_id ",
+                    d.health, d.health_at, d.type_version, d.org_id, o.slug AS org
+             FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+             LEFT JOIN auth.orgs o ON o.id = d.org_id ",
             $tail
         )
     };
@@ -113,6 +118,74 @@ pub async fn list(db: &PgPool, project: Option<&str>, status: Option<&str>) -> R
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// The project's devices in one organization (`org` is its id).
+pub async fn list_in_org(
+    db: &PgPool,
+    project: &str,
+    org: Uuid,
+    status: Option<&str>,
+) -> Result<Vec<Device>> {
+    if let Some(s) = status
+        && !matches!(s, "pending" | "active" | "revoked")
+    {
+        return Err(Error::invalid("status must be pending, active or revoked"));
+    }
+    let rows: Vec<DeviceRow> = sqlx::query_as(select_devices!(
+        "WHERE p.slug = $1 AND d.org_id = $2 AND ($3::text IS NULL OR d.status = $3)
+         ORDER BY d.hardware_id"
+    ))
+    .bind(project)
+    .bind(org)
+    .bind(status)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// One of the project's Auth organizations, by id or slug: its id. 404 for another project's.
+pub async fn org_id(db: &PgPool, project_id: Uuid, id_or_slug: &str) -> Result<Uuid> {
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM auth.orgs WHERE project_id = $1 AND (id::text = $2 OR slug = $2)",
+    )
+    .bind(project_id)
+    .bind(id_or_slug)
+    .fetch_optional(db)
+    .await?;
+    id.ok_or_else(|| Error::not_found(format!("no organization {id_or_slug:?} in this project")))
+}
+
+/// Puts the device in an organization of its project (by id or slug), or takes it out.
+pub async fn set_org(db: &PgPool, id: Uuid, org: Option<&str>, actor: &str) -> Result<Device> {
+    let project_id: Uuid =
+        sqlx::query_scalar("SELECT project_id FROM devices.devices WHERE id = $1")
+            .bind(id)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(|| Error::not_found("device not found"))?;
+    let org_id = match org.map(str::trim).filter(|o| !o.is_empty()) {
+        Some(o) => Some(org_id(db, project_id, o).await?),
+        None => None,
+    };
+    sqlx::query("UPDATE devices.devices SET org_id = $2 WHERE id = $1")
+        .bind(id)
+        .bind(org_id)
+        .execute(db)
+        .await?;
+    tracing::info!(device = %id, org = ?org_id, %actor, "device organization set");
+    get(db, id).await
+}
+
+/// Every device that has an organization: (project slug, hardware id, organization id).
+pub async fn all_orgs(db: &PgPool) -> Result<Vec<(String, String, Uuid)>> {
+    Ok(sqlx::query_as(
+        "SELECT p.slug, d.hardware_id, d.org_id
+           FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+          WHERE d.org_id IS NOT NULL",
+    )
+    .fetch_all(db)
+    .await?)
 }
 
 pub async fn get(db: &PgPool, id: Uuid) -> Result<Device> {

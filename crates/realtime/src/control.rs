@@ -3,9 +3,9 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::get;
+use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
-use floor::api::{Command, DeviceConfig, PatchConfig, SendCommand};
+use floor::api::{Command, Device, DeviceConfig, PatchConfig, SendCommand, SetDeviceOrg};
 use floor_core::Result;
 use floor_devices::control;
 use floor_identity::Principal;
@@ -24,7 +24,56 @@ pub fn router(state: RealtimeState) -> Router {
             "/projects/{slug}/devices/{hw}/commands",
             get(list_commands).post(send_command),
         )
+        .route("/projects/{slug}/devices/{hw}/org", put(put_org))
+        .route(
+            "/projects/{slug}/realtime/settings",
+            get(get_settings).put(put_settings),
+        )
         .with_state(state)
+}
+
+/// Puts a device in one of the project's Auth organizations, or takes it out (`{"org": null}`).
+/// Its realtime messages follow at once.
+async fn put_org(
+    State(s): State<RealtimeState>,
+    Extension(p): Extension<Principal>,
+    Path((slug, hw)): Path<(String, String)>,
+    Json(body): Json<SetDeviceOrg>,
+) -> Result<Json<Device>> {
+    Ok(Json(
+        s.set_device_org(&slug, &hw, body.org.as_deref(), &p.actor())
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct SettingsBody {
+    device_channels: Option<String>,
+    app_channels: Option<String>,
+}
+
+async fn get_settings(
+    State(s): State<RealtimeState>,
+    Path(slug): Path<String>,
+) -> Result<Json<crate::access::RealtimeSettings>> {
+    Ok(Json(crate::access::settings(&s, &slug).await?))
+}
+
+async fn put_settings(
+    State(s): State<RealtimeState>,
+    Extension(p): Extension<Principal>,
+    Path(slug): Path<String>,
+    Json(body): Json<SettingsBody>,
+) -> Result<Json<crate::access::RealtimeSettings>> {
+    let out = crate::access::set_settings(
+        &s,
+        &slug,
+        body.device_channels.as_deref(),
+        body.app_channels.as_deref(),
+    )
+    .await?;
+    tracing::info!(project = %slug, actor = %p.actor(), device_channels = %out.device_channels, app_channels = %out.app_channels, "realtime access changed");
+    Ok(Json(out))
 }
 
 async fn get_config(
@@ -48,6 +97,30 @@ async fn patch_config(
 }
 
 impl RealtimeState {
+    /// Puts a device in an organization of its project (id or slug), or takes it out: saved,
+    /// and the hub tags its messages with the new one straight away.
+    pub async fn set_device_org(
+        &self,
+        slug: &str,
+        hw: &str,
+        org: Option<&str>,
+        actor: &str,
+    ) -> Result<Device> {
+        let id: uuid::Uuid = sqlx::query_scalar(
+            "SELECT d.id FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+              WHERE p.slug = $1 AND d.hardware_id = $2",
+        )
+        .bind(slug)
+        .bind(hw)
+        .fetch_optional(&self.identity.db)
+        .await?
+        .ok_or_else(|| floor_core::Error::not_found(format!("no device {hw:?} in {slug:?}")))?;
+        let d = floor_devices::registry::set_org(&self.identity.db, id, org, actor).await?;
+        let org_id = d.org_id.map(|o| o.to_string());
+        self.hub.set_device_org(slug, hw, org_id.as_deref());
+        Ok(d)
+    }
+
     /// Change a device's desired config: saved, published retained on its config topic (or when
     /// the bridge reconnects), and announced on the project's `devices` channel.
     pub async fn patch_device_config(

@@ -5,6 +5,7 @@
 //! Socket.IO in STS) with one authenticated hub: listen to your devices' presence,
 //! to MQTT topics under your project's prefix, or to `app:` channels your backend publishes on.
 
+pub mod access;
 pub mod bridge;
 pub mod control;
 pub mod http;

@@ -112,7 +112,22 @@ pub async fn put(
     content_type: Option<&str>,
     ttl: Option<i64>,
 ) -> Result<KvKey> {
-    check_key(key)?;
+    let written = put_if(s, slug, key, value, content_type, ttl, Expect::Anything).await?;
+    Ok(written.expect("an unconditional write always writes"))
+}
+
+/// What a conditional write needs the key to hold first. An expired key that the sweeper
+/// hasn't removed yet counts as absent.
+#[derive(Debug, Clone, Copy)]
+pub enum Expect<'a> {
+    Anything,
+    /// Set if absent (`kv_set_nx`): a lock, a dedupe marker, a first writer.
+    Absent,
+    /// Compare and set (`kv_cas`): only over exactly this value.
+    Value(&'a [u8]),
+}
+
+fn check_value(value: &[u8], content_type: &str, ttl: Option<i64>) -> Result<()> {
     if value.len() > MAX_VALUE_BYTES {
         return Err(Error::invalid(format!(
             "KV values are at most {MAX_VALUE_BYTES} bytes; use blob storage for files"
@@ -121,17 +136,20 @@ pub async fn put(
     if ttl.is_some_and(|t| !(1..=MAX_TTL).contains(&t)) {
         return Err(Error::invalid(format!("ttl must be 1-{MAX_TTL} seconds")));
     }
-    let content_type = content_type
-        .filter(|c| !c.is_empty())
-        .unwrap_or("application/octet-stream");
     if content_type.len() > 200 {
         return Err(Error::invalid("content type is longer than 200 characters"));
     }
-    let project_id = projects::id_for_slug(&s.db, slug).await?;
-    // Quotas: what the project holds (`data.kv_usage`, kept by a trigger), less what this
-    // write replaces. The project's usage row stays locked until the write commits, so writes
-    // at once are checked one after the other.
-    let mut tx = s.db.begin().await?;
+    Ok(())
+}
+
+/// Locks the project's usage row for the rest of `tx` (so writes at once are checked one after
+/// the other) and checks that writing `size` bytes over `replaced` fits its quotas.
+async fn check_quota(
+    tx: &mut sqlx::PgConnection,
+    project_id: uuid::Uuid,
+    replaced: Option<i64>,
+    size: usize,
+) -> Result<()> {
     sqlx::query("INSERT INTO data.kv_usage (project_id) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(project_id)
         .execute(&mut *tx)
@@ -141,23 +159,80 @@ pub async fn put(
             .bind(project_id)
             .fetch_one(&mut *tx)
             .await?;
-    let replaced: Option<i64> = sqlx::query_scalar(
-        "SELECT octet_length(value)::bigint FROM data.kv_entries WHERE project_id = $1 AND key = $2",
-    )
-    .bind(project_id)
-    .bind(key)
-    .fetch_optional(&mut *tx)
-    .await?;
     if replaced.is_none() && keys >= MAX_KEYS {
         return Err(Error::conflict(format!(
             "this project already holds {MAX_KEYS} keys; delete some first"
         )));
     }
-    if bytes - replaced.unwrap_or(0) + value.len() as i64 > MAX_PROJECT_BYTES {
+    if bytes - replaced.unwrap_or(0) + size as i64 > MAX_PROJECT_BYTES {
         return Err(Error::conflict(
             "this project's KV values would pass 1 GiB; delete some or use blob storage",
         ));
     }
+    Ok(())
+}
+
+/// The key's row, locked for the rest of `tx`: its value when it's live, and the size of what
+/// a write would replace (an expired row still holds its bytes until it's swept).
+async fn current(
+    tx: &mut sqlx::PgConnection,
+    project_id: uuid::Uuid,
+    key: &str,
+) -> Result<(Option<(Vec<u8>, Option<OffsetDateTime>)>, Option<i64>)> {
+    let row: Option<(Vec<u8>, Option<OffsetDateTime>, bool)> = sqlx::query_as(
+        "SELECT value, expires_at, (expires_at IS NULL OR expires_at > now())
+           FROM data.kv_entries WHERE project_id = $1 AND key = $2 FOR UPDATE",
+    )
+    .bind(project_id)
+    .bind(key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    Ok(match row {
+        Some((v, exp, live)) => {
+            let size = v.len() as i64;
+            (live.then_some((v, exp)), Some(size))
+        }
+        None => (None, None),
+    })
+}
+
+/// Writes `value` when the key holds what `expect` says; `None` when it didn't (nothing
+/// written). The check and the write are one transaction.
+pub async fn put_if(
+    s: &DataState,
+    slug: &str,
+    key: &str,
+    value: &[u8],
+    content_type: Option<&str>,
+    ttl: Option<i64>,
+    expect: Expect<'_>,
+) -> Result<Option<KvKey>> {
+    check_key(key)?;
+    let content_type = content_type
+        .filter(|c| !c.is_empty())
+        .unwrap_or("application/octet-stream");
+    check_value(value, content_type, ttl)?;
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
+    let mut tx = s.db.begin().await?;
+    // The usage row first, always: every write takes the same locks in the same order.
+    sqlx::query("INSERT INTO data.kv_usage (project_id) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT 1 FROM data.kv_usage WHERE project_id = $1 FOR UPDATE")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    let (live, replaced) = current(&mut tx, project_id, key).await?;
+    let ok = match expect {
+        Expect::Anything => true,
+        Expect::Absent => live.is_none(),
+        Expect::Value(v) => live.as_ref().is_some_and(|(cur, _)| cur == v),
+    };
+    if !ok {
+        return Ok(None);
+    }
+    check_quota(&mut tx, project_id, replaced, value.len()).await?;
     let (size, expires_at, updated_at): (i32, Option<OffsetDateTime>, OffsetDateTime) =
         sqlx::query_as(
             "INSERT INTO data.kv_entries (project_id, key, value, content_type, expires_at)
@@ -175,13 +250,86 @@ pub async fn put(
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(KvKey {
+    Ok(Some(KvKey {
         key: key.to_owned(),
         size: i64::from(size),
         content_type: content_type.to_owned(),
         expires_at,
         updated_at,
-    })
+    }))
+}
+
+/// Deletes the key only while it holds exactly `expected` (the second half of a
+/// compare-and-set: release a lock only if it's still yours). Whether it did.
+pub async fn delete_if(s: &DataState, slug: &str, key: &str, expected: &[u8]) -> Result<bool> {
+    check_key(key)?;
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
+    let done = sqlx::query(
+        "DELETE FROM data.kv_entries
+          WHERE project_id = $1 AND key = $2 AND value = $3
+            AND (expires_at IS NULL OR expires_at > now())",
+    )
+    .bind(project_id)
+    .bind(key)
+    .bind(expected)
+    .execute(&s.db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Adds `by` to the number the key holds (a missing or expired key counts as 0) and returns
+/// the new number. The value is kept as JSON text (`42`), so `kv_get_json::<i64>` reads it.
+/// `ttl` applies when this creates the key; an existing key keeps its expiry, so a counter with
+/// a TTL counts a fixed window. A value that isn't a whole number, or overflow, is a 409.
+pub async fn incr(s: &DataState, slug: &str, key: &str, by: i64, ttl: Option<i64>) -> Result<i64> {
+    check_key(key)?;
+    check_value(b"", "application/json", ttl)?;
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
+    let mut tx = s.db.begin().await?;
+    sqlx::query("INSERT INTO data.kv_usage (project_id) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT 1 FROM data.kv_usage WHERE project_id = $1 FOR UPDATE")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    let (live, replaced) = current(&mut tx, project_id, key).await?;
+    let (old, expires_at) = match &live {
+        Some((v, exp)) => {
+            let n = std::str::from_utf8(v)
+                .ok()
+                .and_then(|t| t.trim().parse::<i64>().ok())
+                .ok_or_else(|| {
+                    Error::conflict(format!("{key:?} holds something other than a whole number"))
+                })?;
+            (n, *exp)
+        }
+        None => (
+            0,
+            ttl.map(|t| OffsetDateTime::now_utc() + Duration::from_secs(t as u64)),
+        ),
+    };
+    let new = old
+        .checked_add(by)
+        .ok_or_else(|| Error::conflict(format!("{key:?} would overflow a 64-bit number")))?;
+    let text = new.to_string();
+    check_quota(&mut tx, project_id, replaced, text.len()).await?;
+    sqlx::query(
+        "INSERT INTO data.kv_entries (project_id, key, value, content_type, expires_at)
+         VALUES ($1, $2, $3, 'application/json', $4)
+         ON CONFLICT (project_id, key) DO UPDATE
+            SET value = EXCLUDED.value, content_type = EXCLUDED.content_type,
+                expires_at = EXCLUDED.expires_at, updated_at = now()",
+    )
+    .bind(project_id)
+    .bind(key)
+    .bind(text.as_bytes())
+    .bind(expires_at)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(new)
 }
 
 /// Deleting a missing key is not an error.
@@ -277,7 +425,10 @@ pub fn spawn_sweeper(s: DataState) {
             tick.tick().await;
             floor_jobs::platform::run(&s.db, "kv.expire", "every 5 min", async {
                 let n = sweep(&s).await?;
-                Ok((n > 0).then(|| format!("{n} expired keys removed")))
+                let c = crate::coord::sweep(&s.db).await?;
+                Ok((n + c > 0).then(|| {
+                    format!("{n} expired keys removed, {c} expired locks and rate windows")
+                }))
             })
             .await;
         }
