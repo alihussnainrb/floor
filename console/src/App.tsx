@@ -57,7 +57,7 @@ import { EmailTab } from '@/pages/messaging/EmailTab'
 import { MessageLogTab } from '@/pages/messaging/MessageLogTab'
 import { ProvidersTab } from '@/pages/messaging/ProvidersTab'
 import { ProviderForm, ProviderNew } from '@/pages/messaging/ProviderPage'
-import { TemplatesTab } from '@/pages/messaging/TemplatesTab'
+import { TemplatePage, TemplatesTab } from '@/pages/messaging/TemplatesTab'
 import { NotFound } from '@/pages/NotFound'
 import { Onboard } from '@/pages/Onboard'
 import { AlertsTab } from '@/pages/observability/AlertsTab'
@@ -333,6 +333,7 @@ export function App() {
           <Route path="messages/providers/new/:kind" element={<ProviderForm />} />
           <Route path="messages/providers/:id" element={<ProviderForm />} />
           <Route path="messages/templates" element={<TemplatesTab />} />
+          <Route path="messages/templates/:name" element={<TemplatePage />} />
           <Route path="messages/log" element={<MessageLogTab />} />
           <Route path="messages/email" element={<EmailTab />} />
           <Route path="messages/webhooks" element={<EndpointsTab />} />

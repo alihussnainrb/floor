@@ -74,6 +74,7 @@ export const paths = {
   providerAdd: (slug: string, kind: string) => `${p(slug)}/messages/providers/new/${e(kind)}`,
   provider: (slug: string, id: string) => `${p(slug)}/messages/providers/${e(id)}`,
   templates: (slug: string) => `${p(slug)}/messages/templates`,
+  template: (slug: string, name: string) => `${p(slug)}/messages/templates/${encodeURIComponent(name)}`,
   messageLog: (slug: string) => `${p(slug)}/messages/log`,
   email: (slug: string) => `${p(slug)}/messages/email`,
   webhooks: (slug: string) => `${p(slug)}/messages/webhooks`,
