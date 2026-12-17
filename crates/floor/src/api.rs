@@ -656,6 +656,30 @@ pub struct ConnectionHistory {
     pub drops: i64,
 }
 
+/// How many of a project's devices were online over a window, for the project's home chart.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FleetOnline {
+    #[serde(with = "time::serde::rfc3339")]
+    pub from: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    /// Seconds between points.
+    pub step: i64,
+    /// Oldest first; the last point is now.
+    pub points: Vec<FleetOnlinePoint>,
+    /// Approved devices now (the chart's dashed line).
+    pub joined: i64,
+    /// The fewest online at any moment in the window, and when.
+    pub lowest: Option<FleetOnlinePoint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FleetOnlinePoint {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub online: i64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpdateDevice {
     #[serde(default, skip_serializing_if = "Option::is_none")]

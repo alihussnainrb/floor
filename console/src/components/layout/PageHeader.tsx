@@ -16,7 +16,7 @@ export function PageHeader({
   // Each page names its tab: "Devices · Floor".
   useDocumentTitle(typeof title === 'string' ? title : undefined)
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="flex flex-wrap items-center justify-between gap-4">
       <div className="flex max-w-[680px] items-center gap-3.5">
         {leading}
         <div>

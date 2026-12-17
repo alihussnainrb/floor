@@ -258,6 +258,17 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* A plain link in text reads as one: Floor green, underlined on hover. Links with their own
+     classes (rows, buttons, nav) style themselves. */
+  a:not([class]) {
+    color: var(--accent-foreground);
+    text-decoration: none;
+  }
+  a:not([class]):hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
   ::selection {
     background: color-mix(in oklab, var(--brand) 30%, transparent);
   }

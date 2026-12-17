@@ -5,7 +5,6 @@ import { AssistantPanel } from '@/components/assistant/AssistantPanel'
 import { type UiHost, useAssistant } from '@/components/assistant/useAssistant'
 import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
 import { MobileBar, PaneHeader, SideNav } from '@/components/layout/Sidebar'
-import { DeviceListPane } from '@/pages/devices/DeviceListPane'
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { UiOutcome } from '@/lib/agent'
@@ -14,7 +13,7 @@ import { useMediaQuery } from '@/lib/media'
 import { type NavItem, activeGroup, homeGroups, projectGroups, under } from '@/lib/nav'
 import { pagesOf, resolvePage } from '@/lib/pages'
 import { paths } from '@/lib/paths'
-import { useDevices, useEarlyAccessOn, useSuperAdmin } from '@/lib/queries'
+import { useEarlyAccessOn, useSuperAdmin } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 
@@ -181,14 +180,6 @@ export function AppShell() {
   const name = project?.name ?? 'Floor'
   const accent = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
   const column = withAssistant && xl && !folded
-  // A device's page gets the fleet as a list pane beside it, when there's room for both.
-  const roomy = useMediaQuery('(min-width: 1680px)')
-  const split = !!slug && !missing && xl && (!column || roomy) && /\/fleet\/devices\/[^/]+\/?$/.test(pathname)
-  // Beside the list, the device's pane names only the device: the project and section sit on
-  // the list.
-  const splitDevices = useDevices(split, slug ?? undefined)
-  const openDevice = split ? decodeURIComponent(pathname.split('/').filter(Boolean).pop() ?? '') : ''
-  const deviceName = split ? (splitDevices.data?.find((d) => d.id === openDevice)?.hardware_id ?? 'Device') : undefined
   const toggleAssistant = useCallback(() => {
     if (xl) setFolded(!folded)
     else setSheet((o) => !o)
@@ -252,7 +243,6 @@ export function AppShell() {
     // pane with its own header, and scrolls in a ScrollArea so it gets Floor's scrollbar.
     <div className="flex h-dvh gap-2 p-2">
       <SideNav key={slug ?? 'floor'} scope={scope} onSearch={openPalette} assistant={assistantButton} />
-      {split && slug ? <DeviceListPane slug={slug} project={top ?? undefined} /> : null}
       <section
         aria-label={group ? (tab >= 0 ? group.items[tab].label : group.label) : name}
         className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-[0_1px_0_rgba(255,255,255,0.02)_inset]"
@@ -262,7 +252,6 @@ export function AppShell() {
           group={group}
           page={tab >= 0 && group ? group.items[tab].label : undefined}
           assistant={assistantButton}
-          only={deviceName}
         />
         <ScrollArea
           ref={pageScroll}

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { usePaneCrumb } from '@/lib/crumb'
 import { useDocumentTitle } from '@/lib/media'
 import { Link, useNavigate, useParams } from 'react-router'
 
@@ -192,6 +193,7 @@ export function ReleaseRollout() {
   const remove = useDeleteRelease()
   const confirm = useConfirm()
   useDocumentTitle(release.data ? releaseName(release.data) : 'Release')
+  usePaneCrumb(release.data ? releaseName(release.data) : undefined)
   const [starting, setStarting] = useState(false)
   const [pausing, setPausing] = useState(false)
   const [aborting, setAborting] = useState(false)

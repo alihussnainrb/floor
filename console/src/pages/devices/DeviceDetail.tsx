@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { usePaneCrumb } from '@/lib/crumb'
 import { useDocumentTitle } from '@/lib/media'
 import { Link, useNavigate, useParams } from 'react-router'
 
@@ -164,6 +165,7 @@ export function DeviceDetail() {
   const [rebooting, setRebooting] = useState(false)
   const command = useSendCommand(device.data?.project ?? '', device.data?.hardware_id ?? '')
   useDocumentTitle(device.data?.hardware_id ?? 'Device')
+  usePaneCrumb(device.data?.hardware_id)
 
   if (device.isPending) return <p className="text-muted-foreground">Loading device…</p>
   // A device from another project isn't one of this project's pages.

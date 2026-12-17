@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { usePaneCrumb } from '@/lib/crumb'
 import { useDocumentTitle } from '@/lib/media'
 import { Link, useParams } from 'react-router'
 
@@ -42,6 +43,7 @@ export function DeploymentDetail() {
   const { slug = '', id = '' } = useParams()
   const detail = useDeployment(slug, id)
   useDocumentTitle(detail.data ? `${detail.data.target} deployment` : 'Deployment')
+  usePaneCrumb(detail.data ? `${detail.data.target} ${detail.data.commit.slice(0, 7)}`.trim() : undefined)
   const all = useTargetDeployments(detail.data?.target, slug)
   const act = useDeployAction()
   const removePreviews = useRemovePreviews()

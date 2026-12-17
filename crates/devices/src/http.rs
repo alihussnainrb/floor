@@ -33,6 +33,7 @@ pub fn operator_router(state: IdentityState) -> Router {
         // realtime's routes have the hardware id (`{hw}`), since one router can't name the same
         // place twice; each handler answers 404 for a device of another project.
         .route("/projects/{slug}/devices", get(project_devices))
+        .route("/projects/{slug}/fleet/online", get(fleet_online))
         .route(
             "/projects/{slug}/devices/{hw}",
             get(project_get)
@@ -133,6 +134,18 @@ async fn project_devices(
     floor_core::projects::id_for_slug(&s.db, &slug).await?;
     Ok(Json(
         registry::list(&s.db, Some(&slug), q.status.as_deref()).await?,
+    ))
+}
+
+/// How many devices were online over the last `hours` (default 24), for the project's home.
+async fn fleet_online(
+    State(s): State<IdentityState>,
+    Path(slug): Path<String>,
+    Query(q): Query<HistoryParams>,
+) -> Result<Json<floor::api::FleetOnline>> {
+    floor_core::projects::id_for_slug(&s.db, &slug).await?;
+    Ok(Json(
+        presence::fleet_online(&s.db, &slug, q.hours.unwrap_or(24)).await?,
     ))
 }
 

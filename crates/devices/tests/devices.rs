@@ -552,6 +552,38 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "active");
 
+    // Their fleet's online history counts the approved device; another team's is not theirs.
+    let (status, body) = call_as(
+        &app,
+        Method::GET,
+        "/projects/sl/fleet/online?hours=24",
+        &maya,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["joined"], 1);
+    assert_eq!(body["step"], 1800);
+    assert!(body["points"].as_array().unwrap().len() >= 48, "{body}");
+    let (status, _) = call_as(
+        &app,
+        Method::GET,
+        "/projects/wt/fleet/online",
+        &maya,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call_as(
+        &app,
+        Method::GET,
+        "/projects/sl/fleet/online?hours=9000",
+        &maya,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
     // Another team's device: not found, whether named under their project or its own.
     for (method, path) in [
         (Method::GET, format!("/projects/sl/devices/{theirs}")),

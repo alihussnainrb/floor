@@ -18,7 +18,7 @@ import { errorMessage, type JobState, type QueueStats } from '@/lib/api'
 import { describeCron } from '@/lib/cron'
 import { useDeleteJob, useJobs, useProjects, usePutCron, useRetryJob } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { formatWhen } from '@/lib/utils'
+import { formatWhen, timeZoneName } from '@/lib/utils'
 
 const STATES: { value: JobState; label: string }[] = [
   { value: 'failed', label: 'Failed' },
@@ -172,7 +172,7 @@ export function NewCronDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const project = scoped ?? chosen
   const [name, setName] = useState('')
   const [schedule, setSchedule] = useState('*/5 * * * *')
-  const [timezone, setTimezone] = useState('Asia/Karachi')
+  const [timezone, setTimezone] = useState(timeZoneName)
   const [queue, setQueue] = useState('')
   const [payload, setPayload] = useState('{}')
 
@@ -192,7 +192,7 @@ export function NewCronDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       setProject('')
       setName('')
       setSchedule('*/5 * * * *')
-      setTimezone('Asia/Karachi')
+      setTimezone(timeZoneName())
       setQueue('')
       setPayload('{}')
       put.reset()

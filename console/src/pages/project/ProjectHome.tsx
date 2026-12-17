@@ -1,10 +1,28 @@
+import { useQuery } from '@tanstack/react-query'
+import {
+  BellIcon,
+  MapIcon,
+  MessageSquareIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+  RocketIcon,
+  UserPlusIcon,
+  WifiOffIcon,
+  type LucideIcon,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type * as React from 'react'
 import { Link } from 'react-router'
 
+import { AreaChart } from '@/components/charts/AreaChart'
+import { site } from '@/components/devices/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { ProjectDot } from '@/components/layout/ScopeSwitcher'
 import { Button } from '@/components/ui/button'
-import type { Device } from '@/lib/api'
+import { Card } from '@/components/ui/card'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { type Device, type Release, api, errorMessage } from '@/lib/api'
 import { projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
 import {
@@ -12,13 +30,17 @@ import {
   useCameras,
   useDeployments,
   useDevices,
+  useFleetOnline,
+  useMessageStats,
   useMessages,
   useMessaging,
+  useProjectData,
   useReleases,
   useRepos,
+  useRolloutAction,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { cn, formatDate, formatWhen } from '@/lib/utils'
+import { cn, formatAgo, formatBytes, formatDate, formatDateTime, formatTime } from '@/lib/utils'
 
 /** One cell of the stats strip: a label, a number and its unit, and a line under it. */
 function Stat({
@@ -165,7 +187,212 @@ interface Need {
   sub?: React.ReactNode
   to: string
   action: string
-  urgent?: boolean
+  icon: LucideIcon
+  tone: 'warning' | 'danger' | 'muted'
+}
+
+const chipTone: Record<Need['tone'], string> = {
+  warning: 'bg-warning-bg text-warning',
+  danger: 'bg-destructive-bg text-destructive',
+  muted: 'bg-muted text-muted-foreground',
+}
+
+/** What needs someone, in one panel: an icon chip, what it is, and the one thing to do. */
+function NeedsYou({ needs, slug }: { needs: Need[]; slug: string }) {
+  return (
+    <Card aria-labelledby="ph-needs" className="overflow-hidden">
+      <div className="flex min-h-12 items-center justify-between gap-3 border-b border-divider px-4">
+        <h2 id="ph-needs" className="m-0 flex items-center gap-2 text-[14px] font-medium text-heading">
+          Needs you <span className="rounded-full bg-muted px-1.5 text-[12px] font-normal text-muted-foreground tabular-nums">{needs.length}</span>
+        </h2>
+        <Link to={paths.alerts(slug)} className="text-[12.5px] text-muted-foreground no-underline hover:text-ink">
+          Alerts
+        </Link>
+      </div>
+      <ul className="m-0 list-none p-0">
+        {needs.map((n) => {
+          const Icon = n.icon
+          return (
+            <li key={n.key} className="flex items-center gap-3 border-divider px-4 py-3 [&:not(:last-child)]:border-b">
+              <span aria-hidden="true" className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', chipTone[n.tone])}>
+                <Icon className="size-4" />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-heading">{n.text}</span>
+                {n.sub ? <span className="truncate text-[12.5px] text-muted-foreground">{n.sub}</span> : null}
+              </span>
+              <Button asChild size="sm" variant="secondary">
+                <Link to={n.to} className="no-underline">
+                  {n.action}
+                </Link>
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+    </Card>
+  )
+}
+
+const RANGES = [
+  { value: '24', label: '24 h', long: 'Last 24 hours' },
+  { value: '168', label: '7 d', long: 'Last 7 days' },
+  { value: '720', label: '30 d', long: 'Last 30 days' },
+]
+
+/** Devices online over time, from their connects and drops, against how many have joined. */
+function OnlineChart({ slug }: { slug: string }) {
+  const [hours, setHours] = useState('24')
+  const q = useFleetOnline(slug, Number(hours))
+  const range = RANGES.find((r) => r.value === hours) ?? RANGES[0]
+  const step = q.data?.step ?? 1800
+  const describe = (sec: number) =>
+    sec % 3600 === 0 ? `${sec / 3600} ${sec === 3600 ? 'hour' : 'hours'}` : sec < 3600 ? `${sec / 60} minutes` : `${Math.round((sec / 3600) * 10) / 10} hours`
+  const now = q.data?.points.at(-1)?.online
+  const low = q.data?.lowest
+  const sameDay = (t: number) => new Date(t * 1000).toDateString() === new Date().toDateString()
+  return (
+    <Card aria-labelledby="ph-online" className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-2.5">
+        <div className="flex flex-col">
+          <h2 id="ph-online" className="m-0 text-[14px] font-medium text-heading">
+            Devices online
+          </h2>
+          <span className="text-[12.5px] text-muted-foreground">
+            {range.long}, every {describe(step)}
+          </span>
+        </div>
+        <ToggleGroup type="single" variant="segment" size="sm" aria-label="Time range" value={hours} onValueChange={(v) => v && setHours(v)}>
+          {RANGES.map((r) => (
+            <ToggleGroupItem key={r.value} value={r.value}>
+              {r.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </div>
+      <div className="flex flex-col gap-3 px-4 pt-4 pb-3">
+        {q.error ? (
+          <p className="m-0 text-destructive">{errorMessage(q.error)}</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+              <span className="flex items-baseline gap-2">
+                <span className="text-[28px] leading-none font-semibold tracking-[-0.02em] text-ink tabular-nums">{now ?? '–'}</span>
+                <span className="text-muted-foreground">online now</span>
+              </span>
+              {low && q.data && low.online < (now ?? 0) ? (
+                <span className="text-muted-foreground">
+                  Lowest {low.online} at {sameDay(Date.parse(low.at) / 1000) ? formatTime(low.at) : formatDateTime(low.at)}
+                </span>
+              ) : null}
+            </div>
+            <AreaChart
+              label={`Devices online, ${range.long.toLowerCase()}`}
+              points={(q.data?.points ?? []).map((p) => ({ t: Date.parse(p.at) / 1000, v: p.online }))}
+              limit={q.data?.joined}
+              limitLabel={q.data ? `${q.data.joined} joined` : undefined}
+              formatTime={(t, where) => {
+                const iso = new Date(t * 1000).toISOString()
+                if (where === 'axis') return Number(hours) > 24 ? formatDate(iso).replace(/ \d{4}$/, '') : formatTime(iso)
+                return sameDay(t) ? `${formatTime(iso)} today` : formatDateTime(iso)
+              }}
+              formatValue={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))}
+            />
+          </>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+/** The release rolling out now, with the one control that matters while it does. */
+function RollingOut({ release }: { release: Release }) {
+  const action = useRolloutAction()
+  const r = release.rollout!
+  const pct = r.total ? Math.round((r.installed / r.total) * 100) : 0
+  const paused = r.state === 'paused'
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[12px] font-medium text-faint">{paused ? 'Paused' : 'Rolling out'}</span>
+        <Link to={paths.releases(release.project)} className="text-[12px] text-muted-foreground no-underline hover:text-ink">
+          Releases
+        </Link>
+      </div>
+      <div className="overflow-hidden rounded-xl border border-border">
+        <Link to={paths.release(release.project, release.id)} className="flex flex-col gap-2 px-3.5 pt-3 pb-3 text-foreground no-underline hover:bg-inner">
+          <span className="flex items-center justify-between gap-2">
+            <span className="truncate font-mono text-[13px] text-heading">
+              {release.version} to {release.target}
+            </span>
+            <span className="text-[12.5px] text-muted-foreground tabular-nums">{pct}%</span>
+          </span>
+          <span aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-muted">
+            <span className={cn('block h-full rounded-full', paused ? 'bg-warning' : 'bg-success')} style={{ width: `${pct}%` }} />
+          </span>
+          <span className="text-[12.5px] text-muted-foreground">
+            {r.installed} of {r.total} updated · {r.failed} failed
+            {paused && r.paused_reason ? ` · ${r.paused_reason}` : ''}
+          </span>
+        </Link>
+        <div className="flex flex-col gap-2 border-t border-divider bg-inner px-3.5 py-3">
+          <span className="text-[12.5px] text-muted-foreground">Stops by itself above {r.fail_percent}% errors</span>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="self-start"
+            disabled={action.isPending}
+            onClick={() => action.mutate({ slug: release.project, id: release.id, action: paused ? 'resume' : 'pause' })}
+          >
+            {paused ? <PlayIcon /> : <PauseIcon />}
+            {paused ? 'Continue' : 'Pause'}
+          </Button>
+          {action.error ? <span role="alert" className="text-[12.5px] text-destructive">{errorMessage(action.error)}</span> : null}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** What the project keeps and sends, as they stand now. */
+function Usage({ slug }: { slug: string }) {
+  const { db } = useProjectData(slug)
+  // This project's own files (a super admin's useBlobStore is Floor-wide).
+  const blobs = useQuery({ queryKey: ['blobs', 'scoped', slug], queryFn: () => api.projectBlobStore(slug), refetchInterval: 60_000 })
+  const files = blobs.data?.prefixes.find((p) => p.project === slug)
+  const stats = useMessageStats(slug)
+  const rows: { label: string; value: string | null; to: string }[] = [
+    {
+      label: 'Messages sent',
+      value: stats.data ? (stats.data.sent + stats.data.delivered + stats.data.read).toLocaleString('en-GB') : null,
+      to: paths.messageLog(slug),
+    },
+    {
+      label: 'Files',
+      value: !blobs.data
+        ? null
+        : !blobs.data.configured
+          ? 'Not set up'
+          : !blobs.data.reachable
+            ? "Can't reach storage"
+            : files?.bytes != null
+              ? `${formatBytes(files.bytes)} · ${(files.objects ?? 0).toLocaleString('en-GB')} files`
+              : 'Not counted yet',
+      to: paths.files(slug),
+    },
+    { label: 'Database', value: db.data?.size_bytes != null ? formatBytes(db.data.size_bytes) : db.data === null ? 'None yet' : null, to: paths.database(slug) },
+  ]
+  return (
+    <div className="flex flex-col">
+      <span className="mb-1.5 text-[12px] font-medium text-faint">Usage</span>
+      {rows.map((r) => (
+        <Link key={r.label} to={r.to} className="-mx-2 flex min-h-9 items-center justify-between gap-3 rounded-md px-2 text-foreground no-underline hover:bg-muted">
+          <span className="text-heading">{r.label}</span>
+          <span className="truncate text-muted-foreground tabular-nums">{r.value ?? '–'}</span>
+        </Link>
+      ))}
+    </div>
+  )
 }
 
 const toneColor: Record<Happening['tone'], string> = {
@@ -178,7 +405,7 @@ const toneColor: Record<Happening['tone'], string> = {
 
 /** A project's home: what's live, what just happened, and what needs someone. */
 export function ProjectHome() {
-  const { project, slug = '' } = useScopedProject()
+  const { project, root, slug = '' } = useScopedProject()
   // This project's own lists (its team may read them; super admins too).
   const on = !!slug
   const devices = useDevices(on, slug)
@@ -262,31 +489,49 @@ export function ProjectHome() {
       text: pending.length === 1 ? 'A device is waiting to join' : `${pending.length} devices are waiting to join`,
       sub: 'Check the code each one shows before you let it in.',
       to: paths.devices(slug),
-      action: 'Look',
-      urgent: true,
+      action: 'Review',
+      icon: UserPlusIcon,
+      tone: 'warning',
     })
-  for (const a of mine.alerts) needs.push({ key: a.id, text: a.summary, sub: a.rule, to: paths.alerts(slug), action: 'Look', urgent: true })
+  for (const a of mine.alerts)
+    needs.push({ key: a.id, text: a.summary, sub: `Rule: ${a.rule} · since ${formatTime(a.fired_at ?? a.started_at)}`, to: paths.alerts(slug), action: 'Look', icon: BellIcon, tone: 'danger' })
   for (const d of offline.slice(0, 3))
     needs.push({
       key: d.id,
       text: `${d.name || d.hardware_id} is offline`,
-      sub: d.last_seen_at ? `Last seen ${formatWhen(d.last_seen_at)}` : 'Never connected',
+      sub: d.last_seen_at ? `Last seen ${formatAgo(d.last_seen_at)}${site(d) ? ` in ${site(d)}` : ''}` : 'Never connected',
       to: paths.device(slug, d.id),
       action: 'Look',
+      icon: WifiOffIcon,
+      tone: 'muted',
     })
   const lastProd = mine.deploys.find((d) => d.environment === 'production' && d.status !== 'removed')
-  if (lastProd?.status === 'failed')
-    needs.push({ key: 'deploy', text: `The last deploy of ${lastProd.target} failed`, sub: lastProd.error ?? undefined, to: paths.deploy(slug, lastProd.id), action: 'See why' })
+  // Each target's newest production deploy: one that failed needs someone (its last good one serves).
+  const failedTargets = [...new Set(mine.deploys.map((d) => d.target))]
+    .map((t) => mine.deploys.find((d) => d.target === t && d.environment === 'production' && d.status !== 'removed'))
+    .filter((d) => d?.status === 'failed')
+  for (const d of failedTargets)
+    needs.push({
+      key: `deploy-${d!.target}`,
+      text: `The last deploy of ${d!.target} failed`,
+      sub: [d!.commit.slice(0, 7), d!.error].filter(Boolean).join(' · ') || undefined,
+      to: paths.deploy(slug, d!.id),
+      action: 'See why',
+      icon: RocketIcon,
+      tone: 'danger',
+    })
   for (const r of mine.releases.filter((x) => x.rollout?.state === 'paused'))
     needs.push({
       key: r.id,
       text: `${r.target} ${r.version} is paused`,
       sub: r.rollout?.paused_reason ?? `On ${r.rollout?.installed} of ${r.rollout?.total} devices`,
       to: paths.release(slug, r.id),
-      action: 'Continue',
+      action: 'Look',
+      icon: PauseIcon,
+      tone: 'warning',
     })
   for (const p of troubled)
-    needs.push({ key: p.id, text: `${p.name} failed its last test`, sub: p.check_error ?? undefined, to: paths.providers(slug), action: 'Look' })
+    needs.push({ key: p.id, text: `${p.name} failed its last test`, sub: p.check_error ?? undefined, to: paths.providers(slug), action: 'Look', icon: MessageSquareIcon, tone: 'danger' })
 
   const total = mine.devices.length
   const summary = [
@@ -295,30 +540,34 @@ export function ProjectHome() {
       ? 'Everything is running.'
       : `${needs.length} ${needs.length === 1 ? 'thing needs' : 'things need'} you.`,
   ].join(' ')
-  const urgent = needs.filter((n) => n.urgent)
-  const rest = needs.filter((n) => !n.urgent)
+  const rolling = mine.releases.find((r) => r.rollout && (r.rollout.state === 'rolling' || r.rollout.state === 'paused'))
 
   return (
     <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-7">
-        <PageHeader title={project ? (project.parent ? `${project.name} · ${project.environment}` : project.name) : slug} description={summary} />
+        <PageHeader
+          leading={<ProjectDot slug={root?.slug ?? slug} color={root?.color ?? project?.color} size={40} square />}
+          title={project ? (project.parent ? `${project.name} · ${project.environment}` : project.name) : slug}
+          description={summary}
+          actions={
+            <>
+              <Button variant="secondary" asChild>
+                <Link to={paths.map(slug)} className="no-underline">
+                  <MapIcon />
+                  Open map
+                </Link>
+              </Button>
+              <Button asChild>
+                <Link to={`${paths.devices(slug)}?add=1`} className="no-underline">
+                  <PlusIcon />
+                  Add devices
+                </Link>
+              </Button>
+            </>
+          }
+        />
 
-        {urgent.map((n) => (
-          <div key={n.key} className="flex flex-wrap items-center gap-3 rounded-xl border border-warning-border bg-warning-bg py-1.5 pr-1.5 pl-4">
-            <span aria-hidden="true" className="flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-warning">
-              <span className="size-1.5 rounded-full bg-warning" />
-            </span>
-            <span className="flex min-w-0 flex-[1_1_220px] flex-col py-1.5">
-              <span className="font-medium text-ink">{n.text}</span>
-              {n.sub ? <span className="text-[12.5px] text-warning-ink">{n.sub}</span> : null}
-            </span>
-            <Button asChild size="sm" variant="secondary">
-              <Link to={n.to} className="no-underline">
-                {n.action}
-              </Link>
-            </Button>
-          </div>
-        ))}
+        {needs.length ? <NeedsYou needs={needs} slug={slug} /> : null}
 
         <section aria-label="Live now" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
           <Stat
@@ -355,10 +604,12 @@ export function ProjectHome() {
             label="Deploys"
             value={mine.deploys.length}
             unit={mine.deploys.length === 1 ? 'deploy' : 'deploys'}
-            foot={lastProd ? `Last ${formatWhen(lastProd.ready_at ?? lastProd.created_at)}` : mine.repo ? 'Waiting for a push' : 'No repository linked'}
-            footTone={lastProd?.status === 'failed' ? 'danger' : 'muted'}
+            foot={lastProd ? `Last ${formatAgo(lastProd.ready_at ?? lastProd.created_at)}` : mine.repo ? 'Waiting for a push' : 'No repository linked'}
+            footTone={failedTargets.length ? 'danger' : 'muted'}
           />
         </section>
+
+        {active.length ? <OnlineChart slug={slug} /> : null}
 
         {total ? <FleetStrip slug={slug} devices={mine.devices} /> : null}
 
@@ -388,7 +639,7 @@ export function ProjectHome() {
                     />
                     <span className="min-w-0 truncate text-heading">{h.text}</span>
                     {h.sub ? <span className="hidden min-w-0 truncate font-mono text-[12px] text-faint md:inline">{h.sub}</span> : null}
-                    <span className="ml-auto shrink-0 text-[12.5px] text-faint">{formatWhen(h.at)}</span>
+                    <span className="ml-auto shrink-0 text-[12.5px] text-faint tabular-nums">{formatAgo(h.at, true)}</span>
                   </Link>
                 </li>
               ))}
@@ -402,8 +653,8 @@ export function ProjectHome() {
           <span className="mb-1.5 text-[12px] font-medium text-faint">Properties</span>
           <Prop label="Status">
             <span className="flex items-center gap-2">
-              <span aria-hidden="true" className={cn('size-[7px] rounded-full', mine.alerts.length || lastProd?.status === 'failed' ? 'bg-destructive' : pending.length || offline.length ? 'bg-warning' : 'bg-success')} />
-              {mine.alerts.length || lastProd?.status === 'failed' ? 'Needs attention' : pending.length || offline.length ? 'Waiting on you' : 'Healthy'}
+              <span aria-hidden="true" className={cn('size-[7px] shrink-0 rounded-full', mine.alerts.length || failedTargets.length ? 'bg-destructive' : pending.length || offline.length ? 'bg-warning' : 'bg-success')} />
+              {mine.alerts.length || failedTargets.length ? 'Needs attention' : pending.length || offline.length ? 'Waiting on you' : 'Healthy'}
             </span>
           </Prop>
           <Prop label="Environment">{project?.environment ?? 'production'}</Prop>
@@ -432,17 +683,10 @@ export function ProjectHome() {
           </Prop>
           {project ? <Prop label="Created">{formatDate(project.created_at)}</Prop> : null}
         </div>
-        {rest.length ? (
-          <div className="flex flex-col gap-1 border-t border-divider pt-5">
-            <span className="mb-1 text-[12px] font-medium text-faint">Also needs you</span>
-            {rest.map((n) => (
-              <Link key={n.key} to={n.to} className="-mx-2 flex flex-col gap-0.5 rounded-md px-2 py-1.5 no-underline hover:bg-muted">
-                <span className="text-heading">{n.text}</span>
-                {n.sub ? <span className="truncate text-[12.5px] text-muted-foreground">{n.sub}</span> : null}
-              </Link>
-            ))}
-          </div>
-        ) : null}
+        {rolling ? <div className="border-t border-divider pt-5"><RollingOut release={rolling} /></div> : null}
+        <div className="border-t border-divider pt-5">
+          <Usage slug={slug} />
+        </div>
       </aside>
     </div>
   )

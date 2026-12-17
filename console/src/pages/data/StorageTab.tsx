@@ -36,7 +36,7 @@ import {
   useSuperAdmin,
 } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { formatBytes, formatWhen } from '@/lib/utils'
+import { formatBytes, formatWhen, timeZoneName } from '@/lib/utils'
 
 /** R2 charges $0.015 per GB-month after the first 10 GB. */
 function r2Cost(bytes: number) {
@@ -342,7 +342,7 @@ function CronCard() {
                 </TableCell>
                 <TableCell>
                   {c.enabled ? describeCron(c.schedule) : 'Paused'}
-                  {c.enabled && c.timezone !== 'Asia/Karachi' ? (
+                  {c.enabled && c.timezone !== timeZoneName() ? (
                     <div className="text-muted-foreground">{c.timezone}</div>
                   ) : null}
                 </TableCell>

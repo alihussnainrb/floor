@@ -1052,6 +1052,18 @@ export interface ConnectionHistory {
   drops: number
 }
 
+/** How many of a project's devices were online over a window (the home's chart). */
+export interface FleetOnline {
+  from: string
+  to: string
+  /** Seconds between points. */
+  step: number
+  points: { at: string; online: number }[]
+  /** Approved devices now. */
+  joined: number
+  lowest: { at: string; online: number } | null
+}
+
 export interface UpdateDevice {
   name?: string
   kind?: string
@@ -1798,6 +1810,7 @@ export const api = {
     request<DeviceCommand[]>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`),
   sendCommand: (slug: string, hw: string, body: SendCommand) =>
     request<DeviceCommand>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`, body),
+  fleetOnline: (slug: string, hours = 24) => request<FleetOnline>('GET', `/v1/projects/${enc(slug)}/fleet/online?hours=${hours}`),
   deviceConnection: (slug: string, id: string, hours = 24) =>
     request<ConnectionHistory>('GET', `${deviceUrl(slug, id)}/connection?hours=${hours}`),
   updateDevice: (slug: string, id: string, body: UpdateDevice) =>
