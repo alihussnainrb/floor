@@ -267,14 +267,7 @@ export function App() {
               </Titled>
             }
           />
-          <Route
-            path="watch/alerts"
-            element={
-              <Titled title="Alerts" description="Who hears about it when something goes wrong.">
-                <AlertsTab />
-              </Titled>
-            }
-          />
+          <Route path="watch/alerts" element={<AlertsTab />} />
           <Route
             path="audit"
             element={
@@ -352,14 +345,7 @@ export function App() {
               </Titled>
             }
           />
-          <Route
-            path="watch/alerts"
-            element={
-              <Titled title="Alerts" description="Who hears about it when this project goes wrong.">
-                <AlertsTab />
-              </Titled>
-            }
-          />
+          <Route path="watch/alerts" element={<AlertsTab />} />
           <Route path="watch/rules" element={<Rules />} />
           <Route path="watch/rules/:name" element={<Rules />} />
           <Route path="settings" element={<Settings />} />
