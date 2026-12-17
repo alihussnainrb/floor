@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { PlusIcon } from 'lucide-react'
+import { CpuIcon, DatabaseIcon, EllipsisIcon, FolderIcon, GitBranchIcon, KeyRoundIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
 import { Link } from 'react-router'
@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import {
   Dialog,
   DialogContent,
@@ -24,7 +25,7 @@ import { api, type Deployment, errorMessage, type LinkedRepo, type Project } fro
 import { paths } from '@/lib/paths'
 import { useCreateEnvironment, useDeleteProject, useEnvironmentDeploys, useLinkRepo } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { cn, formatWhen } from '@/lib/utils'
+import { formatWhen } from '@/lib/utils'
 
 const NAME = /^[a-z][a-z0-9-]{0,19}$/
 
@@ -232,6 +233,15 @@ function BranchDialog({
   )
 }
 
+function Item({ k, children }: { k: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <dt className="text-[13px] text-muted-foreground">{k}</dt>
+      <dd className="m-0 min-w-0 truncate text-[14px] text-ink">{children}</dd>
+    </div>
+  )
+}
+
 function EnvCard({
   env,
   repo,
@@ -247,57 +257,71 @@ function EnvCard({
 }) {
   const prod = env.environment === 'production'
   return (
-    <Card
-      aria-labelledby={`env-${env.slug}`}
-      className={cn('flex flex-col gap-3.5 p-5', !prod && 'border-warning-border')}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <Card aria-labelledby={`env-${env.slug}`} className="gap-0 overflow-hidden p-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
         <span className="flex flex-wrap items-center gap-2.5">
-          <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: prod ? 'var(--success)' : 'var(--warning)' }} />
-          <h2 id={`env-${env.slug}`} className="m-0 text-[17px] font-medium text-ink">
-            {envName(env.environment)}
+          <span aria-hidden="true" className="size-2 rounded-full" style={{ background: live ? 'var(--success)' : 'var(--faint)' }} />
+          <h2 id={`env-${env.slug}`} className="m-0 font-mono text-[15px] font-medium text-heading">
+            {env.environment}
           </h2>
-          {live ? (
-            <Badge tone="success">
-              Live · {live.commit.slice(0, 7)}, {formatWhen(live.ready_at ?? live.created_at)}
-            </Badge>
-          ) : (
-            <Badge tone="neutral">Nothing deployed yet</Badge>
-          )}
+          {!live ? <Badge tone="neutral">Nothing deployed yet</Badge> : null}
         </span>
-        <span className="flex flex-wrap gap-2">
+        <span className="flex flex-wrap items-center gap-1">
           {!prod ? (
-            <Button size="sm" variant="secondary" asChild>
+            <Button size="sm" variant="ghost" asChild>
               <Link to={paths.project(env.slug)} className="no-underline">
                 Open it
               </Link>
             </Button>
           ) : null}
-          <Button size="sm" variant="secondary" onClick={onBranch}>
-            {repo ? 'Change branch' : 'Link a branch'}
-          </Button>
-          {onDelete ? (
-            <Button size="sm" variant="danger-outline" onClick={onDelete}>
-              Delete
-            </Button>
-          ) : null}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label={`More for ${envName(env.environment)}`}>
+                <EllipsisIcon className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={onBranch}>{repo ? 'Change branch' : 'Link a branch'}</DropdownMenuItem>
+              {onDelete ? (
+                <DropdownMenuItem tone="danger" onSelect={onDelete}>
+                  Delete the environment
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </span>
       </div>
-      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-3 text-[14px]">
-        <div className="flex flex-col gap-0.5">
-          <dt className="font-medium text-muted-foreground">Deploys from</dt>
-          <dd className="m-0 font-mono text-heading">{repo ? repo.production_branch : 'No branch linked'}</dd>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <dt className="font-medium text-muted-foreground">Address</dt>
-          <dd className="m-0 break-all text-heading">{env.hostnames[0] ?? 'None yet'}</dd>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <dt className="font-medium text-muted-foreground">Its data</dt>
-          <dd className="m-0 text-heading">
-            Devices <span className="font-mono text-xs">{env.slug}/…</span> · files <span className="font-mono text-xs">{env.slug}/</span>
-          </dd>
-        </div>
+      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-x-6 gap-y-4 px-5 py-4">
+        <Item k="Deploys from">
+          {repo ? (
+            <span className="flex items-center gap-1.5 font-mono text-[13.5px]">
+              <GitBranchIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              {repo.production_branch}
+            </span>
+          ) : (
+            <button type="button" onClick={onBranch} className="cursor-pointer border-0 bg-transparent p-0 text-[14px] text-ink hover:underline">
+              Link a branch
+            </button>
+          )}
+        </Item>
+        <Item k="Address">
+          <span className="font-mono text-[13.5px]">{env.hostnames[0] ?? 'None yet'}</span>
+        </Item>
+        <Item k="Database">
+          <span className="font-mono text-[13.5px]">{env.slug}</span> and its cache
+        </Item>
+        <Item k="Devices and files">
+          <span className="font-mono text-[13.5px]">{env.slug}/</span>
+        </Item>
+        <Item k="Last deploy">
+          {live ? (
+            <>
+              <span className="font-mono text-[13.5px]">{live.commit.slice(0, 7)}</span> · {formatWhen(live.ready_at ?? live.created_at)}
+            </>
+          ) : (
+            'None yet'
+          )}
+        </Item>
       </dl>
     </Card>
   )
@@ -320,7 +344,7 @@ export function Environments() {
       .sort((a, b) => (b.ready_at ?? b.created_at).localeCompare(a.ready_at ?? a.created_at))[0]
 
   return (
-    <>
+    <div className="flex flex-col gap-6">
       <PageHeader
         title="Environments"
         description="Each one deploys from its own branch and keeps its own data. Pull requests don't deploy."
@@ -331,6 +355,8 @@ export function Environments() {
           </Button>
         }
       />
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
       {environments.map((e) => (
         <EnvCard
           key={e.slug}
@@ -341,10 +367,38 @@ export function Environments() {
           onDelete={e.parent ? () => setDeleting(e) : undefined}
         />
       ))}
-      <p className="m-0 text-[14px] text-muted-foreground">
-        An environment uses the server&apos;s memory only for what it runs: its apps. Delete
-        one you don&apos;t need.
-      </p>
+      </div>
+      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <section className="flex flex-col gap-3">
+          <h3 className="m-0 text-[12px] font-medium text-faint">What each one gets</h3>
+          {[
+            [DatabaseIcon, 'Its own database and cache', 'Empty at first'],
+            [FolderIcon, 'Its own files', 'Nothing shared with production'],
+            [CpuIcon, 'Its own devices', "A test gateway can't join production"],
+            [KeyRoundIcon, 'Its own secrets', 'So a test never uses a real key'],
+          ].map(([Icon, t, n]) => {
+            const I = Icon as typeof DatabaseIcon
+            return (
+              <div key={t as string} className="flex items-start gap-3">
+                <I className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-ink">{t as string}</span>
+                  <span className="text-[13px] text-faint">{n as string}</span>
+                </span>
+              </div>
+            )
+          })}
+        </section>
+        <section className="flex flex-col gap-2">
+          <h3 className="m-0 text-[12px] font-medium text-faint">Variables</h3>
+          <span className="text-[13.5px] text-muted-foreground">A new environment can copy production&apos;s variables, but never its secrets.</span>
+        </section>
+        <section className="flex flex-col gap-2">
+          <h3 className="m-0 text-[12px] font-medium text-faint">Cost</h3>
+          <span className="text-[13.5px] text-muted-foreground">An environment uses the server&apos;s memory only for what it runs: its apps. Delete one you don&apos;t need.</span>
+        </section>
+      </aside>
+      </div>
       <AddDialog root={root} repo={repoOf(root.slug)} open={adding} onOpenChange={setAdding} />
       {branching ? (
         <BranchDialog
@@ -364,6 +418,6 @@ export function Environments() {
         typeToConfirm={deleting?.slug}
         onConfirm={() => (deleting ? remove.mutateAsync(deleting.slug) : Promise.resolve())}
       />
-    </>
+    </div>
   )
 }
