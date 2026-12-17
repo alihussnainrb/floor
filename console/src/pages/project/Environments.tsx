@@ -12,14 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
 import { api, type Deployment, errorMessage, type LinkedRepo, type Project } from '@/lib/api'
 import { paths } from '@/lib/paths'
@@ -39,17 +32,7 @@ function ErrorLine({ error }: { error: unknown }) {
 }
 
 /** Name, branch, and whether to start from production's variables. */
-function AddDialog({
-  root,
-  repo,
-  open,
-  onOpenChange,
-}: {
-  root: Project
-  repo: LinkedRepo | undefined
-  open: boolean
-  onOpenChange: (o: boolean) => void
-}) {
+function AddDialog({ root, repo, open, onOpenChange }: { root: Project; repo: LinkedRepo | undefined; open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient()
   const create = useCreateEnvironment(root.slug)
   const link = useLinkRepo()
@@ -132,8 +115,7 @@ function AddDialog({
           </div>
           {!repo ? (
             <p className="m-0 text-[14px] text-subtle">
-              {root.name} has no repository yet, so this environment won&apos;t deploy from a branch until you link one in its
-              settings.
+              {root.name} has no repository yet, so this environment won&apos;t deploy from a branch until you link one in its settings.
             </p>
           ) : null}
           <div className="flex flex-col gap-2">
@@ -356,48 +338,50 @@ export function Environments() {
         }
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
-      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-      {environments.map((e) => (
-        <EnvCard
-          key={e.slug}
-          env={e}
-          repo={repoOf(e.slug)}
-          live={liveOf(e.slug)}
-          onBranch={() => setBranching(e)}
-          onDelete={e.parent ? () => setDeleting(e) : undefined}
-        />
-      ))}
-      </div>
-      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
-        <section className="flex flex-col gap-3">
-          <h3 className="m-0 text-[12px] font-medium text-faint">What each one gets</h3>
-          {[
-            [DatabaseIcon, 'Its own database and cache', 'Empty at first'],
-            [FolderIcon, 'Its own files', 'Nothing shared with production'],
-            [CpuIcon, 'Its own devices', "A test gateway can't join production"],
-            [KeyRoundIcon, 'Its own secrets', 'So a test never uses a real key'],
-          ].map(([Icon, t, n]) => {
-            const I = Icon as typeof DatabaseIcon
-            return (
-              <div key={t as string} className="flex items-start gap-3">
-                <I className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="flex flex-col gap-0.5">
-                  <span className="text-ink">{t as string}</span>
-                  <span className="text-[13px] text-faint">{n as string}</span>
-                </span>
-              </div>
-            )
-          })}
-        </section>
-        <section className="flex flex-col gap-2">
-          <h3 className="m-0 text-[12px] font-medium text-faint">Variables</h3>
-          <span className="text-[13.5px] text-muted-foreground">A new environment can copy production&apos;s variables, but never its secrets.</span>
-        </section>
-        <section className="flex flex-col gap-2">
-          <h3 className="m-0 text-[12px] font-medium text-faint">Cost</h3>
-          <span className="text-[13.5px] text-muted-foreground">An environment uses the server&apos;s memory only for what it runs: its apps. Delete one you don&apos;t need.</span>
-        </section>
-      </aside>
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+          {environments.map((e) => (
+            <EnvCard
+              key={e.slug}
+              env={e}
+              repo={repoOf(e.slug)}
+              live={liveOf(e.slug)}
+              onBranch={() => setBranching(e)}
+              onDelete={e.parent ? () => setDeleting(e) : undefined}
+            />
+          ))}
+        </div>
+        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+          <section className="flex flex-col gap-3">
+            <h3 className="m-0 text-[12px] font-medium text-faint">What each one gets</h3>
+            {[
+              [DatabaseIcon, 'Its own database and cache', 'Empty at first'],
+              [FolderIcon, 'Its own files', 'Nothing shared with production'],
+              [CpuIcon, 'Its own devices', "A test gateway can't join production"],
+              [KeyRoundIcon, 'Its own secrets', 'So a test never uses a real key'],
+            ].map(([Icon, t, n]) => {
+              const I = Icon as typeof DatabaseIcon
+              return (
+                <div key={t as string} className="flex items-start gap-3">
+                  <I className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-ink">{t as string}</span>
+                    <span className="text-[13px] text-faint">{n as string}</span>
+                  </span>
+                </div>
+              )
+            })}
+          </section>
+          <section className="flex flex-col gap-2">
+            <h3 className="m-0 text-[12px] font-medium text-faint">Variables</h3>
+            <span className="text-[13.5px] text-muted-foreground">A new environment can copy production&apos;s variables, but never its secrets.</span>
+          </section>
+          <section className="flex flex-col gap-2">
+            <h3 className="m-0 text-[12px] font-medium text-faint">Cost</h3>
+            <span className="text-[13.5px] text-muted-foreground">
+              An environment uses the server&apos;s memory only for what it runs: its apps. Delete one you don&apos;t need.
+            </span>
+          </section>
+        </aside>
       </div>
       <AddDialog root={root} repo={repoOf(root.slug)} open={adding} onOpenChange={setAdding} />
       {branching ? (
