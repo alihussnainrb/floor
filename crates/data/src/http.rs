@@ -61,6 +61,24 @@ pub fn operator_router(state: DataState) -> Router {
         .route("/projects/{slug}/caches", get(project_cache_server))
         .route("/projects/{slug}/kv-usage", get(project_kv_usage))
         .route("/projects/{slug}/blob-store", get(project_blob_store))
+        // The console's SQL editor: one statement at a time, as the project's own role.
+        .route("/projects/{slug}/sql/run", post(sql_run))
+        .route("/projects/{slug}/sql/explain", post(sql_explain))
+        .route("/projects/{slug}/sql/pending/{id}/commit", post(sql_commit))
+        .route(
+            "/projects/{slug}/sql/pending/{id}/rollback",
+            post(sql_rollback),
+        )
+        .route("/projects/{slug}/sql/schema", get(sql_schema))
+        .route("/projects/{slug}/sql/history", get(sql_history))
+        .route(
+            "/projects/{slug}/sql/queries",
+            get(list_saved).post(create_saved),
+        )
+        .route(
+            "/projects/{slug}/sql/queries/{id}",
+            axum::routing::put(update_saved).delete(delete_saved),
+        )
         .with_state(state)
 }
 
@@ -587,4 +605,135 @@ async fn test_ingest(
     Json(body): Json<TestIngest>,
 ) -> Result<Json<serde_json::Value>> {
     Ok(Json(ingest::test(&s, &slug, &name, body).await?))
+}
+
+// --- SQL editor -----------------------------------------------------------------------------
+
+/// The audit log's line for a run: what kind, and the start of the statement.
+fn sql_note(slug: &str, action: &str, sql: &str) -> floor_core::AuditNote {
+    let mut short: String = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    if short.chars().count() > 200 {
+        short = short.chars().take(200).collect::<String>() + "…";
+    }
+    floor_core::AuditNote {
+        action: Some(action.into()),
+        project: Some(slug.into()),
+        target: Some(short),
+        ..Default::default()
+    }
+}
+
+async fn sql_run(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Path(slug): Path<String>,
+    Json(body): Json<floor::api::SqlRun>,
+) -> Result<(
+    Extension<floor_core::AuditNote>,
+    Json<floor::api::SqlResult>,
+)> {
+    let action = if body.write { "sql.write" } else { "sql.read" };
+    let r = crate::editor::run(&s, &slug, &p.actor(), &body.sql, body.write).await?;
+    Ok((Extension(sql_note(&slug, action, &body.sql)), Json(r)))
+}
+
+#[derive(Debug, Deserialize)]
+struct SqlText {
+    sql: String,
+}
+
+async fn sql_explain(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Path(slug): Path<String>,
+    Json(body): Json<SqlText>,
+) -> Result<(
+    Extension<floor_core::AuditNote>,
+    Json<floor::api::SqlResult>,
+)> {
+    let r = crate::editor::explain(&s, &slug, &p.actor(), &body.sql).await?;
+    Ok((
+        Extension(sql_note(&slug, "sql.explain", &body.sql)),
+        Json(r),
+    ))
+}
+
+async fn sql_commit(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Path((slug, id)): Path<(String, uuid::Uuid)>,
+) -> Result<Json<floor::api::SqlFinished>> {
+    Ok(Json(
+        crate::editor::finish(&s, &slug, &p.actor(), id, true).await?,
+    ))
+}
+
+async fn sql_rollback(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Path((slug, id)): Path<(String, uuid::Uuid)>,
+) -> Result<Json<floor::api::SqlFinished>> {
+    Ok(Json(
+        crate::editor::finish(&s, &slug, &p.actor(), id, false).await?,
+    ))
+}
+
+async fn sql_schema(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<floor::api::SqlTable>>> {
+    Ok(Json(crate::editor::schema(&s, &slug).await?))
+}
+
+#[derive(Debug, Deserialize)]
+struct HistoryQuery {
+    limit: Option<i64>,
+}
+
+async fn sql_history(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+    Query(q): Query<HistoryQuery>,
+) -> Result<Json<Vec<floor::api::SqlRunRecord>>> {
+    Ok(Json(
+        crate::editor::history(&s, &slug, q.limit.unwrap_or(50)).await?,
+    ))
+}
+
+async fn list_saved(
+    State(s): State<DataState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<floor::api::SavedQuery>>> {
+    Ok(Json(crate::editor::list_saved(&s, &slug).await?))
+}
+
+async fn create_saved(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Path(slug): Path<String>,
+    Json(body): Json<floor::api::PutSavedQuery>,
+) -> Result<(StatusCode, Json<floor::api::SavedQuery>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::editor::create_saved(&s, &slug, &p.actor(), body).await?),
+    ))
+}
+
+async fn update_saved(
+    State(s): State<DataState>,
+    Extension(p): Extension<Principal>,
+    Path((slug, id)): Path<(String, uuid::Uuid)>,
+    Json(body): Json<floor::api::PutSavedQuery>,
+) -> Result<Json<floor::api::SavedQuery>> {
+    Ok(Json(
+        crate::editor::update_saved(&s, &slug, &p.actor(), id, body).await?,
+    ))
+}
+
+async fn delete_saved(
+    State(s): State<DataState>,
+    Path((slug, id)): Path<(String, uuid::Uuid)>,
+) -> Result<StatusCode> {
+    crate::editor::delete_saved(&s, &slug, id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

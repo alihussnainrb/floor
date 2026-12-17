@@ -5448,3 +5448,122 @@ pub struct AuthRoles {
     pub creator_role: String,
     pub default_role: String,
 }
+
+// --- SQL editor (Data > SQL editor) ---------------------------------------------------------
+
+/// One statement to run in a project's database, as its own role.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SqlRun {
+    pub sql: String,
+    /// `false` (the default): a read-only transaction, rolled back. `true`: a transaction that
+    /// waits for [`SqlPending`] to be committed or rolled back.
+    #[serde(default)]
+    pub write: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SqlColumn {
+    pub name: String,
+    /// The Postgres type, e.g. `int4`, `text`, `timestamptz`.
+    #[serde(rename = "type")]
+    pub type_name: String,
+}
+
+/// What a statement gave back. Values are Postgres's own text for them; `null` is SQL NULL.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SqlResult {
+    pub columns: Vec<SqlColumn>,
+    pub rows: Vec<Vec<Option<String>>>,
+    /// Rows the statement returned, beyond those in `rows` when `truncated`.
+    pub row_count: u64,
+    pub truncated: bool,
+    /// Rows an INSERT, UPDATE or DELETE touched.
+    pub rows_affected: u64,
+    pub ms: u64,
+    /// Postgres refused it: nothing changed.
+    pub error: Option<SqlError>,
+    /// A write waiting for a commit.
+    pub pending: Option<SqlPending>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SqlError {
+    pub message: String,
+    /// The SQLSTATE, e.g. `42P01` (no such table), `57014` (stopped by the time limit).
+    pub code: Option<String>,
+    /// Where in the statement, 1-based, when Postgres says.
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SqlPending {
+    pub id: uuid::Uuid,
+    /// It rolls back by itself then.
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// What finishing a write did.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SqlFinished {
+    /// `committed` or `rolled_back`.
+    pub outcome: String,
+    pub rows_affected: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SqlTable {
+    pub schema: String,
+    pub name: String,
+    /// `table`, `view`, `materialized view`, `foreign table` or `partitioned table`.
+    pub kind: String,
+    /// Postgres's estimate (`reltuples`); `null` before the table was ever analyzed.
+    pub rows_estimate: Option<i64>,
+    pub columns: Vec<SqlTableColumn>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SqlTableColumn {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub nullable: bool,
+    pub primary_key: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedQuery {
+    pub id: uuid::Uuid,
+    pub name: String,
+    pub sql: String,
+    pub created_by: String,
+    pub updated_by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PutSavedQuery {
+    pub name: String,
+    pub sql: String,
+}
+
+/// One run, for the editor's history (kept 30 days).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SqlRunRecord {
+    pub id: i64,
+    pub actor: String,
+    pub sql: String,
+    /// `read`, `write` or `explain`.
+    pub mode: String,
+    /// `ok`, `error`, `pending`, `committed`, `rolled_back` or `expired`.
+    pub outcome: String,
+    pub rows: i64,
+    pub ms: i32,
+    pub error: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+}

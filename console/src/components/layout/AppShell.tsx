@@ -180,6 +180,8 @@ export function AppShell() {
   const name = project?.name ?? 'Floor'
   const accent = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
   const column = withAssistant && xl && !folded
+  // Pages that fill the pane edge to edge instead of scrolling in it.
+  const bleed = !!slug && !missing && /\/data\/sql\/?$/.test(pathname)
   const toggleAssistant = useCallback(() => {
     if (xl) setFolded(!folded)
     else setSheet((o) => !o)
@@ -215,7 +217,7 @@ export function AppShell() {
     missing && slug ? (
       <MissingProject slug={slug} />
     ) : (
-      <main className="flex min-w-0 flex-col gap-6">
+      <main className={cn('flex min-w-0 flex-col gap-6', bleed && wide && 'min-h-0 flex-1 gap-0')}>
         {project?.parent ? (
           <p className="m-0 rounded-xl border border-warning-border bg-warning-bg px-4 py-3 text-[14px] text-warning-ink">
             <b className="font-medium">This is {project.environment}.</b> It has its own database, devices, files and secrets.
@@ -253,6 +255,10 @@ export function AppShell() {
           page={tab >= 0 && group ? group.items[tab].label : undefined}
           assistant={assistantButton}
         />
+        {bleed ? (
+          // A tool that fills the pane (the SQL editor) lays itself out and scrolls its parts.
+          <div className="flex min-h-0 flex-1 flex-col">{page}</div>
+        ) : (
         <ScrollArea
           ref={pageScroll}
           className={cn(
@@ -263,6 +269,7 @@ export function AppShell() {
           {/* The page uses the pane's width; only long text and forms cap their own. */}
           <div className="mx-auto w-full max-w-[1320px] px-8 pt-7 pb-14">{page}</div>
         </ScrollArea>
+        )}
       </section>
       {column ? (
         <aside

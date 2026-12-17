@@ -53,6 +53,7 @@ const CUSTOMER_PAGES = new Set([
   '/fleet/cameras',
   '/code/deploys',
   '/data',
+  '/data/sql',
   '/data/files',
   '/data/queues',
   '/auth',
@@ -119,6 +120,7 @@ function allProjectGroups(slug: string, root: string): NavGroup[] {
       icon: DatabaseIcon,
       items: [
         { label: 'Database and key-value', to: paths.database(slug), end: true },
+        { label: 'SQL editor', to: paths.sql(slug) },
         { label: 'Files', to: paths.files(slug) },
         { label: 'Queues and schedules', to: paths.queues(slug) },
       ],

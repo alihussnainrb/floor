@@ -1398,6 +1398,7 @@ dependencies = [
  "floor-core",
  "floor-identity",
  "floor-jobs",
+ "futures-util",
  "getrandom 0.4.3",
  "http-body-util",
  "jiff",

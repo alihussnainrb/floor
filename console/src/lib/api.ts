@@ -1064,6 +1064,49 @@ export interface FleetOnline {
   lowest: { at: string; online: number } | null
 }
 
+/** The SQL editor (Data › SQL editor): what one statement gave back. Values are Postgres's text. */
+export interface SqlResult {
+  columns: { name: string; type: string }[]
+  rows: (string | null)[][]
+  row_count: number
+  truncated: boolean
+  rows_affected: number
+  ms: number
+  error: { message: string; code: string | null; line: number | null; column: number | null } | null
+  /** A write held for a commit, until expires_at. */
+  pending: { id: string; expires_at: string } | null
+}
+
+export interface SqlTable {
+  schema: string
+  name: string
+  kind: string
+  rows_estimate: number | null
+  columns: { name: string; type: string; nullable: boolean; primary_key: boolean }[]
+}
+
+export interface SavedQuery {
+  id: string
+  name: string
+  sql: string
+  created_by: string
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface SqlRunRecord {
+  id: number
+  actor: string
+  sql: string
+  mode: 'read' | 'write' | 'explain'
+  outcome: 'ok' | 'error' | 'pending' | 'committed' | 'rolled_back' | 'expired'
+  rows: number
+  ms: number
+  error: string | null
+  at: string
+}
+
 export interface UpdateDevice {
   name?: string
   kind?: string
@@ -1810,6 +1853,17 @@ export const api = {
     request<DeviceCommand[]>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`),
   sendCommand: (slug: string, hw: string, body: SendCommand) =>
     request<DeviceCommand>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`, body),
+  sqlRun: (slug: string, sql: string, write: boolean) => request<SqlResult>('POST', `/v1/projects/${enc(slug)}/sql/run`, { sql, write }),
+  sqlExplain: (slug: string, sql: string) => request<SqlResult>('POST', `/v1/projects/${enc(slug)}/sql/explain`, { sql }),
+  sqlFinish: (slug: string, id: string, commit: boolean) =>
+    request<{ outcome: string; rows_affected: number }>('POST', `/v1/projects/${enc(slug)}/sql/pending/${enc(id)}/${commit ? 'commit' : 'rollback'}`),
+  sqlSchema: (slug: string) => request<SqlTable[]>('GET', `/v1/projects/${enc(slug)}/sql/schema`),
+  sqlHistory: (slug: string) => request<SqlRunRecord[]>('GET', `/v1/projects/${enc(slug)}/sql/history?limit=100`),
+  savedQueries: (slug: string) => request<SavedQuery[]>('GET', `/v1/projects/${enc(slug)}/sql/queries`),
+  createSavedQuery: (slug: string, name: string, sql: string) => request<SavedQuery>('POST', `/v1/projects/${enc(slug)}/sql/queries`, { name, sql }),
+  updateSavedQuery: (slug: string, id: string, name: string, sql: string) =>
+    request<SavedQuery>('PUT', `/v1/projects/${enc(slug)}/sql/queries/${enc(id)}`, { name, sql }),
+  deleteSavedQuery: (slug: string, id: string) => request<void>('DELETE', `/v1/projects/${enc(slug)}/sql/queries/${enc(id)}`),
   fleetOnline: (slug: string, hours = 24) => request<FleetOnline>('GET', `/v1/projects/${enc(slug)}/fleet/online?hours=${hours}`),
   deviceConnection: (slug: string, id: string, hours = 24) =>
     request<ConnectionHistory>('GET', `${deviceUrl(slug, id)}/connection?hours=${hours}`),

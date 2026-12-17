@@ -13,6 +13,7 @@ pub mod blob;
 pub mod caches;
 pub mod coord;
 pub mod databases;
+pub mod editor;
 pub mod http;
 pub mod ingest;
 pub mod kv;
@@ -51,6 +52,8 @@ pub struct DataState {
     /// Held while a cache user's ACL is written, so the reconciler never puts back a password
     /// that was rotated meanwhile.
     cache_writes: Arc<tokio::sync::Mutex<()>>,
+    /// The SQL editor's writes waiting for a commit.
+    pub(crate) editor: Arc<editor::Editor>,
 }
 
 pub struct DataConfig<'a> {
@@ -113,6 +116,7 @@ impl DataState {
             ingest: Arc::default(),
             cache_keys: Arc::default(),
             cache_writes: Arc::default(),
+            editor: Arc::new(editor::Editor::new()),
         })
     }
 

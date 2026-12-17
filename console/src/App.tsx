@@ -13,6 +13,7 @@ import { useConsoleConfig, useMe, useSuperAdmin } from '@/lib/queries'
 import { inAdmin } from '@/lib/nav'
 import { adminOrigin, appOrigin, onAdminHost, setConsoleConfig } from '@/lib/hosts'
 import { DatabasesTab } from '@/pages/data/DatabasesTab'
+import { SqlEditor } from '@/pages/data/SqlEditor'
 import { FilesTab, JobsTab, QueuesTab } from '@/pages/data/StorageTab'
 import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
 import { DeploysList } from '@/pages/deploys/DeploysList'
@@ -326,6 +327,7 @@ export function App() {
               </Titled>
             }
           />
+          <Route path="data/sql" element={<SqlEditor />} />
           <Route
             path="data/files"
             element={

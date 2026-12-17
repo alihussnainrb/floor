@@ -55,6 +55,7 @@ export const paths = {
   deploys: (slug: string) => `${p(slug)}/code/deploys`,
   deploy: (slug: string, id: string) => `${p(slug)}/code/deploys/${e(id)}`,
   database: (slug: string) => `${p(slug)}/data`,
+  sql: (slug: string) => `${p(slug)}/data/sql`,
   files: (slug: string) => `${p(slug)}/data/files`,
   queues: (slug: string) => `${p(slug)}/data/queues`,
   authUsers: (slug: string) => `${p(slug)}/auth`,

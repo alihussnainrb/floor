@@ -109,8 +109,9 @@ impl Area {
             | "backends" => Area::Deploys,
             "database" | "databases" | "cache" | "caches" | "kv" | "blobs" | "queues" | "jobs"
             | "cron" | "secrets" | "webhooks" | "webhook-deliveries" | "realtime" | "ingest"
-            | "kv-usage" | "blob-store" | "blob-rules" => Area::Data,
+            | "kv-usage" | "blob-store" | "blob-rules" | "sql" => Area::Data,
             "devices"
+            | "fleet"
             | "claim-codes"
             | "releases"
             | "signing-keys"
