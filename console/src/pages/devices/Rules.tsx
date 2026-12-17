@@ -1,8 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BellIcon,
-  CheckIcon,
-  CopyIcon,
   DiamondIcon,
   EllipsisIcon,
   LayersIcon,
@@ -20,6 +18,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useConfirm } from '@/components/Confirm'
 import { lineDiff, secs } from '@/components/devices/typeText'
 import { Toml } from '@/components/code/Toml'
+import { CopyButton } from '@/components/CopyButton'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -158,29 +157,6 @@ function fieldOf(catalog: TelemetryCatalog | undefined, name: string) {
 function typeName(catalog: TelemetryCatalog | undefined, slug?: string) {
   if (!slug) return 'any device'
   return catalog?.types.find((t) => t.slug === slug)?.name ?? slug
-}
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label={copied ? 'Copied' : `Copy ${label}`}
-      title={copied ? 'Copied' : 'Copy'}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 2000)
-        } catch {
-          // clipboard blocked: the text is selectable
-        }
-      }}
-    >
-      {copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
-    </Button>
-  )
 }
 
 // --- a new rule ---------------------------------------------------------------------------------
