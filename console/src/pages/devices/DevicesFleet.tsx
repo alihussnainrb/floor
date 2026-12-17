@@ -168,7 +168,7 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
 const PAGE = 50
 
 /** Offline first (the longest gone at the top), then online, then revoked. */
-function order(a: Device, b: Device) {
+export function deviceOrder(a: Device, b: Device) {
   const rank = (d: Device) => (d.status === 'revoked' ? 2 : d.online ? 1 : 0)
   return rank(a) - rank(b) || (a.last_seen_at ?? '').localeCompare(b.last_seen_at ?? '') || a.hardware_id.localeCompare(b.hardware_id)
 }
@@ -215,7 +215,7 @@ export function DevicesFleet() {
         (status ? d.status === status : d.status === 'active') &&
         (presence === 'all' || (presence === 'online') === d.online),
     )
-    .sort(order)
+    .sort(deviceOrder)
   const pages = Math.max(1, Math.ceil(rows.length / PAGE))
   const at = Math.min(page, pages - 1)
   const shown = rows.slice(at * PAGE, at * PAGE + PAGE)

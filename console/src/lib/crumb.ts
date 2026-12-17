@@ -29,3 +29,41 @@ export function usePaneCrumbValue() {
     () => current,
   )
 }
+
+// Steps through the list the page came from ("3 of 298" with up/down), shown at the right of the
+// pane header. A row page sets it with `usePaneStepper`; it clears when the page goes.
+
+export interface PaneStepper {
+  index: number
+  total: number
+  prev?: string
+  next?: string
+}
+
+let stepper: PaneStepper | undefined
+const stepListeners = new Set<() => void>()
+
+function setStepper(v: PaneStepper | undefined) {
+  stepper = v
+  for (const l of stepListeners) l()
+}
+
+export function usePaneStepper(v: PaneStepper | undefined) {
+  const key = v ? `${v.index}/${v.total}/${v.prev}/${v.next}` : ''
+  useEffect(() => {
+    setStepper(v)
+    return () => setStepper(undefined)
+    // The key stands for v's contents.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+}
+
+export function usePaneStepperValue() {
+  return useSyncExternalStore(
+    (l) => {
+      stepListeners.add(l)
+      return () => stepListeners.delete(l)
+    },
+    () => stepper,
+  )
+}

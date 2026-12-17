@@ -5,6 +5,7 @@ import {
   UsersIcon,
   BookOpenIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
   ChevronRightIcon,
   ChevronsUpDownIcon,
   LogOutIcon,
@@ -31,7 +32,7 @@ import { useAuth } from '@/lib/auth'
 import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colors'
 import { FLOOR_DOCS } from '@/lib/floor'
 import { type NavGroup, activeGroup } from '@/lib/nav'
-import { usePaneCrumbValue } from '@/lib/crumb'
+import { usePaneCrumbValue, usePaneStepperValue } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
 import { useAlerts, useConsoleConfig, useDevices, useHomeName, useMe, useOrgs, usePendingDevices, useSuperAdmin } from '@/lib/queries'
 import { setTheme, useTheme } from '@/lib/theme'
@@ -786,6 +787,7 @@ export function PaneHeader({
 }) {
   const home = useHomeName()
   const leaf = usePaneCrumbValue()
+  const stepper = usePaneStepperValue()
   const { project } = scope
   const top = scope.root ?? project
   const crumbs = [group?.label ?? (top ? 'Home' : home), page && page !== group?.label ? page : undefined, leaf].filter(Boolean) as string[]
@@ -808,6 +810,28 @@ export function PaneHeader({
         ))}
       </nav>
       <span className="flex-1" />
+      {stepper ? (
+        <div className="flex items-center gap-1 text-[13px] text-muted-foreground tabular-nums">
+          <span className="mr-1">
+            {stepper.index} of {stepper.total}
+          </span>
+          {[
+            { to: stepper.prev, label: 'Previous', Icon: ChevronUpIcon },
+            { to: stepper.next, label: 'Next', Icon: ChevronDownIcon },
+          ].map(({ to, label, Icon }) =>
+            to ? (
+              <Link key={label} to={to} aria-label={label} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-ink">
+                <Icon className="size-4" />
+              </Link>
+            ) : (
+              <span key={label} aria-hidden="true" className="grid size-7 place-items-center text-faint opacity-50">
+                <Icon className="size-4" />
+              </span>
+            ),
+          )}
+          <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-divider" />
+        </div>
+      ) : null}
       {project && project.environment !== 'production' ? (
         <span className="flex h-6 items-center gap-1.5 rounded-full border border-warning-border bg-warning-bg px-2.5 text-[12px] font-medium text-warning-ink">
           <span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: envDot(project.environment) }} />
