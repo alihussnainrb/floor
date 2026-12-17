@@ -1,4 +1,5 @@
-import { Badge } from '@/components/ui/badge'
+import { CircleCheckIcon, CircleXIcon } from 'lucide-react'
+
 import type { Release, Rollout } from '@/lib/api'
 
 export function releaseName(r: Release) {
@@ -9,54 +10,50 @@ export const kindLabel = { firmware: 'Firmware', model: 'Edge model' } as const
 
 export function SignatureCell({ release }: { release: Release }) {
   if (release.status === 'verified') {
-    return <span className="font-medium text-success">Verified</span>
+    return (
+      <span className="inline-flex items-center gap-1.5" title="Signature checked">
+        <CircleCheckIcon className="size-4 text-success" aria-label="Verified" />
+        <span className="font-mono text-[13px] text-foreground">{release.signed_by ?? 'Verified'}</span>
+      </span>
+    )
   }
   if (release.status === 'rejected') {
     return (
-      <span className="font-medium text-destructive" title={release.problem ?? undefined}>
+      <span className="inline-flex items-center gap-1.5 font-medium text-destructive" title={release.problem ?? undefined}>
+        <CircleXIcon className="size-4" aria-hidden="true" />
         Rejected
       </span>
     )
   }
-  return <span className="font-medium text-warning">Waiting for upload</span>
+  return <span className="text-warning">Waiting for upload</span>
 }
 
-/** One line for a rollout: where it is and how far it got. */
-export function RolloutSummary({ release }: { release: Release }) {
+/** A rollout as a bar and one line: how far it got, or what replaced it. */
+export function RolloutSummary({ release, replacedBy }: { release: Release; replacedBy?: string }) {
   const r = release.rollout
   if (!r) {
-    if (release.status === 'rejected') return <Badge tone="danger">Blocked</Badge>
-    if (release.status === 'pending') return <Badge tone="neutral">Not uploaded</Badge>
-    return <Badge tone="neutral">Staged</Badge>
+    if (release.status === 'rejected') return <span className="text-destructive">Blocked: signature didn't match</span>
+    if (release.status === 'pending') return <span className="text-muted-foreground">Not uploaded yet</span>
+    return <span className="text-muted-foreground">Not rolled out</span>
   }
-  if (r.state === 'complete') {
-    return (
-      <Badge tone="success">
-        Complete · {r.installed}/{r.total}
-      </Badge>
-    )
-  }
-  if (r.state === 'aborted') return <Badge tone="neutral">Aborted · {r.installed}/{r.total}</Badge>
-  if (r.state === 'paused') {
-    return <Badge tone="warning">Paused{r.failed ? ` · ${r.failed} failed` : ''}</Badge>
-  }
-  const ring = r.rings.find((x) => x.ring === r.ring)
   const pct = r.total ? Math.round((r.installed / r.total) * 100) : 0
+  const tone = r.state === 'paused' ? 'bg-warning' : r.state === 'aborted' ? 'bg-faint' : 'bg-brand'
+  const line =
+    r.state === 'complete'
+      ? replacedBy
+        ? `Done, replaced by ${replacedBy}`
+        : `Done · ${r.installed} of ${r.total}`
+      : r.state === 'aborted'
+        ? `Stopped · ${r.installed} of ${r.total} installed`
+        : r.state === 'paused'
+          ? `Paused at ring ${r.ring}${r.failed ? ` · ${r.failed} failed` : ''}`
+          : `Ring ${r.ring} of ${r.rings.length} · ${r.installed} of ${r.total} installed`
   return (
-    <div>
-      <div className="font-medium text-accent-foreground">
-        Ring {r.ring} · {ring?.percent ?? 0}%
+    <div className="flex w-full max-w-[260px] flex-col gap-1.5">
+      <div className="h-1.5 w-full rounded-full bg-divider" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Installed">
+        <div className={`h-full rounded-full ${tone}`} style={{ width: `${r.state === 'complete' ? 100 : pct}%` }} />
       </div>
-      <div
-        className="mt-1 h-1 w-[120px] rounded-sm bg-divider"
-        role="progressbar"
-        aria-valuenow={pct}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label="Installed"
-      >
-        <div className="h-full rounded-sm bg-brand" style={{ width: `${pct}%` }} />
-      </div>
+      <span className={r.state === 'paused' ? 'text-warning' : 'text-muted-foreground'}>{line}</span>
     </div>
   )
 }
