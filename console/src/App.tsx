@@ -321,11 +321,7 @@ export function App() {
           <Route path="code/deploys/:id" element={<DeploymentDetail />} />
           <Route
             path="data"
-            element={
-              <Titled title="Database and key-value" description="This project's database, device readings into tables, and key-value.">
-                <DatabasesTab />
-              </Titled>
-            }
+            element={<DatabasesTab />}
           />
           <Route path="data/sql" element={<SqlEditor />} />
           <Route
