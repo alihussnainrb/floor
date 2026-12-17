@@ -181,7 +181,7 @@ export function AppShell() {
   const accent = top ? projectColor(top.slug, top.color) : FLOOR_COLOR
   const column = withAssistant && xl && !folded
   // Pages that fill the pane edge to edge instead of scrolling in it.
-  const bleed = !!slug && !missing && /\/data\/sql\/?$/.test(pathname)
+  const bleed = !!slug && !missing && /\/(data\/sql|fleet\/map)\/?$/.test(pathname)
   const toggleAssistant = useCallback(() => {
     if (xl) setFolded(!folded)
     else setSheet((o) => !o)
