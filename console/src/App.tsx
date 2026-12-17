@@ -347,7 +347,7 @@ export function App() {
           <Route
             path="watch"
             element={
-              <Titled title="Logs" description="From this project's apps and devices.">
+              <Titled title="Logs" description="Every line from this project's apps, its devices and floord about it.">
                 <LogsTab />
               </Titled>
             }
