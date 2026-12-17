@@ -159,51 +159,43 @@ function RetentionCard() {
       ]
     : []
   return (
-    <Card aria-labelledby="tl-keep">
-      <CardHeader>
-        <CardTitle id="tl-keep">How long telemetry is kept</CardTitle>
-      </CardHeader>
-      <div className="flex flex-col rounded-xl bg-card">
-        {r.error ? (
-          <div className="p-4">
-            <Alert tone="danger">{errorMessage(r.error)}</Alert>
-          </div>
-        ) : !v ? (
-          <p className="m-0 p-4 text-muted-foreground">Loading…</p>
-        ) : (
-          <>
-            {rows.map((row, i) => (
-              <div
-                key={row.label}
-                className={cn('flex flex-wrap items-center justify-between gap-3 px-4 py-3', i > 0 && 'border-t border-border')}
-                // Saves as soon as it is picked, and a shorter time deletes older data: the assistant asks first.
-                data-agent-confirm={`Changes how long ${row.label.toLowerCase()} is kept; a shorter time deletes older data`}
-              >
-                <div>
-                  <div className="font-medium text-heading">{row.label}</div>
-                  <div className="text-[13px] text-muted-foreground">{row.hint}</div>
-                </div>
-                <Select
-                  aria-label={`Keep ${row.label.toLowerCase()} for`}
-                  value={row.value}
-                  options={row.options}
-                  disabled={save.isPending}
-                  onValueChange={(s) => save.mutate(row.set(s))}
-                />
-              </div>
-            ))}
-            {save.error ? (
-              <div className="px-4 pb-3">
-                <Alert tone="danger">{errorMessage(save.error)}</Alert>
-              </div>
-            ) : null}
-            <p className="m-0 border-t border-border px-4 py-3 text-[13px] text-muted-foreground">
-              Changes apply at the nightly compaction, 03:00 UTC. Shortening a period deletes the older data then.
-            </p>
-          </>
-        )}
-      </div>
-    </Card>
+    <section aria-labelledby="tl-keep" className="flex flex-col">
+      <h2 id="tl-keep" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
+        How long telemetry is kept
+      </h2>
+      {r.error ? (
+        <Alert tone="danger">{errorMessage(r.error)}</Alert>
+      ) : !v ? (
+        <p className="m-0 text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          {rows.map((row) => (
+            <div
+              key={row.label}
+              className="flex min-h-10 items-center justify-between gap-3"
+              // Saves as soon as it is picked, and a shorter time deletes older data: the assistant asks first.
+              data-agent-confirm={`Changes how long ${row.label.toLowerCase()} is kept; a shorter time deletes older data`}
+            >
+              <span className="text-muted-foreground" title={row.hint}>
+                {row.label}
+              </span>
+              <Select
+                aria-label={`Keep ${row.label.toLowerCase()} for`}
+                value={row.value}
+                options={row.options}
+                disabled={save.isPending}
+                onValueChange={(s) => save.mutate(row.set(s))}
+                className="h-8 min-w-[110px]"
+              />
+            </div>
+          ))}
+          {save.error ? <Alert tone="danger">{errorMessage(save.error)}</Alert> : null}
+          <p className="m-0 mt-2 text-[13px] text-muted-foreground">
+            Raw readings are every report as the device sent it. Rollups keep avg, min, max and count per device. Changes apply at the nightly compaction, 03:00 UTC; a shorter time deletes older data then.
+          </p>
+        </>
+      )}
+    </section>
   )
 }
 
@@ -299,8 +291,8 @@ export function Telemetry() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        title={p.field ? `${aggWords} ${p.field}${gw ? ` by ${gw}` : ''}, ${rangeWords}` : 'Telemetry'}
-        description={headline ?? 'One field across devices, from the readings their types declare.'}
+        title="Telemetry"
+        description="What devices report, over time."
         actions={
           p.field ? (
             <Link to={ruleLink} className={buttonVariants({ variant: 'secondary' }) + ' no-underline'}>
@@ -310,7 +302,10 @@ export function Telemetry() {
         }
       />
 
-      <Card className="flex-row flex-wrap items-end gap-3 p-4">
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+      <Card className="gap-0 p-0">
+      <div className="flex flex-wrap items-end gap-3 border-b border-divider p-4">
         <label className="flex flex-col gap-1 text-[13px] text-muted-foreground">
           Metric
           <Select
@@ -434,22 +429,18 @@ export function Telemetry() {
             ))}
           </div>
         </div>
-      </Card>
+      </div>
 
-      {result.error ? <Alert tone="danger">{errorMessage(result.error)}</Alert> : null}
+      {result.error ? <div className="p-4"><Alert tone="danger">{errorMessage(result.error)}</Alert></div> : null}
 
-      <Card aria-labelledby="tl-chart">
-        <CardHeader>
-          <CardTitle id="tl-chart">
-            <span className="font-mono">{p.field}</span> · {p.agg} per device{gw ? ` · by ${gw}` : ''}
-          </CardTitle>
-          {r ? (
-            <span className="text-[13px] text-muted-foreground">
-              {new Date(r.from).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })} to now
-            </span>
-          ) : null}
-        </CardHeader>
-        <div className="flex flex-col gap-2 rounded-xl bg-card p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 px-5 pt-4">
+          <h2 id="tl-chart" className="m-0 text-[15px] font-medium text-heading">
+            {aggWords} <span className="font-mono">{p.field}</span>
+            {gw ? ` by ${gw}` : ''}, {rangeWords}
+          </h2>
+          {headline ? <span className="text-[13px] text-muted-foreground">{headline}</span> : null}
+        </div>
+        <div className="flex flex-col gap-2 p-4 pt-2">
           {r ? (
             <TimeChart
               series={series}
@@ -523,9 +514,11 @@ export function Telemetry() {
         </Card>
       ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      {r ? <SqlCard sql={r.sql} /> : null}
+      </div>
+      <aside aria-label="About telemetry" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
         <RetentionCard />
-        {r ? <SqlCard sql={r.sql} /> : null}
+      </aside>
       </div>
     </div>
   )

@@ -58,10 +58,14 @@ export function TimeChart({
   const id = useId()
   const [hover, setHover] = useState<number | null>(null)
   const values = series.flatMap((s) => s.points.map((p) => p[1]))
-  const lo = Math.min(0, ...values)
-  const hiRaw = Math.max(...values, 0)
-  const step = niceStep(hiRaw - lo || 1)
-  const hi = Math.ceil(hiRaw / step) * step || step
+  const dataLo = values.length ? Math.min(...values) : 0
+  const dataHi = values.length ? Math.max(...values) : 0
+  // A reading that sits far from zero (mains at 229 V) is drawn around where it is, not against 0.
+  const zoom = dataLo > 0 && dataHi - dataLo < dataHi * 0.5
+  const span = dataHi - dataLo || Math.abs(dataHi) * 0.05 || 1
+  const step = zoom ? niceStep(span * 1.4) : niceStep(Math.max(dataHi, 0) - Math.min(0, dataLo) || 1)
+  const lo = zoom ? Math.floor((dataLo - span * 0.2) / step) * step : Math.min(0, dataLo)
+  const hi = zoom ? Math.ceil((dataHi + span * 0.2) / step) * step : Math.ceil(Math.max(dataHi, 0) / step) * step || step
   const ticks = useMemo(() => {
     const out: number[] = []
     for (let v = Math.floor(lo / step) * step; v <= hi + 1e-9; v += step) out.push(v)

@@ -155,7 +155,7 @@ function TelemetryPanel({ device }: { device: Device }) {
         <h2 id="dd-tel" className="m-0 text-[15px] font-medium text-heading">
           Telemetry
         </h2>
-        <Link to={`${paths.telemetry(device.project)}?device=${encodeURIComponent(device.hardware_id)}`} className="text-[13.5px] text-muted-foreground no-underline hover:text-ink">
+        <Link to={`${paths.telemetry(device.project)}?group=device${device.kind ? `&type=${encodeURIComponent(device.kind)}` : ""}`} className="text-[13.5px] text-muted-foreground no-underline hover:text-ink">
           All readings
         </Link>
       </div>
