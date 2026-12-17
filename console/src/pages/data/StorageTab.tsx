@@ -24,6 +24,7 @@ import {
 import { type CronEntry, errorMessage, type QueueStats } from '@/lib/api'
 import { describeCron } from '@/lib/cron'
 import { ProjectFiles } from '@/pages/data/FilesPage'
+import { ProjectQueues } from '@/pages/data/QueuesPage'
 import {
   useCron,
   useDeleteCron,
@@ -279,12 +280,7 @@ export function FilesTab() {
 
 /** A project's queues and schedules. */
 export function QueuesTab() {
-  return (
-    <>
-      <QueuesCard />
-      <CronCard />
-    </>
-  )
+  return <ProjectQueues />
 }
 
 /** Floor's Jobs: its own jobs, and every project's queues. */

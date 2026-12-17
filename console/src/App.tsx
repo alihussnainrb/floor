@@ -325,14 +325,7 @@ export function App() {
           />
           <Route path="data/sql" element={<SqlEditor />} />
           <Route path="data/files" element={<FilesTab />} />
-          <Route
-            path="data/queues"
-            element={
-              <Titled title="Queues and schedules" description="Jobs that wait their turn, and jobs that run on a clock.">
-                <QueuesTab />
-              </Titled>
-            }
-          />
+          <Route path="data/queues" element={<QueuesTab />} />
           <Route path="auth" element={<AuthUsers />} />
           <Route path="auth/methods" element={<AuthMethods />} />
           <Route path="auth/signups" element={<AuthSignups />} />

@@ -515,7 +515,7 @@ function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath:
                         <DropdownMenuItem onSelect={() => void signed(o.key, true)}>Download</DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(o.key)}>Copy key</DropdownMenuItem>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem className="text-destructive" onSelect={() => setDeleting(o.key)}>
+                        <DropdownMenuItem tone="danger" onSelect={() => setDeleting(o.key)}>
                           Delete…
                         </DropdownMenuItem>
                       </DropdownMenuContent>
