@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { usePaneCrumb } from '@/lib/crumb'
 import { useDocumentTitle } from '@/lib/media'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams } from 'react-router'
+import { ChevronsRightIcon, PauseIcon, PlayIcon } from 'lucide-react'
 
 import { useConfirm } from '@/components/Confirm'
 import { DetailState } from '@/components/layout/DetailState'
@@ -11,12 +12,12 @@ import { kindLabel, releaseName, rolloutHeadline } from '@/components/releases/s
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { errorMessage, type ReleaseDetail, type Rollout, type RolloutDevice, type RolloutRing } from '@/lib/api'
+import { errorMessage, type Rollout, type RolloutDevice, type RolloutRing } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useDeleteRelease, useRelease, useRolloutAction } from '@/lib/queries'
-import { formatBytes, formatDateTime, formatTime, formatWhen, zoneAbbr } from '@/lib/utils'
+import { useDeleteRelease, useDevices, useRelease, useRolloutAction } from '@/lib/queries'
+import { formatAgo, formatBytes, formatDateTime, formatTime, formatWhen, zoneAbbr } from '@/lib/utils'
 
 function ringState(r: Rollout, ring: RolloutRing) {
   if (r.state === 'complete' || ring.ring < r.ring) return { label: 'Done', tone: 'success' as const }
@@ -46,50 +47,45 @@ function ringNote(r: Rollout, ring: RolloutRing, index: number) {
 function deviceState(d: RolloutDevice) {
   switch (d.state) {
     case 'installed':
-      return <span className="font-medium text-success">Installed {formatTime(d.updated_at)}</span>
+      return <Badge tone="success">Installed</Badge>
     case 'failed':
       return (
-        <span className="font-medium text-destructive" title={d.error ?? undefined}>
-          Failed{d.error ? `: ${d.error}` : ''}
+        <span className="inline-flex items-center gap-2" title={d.error ?? undefined}>
+          <Badge tone="danger">Failed</Badge>
+          {d.error ? <span className="text-muted-foreground">{d.error}</span> : null}
         </span>
       )
     case 'downloading':
-      return (
-        <span className="font-medium text-accent-foreground">
-          Downloading{d.progress !== null ? ` ${d.progress}%` : ''}
-        </span>
-      )
+      return <Badge tone="info">Downloading{d.progress !== null ? ` ${d.progress}%` : ''}</Badge>
     case 'installing':
-      return <span className="font-medium text-accent-foreground">Installing</span>
+      return <Badge tone="info">Installing</Badge>
     case 'offered':
-      return <span className="text-subtle">Offered {formatTime(d.updated_at)}</span>
+      return <Badge tone="neutral">Offered</Badge>
     default:
-      return <span className="text-muted-foreground">Waiting</span>
+      return <Badge tone="neutral">Waiting</Badge>
   }
 }
 
-function Rings({ rollout }: { rollout: Rollout }) {
+function Rings({ rollout, target }: { rollout: Rollout; target: string }) {
   return (
     <section aria-label="Rings" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
       {rollout.rings.map((ring, i) => {
         const s = ringState(rollout, ring)
-        const current = ring.ring === rollout.ring && rollout.state !== 'complete'
+        const pct = ring.devices ? (ring.installed / ring.devices) * 100 : 0
+        const bar = s.label === 'Done' ? 'bg-success' : s.label === 'Soaking' || s.label === 'In progress' ? 'bg-info' : s.label === 'Paused' ? 'bg-warning' : 'bg-faint'
         return (
-          <div
-            key={ring.ring}
-            className={`rounded-xl border bg-card px-4 py-3.5 ${current ? 'border-accent-border bg-active' : 'border-border'}`}
-          >
+          <div key={ring.ring} className="flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[14px] font-medium text-heading">
-                Ring {ring.ring} · {i === 0 && rollout.rings.length > 1 ? 'canary ' : ''}
-                {ring.percent}%
-              </span>
-              <Badge tone={s.tone}>{s.label}</Badge>
+              <span className="font-medium text-heading">Ring {ring.ring}</span>
+              <Badge tone={s.tone === 'brand' ? 'info' : s.tone}>{s.label}</Badge>
             </div>
-            <div className="mt-1 text-[22px] font-medium text-heading">
-              {ring.installed} <span className="text-[14px] font-medium text-muted-foreground">of {ring.devices}</span>
+            <div className="-mt-2 text-[13.5px] text-muted-foreground">
+              {ring.percent}% · {ring.devices} {ring.devices === 1 ? target.replace(/^sl-/, '') : `${target.replace(/^sl-/, '')}s`}
             </div>
-            <div className="text-[13px] text-muted-foreground">{ringNote(rollout, ring, i) || ' '}</div>
+            <div className="h-1.5 rounded-full bg-divider" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={`Ring ${ring.ring} installed`}>
+              <div className={`h-full rounded-full ${bar}`} style={{ width: `${s.label === 'Done' ? 100 : pct}%` }} />
+            </div>
+            <div className="text-[13px] text-muted-foreground">{ringNote(rollout, ring, i) || `${ring.installed} of ${ring.devices} installed`}</div>
           </div>
         )
       })}
@@ -97,91 +93,47 @@ function Rings({ rollout }: { rollout: Rollout }) {
   )
 }
 
-function FailureCard({ rollout }: { rollout: Rollout }) {
-  const rate = rollout.failure_rate
-  // Room past the auto-pause line, but never past 100%.
-  const scale = Math.min(100, Math.max(rollout.fail_percent * 4, 20))
+/** Installed, failure rate, the install window and the soak, as one strip. */
+function Stats({ rollout }: { rollout: Rollout }) {
+  const tiles: { label: string; value: string; unit?: string; note: string; tone?: string }[] = [
+    { label: 'Installed', value: String(rollout.installed), unit: `of ${rollout.total}`, note: rollout.failed ? `${rollout.failed} failed` : 'None failed', tone: rollout.failed ? 'text-destructive' : undefined },
+    {
+      label: 'Failure rate',
+      value: rollout.failure_rate.toFixed(rollout.failure_rate % 1 ? 1 : 0),
+      unit: '%',
+      note: `Pauses itself at ${rollout.fail_percent}%`,
+      tone: rollout.failure_rate >= rollout.fail_percent ? 'text-destructive' : 'text-success',
+    },
+    { label: 'Report within', value: String(rollout.install_minutes), unit: 'min', note: 'or it counts as failed' },
+    {
+      label: 'Soak',
+      value: rollout.soak_minutes >= 60 && rollout.soak_minutes % 60 === 0 ? String(rollout.soak_minutes / 60) : String(rollout.soak_minutes),
+      unit: rollout.soak_minutes >= 60 && rollout.soak_minutes % 60 === 0 ? 'h' : 'min',
+      note: 'between rings',
+    },
+  ]
   return (
-    <Card aria-labelledby="ro-fail">
-      <CardHeader>
-        <CardTitle id="ro-fail">Failure rate</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-2 text-[14px]">
-        <div className="text-[28px] font-medium text-heading">{rate.toFixed(1)}%</div>
-        <div className="text-subtle">
-          {rollout.failed} failed of {rollout.attempted} attempted
+    <section aria-label="Rollout numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
+      {tiles.map((t) => (
+        <div key={t.label} className="flex flex-col gap-1.5 border-divider px-5 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
+          <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
+          <div className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">
+            {t.value}
+            {t.unit ? <span className="ml-1 text-[13px] font-normal tracking-normal text-faint">{t.unit}</span> : null}
+          </div>
+          <div className={`text-[12.5px] ${t.tone ?? 'text-faint'}`}>{t.note}</div>
         </div>
-        <div className="relative mt-2 h-2 rounded bg-divider" aria-hidden="true">
-          <div
-            className={`h-full rounded ${rate >= rollout.fail_percent ? 'bg-destructive' : 'bg-brand'}`}
-            style={{ width: `${Math.min(100, (rate / scale) * 100)}%` }}
-          />
-          <div
-            className="absolute -top-1 h-4 w-0.5 bg-warning"
-            style={{ left: `${(rollout.fail_percent / scale) * 100}%` }}
-          />
-        </div>
-        <div className="flex justify-between text-[13px] text-muted-foreground">
-          <span>0%</span>
-          <span>auto-pause at {rollout.fail_percent}%</span>
-          <span>{scale}%</span>
-        </div>
-        <p className="m-0 text-muted-foreground">
-          A failure is a device that doesn't report the new version within {rollout.install_minutes} minutes, or
-          reports an error.
-        </p>
-      </CardContent>
-    </Card>
+      ))}
+    </section>
   )
 }
 
-function ArtifactCard({ release }: { release: ReleaseDetail }) {
-  const rows: [string, React.ReactNode][] = [
-    ['Kind', kindLabel[release.kind]],
-    ['Size', formatBytes(release.size_bytes)],
-    [
-      'SHA-256',
-      <span key="sha" className="font-mono" title={release.sha256}>
-        {release.sha256.slice(0, 4)}…{release.sha256.slice(-4)}
-      </span>,
-    ],
-    [
-      'Signed by',
-      release.signed_by ? (
-        <span key="sig">
-          <span className="font-mono">{release.signed_by}</span> (P-256){' '}
-          <span className="font-medium text-success">verified</span>
-        </span>
-      ) : release.status === 'rejected' ? (
-        <span key="sig" className="font-medium text-destructive">
-          not verified
-        </span>
-      ) : (
-        <span key="sig" className="text-subtle">
-          waiting for the upload
-        </span>
-      ),
-    ],
-    ['Channel', release.channel],
-    ['Uploaded', `${formatDateTime(release.created_at)} by ${release.uploaded_by}`],
-  ]
+function RailRow({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
   return (
-    <Card aria-labelledby="ro-artifact">
-      <CardHeader>
-        <CardTitle id="ro-artifact">Artifact</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[14px]">
-          {rows.map(([k, v]) => (
-            <div key={k} className="contents">
-              <dt className="text-subtle">{k}</dt>
-              <dd className="m-0 text-heading">{v}</dd>
-            </div>
-          ))}
-        </dl>
-        {release.notes ? <p className="m-0 mt-3 text-[14px] text-foreground">{release.notes}</p> : null}
-      </CardContent>
-    </Card>
+    <div className="flex min-h-8 items-baseline gap-3 py-1">
+      <dt className="w-[96px] shrink-0 text-muted-foreground">{label}</dt>
+      <dd className={`m-0 min-w-0 truncate text-foreground ${mono ? 'font-mono text-[13px]' : ''}`}>{children}</dd>
+    </div>
   )
 }
 
@@ -199,20 +151,13 @@ export function ReleaseRollout() {
   const [aborting, setAborting] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [showAll, setShowAll] = useState(false)
+  const fleet = useDevices(true, slug)
+  const byHw = new Map((fleet.data ?? []).map((d) => [d.hardware_id, d]))
 
   const name = release.data ? releaseName(release.data) : '…'
-  const crumb = (
-    <div className="text-[14px] text-muted-foreground">
-      <Link to={paths.releases(slug)} className="text-subtle no-underline">
-        Releases
-      </Link>{' '}
-      / {name}
-      {release.data?.rollout ? ' / Rollout' : ''}
-    </div>
-  )
 
   if (release.error || release.isPending) {
-    return <DetailState crumb={crumb} error={release.error} what="release" back={{ to: paths.releases(slug), label: 'Back to releases' }} />
+    return <DetailState error={release.error} what="release" back={{ to: paths.releases(slug), label: 'Back to releases' }} />
   }
 
   const r = release.data
@@ -226,42 +171,37 @@ export function ReleaseRollout() {
   const run = (action: 'resume' | 'advance') => act.mutate({ slug: r.project, id: r.id, action })
 
   return (
-    <>
-      {crumb}
-      <div className="-mt-2 flex flex-wrap items-center justify-between gap-4">
-        <div>
+    <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0 text-[28px] font-medium text-heading">{name}</h1>
-            <Badge tone={head.tone}>{head.label}</Badge>
+            <h1 className="m-0 font-mono text-[26px] font-semibold tracking-[-0.02em] text-heading">{name}</h1>
+            <Badge tone={head.tone === 'brand' ? 'info' : head.tone}>{ro?.state === 'rolling' ? 'In progress' : head.label}</Badge>
           </div>
-          <div className="mt-0.5 text-subtle">
-            {[
-              ro ? `${ro.total} ${r.target} devices` : null,
-              `${r.channel} channel`,
-              ro ? `started ${formatWhen(ro.started_at)} by ${ro.started_by}` : null,
-            ]
+          <div className="mt-1 text-muted-foreground">
+            {[kindLabel[r.kind], r.channel, r.notes ? `${r.notes}.` : null, ro ? `Started ${formatWhen(ro.started_at)} by ${ro.started_by.split('@')[0]}.` : null]
               .filter(Boolean)
-              .join(' · ')}
+              .join(' · ')
+              .replace('. · Started', '. Started')}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2.5">
-          {ro && (ro.state === 'rolling' || ro.state === 'paused') ? (
-            <Button variant="danger-outline" onClick={() => setAborting(true)}>
-              Abort
-            </Button>
-          ) : null}
+        <div className="flex flex-wrap gap-2">
           {ro?.state === 'rolling' ? (
             <Button variant="secondary" onClick={() => setPausing(true)}>
+              <PauseIcon />
               Pause
             </Button>
           ) : null}
           {ro?.state === 'paused' ? (
             <Button disabled={act.isPending} onClick={() => run('resume')}>
+              <PlayIcon />
               Resume
             </Button>
           ) : null}
           {ro?.state === 'rolling' && !lastRing ? (
             <Button
+              variant="secondary"
               disabled={act.isPending}
               onClick={() => {
                 const cur = ro.rings.find((x) => x.ring === ro.ring)
@@ -275,15 +215,16 @@ export function ReleaseRollout() {
                 })
               }}
             >
-              Start ring {ro.ring + 1} now
+              <ChevronsRightIcon />
+              Skip the soak
+            </Button>
+          ) : null}
+          {ro && (ro.state === 'rolling' || ro.state === 'paused') ? (
+            <Button variant="danger-outline" onClick={() => setAborting(true)}>
+              Abort
             </Button>
           ) : null}
           {!ro && r.status === 'verified' ? <Button onClick={() => setStarting(true)}>Start rollout</Button> : null}
-          {finished ? (
-            <Button variant="danger-outline" onClick={() => setDeleting(true)}>
-              Delete release
-            </Button>
-          ) : null}
         </div>
       </div>
 
@@ -293,49 +234,56 @@ export function ReleaseRollout() {
       ) : r.status === 'pending' ? (
         <Alert tone="warning">Waiting for the file. The CLI uploads it and asks Floor to check it.</Alert>
       ) : null}
-      {ro?.state === 'paused' && ro.paused_reason ? (
-        <Alert tone="warning">Paused: {ro.paused_reason}</Alert>
-      ) : null}
+      {ro?.state === 'paused' && ro.paused_reason ? <Alert tone="warning">Paused: {ro.paused_reason}</Alert> : null}
 
-      {ro ? <Rings rollout={ro} /> : null}
-
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(420px,100%),1fr))] gap-4">
-        {ro ? <FailureCard rollout={ro} /> : null}
-        <ArtifactCard release={r} />
-      </div>
+      {ro ? <Rings rollout={ro} target={r.target} /> : null}
+      {ro ? <Stats rollout={ro} /> : null}
 
       {ro ? (
-        <Card aria-labelledby="ro-devices" className="overflow-hidden">
-          <CardHeader>
-            <CardTitle id="ro-devices">Devices</CardTitle>
-          </CardHeader>
+        <Card aria-labelledby="ro-devices" className="gap-0 overflow-hidden p-0">
+          <div className="flex items-center justify-between border-b border-divider px-5 py-3.5">
+            <h2 id="ro-devices" className="m-0 text-[15px] font-medium text-heading">
+              Devices
+            </h2>
+            <span className="text-[13px] text-muted-foreground">
+              {shownDevices.length} of {devices.length} shown
+            </span>
+          </div>
           {devices.length === 0 ? (
-            <CardContent>
-              <p className="m-0 text-[14px] text-subtle">No devices of this type on the {r.channel} channel.</p>
-            </CardContent>
+            <p className="m-0 px-5 py-4 text-[14px] text-subtle">No devices of this type on the {r.channel} channel.</p>
           ) : (
             <>
               <Table stackBelow={700} className="text-[14px]">
                 <TableHeader>
                   <tr>
-                    <TableHead>Device</TableHead>
+                    <TableHead className="pl-5">Device</TableHead>
                     <TableHead>Ring</TableHead>
                     <TableHead>From</TableHead>
                     <TableHead>State</TableHead>
+                    <TableHead className="pr-5 text-right">When</TableHead>
                   </tr>
                 </TableHeader>
                 <TableBody>
-                  {shownDevices.map((d) => (
-                    <TableRow key={d.device}>
-                      <TableCell>
-                        <span className="font-mono text-heading">{d.device}</span>
-                        {d.name && d.name !== d.device ? <div className="text-muted-foreground">{d.name}</div> : null}
-                      </TableCell>
-                      <TableCell>{d.ring}</TableCell>
-                      <TableCell className="font-mono">{d.from_version ?? '—'}</TableCell>
-                      <TableCell>{deviceState(d)}</TableCell>
-                    </TableRow>
-                  ))}
+                  {shownDevices.map((d) => {
+                    const live = byHw.get(d.device)
+                    return (
+                      <TableRow key={d.device} className={live ? 'cursor-pointer hover:bg-inner' : undefined} onClick={live ? () => navigate(paths.device(r.project, live.id)) : undefined}>
+                        <TableCell className="pl-5">
+                          <span className="flex items-center gap-2.5">
+                            <span aria-label={live?.online ? 'Online' : 'Offline'} className={`size-2 shrink-0 rounded-full ${live?.online ? 'bg-success' : 'border border-faint'}`} />
+                            <span className="font-mono text-heading">{d.device}</span>
+                          </span>
+                        </TableCell>
+                        <TableCell className="tabular-nums">{d.ring}</TableCell>
+                        <TableCell className="font-mono">{d.from_version ?? '—'}</TableCell>
+                        <TableCell>
+                          {deviceState(d)}
+                          {d.state === 'waiting' && live && !live.online && live.last_seen_at ? <span className="ml-2 text-muted-foreground">offline {formatAgo(live.last_seen_at, true).replace(' ago', '')}</span> : null}
+                        </TableCell>
+                        <TableCell className="pr-5 text-right text-muted-foreground tabular-nums">{d.state === 'waiting' ? '—' : formatTime(d.updated_at)}</TableCell>
+                      </TableRow>
+                    )
+                  })}
                 </TableBody>
               </Table>
               {devices.length > shownDevices.length ? (
@@ -349,27 +297,62 @@ export function ReleaseRollout() {
           )}
         </Card>
       ) : null}
+      </div>
 
-      {r.timeline.length ? (
-        <Card aria-labelledby="ro-timeline">
-          <CardHeader>
-            <CardTitle id="ro-timeline">Timeline</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ol className="m-0 list-none p-0 text-[14px]">
-              {r.timeline.map((e, i) => (
-                <li key={`${e.at}${i}`} className="flex gap-4 border-b border-divider py-2 last:border-b-0">
-                  <span className="w-24 shrink-0 font-mono text-subtle">{formatWhen(e.at)}</span>
-                  <span className="text-foreground">
-                    {e.message}
-                    {e.actor ? <span className="text-muted-foreground"> · {e.actor}</span> : null}
-                  </span>
+      <aside aria-label="About this release" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <section aria-labelledby="ro-artifact" className="flex flex-col">
+          <h2 id="ro-artifact" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
+            Artifact
+          </h2>
+          <dl className="m-0">
+            <RailRow label="Kind">{kindLabel[r.kind]}</RailRow>
+            <RailRow label="Size">{formatBytes(r.size_bytes)}</RailRow>
+            <RailRow label="SHA-256" mono>
+              <span title={r.sha256}>{r.sha256.slice(0, 8).replace(/(.{4})/g, '$1 ')}…</span>
+            </RailRow>
+            <RailRow label="Signed by" mono>
+              {r.signed_by ?? <span className="font-sans text-subtle">{r.status === 'rejected' ? 'Not verified' : 'Waiting'}</span>}
+            </RailRow>
+            <RailRow label="Uploaded">
+              <span title={`${formatDateTime(r.created_at)} by ${r.uploaded_by}`}>{formatWhen(r.created_at)}</span>
+            </RailRow>
+          </dl>
+        </section>
+
+        {r.timeline.length ? (
+          <section aria-labelledby="ro-timeline" className="flex flex-col">
+            <h2 id="ro-timeline" className="m-0 mb-2.5 text-[12px] font-medium text-faint">
+              Timeline
+            </h2>
+            <ol className="m-0 flex list-none flex-col gap-3.5 p-0">
+              {r.timeline.slice(0, 8).map((e, i) => (
+                <li key={`${e.at}${i}`} className="flex gap-3">
+                  <span aria-hidden="true" className={`mt-[7px] size-2 shrink-0 rounded-full ${i === 0 && ro?.state === 'rolling' ? 'bg-info' : /fail|abort|paus/i.test(e.message) ? 'bg-warning' : /done|finish|complete|installed/i.test(e.message) ? 'bg-success' : 'bg-faint'}`} />
+                  <div className="min-w-0">
+                    <div className="text-heading">{e.message}</div>
+                    <div className="text-[13px] text-muted-foreground">
+                      {formatWhen(e.at)}
+                      {e.actor ? ` · ${e.actor.split('@')[0]}` : ''}
+                    </div>
+                  </div>
                 </li>
               ))}
             </ol>
-          </CardContent>
-        </Card>
-      ) : null}
+          </section>
+        ) : null}
+
+        {finished ? (
+          <section className="flex flex-col gap-2">
+            <h2 className="m-0 text-[12px] font-medium text-faint">Danger zone</h2>
+            <p className="m-0 text-muted-foreground">Deleting removes the file. Devices that installed it keep it.</p>
+            <div>
+              <Button size="sm" variant="danger-outline" onClick={() => setDeleting(true)}>
+                Delete release
+              </Button>
+            </div>
+          </section>
+        ) : null}
+      </aside>
 
       <StartRolloutDialog release={r} open={starting} onOpenChange={setStarting} />
       <PauseRolloutDialog release={r} open={pausing} onOpenChange={setPausing} />
@@ -392,6 +375,6 @@ export function ReleaseRollout() {
           navigate(paths.releases(r.project))
         }}
       />
-    </>
+    </div>
   )
 }
