@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckIcon, CopyIcon, PencilIcon, PlusIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import type * as React from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { useConfirm } from '@/components/Confirm'
@@ -15,6 +14,7 @@ import {
   withUnit,
 } from '@/components/devices/typeText'
 import { TypePositionCard } from '@/components/devices/PositionCards'
+import { Toml } from '@/components/code/Toml'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -550,32 +550,6 @@ function Detail({ kind }: { kind: string }) {
       {editing ? <EditDialog detail={d} onClose={() => setEditing(false)} /> : null}
       {compare ? <CompareDialog kind={d.slug} from={compare - 1} to={compare} onClose={() => setCompare(null)} /> : null}
     </div>
-  )
-}
-
-/** A light TOML highlighter for the type file: tables, strings, numbers, comments. */
-function Toml({ source }: { source: string }) {
-  return (
-    <>
-      {source.split('\n').map((line, i) => {
-        const t = line.trim()
-        let el: React.ReactNode
-        if (t.startsWith('#')) el = <span className="text-faint">{line}</span>
-        else if (/^\[.*\]$/.test(t)) el = <span className="text-violet">{line}</span>
-        else {
-          const parts = line.split(/("(?:[^"\\]|\\.)*"|-?\b\d+(?:\.\d+)?\b)/)
-          el = parts.map((p, k) =>
-            k % 2 === 0 ? p : p.startsWith('"') ? <span key={k} className="text-success">{p}</span> : <span key={k} className="text-warning">{p}</span>,
-          )
-        }
-        return (
-          <span key={i}>
-            {el}
-            {'\n'}
-          </span>
-        )
-      })}
-    </>
   )
 }
 
