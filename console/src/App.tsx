@@ -324,14 +324,7 @@ export function App() {
             element={<DatabasesTab />}
           />
           <Route path="data/sql" element={<SqlEditor />} />
-          <Route
-            path="data/files"
-            element={
-              <Titled title="Files" description="What this project keeps in storage, by folder.">
-                <FilesTab />
-              </Titled>
-            }
-          />
+          <Route path="data/files" element={<FilesTab />} />
           <Route
             path="data/queues"
             element={

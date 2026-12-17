@@ -2022,6 +2022,8 @@ export const api = {
   scanBlobs: () => request<BlobStore>('POST', '/v1/blobs/scan'),
   listBlobs: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
     request<BlobPage>('GET', `/v1/projects/${enc(slug)}/blobs${qs(params)}`),
+  blobUploadUrl: (slug: string, body: { key: string; size: number; content_type?: string }) =>
+    request<SignedUrl>('POST', `/v1/projects/${enc(slug)}/blobs/upload-url`, body),
   blobDownloadUrl: (slug: string, key: string) =>
     request<SignedUrl>('POST', `/v1/projects/${enc(slug)}/blobs/download-url`, { key }),
   deleteBlob: (slug: string, key: string) =>
