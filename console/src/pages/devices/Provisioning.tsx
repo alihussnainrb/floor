@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { EllipsisIcon, PlusIcon } from 'lucide-react'
+import { EllipsisIcon, HourglassIcon, PlusIcon, TicketIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import type * as React from 'react'
 
 import { useConfirm } from '@/components/Confirm'
 import { ClaimCodesDialog } from '@/components/devices/ClaimCodesDialog'
@@ -29,6 +28,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   type CaState,
   type CertificateAuthority,
@@ -64,20 +64,6 @@ function useProvisioningMutation<V, R>(slug: string, fn: (v: V) => Promise<R>, s
   })
 }
 
-function Pill({ tone, children }: { tone: 'plain' | 'green' | 'violet' | 'amber' | 'red'; children: React.ReactNode }) {
-  const tones = {
-    plain: 'bg-muted text-subtle',
-    green: 'bg-success-bg text-success',
-    violet: 'bg-info-bg text-violet',
-    amber: 'bg-warning-bg text-warning',
-    red: 'bg-destructive-bg text-destructive',
-  }
-  return (
-    <span className={cn('inline-flex shrink-0 rounded-full px-2 py-0.5 text-[12px] font-medium', tones[tone])}>
-      {children}
-    </span>
-  )
-}
 
 /** What letting a device in needs to know about it: a quarantined device or a pending one. */
 type Admittable = Pick<QuarantinedDevice, 'id' | 'hardware_id' | 'key_fingerprint'> & { cert_issuer?: string | null }
@@ -159,70 +145,59 @@ function GroupCard({ g }: { g: EnrollmentGroup }) {
     (certificate
       ? `Certificates from ${g.ca_name ?? 'its CA'}${g.hardware_prefix ? ` for hardware IDs starting ${g.hardware_prefix}` : ''}.`
       : 'A technician enters the code from the label; the device joins at once.')
+  const who = g.hardware_prefix ? `IDs starting ${g.hardware_prefix}` : g.description || 'Any hardware ID'
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-[18px]">
-      <span className="flex items-start justify-between gap-2">
-        <span className="flex flex-wrap gap-1.5">
-          <Pill tone="plain">{certificate ? 'Certificate' : 'Claim code'}</Pill>
-          {!g.enabled ? <Pill tone="plain">Off</Pill> : full ? <Pill tone="amber">Full</Pill> : <Pill tone="green">Open</Pill>}
+    <TableRow>
+      <TableCell className="py-3 pl-5">
+        <div className="font-medium text-heading">{g.name}</div>
+        <div className="text-muted-foreground">{who}</div>
+      </TableCell>
+      <TableCell className="max-w-[260px]">{certificate ? `A certificate from ${g.ca_name ?? 'its CA'}` : 'A claim code on the label'}</TableCell>
+      <TableCell className="w-[220px]">
+        <div className="flex flex-col gap-1.5">
+          <span className="flex h-1.5 overflow-hidden rounded-full bg-divider" aria-hidden="true">
+            <span className={cn('rounded-full', full ? 'bg-warning' : 'bg-success')} style={{ width: `${g.slots ? share * 100 : g.used ? 100 : 0}%` }} />
+          </span>
+          <span className="text-muted-foreground tabular-nums" title={blurb}>
+            {count.format(g.used)} of {g.slots !== null ? count.format(g.slots) : '∞'}
+            {!certificate && g.codes_unused ? ` · ${plural(g.codes_unused, 'code')} unused` : ''}
+          </span>
+        </div>
+      </TableCell>
+      <TableCell>{g.device_type ? <span className="font-mono">{g.device_type}</span> : <span className="text-muted-foreground">Whatever the device says</span>}</TableCell>
+      <TableCell className="pr-3 text-right">
+        <span className="inline-flex items-center gap-1">
+          {!g.enabled ? <Badge tone="neutral">Off</Badge> : full ? <Badge tone="neutral">Full</Badge> : <Badge tone="success">Open</Badge>}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="size-8" aria-label={`${g.name} actions`}>
+                <EllipsisIcon className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {certificate ? null : <DropdownMenuItem onSelect={() => setCodes(true)}>Make claim codes…</DropdownMenuItem>}
+              <DropdownMenuItem onSelect={() => toggle.mutate(!g.enabled)}>{g.enabled ? 'Turn off' : 'Turn on'}</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                tone="danger"
+                onSelect={() =>
+                  confirm({
+                    title: `Delete ${g.name}?`,
+                    description: `Its ${plural(g.used, 'device')} stay, outside any group${certificate ? '' : '; its unused claim codes stop working'}. New devices it would have admitted wait in quarantine.`,
+                    confirmLabel: 'Delete group',
+                    onConfirm: () => remove.mutateAsync(undefined),
+                  })
+                }
+              >
+                Delete group
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </span>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="-mt-1.5 -mr-1.5 size-8" aria-label={`${g.name} actions`}>
-              <EllipsisIcon className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {certificate ? null : <DropdownMenuItem onSelect={() => setCodes(true)}>Make claim codes…</DropdownMenuItem>}
-            <DropdownMenuItem onSelect={() => toggle.mutate(!g.enabled)}>
-              {g.enabled ? 'Turn off' : 'Turn on'}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              tone="danger"
-              onSelect={() =>
-                confirm({
-                  title: `Delete ${g.name}?`,
-                  description: `Its ${plural(g.used, 'device')} stay, outside any group${certificate ? '' : '; its unused claim codes stop working'}. New devices it would have admitted wait in quarantine.`,
-                  confirmLabel: 'Delete group',
-                  onConfirm: () => remove.mutateAsync(undefined),
-                })
-              }
-            >
-              Delete group
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </span>
-      <strong className="font-medium text-heading">{g.name}</strong>
-      <span className="text-[14px] [overflow-wrap:anywhere] text-muted-foreground">{blurb}</span>
-      <span className="mt-auto flex justify-between gap-2 text-[13px] text-muted-foreground">
-        <span>
-          {certificate
-            ? g.slots !== null
-              ? `${count.format(g.used)} of ${count.format(g.slots)} slots used`
-              : `${plural(g.used, 'device')} · no limit`
-            : `${count.format(g.used)} claimed, ${plural(g.codes_unused, 'code')} unused`}
-        </span>
-        {g.slots ? <span className="tabular-nums">{Math.round(share * 100)}%</span> : null}
-      </span>
-      {g.slots ? (
-        <span className="flex h-1.5 overflow-hidden rounded-full bg-active" aria-hidden="true">
-          <span className={cn('rounded-full', full ? 'bg-warning' : 'bg-success')} style={{ width: `${share * 100}%` }} />
-        </span>
-      ) : null}
-      <span className="text-[13px] text-muted-foreground">
-        {[
-          g.slots !== null && !full ? `${count.format(g.slots - g.used)} left` : null,
-          g.device_type ? `joins as ${g.device_type}` : null,
-          g.last_enrolled_at ? `last joined ${formatWhen(g.last_enrolled_at)}` : 'nobody joined yet',
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
-      {toggle.error ? <span className="text-[13px] text-destructive">{errorMessage(toggle.error)}</span> : null}
-      {codes ? <ClaimCodesDialog open onOpenChange={(o) => !o && setCodes(false)} group={g} /> : null}
-    </div>
+        {toggle.error ? <div className="text-[13px] text-destructive">{errorMessage(toggle.error)}</div> : null}
+        {codes ? <ClaimCodesDialog open onOpenChange={(o) => !o && setCodes(false)} group={g} /> : null}
+      </TableCell>
+    </TableRow>
   )
 }
 
@@ -367,7 +342,7 @@ const caTone: Record<CaState, 'success' | 'warning' | 'danger'> = {
 }
 const caLabel: Record<CaState, string> = { trusted: 'Trusted', retiring: 'Retiring', blocked: 'Blocked' }
 
-function CaRow({ c, first }: { c: CertificateAuthority; first: boolean }) {
+function CaRow({ c }: { c: CertificateAuthority }) {
   const slug = useProjectSlug() ?? ''
   const confirm = useConfirm()
   const set = useProvisioningMutation(
@@ -379,62 +354,67 @@ function CaRow({ c, first }: { c: CertificateAuthority; first: boolean }) {
   const [now] = useState(() => Date.now())
   const expired = Date.parse(c.not_after) < now
   return (
-    <div className={cn('flex items-start justify-between gap-3 py-3.5', !first && 'border-t border-border')}>
-      <div className="flex min-w-0 flex-col gap-1">
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-heading">{c.name}</span>
+    <TableRow>
+      <TableCell className="py-3 pl-5">
+        <div className="font-medium text-heading">{c.name}</div>
+        <div className="max-w-[340px] truncate text-muted-foreground" title={c.subject}>
+          {c.subject} · {plural(c.devices, 'device')}
+        </div>
+        {set.error ? <div className="text-[13px] text-destructive">{errorMessage(set.error)}</div> : null}
+      </TableCell>
+      <TableCell className="font-mono text-muted-foreground" title={c.fingerprint}>
+        {shortFingerprint(c.fingerprint)}
+      </TableCell>
+      <TableCell className={expired ? 'text-destructive' : 'text-muted-foreground'}>
+        {expired ? 'Expired ' : ''}
+        {formatDate(c.not_after)}
+      </TableCell>
+      <TableCell className="pr-3 text-right">
+        <span className="inline-flex items-center gap-1">
           <Badge tone={caTone[c.state]}>{caLabel[c.state]}</Badge>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={`${c.name} actions`}>
+                <EllipsisIcon className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {c.state !== 'trusted' ? <DropdownMenuItem onSelect={() => set.mutate('trusted')}>Trust</DropdownMenuItem> : null}
+              {c.state === 'trusted' ? <DropdownMenuItem onSelect={() => set.mutate('retiring')}>Mark as retiring</DropdownMenuItem> : null}
+              {c.state !== 'blocked' ? (
+                <DropdownMenuItem
+                  tone="danger"
+                  onSelect={() =>
+                    confirm({
+                      title: `Block ${c.name}?`,
+                      description: 'New claims with a certificate from it are refused. Devices already in keep working; revoke them on their pages if they should go too.',
+                      confirmLabel: 'Block CA',
+                      onConfirm: () => set.mutateAsync('blocked'),
+                    })
+                  }
+                >
+                  Block
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                tone="danger"
+                onSelect={() =>
+                  confirm({
+                    title: `Delete ${c.name}?`,
+                    description: 'Floor forgets it. Devices it signed keep working; new ones it signs wait in quarantine.',
+                    confirmLabel: 'Delete CA',
+                    onConfirm: () => remove.mutateAsync(undefined),
+                  })
+                }
+              >
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </span>
-        <span className="text-[14px] [overflow-wrap:anywhere] text-muted-foreground">
-          {c.subject} · {plural(c.devices, 'device')} · {expired ? 'expired' : 'expires'} {formatDate(c.not_after)}
-        </span>
-        <span className="font-mono text-[12.5px] text-subtle">SHA-256 {shortFingerprint(c.fingerprint)}</span>
-        {set.error ? <span className="text-[13px] text-destructive">{errorMessage(set.error)}</span> : null}
-      </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={`${c.name} actions`}>
-            <EllipsisIcon className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {c.state !== 'trusted' ? <DropdownMenuItem onSelect={() => set.mutate('trusted')}>Trust</DropdownMenuItem> : null}
-          {c.state === 'trusted' ? (
-            <DropdownMenuItem onSelect={() => set.mutate('retiring')}>Mark as retiring</DropdownMenuItem>
-          ) : null}
-          {c.state !== 'blocked' ? (
-            <DropdownMenuItem
-              tone="danger"
-              onSelect={() =>
-                confirm({
-                  title: `Block ${c.name}?`,
-                  description:
-                    'New claims with a certificate from it are refused. Devices already in keep working; revoke them on their pages if they should go too.',
-                  confirmLabel: 'Block CA',
-                  onConfirm: () => set.mutateAsync('blocked'),
-                })
-              }
-            >
-              Block
-            </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            tone="danger"
-            onSelect={() =>
-              confirm({
-                title: `Delete ${c.name}?`,
-                description: 'Floor forgets it. Devices it signed keep working; new ones it signs wait in quarantine.',
-                confirmLabel: 'Delete CA',
-                onConfirm: () => remove.mutateAsync(undefined),
-              })
-            }
-          >
-            Delete
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+      </TableCell>
+    </TableRow>
   )
 }
 
@@ -537,105 +517,172 @@ export function Provisioning() {
   const events = useQuery({ queryKey: key(slug, 'events'), queryFn: () => api.enrollments(slug, 30), refetchInterval: 15_000 })
   const devices = useDevices(true, slug)
   const [dialog, setDialog] = useState<'group' | 'ca' | null>(null)
+  const [codes, setCodes] = useState(false)
 
   const waiting = quarantine.data ?? []
   const groupList = groups.data ?? []
   const caList = cas.data ?? []
   const enrolled = (devices.data ?? []).filter((d) => d.project === slug && d.status === 'active').length
-  const trusted = caList.filter((c) => c.state !== 'blocked').length
   const error = quarantine.error ?? groups.error ?? cas.error
+
+  const slots = groupList.reduce((n, g) => n + (g.slots ?? 0), 0)
+  const used = groupList.reduce((n, g) => n + (g.slots !== null ? g.used : 0), 0)
 
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
         title="Provisioning"
-        description={`${count.format(enrolled)} enrolled · ${plural(groupList.length, 'enrollment group')} · ${plural(trusted, 'certificate authority', 'certificate authorities')} you trust`}
+        description="How a new device proves it's yours. You let devices in, or reject them, from the device list."
         actions={
-          <Button variant="secondary" onClick={() => setDialog('group')}>
-            <PlusIcon className="size-4" aria-hidden="true" />
-            New enrollment group
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setCodes(true)}>
+              <TicketIcon aria-hidden="true" />
+              Make claim codes
+            </Button>
+            <Button onClick={() => setDialog('group')}>
+              <PlusIcon aria-hidden="true" />
+              New enrollment group
+            </Button>
+          </>
         }
       />
       {error ? <Alert tone="danger">{errorMessage(error)}</Alert> : null}
 
       {waiting.length ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warning-border bg-warning-bg py-1.5 pr-1.5 pl-4">
-          <span className="min-w-0 flex-[1_1_240px] py-1.5 text-ink">
-            {waiting.length === 1 ? 'A device is' : `${plural(waiting.length, 'device')} are`} waiting to join.{' '}
-            <span className="text-warning-ink">You let devices in, or reject them, from the device list.</span>
+        <Card className="flex-row flex-wrap items-center gap-3 px-4 py-3">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-warning-bg text-warning-ink" aria-hidden="true">
+            <HourglassIcon className="size-4" />
+          </span>
+          <span className="min-w-0 flex-[1_1_240px] text-heading">
+            {waiting.length === 1 ? 'A device is' : `${plural(waiting.length, 'device')} are`} waiting to join.
+            <span className="text-muted-foreground"> {count.format(enrolled)} in so far.</span>
           </span>
           <Button asChild size="sm" variant="secondary">
             <Link to={`${paths.devices(slug)}?status=pending`} className="no-underline">
               Review on Devices
             </Link>
           </Button>
-        </div>
+        </Card>
       ) : null}
 
-      <section aria-labelledby="pv-groups" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <Card aria-labelledby="pv-groups" className="gap-0 overflow-hidden p-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider px-5 py-3.5">
           <h2 id="pv-groups" className="m-0 text-[15px] font-medium text-heading">
             Enrollment groups
           </h2>
-          <span className="text-[13px] text-muted-foreground">How a new device proves it's yours</span>
+          {slots ? <span className="text-[13px] text-muted-foreground tabular-nums">{count.format(used)} of {count.format(slots)} slots used</span> : null}
         </div>
-        {groups.isPending ? null : groupList.length === 0 ? (
-          <Card className="items-start gap-3 p-6">
-            <h3 className="m-0 text-[16px] font-medium text-heading">No enrollment groups yet</h3>
-            <p className="m-0 max-w-[600px] text-muted-foreground">
-              Without one, every new device waits in quarantine for you. Add the CA that signs your devices at the
-              factory and a group for each batch, or a claim-code group for devices with a code on the label.
+        {groups.isPending ? (
+          <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
+        ) : groupList.length === 0 ? (
+          <div className="flex flex-col items-start gap-3 px-5 py-4">
+            <p className="m-0 max-w-[620px] text-muted-foreground">
+              None yet, so every new device waits for you on the device list. Make a claim-code group for devices with a code on the label, or add the CA that signs your devices at the factory and a group for each batch.
             </p>
-            <Button onClick={() => setDialog('group')}>Create a group</Button>
-          </Card>
-        ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
-            {groupList.map((g) => (
-              <GroupCard key={g.id} g={g} />
-            ))}
+            <Button size="sm" onClick={() => setDialog('group')}>
+              Create a group
+            </Button>
           </div>
+        ) : (
+          <Table stackBelow={860} className="text-[14px]">
+            <TableHeader>
+              <tr>
+                <TableHead className="pl-5">Group</TableHead>
+                <TableHead>Devices prove it with</TableHead>
+                <TableHead>Slots</TableHead>
+                <TableHead>Device type</TableHead>
+                <TableHead>
+                  <span className="sr-only">State</span>
+                </TableHead>
+              </tr>
+            </TableHeader>
+            <TableBody>
+              {groupList.map((g) => (
+                <GroupCard key={g.id} g={g} />
+              ))}
+            </TableBody>
+          </Table>
         )}
-      </section>
+      </Card>
 
-      <div className="grid items-start gap-5 lg:grid-cols-2">
-        <Card className="gap-1 px-5 py-4" aria-labelledby="pv-cas">
-          <div className="flex items-center justify-between gap-2">
+      <Card aria-labelledby="pv-cas" className="gap-0 overflow-hidden p-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+          <div>
             <h2 id="pv-cas" className="m-0 text-[15px] font-medium text-heading">
               Certificate authorities
             </h2>
-            <Button size="sm" variant="secondary" onClick={() => setDialog('ca')}>
-              Add CA
-            </Button>
+            <p className="m-0 mt-0.5 text-[13.5px] text-muted-foreground">Devices that join with a certificate must chain to one of these.</p>
           </div>
-          {cas.isPending ? null : caList.length === 0 ? (
-            <p className="m-0 py-3 text-[14px] text-muted-foreground">
-              None yet. Add the CA your factory signs device certificates with, and devices that present one can join
-              by certificate.
-            </p>
-          ) : (
-            caList.map((c, i) => <CaRow key={c.id} c={c} first={i === 0} />)
-          )}
+          <Button size="sm" variant="secondary" onClick={() => setDialog('ca')}>
+            <PlusIcon />
+            Add a certificate authority
+          </Button>
+        </div>
+        {cas.isPending ? null : caList.length === 0 ? (
+          <p className="m-0 px-5 py-4 text-[14px] text-muted-foreground">None yet. Add the CA your factory signs device certificates with, and devices that present one can join by certificate.</p>
+        ) : (
+          <Table stackBelow={760} className="text-[14px]">
+            <TableHeader>
+              <tr>
+                <TableHead className="pl-5">Certificate authority</TableHead>
+                <TableHead>Fingerprint</TableHead>
+                <TableHead>Expires</TableHead>
+                <TableHead>
+                  <span className="sr-only">State</span>
+                </TableHead>
+              </tr>
+            </TableHeader>
+            <TableBody>
+              {caList.map((c) => (
+                <CaRow key={c.id} c={c} />
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
+
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <Card aria-labelledby="pv-how" className="gap-0 p-0">
+          <h2 id="pv-how" className="m-0 border-b border-divider px-5 py-3.5 text-[15px] font-medium text-heading">
+            How a new device joins
+          </h2>
+          <ol className="m-0 flex list-none flex-col gap-3 px-5 py-4">
+            {[
+              <>A device boots with its claim code or factory certificate and asks to join.</>,
+              <>Floor checks it against a group here. A claim code is used once; a certificate must chain to a trusted CA.</>,
+              <>
+                It shows up in{' '}
+                <Link to={paths.devices(slug)} className="font-medium text-heading">
+                  Devices
+                </Link>{' '}
+                as waiting, with a key fingerprint to compare with the device's console, unless its group lets it straight in.
+              </>,
+            ].map((t, i) => (
+              <li key={i} className="flex gap-3">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-[12px] text-muted-foreground tabular-nums">{i + 1}</span>
+                <span className="text-foreground">{t}</span>
+              </li>
+            ))}
+          </ol>
         </Card>
 
-        <Card className="gap-1 px-5 py-4" aria-labelledby="pv-log">
-          <h2 id="pv-log" className="m-0 text-[15px] font-medium text-heading">
+        <Card aria-labelledby="pv-log" className="gap-0 px-5 py-3.5">
+          <h2 id="pv-log" className="m-0 mb-1 text-[15px] font-medium text-heading">
             Recent enrollments
           </h2>
           {events.error ? (
             <p className="m-0 py-3 text-[14px] text-destructive">{errorMessage(events.error)}</p>
           ) : (events.data ?? []).length === 0 ? (
-            <p className="m-0 py-3 text-[14px] text-muted-foreground">
-              Every claim, decision and refusal shows here.
-            </p>
+            <p className="m-0 py-3 text-[14px] text-muted-foreground">Every claim, decision and refusal shows here.</p>
           ) : (
-            (events.data ?? []).map((e, i) => <EventRow key={e.id} e={e} first={i === 0} />)
+            (events.data ?? []).slice(0, 6).map((e, i) => <EventRow key={e.id} e={e} first={i === 0} />)
           )}
         </Card>
       </div>
 
       {dialog === 'group' ? <NewGroupDialog cas={caList} onClose={() => setDialog(null)} /> : null}
       {dialog === 'ca' ? <AddCaDialog onClose={() => setDialog(null)} /> : null}
+      <ClaimCodesDialog open={codes} onOpenChange={setCodes} />
     </div>
   )
 }
