@@ -322,6 +322,38 @@ export function useAdminSummary(enabled = true) {
   return useQuery({ queryKey: ['admin-summary'], queryFn: api.adminSummary, enabled, refetchInterval: 60_000 })
 }
 
+export function useTeamUsage(enabled = true) {
+  return useQuery({ queryKey: ['team-usage'], queryFn: api.teamUsage, enabled, refetchInterval: 60_000 })
+}
+
+export function useTeamBilling(enabled = true) {
+  return useQuery({ queryKey: ['team-billing'], queryFn: api.teamBilling, enabled, retry: false })
+}
+
+function useBillingMutation<V, R>(fn: (vars: V) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['team-billing'] })
+      qc.invalidateQueries({ queryKey: ['team-usage'] })
+    },
+  })
+}
+
+export const useSetSpendLimit = () => useBillingMutation(api.setSpendLimit)
+export const useMoveToFree = () => useBillingMutation(() => api.moveToFree())
+export const useKeepPaid = () => useBillingMutation(() => api.keepPaid())
+export const useChangeCard = () => useMutation({ mutationFn: () => api.changeCard() })
+
+export function useAdminBilling(enabled = true) {
+  return useQuery({ queryKey: ['admin-billing'], queryFn: api.adminBilling, enabled, refetchInterval: 60_000 })
+}
+
+export function useAdminTeamBilling(slug: string) {
+  return useQuery({ queryKey: ['admin-billing', slug], queryFn: () => api.adminTeamBilling(slug), retry: false })
+}
+
 export function useOrgs(enabled = true) {
   return useQuery({ queryKey: keys.orgs, queryFn: api.listOrgs, enabled })
 }
@@ -425,8 +457,8 @@ export function useInvite() {
 
 // A customer's team ------------------------------------------------------------------------------
 
-export function useTeam() {
-  return useQuery({ queryKey: keys.team, queryFn: api.team })
+export function useTeam(enabled = true) {
+  return useQuery({ queryKey: keys.team, queryFn: api.team, enabled })
 }
 
 function useTeamMutation<V, R>(fn: (vars: V) => Promise<R>) {

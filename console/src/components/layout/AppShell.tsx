@@ -14,7 +14,7 @@ import { useMediaQuery } from '@/lib/media'
 import { type NavItem, activeGroup, homeGroups, projectGroups, under } from '@/lib/nav'
 import { pagesOf, resolvePage } from '@/lib/pages'
 import { paths } from '@/lib/paths'
-import { useConsoleConfig, useEarlyAccessOn, useSuperAdmin } from '@/lib/queries'
+import { useConsoleConfig, useEarlyAccessOn, useSuperAdmin, useTeam } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn } from '@/lib/utils'
 
@@ -135,9 +135,13 @@ export function AppShell() {
   const earlyAccess = useEarlyAccessOn(superAdmin === true)
   const { pathname } = useLocation()
   const hosted = useConsoleConfig().data?.hosted === true
+  const teamOwner = useTeam(superAdmin === false).data?.role === 'owner'
   const groups = (slug ? projectGroups(slug, root?.slug, superAdmin === false) : homeGroups(superAdmin, earlyAccess === true, pathname)).filter(
     // Feedback comes from the hosted landing page's form: a self-hosted Floor has none.
     (g) => hosted || g.id !== 'feedback',
+  ).filter(
+    // Billing is on Floor's hosted service, and a team's is its owners'.
+    (g) => g.id !== 'billing' || (hosted && (superAdmin !== false || teamOwner)),
   )
   const scope = { project, root, environments: environments ?? [], groups }
   const [paletteOpen, setPaletteOpen] = useState(false)

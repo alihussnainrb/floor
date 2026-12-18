@@ -12,6 +12,7 @@ import {
   ClockIcon,
   CodeIcon,
   CpuIcon,
+  CreditCardIcon,
   DatabaseIcon,
   GlobeIcon,
   HouseIcon,
@@ -186,7 +187,7 @@ export const floorGroups: NavGroup[] = [
   { id: 'home', label: 'Overview', icon: HouseIcon, items: [{ label: 'Overview', to: paths.admin, end: true }] },
   { id: 'server', label: 'Resources', icon: ServerIcon, items: [{ label: 'Resources', to: paths.server }] },
   { id: 'usage', label: 'Usage', icon: ChartColumnIcon, items: [{ label: 'Usage', to: paths.adminUsage }] },
-  // Billing (paths.adminBilling) joins here with the Paddle work.
+  { id: 'billing', label: 'Billing', icon: CreditCardIcon, items: [{ label: 'Billing', to: paths.adminBilling }] },
   { id: 'early', section: 'Accounts', label: 'Early access', icon: InboxIcon, items: [{ label: 'Early access', to: paths.earlyAccess }] },
   { id: 'people', label: 'People', icon: UserIcon, items: [{ label: 'People', to: paths.people, end: true }] },
   { id: 'teams', label: 'Teams', icon: UsersIcon, items: [{ label: 'Teams', to: paths.orgs }] },
@@ -210,6 +211,8 @@ export const consoleGroups: NavGroup[] = [
 /** A customer's console outside a project: their team's projects. Floor itself is its super admins'. */
 export const teamGroups: NavGroup[] = [
   { id: 'home', label: 'Projects', icon: HouseIcon, items: [{ label: 'Projects', to: paths.home, end: true }] },
+  { id: 'usage', label: 'Usage', icon: ChartColumnIcon, items: [{ label: 'Usage', to: paths.usage }] },
+  { id: 'billing', label: 'Billing', icon: CreditCardIcon, items: [{ label: 'Billing', to: paths.billing }] },
   { id: 'team', label: 'Team', icon: UsersIcon, items: [{ label: 'Team', to: paths.team }] },
   { id: 'ai-tools', label: 'AI tools', icon: BotIcon, items: [{ label: 'AI tools', to: paths.aiTools }] },
 ]

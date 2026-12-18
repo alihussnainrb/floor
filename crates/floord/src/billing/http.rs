@@ -5,6 +5,7 @@
 //! - `GET /team/billing`: the plan, card, receipts and what checkout needs (owners);
 //! - `PUT /team/billing/spend-limit`: `{ "limit_cents": 5000 }`, or `null` for none (owners);
 //! - `POST /team/billing/card`: a Paddle transaction to change the card with (owners);
+//! - `GET /team/billing/receipts/{id}`: a link to a receipt's PDF (owners);
 //! - `POST /team/billing/move-to-free` and `/keep-paid` (owners).
 //!
 //! Super admins: `GET /admin/billing` (every team) and `GET /admin/teams/{slug}/billing`.
@@ -34,6 +35,7 @@ pub fn team_router(state: BillingState) -> Router {
         .route("/team/billing/card", post(change_card))
         .route("/team/billing/move-to-free", post(move_to_free))
         .route("/team/billing/keep-paid", post(keep_paid))
+        .route("/team/billing/receipts/{id}", get(receipt))
         .with_state(state)
 }
 
@@ -102,7 +104,8 @@ fn not_hosted(s: &BillingState) -> Result<()> {
 
 #[derive(Serialize)]
 struct Day {
-    day: time::Date,
+    /// `YYYY-MM-DD`.
+    day: String,
     /// Usage past the allowance up to the end of this day, in cents.
     usage_cents: i64,
 }
@@ -147,7 +150,12 @@ async fn days(s: &BillingState, org: Uuid, st: &Standing, paid: bool) -> Result<
             };
         }
         out.push(Day {
-            day,
+            day: format!(
+                "{:04}-{:02}-{:02}",
+                day.year(),
+                u8::from(day.month()),
+                day.day()
+            ),
             usage_cents: s.prices.bill(&so_far, paid).usage_cents,
         });
     }
@@ -357,6 +365,32 @@ async fn move_to_free(
         .execute(&s.db)
         .await?;
     Ok(Json(json!({ "cancel_at": at.map(|t| t.unix_timestamp()) })))
+}
+
+/// A receipt's PDF: a short-lived link from Paddle, for a transaction of the caller's team only.
+async fn receipt(
+    State(s): State<BillingState>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    not_hosted(&s)?;
+    let c = caller(&s, &p).await?;
+    owners_only(&c)?;
+    let Some(paddle) = &s.paddle else {
+        return Err(Error::conflict(
+            "this Floor isn't set up to take payments yet",
+        ));
+    };
+    let theirs: Option<String> =
+        sqlx::query_scalar("SELECT id FROM billing.receipts WHERE id = $1 AND org_id = $2")
+            .bind(&id)
+            .bind(c.org_id)
+            .fetch_optional(&s.db)
+            .await?;
+    if theirs.is_none() {
+        return Err(Error::not_found(format!("receipt {id}")));
+    }
+    Ok(Json(json!({ "url": paddle.invoice_url(&id).await? })))
 }
 
 async fn keep_paid(

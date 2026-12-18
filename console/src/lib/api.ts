@@ -1802,6 +1802,118 @@ export type AiTool = {
 export type AiToolCall = { at: string; tool: string; method: string; path: string; status: number }
 export type AiToolRules = { look_only: boolean; notify: boolean }
 
+// --- Billing (Paddle; prices from floord's prices file) ------------------------------------
+
+export interface BillLine {
+  meter: string
+  label: string
+  used: number
+  included: number
+  price: number
+  per: number
+  unit: string
+  cost_cents: number
+  /** Whether Floor counts this yet: lines it doesn't cost nothing. */
+  counted: boolean
+}
+
+export interface Bill {
+  base_cents: number
+  /** Usage past the allowances: what counts toward the spend limit. */
+  usage_cents: number
+  total_cents: number
+  lines: BillLine[]
+}
+
+export interface CapUse {
+  meter: string
+  label: string
+  used: number
+  limit: number
+}
+
+export type BillingState = 'free' | 'ok' | 'near' | 'reached' | 'slowed' | 'past_due'
+
+export interface Standing {
+  plan: 'free' | 'paid'
+  period_start: string
+  period_end: string
+  bill: Bill
+  spend_limit_cents: number | null
+  percent: number
+  state: BillingState
+  grace_ends_at: string | null
+  past_due_since: string | null
+  cancel_at: string | null
+  caps: CapUse[]
+  projects: { slug: string; name: string; used: Record<string, number> }[]
+}
+
+export interface TeamUsage extends Standing {
+  days: { day: string; usage_cents: number }[]
+  currency: string
+}
+
+export interface Prices {
+  currency: string
+  free: { projects: number; caps: { meter: string; limit: number }[] }
+  paid: {
+    base: number
+    default_spend_limit: number
+    grace_days: number
+    past_due_days: number
+    notify_at: number[]
+    lines: { meter: string; label: string; included: number; price: number; per: number; unit: string; level?: boolean }[]
+  }
+}
+
+export interface Receipt {
+  id: string
+  status: string
+  amount_cents: number
+  currency: string
+  invoice_number: string | null
+  billed_at: string | null
+  period_start: string | null
+  period_end: string | null
+}
+
+export interface TeamBilling extends Standing {
+  currency: string
+  base_cents: number
+  default_limit_cents: number
+  paid_since: string | null
+  card: { brand: string | null; last4: string; expires: string | null } | null
+  receipts: Receipt[]
+  checkout: { environment: 'sandbox' | 'production'; client_token: string; price_id: string; email: string; custom_data: Record<string, unknown> } | null
+  owners: string[]
+  prices: Prices
+}
+
+export interface AdminBillingTeam {
+  slug: string
+  name: string
+  plan: 'free' | 'paid'
+  state: BillingState
+  usage_cents: number
+  total_cents: number
+  spend_limit_cents: number | null
+  percent: number
+  past_due_since: string | null
+  period_end: string
+}
+
+export interface AdminBilling {
+  paddle: 'sandbox' | 'production' | null
+  currency: string
+  teams: AdminBillingTeam[]
+  paid_teams: number
+  bases_cents: number
+  usage_cents: number
+  receipts: (Omit<Receipt, 'period_start' | 'period_end'> & { team: string; slug: string })[]
+  prices: Prices
+}
+
 export const api = {
   ready: () => request<Health>('GET', '/readyz', undefined, { acceptStatus: [503] }),
 
@@ -1876,6 +1988,15 @@ export const api = {
 
   /** Whether this Floor takes early-access requests: only Floor's own hosted service does (404 elsewhere). */
   adminSummary: () => request<AdminSummary>('GET', '/v1/admin/summary'),
+  teamUsage: () => request<TeamUsage>('GET', '/v1/team/usage'),
+  teamBilling: () => request<TeamBilling>('GET', '/v1/team/billing'),
+  setSpendLimit: (limit_cents: number | null) => request<{ limit_cents: number | null }>('PUT', '/v1/team/billing/spend-limit', { limit_cents }),
+  changeCard: () => request<{ transaction_id: string; environment: 'sandbox' | 'production'; client_token: string }>('POST', '/v1/team/billing/card'),
+  moveToFree: () => request<{ cancel_at: number | null }>('POST', '/v1/team/billing/move-to-free'),
+  receiptUrl: (id: string) => request<{ url: string }>('GET', `/v1/team/billing/receipts/${enc(id)}`),
+  keepPaid: () => request<{ ok: boolean }>('POST', '/v1/team/billing/keep-paid'),
+  adminBilling: () => request<AdminBilling>('GET', '/v1/admin/billing'),
+  adminTeamBilling: (slug: string) => request<TeamBilling>('GET', `/v1/admin/teams/${enc(slug)}/billing`),
   earlyAccessOn: async () => {
     const r = await request<{ mode?: AccountsMode }>('GET', '/v1/early-access/status', undefined, {
       anonymous: true,

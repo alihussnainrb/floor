@@ -21,7 +21,9 @@ import { toast } from '@/components/ui/toast'
 import { type AdminTeam, errorMessage, type TeamAppLimits } from '@/lib/api'
 import { usePaneCrumb } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
-import { useAdminSummary, useOrgs, usePutTeamAppLimits, useTeamAppLimits, useUpdateOrg, useUsers } from '@/lib/queries'
+import { BillLines, day, money, periodText } from '@/components/billing/parts'
+import { STATE } from '@/pages/admin/Billing'
+import { useAdminSummary, useAdminTeamBilling, useOrgs, usePutTeamAppLimits, useTeamAppLimits, useUpdateOrg, useUsers } from '@/lib/queries'
 import { formatAgo, formatBytes, formatDate } from '@/lib/utils'
 
 const PAGE = 25
@@ -365,6 +367,37 @@ function CapsDialog({ slug, limits, open, onOpenChange }: { slug: string; limits
   )
 }
 
+/** This period's bill for the team, its card and limit: what Paddle and the meters say. */
+function BillPanel({ slug }: { slug: string }) {
+  const bill = useAdminTeamBilling(slug)
+  const b = bill.data
+  if (bill.error) return null
+  const st = b ? STATE[b.state] : null
+  return (
+    <Panel
+      id="tm-bill"
+      title="This period's bill"
+      sub={b ? (b.plan === 'paid' ? `${periodText(b)}, charged on ${day(b.period_end)}` : `On Free: no bill. ${periodText(b)}.`) : 'Loading…'}
+      right={st ? <Badge tone={st.tone}>{st.label}</Badge> : null}
+    >
+      {b ? (
+        <>
+          <BillLines lines={b.bill.lines} paid={b.plan === 'paid'} costs={b.plan === 'paid'} />
+          <div className="flex flex-wrap justify-between gap-x-8 gap-y-1 border-t border-divider px-4 py-3 text-[13.5px]">
+            <span className="text-muted-foreground">
+              {b.plan === 'paid'
+                ? `${money(b.bill.base_cents)} base + ${money(b.bill.usage_cents)} usage${b.spend_limit_cents !== null ? `, ${b.percent}% of a ${money(b.spend_limit_cents, true)} limit` : ', no limit'}`
+                : 'Free caps apply.'}
+              {b.card ? ` · ${b.card.brand ?? 'Card'} ending ${b.card.last4} in Paddle` : ''}
+            </span>
+            {b.plan === 'paid' ? <span className="font-medium text-heading tabular-nums">{money(b.bill.total_cents)} so far</span> : null}
+          </div>
+        </>
+      ) : null}
+    </Panel>
+  )
+}
+
 export function TeamPage() {
   const { slug = '' } = useParams()
   const summary = useAdminSummary(true)
@@ -501,6 +534,7 @@ export function TeamPage() {
             </Table>
           )}
         </Panel>
+        <BillPanel slug={slug} />
         <LimitsPanel slug={slug} />
       </PageWithRail>
       <ConfirmDialog

@@ -41,6 +41,9 @@ import { AiToolPage } from '@/pages/ai/AiToolPage'
 import { AiToolsPage } from '@/pages/ai/AiToolsPage'
 import { CliApprove } from '@/pages/CliApprove'
 import { Team } from '@/pages/floor/Team'
+import { TeamBillingPage } from '@/pages/team/Billing'
+import { TeamUsagePage } from '@/pages/team/Usage'
+import { AdminBilling } from '@/pages/admin/Billing'
 import { TeamHome } from '@/pages/floor/TeamHome'
 import { UserDetail } from '@/pages/identity/UserDetail'
 import { Login } from '@/pages/Login'
@@ -103,7 +106,7 @@ function SignedIn({ children }: { children: React.ReactNode }) {
     // A customer without a team finishes onboarding first; Floor's own pages are its super admins'.
     if (!user.org) return <Navigate to={paths.onboard} replace />
     const theirs =
-      [paths.home, paths.newProject, paths.signIn, paths.tokens, paths.team, paths.cli, paths.aiAllow, paths.aiTools].includes(location.pathname) ||
+      [paths.home, paths.newProject, paths.signIn, paths.tokens, paths.team, paths.usage, paths.billing, paths.cli, paths.aiAllow, paths.aiTools].includes(location.pathname) ||
       location.pathname.startsWith('/p/') ||
       location.pathname.startsWith(`${paths.aiTools}/`)
     if (!theirs) {
@@ -235,6 +238,8 @@ export function App() {
         <Route index element={<Home />} />
         <Route path="new" element={<NewProject />} />
         <Route path="team" element={<Team />} />
+        <Route path="usage" element={<TeamUsagePage />} />
+        <Route path="billing" element={<TeamBillingPage />} />
         <Route path="ai-tools" element={<AiToolsPage />} />
         <Route path="ai-tools/:id" element={<AiToolPage />} />
         <Route
@@ -252,6 +257,7 @@ export function App() {
           <Route index element={<Overview />} />
           <Route path="server" element={<Resources />} />
           <Route path="usage" element={<Usage />} />
+          <Route path="billing" element={<AdminBilling />} />
           <Route path="gateway" element={<Gateway />} />
           <Route path="people" element={<People />} />
           <Route path="people/early-access" element={<EarlyAccess />} />

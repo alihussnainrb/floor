@@ -140,6 +140,21 @@ impl Paddle {
             .ok_or_else(|| Error::Upstream("Paddle sent no transaction".into()))
     }
 
+    /// A short-lived link to a transaction's PDF invoice (Paddle's receipt).
+    pub async fn invoice_url(&self, transaction: &str) -> Result<String> {
+        let v = self
+            .call(
+                reqwest::Method::GET,
+                &format!("/transactions/{transaction}/invoice"),
+                None,
+            )
+            .await?;
+        v["data"]["url"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| Error::Upstream("Paddle sent no invoice link".into()))
+    }
+
     /// Checks `Paddle-Signature: ts=<unix>;h1=<hex HMAC-SHA256(secret, "<ts>:<body>")>`.
     pub fn verify(&self, header: &str, body: &[u8], now: i64) -> bool {
         verify(&self.webhook_secret, header, body, now)

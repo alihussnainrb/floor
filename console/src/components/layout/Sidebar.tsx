@@ -34,7 +34,7 @@ import { FLOOR_DOCS } from '@/lib/floor'
 import { type NavGroup, activeGroup, inAdmin } from '@/lib/nav'
 import { usePaneCrumbValue, usePaneStepperValue } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
-import { useAdminSummary, useAlerts, useConsoleConfig, useDevices, useFeatureRequests, useHomeName, useMe, useOrgs, usePendingDevices, useSuperAdmin } from '@/lib/queries'
+import { useAdminSummary, useAlerts, useConsoleConfig, useDevices, useFeatureRequests, useHomeName, useMe, useOrgs, usePendingDevices, useSuperAdmin, useTeamUsage } from '@/lib/queries'
 import { setTheme, useTheme } from '@/lib/theme'
 import { cn, initials } from '@/lib/utils'
 
@@ -554,7 +554,9 @@ function TeamButton({ scope }: { scope: Scope }) {
       : []
   const current = (scope.root ?? scope.project)?.org ?? mine?.slug ?? null
   const name = teams.find((t) => t.slug === current)?.name ?? mine?.name ?? home
-  const plan = config.data && !config.data.hosted ? 'Self-hosted' : null
+  // A customer's team on Floor's hosted service shows its plan; a self-hosted Floor says so.
+  const usage = useTeamUsage(!superAdmin && config.data?.hosted === true && !!mine)
+  const plan = config.data && !config.data.hosted ? 'Self-hosted' : usage.data ? (usage.data.plan === 'paid' ? 'Paid' : 'Free') : null
   const row =
     'flex h-8 items-center gap-2.5 rounded-[7px] px-2 text-[13.5px] text-foreground no-underline transition-colors hover:bg-active hover:text-ink'
   return (

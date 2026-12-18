@@ -12,6 +12,9 @@ export const paths = {
   onboard: '/onboard',
   /** A customer's own team. */
   team: '/team',
+  /** The team's usage (everyone) and billing (owners, hosted). */
+  usage: '/usage',
+  billing: '/billing',
   /** AI tools connected through Floor's MCP server. */
   aiTools: '/ai-tools',
   aiTool: (id: string) => `/ai-tools/${encodeURIComponent(id)}`,
