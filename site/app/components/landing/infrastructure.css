@@ -1,0 +1,81 @@
+.f-hardware {
+  --aura: #2676ff29;
+  --edge: #5f8bc960;
+  --pin: #3362a1;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.dark .f-hardware {
+  --aura: #2363fb4a;
+  --edge: #679ffc50;
+  --pin: #8abeff;
+}
+.f-hardware:before,
+.f-hardware:after,
+.f-hardware img,
+.f-board-traces {
+  grid-area: 1/1;
+  position: absolute;
+}
+.f-hardware:before,
+.f-hardware:after {
+  content: '';
+  inset: 0;
+  z-index: -2;
+}
+.f-hardware:before {
+  background: radial-gradient(ellipse 46% 45% at 50% 55%, var(--aura) 0%, transparent 100%);
+}
+.f-hardware:after {
+  background:
+    linear-gradient(
+        26.565deg,
+        transparent calc(50% - 0.55px),
+        var(--edge) 50%,
+        transparent calc(50% + 0.55px)
+      )
+      center / 80px 40px,
+    linear-gradient(
+        -26.565deg,
+        transparent calc(50% - 0.55px),
+        var(--edge) 50%,
+        transparent calc(50% + 0.55px)
+      )
+      center / 80px 40px;
+  mask-image: radial-gradient(ellipse 59% 38% at center 62%, #0009, transparent);
+}
+.f-hardware img {
+  height: auto;
+  filter: drop-shadow(0 13px 11px #0011314d);
+  transition: transform 0.55s cubic-bezier(0.2, 0.72, 0.3, 1);
+}
+.f-board-traces {
+  width: 100%;
+  height: auto;
+  z-index: -1;
+  color: var(--edge);
+  mask-image: radial-gradient(ellipse 50% 46% at 50% 54%, #000 60%, transparent);
+}
+.f-board-traces circle {
+  fill: var(--pin);
+  filter: drop-shadow(0 0 5px #469dff);
+}
+.f-signal {
+  stroke: var(--pin);
+  stroke-width: 1.4;
+  stroke-dasharray: 8 110;
+  stroke-dashoffset: 10;
+  filter: drop-shadow(0 0 3px #468bff);
+}
+@keyframes f-pulse {
+  from {
+    stroke-dashoffset: 10;
+  }
+  to {
+    stroke-dashoffset: -104;
+  }
+}
