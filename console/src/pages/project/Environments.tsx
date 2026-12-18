@@ -243,8 +243,8 @@ function EnvCard({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
         <span className="flex flex-wrap items-center gap-2.5">
           <span aria-hidden="true" className="size-2 rounded-full" style={{ background: live ? 'var(--success)' : 'var(--faint)' }} />
-          <h2 id={`env-${env.slug}`} className="m-0 font-mono text-[15px] font-medium text-heading">
-            {env.environment}
+          <h2 id={`env-${env.slug}`} className="m-0 text-[15px] font-medium text-heading">
+            {envName(env.environment)}
           </h2>
           {!live ? <Badge tone="neutral">Nothing deployed yet</Badge> : null}
         </span>

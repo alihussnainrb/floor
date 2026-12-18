@@ -1,4 +1,5 @@
 import { Radio, RadioIndicator } from '@ui-sdk/react/radio'
+import { envName } from '@/components/layout/ScopeSwitcher'
 import { ExternalLinkIcon, LockIcon, SearchIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
@@ -39,7 +40,7 @@ function Taken({ repo }: { repo: GithubRepository }) {
               <span className="font-mono">{l.branch}</span> deploys to{' '}
               <Link to={paths.project(l.project)} className="font-medium">
                 {named(l.root)?.name ?? l.root}
-                {l.environment === 'production' ? '' : ` · ${l.environment}`}
+                {l.environment === 'production' ? '' : ` · ${envName(l.environment)}`}
               </Link>
             </span>
           ))}

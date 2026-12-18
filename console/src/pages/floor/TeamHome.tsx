@@ -1,4 +1,5 @@
 import { PlusIcon, RocketIcon, SearchIcon } from 'lucide-react'
+import { envName } from '@/components/layout/ScopeSwitcher'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
@@ -51,17 +52,17 @@ function ProjectCard({ p, environments }: { p: Project; environments: Project[] 
     <div className="relative flex flex-col gap-3.5 rounded-xl border border-border bg-[color-mix(in_oklab,var(--ink)_1.5%,transparent)] p-4 transition-colors hover:border-[color-mix(in_oklab,var(--ink)_14%,transparent)]">
       <div className="flex items-center gap-3">
         <ProjectDot slug={p.slug} color={p.color} size={32} square />
-        <div className="flex min-w-0 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col">
           <Link to={paths.project(p.slug)} className="truncate text-[14px] font-medium text-ink no-underline after:absolute after:inset-0 after:rounded-xl">
             {p.name}
           </Link>
           <span className="truncate text-[12px] text-faint">{p.hostnames[0] ?? p.slug}</span>
         </div>
-        <span className="ml-auto flex shrink-0 gap-1">
+        <span className="ml-auto flex shrink-0 gap-1 whitespace-nowrap">
           {[p, ...environments].map((e) => (
             <span key={e.slug} className="flex h-[22px] items-center gap-1.5 rounded-full border border-border px-2 text-[11.5px] text-subtle">
               <span aria-hidden="true" className={cn('size-1.5 rounded-full', e.environment === 'production' ? 'bg-success' : 'bg-warning')} />
-              {e.environment}
+              {envName(e.environment)}
             </span>
           ))}
         </span>

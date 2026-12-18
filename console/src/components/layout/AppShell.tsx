@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { envName } from '@/components/layout/ScopeSwitcher'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { AssistantPanel } from '@/components/assistant/AssistantPanel'
@@ -220,7 +221,7 @@ export function AppShell() {
       <main className={cn('flex min-w-0 flex-col gap-6', bleed && wide && 'min-h-0 flex-1 gap-0')}>
         {project?.parent ? (
           <p className="m-0 rounded-xl border border-warning-border bg-warning-bg px-4 py-3 text-[14px] text-warning-ink">
-            <b className="font-medium">This is {project.environment}.</b> It has its own database, devices, files and secrets.
+            <b className="font-medium">This is {envName(project.environment)}.</b> It has its own database, devices, files and secrets.
             Nothing here touches production.
           </p>
         ) : null}
