@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { envName } from '@/components/layout/ScopeSwitcher'
 import {
   BellIcon,
   MapIcon,
@@ -547,7 +548,7 @@ export function ProjectHome() {
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-7">
         <PageHeader
           leading={<ProjectDot slug={root?.slug ?? slug} color={root?.color ?? project?.color} size={40} square />}
-          title={project ? (project.parent ? `${project.name} · ${project.environment}` : project.name) : slug}
+          title={project ? (project.parent ? `${project.name} · ${envName(project.environment)}` : project.name) : slug}
           description={summary}
           actions={
             <>

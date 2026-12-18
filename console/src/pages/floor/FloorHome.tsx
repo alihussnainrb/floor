@@ -1,4 +1,5 @@
 import { PlusIcon } from 'lucide-react'
+import { envName } from '@/components/layout/ScopeSwitcher'
 import type * as React from 'react'
 import { Link } from 'react-router'
 
@@ -189,7 +190,7 @@ function ProjectsCard() {
                           .filter((e) => e.parent === p.slug)
                           .map((e) => (
                             <span key={e.slug} className="rounded-full bg-warning-bg px-2 text-[12px] font-medium text-warning-ink">
-                              {e.environment}
+                              {envName(e.environment)}
                             </span>
                           ))}
                       </span>

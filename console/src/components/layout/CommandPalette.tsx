@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { envName } from '@/components/layout/ScopeSwitcher'
 import { SearchIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -94,7 +95,7 @@ function Results({
           out.push({
             id: `p-${p.slug}`,
             group: 'Projects',
-            label: p.parent ? `${p.name} · ${p.environment}` : p.name,
+            label: p.parent ? `${p.name} · ${envName(p.environment)}` : p.name,
             hint: p.slug,
             to: paths.project(p.slug),
           })
