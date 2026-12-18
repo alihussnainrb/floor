@@ -38,11 +38,13 @@ The current numbers are a proposal, not final.
 | `database_bytes` | The project's database size (level). |
 | `file_bytes` | Files and recordings kept (level). |
 
+| `function_cpu_ms` | Function time: from a trigger reaching the backend to its ack, at least 1 ms a call. |
+
 Counters are kept in memory (`floor_core::meter`) and added to `billing.usage` every minute. If
 that write fails, the counts are kept for the next try. Levels are recorded every 15 minutes.
 
-`function_cpu_ms` is on the bill but not counted yet: it shows as "Not counted yet" and costs
-nothing.
+Function time is wall-clock handler time, not CPU time: a backend is a native process, so Floor
+can't see the CPU one trigger used. The meter keeps its name so the price line doesn't change.
 
 ## The spend limit
 
@@ -53,10 +55,34 @@ An hourly check:
 2. At 100%, records when the limit was reached. The team has `grace_days` (7) of grace.
 3. After the grace, the team's state is `slowed`.
 
-Raising the limit (or removing it) clears the reached time and starts the emails over.
+Raising the limit (or removing it) clears the reached time and starts the emails over. The
+period's usage charge is capped at the limit.
 
-Not yet enforced: slowing a team after the grace, and stopping a Free team at its caps. Today
-both are shown in the console only.
+## What billing holds back
+
+Every 5 minutes (hosted only), the `billing.gates` job works out each team's standing and sets
+a gate on each of its projects (`floor_core::meter::set_gates`). Floor's own team is never held
+back.
+
+**Slowed** (a Paid team past its grace): function calls, device messages and realtime messages
+run at most 10 a second per project (`SLOWED_PER_SECOND`). Function triggers over that wait in
+the project's queue; device and realtime messages over it are dropped.
+
+**Stopped** (a Free team at a cap, or a Paid team whose payment failed for longer than
+`past_due_days`), for each cap reached:
+
+| Cap | What stops |
+| --- | --- |
+| Function calls | Triggers aren't run (queue jobs go back to their queue). |
+| Device messages | Messages from devices are dropped (QoS 1 is still acknowledged). |
+| Active devices | New devices can't claim; devices already in the project still can. |
+| Files | New uploads are refused. |
+| Database | The project's app role reads only (`default_transaction_read_only`); its open sessions end so apps reconnect under it. Lifted the same way. |
+| Projects | A Free team can't make more than `free.projects` projects. |
+
+Nothing is deleted. A gate lifts at the next run after the period starts over, the limit goes
+up, the team pays or moves to Paid. Because usage is written every minute and gates set every 5,
+a team can go a few minutes past a cap before it stops.
 
 ## Paddle
 

@@ -389,6 +389,49 @@ async fn drop_server_objects(s: &DataState, name: &str, role: &str) -> Result<()
     exec(&s.postgres, format!("DROP ROLE IF EXISTS {}", ident(role))).await
 }
 
+/// Billing's hold on a database at Free's cap: its app role reads only, or writes again.
+/// Changes nothing when the role is already so; when it changes, the role's open sessions end so
+/// the app reconnects under the new setting. Returns whether anything changed (`false` too for a
+/// project without a database).
+pub async fn set_read_only(s: &DataState, slug: &str, on: bool) -> Result<bool> {
+    let r = match row(s, slug).await {
+        Ok(r) => r,
+        Err(Error::NotFound(_)) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let now: bool = sqlx::query_scalar(
+        "SELECT coalesce('default_transaction_read_only=on' = ANY(rolconfig), false)
+           FROM pg_roles WHERE rolname = $1",
+    )
+    .bind(&r.role_name)
+    .fetch_optional(&s.postgres)
+    .await?
+    .unwrap_or(false);
+    if now == on {
+        return Ok(false);
+    }
+    let set = if on {
+        "SET default_transaction_read_only = on"
+    } else {
+        "RESET default_transaction_read_only"
+    };
+    exec(
+        &s.postgres,
+        format!("ALTER ROLE {} {set}", ident(&r.role_name)),
+    )
+    .await?;
+    sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1")
+        .bind(&r.role_name)
+        .execute(&s.postgres)
+        .await?;
+    tracing::info!(
+        project = slug,
+        read_only = on,
+        "billing changed a database's writes"
+    );
+    Ok(true)
+}
+
 pub async fn update(s: &DataState, slug: &str, input: UpdateDatabase) -> Result<Database> {
     let r = row(s, slug).await?;
     if let Some(limit) = input.connection_limit {

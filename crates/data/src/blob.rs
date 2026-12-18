@@ -252,6 +252,10 @@ async fn check_quota(
     project_id: uuid::Uuid,
     size: u64,
 ) -> Result<()> {
+    // A Free team that has used its files for the month adds no more until it starts over.
+    if floor_core::meter::stopped(slug, "file_bytes") {
+        return Err(floor_core::meter::stopped_error("files"));
+    }
     // Nothing counted yet (floord just started): count first rather than let anything in.
     if st.usage.read().expect("usage lock").scanned_at.is_none() {
         scan(s).await?;

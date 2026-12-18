@@ -40,7 +40,7 @@ unit = "per 1M"
 
 [[paid.lines]]
 meter = "function_cpu_ms"
-label = "Function CPU"
+label = "Function time"
 included = 30_000_000
 price = 0.02
 per = 1_000_000

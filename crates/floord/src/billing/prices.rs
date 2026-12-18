@@ -9,7 +9,8 @@ pub const BUILT_IN: &str = include_str!("prices.toml");
 
 /// Meters floord counts today. A priced line whose meter isn't here shows as not counted yet
 /// (it costs nothing until it is).
-pub const COUNTED: [&str; 7] = [
+pub const COUNTED: [&str; 8] = [
+    "function_cpu_ms",
     "function_calls",
     "device_messages",
     "realtime_messages",

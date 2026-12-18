@@ -169,6 +169,8 @@ struct Conn {
     draining: bool,
     connected_at: OffsetDateTime,
     inflight: HashMap<u64, Pending>,
+    /// When each in-flight trigger went out: its handler time is metered at the ack.
+    sent: HashMap<u64, Instant>,
     delivered: u64,
     acked: u64,
     failed: u64,
@@ -466,6 +468,20 @@ impl EngineState {
     /// Sends `p` to the live backend, or keeps it until there's room or a live one. A job that
     /// can't go now comes back, for the caller to hand back to its queue.
     fn offer(&self, project: &str, slot: &mut Slot, p: Pending) -> Option<Pending> {
+        use floor_core::meter;
+        // A Free team at its cap of function calls: nothing runs until the month starts over.
+        if meter::stopped(project, meter::FUNCTION_CALLS) {
+            if p.job.is_some() {
+                return Some(p);
+            }
+            if let Some(name) = &p.tick
+                && let Some(t) = slot.ticks.get_mut(name)
+            {
+                t.busy = false;
+            }
+            count(project, kind(&p.trigger), "refused");
+            return None;
+        }
         // Ticks don't keep an idle backend up; everything else does, and wakes it.
         if p.tick.is_none()
             && let Some(hook) = self.inner.activity.read().expect("activity lock").clone()
@@ -474,7 +490,9 @@ impl EngineState {
             tokio::spawn(waking);
         }
         let max = self.inner.config.max_inflight;
-        if let Some(conn) = slot.live.and_then(|id| slot.conns.get_mut(&id))
+        // A slowed team (past its spend limit's grace) runs a few a second; the rest wait.
+        if meter::admit(project, meter::FUNCTION_CALLS)
+            && let Some(conn) = slot.live.and_then(|id| slot.conns.get_mut(&id))
             && conn.inflight.len() < max
         {
             let id = self.inner.next_trigger.fetch_add(1, Ordering::Relaxed);
@@ -497,6 +515,7 @@ impl EngineState {
                     },
                 );
                 conn.inflight.insert(id, p);
+                conn.sent.insert(id, Instant::now());
                 return None;
             }
         }
@@ -562,6 +581,7 @@ impl EngineState {
                 draining: false,
                 connected_at: OffsetDateTime::now_utc(),
                 inflight: HashMap::new(),
+                sent: HashMap::new(),
                 delivered: 0,
                 acked: 0,
                 failed: 0,
@@ -690,6 +710,11 @@ impl EngineState {
         let Some(p) = c.inflight.remove(&id) else {
             return;
         };
+        // Function time: from the trigger going out to its ack, at least 1 ms a call.
+        if let Some(at) = c.sent.remove(&id) {
+            let ms = at.elapsed().as_millis().clamp(1, i64::MAX as u128) as i64;
+            floor_core::meter::add(project, floor_core::meter::FUNCTION_MS, ms);
+        }
         match &error {
             None => {
                 c.acked += 1;
