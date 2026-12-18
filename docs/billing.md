@@ -38,13 +38,17 @@ The current numbers are a proposal, not final.
 | `database_bytes` | The project's database size (level). |
 | `file_bytes` | Files and recordings kept (level). |
 
-| `function_cpu_ms` | Function time: from a trigger reaching the backend to its ack, at least 1 ms a call. |
+| `function_wall_ms` | Not billed: how long handlers took, from a trigger reaching the backend to its ack. |
 
 Counters are kept in memory (`floor_core::meter`) and added to `billing.usage` every minute. If
 that write fails, the counts are kept for the next try. Levels are recorded every 15 minutes.
 
-Function time is wall-clock handler time, not CPU time: a backend is a native process, so Floor
-can't see the CPU one trigger used. The meter keeps its name so the price line doesn't change.
+`function_cpu_ms` (Function CPU) is on the bill but not counted yet, so it costs nothing. It is
+CPU time, as Cloudflare Workers and Vercel's Active CPU bill: time spent waiting on the
+database or a fetch is free. Today's backends are native processes, where one trigger's CPU
+can't be told apart, so it waits for functions to run in the shared workerd pool, which can
+time each request's CPU. Wall time is kept as `function_wall_ms` to see what calls cost Floor
+meanwhile.
 
 ## The spend limit
 

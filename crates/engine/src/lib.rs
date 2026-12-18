@@ -710,10 +710,10 @@ impl EngineState {
         let Some(p) = c.inflight.remove(&id) else {
             return;
         };
-        // Function time: from the trigger going out to its ack, at least 1 ms a call.
+        // Wall time: from the trigger going out to its ack, at least 1 ms a call (not billed).
         if let Some(at) = c.sent.remove(&id) {
             let ms = at.elapsed().as_millis().clamp(1, i64::MAX as u128) as i64;
-            floor_core::meter::add(project, floor_core::meter::FUNCTION_MS, ms);
+            floor_core::meter::add(project, floor_core::meter::FUNCTION_WALL_MS, ms);
         }
         match &error {
             None => {
