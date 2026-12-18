@@ -1685,6 +1685,46 @@ export interface RateLimits {
   limits: RateLimit[]
 }
 
+/** An AI tool's sign-in waiting on the allow page. */
+export type AiToolRequest = {
+  client_name: string
+  client_id: string
+  /** `Claude` or `ChatGPT` for a hosted tool Floor knows; none for one on this computer. */
+  hosted: 'Claude' | 'ChatGPT' | null
+  return_to: string
+  return_host: string
+  asked: 'read' | 'write'
+  expires_at: string
+  projects: { slug: string; name: string }[]
+  team: string | null
+  look_only_rule: boolean
+  signed_in_as: string
+  max_days: number
+}
+
+/** A connected AI tool (its token). */
+export type AiTool = {
+  id: string
+  name: string
+  client_id: string
+  redirect_uri: string
+  hosted: 'Claude' | 'ChatGPT' | null
+  user_id: string
+  email: string
+  person: string
+  scope: 'read' | 'write'
+  projects: string[] | null
+  created_at: string
+  last_used_at: string | null
+  expires_at: string | null
+  calls_today: number
+  refused_today: number
+  can_disconnect: boolean
+}
+
+export type AiToolCall = { at: string; tool: string; method: string; path: string; status: number }
+export type AiToolRules = { look_only: boolean; notify: boolean }
+
 export const api = {
   ready: () => request<Health>('GET', '/readyz', undefined, { acceptStatus: [503] }),
 
@@ -1785,6 +1825,16 @@ export const api = {
   createTeam: (body: { name: string; slug: string; your_name?: string }) => request<Org>('POST', '/v1/team', body),
   team: () => request<Team>('GET', '/v1/team'),
   cliLoginInfo: (code: string) => request<CliLogin>('POST', '/v1/auth/cli/info', { code }),
+  aiToolRequest: (id: string) => request<AiToolRequest>('GET', `/v1/ai-tools/requests/${enc(id)}`),
+  allowAiTool: (id: string, body: { projects: string[] | null; access: 'read' | 'write'; days: number }) =>
+    request<{ redirect: string }>('POST', `/v1/ai-tools/requests/${enc(id)}/allow`, body),
+  cancelAiTool: (id: string) => request<void>('POST', `/v1/ai-tools/requests/${enc(id)}/cancel`),
+  aiTools: (everyone: boolean) =>
+    request<{ tools: AiTool[]; team: string | null; owner: boolean }>('GET', `/v1/ai-tools${everyone ? '?everyone=true' : ''}`),
+  aiTool: (id: string) => request<AiTool & { calls: AiToolCall[] }>('GET', `/v1/ai-tools/${enc(id)}`),
+  disconnectAiTool: (id: string) => request<void>('DELETE', `/v1/ai-tools/${enc(id)}`),
+  aiToolRules: () => request<AiToolRules>('GET', '/v1/ai-tools/rules'),
+  setAiToolRules: (body: AiToolRules) => request<AiToolRules>('PUT', '/v1/ai-tools/rules', body),
   cliLoginAnswer: (code: string, approve: boolean) =>
     request<void>('POST', '/v1/auth/cli/approve', { code, approve }),
   inviteToTeam: (body: { email: string; name?: string; role: TeamRole }) =>

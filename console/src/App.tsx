@@ -34,6 +34,9 @@ import { Gateway } from '@/pages/floor/Gateway'
 import { NewProject } from '@/pages/floor/NewProject'
 import { People } from '@/pages/floor/People'
 import { Server } from '@/pages/floor/Server'
+import { AiAllow } from '@/pages/ai/AiAllow'
+import { AiToolPage } from '@/pages/ai/AiToolPage'
+import { AiToolsPage } from '@/pages/ai/AiToolsPage'
 import { CliApprove } from '@/pages/CliApprove'
 import { Team } from '@/pages/floor/Team'
 import { TeamHome } from '@/pages/floor/TeamHome'
@@ -98,7 +101,9 @@ function SignedIn({ children }: { children: React.ReactNode }) {
     // A customer without a team finishes onboarding first; Floor's own pages are its super admins'.
     if (!user.org) return <Navigate to={paths.onboard} replace />
     const theirs =
-      [paths.home, paths.newProject, paths.signIn, paths.tokens, paths.team, paths.cli].includes(location.pathname) || location.pathname.startsWith('/p/')
+      [paths.home, paths.newProject, paths.signIn, paths.tokens, paths.team, paths.cli, paths.aiAllow, paths.aiTools].includes(location.pathname) ||
+      location.pathname.startsWith('/p/') ||
+      location.pathname.startsWith(`${paths.aiTools}/`)
     if (!theirs) {
       // The admin host is its super admins' (and the account pages'): a customer is on the app.
       if (onAdminHost()) {
@@ -210,6 +215,14 @@ export function App() {
         }
       />
       <Route
+        path="/ai/allow"
+        element={
+          <RequireAuth>
+            <AiAllow />
+          </RequireAuth>
+        }
+      />
+      <Route
         element={
           <RequireAuth>
             <AppShell />
@@ -220,6 +233,8 @@ export function App() {
         <Route index element={<Home />} />
         <Route path="new" element={<NewProject />} />
         <Route path="team" element={<Team />} />
+        <Route path="ai-tools" element={<AiToolsPage />} />
+        <Route path="ai-tools/:id" element={<AiToolPage />} />
         <Route
           path="settings/sign-in"
           element={

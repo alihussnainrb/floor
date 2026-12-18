@@ -5,11 +5,11 @@
 //!    authorization server.
 //! 2. It reads `/.well-known/oauth-authorization-server` (RFC 8414) and registers itself at
 //!    `/oauth/register` (RFC 7591) as a platform client: public, PKCE, loopback or https redirect.
-//! 3. It opens `/oauth/authorize` in the browser. A platform client always gets Floor's
-//!    sign-in page, and only a platform operator can finish it: the password is the consent.
-//! 4. `/oauth/token` swaps the code for an access token (`flp_…`, 30 days), which shows up with
-//!    the operator's other tokens and can be revoked there. A `floor:read` sign-in gets a
-//!    read-only token.
+//! 3. It opens `/oauth/authorize` in the browser, which lands on the console's allow page
+//!    (see [`crate::ai_tools`]): the person, signed in to the console, picks the projects, look
+//!    only or look and change, and for how long.
+//! 4. `/oauth/token` swaps the code for an access token (`flp_…`) with those choices, which
+//!    shows up under AI tools and with the person's other tokens, and can be revoked there.
 
 use axum::extract::State;
 use axum::http::StatusCode;

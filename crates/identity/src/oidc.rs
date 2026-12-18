@@ -183,7 +183,7 @@ fn plain_error(message: &str) -> Response {
         .into_response()
 }
 
-fn host_of(uri: &str) -> String {
+pub(crate) fn host_of(uri: &str) -> String {
     uri.split_once("://")
         .map(|(_, rest)| rest.split(['/', '?']).next().unwrap_or(rest))
         .unwrap_or(uri)
@@ -252,20 +252,12 @@ async fn role_in(db: &PgPool, user_id: Uuid, project_id: Uuid) -> Result<Option<
 async fn access_for(db: &PgPool, user_id: Uuid, client: &ClientRecord) -> Result<Option<String>> {
     match client.project_id {
         Some(project_id) => role_in(db, user_id, project_id).await,
-        None => {
-            let operator: Option<bool> = sqlx::query_scalar(
-                "SELECT operator FROM identity.users WHERE id = $1 AND status = 'active'",
-            )
-            .bind(user_id)
-            .fetch_optional(db)
-            .await?;
-            Ok((operator == Some(true)).then(|| "operator".to_owned()))
-        }
+        None => crate::ai_tools::who_may_connect(db, user_id).await,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn issue_code(
+pub(crate) async fn issue_code(
     conn: &mut PgConnection,
     client: &ClientRecord,
     user_id: Uuid,
@@ -493,22 +485,27 @@ async fn authorize_inner(
     .bind(OffsetDateTime::now_utc() + REQUEST_TTL)
     .execute(&s.db)
     .await?;
+    // An AI tool gets the console's allow page: the person signs in to the console as usual,
+    // then picks the projects, look only or look and change, and for how long.
+    if platform {
+        return Ok(Redirect::to(&format!("/ai/allow?request={id}")).into_response());
+    }
     Ok(Redirect::to(&format!("/signin?request={id}")).into_response())
 }
 
 // --- hosted sign-in page API -----------------------------------------------------------------
 
-struct PendingRequest {
-    client: ClientRecord,
-    redirect_uri: String,
-    scope: String,
-    state: Option<String>,
-    nonce: Option<String>,
-    code_challenge: String,
-    expires_at: OffsetDateTime,
+pub(crate) struct PendingRequest {
+    pub client: ClientRecord,
+    pub redirect_uri: String,
+    pub scope: String,
+    pub state: Option<String>,
+    pub nonce: Option<String>,
+    pub code_challenge: String,
+    pub expires_at: OffsetDateTime,
 }
 
-async fn pending(db: &PgPool, id: Uuid) -> Result<PendingRequest> {
+pub(crate) async fn pending(db: &PgPool, id: Uuid) -> Result<PendingRequest> {
     type Row = (
         Uuid,
         String,
@@ -796,16 +793,30 @@ async fn code_grant(
         Option<String>,
         String,
         OffsetDateTime,
+        Option<Vec<String>>,
+        Option<i32>,
     );
     let row: Option<Row> = sqlx::query_as(
         "UPDATE identity.oidc_codes SET used_at = now()
          WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
-         RETURNING client_id, user_id, redirect_uri, scope, nonce, code_challenge, auth_time",
+         RETURNING client_id, user_id, redirect_uri, scope, nonce, code_challenge, auth_time,
+                   projects, token_days",
     )
     .bind(tokens::hash(&code))
     .fetch_optional(&s.db)
     .await?;
-    let Some((client_id, user_id, redirect_uri, scope, nonce, challenge, auth_time)) = row else {
+    let Some((
+        client_id,
+        user_id,
+        redirect_uri,
+        scope,
+        nonce,
+        challenge,
+        auth_time,
+        projects,
+        token_days,
+    )) = row
+    else {
         // A code presented twice was probably intercepted: what it issued is revoked too
         // (RFC 6749 §4.1.2).
         let family: Option<Option<Uuid>> = sqlx::query_scalar(
@@ -852,7 +863,13 @@ async fn code_grant(
         ));
     }
     if client.project_id.is_none() {
-        return platform_token(s, client, user_id, &scope, &code).await;
+        let grant = crate::ai_tools::Grant {
+            projects,
+            days: token_days
+                .and_then(|d| u32::try_from(d).ok())
+                .unwrap_or(crate::oauth::TOKEN_DAYS),
+        };
+        return platform_token(s, client, user_id, &scope, &code, grant).await;
     }
     let mut tx = s.db.begin().await?;
     let family = Uuid::now_v7();
@@ -906,13 +923,22 @@ async fn platform_token(
     user_id: Uuid,
     scope: &str,
     code: &str,
+    grant: crate::ai_tools::Grant,
 ) -> std::result::Result<Value, OAuthError> {
     if access_for(&s.db, user_id, client).await?.is_none() {
         return Err(OAuthError::grant(
-            "this account is no longer a platform operator",
+            "this account can't connect AI tools to Floor any more",
         ));
     }
-    let read_only = scope == crate::oauth::READ_SCOPE;
+    // A team that holds AI tools to look only gets a read-only token, whatever was allowed.
+    let read_only = scope == crate::oauth::READ_SCOPE
+        || crate::ai_tools::team_look_only(&s.db, user_id).await?;
+    let scope = if read_only {
+        crate::oauth::READ_SCOPE
+    } else {
+        scope
+    };
+    let days = grant.days;
     let date = OffsetDateTime::now_utc().date();
     let made = crate::access_tokens::create_for(
         &s.db,
@@ -928,8 +954,8 @@ async fn platform_token(
                 crate::access_tokens::Scope::Write
             },
             areas: None,
-            projects: None,
-            expires_in_days: Some(crate::oauth::TOKEN_DAYS),
+            projects: grant.projects,
+            expires_in_days: Some(days),
         },
         Some(client.id),
     )
@@ -969,6 +995,7 @@ async fn platform_token(
         &made.token.email,
     )
     .await;
+    crate::ai_tools::tell_owners(s, user_id, &client.name, &made.token).await;
     sqlx::query("UPDATE identity.oidc_clients SET last_used_at = now() WHERE id = $1")
         .bind(client.id)
         .execute(&s.db)
@@ -976,7 +1003,7 @@ async fn platform_token(
     Ok(json!({
         "access_token": made.secret,
         "token_type": "Bearer",
-        "expires_in": i64::from(crate::oauth::TOKEN_DAYS) * 86_400,
+        "expires_in": i64::from(days) * 86_400,
         "scope": scope,
     }))
 }

@@ -294,7 +294,25 @@ async fn access_tokens_reach_only_their_areas_and_projects(db: PgPool) {
     // Another project, and routes that aren't one project's, are out of reach.
     let r = call(&app, Method::PATCH, "/v1/projects/sl", Some(&cta), rename).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+    // The project list answers, with only its project; making one is refused.
     let r = call(&app, Method::GET, "/v1/projects", Some(&cta), Value::Null).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let slugs: Vec<&str> = r
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["slug"].as_str().unwrap())
+        .collect();
+    assert_eq!(slugs, ["cta"]);
+    let r = call(
+        &app,
+        Method::POST,
+        "/v1/projects",
+        Some(&cta),
+        json!({ "slug": "more", "name": "more" }),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
 
     // A read-only area: looking is fine, changing isn't.
@@ -394,7 +412,8 @@ async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(r.location.is_empty(), "{}", r.location);
 
-    // Always the sign-in page (no openid scope needed), which names the tool.
+    // Always Floor's own page (no openid scope needed): the console's allow page, whose
+    // request the older sign-in page can still answer.
     let r = call(
         &app,
         Method::GET,
@@ -403,6 +422,11 @@ async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
         Value::Null,
     )
     .await;
+    assert!(
+        r.location.starts_with("/ai/allow?request="),
+        "{}",
+        r.location
+    );
     let request = r.location.split("request=").nth(1).unwrap().to_owned();
     let r = call(
         &app,
@@ -489,6 +513,213 @@ async fn ai_tools_register_and_sign_in_operators_only(db: PgPool) {
     // The same code again: refused, and the token it made stops.
     let r = form(&app, "/oauth/token", &exchange).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = call(&app, Method::GET, "/v1/auth/me", Some(&token), Value::Null).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ai_tools_allow_page_scopes_the_token(db: PgPool) {
+    let app = app(db);
+    let session = seed(&app).await;
+    for slug in ["cta", "sl"] {
+        let r = call(
+            &app,
+            Method::POST,
+            "/v1/projects",
+            Some(&session),
+            json!({ "slug": slug, "name": slug }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    }
+    let r = call(
+        &app,
+        Method::POST,
+        "/oauth/register",
+        None,
+        json!({ "client_name": "Cursor", "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "none" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    let client_id = r.json["client_id"].as_str().unwrap().to_owned();
+    let start = |scope: &str| {
+        let (app, client_id, scope) = (app.clone(), client_id.clone(), scope.to_owned());
+        async move {
+            let r = call(
+                &app,
+                Method::GET,
+                &format!(
+                    "/oauth/authorize?client_id={client_id}&redirect_uri={}&response_type=code\
+                     &code_challenge={CHALLENGE}&code_challenge_method=S256&state=s2&scope={}",
+                    enc(REDIRECT),
+                    enc(&scope)
+                ),
+                None,
+                Value::Null,
+            )
+            .await;
+            r.location
+                .strip_prefix("/ai/allow?request=")
+                .unwrap_or_else(|| panic!("{}", r.location))
+                .to_owned()
+        }
+    };
+
+    // The page shows who's asking and what for; only a console session can answer it.
+    let request = start("floor:read floor:write").await;
+    let info = format!("/v1/ai-tools/requests/{request}");
+    let r = call(&app, Method::GET, &info, None, Value::Null).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = call(&app, Method::GET, &info, Some(&session), Value::Null).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["client_name"], "Cursor");
+    assert_eq!(r.json["asked"], "write");
+    assert_eq!(r.json["hosted"], Value::Null);
+    assert_eq!(r.json["projects"].as_array().unwrap().len(), 2);
+
+    // Allowed for one project, look and change, a week.
+    let allow = format!("/v1/ai-tools/requests/{request}/allow");
+    let r = call(
+        &app,
+        Method::POST,
+        &allow,
+        Some(&session),
+        json!({ "projects": ["nope"], "access": "write", "days": 7 }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.json);
+    let r = call(
+        &app,
+        Method::POST,
+        &allow,
+        Some(&session),
+        json!({ "projects": ["cta"], "access": "write", "days": 7 }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let redirect = r.json["redirect"].as_str().unwrap().to_owned();
+    assert!(
+        redirect.starts_with(REDIRECT) && redirect.ends_with("&state=s2"),
+        "{redirect}"
+    );
+    let code = redirect
+        .split("code=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_owned();
+    // Answered once.
+    let r = call(
+        &app,
+        Method::POST,
+        &allow,
+        Some(&session),
+        json!({ "projects": null, "access": "read", "days": 7 }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.json);
+
+    let r = form(
+        &app,
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", REDIRECT),
+            ("client_id", client_id.as_str()),
+            ("code_verifier", VERIFIER),
+        ],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["scope"], "floor:write");
+    assert_eq!(r.json["expires_in"], 7 * 86_400);
+    let token = r.json["access_token"].as_str().unwrap().to_owned();
+
+    // It reaches cta only, and changes it.
+    let r = call(&app, Method::GET, "/v1/projects", Some(&token), Value::Null).await;
+    assert_eq!(r.json.as_array().unwrap().len(), 1, "{}", r.json);
+    let r = call(
+        &app,
+        Method::PATCH,
+        "/v1/projects/cta",
+        Some(&token),
+        json!({ "name": "CTA" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let r = call(
+        &app,
+        Method::PATCH,
+        "/v1/projects/sl",
+        Some(&token),
+        json!({ "name": "SL" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+
+    // Listed under AI tools; the token itself can't manage AI tools.
+    let r = call(&app, Method::GET, "/v1/ai-tools", Some(&token), Value::Null).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.json);
+    let r = call(
+        &app,
+        Method::GET,
+        "/v1/ai-tools",
+        Some(&session),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let tools = r.json["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], "Cursor");
+    assert_eq!(tools[0]["projects"], json!(["cta"]));
+    assert_eq!(tools[0]["scope"], "write");
+    let id = tools[0]["id"].as_str().unwrap().to_owned();
+
+    // A tool that asked to look only can't be given more; cancelling leaves nothing waiting.
+    let request = start("floor:read").await;
+    let r = call(
+        &app,
+        Method::POST,
+        &format!("/v1/ai-tools/requests/{request}/allow"),
+        Some(&session),
+        json!({ "projects": null, "access": "write", "days": 30 }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.json);
+    let r = call(
+        &app,
+        Method::POST,
+        &format!("/v1/ai-tools/requests/{request}/cancel"),
+        Some(&session),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.json);
+    let r = call(
+        &app,
+        Method::GET,
+        &format!("/v1/ai-tools/requests/{request}"),
+        Some(&session),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.json);
+
+    // Disconnecting stops it at once.
+    let r = call(
+        &app,
+        Method::DELETE,
+        &format!("/v1/ai-tools/{id}"),
+        Some(&session),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.json);
     let r = call(&app, Method::GET, "/v1/auth/me", Some(&token), Value::Null).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }

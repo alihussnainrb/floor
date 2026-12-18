@@ -148,7 +148,12 @@ impl Principal {
 }
 
 pub fn bearer(req: &Request) -> Option<&str> {
-    req.headers()
+    bearer_of(req.headers())
+}
+
+/// The bearer token in `headers`, if any.
+pub fn bearer_of(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
@@ -222,10 +227,10 @@ fn token_reaches(
     reach: Reach<'_>,
 ) -> Result<(), String> {
     use access_tokens::Scope;
-    let (area, project) = match reach {
+    let (area, project, shared) = match reach {
         Reach::Any => return Ok(()),
-        Reach::To { area, project } => (area, project),
-        Reach::Shared { area } => (area, None),
+        Reach::To { area, project } => (area, project, false),
+        Reach::Shared { area } => (area, None, true),
     };
     match &u.areas {
         Some(areas) => match areas.get(&area) {
@@ -261,6 +266,9 @@ fn token_reaches(
             }
             // The CLI's releases belong to no project.
             None if area == Area::Packages => {}
+            // The caller's own routes, read only: who they are, and the project list (which
+            // shows only the token's projects; see `require_operator`).
+            None if shared && access == Access::Read => {}
             None => {
                 return Err(format!(
                     "this access token is for {} only, and this isn't one project's",
@@ -402,7 +410,9 @@ pub fn member_path(path: &str) -> bool {
             | "/auth/passkeys"
             | "/auth/passkeys/options"
             | "/access-tokens"
+            | "/ai-tools"
     ) || path.starts_with("/auth/passkeys/")
+        || path.starts_with("/ai-tools/")
         || path.starts_with("/team/")
         || path.starts_with("/access-tokens/")
         || path.starts_with("/auth/cli/")
@@ -574,9 +584,26 @@ pub async fn require_operator(
         } if member_path(path) => Reach::Shared { area },
         r => r,
     };
+    let listing = req.method() == axum::http::Method::GET
+        && matches!(path.trim_end_matches('/'), "/v1/projects" | "/projects");
     match operator(&state, bearer(&req), Access::of_request(&req), reach).await {
         Ok(p) => {
             scope(&mut req, &p);
+            // A token for some projects lists only those.
+            if listing
+                && let Some(t) = bearer(&req).filter(|t| t.starts_with(access_tokens::PREFIX))
+            {
+                match access_tokens::authenticate(&state.db, t).await {
+                    Ok(Some(u)) => {
+                        if let Some(projects) = u.projects {
+                            req.extensions_mut()
+                                .insert(floor_core::ProjectFilter(projects));
+                        }
+                    }
+                    Ok(None) => return Error::Unauthorized.into_response(),
+                    Err(e) => return e.into_response(),
+                }
+            }
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
         }

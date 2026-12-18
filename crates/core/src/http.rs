@@ -44,14 +44,19 @@ pub fn router(state: CoreState) -> Router {
 async fn list_projects(
     State(s): State<CoreState>,
     team: Option<Extension<TeamScope>>,
+    only: Option<Extension<crate::ProjectFilter>>,
 ) -> Result<Json<Vec<Project>>> {
-    Ok(Json(match team {
+    let mut list = match team {
         Some(Extension(TeamScope { org_id: Some(org) })) => {
             projects::list_for_org(&s.db, org).await?
         }
         Some(Extension(TeamScope { org_id: None })) => Vec::new(),
         None => projects::list(&s.db).await?,
-    }))
+    };
+    if let Some(Extension(crate::ProjectFilter(slugs))) = only {
+        list.retain(|p| slugs.contains(&p.slug));
+    }
+    Ok(Json(list))
 }
 
 async fn create_project(

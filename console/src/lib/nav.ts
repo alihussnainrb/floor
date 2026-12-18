@@ -4,6 +4,7 @@
 
 import {
   ActivityIcon,
+  BotIcon,
   ArchiveIcon,
   ClockIcon,
   CodeIcon,
@@ -222,6 +223,7 @@ export const floorGroups: NavGroup[] = [
 /** A super admin's console outside a project: every project, and the way into the admin panel. */
 export const consoleGroups: NavGroup[] = [
   { id: 'home', label: 'Projects', icon: HouseIcon, items: [{ label: 'Projects', to: paths.home, end: true }] },
+  { id: 'ai-tools', label: 'AI tools', icon: BotIcon, items: [{ label: 'AI tools', to: paths.aiTools }] },
   { id: 'admin', label: 'Admin', icon: ShieldIcon, items: [{ label: 'Admin', to: paths.admin }] },
 ]
 
@@ -229,6 +231,7 @@ export const consoleGroups: NavGroup[] = [
 export const teamGroups: NavGroup[] = [
   { id: 'home', label: 'Projects', icon: HouseIcon, items: [{ label: 'Projects', to: paths.home, end: true }] },
   { id: 'team', label: 'Team', icon: UsersIcon, items: [{ label: 'Team', to: paths.team }] },
+  { id: 'ai-tools', label: 'AI tools', icon: BotIcon, items: [{ label: 'AI tools', to: paths.aiTools }] },
 ]
 
 /** Whether `pathname` is in the admin panel. */

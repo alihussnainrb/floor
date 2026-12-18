@@ -12,6 +12,11 @@ export const paths = {
   onboard: '/onboard',
   /** A customer's own team. */
   team: '/team',
+  /** AI tools connected through Floor's MCP server. */
+  aiTools: '/ai-tools',
+  aiTool: (id: string) => `/ai-tools/${encodeURIComponent(id)}`,
+  /** The page an AI tool's sign-in lands on. */
+  aiAllow: '/ai/allow',
   /** Approving a `floor login`. */
   cli: '/cli',
   // Your own account: everyone's, not the admin panel's.

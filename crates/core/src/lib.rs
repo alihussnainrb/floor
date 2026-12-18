@@ -27,6 +27,11 @@ pub struct TeamScope {
     pub org_id: Option<uuid::Uuid>,
 }
 
+/// Set on a request by an access token that reaches only some projects (slugs): the project
+/// list shows only those.
+#[derive(Debug, Clone)]
+pub struct ProjectFilter(pub Vec<String>);
+
 #[derive(Debug, Clone)]
 pub struct CoreState {
     pub db: PgPool,

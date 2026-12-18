@@ -392,6 +392,7 @@ type AuthRow = (
     Option<Json<BTreeMap<Area, Scope>>>,
     Option<Vec<String>>,
     bool,
+    bool,
 );
 
 /// The account behind a working token, noting that it was used (at most once a minute).
@@ -399,7 +400,9 @@ pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>
     let row: Option<AuthRow> = sqlx::query_as(
         "SELECT t.id, u.id, u.email, u.operator, u.customer, u.org_id,
                 COALESCE(o.status = 'active', false), t.scope, t.areas, t.projects,
-                t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute'
+                t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute',
+                t.client_id IS NOT NULL AND u.customer AND NOT u.operator
+                    AND COALESCE(o.ai_tools_look_only, false)
            FROM identity.access_tokens t JOIN identity.users u ON u.id = t.user_id
            LEFT JOIN identity.orgs o ON o.id = u.org_id
           WHERE t.token_hash = $1 AND t.revoked_at IS NULL
@@ -421,6 +424,7 @@ pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>
         areas,
         projects,
         stale,
+        look_only,
     )) = row
     else {
         return Ok(None);
@@ -443,8 +447,19 @@ pub async fn authenticate(db: &PgPool, secret: &str) -> Result<Option<TokenUser>
         customer,
         org_id,
         org_active,
-        scope: scope_of(&scope),
-        areas: areas.map(|j| j.0),
+        // An AI tool of a team that holds them to look only, whatever it was allowed.
+        scope: if look_only {
+            Scope::Read
+        } else {
+            scope_of(&scope)
+        },
+        areas: areas.map(|j| {
+            let mut a = j.0;
+            if look_only {
+                a.values_mut().for_each(|v| *v = Scope::Read);
+            }
+            a
+        }),
         projects,
     }))
 }

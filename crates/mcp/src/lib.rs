@@ -47,12 +47,13 @@ operator's name. Prefer the specific tools; use call_api for anything else in Fl
 /// The MCP service for `/mcp`, with its own sign-in check in front.
 pub fn router(identity: IdentityState, api: Router, allowed_hosts: Vec<String>) -> Router {
     let api = Arc::new(api);
+    let db = identity.db.clone();
     let mut config = StreamableHttpServerConfig::default();
     if !allowed_hosts.is_empty() {
         config = config.with_allowed_hosts(allowed_hosts);
     }
     let service = StreamableHttpService::new(
-        move || Ok(FloorMcp::new(api.clone())),
+        move || Ok(FloorMcp::new(api.clone(), db.clone())),
         Arc::new(LocalSessionManager::default()),
         config,
     );
@@ -107,6 +108,7 @@ async fn signed_in(State(identity): State<IdentityState>, req: Request, next: Ne
 #[derive(Clone)]
 pub struct FloorMcp {
     api: Arc<Router>,
+    db: sqlx::PgPool,
 }
 
 // --- tool parameters -------------------------------------------------------------------------
@@ -257,6 +259,8 @@ fn enc(s: &str) -> String {
 /// What Floor's API answered a call made in-process.
 pub(crate) struct Answer {
     pub ok: bool,
+    /// The API's status code.
+    pub status: u16,
     /// The body (JSON pretty-printed), cut at the limit; `Floor answered …` when it failed.
     pub text: String,
 }
@@ -319,10 +323,15 @@ pub(crate) async fn forward(
         if text.is_empty() {
             text = format!("Done ({status}).");
         }
-        Ok(Answer { ok: true, text })
+        Ok(Answer {
+            ok: true,
+            status: status.as_u16(),
+            text,
+        })
     } else {
         Ok(Answer {
             ok: false,
+            status: status.as_u16(),
             text: format!("Floor answered {status}: {text}"),
         })
     }
@@ -332,13 +341,14 @@ pub(crate) async fn forward(
 
 #[tool_router]
 impl FloorMcp {
-    pub fn new(api: Arc<Router>) -> Self {
-        Self { api }
+    pub fn new(api: Arc<Router>, db: sqlx::PgPool) -> Self {
+        Self { api, db }
     }
 
     /// Call Floor's API as the MCP caller.
     async fn call(
         &self,
+        tool: &str,
         parts: &http::request::Parts,
         method: Method,
         path: &str,
@@ -349,6 +359,7 @@ impl FloorMcp {
             .get(USER_AGENT)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("unknown");
+        let method_name = method.clone();
         let answer = forward(
             &self.api,
             &parts.headers,
@@ -360,6 +371,18 @@ impl FloorMcp {
         )
         .await
         .map_err(|e| ErrorData::invalid_params(e, None))?;
+        // What an AI tool that signed in did, for its page under AI tools.
+        if let Some(secret) = auth::bearer_of(&parts.headers) {
+            floor_identity::ai_tools::record_call(
+                &self.db,
+                secret,
+                tool,
+                method_name.as_str(),
+                path,
+                answer.status,
+            )
+            .await;
+        }
         Ok(if answer.ok {
             CallToolResult::success(vec![ContentBlock::text(answer.text)])
         } else {
@@ -406,7 +429,8 @@ impl FloorMcp {
         &self,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(&parts, Method::GET, "/v1/auth/me", None).await
+        self.call("whoami", &parts, Method::GET, "/v1/auth/me", None)
+            .await
     }
 
     #[tool(
@@ -417,7 +441,8 @@ impl FloorMcp {
         &self,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(&parts, Method::GET, "/v1/projects", None).await
+        self.call("list_projects", &parts, Method::GET, "/v1/projects", None)
+            .await
     }
 
     #[tool(
@@ -430,7 +455,8 @@ impl FloorMcp {
         Parameters(p): Parameters<ProjectParam>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/v1/projects/{}", enc(&p.project));
-        self.call(&parts, Method::GET, &path, None).await
+        self.call("get_project", &parts, Method::GET, &path, None)
+            .await
     }
 
     #[tool(
@@ -443,7 +469,8 @@ impl FloorMcp {
         Parameters(p): Parameters<DeploymentsParam>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = deployments_path(p);
-        self.call(&parts, Method::GET, &path, None).await
+        self.call("list_deployments", &parts, Method::GET, &path, None)
+            .await
     }
 
     #[tool(
@@ -460,7 +487,8 @@ impl FloorMcp {
             enc(&p.project),
             enc(&p.id)
         );
-        self.call(&parts, Method::GET, &path, None).await
+        self.call("get_deployment", &parts, Method::GET, &path, None)
+            .await
     }
 
     #[tool(
@@ -473,7 +501,8 @@ impl FloorMcp {
         Parameters(p): Parameters<LogsParam>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = logs_path(p);
-        self.call(&parts, Method::GET, &path, None).await
+        self.call("search_logs", &parts, Method::GET, &path, None)
+            .await
     }
 
     #[tool(
@@ -492,7 +521,8 @@ impl FloorMcp {
             ),
             None => format!("/v1/metrics/query{}", qs(&[("query", Some(p.query))])),
         };
-        self.call(&parts, Method::GET, &path, None).await
+        self.call("query_metrics", &parts, Method::GET, &path, None)
+            .await
     }
 
     #[tool(
@@ -503,7 +533,8 @@ impl FloorMcp {
         &self,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(&parts, Method::GET, "/v1/alerts", None).await
+        self.call("alerts", &parts, Method::GET, "/v1/alerts", None)
+            .await
     }
 
     #[tool(
@@ -533,7 +564,8 @@ impl FloorMcp {
                 ("limit", Some(p.limit.unwrap_or(50).to_string())),
             ])
         );
-        self.call(&parts, Method::GET, &path, None).await
+        self.call("audit_log", &parts, Method::GET, &path, None)
+            .await
     }
 
     #[tool(
@@ -544,7 +576,8 @@ impl FloorMcp {
         &self,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(&parts, Method::GET, "/v1/releases", None).await
+        self.call("list_releases", &parts, Method::GET, "/v1/releases", None)
+            .await
     }
 
     #[tool(
@@ -555,7 +588,8 @@ impl FloorMcp {
         &self,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(&parts, Method::GET, "/v1/queues", None).await
+        self.call("queues", &parts, Method::GET, "/v1/queues", None)
+            .await
     }
 
     #[tool(
@@ -587,7 +621,8 @@ impl FloorMcp {
                 None,
             ));
         }
-        self.call(&parts, method, &p.path, p.body.as_ref()).await
+        self.call("call_api", &parts, method, &p.path, p.body.as_ref())
+            .await
     }
 }
 
