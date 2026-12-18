@@ -113,6 +113,19 @@ export function formatWhen(iso: string, now = new Date()) {
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: timeZone() }).format(d)
 }
 
+/**
+ * How long ago, for lists that change by the minute: `12 s ago`, `4 min ago`, `3 h ago`, `2 d ago`,
+ * then the date. `short` drops "ago" and the spaces (`now`, `4m`, `3h`, `2d`), for tight columns.
+ */
+export function formatAgo(iso: string, short = false, now = Date.now()) {
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000))
+  const [n, unit] =
+    s < 60 ? [s, short ? 's' : ' s'] : s < 3600 ? [Math.floor(s / 60), short ? 'm' : ' min'] : s < 86_400 ? [Math.floor(s / 3600), short ? 'h' : ' h'] : s < 7 * 86_400 ? [Math.floor(s / 86_400), short ? 'd' : ' d'] : [0, '']
+  if (!unit) return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: timeZone() }).format(new Date(iso))
+  if (short && s < 60) return 'now'
+  return short ? `${n}${unit}` : `${n}${unit} ago`
+}
+
 /** `14:27:02` in your time zone, with the day in front when it isn't today. */
 export function formatClock(iso: string, now = new Date()) {
   const d = new Date(iso)

@@ -3,25 +3,12 @@ import { useState } from 'react'
 import { useConfirm } from '@/components/Confirm'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { toast } from '@/components/ui/toast'
-import { MasterDetail } from '@/components/layout/MasterDetail'
 import { DeliveryBadge, WebhooksHeader, shortUrl } from '@/components/webhooks/shared'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import {
-  type DeliveryStatus,
-  errorMessage,
-  type WebhookDelivery,
-  type WebhookEndpoint,
-} from '@/lib/api'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { type DeliveryStatus, errorMessage, type WebhookDelivery, type WebhookEndpoint } from '@/lib/api'
 import { useDeliveries, useDelivery, useRedeliver, useRedeliverFailed, useWebhooks } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatClock, formatTime } from '@/lib/utils'
@@ -83,10 +70,7 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
   const answered = d.attempts > 0
 
   return (
-    <aside
-      aria-labelledby="wd-detail"
-      className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 rounded-xl border border-border bg-card px-5 py-[18px]"
-    >
+    <aside aria-labelledby="wd-detail" className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card px-5 py-[18px]">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 id="wd-detail" className="m-0 font-mono text-base font-medium break-all text-heading">
@@ -130,9 +114,7 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
               {[
                 [
                   d.last_status_code ? `HTTP ${d.last_status_code}` : d.last_error,
-                  d.last_latency_ms !== null && d.last_latency_ms !== undefined
-                    ? `${d.last_latency_ms} ms`
-                    : null,
+                  d.last_latency_ms !== null && d.last_latency_ms !== undefined ? `${d.last_latency_ms} ms` : null,
                 ]
                   .filter(Boolean)
                   .join(' · '),
@@ -146,9 +128,7 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
           <p className="m-0 text-[14px] text-muted-foreground">Not sent yet.</p>
         )}
         {d.status === 'retrying' && d.next_attempt_at ? (
-          <p className="m-0 mt-1 text-[13px] text-muted-foreground">
-            Next attempt at {formatClock(d.next_attempt_at)}.
-          </p>
+          <p className="m-0 mt-1 text-[13px] text-muted-foreground">Next attempt at {formatClock(d.next_attempt_at)}.</p>
         ) : null}
       </div>
 
@@ -203,8 +183,7 @@ export function DeliveriesTab() {
       <WebhooksHeader
         description={
           <>
-            {total.toLocaleString('en-US')} {total === 1 ? 'delivery' : 'deliveries'} finished in the
-            last 24 hours · {failed} failed · {retrying} retrying
+            {total.toLocaleString('en-US')} {total === 1 ? 'delivery' : 'deliveries'} finished in the last 24 hours · {failed} failed · {retrying} retrying
           </>
         }
         actions={
@@ -245,9 +224,7 @@ export function DeliveriesTab() {
               }}
               className={cn(
                 'min-h-9 cursor-pointer rounded-full border px-3.5 font-[inherit]',
-                on
-                  ? 'border-accent-border bg-accent font-medium text-accent-foreground'
-                  : 'border-input bg-card text-foreground hover:bg-muted',
+                on ? 'border-accent-border bg-accent font-medium text-accent-foreground' : 'border-input bg-card text-foreground hover:bg-muted',
               )}
             >
               {f.label}
@@ -258,9 +235,7 @@ export function DeliveriesTab() {
       </div>
 
       {deliveries.error ? <Alert tone="danger">{errorMessage(deliveries.error)}</Alert> : null}
-      {redeliverFailed.error ? (
-        <Alert tone="danger">{errorMessage(redeliverFailed.error)}</Alert>
-      ) : null}
+      {redeliverFailed.error ? <Alert tone="danger">{errorMessage(redeliverFailed.error)}</Alert> : null}
 
       {deliveries.isSuccess && list.length === 0 ? (
         <Card className="px-6 py-8 text-subtle">
@@ -273,14 +248,8 @@ export function DeliveriesTab() {
       ) : null}
 
       {list.length ? (
-        <MasterDetail
-          title="Delivery"
-          open={!!selected}
-          sheetOpen={!!pickedRow}
-          onClose={() => setPicked(null)}
-          detail={selected ? <DeliveryDetail key={selected.id} d={selected} pin={() => setPicked(selected.id)} /> : null}
-          list={
-          <Card aria-label="Deliveries" className="min-w-0 flex-[999_1_560px] overflow-hidden">
+        <div className="flex flex-col gap-5">
+          <Card aria-label="Deliveries" className="min-w-0 overflow-hidden">
             <Table stackBelow={620}>
               <TableHeader>
                 <TableRow>
@@ -341,8 +310,8 @@ export function DeliveriesTab() {
               </TableBody>
             </Table>
           </Card>
-          }
-        />
+          {pickedRow ? <DeliveryDetail key={pickedRow.id} d={pickedRow} pin={() => setPicked(pickedRow.id)} /> : null}
+        </div>
       ) : null}
     </>
   )

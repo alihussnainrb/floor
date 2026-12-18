@@ -1435,3 +1435,336 @@ async fn kv_atomics_locks_and_rate_limits(db: PgPool) {
             .is_err()
     );
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn sql_editor_reads_writes_and_holds_writes_for_a_commit(db: PgPool) {
+    let app = app(db.clone());
+    let slug = project(&db).await;
+    let base = format!("/v1/projects/{slug}");
+    let run = |sql: &str, write: bool| json!({ "sql": sql, "write": write });
+
+    // No database yet.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run("select 1", false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/database"),
+        Some(ADMIN),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // A table, made through a write that is committed.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run("create table lights (id int primary key, zone text, dim int); insert into lights values (1, 'Clifton', 100)", true),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("multiple commands"),
+        "{body}"
+    );
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run(
+            "create table lights (id int primary key, zone text, dim int)",
+            true,
+        ),
+    )
+    .await;
+    let id = body["pending"]["id"].as_str().unwrap().to_owned();
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/pending/{id}/commit"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "committed");
+    // Committed once only.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/pending/{id}/commit"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run(
+            "insert into lights select g, 'Clifton', 100 from generate_series(1, 1200) g",
+            true,
+        ),
+    )
+    .await;
+    assert_eq!(body["rows_affected"], 1200, "{body}");
+    let id = body["pending"]["id"].as_str().unwrap().to_owned();
+    call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/pending/{id}/commit"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+
+    // A read: the first 1,000 rows, the rest counted, values as Postgres spells them.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run(
+            "select id, zone, dim, null as nothing from lights order by id;",
+            false,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["row_count"], 1200);
+    assert_eq!(body["truncated"], true);
+    assert_eq!(body["rows"].as_array().unwrap().len(), 1000);
+    assert_eq!(body["rows"][0], json!(["1", "Clifton", "100", null]));
+    assert_eq!(body["columns"][0], json!({ "name": "id", "type": "int4" }));
+
+    // A read can't write, not even by ending its transaction first.
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run("delete from lights", false),
+    )
+    .await;
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("read-only"),
+        "{body}"
+    );
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run("select 1; delete from lights", false),
+    )
+    .await;
+    assert!(body["error"].is_object(), "{body}");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run("commit; delete from lights", false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run("set statement_timeout = 0", false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // An error says where.
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run("select *\nfrom lamps", false),
+    )
+    .await;
+    assert_eq!(body["error"]["code"], "42P01", "{body}");
+    assert_eq!(body["error"]["line"], 2);
+
+    // A write rolled back changes nothing.
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run(
+            "update lights set dim = 70 where id <= 3 returning id, dim",
+            true,
+        ),
+    )
+    .await;
+    assert_eq!(body["rows_affected"], 3, "{body}");
+    assert_eq!(body["rows"][0], json!(["1", "70"]));
+    let id = body["pending"]["id"].as_str().unwrap().to_owned();
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/pending/{id}/rollback"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(body["outcome"], "rolled_back");
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run("select count(*) from lights where dim = 70", false),
+    )
+    .await;
+    assert_eq!(body["rows"][0][0], "0");
+
+    // Explain plans without running.
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/explain"),
+        Some(ADMIN),
+        json!({ "sql": "delete from lights" }),
+    )
+    .await;
+    assert!(
+        body["rows"][0][0].as_str().unwrap().contains("Delete on"),
+        "{body}"
+    );
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/run"),
+        Some(ADMIN),
+        run("select count(*) from lights", false),
+    )
+    .await;
+    assert_eq!(body["rows"][0][0], "1200");
+
+    // The schema the role sees.
+    let (status, body) = call(
+        &app,
+        Method::GET,
+        &format!("{base}/sql/schema"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let t = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "lights")
+        .unwrap();
+    assert_eq!(
+        t["columns"][0],
+        json!({ "name": "id", "type": "integer", "nullable": false, "primary_key": true })
+    );
+
+    // Saved queries, one name each.
+    let (status, q) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/queries"),
+        Some(ADMIN),
+        json!({ "name": "Quiet lights", "sql": "select 1" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{q}");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/queries"),
+        Some(ADMIN),
+        json!({ "name": "Quiet lights", "sql": "select 2" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let qid = q["id"].as_str().unwrap();
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        &format!("{base}/sql/queries/{qid}"),
+        Some(ADMIN),
+        json!({ "name": "Quiet lights", "sql": "select 3" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sql"], "select 3");
+    let (_, list) = call(
+        &app,
+        Method::GET,
+        &format!("{base}/sql/queries"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("{base}/sql/queries/{qid}"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // Every run is in the history, with how it ended.
+    let (_, runs) = call(
+        &app,
+        Method::GET,
+        &format!("{base}/sql/history?limit=100"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    let outcomes: Vec<&str> = runs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["outcome"].as_str().unwrap())
+        .collect();
+    assert!(
+        outcomes.contains(&"committed")
+            && outcomes.contains(&"rolled_back")
+            && outcomes.contains(&"error"),
+        "{outcomes:?}"
+    );
+
+    call(
+        &app,
+        Method::DELETE,
+        &format!("{base}/database"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+}

@@ -1,22 +1,24 @@
+import { ListFilterIcon, SearchIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { errorMessage, type LogHits, type LogLine, type LogParams } from '@/lib/api'
 import { useLogHits, useLogs } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatClock, formatTime } from '@/lib/utils'
 
 const RANGES = [
-  { value: '15', label: 'Last 15 minutes' },
-  { value: '60', label: 'Last 1 hour' },
-  { value: '360', label: 'Last 6 hours' },
-  { value: '1440', label: 'Last 24 hours' },
-  { value: '10080', label: 'Last 7 days' },
+  { value: '15', label: '15 m' },
+  { value: '60', label: '1 h' },
+  { value: '360', label: '6 h' },
+  { value: '1440', label: '24 h' },
+  { value: '10080', label: '7 d' },
 ]
 
 const LEVELS = ['error', 'warn', 'info', 'debug'] as const
@@ -31,84 +33,49 @@ const levelStyle: Record<string, { color: string; text: string; label: string }>
 
 function Volume({ hits }: { hits: LogHits }) {
   const n = hits.buckets.length
-  const totals = hits.buckets.map((_, i) =>
-    Object.values(hits.levels).reduce((sum, row) => sum + (row[i] ?? 0), 0),
-  )
+  const totals = hits.buckets.map((_, i) => Object.values(hits.levels).reduce((sum, row) => sum + (row[i] ?? 0), 0))
   const peak = Math.max(1, ...totals)
   const order = ['debug', '', 'info', 'warn', 'error'].filter((l) => hits.levels[l])
-  const first = hits.buckets[0]
-  const last = hits.buckets[n - 1]
-  const mid = hits.buckets[Math.floor(n / 2)]
+  const ticks = [0, 0.25, 0.5, 0.75].map((f) => hits.buckets[Math.floor(f * (n - 1))])
   const label = (t: number | undefined) => (t ? formatTime(new Date(t * 1000).toISOString()) : '')
+  const per = hits.step_secs >= 3600 ? `${Math.round(hits.step_secs / 3600)} h` : `${Math.max(1, Math.round(hits.step_secs / 60))} min`
+  const errors = hits.level_counts.error ?? 0
+  const warns = hits.level_counts.warn ?? 0
   return (
-    <Card aria-label="Log volume" className="px-5 py-3.5">
-      <div className="mb-2 flex flex-wrap justify-between gap-2 text-[14px]">
-        <span className="font-medium text-heading">
-          {hits.total.toLocaleString('en-US')} match{hits.total === 1 ? '' : 'es'}
-        </span>
-        <span className="flex flex-wrap gap-3 text-muted-foreground">
-          {[...order].reverse().map((l) => (
-            <span key={l} className="flex items-center gap-1.5">
-              <span className="inline-block size-2.5 rounded-[2px]" style={{ background: levelStyle[l]?.color }} />
-              {l || 'no level'}
-            </span>
-          ))}
+    <section aria-label="Log volume" className="border-b border-divider px-5 pt-4 pb-3">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="m-0 text-[15px] font-medium text-heading">Lines per {per === '1 min' ? 'minute' : per}</h2>
+        <span className="text-[13.5px] text-muted-foreground tabular-nums">
+          {hits.total.toLocaleString('en-GB')} line{hits.total === 1 ? '' : 's'} · {errors} error{errors === 1 ? '' : 's'} · {warns} warning{warns === 1 ? '' : 's'}
         </span>
       </div>
       <div
         role="img"
-        aria-label={`${hits.total} matching lines over ${n} intervals of ${Math.round(hits.step_secs / 60)} minutes`}
-        className="flex h-[70px] items-end gap-1 border-b border-border"
+        aria-label={`${hits.total} lines over ${n} intervals of ${per}`}
+        className="flex h-[76px] items-end gap-[3px]"
       >
         {hits.buckets.map((t, i) => (
-          <div key={t} className="flex h-full flex-1 flex-col-reverse gap-px">
+          <div key={t} className="flex h-full flex-1 flex-col-reverse">
             {order.map((l) => {
               const v = hits.levels[l]?.[i] ?? 0
               return v ? (
-                <div key={l} style={{ height: `${(v / peak) * 100}%`, background: levelStyle[l]?.color }} />
+                <div
+                  key={l}
+                  className="first:rounded-b-[2px] last:rounded-t-[2px]"
+                  style={{ height: `${Math.max(2, (v / peak) * 100)}%`, background: l === 'info' || l === '' || l === 'debug' ? 'var(--chart-muted, color-mix(in oklab, var(--ink) 18%, transparent))' : levelStyle[l]?.color }}
+                />
               ) : null
             })}
           </div>
         ))}
       </div>
-      <div className="mt-1 flex justify-between text-[13px] text-muted-foreground">
-        <span>{label(first)}</span>
-        <span>{label(mid)}</span>
-        <span>{label(last)}</span>
+      <div className="mt-1.5 flex justify-between text-[12.5px] text-faint tabular-nums">
+        {ticks.map((t, i) => (
+          <span key={i}>{label(t)}</span>
+        ))}
+        <span>Now</span>
       </div>
-    </Card>
-  )
-}
-
-function FilterList({
-  legend,
-  counts,
-  hidden,
-  onToggle,
-  idPrefix,
-  emptyLabel,
-}: {
-  emptyLabel: string
-  legend: string
-  counts: [string, number][]
-  hidden: Set<string>
-  onToggle: (key: string) => void
-  idPrefix: string
-}) {
-  return (
-    <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-      <legend className="mb-1 font-medium text-heading">{legend}</legend>
-      {counts.length === 0 ? <p className="m-0 text-muted-foreground">Nothing in this range.</p> : null}
-      {counts.map(([key, n], i) => (
-        <div key={key} className="flex items-center gap-2">
-          <Checkbox id={`${idPrefix}-${i}`} checked={!hidden.has(key)} onCheckedChange={() => onToggle(key)} />
-          <label htmlFor={`${idPrefix}-${i}`} className="min-w-0 flex-1 cursor-pointer truncate">
-            {key || emptyLabel}
-          </label>
-          <span className="text-muted-foreground">{n.toLocaleString('en-US')}</span>
-        </div>
-      ))}
-    </fieldset>
+    </section>
   )
 }
 
@@ -128,10 +95,11 @@ function lineKeys(lines: LogLine[]): string[] {
   })
 }
 
-function Line({ line }: { line: LogLine }) {
+function Line({ line, onFilter }: { line: LogLine; onFilter: (q: string) => void }) {
   const [open, setOpen] = useState(false)
   const style = levelStyle[line.level] ?? levelStyle['']!
   const extra = Object.entries(line.fields)
+  const request = line.fields.request_id ?? line.fields['x-request-id']
   return (
     <li className={cn('border-b border-divider last:border-b-0', open && 'bg-active')}>
       <button
@@ -139,24 +107,42 @@ function Line({ line }: { line: LogLine }) {
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         disabled={extra.length === 0}
-        className="flex w-full cursor-pointer flex-wrap gap-x-2.5 gap-y-0.5 border-0 bg-transparent px-4 py-2 text-left font-mono text-xs disabled:cursor-default"
+        className="grid w-full cursor-pointer grid-cols-[96px_56px_minmax(0,128px)_1fr] items-baseline gap-x-4 border-0 bg-transparent px-5 py-2 text-left font-mono text-[12.5px] hover:bg-active disabled:cursor-default max-sm:grid-cols-[86px_50px_1fr]"
       >
-        <span className="w-[86px] shrink-0 text-muted-foreground">{formatClock(line.time)}</span>
-        <span className={cn('w-12 shrink-0 font-medium', style.text)}>{style.label}</span>
-        <span className="w-[150px] shrink-0 truncate text-subtle" title={line.source}>
+        <span className="text-muted-foreground tabular-nums">{formatClock(line.time)}</span>
+        <span className={cn('font-medium', style.text)}>{style.label}</span>
+        <span className="truncate text-subtle max-sm:hidden" title={line.source}>
           {line.source || '—'}
         </span>
-        <span className="min-w-[200px] flex-1 break-words whitespace-pre-wrap text-heading">{line.message}</span>
+        <span className="min-w-0 break-words whitespace-pre-wrap text-heading">{line.message}</span>
       </button>
       {open ? (
-        <dl className="m-0 mx-4 mb-2.5 grid grid-cols-[auto_1fr] gap-x-4 rounded-lg border border-border bg-card px-3 py-2.5 font-mono text-xs sm:ml-[106px]">
-          {extra.map(([k, v]) => (
-            <div key={k} className="contents">
-              <dt className="text-subtle">{k}</dt>
-              <dd className="m-0 break-all text-foreground">{v}</dd>
-            </div>
-          ))}
-        </dl>
+        <div className="flex flex-col gap-3 px-5 pb-3.5 sm:pl-[136px]">
+          <dl className="m-0 grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-x-6 gap-y-1.5 font-mono text-[12.5px]">
+            {extra.map(([k, v]) => (
+              <div key={k} className="flex min-w-0 gap-3">
+                <dt className="w-[96px] shrink-0 truncate text-faint">{k}</dt>
+                <dd className="m-0 min-w-0 break-all text-foreground">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="flex flex-wrap gap-2">
+            {request ? (
+              <Button size="sm" variant="secondary" onClick={() => onFilter(`request_id:${request}`)}>
+                <ListFilterIcon aria-hidden="true" />
+                Lines from this request
+              </Button>
+            ) : null}
+            {line.source ? (
+              <Button size="sm" variant="ghost" onClick={() => onFilter(`source:${line.source}`)}>
+                Only {line.source}
+              </Button>
+            ) : null}
+            <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard.writeText(`${line.time} ${style.label} ${line.source} ${line.message}`)}>
+              Copy line
+            </Button>
+          </div>
+        </div>
       ) : null}
     </li>
   )
@@ -200,109 +186,115 @@ export function LogsTab() {
     update(next)
   }
 
+  function filterBy(q: string) {
+    setDraft(q)
+    setQuery(q)
+  }
+  const onlySource = sources.length && hiddenSources.size === sources.length - 1 ? sources.find(([k]) => !hiddenSources.has(k))?.[0] : undefined
+
   return (
-    <>
-      <form
-        className="flex flex-wrap gap-2.5"
-        onSubmit={(e) => {
-          e.preventDefault()
-          setQuery(draft.trim())
-        }}
-      >
-        <label htmlFor="ol-q" className="sr-only">
-          Log query
-        </label>
-        {slug ? (
-          <div className="flex min-w-0 flex-[1_1_420px]">
-            <span
-              title="Only this project's lines"
-              className="flex shrink-0 items-center rounded-l-sm border border-r-0 border-input bg-muted px-3 font-mono text-[13px] text-subtle"
-            >
-              project:{slug}
-            </span>
-            <Input
-              id="ol-q"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder='"timeout"'
-              className="min-h-[42px] rounded-l-none font-mono text-[13px]"
-            />
+    <Card className="gap-0 overflow-hidden p-0">
+      <div className="flex flex-col gap-3 border-b border-divider px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <form
+            className="flex min-w-0 flex-[1_1_360px]"
+            onSubmit={(e) => {
+              e.preventDefault()
+              setQuery(draft.trim())
+            }}
+          >
+            <label htmlFor="ol-q" className="sr-only">
+              Search lines
+            </label>
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <SearchIcon className="pointer-events-none absolute left-3 size-4 text-muted-foreground" aria-hidden="true" />
+              <Input
+                id="ol-q"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={() => setQuery(draft.trim())}
+                placeholder={slug ? 'route:/api/zones level:error' : 'project:sl "timed out"'}
+                className="h-9 rounded-full pl-9 font-mono text-[13px]"
+              />
+            </div>
+          </form>
+          <div role="group" aria-label="Levels" className="flex flex-wrap gap-1.5">
+            {LEVELS.map((l) => {
+              const on = !hiddenLevels.has(l)
+              const n = overview.data?.level_counts[l] ?? 0
+              return (
+                <button
+                  key={l}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggle(hiddenLevels, setHiddenLevels)(l)}
+                  className={cn(
+                    'flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 font-mono text-[11.5px] tracking-wide transition-colors',
+                    on ? 'border-border bg-inner text-foreground' : 'border-dashed border-border bg-transparent text-faint line-through',
+                  )}
+                >
+                  <span className={on ? levelStyle[l]?.text : ''}>{levelStyle[l]?.label}</span>
+                  {n ? <span className="text-muted-foreground tabular-nums">{n.toLocaleString('en-GB')}</span> : null}
+                </button>
+              )
+            })}
           </div>
-        ) : (
-          <Input
-            id="ol-q"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder='project:sl "timed out"'
-            className="min-h-[42px] flex-[1_1_420px] font-mono text-[13px]"
+          <Select
+            aria-label="Source"
+            value={onlySource ?? 'all'}
+            onValueChange={(v) => setHiddenSources(v === 'all' ? new Set() : new Set(sources.map(([k]) => k).filter((k) => k !== v)))}
+            options={[{ value: 'all', label: 'Every source' }, ...sources.map(([k, n]) => ({ value: k, label: `${k || '(no source)'} · ${n.toLocaleString('en-GB')}` }))]}
+            className="h-9 min-w-40"
           />
-        )}
-        <Select aria-label="Time range" value={minutes} onValueChange={setMinutes} options={RANGES} className="min-w-44" />
-        <Button type="submit" className="min-h-[42px]">
-          Run
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          className="min-h-[42px]"
-          onClick={() => setLive(!live)}
-        >
-          {live ? 'Pause' : 'Resume live'}
-        </Button>
-      </form>
-      <p role="status" className="-mt-2 m-0 text-[14px] text-muted-foreground">
-        {live ? 'Live: new lines every 15 s.' : 'Paused: the list stays as it is while you read. Resume to see new lines.'}
-      </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <ToggleGroup type="single" variant="segment" size="sm" value={minutes} onValueChange={(v) => v && setMinutes(v)} aria-label="Time range">
+            {RANGES.map((r) => (
+              <ToggleGroupItem key={r.value} value={r.value}>
+                {r.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-foreground">
+            <Switch checked={live} onCheckedChange={(v) => setLive(v === true)} aria-label="Live" />
+            {live ? 'Live' : 'Paused'}
+            <span className="text-[13px] text-muted-foreground">{live ? 'New lines every 15 s' : 'The list holds still'}</span>
+          </label>
+        </div>
+      </div>
 
       {error ? (
-        <Alert tone="danger">{errorMessage(error)}</Alert>
+        <div className="border-b border-divider px-5 py-3">
+          <Alert tone="danger">{errorMessage(error)}</Alert>
+        </div>
       ) : null}
 
-      {shownHits ? <Volume hits={shownHits} /> : null}
+      {shownHits ? <Volume hits={shownHits} /> : <div className="m-5 h-[100px] animate-pulse rounded-md bg-muted" />}
 
-      <div className="flex flex-wrap items-start gap-4">
-        <Card aria-label="Filters" className="flex flex-[1_1_220px] flex-col gap-3.5 px-4 py-3.5 text-[14px]">
-          <FilterList
-            legend="Source"
-            emptyLabel="(no source)"
-            idPrefix="ol-src"
-            counts={sources}
-            hidden={hiddenSources}
-            onToggle={toggle(hiddenSources, setHiddenSources)}
-          />
-          <FilterList
-            legend="Level"
-            emptyLabel="no level"
-            idPrefix="ol-lvl"
-            counts={levels}
-            hidden={hiddenLevels}
-            onToggle={toggle(hiddenLevels, setHiddenLevels)}
-          />
-          {hiddenLevels.size ? (
-            <p className="m-0 text-[13px] text-muted-foreground">Lines without a level show only when every level is ticked.</p>
-          ) : null}
-          <p className="m-0 border-t border-divider pt-3 text-[13px] text-muted-foreground">
-            Words and <span className="font-mono">"phrases"</span> match the message;{' '}
-            <span className="font-mono">field:value</span> matches a field (<span className="font-mono">value*</span>{' '}
-            its start); <span className="font-mono">-term</span> leaves lines out. Every term must match.
-            {slug ? <> Only this project's lines show: floord's about it, and its apps'.</> : null}
-          </p>
-        </Card>
-
-        <Card aria-label="Results" className="min-w-0 flex-[999_1_600px] overflow-hidden">
-          {lines.isPending ? (
-            <p className="m-0 p-5 text-muted-foreground">Loading logs…</p>
-          ) : (lines.data ?? []).length === 0 ? (
-            <p className="m-0 p-5 text-[14px] text-subtle">No lines match in this range.</p>
-          ) : (
-            <ol className="m-0 list-none p-0">
-              {(lines.data ?? []).map((l, i) => (
-                <Line key={keys[i]} line={l} />
-              ))}
-            </ol>
-          )}
-        </Card>
+      <div className="grid grid-cols-[96px_56px_minmax(0,128px)_1fr] gap-x-4 border-b border-divider px-5 py-2 text-[12.5px] text-muted-foreground max-sm:hidden">
+        <span>Time</span>
+        <span>Level</span>
+        <span>Source</span>
+        <span>Line</span>
       </div>
-    </>
+      {lines.isPending ? (
+        <p className="m-0 p-5 text-muted-foreground">Loading lines…</p>
+      ) : (lines.data ?? []).length === 0 ? (
+        <p className="m-0 p-5 text-[14px] text-subtle">
+          No lines match in this range.{hiddenLevels.size ? ' Lines without a level show only when every level is on.' : ''}
+        </p>
+      ) : (
+        <ol className="m-0 list-none p-0">
+          {(lines.data ?? []).map((l, i) => (
+            <Line key={keys[i]} line={l} onFilter={filterBy} />
+          ))}
+        </ol>
+      )}
+      <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-muted-foreground">
+        Words and <span className="font-mono">"phrases"</span> match the line; <span className="font-mono">field:value</span> matches a field (
+        <span className="font-mono">value*</span> its start); <span className="font-mono">-term</span> leaves lines out.
+        {slug ? <> Only this project's lines show: its apps', its devices', and floord's about it.</> : null}
+      </p>
+    </Card>
   )
 }

@@ -1057,6 +1057,16 @@ export function useUpdateCamera() {
 
 // Releases ---------------------------------------------------------------------------------
 
+/** How many of the project's devices were online over the last `hours`. */
+export function useFleetOnline(slug: string, hours: number, enabled = true) {
+  return useQuery({
+    queryKey: ['devices', 'fleet-online', slug, hours],
+    queryFn: () => api.fleetOnline(slug, hours),
+    refetchInterval: 60_000,
+    enabled: enabled && !!slug,
+  })
+}
+
 export function useReleases(enabled = true, project?: string) {
   return useQuery({
     queryKey: ['releases', 'list', project ?? ''],

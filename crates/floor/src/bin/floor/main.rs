@@ -2,6 +2,7 @@ mod ai;
 mod backups;
 mod client;
 mod clients;
+mod connect;
 mod data;
 mod deploys;
 mod dev;
@@ -107,6 +108,12 @@ enum Command {
     /// Manage devices (gateways, controllers, edge boxes) and simulate one.
     #[command(subcommand, alias = "device")]
     Devices(DevicesCmd),
+    /// Open a shell on a Linux device through Floor (Floor Connect), e.g. `floor connect sl/SL-GW-0141`.
+    /// Ctrl-] leaves.
+    Connect {
+        /// The device as project/hardware-id.
+        target: String,
+    },
     /// Manage claim codes printed on device labels.
     #[command(subcommand, name = "claim-codes", alias = "claim-code")]
     ClaimCodes(CodesCmd),
@@ -343,6 +350,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Roles(cmd) => identity::roles(&client, cmd, cli.json).await,
         Command::Clients(cmd) => clients::clients(&client, &endpoint, cmd, cli.json).await,
         Command::Devices(cmd) => devices::devices(&client, &endpoint, cmd, cli.json).await,
+        Command::Connect { target } => connect::open(&client, &endpoint, &target).await,
         Command::ClaimCodes(cmd) => devices::codes(&client, cmd, cli.json).await,
         Command::Db(cmd) => data::db(&client, cmd, cli.json).await,
         Command::Cache(cmd) => data::cache(&client, cmd, cli.json).await,

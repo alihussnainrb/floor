@@ -8,21 +8,8 @@ import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
@@ -92,8 +79,7 @@ function RecordBox({ r }: { r: DnsRecord }) {
     <div className="rounded-lg border border-border px-3 py-2.5 text-[14px]">
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-heading">
-          {r.purpose} · {r.kind}{' '}
-          {r.ok ? <CheckIcon className="inline size-4 text-success" aria-label="in place" /> : null}
+          {r.purpose} · {r.kind} {r.ok ? <CheckIcon className="inline size-4 text-success" aria-label="in place" /> : null}
         </span>
         <CopyButton text={r.value} />
       </div>
@@ -112,18 +98,11 @@ function RecordsPanel({ d, enforce }: { d: EmailDomain; enforce: boolean }) {
   return (
     <section
       aria-labelledby="em-fix"
-      className={cn(
-        'flex min-w-0 flex-[999_1_520px] flex-col gap-2.5 rounded-xl border bg-card px-5 py-4',
-        missing.length && !own ? 'border-destructive-border' : 'border-border',
-      )}
+      className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card px-5 py-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h2 id="em-fix" className="m-0 text-base font-medium break-all">
-          {!missing.length
-            ? `${d.domain} is set up`
-            : own
-              ? `${d.domain} is sending`
-              : `Add these records for ${d.domain}`}
+        <h2 id="em-fix" className="m-0 text-[15px] font-medium break-all text-heading">
+          {!missing.length ? `${d.domain} is set up` : own ? `${d.domain} is sending` : `Add these records for ${d.domain}`}
         </h2>
         <Button variant="secondary" size="sm" disabled={check.isPending} onClick={() => check.mutate(d.id)}>
           {check.isPending ? 'Checking…' : 'Check now'}
@@ -134,7 +113,7 @@ function RecordsPanel({ d, enforce }: { d: EmailDomain; enforce: boolean }) {
           ? 'SPF, DKIM and DMARC are in place.'
           : own
             ? 'It’s Floor’s own domain, so it sends now and the relay signs its mail. Add these records too if you want Floor’s own signature on it; Floor checks every 10 minutes.'
-            : 'Add them in Cloudflare DNS. Floor checks every 10 minutes and sends from this domain once SPF and DKIM pass.'}
+            : 'Add them at your DNS host. Floor checks every 10 minutes and sends from this domain once SPF and DKIM pass.'}
         {d.checked_at ? ` Last checked ${formatWhen(d.checked_at)}.` : ''}
         {!enforce ? ' This floord sends regardless (DNS checks not enforced, for development).' : ''}
       </p>
@@ -173,13 +152,18 @@ function AddDomainDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpe
         <DialogHeader>
           <DialogTitle>Add sending domain</DialogTitle>
           <DialogDescription>
-            Floor makes a DKIM key for the domain and lists the DNS records to add. Use a subdomain
-            per product, like street-lights.example.com.
+            Floor makes a DKIM key for the domain and lists the DNS records to add. Use a subdomain per product, like street-lights.example.com.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <Field label="Domain" htmlFor="em-domain" error={domain && !valid ? 'A domain name, lowercase, like street-lights.example.com' : null}>
-            <Input id="em-domain" value={domain} onChange={(e) => setDomain(e.target.value.trim().toLowerCase())} placeholder="street-lights.example.com" className="font-mono" />
+            <Input
+              id="em-domain"
+              value={domain}
+              onChange={(e) => setDomain(e.target.value.trim().toLowerCase())}
+              placeholder="street-lights.example.com"
+              className="font-mono"
+            />
           </Field>
           {scoped ? null : (
             <Field label="Used by" htmlFor="em-project">
@@ -196,8 +180,12 @@ function AddDomainDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpe
           )}
           {add.error ? <Alert tone="danger">{errorMessage(add.error)}</Alert> : null}
           <DialogFooter>
-            <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={!valid || add.isPending}>{add.isPending ? 'Adding…' : 'Add domain'}</Button>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!valid || add.isPending}>
+              {add.isPending ? 'Adding…' : 'Add domain'}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -232,7 +220,13 @@ function AddSenderDialog({ open, onOpenChange, domains }: { open: boolean; onOpe
               <Input id="em-local" value={local} onChange={(e) => setLocal(e.target.value.trim().toLowerCase())} placeholder="alerts" className="font-mono" />
             </Field>
             <Field label="Domain" htmlFor="em-sender-domain">
-              <Select id="em-sender-domain" value={domain} onValueChange={setDomain} placeholder="Choose…" options={domains.map((d) => ({ value: d.domain, label: `@${d.domain}` }))} />
+              <Select
+                id="em-sender-domain"
+                value={domain}
+                onValueChange={setDomain}
+                placeholder="Choose…"
+                options={domains.map((d) => ({ value: d.domain, label: `@${d.domain}` }))}
+              />
             </Field>
           </div>
           <Field label="Name" htmlFor="em-name">
@@ -240,8 +234,12 @@ function AddSenderDialog({ open, onOpenChange, domains }: { open: boolean; onOpe
           </Field>
           {add.error ? <Alert tone="danger">{errorMessage(add.error)}</Alert> : null}
           <DialogFooter>
-            <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={!valid || add.isPending}>{add.isPending ? 'Adding…' : 'Add sender'}</Button>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!valid || add.isPending}>
+              {add.isPending ? 'Adding…' : 'Add sender'}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -260,17 +258,17 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       <DialogContent className="max-w-[600px]">
         <DialogHeader>
           <DialogTitle>Suppressed addresses</DialogTitle>
-          <DialogDescription>
-            Floor doesn&apos;t send to these. Hard bounces land here on their own; remove an address once
-            it works again.
-          </DialogDescription>
+          <DialogDescription>Floor doesn&apos;t send to these. Hard bounces land here on their own; remove an address once it works again.</DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-wrap items-end gap-2"
           onSubmit={async (e) => {
             e.preventDefault()
             if (!valid) return
-            const ok = await add.mutateAsync({ address, detail: '' }).then(() => true).catch(() => false)
+            const ok = await add
+              .mutateAsync({ address, detail: '' })
+              .then(() => true)
+              .catch(() => false)
             if (ok) setAddress('')
           }}
         >
@@ -279,7 +277,9 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               <Input id="em-suppress" value={address} onChange={(e) => setAddress(e.target.value.trim())} placeholder="someone@example.com" />
             </Field>
           </div>
-          <Button type="submit" variant="secondary" disabled={!valid || add.isPending}>Suppress</Button>
+          <Button type="submit" variant="secondary" disabled={!valid || add.isPending}>
+            Suppress
+          </Button>
         </form>
         {add.error || remove.error ? <Alert tone="danger">{errorMessage(add.error ?? remove.error)}</Alert> : null}
         <ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-[320px]">
@@ -290,8 +290,7 @@ function SuppressionsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                   <div className="min-w-0">
                     <div className="font-medium break-all text-heading">{s.address}</div>
                     <div className="break-words text-muted-foreground">
-                      {s.reason === 'bounce' ? 'Bounced' : s.reason === 'complaint' ? 'Complaint' : `Added by ${s.created_by}`} ·{' '}
-                      {formatWhen(s.created_at)}
+                      {s.reason === 'bounce' ? 'Bounced' : s.reason === 'complaint' ? 'Complaint' : `Added by ${s.created_by}`} · {formatWhen(s.created_at)}
                       {s.detail ? ` · ${s.detail}` : ''}
                     </div>
                   </div>
@@ -331,13 +330,12 @@ export function EmailTab() {
   const domains = (o?.domains ?? []).filter((d) => !scoped || d.project === scoped)
   const senders = (o?.senders ?? []).filter((s) => !scoped || s.project === scoped)
   useForgetGone(picked, o ? domains.map((d) => d.id) : undefined, () => setPicked(null))
-  const selected =
-    domains.find((d) => d.id === picked) ?? domains.find((d) => d.records.some((r) => !r.ok)) ?? domains[0]
+  const selected = domains.find((d) => d.id === picked) ?? domains.find((d) => d.records.some((r) => !r.ok)) ?? domains[0]
 
   return (
-    <>
+    <div className="flex flex-col gap-6">
       <MessagingHeader
-        title={scoped ? 'Email' : 'Email senders'}
+        title={scoped ? 'Email domains' : 'Email senders'}
         description={
           scoped
             ? "The domains and addresses this project's email comes from. Each domain needs SPF, DKIM and DMARC so mail lands in the inbox."
@@ -346,183 +344,212 @@ export function EmailTab() {
         actions={
           <Button onClick={() => setAdding('domain')}>
             <PlusIcon className="size-4" />
-            Add domain
+            Add sending domain
           </Button>
         }
       />
-      {email.error ? <Alert tone="danger">{errorMessage(email.error)}</Alert> : null}
-      {o && !o.configured ? (
-        <Alert tone="warning">
-          Email is off: set <span className="font-mono">notify.smtp_url</span> in floord&apos;s config. Messages
-          stay queued until then.
-        </Alert>
-      ) : null}
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+          {email.error ? <Alert tone="danger">{errorMessage(email.error)}</Alert> : null}
+          {o && !o.configured ? (
+            <Alert tone="warning">
+              Email is off: set <span className="font-mono">notify.smtp_url</span> in floord&apos;s config. Messages stay queued until then.
+            </Alert>
+          ) : null}
 
-      {/* The relay and its counts are Floor's, shared by every project. */}
-      {o && scoped ? (
-        <p className="m-0 text-[14px] text-subtle">
-          Floor doesn&apos;t send to {o.suppressed.toLocaleString('en-US')} suppressed address
-          {o.suppressed === 1 ? '' : 'es'}, for any project.{' '}
-          <button
-            type="button"
-            onClick={() => setSuppressions(true)}
-            className="cursor-pointer border-0 bg-transparent p-0 font-medium text-brand hover:text-primary-hover"
-          >
-            View list
-          </button>
-        </p>
-      ) : null}
-      {o && !scoped ? (
-        <section aria-label="Relay" className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
-          <Stat label="SMTP relay">
-            <div className="font-medium break-words text-heading">{o.relay}</div>
-            <div className="text-[13px] text-muted-foreground">set in floord&apos;s config; any SMTP works</div>
-          </Stat>
-          <Stat label="Sent today">
-            <div className="text-[22px] font-medium text-heading">{o.sent_today.toLocaleString('en-US')}</div>
-          </Stat>
-          <Stat label="Failed, 30 days">
-            <div className="text-[22px] font-medium text-heading">{o.bounce_rate_30d.toFixed(1)}%</div>
-          </Stat>
-          <Stat label="Suppressed addresses">
-            <div className="text-[22px] font-medium text-heading">{o.suppressed}</div>
-            <button
-              type="button"
-              onClick={() => setSuppressions(true)}
-              className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-brand hover:text-primary-hover"
-            >
-              View list
-            </button>
-          </Stat>
-        </section>
-      ) : null}
-
-      {o && domains.length === 0 ? (
-        <Card className="flex flex-col items-start gap-3 px-6 py-8">
-          <h2 className="m-0 text-base font-medium">No sending domains yet</h2>
-          <p className="m-0 max-w-[560px] text-subtle">
-            {scoped
-              ? 'Add the domain this project sends from, like street-lights.example.com.'
-              : 'Add a domain per product (and one for the platform).'}{' '}
-            Floor signs every email with the domain&apos;s DKIM key and shows the DNS records to add.
-          </p>
-          <Button onClick={() => setAdding('domain')}>
-            <PlusIcon className="size-4" />
-            Add domain
-          </Button>
-        </Card>
-      ) : null}
-
-      {domains.length ? (
-        <Card aria-labelledby="em-domains" className="overflow-hidden">
-          <div className="px-5 pt-4 pb-1.5">
-            <h2 id="em-domains" className="m-0 text-base font-medium">Domains</h2>
-          </div>
-          <Table stackBelow={700} className="text-[14px]">
-            <TableHeader className="bg-card">
-              <TableRow>
-                <TableHead>Domain</TableHead>
-                <TableHead>SPF</TableHead>
-                <TableHead>DKIM</TableHead>
-                <TableHead>DMARC</TableHead>
-                <TableHead>{scoped ? 'Senders' : 'Used by'}</TableHead>
-                <TableHead>
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {domains.map((d) => (
-                <TableRow
-                  key={d.id}
-                  aria-selected={selected?.id === d.id}
-                  onClick={() => setPicked(d.id)}
-                  className={cn(
-                    'cursor-pointer',
-                    selected?.id === d.id ? 'bg-active' : !d.can_send ? 'bg-destructive-bg' : '',
-                  )}
+          {o && !scoped ? (
+            <section aria-label="Relay" className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+              <Stat label="SMTP relay">
+                <div className="font-medium break-words text-heading">{o.relay}</div>
+                <div className="text-[13px] text-muted-foreground">set in floord&apos;s config; any SMTP works</div>
+              </Stat>
+              <Stat label="Sent today">
+                <div className="text-[22px] font-medium text-heading">{o.sent_today.toLocaleString('en-US')}</div>
+              </Stat>
+              <Stat label="Failed, 30 days">
+                <div className="text-[22px] font-medium text-heading">{o.bounce_rate_30d.toFixed(1)}%</div>
+              </Stat>
+              <Stat label="Suppressed addresses">
+                <div className="text-[22px] font-medium text-heading">{o.suppressed}</div>
+                <button
+                  type="button"
+                  onClick={() => setSuppressions(true)}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-brand hover:text-primary-hover"
                 >
-                  <TableCell className="font-medium break-all text-heading">{d.domain}</TableCell>
-                  <TableCell><DnsBadge state={d.spf} /></TableCell>
-                  <TableCell><DnsBadge state={d.dkim} /></TableCell>
-                  <TableCell><DmarcBadge policy={d.dmarc} /></TableCell>
-                  <TableCell className="break-words">
-                    {scoped
-                      ? d.senders.length
-                        ? `${d.senders.length} sender${d.senders.length === 1 ? '' : 's'}`
-                        : 'No senders'
-                      : `${d.project ?? 'platform'}${d.senders.length ? ` · ${d.senders.length} sender${d.senders.length === 1 ? '' : 's'}` : ' · no senders'}`}
-                    {!d.can_send ? <strong className="text-destructive"> · sending paused</strong> : null}
-                  </TableCell>
-                  <TableCell data-actions onClick={(e) => e.stopPropagation()}>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" aria-label={`Actions for ${d.domain}`}>
-                          <EllipsisIcon className="size-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => setPicked(d.id)}>Show DNS records</DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => check.mutate(d.id)}>Check DNS now</DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem tone="danger" onSelect={() => askRemove({ domain: d })}>
-                          Remove domain
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      ) : null}
+                  View list
+                </button>
+              </Stat>
+            </section>
+          ) : null}
 
-      {o && domains.length ? (
-        <div className="flex flex-wrap items-start gap-4">
-          {selected ? <RecordsPanel key={selected.id} d={selected} enforce={o.enforce_dns} /> : null}
-          <section
-            aria-labelledby="em-senders"
-            className="flex min-w-0 flex-[1_1_340px] flex-col gap-2 rounded-xl border border-border bg-card px-5 py-4"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 id="em-senders" className="m-0 text-base font-medium">Senders</h2>
-              <Button variant="secondary" size="sm" onClick={() => setAdding('sender')}>
-                <PlusIcon className="size-4" />
-                Add sender
-              </Button>
-            </div>
-            {senders.length ? (
-              <ul className="m-0 list-none p-0 text-[14px]">
-                {senders.map((s) => (
-                  <li key={s.id} className="flex items-start justify-between gap-2 border-b border-divider py-2 last:border-b-0">
-                    <div className="min-w-0">
-                      <div className="font-medium break-all text-heading">{s.address}</div>
-                      <div className={s.can_send ? 'text-muted-foreground' : 'text-destructive'}>
-                        &ldquo;{s.name}&rdquo;{scoped ? '' : ` · ${s.project ?? 'platform'}`}
-                        {s.can_send ? '' : ' · paused until DKIM and SPF pass'}
-                      </div>
-                    </div>
-                    <Button variant="ghost" size="sm" onClick={() => askRemove({ sender: s })}>
-                      Remove
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="m-0 text-[14px] text-subtle">
-                No senders yet. Add the From address {scoped ? 'this project sends' : 'products send'} as, like
-                alerts@{domains[0].domain}.
+          {o && domains.length === 0 ? (
+            <Card className="flex flex-col items-start gap-3 px-6 py-8">
+              <h2 className="m-0 text-base font-medium">No sending domains yet</h2>
+              <p className="m-0 max-w-[560px] text-subtle">
+                {scoped ? 'Add the domain this project sends from, like street-lights.example.com.' : 'Add a domain per product (and one for the platform).'}{' '}
+                Floor signs every email with the domain&apos;s DKIM key and shows the DNS records to add.
               </p>
-            )}
-          </section>
+              <Button onClick={() => setAdding('domain')}>
+                <PlusIcon className="size-4" />
+                Add domain
+              </Button>
+            </Card>
+          ) : null}
+
+          {domains.length ? (
+            <Card aria-labelledby="em-domains" className="gap-0 overflow-hidden p-0">
+              <div className="border-b border-divider px-5 py-3.5">
+                <h2 id="em-domains" className="m-0 text-[15px] font-medium text-heading">
+                  Domains
+                </h2>
+              </div>
+              <Table stackBelow={700} className="text-[14px]">
+                <TableHeader className="bg-card">
+                  <TableRow>
+                    <TableHead>Domain</TableHead>
+                    <TableHead>SPF</TableHead>
+                    <TableHead>DKIM</TableHead>
+                    <TableHead>DMARC</TableHead>
+                    <TableHead>{scoped ? 'Senders' : 'Used by'}</TableHead>
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {domains.map((d) => (
+                    <TableRow
+                      key={d.id}
+                      aria-selected={selected?.id === d.id}
+                      onClick={() => setPicked(d.id)}
+                      className={cn('cursor-pointer', selected?.id === d.id ? 'bg-active' : !d.can_send ? 'bg-destructive-bg' : '')}
+                    >
+                      <TableCell className="font-medium break-all text-heading">{d.domain}</TableCell>
+                      <TableCell>
+                        <DnsBadge state={d.spf} />
+                      </TableCell>
+                      <TableCell>
+                        <DnsBadge state={d.dkim} />
+                      </TableCell>
+                      <TableCell>
+                        <DmarcBadge policy={d.dmarc} />
+                      </TableCell>
+                      <TableCell className="break-words">
+                        {scoped
+                          ? d.senders.length
+                            ? `${d.senders.length} sender${d.senders.length === 1 ? '' : 's'}`
+                            : 'No senders'
+                          : `${d.project ?? 'platform'}${d.senders.length ? ` · ${d.senders.length} sender${d.senders.length === 1 ? '' : 's'}` : ' · no senders'}`}
+                        {!d.can_send ? <strong className="text-destructive"> · sending paused</strong> : null}
+                      </TableCell>
+                      <TableCell data-actions onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon" aria-label={`Actions for ${d.domain}`}>
+                              <EllipsisIcon className="size-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => setPicked(d.id)}>Show DNS records</DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => check.mutate(d.id)}>Check DNS now</DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem tone="danger" onSelect={() => askRemove({ domain: d })}>
+                              Remove domain
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Card>
+          ) : null}
+
+          {o && domains.length ? (
+            <div className="flex flex-col gap-5">
+              {selected ? <RecordsPanel key={selected.id} d={selected} enforce={o.enforce_dns} /> : null}
+              <section aria-labelledby="em-senders" className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card px-5 py-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-col gap-0.5">
+                    <h2 id="em-senders" className="m-0 text-[15px] font-medium text-heading">
+                      Senders
+                    </h2>
+                    <span className="text-[13px] text-muted-foreground">The From address and name people see.</span>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => setAdding('sender')}>
+                    <PlusIcon className="size-4" />
+                    Add sender
+                  </Button>
+                </div>
+                {senders.length ? (
+                  <ul className="m-0 list-none p-0 text-[14px]">
+                    {senders.map((s) => (
+                      <li key={s.id} className="flex items-start justify-between gap-2 border-b border-divider py-2 last:border-b-0">
+                        <div className="min-w-0">
+                          <div className="font-medium break-all text-heading">{s.address}</div>
+                          <div className={s.can_send ? 'text-muted-foreground' : 'text-destructive'}>
+                            &ldquo;{s.name}&rdquo;{scoped ? '' : ` · ${s.project ?? 'platform'}`}
+                            {s.can_send ? '' : ' · paused until DKIM and SPF pass'}
+                          </div>
+                        </div>
+                        <Button variant="ghost" size="sm" onClick={() => askRemove({ sender: s })}>
+                          Remove
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="m-0 text-[14px] text-subtle">
+                    No senders yet. Add the From address {scoped ? 'this project sends' : 'products send'} as, like alerts@{domains[0].domain}.
+                  </p>
+                )}
+              </section>
+            </div>
+          ) : null}
         </div>
-      ) : null}
+        {o && scoped ? (
+          <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+            <section className="flex flex-col gap-3">
+              <h3 className="m-0 text-[12px] font-medium text-faint">Across Floor</h3>
+              <dl className="m-0 flex flex-col gap-2.5">
+                <div className="flex items-baseline gap-3">
+                  <dt className="w-[120px] shrink-0 text-muted-foreground">Sent today</dt>
+                  <dd className="m-0 text-ink tabular-nums">{o.sent_today.toLocaleString('en-US')}</dd>
+                </div>
+                <div className="flex items-baseline gap-3">
+                  <dt className="w-[120px] shrink-0 text-muted-foreground">Failed, 30 days</dt>
+                  <dd className="m-0 text-ink tabular-nums">{o.bounce_rate_30d.toFixed(1)}%</dd>
+                </div>
+              </dl>
+              <span className="text-[13px] text-faint">The relay is Floor&apos;s, shared by every project.</span>
+            </section>
+            <section className="flex flex-col gap-2">
+              <h3 className="m-0 text-[12px] font-medium text-faint">Suppressed addresses</h3>
+              <span className="text-[13.5px] text-muted-foreground">
+                Floor doesn&apos;t send to {o.suppressed.toLocaleString('en-US')} address{o.suppressed === 1 ? '' : 'es'} that bounced or complained, for any
+                project.
+              </span>
+              <button
+                type="button"
+                onClick={() => setSuppressions(true)}
+                className="cursor-pointer self-start border-0 bg-transparent p-0 text-[13.5px] text-ink hover:underline"
+              >
+                See the list
+              </button>
+            </section>
+            <section className="flex flex-col gap-2">
+              <h3 className="m-0 text-[12px] font-medium text-faint">Why DNS</h3>
+              <span className="text-[13.5px] text-muted-foreground">
+                SPF says Floor may send for the domain, DKIM signs each email, and DMARC tells inboxes what to do with mail that fails both.
+              </span>
+            </section>
+          </aside>
+        ) : null}
+      </div>
 
       <AddDomainDialog open={adding === 'domain'} onOpenChange={(o) => setAdding(o ? 'domain' : null)} onAdded={setPicked} />
-      {adding === 'sender' ? (
-        <AddSenderDialog open onOpenChange={(o) => setAdding(o ? 'sender' : null)} domains={domains} />
-      ) : null}
+      {adding === 'sender' ? <AddSenderDialog open onOpenChange={(o) => setAdding(o ? 'sender' : null)} domains={domains} /> : null}
       <SuppressionsDialog open={suppressions} onOpenChange={setSuppressions} />
       <ConfirmDialog
         open={removeOpen}
@@ -539,12 +566,8 @@ export function EmailTab() {
           )
         }
         confirmLabel={removing?.domain ? 'Remove domain' : 'Remove sender'}
-        onConfirm={() =>
-          removing?.domain
-            ? removeDomain.mutateAsync(removing.domain.id)
-            : removeSender.mutateAsync(removing?.sender?.id ?? '')
-        }
+        onConfirm={() => (removing?.domain ? removeDomain.mutateAsync(removing.domain.id) : removeSender.mutateAsync(removing?.sender?.id ?? ''))}
       />
-    </>
+    </div>
   )
 }

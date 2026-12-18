@@ -80,6 +80,9 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
     let project_api = floor_data::http::project_router(parts.data.clone())
         .merge(floor_jobs::http::project_router(parts.jobs.clone()))
         .merge(floor_realtime::control::router(parts.realtime.clone()))
+        .merge(floor_realtime::connect::project_router(
+            parts.realtime.clone(),
+        ))
         .merge(floor_webhooks::http::project_router(parts.webhooks.clone()))
         .merge(floor_media::http::project_router(parts.media.clone()))
         .merge(floor_releases::http::project_router(parts.releases.clone()))
@@ -134,6 +137,10 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         .merge(floor_engine::http::public_router(parts.engine.clone()))
         // Realtime authenticates in its handlers (browsers pass ?access_token=).
         .merge(floor_realtime::http::router(parts.realtime.clone()))
+        // Floor Connect's WebSockets: single-use tickets instead of tokens.
+        .merge(floor_realtime::connect::public_router(
+            parts.realtime.clone(),
+        ))
         .merge(floor_identity::http::public_router(identity.clone()))
         // The console's hosts (public: it reads them before sign-in).
         .merge(crate::settings::public_router(parts.settings))

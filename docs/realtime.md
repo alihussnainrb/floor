@@ -109,6 +109,9 @@ with the broker's list of connected clients, so nothing missed lasts more than a
 - **Connection history**: `GET /v1/devices/{id}/connection?hours=24` gives online and offline
   stretches, the share of
   time connected and the number of drops. Kept 30 days.
+- **Fleet online**: `GET /v1/projects/{slug}/fleet/online?hours=24` (1-720) gives how many of the
+  project's approved devices were online at about 48 points across the window, how many have
+  joined, and the lowest moment. The console's project home charts it.
 
 Try it without hardware:
 

@@ -21,7 +21,8 @@ and (with a read-write token) change things the way the console does.
   - `alerts`, `audit_log`;
   - `list_releases`, `queues`.
 - **One generic tool for the rest:** `call_api` (method, `/v1/…` path, JSON body).
-- **Only operators can use `/mcp`.** Without a working token it answers 401 with
+- **Only signed-in people can use `/mcp`:** super admins, and customers for their own team's
+  projects. Without a working token it answers 401 with
   `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`.
   That is how MCP clients find the sign-in.
 
@@ -82,17 +83,27 @@ Tokens work across the API (within their areas), so the CLI (`FLOOR_TOKEN`) and 
    (dynamic client registration, RFC 7591). The registration is a public client using PKCE.
    Its redirect must go back to this machine (`http://localhost`, `127.0.0.1` or `[::1]`, any
    port) or to an AI tool's own site (claude.ai, claude.com, chatgpt.com, chat.openai.com).
-2. It opens `/oauth/authorize?…&resource=<floor>/mcp`. An AI tool always gets Floor's sign-in
-   page. The page shows the name the tool gave itself, a warning to continue only if you
-   started this, and the exact address the sign-in goes back to. Only a platform operator can
-   finish it: the password is the consent.
-3. The code becomes an access token for the operator: `flp_…`, valid for 30 days, with no
-   refresh token.
-   - It's read-only unless the tool asks for `floor:write`.
-   - The token shows up in Settings → Access tokens as "<tool> (signed in <date>)", where it
-     can be revoked.
+2. It opens `/oauth/authorize?…&resource=<floor>/mcp`. An AI tool always lands on the console's
+   allow page (`/ai/allow`), after the usual console sign-in. The page shows the name the tool
+   gave itself (with a warning when Floor doesn't know it), who is signed in, and where the
+   answer goes: "on this computer" for a loopback address, or the hosted tool's own address,
+   checked by Floor. The person picks:
+   - the projects it reaches: all of them (now and later), or only chosen ones;
+   - **Look only** (`floor:read`) or **Look and change** (`floor:write`, only if the tool asked
+     for it, and not when the team holds AI tools to look only);
+   - how long it stays connected: 7, 30 or 90 days.
+   Nothing is allowed until **Allow**. **Cancel** drops the request.
+3. The code becomes an access token for that person: `flp_…`, with those projects, that access
+   and that lifetime, and no refresh token.
+   - A token for some projects lists only those in `GET /v1/projects`.
+   - No AI tool reads secret values or deletes a project: those need a console session.
+   - The tool shows up under **AI tools** (team sidebar) with every call it made through
+     `/mcp` (refused ones too, kept 30 days), and can be disconnected there or under Tokens.
    - If the code is presented twice, the token it made is revoked.
    - `/oauth/revoke` revokes it too (for the client that got it).
+
+A team's owners set two rules under AI tools: **Look only for every tool** (tools connected
+already are held to it too) and **Email owners when someone connects one** (on by default).
 
 The `resource` must be this Floor's own `/mcp` (or its issuer). Use the issuer's address (the
 `[server] public_url`) in the tool's config: the tool compares the resource it asked for with

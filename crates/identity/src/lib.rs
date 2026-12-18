@@ -3,6 +3,7 @@
 //! OpenID Connect provider products sign in through.
 
 pub mod access_tokens;
+pub mod ai_tools;
 pub mod auth;
 pub mod cli_login;
 pub mod clients;

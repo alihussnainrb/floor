@@ -6,9 +6,9 @@
 //! clients at startup and every minute, so a missed event (floord restarting, say) heals itself.
 //! Every change between online and offline is kept for 30 days for the connection history.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use floor::api::{ConnectionHistory, ConnectionSegment};
+use floor::api::{ConnectionHistory, ConnectionSegment, FleetOnline, FleetOnlinePoint};
 use floor_core::{Error, Result};
 use sqlx::PgPool;
 use sqlx::types::Json;
@@ -318,6 +318,129 @@ fn build_history(
     }
 }
 
+/// How many of `project`'s approved devices were online over the last `hours`, as about 48
+/// points (every 30 minutes for a day, every 3 hours for a week, every 15 for a month), with
+/// the lowest moment. Rebuilt from the presence events, so a day without events reads flat.
+pub async fn fleet_online(db: &PgPool, project: &str, hours: i64) -> Result<FleetOnline> {
+    if !(1..=24 * KEEP_DAYS as i64).contains(&hours) {
+        return Err(Error::invalid("hours must be 1-720"));
+    }
+    let to = OffsetDateTime::now_utc();
+    let from = to - time::Duration::hours(hours);
+    // Round the step to 5 minutes so the points fall on readable times.
+    let step = ((hours * 3600 / 48 + 299) / 300 * 300).max(300);
+
+    let devices: Vec<(Uuid, bool, OffsetDateTime)> = sqlx::query_as(
+        "SELECT d.id, d.online, COALESCE(d.approved_at, d.claimed_at)
+           FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+          WHERE p.slug = $1 AND d.status = 'active'",
+    )
+    .bind(project)
+    .fetch_all(db)
+    .await?;
+    let ids: Vec<Uuid> = devices.iter().map(|d| d.0).collect();
+    // Each device's state when the window opens: its last event before it.
+    let before: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT DISTINCT ON (device_id) device_id, online FROM devices.presence_events
+          WHERE device_id = ANY($1) AND at < $2 ORDER BY device_id, at DESC, id DESC",
+    )
+    .bind(&ids)
+    .bind(from)
+    .fetch_all(db)
+    .await?;
+    let events: Vec<(Uuid, OffsetDateTime, bool)> = sqlx::query_as(
+        "SELECT device_id, at, online FROM devices.presence_events
+          WHERE device_id = ANY($1) AND at >= $2 AND at <= $3 ORDER BY at, id",
+    )
+    .bind(&ids)
+    .bind(from)
+    .bind(to)
+    .fetch_all(db)
+    .await?;
+    Ok(build_fleet_online(
+        from, to, step, &devices, &before, &events,
+    ))
+}
+
+fn build_fleet_online(
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+    step: i64,
+    devices: &[(Uuid, bool, OffsetDateTime)],
+    before: &[(Uuid, bool)],
+    events: &[(Uuid, OffsetDateTime, bool)],
+) -> FleetOnline {
+    let before: HashMap<Uuid, bool> = before.iter().copied().collect();
+    let mut first: HashMap<Uuid, bool> = HashMap::new();
+    for (id, _, online) in events {
+        first.entry(*id).or_insert(*online);
+    }
+    // A device counts from when it joined, in the state it had then: the last event before
+    // the window, else the opposite of its first event in it, else what it is now.
+    let mut state: HashMap<Uuid, Option<bool>> = HashMap::new();
+    let mut changes: Vec<(OffsetDateTime, Uuid, Option<bool>)> = Vec::new();
+    for (id, online_now, joined) in devices {
+        let start = before
+            .get(id)
+            .copied()
+            .or_else(|| first.get(id).map(|o| !o))
+            .unwrap_or(*online_now);
+        if *joined <= from {
+            state.insert(*id, Some(start));
+        } else {
+            state.insert(*id, None);
+            if *joined <= to {
+                changes.push((*joined, *id, Some(start)));
+            }
+        }
+    }
+    for (id, at, online) in events {
+        changes.push((*at, *id, Some(*online)));
+    }
+    changes.sort_by_key(|c| c.0);
+
+    let mut online: i64 = state.values().filter(|s| **s == Some(true)).count() as i64;
+    let mut lowest = FleetOnlinePoint { at: from, online };
+    let mut points = Vec::new();
+    let mut next = from;
+    let mut i = 0;
+    loop {
+        // Apply every change up to this point, noting the lowest count on the way.
+        while i < changes.len() && changes[i].0 <= next {
+            let (at, id, to_state) = changes[i];
+            let was = state.get(&id).copied().flatten();
+            if was == Some(true) {
+                online -= 1;
+            }
+            if to_state == Some(true) {
+                online += 1;
+            }
+            state.insert(id, to_state);
+            if online < lowest.online {
+                lowest = FleetOnlinePoint { at, online };
+            }
+            i += 1;
+        }
+        points.push(FleetOnlinePoint { at: next, online });
+        if next >= to {
+            break;
+        }
+        next = (next + time::Duration::seconds(step)).min(to);
+    }
+    FleetOnline {
+        from,
+        to,
+        step,
+        points,
+        joined: devices.len() as i64,
+        lowest: if devices.is_empty() {
+            None
+        } else {
+            Some(lowest)
+        },
+    }
+}
+
 /// Drop presence events older than 30 days.
 pub async fn prune(db: &PgPool) -> Result<u64> {
     let done = sqlx::query(
@@ -342,6 +465,22 @@ mod tests {
         assert_eq!(parse_username("sl:SL-GW-0142"), Some(("sl", "SL-GW-0142")));
         assert_eq!(parse_username("floor"), None);
         assert_eq!(parse_username(":x"), None);
+    }
+
+    #[test]
+    fn fleet_online_counts_over_the_window() {
+        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        // a: online all along. b: drops 20-35. c: joins at 50, online, no events.
+        let devices = vec![(a, true, t(-100)), (b, true, t(-100)), (c, true, t(50))];
+        let before = vec![(a, true), (b, true)];
+        let events = vec![(b, t(20), false), (b, t(35), true)];
+        let f = build_fleet_online(t(0), t(60), 600, &devices, &before, &events);
+        let counts: Vec<i64> = f.points.iter().map(|p| p.online).collect();
+        // Points at 0, 10, 20, 30, 40, 50, 60.
+        assert_eq!(counts, vec![2, 2, 1, 1, 2, 3, 3]);
+        assert_eq!(f.joined, 3);
+        let low = f.lowest.unwrap();
+        assert_eq!((low.at, low.online), (t(20), 1));
     }
 
     #[test]

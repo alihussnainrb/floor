@@ -5,6 +5,7 @@ import {
   UsersIcon,
   BookOpenIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
   ChevronRightIcon,
   ChevronsUpDownIcon,
   LogOutIcon,
@@ -31,6 +32,7 @@ import { useAuth } from '@/lib/auth'
 import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colors'
 import { FLOOR_DOCS } from '@/lib/floor'
 import { type NavGroup, activeGroup } from '@/lib/nav'
+import { usePaneCrumbValue, usePaneStepperValue } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
 import { useAlerts, useConsoleConfig, useDevices, useHomeName, useMe, useOrgs, usePendingDevices, useSuperAdmin } from '@/lib/queries'
 import { setTheme, useTheme } from '@/lib/theme'
@@ -612,7 +614,7 @@ export function ProjectPill({ project }: { project: Project }) {
   )
 }
 
-/** The fleet in a strip: a segment per device (up to 24), online first, then waiting, then offline. */
+/** The fleet in a strip: up to 8 segments, shared out, online first, then waiting, then offline. */
 function useFleetHealth(project?: Project) {
   const devices = useDevices(!!project, project?.slug)
   const mine = (devices.data ?? []).filter((d) => d.project === project?.slug && d.status !== 'revoked')
@@ -624,7 +626,7 @@ function useFleetHealth(project?: Project) {
 
 function FleetStrip({ online, waiting, offline }: { online: number; waiting: number; offline: number }) {
   const total = online + waiting + offline
-  const cells = Math.min(total, 24)
+  const cells = Math.min(total, 8)
   // Each state keeps at least one segment when it has a device.
   const share = (n: number) => (n === 0 ? 0 : Math.max(1, Math.round((n / total) * cells)))
   const w = share(waiting)
@@ -633,12 +635,12 @@ function FleetStrip({ online, waiting, offline }: { online: number; waiting: num
   const segs = [
     ...Array.from({ length: on }, () => 'bg-[color-mix(in_oklab,var(--success)_62%,transparent)]'),
     ...Array.from({ length: w }, () => 'bg-[color-mix(in_oklab,var(--warning)_70%,transparent)]'),
-    ...Array.from({ length: o }, () => 'bg-[color-mix(in_oklab,var(--faint)_45%,transparent)]'),
+    ...Array.from({ length: o }, () => 'bg-[color-mix(in_oklab,var(--destructive)_70%,transparent)]'),
   ]
   return (
     <span aria-hidden="true" className="mt-2 flex gap-[3px]">
       {segs.map((c, i) => (
-        <span key={i} className={cn('h-3 flex-1 rounded-[2.5px]', c)} />
+        <span key={i} className={cn('h-[3px] flex-1 rounded-full', c)} />
       ))}
     </span>
   )
@@ -651,7 +653,7 @@ function EnvCard({ scope }: { scope: Scope }) {
   if (!project || !root) return null
   const prod = project.environment === 'production'
   const parts = [
-    `${fleet.online} of ${fleet.total} ${fleet.total === 1 ? 'device' : 'devices'} online`,
+    `${fleet.online} online`,
     fleet.waiting ? `${fleet.waiting} waiting` : '',
     fleet.offline ? `${fleet.offline} offline` : '',
   ].filter(Boolean)
@@ -683,8 +685,8 @@ function EnvCard({ scope }: { scope: Scope }) {
           </span>
           {fleet.ready && fleet.total > 0 ? (
             <>
+              <span className="mt-1 truncate text-[12px] text-muted-foreground tabular-nums">{parts.join(' · ')}</span>
               <FleetStrip online={fleet.online} waiting={fleet.waiting} offline={fleet.offline} />
-              <span className="mt-1.5 truncate text-[11.5px] text-faint tabular-nums">{parts.join(' · ')}</span>
             </>
           ) : null}
         </button>
@@ -777,21 +779,18 @@ export function PaneHeader({
   group,
   page,
   assistant,
-  only,
 }: {
   scope: Scope
   group?: NavGroup
   page?: string
   assistant?: { open: boolean; toggle: () => void }
-  /** Beside a list pane that carries the project and section: this page's own name alone. */
-  only?: string
 }) {
   const home = useHomeName()
+  const leaf = usePaneCrumbValue()
+  const stepper = usePaneStepperValue()
   const { project } = scope
-  const top = only ? undefined : (scope.root ?? project)
-  const crumbs = only
-    ? [only]
-    : ([group?.label ?? (top ? 'Home' : home), page && page !== group?.label ? page : undefined].filter(Boolean) as string[])
+  const top = scope.root ?? project
+  const crumbs = [group?.label ?? (top ? 'Home' : home), page && page !== group?.label ? page : undefined, leaf].filter(Boolean) as string[]
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-divider pr-3 pl-5">
       {top ? (
@@ -811,6 +810,28 @@ export function PaneHeader({
         ))}
       </nav>
       <span className="flex-1" />
+      {stepper ? (
+        <div className="flex items-center gap-1 text-[13px] text-muted-foreground tabular-nums">
+          <span className="mr-1">
+            {stepper.index} of {stepper.total}
+          </span>
+          {[
+            { to: stepper.prev, label: 'Previous', Icon: ChevronUpIcon },
+            { to: stepper.next, label: 'Next', Icon: ChevronDownIcon },
+          ].map(({ to, label, Icon }) =>
+            to ? (
+              <Link key={label} to={to} aria-label={label} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-ink">
+                <Icon className="size-4" />
+              </Link>
+            ) : (
+              <span key={label} aria-hidden="true" className="grid size-7 place-items-center text-faint opacity-50">
+                <Icon className="size-4" />
+              </span>
+            ),
+          )}
+          <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-divider" />
+        </div>
+      ) : null}
       {project && project.environment !== 'production' ? (
         <span className="flex h-6 items-center gap-1.5 rounded-full border border-warning-border bg-warning-bg px-2.5 text-[12px] font-medium text-warning-ink">
           <span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: envDot(project.environment) }} />

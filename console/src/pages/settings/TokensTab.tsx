@@ -26,9 +26,9 @@ import { FLOOR_DOCS } from '@/lib/floor'
 import { useAccessTokens, useCreateAccessToken, useMe, useProjects, useRevokeAccessToken, useSettings } from '@/lib/queries'
 import { cn, formatDate, formatWhen } from '@/lib/utils'
 
-type Tool = 'claude' | 'codex' | 'cursor' | 'vscode' | 'opencode' | 'gemini' | 'windsurf' | 'other'
+export type Tool = 'claude' | 'codex' | 'cursor' | 'vscode' | 'opencode' | 'gemini' | 'windsurf' | 'other'
 
-const TOOLS: { id: Tool; label: string }[] = [
+export const TOOLS: { id: Tool; label: string }[] = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'cursor', label: 'Cursor' },
@@ -39,7 +39,7 @@ const TOOLS: { id: Tool; label: string }[] = [
   { id: 'other', label: 'Other' },
 ]
 
-function setup(tool: Tool, url: string): { browser: string; browserNote: React.ReactNode; token: string } {
+export function setup(tool: Tool, url: string): { browser: string; browserNote: React.ReactNode; token: string } {
   switch (tool) {
     case 'claude':
       return {
@@ -109,8 +109,8 @@ function setup(tool: Tool, url: string): { browser: string; browserNote: React.R
 }
 
 /**
- * Floor's MCP server. Super admins can sign an AI tool in from its browser flow; a customer
- * (no password for that sign-in) connects one with a token, which reaches only their team's projects.
+ * Floor's MCP server. An AI tool signs in from its browser flow (the allow page) or with a token; a customer's
+ * reaches only their team's projects.
  */
 function ConnectCard({ endpoint, customer }: { endpoint: string; customer: boolean }) {
   const [tool, setTool] = useState<Tool>('claude')
@@ -149,20 +149,17 @@ function ConnectCard({ endpoint, customer }: { endpoint: string; customer: boole
           ))}
         </div>
         <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))]">
-          {customer ? null : (
-            <div className="flex flex-col gap-2">
-              <div className="font-medium text-heading">
-                Sign in with your browser <Badge tone="success">Recommended</Badge>
-              </div>
-              <CopyBlock text={s.browser} label="browser sign-in setup" />
-              <p className="m-0 text-[14px] text-muted-foreground">
-                {s.browserNote} Only super admins with a password can finish this sign-in; the token it gets shows up
-                below.
-              </p>
-            </div>
-          )}
           <div className="flex flex-col gap-2">
-            <div className="font-medium text-heading">{customer ? 'With a token' : 'Or with a token'}</div>
+            <div className="font-medium text-heading">
+              Sign in with your browser <Badge tone="success">Recommended</Badge>
+            </div>
+            <CopyBlock text={s.browser} label="browser sign-in setup" />
+            <p className="m-0 text-[14px] text-muted-foreground">
+              {s.browserNote} Floor asks you which projects it reaches and what it can do; then it shows up under AI tools.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2">
+            <div className="font-medium text-heading">Or with a token</div>
             <CopyBlock text={s.token} label="token setup" />
             <p className="m-0 text-[14px] text-muted-foreground">
               Make a Look only token unless the agent should change things.{' '}

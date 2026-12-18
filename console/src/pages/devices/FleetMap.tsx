@@ -260,7 +260,9 @@ export function FleetMap() {
     : 'Where your devices are, live, and the geofences that run rules.'
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {editing ? (
+      <div className="border-b border-divider px-6 py-4">
       <PageHeader
         title={editing ? (editing.name ? `Editing ${fences.find((f) => f.name === editing.name)?.title ?? editing.name}` : 'New geofence') : title}
         description={
@@ -293,11 +295,13 @@ export function FleetMap() {
           )
         }
       />
+      </div>
+      ) : null}
 
-      {data.error ? <Alert tone="danger">{errorMessage(data.error)}</Alert> : null}
+      {data.error ? <div className="absolute inset-x-3 top-16 z-20"><Alert tone="danger">{errorMessage(data.error)}</Alert></div> : null}
 
-      <div className="relative">
-        <div className="relative h-[calc(100dvh-250px)] min-h-[520px] overflow-hidden rounded-xl border border-border bg-inner">
+      <div className={cn('relative flex min-h-0 flex-1 flex-col', editing && 'overflow-auto')}>
+        <div className={cn('relative min-h-[420px] flex-1 overflow-hidden bg-inner', editing && 'min-h-[55%] flex-none basis-[55%]')}>
           {url ? (
             <FleetMapCanvas
               styleUrl={url}
@@ -320,7 +324,7 @@ export function FleetMap() {
           ) : null}
 
           {mapError ? (
-            <div className="absolute inset-x-3 bottom-10 z-10 md:left-auto md:w-[380px]">
+            <div className="absolute inset-x-3 bottom-14 z-10 md:left-auto md:w-[380px]">
               <Alert tone="warning">
                 The basemap didn’t load: {mapError}. Devices and geofences still show.{' '}
                 <Link to={paths.projectSettings(slug)}>Check the map in Settings</Link>
@@ -344,6 +348,32 @@ export function FleetMap() {
           ) : (
             <TopBar devices={devices} needs={needs.length} show={show} onShow={setShow} onPick={pick} />
           )}
+
+          {editing ? null : (
+            <div className="absolute top-3 right-14 z-10 hidden gap-1.5 md:flex">
+              <Button
+                size="sm"
+                variant="secondary"
+                className="shadow-sm"
+                onClick={() => {
+                  setCardTab('fences')
+                  setShowFences(true)
+                }}
+              >
+                Geofences · {fences.length}
+              </Button>
+              <Button size="sm" className="shadow-sm" onClick={() => startEdit(null)} disabled={!map}>
+                <PlusIcon />
+                Add a geofence
+              </Button>
+            </div>
+          )}
+
+          {!editing ? (
+            <div className={cn('absolute right-3 bottom-3 z-10 hidden rounded-lg px-3 py-2 md:block', FLOAT)}>
+              <Legend devices={visible} updated={data.dataUpdatedAt} />
+            </div>
+          ) : null}
 
           <div className="absolute top-3 right-3 z-10 flex flex-col gap-1">
             <button type="button" aria-label="Zoom in" className={MAP_BUTTON} onClick={() => mapRef.current?.zoomIn()}>
@@ -443,7 +473,6 @@ export function FleetMap() {
         ) : null}
       </div>
 
-      {!editing ? <Legend devices={visible} /> : null}
     </div>
   )
 }
@@ -1242,38 +1271,31 @@ function Empty({ slug, types }: { slug: string; types: MapType[] }) {
   )
 }
 
-function Legend({ devices }: { devices: MapDevice[] }) {
-  const count = (s: ReturnType<typeof statusOf>) => devices.filter((d) => statusOf(d) === s).length
+function Legend({ devices, updated }: { devices: MapDevice[]; updated?: number }) {
+  const count = (st: ReturnType<typeof statusOf>) => devices.filter((d) => statusOf(d) === st).length
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px] text-muted-foreground">
-      <span className="flex flex-wrap gap-[18px]">
-        <span className="flex items-center gap-1.5">
-          <Dot colour={COLOURS.online} />
-          Online {count('online')}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <Dot colour={COLOURS.alerting} />
-          Alerting {count('alerting')}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <Dot colour={COLOURS.offline} />
-          Offline {count('offline')}
-        </span>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-muted-foreground">
+      <span className="flex items-center gap-1.5">
+        <Dot colour={COLOURS.online} />
+        Online {count('online')}
       </span>
-      <span className="flex flex-wrap items-center gap-[18px]">
-        <span className="flex items-center gap-1.5">
-          <Dot colour={COLOURS.ink} />
-          Reports its position
-        </span>
-        <span className="flex items-center gap-1.5">
-          <Dot colour={COLOURS.ink} square />
-          Set by hand
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="h-2.5 w-4 rounded-[3px] border border-dashed border-primary bg-primary/10" />
-          Geofence
-        </span>
+      <span className="flex items-center gap-1.5">
+        <Dot colour={COLOURS.alerting} />
+        Alerting {count('alerting')}
       </span>
+      <span className="flex items-center gap-1.5">
+        <Dot colour={COLOURS.offline} />
+        Offline {count('offline')}
+      </span>
+      <span className="flex items-center gap-1.5">
+        <Dot colour={COLOURS.ink} square />
+        Set by hand
+      </span>
+      {updated ? (
+        <span className="text-faint">
+          <UpdatedAgo at={updated} />
+        </span>
+      ) : null}
     </div>
   )
 }

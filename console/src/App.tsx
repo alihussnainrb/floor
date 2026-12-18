@@ -13,6 +13,7 @@ import { useConsoleConfig, useMe, useSuperAdmin } from '@/lib/queries'
 import { inAdmin } from '@/lib/nav'
 import { adminOrigin, appOrigin, onAdminHost, setConsoleConfig } from '@/lib/hosts'
 import { DatabasesTab } from '@/pages/data/DatabasesTab'
+import { SqlEditor } from '@/pages/data/SqlEditor'
 import { FilesTab, JobsTab, QueuesTab } from '@/pages/data/StorageTab'
 import { DeploymentDetail } from '@/pages/deploys/DeploymentDetail'
 import { DeploysList } from '@/pages/deploys/DeploysList'
@@ -33,6 +34,9 @@ import { Gateway } from '@/pages/floor/Gateway'
 import { NewProject } from '@/pages/floor/NewProject'
 import { People } from '@/pages/floor/People'
 import { Server } from '@/pages/floor/Server'
+import { AiAllow } from '@/pages/ai/AiAllow'
+import { AiToolPage } from '@/pages/ai/AiToolPage'
+import { AiToolsPage } from '@/pages/ai/AiToolsPage'
 import { CliApprove } from '@/pages/CliApprove'
 import { Team } from '@/pages/floor/Team'
 import { TeamHome } from '@/pages/floor/TeamHome'
@@ -41,6 +45,7 @@ import { UserDetail } from '@/pages/identity/UserDetail'
 import { Login } from '@/pages/Login'
 
 // MapLibre is large: only the map page loads it.
+const DeviceConnect = lazy(() => import('@/pages/devices/DeviceConnect').then((m) => ({ default: m.DeviceConnect })))
 const FleetMap = lazy(() => import('@/pages/devices/FleetMap').then((m) => ({ default: m.FleetMap })))
 import { AuthKeys } from '@/pages/auth/AuthKeys'
 import { AuthOrg } from '@/pages/auth/AuthOrg'
@@ -56,7 +61,7 @@ import { EmailTab } from '@/pages/messaging/EmailTab'
 import { MessageLogTab } from '@/pages/messaging/MessageLogTab'
 import { ProvidersTab } from '@/pages/messaging/ProvidersTab'
 import { ProviderForm, ProviderNew } from '@/pages/messaging/ProviderPage'
-import { TemplatesTab } from '@/pages/messaging/TemplatesTab'
+import { TemplatePage, TemplatesTab } from '@/pages/messaging/TemplatesTab'
 import { NotFound } from '@/pages/NotFound'
 import { Onboard } from '@/pages/Onboard'
 import { AlertsTab } from '@/pages/observability/AlertsTab'
@@ -97,7 +102,9 @@ function SignedIn({ children }: { children: React.ReactNode }) {
     // A customer without a team finishes onboarding first; Floor's own pages are its super admins'.
     if (!user.org) return <Navigate to={paths.onboard} replace />
     const theirs =
-      [paths.home, paths.newProject, paths.signIn, paths.tokens, paths.team, paths.cli].includes(location.pathname) || location.pathname.startsWith('/p/')
+      [paths.home, paths.newProject, paths.signIn, paths.tokens, paths.team, paths.cli, paths.aiAllow, paths.aiTools].includes(location.pathname) ||
+      location.pathname.startsWith('/p/') ||
+      location.pathname.startsWith(`${paths.aiTools}/`)
     if (!theirs) {
       // The admin host is its super admins' (and the account pages'): a customer is on the app.
       if (onAdminHost()) {
@@ -209,6 +216,14 @@ export function App() {
         }
       />
       <Route
+        path="/ai/allow"
+        element={
+          <RequireAuth>
+            <AiAllow />
+          </RequireAuth>
+        }
+      />
+      <Route
         element={
           <RequireAuth>
             <AppShell />
@@ -219,6 +234,8 @@ export function App() {
         <Route index element={<Home />} />
         <Route path="new" element={<NewProject />} />
         <Route path="team" element={<Team />} />
+        <Route path="ai-tools" element={<AiToolsPage />} />
+        <Route path="ai-tools/:id" element={<AiToolPage />} />
         <Route
           path="settings/sign-in"
           element={
@@ -266,14 +283,7 @@ export function App() {
               </Titled>
             }
           />
-          <Route
-            path="watch/alerts"
-            element={
-              <Titled title="Alerts" description="Who hears about it when something goes wrong.">
-                <AlertsTab />
-              </Titled>
-            }
-          />
+          <Route path="watch/alerts" element={<AlertsTab />} />
           <Route
             path="audit"
             element={
@@ -302,6 +312,14 @@ export function App() {
           <Route path="fleet/devices" element={<DevicesFleet />} />
           <Route path="fleet/devices/:id" element={<DeviceDetail />} />
           <Route
+            path="fleet/devices/:id/connect"
+            element={
+              <Suspense fallback={null}>
+                <DeviceConnect />
+              </Suspense>
+            }
+          />
+          <Route
             path="fleet/map"
             element={
               <Suspense fallback={<p className="m-0 text-muted-foreground">Loading the map…</p>}>
@@ -320,28 +338,11 @@ export function App() {
           <Route path="code/deploys/:id" element={<DeploymentDetail />} />
           <Route
             path="data"
-            element={
-              <Titled title="Database and key-value" description="This project's database, device readings into tables, and key-value.">
-                <DatabasesTab />
-              </Titled>
-            }
+            element={<DatabasesTab />}
           />
-          <Route
-            path="data/files"
-            element={
-              <Titled title="Files" description="What this project keeps in storage, by folder.">
-                <FilesTab />
-              </Titled>
-            }
-          />
-          <Route
-            path="data/queues"
-            element={
-              <Titled title="Queues and schedules" description="Jobs that wait their turn, and jobs that run on a clock.">
-                <QueuesTab />
-              </Titled>
-            }
-          />
+          <Route path="data/sql" element={<SqlEditor />} />
+          <Route path="data/files" element={<FilesTab />} />
+          <Route path="data/queues" element={<QueuesTab />} />
           <Route path="auth" element={<AuthUsers />} />
           <Route path="auth/methods" element={<AuthMethods />} />
           <Route path="auth/signups" element={<AuthSignups />} />
@@ -356,6 +357,7 @@ export function App() {
           <Route path="messages/providers/new/:kind" element={<ProviderForm />} />
           <Route path="messages/providers/:id" element={<ProviderForm />} />
           <Route path="messages/templates" element={<TemplatesTab />} />
+          <Route path="messages/templates/:name" element={<TemplatePage />} />
           <Route path="messages/log" element={<MessageLogTab />} />
           <Route path="messages/email" element={<EmailTab />} />
           <Route path="messages/webhooks" element={<EndpointsTab />} />
@@ -363,19 +365,12 @@ export function App() {
           <Route
             path="watch"
             element={
-              <Titled title="Logs" description="From this project's apps and devices.">
+              <Titled title="Logs" description="Every line from this project's apps, its devices and floord about it.">
                 <LogsTab />
               </Titled>
             }
           />
-          <Route
-            path="watch/alerts"
-            element={
-              <Titled title="Alerts" description="Who hears about it when this project goes wrong.">
-                <AlertsTab />
-              </Titled>
-            }
-          />
+          <Route path="watch/alerts" element={<AlertsTab />} />
           <Route path="watch/rules" element={<Rules />} />
           <Route path="watch/rules/:name" element={<Rules />} />
           <Route path="settings" element={<Settings />} />

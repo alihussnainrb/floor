@@ -37,6 +37,28 @@ A project with a database or cache can't be deleted; delete those first.
 Every database on the server is backed up continuously with point-in-time restore over the last
 7-14 days; see [backups.md](backups.md).
 
+### SQL editor
+
+The console's **Data > SQL editor** (and the API under `/v1/projects/{slug}/sql/…`) runs one
+statement at a time against the project database, connected as the project's own role (`sl_app`),
+never as a superuser.
+
+| Route | |
+|---|---|
+| `POST sql/run` `{sql, write}` | Runs one statement. Reads (`write: false`, the default in the console) run in a `READ ONLY` transaction that always rolls back. |
+| `POST sql/pending/{id}/commit` · `…/rollback` | A write runs inside a transaction and stops before the commit: the answer carries `pending {id, expires_at}`. Only the person who ran it can commit or roll back; after 60 s it rolls back by itself. |
+| `POST sql/explain` `{sql}` | `EXPLAIN` without running the statement. |
+| `GET sql/schema` | Tables, views and their columns (primary keys marked). |
+| `GET sql/history?limit=` | The project's last runs (kept 30 days). |
+| `GET/POST sql/queries`, `PUT/DELETE sql/queries/{id}` | Saved queries, shared by the project (names unique, 500 at most). |
+
+Limits: 30 s statement timeout, 10 s lock timeout, the first 1,000 rows (the rest are counted),
+values cut at 10,000 characters, 3 writes waiting per project, 16 runs at once across Floor.
+Transaction control and session statements (`BEGIN`, `COMMIT`, `SET`, `COPY`, `VACUUM`, `LISTEN`…)
+are refused, and Postgres itself refuses more than one statement. Every run, explain, commit and
+rollback is written to `data.sql_runs` and to the audit log (`sql.read`, `sql.write`, `sql.explain`).
+Errors come back as `error {message, code, line, column}` with HTTP 200, so the editor can mark the line.
+
 ## Caches
 
 Valkey gets one ACL user per project, named after it. The user may touch only keys and pub/sub

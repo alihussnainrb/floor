@@ -36,7 +36,8 @@ export function StatusBadge({ d }: { d: Deployment }) {
   if (d.status === 'ready' && d.active) return <Badge tone="success">Live</Badge>
   switch (d.status) {
     case 'ready':
-      return <Badge tone="brand">Ready</Badge>
+      // A production deploy that isn't live any more was replaced by a newer one.
+      return d.environment === 'production' ? <Badge tone="neutral">Replaced</Badge> : <Badge tone="brand">Ready</Badge>
     case 'pending':
     case 'deploying':
       return <Badge tone="info">Deploying</Badge>

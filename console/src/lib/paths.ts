@@ -12,6 +12,11 @@ export const paths = {
   onboard: '/onboard',
   /** A customer's own team. */
   team: '/team',
+  /** AI tools connected through Floor's MCP server. */
+  aiTools: '/ai-tools',
+  aiTool: (id: string) => `/ai-tools/${encodeURIComponent(id)}`,
+  /** The page an AI tool's sign-in lands on. */
+  aiAllow: '/ai/allow',
   /** Approving a `floor login`. */
   cli: '/cli',
   // Your own account: everyone's, not the admin panel's.
@@ -42,6 +47,7 @@ export const paths = {
   project: (slug: string) => p(slug),
   devices: (slug: string) => `${p(slug)}/fleet/devices`,
   device: (slug: string, id: string) => `${p(slug)}/fleet/devices/${e(id)}`,
+  deviceConnect: (slug: string, id: string) => `${p(slug)}/fleet/devices/${e(id)}/connect`,
   map: (slug: string) => `${p(slug)}/fleet/map`,
   releases: (slug: string) => `${p(slug)}/fleet/releases`,
   release: (slug: string, id: string) => `${p(slug)}/fleet/releases/${e(id)}`,
@@ -55,6 +61,7 @@ export const paths = {
   deploys: (slug: string) => `${p(slug)}/code/deploys`,
   deploy: (slug: string, id: string) => `${p(slug)}/code/deploys/${e(id)}`,
   database: (slug: string) => `${p(slug)}/data`,
+  sql: (slug: string) => `${p(slug)}/data/sql`,
   files: (slug: string) => `${p(slug)}/data/files`,
   queues: (slug: string) => `${p(slug)}/data/queues`,
   authUsers: (slug: string) => `${p(slug)}/auth`,
@@ -73,6 +80,7 @@ export const paths = {
   providerAdd: (slug: string, kind: string) => `${p(slug)}/messages/providers/new/${e(kind)}`,
   provider: (slug: string, id: string) => `${p(slug)}/messages/providers/${e(id)}`,
   templates: (slug: string) => `${p(slug)}/messages/templates`,
+  template: (slug: string, name: string) => `${p(slug)}/messages/templates/${encodeURIComponent(name)}`,
   messageLog: (slug: string) => `${p(slug)}/messages/log`,
   email: (slug: string) => `${p(slug)}/messages/email`,
   webhooks: (slug: string) => `${p(slug)}/messages/webhooks`,

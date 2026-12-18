@@ -85,6 +85,12 @@ cli = [
     "dep:sqlx",
     "dep:tokio-util",
     "dep:toml",
+    "dep:portable-pty",
+    "dep:crossterm",
+    "dep:tokio-tungstenite",
+    "dep:futures-util",
+    "tokio-tungstenite/connect",
+    "tokio-tungstenite/rustls-tls-webpki-roots",
     "tokio/fs",
     "tokio/process",
     "tokio/signal",
@@ -119,6 +125,8 @@ hyper = { workspace = true, features = ["http1", "server"], optional = true }
 hyper-util = { workspace = true, features = ["server-graceful", "http1", "tokio"], optional = true }
 matchit = { workspace = true, optional = true }
 p256 = { workspace = true, optional = true }
+portable-pty = { version = "0.9", optional = true }
+crossterm = { version = "0.29", optional = true }
 postcard = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["stream"], optional = true }
 rpassword = { version = "7.5.4", optional = true }

@@ -1,15 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
+import { CheckIcon, PlusIcon, TicketIcon } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { ClaimCodesDialog } from '@/components/devices/ClaimCodesDialog'
 import { AdmitDialog } from '@/pages/devices/Provisioning'
-import { DeviceStatusBadge, shortFingerprint, site } from '@/components/devices/shared'
+import { shortFingerprint, site } from '@/components/devices/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { useConfirm } from '@/components/Confirm'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Select } from '@/components/ui/select'
 import {
   Table,
@@ -23,28 +25,7 @@ import { type Device, type EnrollmentGroup, api, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useApproveDevice, useDevices, useRevokeDevice } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { formatWhen } from '@/lib/utils'
-
-function Chip({
-  tone,
-  children,
-}: {
-  tone: 'plain' | 'success' | 'warning' | 'brand' | 'neutral'
-  children: React.ReactNode
-}) {
-  const styles = {
-    plain: 'border-border bg-transparent text-heading',
-    success: 'border-success-border bg-success-bg text-success',
-    warning: 'border-warning-border bg-warning-bg text-warning',
-    brand: 'border-accent-border bg-accent text-accent-foreground',
-    neutral: 'border-border bg-muted text-foreground',
-  }
-  return (
-    <span className={`inline-flex h-7 items-center rounded-full border px-2.5 text-[12.5px] font-medium ${styles[tone]}`}>
-      {children}
-    </span>
-  )
-}
+import { cn, formatAgo } from '@/lib/utils'
 
 /** One claim: its own pending state and error, so the other rows stay usable. */
 function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
@@ -57,12 +38,13 @@ function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
   return (
     <TableRow>
       <TableCell className="py-3">
-        <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline hover:text-brand">
-          {d.hardware_id}
-        </Link>
-        <div className="text-muted-foreground">
-          {[d.kind, site(d)].filter(Boolean).join(' · ') || 'No details yet'}
-        </div>
+        <span className="flex items-center gap-2.5">
+          <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full border-[1.5px] border-warning" />
+          <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline hover:text-brand">
+            {d.hardware_id}
+          </Link>
+        </span>
+        {d.kind || site(d) ? <div className="pl-5 text-[12.5px] text-muted-foreground">{[d.kind, site(d)].filter(Boolean).join(' · ')}</div> : null}
         {error ? (
           <div role="alert" className="mt-1 text-destructive">
             {errorMessage(error)}
@@ -70,19 +52,15 @@ function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
         ) : null}
       </TableCell>
       <TableCell>
-        {d.claim_code_hint ? <span className="font-mono">{d.claim_code_hint}</span> : '—'}{' '}
-        {d.claim_code_registered ? (
-          <span className="font-medium text-success">pre-registered</span>
-        ) : (
-          <span className="font-medium text-warning">not registered</span>
-        )}
+        {d.claim_code_hint ? <span className="font-mono">{d.claim_code_hint}</span> : '—'}
+        <div className="text-[12.5px] text-muted-foreground">{d.claim_code_registered ? 'Pre-registered' : 'Not one of yours: check the fingerprint'}</div>
       </TableCell>
-      <TableCell className="font-mono">{shortFingerprint(d.key_fingerprint)}</TableCell>
-      <TableCell className="text-subtle">{formatWhen(d.claimed_at)}</TableCell>
+      <TableCell className="font-mono text-subtle">{shortFingerprint(d.key_fingerprint)}</TableCell>
+      <TableCell className="text-muted-foreground">{formatAgo(d.claimed_at)}</TableCell>
       <TableCell data-actions>
         <div className="flex justify-end gap-2">
           <Button
-            variant="danger-outline"
+            variant="ghost"
             size="sm"
             disabled={approve.isPending || revoke.isPending}
             aria-label={`Reject ${d.hardware_id}`}
@@ -100,11 +78,13 @@ function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
           {d.claim_code_registered ? (
             <Button
               size="sm"
+              variant="secondary"
               disabled={approve.isPending || revoke.isPending}
-              aria-label={`Let in ${d.hardware_id}`}
+              aria-label={`Approve ${d.hardware_id}`}
               onClick={() => approve.mutate(d)}
             >
-              {approve.isPending ? 'Letting in…' : 'Let in'}
+              <CheckIcon />
+              {approve.isPending ? 'Approving…' : 'Approve'}
             </Button>
           ) : (
             // An unknown code: compare the fingerprint, pick its group, then let it in.
@@ -126,34 +106,30 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
   const confirm = useConfirm()
   const matched = pending.filter((d) => d.claim_code_registered)
   return (
-    <Card aria-labelledby="df-claims" className="overflow-hidden border-warning-border">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider bg-warning-bg px-4 py-3">
-        <div className="flex flex-[1_1_360px] items-start gap-3">
-          <span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-warning">
-            <span className="size-1.5 rounded-full bg-warning" />
-          </span>
-          <div className="min-w-0">
-          <h2 id="df-claims" className="m-0 flex items-center gap-2 text-[14px] font-medium">
-            Waiting to join <span className="font-normal text-faint">{pending.length}</span>
+    <Card aria-labelledby="df-claims" className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3">
+        <div className="min-w-0 flex-[1_1_360px]">
+          <h2 id="df-claims" className="m-0 text-[14px] font-medium text-heading">
+            Waiting to join
           </h2>
-          <p className="m-0 text-[13px] text-subtle">
-            These devices made their own key and asked to join. Pre-registered codes match a label
-            you printed; check the rest by their fingerprint before letting them in.
+          <p className="m-0 text-[13px] text-muted-foreground">
+            Match the fingerprint to the one the device prints on its console before you let it in.
+            {matched.length && matched.length < pending.length ? ` ${matched.length} used a code you registered.` : ''}
           </p>
-          </div>
         </div>
         {matched.length > 1 ? (
           <Button
             size="sm"
+            variant="secondary"
             onClick={() => {
               // A retry after a partial failure carries on where it stopped.
               const done = new Set<string>()
               void confirm({
-                title: `Let in ${matched.length} matched devices?`,
+                title: `Approve ${matched.length} devices?`,
                 description: `Each presented a claim code you registered: ${matched
                   .map((d) => d.hardware_id)
                   .join(', ')}. They can connect as soon as they're in.`,
-                confirmLabel: `Let in ${matched.length}`,
+                confirmLabel: `Approve ${matched.length}`,
                 destructive: false,
                 onConfirm: async () => {
                   for (const d of matched) {
@@ -165,20 +141,18 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
               })
             }}
           >
-            Let in {matched.length} matched
+            Approve all {matched.length}
           </Button>
         ) : null}
       </div>
       <Table stackBelow={860} className="text-[14px]">
-        <TableHeader className="bg-card">
+        <TableHeader>
           <tr>
             <TableHead>Device</TableHead>
             <TableHead>Claim code</TableHead>
             <TableHead>Key fingerprint</TableHead>
             <TableHead>Requested</TableHead>
-            <TableHead>
-              <span className="sr-only">Decision</span>
-            </TableHead>
+            <TableHead className="text-right">Decision</TableHead>
           </tr>
         </TableHeader>
         <TableBody>
@@ -191,136 +165,235 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
   )
 }
 
+const PAGE = 50
+
+/** Offline first (the longest gone at the top), then online, then revoked. */
+export function deviceOrder(a: Device, b: Device) {
+  const rank = (d: Device) => (d.status === 'revoked' ? 2 : d.online ? 1 : 0)
+  return rank(a) - rank(b) || (a.last_seen_at ?? '').localeCompare(b.last_seen_at ?? '') || a.hardware_id.localeCompare(b.hardware_id)
+}
+
 export function DevicesFleet() {
   const scoped = useProjectSlug()
   const devices = useDevices(true, scoped)
-  const [codesOpen, setCodesOpen] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const codesOpen = params.get('add') === '1'
+  const setCodesOpen = (o: boolean) =>
+    setParams(
+      (p) => {
+        if (o) p.set('add', '1')
+        else p.delete('add')
+        return p
+      },
+      { replace: true },
+    )
   const [query, setQuery] = useState('')
-  const [params] = useSearchParams()
   const [kind, setKind] = useState(() => params.get('type') ?? '')
-  const [status, setStatus] = useState(() => params.get('status') ?? '')
+  const [status, setStatus] = useState(() => (params.get('status') === 'revoked' ? 'revoked' : ''))
+  const [presence, setPresence] = useState('all')
+  const [page, setPage] = useState(0)
 
   const all = (devices.data ?? []).filter((d) => !scoped || d.project === scoped)
   const pending = all.filter((d) => d.status === 'pending')
+  const active = all.filter((d) => d.status === 'active')
+  const online = active.filter((d) => d.online)
+  const offline = active.filter((d) => !d.online)
+  const revoked = all.filter((d) => d.status === 'revoked')
   const kinds = [...new Set(all.map((d) => d.kind).filter(Boolean))].sort()
   const q = query.trim().toLowerCase()
-  const rows = all.filter(
-    (d) =>
-      d.status !== 'pending' &&
-      (!q ||
-        d.hardware_id.toLowerCase().includes(q) ||
-        (site(d) ?? '').toLowerCase().includes(q) ||
-        (d.firmware_version ?? '').toLowerCase().includes(q)) &&
-      (!kind || d.kind === kind) &&
-      (!status || d.status === status),
-  )
+  const rows = all
+    .filter(
+      (d) =>
+        d.status !== 'pending' &&
+        (!q ||
+          d.hardware_id.toLowerCase().includes(q) ||
+          d.name.toLowerCase().includes(q) ||
+          (site(d) ?? '').toLowerCase().includes(q) ||
+          (d.firmware_version ?? '').toLowerCase().includes(q)) &&
+        (!kind || d.kind === kind) &&
+        (status ? d.status === status : d.status === 'active') &&
+        (presence === 'all' || (presence === 'online') === d.online),
+    )
+    .sort(deviceOrder)
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE))
+  const at = Math.min(page, pages - 1)
+  const shown = rows.slice(at * PAGE, at * PAGE + PAGE)
+  const filter = (fn: () => void) => {
+    fn()
+    setPage(0)
+  }
+
+  const summary = all.length
+    ? `${all.length - revoked.length} ${all.length - revoked.length === 1 ? 'device' : 'devices'}: ${[
+        `${online.length} online`,
+        offline.length ? `${offline.length} offline` : null,
+        pending.length ? `${pending.length} waiting to join` : null,
+      ]
+        .filter(Boolean)
+        .join(', ')
+        .replace(/, ([^,]*)$/, ' and $1')}.`
+    : 'Controllers and cameras that sign in to this project.'
 
   return (
     <>
       <PageHeader
         title="Devices"
-        description="Controllers and cameras that sign in to this project. Each gets 1-hour tokens for its own MQTT topics and video paths only."
+        description={summary}
         actions={
-          <Button variant="secondary" onClick={() => setCodesOpen(true)}>
-            Pre-register claim codes
-          </Button>
+          <>
+            {scoped ? (
+              <Button variant="secondary" asChild>
+                <Link to={paths.provisioning(scoped)} className="no-underline">
+                  <TicketIcon />
+                  Claim codes
+                </Link>
+              </Button>
+            ) : null}
+            <Button onClick={() => setCodesOpen(true)}>
+              <PlusIcon />
+              Add devices
+            </Button>
+          </>
         }
       />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Chip tone="plain">{all.length} devices</Chip>
-        <Chip tone="success">{all.filter((d) => d.status === 'active' && d.online).length} online</Chip>
-        {all.some((d) => d.status === 'active' && !d.online) ? (
-          <Chip tone="warning">{all.filter((d) => d.status === 'active' && !d.online).length} offline</Chip>
-        ) : null}
-        {pending.length ? <Chip tone="brand">{pending.length} waiting to join</Chip> : null}
-        {all.some((d) => d.status === 'revoked') ? (
-          <Chip tone="neutral">{all.filter((d) => d.status === 'revoked').length} revoked</Chip>
-        ) : null}
-      </div>
-
       {pending.length ? <ApprovalQueue pending={pending} slug={scoped ?? ''} /> : null}
 
-      <div className="flex flex-wrap gap-2.5">
-        <label htmlFor="df-search" className="sr-only">
-          Search devices
-        </label>
-        <Input
-          id="df-search"
-          type="search"
-          placeholder="Search ID, site or firmware"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="max-w-[320px] flex-[1_1_240px]"
-        />
-        <Select
-          aria-label="Type"
-          value={kind}
-          onValueChange={setKind}
-          className="min-w-36"
-          options={[{ value: '', label: 'All types' }, ...kinds.map((k) => ({ value: k, label: k }))]}
-        />
-        <Select
-          aria-label="Status"
-          value={status}
-          onValueChange={setStatus}
-          className="min-w-36"
-          options={[
-            { value: '', label: 'Any status' },
-            { value: 'active', label: 'Active' },
-            { value: 'revoked', label: 'Revoked' },
-          ]}
-        />
-      </div>
-
       <Card aria-label="Fleet" className="overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
+          <label htmlFor="df-search" className="sr-only">
+            Search devices
+          </label>
+          <Input
+            id="df-search"
+            type="search"
+            placeholder="Search ID, site or firmware"
+            value={query}
+            onChange={(e) => filter(() => setQuery(e.target.value))}
+            className="max-w-[300px] flex-[1_1_220px]"
+          />
+          <Select
+            aria-label="Type"
+            value={kind}
+            onValueChange={(v) => filter(() => setKind(v))}
+            className="min-w-36"
+            options={[{ value: '', label: 'All types' }, ...kinds.map((k) => ({ value: k, label: k }))]}
+          />
+          <Select
+            aria-label="Status"
+            value={status}
+            onValueChange={(v) => filter(() => setStatus(v))}
+            className="min-w-36"
+            options={[
+              { value: '', label: 'Approved' },
+              { value: 'revoked', label: `Revoked${revoked.length ? ` (${revoked.length})` : ''}` },
+            ]}
+          />
+          <ToggleGroup
+            type="single"
+            variant="segment"
+            size="sm"
+            aria-label="Online or offline"
+            className="ml-auto"
+            value={presence}
+            onValueChange={(v) => v && filter(() => setPresence(v))}
+          >
+            <ToggleGroupItem value="all">All {active.length}</ToggleGroupItem>
+            <ToggleGroupItem value="online">Online {online.length}</ToggleGroupItem>
+            <ToggleGroupItem value="offline">Offline {offline.length}</ToggleGroupItem>
+          </ToggleGroup>
+        </div>
         {devices.error ? (
           <p className="m-0 p-5 text-destructive">{errorMessage(devices.error)}</p>
         ) : devices.isPending ? (
           <p className="m-0 p-5 text-muted-foreground">Loading devices…</p>
         ) : all.length === 0 ? (
-          <div className="flex flex-col items-start gap-2 p-5">
-            <p className="m-0 text-subtle">
-              No devices yet. Devices appear here when they ask to join; pre-register claim codes
-              to let them in automatically, or try one with{' '}
-              <span className="font-mono">floor devices simulate {scoped ?? '<project>'}</span>.
+          <div className="flex flex-col items-start gap-3 p-5">
+            <p className="m-0 max-w-[620px] text-subtle">
+              No devices yet. A device appears here when it asks to join. Make claim codes to let yours in by
+              themselves, or try a simulated one with <span className="font-mono">floor devices simulate {scoped ?? '<project>'}</span>.
             </p>
+            <Button size="sm" variant="secondary" onClick={() => setCodesOpen(true)}>
+              Make claim codes
+            </Button>
           </div>
         ) : rows.length === 0 ? (
-          <p className="m-0 p-5 text-subtle">No approved devices match these filters.</p>
+          <p className="m-0 p-5 text-subtle">No devices match these filters.</p>
         ) : (
-          <Table stackBelow={900} className="text-[14px]">
-            <TableHeader>
-              <tr>
-                <TableHead>Device</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Site</TableHead>
-                <TableHead>Firmware</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Last seen</TableHead>
-              </tr>
-            </TableHeader>
-            <TableBody>
-              {rows.map((d) => (
-                <TableRow key={d.id} className="hover:bg-inner">
-                  <TableCell>
-                    <Link to={paths.device(d.project, d.id)} className="font-mono no-underline">
-                      {d.hardware_id}
-                    </Link>
-                  </TableCell>
-                  <TableCell>{d.kind || '—'}</TableCell>
-                  <TableCell>{site(d) ?? '—'}</TableCell>
-                  <TableCell className="font-mono">{d.firmware_version ?? '—'}</TableCell>
-                  <TableCell>
-                    <DeviceStatusBadge device={d} />
-                  </TableCell>
-                  <TableCell className="text-subtle">
-                    {d.online ? 'now' : d.last_seen_at ? formatWhen(d.last_seen_at) : 'Never'}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <>
+            <Table stackBelow={900} className="text-[14px]">
+              <TableHeader>
+                <tr>
+                  <TableHead>Device</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Site</TableHead>
+                  <TableHead>Firmware</TableHead>
+                  <TableHead className="text-right">Last seen</TableHead>
+                </tr>
+              </TableHeader>
+              <TableBody>
+                {shown.map((d) => {
+                  const gone = d.status === 'active' && !d.online
+                  return (
+                    <TableRow
+                      key={d.id}
+                      className="cursor-pointer hover:bg-inner"
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest('a')) return
+                        navigate(paths.device(d.project, d.id))
+                      }}
+                    >
+                      <TableCell>
+                        <span className="flex items-center gap-2.5">
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'size-2 shrink-0 rounded-full',
+                              d.status === 'revoked' ? 'bg-faint/50' : d.online ? 'bg-success' : 'border-[1.5px] border-faint',
+                            )}
+                          />
+                          <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline">
+                            {d.hardware_id}
+                          </Link>
+                          <span className="sr-only">{d.status === 'revoked' ? 'revoked' : d.online ? 'online' : 'offline'}</span>
+                          {d.name && d.name !== d.hardware_id ? <span className="truncate text-muted-foreground">{d.name}</span> : null}
+                        </span>
+                      </TableCell>
+                      <TableCell className="font-mono text-[13px] text-subtle">{d.kind || '—'}</TableCell>
+                      <TableCell>{site(d) ?? <span className="text-faint">—</span>}</TableCell>
+                      <TableCell>
+                        {d.firmware_version ? (
+                          <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[12.5px] text-subtle">{d.firmware_version}</span>
+                        ) : (
+                          <span className="text-faint">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className={cn('text-right tabular-nums', gone && d.last_seen_at ? 'text-destructive' : 'text-muted-foreground')}>
+                        {d.status === 'revoked' ? 'Revoked' : d.last_seen_at ? formatAgo(d.last_seen_at) : d.online ? 'now' : 'Never'}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
+              <span className="text-[13px] text-muted-foreground">
+                {shown.length === rows.length ? rows.length : `${at * PAGE + 1}-${at * PAGE + shown.length} of ${rows.length}`}{' '}
+                {status === 'revoked' ? 'revoked' : 'approved'} {rows.length === 1 ? 'device' : 'devices'}, offline first
+              </span>
+              {pages > 1 ? (
+                <span className="flex gap-2">
+                  <Button size="sm" variant="secondary" disabled={at === 0} onClick={() => setPage(at - 1)}>
+                    Previous
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={at >= pages - 1} onClick={() => setPage(at + 1)}>
+                    Next
+                  </Button>
+                </span>
+              ) : null}
+            </div>
+          </>
         )}
       </Card>
       <ClaimCodesDialog open={codesOpen} onOpenChange={setCodesOpen} />

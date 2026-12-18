@@ -1,4 +1,4 @@
-import { EllipsisIcon, PlusIcon } from 'lucide-react'
+import { EllipsisIcon, SearchIcon, UserPlusIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -6,7 +6,7 @@ import { CopyBlock } from '@/components/CopyBlock'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
@@ -22,6 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { toast } from '@/components/ui/toast'
 import { type AuthUser, errorMessage } from '@/lib/api'
 import {
+  useAuthOrgs,
   useAuthStats,
   useAuthUsers,
   useCreateAuthUser,
@@ -32,24 +33,13 @@ import {
   useUpdateAuthUser,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { cn, formatWhen } from '@/lib/utils'
+import { cn, formatAgo } from '@/lib/utils'
 
 const METHOD: Record<string, string> = {
   email_password: 'Email and password',
   username_password: 'Username and password',
   email_code: 'Email code',
   phone_code: 'Phone code',
-}
-
-function Stat({ label, value, warn }: { label: string; value: number | undefined; warn?: boolean }) {
-  return (
-    <Card>
-      <CardContent className="flex flex-col gap-1">
-        <span className="text-[14px] font-medium text-muted-foreground">{label}</span>
-        <span className={cn('text-[26px] font-medium', warn && value ? 'text-warning' : 'text-heading')}>{value ?? '—'}</span>
-      </CardContent>
-    </Card>
-  )
 }
 
 function statusBadge(u: AuthUser) {
@@ -241,6 +231,10 @@ export function AuthUsers() {
   const [inviting, setInviting] = useState(false)
   const [roleFor, setRoleFor] = useState<AuthUser | null>(null)
   const [deleting, setDeleting] = useState<AuthUser | null>(null)
+  const orgs = useAuthOrgs(slug, {})
+  const orgList = orgs.data?.orgs ?? []
+  const orgCount = orgList.length
+  const orgName = new Map(orgList.flatMap((o) => [[o.id, o.name] as const, [o.slug, o.name] as const]))
   if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
 
   const run = async (label: string, p: Promise<unknown>) => {
@@ -256,83 +250,84 @@ export function AuthUsers() {
     <>
       <PageHeader
         title="Users"
-        description={`The people who sign in to ${project.name}: its own list, apart from every other product's.`}
+        description={`People who sign in to ${project.name}${project.name.endsWith('s') ? "'" : "'s"} dashboard and apps. Not your Floor team.`}
         actions={
           <Button onClick={() => setInviting(true)}>
-            <PlusIcon className="size-4" aria-hidden="true" />
-            Invite people
+            <UserPlusIcon className="size-4" aria-hidden="true" />
+            Add a person
           </Button>
         }
       />
-      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-        <Stat label="Users" value={stats.data?.users} />
-        <Stat label="Signed in this week" value={stats.data?.signed_in_week} />
-        <Stat label="Invited, not joined" value={stats.data?.invited} />
-        <Stat label="Failed sign-ins today" value={stats.data?.failed_today} warn />
-      </div>
+      <section aria-label="User numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
+        {[
+          { label: 'Users', value: stats.data?.users, note: orgCount ? `In ${orgCount} organization${orgCount === 1 ? '' : 's'}` : 'Everyone who can sign in' },
+          {
+            label: 'Signed in this week',
+            value: stats.data?.signed_in_week,
+            note: stats.data?.users ? `${Math.round((100 * stats.data.signed_in_week) / stats.data.users)}% of everyone` : '—',
+          },
+          { label: 'Invited, not joined', value: stats.data?.invited, note: stats.data?.invited ? 'Their invite links still work' : 'No open invites' },
+          { label: 'Failed sign-ins today', value: stats.data?.failed_today, note: stats.data?.failed_today ? 'Wrong codes or passwords' : 'None today', warn: true },
+        ].map((t) => (
+          <div key={t.label} className="flex flex-col gap-1.5 border-divider px-5 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
+            <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
+            <div className={cn('text-[22px] leading-tight font-semibold tracking-[-0.02em] tabular-nums', t.warn && t.value ? 'text-warning' : 'text-ink')}>
+              {t.value == null ? '—' : t.value.toLocaleString('en-GB')}
+            </div>
+            <div className="text-[12.5px] text-faint">{t.note}</div>
+          </div>
+        ))}
+      </section>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <label htmlFor="au-search" className="sr-only">
-          Search users
-        </label>
-        <Input
-          id="au-search"
-          type="search"
-          className="min-w-[260px] flex-1"
-          placeholder="Search by name, email, phone or username"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-        <div role="group" aria-label="Status" className="flex flex-wrap gap-1.5">
-          {[
-            ['', 'All'],
-            ['active', 'Active'],
-            ['invited', 'Invited'],
-            ['disabled', 'Disabled'],
-          ].map(([v, l]) => (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={status === v}
-              onClick={() => setStatus(v)}
-              className={cn(
-                'h-[38px] cursor-pointer rounded-full border px-3.5 text-[14px]',
-                status === v
-                  ? 'border-accent-border bg-accent font-medium text-accent-foreground'
-                  : 'border-input bg-card font-medium text-foreground hover:bg-muted',
-              )}
-            >
-              {l}
-            </button>
-          ))}
+      <Card className="gap-0 overflow-hidden p-0">
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-5 py-3">
+          <label htmlFor="au-search" className="relative min-w-[240px] flex-[1_1_320px]">
+            <span className="sr-only">Search users</span>
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input
+              id="au-search"
+              type="search"
+              className="h-9 rounded-full pl-9"
+              placeholder="Search by name, email, phone or username"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </label>
+          <Select
+            aria-label="Status"
+            value={status || 'all'}
+            onValueChange={(v) => setStatus(v === 'all' ? '' : v)}
+            options={[
+              { value: 'all', label: 'Every status' },
+              { value: 'active', label: 'Active' },
+              { value: 'invited', label: 'Invited' },
+              { value: 'disabled', label: 'Disabled' },
+            ]}
+            className="h-9 min-w-40"
+          />
+          <span className="ml-auto text-[13.5px] text-muted-foreground tabular-nums">
+            {users.data ? `${users.data.users.length.toLocaleString('en-GB')}${users.data.next ? '+' : ''} ${users.data.users.length === 1 ? 'person' : 'people'}` : ''}
+          </span>
         </div>
-      </div>
-
-      <Card>
         {users.error ? (
-          <CardContent>
-            <p className="m-0 text-destructive">{errorMessage(users.error)}</p>
-          </CardContent>
+          <p className="m-0 px-5 py-4 text-destructive">{errorMessage(users.error)}</p>
         ) : users.isPending ? (
-          <CardContent>
-            <p className="m-0 text-muted-foreground">Loading…</p>
-          </CardContent>
+          <div className="m-5 h-24 animate-pulse rounded-md bg-muted" />
         ) : users.data.users.length === 0 ? (
-          <CardContent>
-            <p className="m-0 text-subtle">
-              {q || status ? 'Nobody matches.' : 'No users yet. Invite people, or turn on sign-ups in Sign-ups and sessions.'}
-            </p>
-          </CardContent>
+          <p className="m-0 px-5 py-4 text-[14px] text-subtle">
+            {q || status ? 'Nobody matches.' : 'No users yet. Add someone, or turn on sign-ups in Sign-ups and sessions.'}
+          </p>
         ) : (
-          <Table stackBelow={760}>
+          <Table stackBelow={760} className="text-[14px]">
             <TableHeader>
               <TableRow>
-                <TableHead>Person</TableHead>
+                <TableHead className="pl-5">Person</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Organization</TableHead>
                 <TableHead>Signs in with</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Last sign-in</TableHead>
-                <TableHead>
+                <TableHead className="pr-5">
                   <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
@@ -340,25 +335,35 @@ export function AuthUsers() {
             <TableBody>
               {users.data.users.map((u) => {
                 const who = u.name || u.email || u.username || u.phone || 'Someone'
+                const initials = who
+                  .split(/[\s@._-]+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((w) => w[0]!.toUpperCase())
+                  .join('')
                 return (
                   <TableRow key={u.id}>
-                    <TableCell>
-                      <div className="flex flex-col">
-                        <span className="font-medium text-ink">{who}</span>
-                        <span className="text-[14px] text-muted-foreground">
-                          {[u.email, u.username ? `username: ${u.username}` : null, u.phone].filter(Boolean).join(' · ')}
+                    <TableCell className="pl-5">
+                      <div className="flex items-center gap-3">
+                        <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full border border-border bg-inner text-[10.5px] font-medium text-muted-foreground">
+                          {initials}
                         </span>
+                        <div className="flex min-w-0 flex-col">
+                          <span className="font-medium text-ink">{who}</span>
+                          <span className="truncate text-[13px] text-muted-foreground">{u.email || u.phone || u.username || ''}</span>
+                        </div>
                       </div>
                     </TableCell>
-                    <TableCell className="font-medium">{u.role ?? <span className="text-muted-foreground">None</span>}</TableCell>
-                    <TableCell>{u.last_method ? (METHOD[u.last_method] ?? u.last_method) : '—'}</TableCell>
+                    <TableCell>{u.role ? u.role.charAt(0).toUpperCase() + u.role.slice(1) : <span className="text-muted-foreground">None</span>}</TableCell>
+                    <TableCell>{u.org ? (orgName.get(u.org) ?? u.org) : <span className="text-muted-foreground">—</span>}</TableCell>
+                    <TableCell>{u.last_method ? (METHOD[u.last_method] ?? u.last_method) : <span className="text-muted-foreground">—</span>}</TableCell>
                     <TableCell>{statusBadge(u)}</TableCell>
-                    <TableCell className="text-subtle">{u.last_sign_in_at ? formatWhen(u.last_sign_in_at) : 'Never'}</TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="whitespace-nowrap text-muted-foreground">{u.last_sign_in_at ? formatAgo(u.last_sign_in_at) : 'Not yet'}</TableCell>
+                    <TableCell className="w-12 py-1.5 pr-4 text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="secondary" size="icon" aria-label={`More for ${who}`}>
-                            <EllipsisIcon className="size-4" aria-hidden="true" />
+                          <Button variant="ghost" size="icon" aria-label={`More for ${who}`}>
+                            <EllipsisIcon className="size-[18px]" aria-hidden="true" />
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
@@ -385,7 +390,7 @@ export function AuthUsers() {
                             </DropdownMenuItem>
                           ) : null}
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-destructive" onSelect={() => setDeleting(u)}>
+                          <DropdownMenuItem tone="danger" onSelect={() => setDeleting(u)}>
                             Delete
                           </DropdownMenuItem>
                         </DropdownMenuContent>
@@ -398,7 +403,7 @@ export function AuthUsers() {
           </Table>
         )}
       </Card>
-      <p className="m-0 text-[14px] text-subtle">Disabling someone, or setting a password, ends their sessions. Each change is in the audit log.</p>
+      <p className="m-0 text-[13px] text-muted-foreground">Disabling someone, or setting a password, ends their sessions. Each change is in the audit log.</p>
 
       <InviteDialog slug={slug} open={inviting} onOpenChange={setInviting} />
       {roleFor ? <RoleDialog slug={slug} user={roleFor} onClose={() => setRoleFor(null)} /> : null}

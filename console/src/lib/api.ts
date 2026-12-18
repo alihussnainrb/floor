@@ -595,6 +595,29 @@ export interface PutIngestRule {
 
 export type DeviceStatus = 'pending' | 'active' | 'revoked'
 
+/** One Floor Connect session: who opened a shell on which device, and how it ended. */
+export interface ConnectSession {
+  id: string
+  hardware_id: string
+  kind: 'shell'
+  actor: string
+  started_at: string
+  connected_at: string | null
+  ended_at: string | null
+  end_reason: string | null
+  /** Bytes typed into the device. */
+  bytes_in: number
+  /** Bytes the device sent back. */
+  bytes_out: number
+}
+
+export interface ConnectStarted {
+  session: string
+  /** The WebSocket path (same origin) with its single-use ticket. */
+  path: string
+  expires_at: string
+}
+
 export interface Device {
   id: string
   project: string
@@ -1050,6 +1073,61 @@ export interface ConnectionHistory {
   segments: { from: string; to: string; online: boolean; reason: string | null }[]
   connected_ratio: number
   drops: number
+}
+
+/** How many of a project's devices were online over a window (the home's chart). */
+export interface FleetOnline {
+  from: string
+  to: string
+  /** Seconds between points. */
+  step: number
+  points: { at: string; online: number }[]
+  /** Approved devices now. */
+  joined: number
+  lowest: { at: string; online: number } | null
+}
+
+/** The SQL editor (Data › SQL editor): what one statement gave back. Values are Postgres's text. */
+export interface SqlResult {
+  columns: { name: string; type: string }[]
+  rows: (string | null)[][]
+  row_count: number
+  truncated: boolean
+  rows_affected: number
+  ms: number
+  error: { message: string; code: string | null; line: number | null; column: number | null } | null
+  /** A write held for a commit, until expires_at. */
+  pending: { id: string; expires_at: string } | null
+}
+
+export interface SqlTable {
+  schema: string
+  name: string
+  kind: string
+  rows_estimate: number | null
+  columns: { name: string; type: string; nullable: boolean; primary_key: boolean }[]
+}
+
+export interface SavedQuery {
+  id: string
+  name: string
+  sql: string
+  created_by: string
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface SqlRunRecord {
+  id: number
+  actor: string
+  sql: string
+  mode: 'read' | 'write' | 'explain'
+  outcome: 'ok' | 'error' | 'pending' | 'committed' | 'rolled_back' | 'expired'
+  rows: number
+  ms: number
+  error: string | null
+  at: string
 }
 
 export interface UpdateDevice {
@@ -1630,6 +1708,46 @@ export interface RateLimits {
   limits: RateLimit[]
 }
 
+/** An AI tool's sign-in waiting on the allow page. */
+export type AiToolRequest = {
+  client_name: string
+  client_id: string
+  /** `Claude` or `ChatGPT` for a hosted tool Floor knows; none for one on this computer. */
+  hosted: 'Claude' | 'ChatGPT' | null
+  return_to: string
+  return_host: string
+  asked: 'read' | 'write'
+  expires_at: string
+  projects: { slug: string; name: string }[]
+  team: string | null
+  look_only_rule: boolean
+  signed_in_as: string
+  max_days: number
+}
+
+/** A connected AI tool (its token). */
+export type AiTool = {
+  id: string
+  name: string
+  client_id: string
+  redirect_uri: string
+  hosted: 'Claude' | 'ChatGPT' | null
+  user_id: string
+  email: string
+  person: string
+  scope: 'read' | 'write'
+  projects: string[] | null
+  created_at: string
+  last_used_at: string | null
+  expires_at: string | null
+  calls_today: number
+  refused_today: number
+  can_disconnect: boolean
+}
+
+export type AiToolCall = { at: string; tool: string; method: string; path: string; status: number }
+export type AiToolRules = { look_only: boolean; notify: boolean }
+
 export const api = {
   ready: () => request<Health>('GET', '/readyz', undefined, { acceptStatus: [503] }),
 
@@ -1730,6 +1848,20 @@ export const api = {
   createTeam: (body: { name: string; slug: string; your_name?: string }) => request<Org>('POST', '/v1/team', body),
   team: () => request<Team>('GET', '/v1/team'),
   cliLoginInfo: (code: string) => request<CliLogin>('POST', '/v1/auth/cli/info', { code }),
+  startConnect: (slug: string, hw: string, size: { cols: number; rows: number }) =>
+    request<ConnectStarted>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/connect`, { kind: 'shell', ...size }),
+  connectSessions: (slug: string, hw?: string) =>
+    request<ConnectSession[]>('GET', `/v1/projects/${enc(slug)}/connect/sessions${hw ? `?device=${enc(hw)}` : ''}`),
+  aiToolRequest: (id: string) => request<AiToolRequest>('GET', `/v1/ai-tools/requests/${enc(id)}`),
+  allowAiTool: (id: string, body: { projects: string[] | null; access: 'read' | 'write'; days: number }) =>
+    request<{ redirect: string }>('POST', `/v1/ai-tools/requests/${enc(id)}/allow`, body),
+  cancelAiTool: (id: string) => request<void>('POST', `/v1/ai-tools/requests/${enc(id)}/cancel`),
+  aiTools: (everyone: boolean) =>
+    request<{ tools: AiTool[]; team: string | null; owner: boolean }>('GET', `/v1/ai-tools${everyone ? '?everyone=true' : ''}`),
+  aiTool: (id: string) => request<AiTool & { calls: AiToolCall[] }>('GET', `/v1/ai-tools/${enc(id)}`),
+  disconnectAiTool: (id: string) => request<void>('DELETE', `/v1/ai-tools/${enc(id)}`),
+  aiToolRules: () => request<AiToolRules>('GET', '/v1/ai-tools/rules'),
+  setAiToolRules: (body: AiToolRules) => request<AiToolRules>('PUT', '/v1/ai-tools/rules', body),
   cliLoginAnswer: (code: string, approve: boolean) =>
     request<void>('POST', '/v1/auth/cli/approve', { code, approve }),
   inviteToTeam: (body: { email: string; name?: string; role: TeamRole }) =>
@@ -1798,6 +1930,18 @@ export const api = {
     request<DeviceCommand[]>('GET', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`),
   sendCommand: (slug: string, hw: string, body: SendCommand) =>
     request<DeviceCommand>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/commands`, body),
+  sqlRun: (slug: string, sql: string, write: boolean) => request<SqlResult>('POST', `/v1/projects/${enc(slug)}/sql/run`, { sql, write }),
+  sqlExplain: (slug: string, sql: string) => request<SqlResult>('POST', `/v1/projects/${enc(slug)}/sql/explain`, { sql }),
+  sqlFinish: (slug: string, id: string, commit: boolean) =>
+    request<{ outcome: string; rows_affected: number }>('POST', `/v1/projects/${enc(slug)}/sql/pending/${enc(id)}/${commit ? 'commit' : 'rollback'}`),
+  sqlSchema: (slug: string) => request<SqlTable[]>('GET', `/v1/projects/${enc(slug)}/sql/schema`),
+  sqlHistory: (slug: string) => request<SqlRunRecord[]>('GET', `/v1/projects/${enc(slug)}/sql/history?limit=100`),
+  savedQueries: (slug: string) => request<SavedQuery[]>('GET', `/v1/projects/${enc(slug)}/sql/queries`),
+  createSavedQuery: (slug: string, name: string, sql: string) => request<SavedQuery>('POST', `/v1/projects/${enc(slug)}/sql/queries`, { name, sql }),
+  updateSavedQuery: (slug: string, id: string, name: string, sql: string) =>
+    request<SavedQuery>('PUT', `/v1/projects/${enc(slug)}/sql/queries/${enc(id)}`, { name, sql }),
+  deleteSavedQuery: (slug: string, id: string) => request<void>('DELETE', `/v1/projects/${enc(slug)}/sql/queries/${enc(id)}`),
+  fleetOnline: (slug: string, hours = 24) => request<FleetOnline>('GET', `/v1/projects/${enc(slug)}/fleet/online?hours=${hours}`),
   deviceConnection: (slug: string, id: string, hours = 24) =>
     request<ConnectionHistory>('GET', `${deviceUrl(slug, id)}/connection?hours=${hours}`),
   updateDevice: (slug: string, id: string, body: UpdateDevice) =>
@@ -1955,6 +2099,8 @@ export const api = {
   scanBlobs: () => request<BlobStore>('POST', '/v1/blobs/scan'),
   listBlobs: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
     request<BlobPage>('GET', `/v1/projects/${enc(slug)}/blobs${qs(params)}`),
+  blobUploadUrl: (slug: string, body: { key: string; size: number; content_type?: string }) =>
+    request<SignedUrl>('POST', `/v1/projects/${enc(slug)}/blobs/upload-url`, body),
   blobDownloadUrl: (slug: string, key: string) =>
     request<SignedUrl>('POST', `/v1/projects/${enc(slug)}/blobs/download-url`, { key }),
   deleteBlob: (slug: string, key: string) =>

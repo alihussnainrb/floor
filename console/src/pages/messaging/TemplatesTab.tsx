@@ -1,12 +1,11 @@
-import { EllipsisIcon, PlusIcon, XIcon } from 'lucide-react'
+import { ArrowLeftIcon, BellIcon, EllipsisIcon, MailIcon, MessageCircleIcon, PlusIcon, SearchIcon, SmartphoneIcon, XIcon } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router'
 import { useEffect, useState } from 'react'
-import { useConfirm } from '@/components/Confirm'
 import { useUnsavedChanges } from '@/lib/unsaved'
 import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { MessagingHeader } from '@/components/messaging/shared'
-import { projectColor } from '@/components/ProjectAvatar'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -27,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
   type Channel,
   errorMessage,
@@ -43,9 +43,10 @@ import {
   useTestTemplate,
 } from '@/lib/queries'
 import { channelLabel } from '@/lib/providers'
+import { usePaneCrumb } from '@/lib/crumb'
+import { paths } from '@/lib/paths'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatDate } from '@/lib/utils'
-import { useForgetGone } from '@/lib/picked'
+import { cn, formatAgo, formatDate } from '@/lib/utils'
 
 const channelName = channelLabel
 
@@ -648,7 +649,7 @@ function NewTemplateDialog({
 }: {
   open: boolean
   onOpenChange: (o: boolean) => void
-  onCreated: (id: string) => void
+  onCreated: (name: string) => void
 }) {
   const projects = useProjects()
   const put = usePutTemplate()
@@ -683,7 +684,7 @@ function NewTemplateDialog({
       .catch(() => null)
     if (t) {
       onOpenChange(false)
-      onCreated(t.id)
+      onCreated(t.name)
     }
   }
 
@@ -761,50 +762,47 @@ function NewTemplateDialog({
   )
 }
 
+const CHANNEL_ICONS: Record<Channel, React.ComponentType<{ className?: string }>> = {
+  email: MailIcon,
+  sms: SmartphoneIcon,
+  whatsapp: MessageCircleIcon,
+  push: BellIcon,
+}
+
+function firstLine(t: MessageTemplate) {
+  const c = t.content.en ?? Object.values(t.content)[0]
+  return t.description || c?.subject || c?.text.split('\n').find((l) => l.trim()) || ''
+}
+
+/** Messages › Templates: every template in one table; a row opens the template's own page. */
 export function TemplatesTab() {
-  // On a project's page, only its own templates.
   const scoped = useProjectSlug()
+  const slug = scoped ?? ''
   const templates = useTemplates(scoped)
-  const [picked, setPickedNow] = useState<string | null>(null)
-  const [dirty, setDirty] = useState(false)
-  const confirm = useConfirm()
-  // Another template while this one has edits: ask before dropping them.
-  const setPicked = (id: string | null) => {
-    if (!dirty || id === picked) {
-      setPickedNow(id)
-      return
-    }
-    void confirm({
-      title: 'Leave without saving?',
-      description: "This template's edits aren't saved yet and will be lost.",
-      confirmLabel: 'Discard edits',
-      onConfirm: async () => {
-        setDirty(false)
-        setPickedNow(id)
-      },
-    })
-  }
+  const navigate = useNavigate()
+  const [query, setQuery] = useState('')
+  const [channel, setChannel] = useState<'all' | Channel>('all')
   const [creating, setCreating] = useState(false)
   const [createKey, setCreateKey] = useState(0)
-  const list = (templates.data ?? []).filter((t) => !scoped || t.project === scoped)
-  useForgetGone(picked, templates.data ? list.map((t) => t.id) : undefined, () => {
-    setDirty(false)
-    setPickedNow(null)
-  })
-  const selected = list.find((t) => t.id === picked) ?? list[0]
+  const all = (templates.data ?? []).filter((t) => !scoped || t.project === scoped)
+  const channels = (['email', 'sms', 'whatsapp', 'push'] as Channel[]).filter((c) => all.some((t) => t.channel === c))
+  const q = query.trim().toLowerCase()
+  const list = all.filter((t) => (channel === 'all' || t.channel === channel) && (!q || t.name.includes(q) || firstLine(t).toLowerCase().includes(q)))
   const openCreate = () => {
     setCreateKey((k) => k + 1)
     setCreating(true)
   }
+  const example = all.find((t) => t.channel === 'sms') ?? all[0]
+  const ctor = example?.channel === 'email' ? 'email(&to)' : example?.channel === 'push' ? 'push(&user)' : example?.channel === 'whatsapp' ? 'whatsapp(&phone)' : 'sms(&phone)'
 
   return (
-    <>
+    <div className="flex flex-col gap-6">
       <MessagingHeader
         title="Templates"
         description={
-          scoped
-            ? 'This project sends by template name; Floor fills the variables and picks English or Urdu per message.'
-            : 'Products send by template name; Floor fills the variables and picks English or Urdu per message.'
+          <>
+            Reusable emails, texts and pushes. Your backend sends one with <code className="font-mono text-[13px]">cx.notify</code>; rules and jobs send them too.
+          </>
         }
         actions={
           <Button onClick={openCreate}>
@@ -814,60 +812,161 @@ export function TemplatesTab() {
         }
       />
       {templates.error ? <Alert tone="danger">{errorMessage(templates.error)}</Alert> : null}
-      {templates.isSuccess && list.length === 0 ? (
-        <Card className="flex flex-col items-start gap-3 px-6 py-8">
-          <h2 className="m-0 text-base font-medium">No templates yet</h2>
-          <p className="m-0 max-w-[560px] text-subtle">
-            A template keeps a message&apos;s wording in Floor, in English and Urdu, so products only send
-            its name and the values.
-          </p>
-          <Button onClick={openCreate}>
-            <PlusIcon className="size-4" />
-            New template
-          </Button>
-        </Card>
-      ) : null}
-
-      {list.length ? (
-        <div className="flex flex-wrap items-start gap-4">
-          <section aria-label="Template list" className="min-w-0 flex-[1_1_280px] rounded-xl border border-border bg-card p-2">
-            <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-              {list.map((t) => {
-                const on = selected?.id === t.id
-                return (
-                  <li key={t.id}>
-                    <button
-                      type="button"
-                      aria-current={on ? 'true' : undefined}
-                      onClick={() => setPicked(t.id)}
-                      className={cn(
-                        'block w-full cursor-pointer rounded-lg border-0 px-3 py-2.5 text-left',
-                        on ? 'bg-accent' : 'bg-transparent hover:bg-muted',
-                      )}
-                    >
-                      <div className={cn('font-mono font-medium break-all', on ? 'text-accent-foreground' : 'text-heading')}>
-                        {t.name}
-                      </div>
-                      <div className="text-[13px] text-subtle">
-                        {scoped ? null : (
-                          <>
-                            <span style={{ color: projectColor(t.project) }}>{t.project}</span> ·{' '}
-                          </>
-                        )}
-                        {channelName(t.channel)} ·{' '}
-                        {Object.keys(t.content).map((l) => l.toUpperCase()).join(', ')} · v{t.version}
-                      </div>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          </section>
-          {selected ? <TemplateEditor key={selected.id} t={selected} onDirtyChange={setDirty} /> : null}
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+          {templates.isSuccess && all.length === 0 ? (
+            <Card className="flex flex-col items-start gap-3 px-6 py-8">
+              <h2 className="m-0 text-base font-medium">No templates yet</h2>
+              <p className="m-0 max-w-[560px] text-subtle">
+                A template keeps a message&apos;s wording in Floor, in English and Urdu, so your backend only sends its name and the values.
+              </p>
+              <Button onClick={openCreate}>
+                <PlusIcon className="size-4" />
+                New template
+              </Button>
+            </Card>
+          ) : all.length ? (
+            <Card className="gap-0 overflow-hidden p-0">
+              <div className="flex flex-wrap items-center gap-3 border-b border-divider px-5 py-3">
+                <div className="relative min-w-[200px] flex-1">
+                  <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
+                  <Input aria-label="Find a template" className="pl-9" placeholder="Find a template" value={query} onChange={(e) => setQuery(e.target.value)} />
+                </div>
+                {channels.length > 1 ? (
+                  <ToggleGroup
+                    type="single"
+                    variant="segment"
+                    size="sm"
+                    value={channel}
+                    onValueChange={(v) => v && setChannel(v as 'all' | Channel)}
+                    aria-label="Channel"
+                  >
+                    <ToggleGroupItem value="all">All</ToggleGroupItem>
+                    {channels.map((c) => (
+                      <ToggleGroupItem key={c} value={c}>
+                        {channelName(c)}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                ) : null}
+                <span className="text-[13px] text-faint tabular-nums">
+                  {list.length} {list.length === 1 ? 'template' : 'templates'}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[14px]">
+                  <thead>
+                    <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
+                      <th className="w-[44%] px-5 py-2.5 font-normal">Template</th>
+                      <th className="px-3 py-2.5 font-normal">Channel</th>
+                      <th className="px-3 py-2.5 font-normal">Languages</th>
+                      <th className="px-3 py-2.5 text-right font-normal">Sent today</th>
+                      <th className="px-5 py-2.5 text-right font-normal">Changed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((t) => {
+                      const Icon = CHANNEL_ICONS[t.channel]
+                      return (
+                        <tr
+                          key={t.id}
+                          className="cursor-pointer border-divider hover:bg-active [&:not(:last-child)]:border-b"
+                          onClick={() => navigate(paths.template(slug, t.name))}
+                        >
+                          <td className="max-w-0 px-5 py-3">
+                            <Link to={paths.template(slug, t.name)} className="block font-mono text-[13.5px] text-heading no-underline" onClick={(e) => e.stopPropagation()}>
+                              {t.name}
+                            </Link>
+                            <span className="block truncate text-[13px] text-muted-foreground">{firstLine(t)}</span>
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span className="flex items-center gap-2 text-ink">
+                              <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+                              {channelName(t.channel)}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap text-ink">
+                            {Object.keys(t.content).map((l, i) => (
+                              <span key={l}>
+                                {i ? ', ' : ''}
+                                {l === 'ur' ? (
+                                  <span lang="ur" className="font-urdu">
+                                    اردو
+                                  </span>
+                                ) : l === 'en' ? (
+                                  'English'
+                                ) : (
+                                  l
+                                )}
+                              </span>
+                            ))}
+                          </td>
+                          <td className="px-3 py-3 text-right text-ink tabular-nums">{t.sent_today.toLocaleString()}</td>
+                          <td className="px-5 py-3 text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                            v{t.version} · {formatAgo(t.updated_at)}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                    {list.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-5 py-4 text-[13.5px] text-subtle">
+                          No template matches.
+                        </td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          ) : null}
         </div>
-      ) : null}
+        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+          <section className="flex flex-col gap-3">
+            <h3 className="m-0 text-[12px] font-medium text-faint">Send one from your backend</h3>
+            <pre className="m-0 overflow-auto rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink">
+              {`cx.notify(
+  Notification::${ctor}
+    .template("${example?.name ?? 'sl_fault_alert'}")
+    .var("device", &id)
+    .lang("ur"),
+).await?;`}
+            </pre>
+            <span className="text-[13px] text-faint">Floor queues it, retries, and falls back to the backup provider.</span>
+          </section>
+          <section className="flex flex-col gap-2">
+            <h3 className="m-0 text-[12px] font-medium text-faint">Languages</h3>
+            <span className="text-[13.5px] text-muted-foreground">Floor picks the person&apos;s language when the template has it, and English when not.</span>
+          </section>
+        </aside>
+      </div>
+      <NewTemplateDialog
+        key={createKey}
+        open={creating}
+        onOpenChange={setCreating}
+        onCreated={(name) => navigate(paths.template(slug, name))}
+      />
+    </div>
+  )
+}
 
-      <NewTemplateDialog key={createKey} open={creating} onOpenChange={setCreating} onCreated={setPicked} />
-    </>
+/** Messages › Templates › one template: its editor, on its own page. */
+export function TemplatePage() {
+  const scoped = useProjectSlug()
+  const slug = scoped ?? ''
+  const { name = '' } = useParams()
+  const templates = useTemplates(scoped)
+  usePaneCrumb(name)
+  const t = (templates.data ?? []).find((x) => x.project === slug && x.name === name)
+  return (
+    <div className="flex flex-col gap-4">
+      <Link to={paths.templates(slug)} className="flex items-center gap-1.5 self-start text-[13.5px] text-muted-foreground no-underline hover:text-ink">
+        <ArrowLeftIcon className="size-4" aria-hidden="true" />
+        Templates
+      </Link>
+      {templates.error ? <Alert tone="danger">{errorMessage(templates.error)}</Alert> : null}
+      {templates.isSuccess && !t ? <p className="m-0 text-muted-foreground">There&apos;s no template called {name}.</p> : null}
+      {t ? <TemplateEditor key={t.id} t={t} onDirtyChange={() => undefined} /> : null}
+    </div>
   )
 }

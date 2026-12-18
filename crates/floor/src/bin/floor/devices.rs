@@ -106,6 +106,10 @@ pub enum DevicesCmd {
         /// The device type it claims as (releases target it), e.g. sl-gateway.
         #[arg(long, default_value = "Simulator")]
         kind: String,
+        /// While staying, answer Floor Connect rings with a real shell on this machine
+        /// (`floor connect <project>/<device>`). Only for trying Connect on your own computer.
+        #[arg(long)]
+        allow_shell: bool,
         /// The firmware version it claims with.
         #[arg(long)]
         firmware: Option<String>,
@@ -422,6 +426,7 @@ pub async fn devices(
             ota_fail,
             kind,
             firmware,
+            allow_shell,
         } => {
             simulate(
                 endpoint,
@@ -436,6 +441,7 @@ pub async fn devices(
                 camera.map(|ffmpeg| (ffmpeg, rtsp)),
                 ota.then_some(ota_fail),
                 (kind, firmware),
+                allow_shell,
             )
             .await?
         }
@@ -580,6 +586,7 @@ async fn simulate(
     camera: Option<(String, String)>,
     ota: Option<bool>,
     (kind, firmware): (String, Option<String>),
+    allow_shell: bool,
 ) -> anyhow::Result<()> {
     let anon = Client::new(endpoint, None)?;
     let mut pushing: std::collections::BTreeMap<String, tokio::process::Child> = Default::default();
@@ -717,6 +724,14 @@ async fn simulate(
         if ota.is_some() {
             client.subscribe(&ota_topic, QoS::AtLeastOnce).await?;
         }
+        let ring_topic = format!("{project}/{hw}/connect/ring");
+        if allow_shell {
+            client.subscribe(&ring_topic, QoS::AtLeastOnce).await?;
+            println!(
+                "  answering Floor Connect rings with {}",
+                crate::connect::default_shell()
+            );
+        }
         let mut installing: Option<String> = None;
         let started = std::time::Instant::now();
         let deadline = tokio::time::sleep(Duration::from_secs(stay));
@@ -784,6 +799,15 @@ async fn simulate(
                             }
                         }
                         client.publish(&state_topic, QoS::AtLeastOnce, true, desired.to_string()).await?;
+                    }
+                    Ok(Event::Incoming(Packet::Publish(p))) if allow_shell && p.topic == ring_topic => {
+                        let ring: serde_json::Value = serde_json::from_slice(&p.payload).unwrap_or_default();
+                        println!("  connect: session {} rang", ring["session"]);
+                        tokio::spawn(async move {
+                            if let Err(e) = crate::connect::answer(ring, crate::connect::default_shell()).await {
+                                std::eprintln!("  connect: {e:#}");
+                            }
+                        });
                     }
                     Ok(Event::Incoming(Packet::Publish(p))) if p.topic == ota_topic && !p.payload.is_empty() => {
                         let offer: serde_json::Value = serde_json::from_slice(&p.payload).unwrap_or_default();

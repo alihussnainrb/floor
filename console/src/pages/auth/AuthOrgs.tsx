@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { SectionTabs } from '@/components/layout/SectionTabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   DropdownMenu,
@@ -141,27 +141,31 @@ const EVENT_WORDS: Record<string, string> = {
 }
 
 function Activity({ events }: { events: AuthEvent[] }) {
-  const orgEvents = events.filter((e) => e.kind.startsWith('org_')).slice(0, 5)
+  const orgEvents = events.filter((e) => e.kind.startsWith('org_')).slice(0, 6)
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Recent activity</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-0 py-1">
-        {orgEvents.length === 0 ? (
-          <p className="m-0 py-3 text-[13px] text-subtle">Making, joining and leaving shows here.</p>
-        ) : (
-          orgEvents.map((e) => (
-            <div key={e.id} className="flex flex-col gap-0.5 border-divider py-2.5 [&:not(:last-child)]:border-b">
-              <span className="text-[13px] text-ink">
-                <span className="text-muted-foreground">{EVENT_WORDS[e.kind] ?? e.kind.replace('org_', '')}</span> {e.detail}
-              </span>
-              <span className="text-[12px] text-faint">{formatWhen(e.at)}</span>
-            </div>
-          ))
-        )}
-      </CardContent>
-    </Card>
+    <section className="flex flex-col gap-3">
+      <h2 className="m-0 text-[12px] font-medium text-faint">Recent activity</h2>
+      {orgEvents.length === 0 ? (
+        <p className="m-0 text-muted-foreground">Making, joining and leaving shows here.</p>
+      ) : (
+        <ol className="m-0 flex list-none flex-col gap-3.5 p-0">
+          {orgEvents.map((e) => (
+            <li key={e.id} className="flex gap-3">
+              <span
+                aria-hidden="true"
+                className={`mt-[7px] size-2 shrink-0 rounded-full ${e.kind === 'org_left' || e.kind === 'org_removed' || e.kind === 'org_deleted' ? 'bg-faint' : 'bg-success'}`}
+              />
+              <div className="min-w-0">
+                <div className="text-heading">
+                  <span className="text-muted-foreground">{(EVENT_WORDS[e.kind] ?? e.kind.replace('org_', '')).replace(/^./, (c) => c.toUpperCase())}</span> {e.detail}
+                </div>
+                <div className="text-[13px] text-muted-foreground">{formatWhen(e.at)}</div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   )
 }
 
@@ -253,7 +257,7 @@ export function AuthOrgs() {
   const ROLE_COLOURS = ['var(--success)', 'var(--subtle)', 'var(--info)', 'var(--warning)', 'var(--faint)']
 
   return (
-    <>
+    <div className="flex flex-col gap-6">
       <PageHeader
         title={noun.Many}
         description={`The customers that use ${project.name}. A person can belong to several, with a role in each.`}
@@ -272,8 +276,8 @@ export function AuthOrgs() {
           </>
         }
       />
-      <OrgTabs slug={slug} total={s?.orgs} many={noun.Many} />
-
+    <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
       {settings.data && !on ? (
         <Card>
           <CardContent className="flex flex-wrap items-center gap-3.5">
@@ -305,8 +309,7 @@ export function AuthOrgs() {
         <StatCell label="Verified domains" value={s?.verified_domains ?? '—'} foot="Proved by a code" />
       </Card>
 
-      <div className="flex flex-wrap items-start gap-4">
-        <Card className="min-w-0 flex-[999_1_560px] p-0">
+        <Card className="min-w-0 gap-0 overflow-hidden p-0">
           <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-3">
             <div className="relative min-w-[240px] flex-1">
               <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
@@ -402,42 +405,43 @@ export function AuthOrgs() {
           )}
         </Card>
 
-        <div className="flex flex-[1_1_300px] flex-col gap-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Roles in use</CardTitle>
-              <Link to={paths.authRoles(slug)} className="flex items-center gap-1 text-[12.5px] text-subtle no-underline hover:text-ink">
-                Edit roles <ArrowRightIcon className="size-3.5" aria-hidden="true" />
-              </Link>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              {roleTotal > 0 ? (
-                <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
-                  {(s?.roles ?? []).map((r, i) => (
-                    <span key={r.role} style={{ flexGrow: r.members, background: ROLE_COLOURS[i % ROLE_COLOURS.length] }} />
-                  ))}
-                </div>
-              ) : null}
-              {(s?.roles ?? []).length === 0 ? (
-                <p className="m-0 text-[13px] text-subtle">Nobody holds a role yet.</p>
-              ) : (
-                <ul className="m-0 flex list-none flex-col gap-2 p-0">
-                  {(s?.roles ?? []).map((r, i) => (
-                    <li key={r.role} className="flex items-center justify-between text-[13.5px]">
-                      <span className="flex items-center gap-2">
-                        <span aria-hidden="true" className="size-2 rounded-sm" style={{ background: ROLE_COLOURS[i % ROLE_COLOURS.length] }} />
-                        {r.role}
-                      </span>
-                      <span className="text-subtle tabular-nums">{r.members}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-          <Activity events={events.data ?? []} />
-        </div>
       </div>
+
+      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <section className="flex flex-col gap-2">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="m-0 text-[12px] font-medium text-faint">Roles in use</h2>
+            <Link to={paths.authRoles(slug)} className="flex items-center gap-1 text-[13px] text-muted-foreground no-underline hover:text-ink">
+              Edit roles <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+          {roleTotal > 0 ? (
+            <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
+              {(s?.roles ?? []).map((r, i) => (
+                <span key={r.role} style={{ flexGrow: r.members, background: ROLE_COLOURS[i % ROLE_COLOURS.length] }} />
+              ))}
+            </div>
+          ) : null}
+          {(s?.roles ?? []).length === 0 ? (
+            <p className="m-0 text-muted-foreground">Nobody holds a role yet.</p>
+          ) : (
+            <dl className="m-0">
+              {(s?.roles ?? []).map((r, i) => (
+                <div key={r.role} className="flex min-h-8 items-baseline gap-3 py-1">
+                  <dt className="flex w-[120px] shrink-0 items-center gap-2 text-muted-foreground">
+                    <span aria-hidden="true" className="size-2 rounded-sm" style={{ background: ROLE_COLOURS[i % ROLE_COLOURS.length] }} />
+                    {r.role.charAt(0).toUpperCase() + r.role.slice(1)}
+                  </dt>
+                  <dd className="m-0 text-foreground tabular-nums">
+                    {r.members.toLocaleString('en-GB')} {r.members === 1 ? 'person' : 'people'}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </section>
+        <Activity events={events.data ?? []} />
+      </aside>
 
       <NewOrgDialog slug={slug} noun={noun} open={making} onOpenChange={setMaking} />
       <ConfirmDialog
@@ -452,6 +456,7 @@ export function AuthOrgs() {
           setDeleting(null)
         }}
       />
-    </>
+    </div>
+    </div>
   )
 }

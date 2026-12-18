@@ -1,16 +1,16 @@
-import { BookOpenIcon, CheckIcon, ClockIcon, EllipsisIcon, PlusIcon } from 'lucide-react'
+import { BookOpenIcon, ChevronDownIcon, ClockIcon, EllipsisIcon, PlusIcon } from 'lucide-react'
+import type * as React from 'react'
 import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
 import { type AuthRole, type AuthRoles as Roles, errorMessage } from '@/lib/api'
 import {
@@ -24,7 +24,6 @@ import {
   useUpdateAuthRole,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { cn } from '@/lib/utils'
 
 import { nounOf, splitPermission, SYSTEM_PERMISSIONS } from './orgs-words'
 
@@ -234,30 +233,6 @@ function NewFeatureDialog({ slug, open, onOpenChange, onMade }: { slug: string; 
   )
 }
 
-/** A permission's chip: on when the role has it. */
-function ActionChip({ label, on, onToggle }: { label: string; on: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={on}
-      onClick={onToggle}
-      className={cn(
-        'flex h-8 cursor-pointer items-center gap-2 rounded-lg border px-2.5 font-mono text-[12.5px] transition-colors',
-        on ? 'border-[color-mix(in_oklab,var(--primary)_45%,var(--border))] bg-accent text-ink' : 'border-border bg-transparent text-subtle hover:bg-active',
-      )}
-    >
-      <span
-        aria-hidden="true"
-        className={cn('flex size-4 items-center justify-center rounded-[5px] border', on ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}
-      >
-        {on ? <CheckIcon className="size-3" /> : null}
-      </span>
-      {label}
-    </button>
-  )
-}
-
 function AddAction({ onAdd }: { onAdd: (action: string) => Promise<void> }) {
   const [open, setOpen] = useState(false)
   const [value, setValue] = useState('')
@@ -297,7 +272,64 @@ function AddAction({ onAdd }: { onAdd: (action: string) => Promise<void> }) {
   )
 }
 
-/** Auth › Roles and permissions. */
+/** One role's column header, with its menu. */
+function RoleHead({
+  role,
+  creator,
+  dflt,
+  onEdit,
+  onDefault,
+  onDelete,
+}: {
+  role: AuthRole
+  creator: boolean
+  dflt: boolean
+  onEdit: () => void
+  onDefault: () => void
+  onDelete: () => void
+}) {
+  return (
+    <th scope="col" className="px-3 py-3 text-center align-bottom font-normal">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className="mx-auto flex cursor-pointer flex-col items-center gap-0.5 rounded-lg border-0 bg-transparent px-2 py-1 hover:bg-active"
+            aria-label={`${role.name} role`}
+          >
+            <span className="flex items-center gap-1.5 text-[14px] font-medium text-heading">
+              {role.name}
+              <ChevronDownIcon className="size-3.5 text-faint" aria-hidden="true" />
+            </span>
+            <span className="font-mono text-[12px] text-faint tabular-nums">
+              {role.key} · {role.members}
+            </span>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="center">
+          <DropdownMenuItem onSelect={onEdit}>Edit details</DropdownMenuItem>
+          {!dflt ? <DropdownMenuItem onSelect={onDefault}>Make it the default role</DropdownMenuItem> : null}
+          {!creator && !dflt ? (
+            <DropdownMenuItem tone="danger" onSelect={onDelete}>
+              Delete role
+            </DropdownMenuItem>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </th>
+  )
+}
+
+function RailRow({ k, children }: { k: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline gap-3">
+      <dt className="w-[112px] shrink-0 text-muted-foreground">{k}</dt>
+      <dd className="m-0 min-w-0 text-ink">{children}</dd>
+    </div>
+  )
+}
+
+/** Auth › Roles and permissions: one matrix, permissions down, roles across. */
 export function AuthRoles() {
   const { project, loading } = useScopedProject()
   const slug = project?.slug ?? ''
@@ -308,54 +340,84 @@ export function AuthRoles() {
   const del = useDeleteAuthRole(slug)
   const createPermission = useCreateAuthPermission(slug)
   const deletePermission = useDeleteAuthPermission(slug)
-  const [picked, setPicked] = useState<string | null>(null)
-  const [draft, setDraft] = useState<{ key: string; perms: string[] } | null>(null)
+  const [draft, setDraft] = useState<Record<string, string[]>>({})
   const [making, setMaking] = useState(false)
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<AuthRole | null>(null)
   const [feature, setFeature] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [deleting, setDeleting] = useState<AuthRole | null>(null)
   const [dropFeature, setDropFeature] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
   if (roles.error) return <p className="text-destructive">{errorMessage(roles.error)}</p>
   if (!roles.data) return <p className="text-muted-foreground">Loading…</p>
   const r = roles.data
   const noun = nounOf(settings.data?.orgs)
-  const role = r.roles.find((x) => x.key === picked) ?? r.roles[0]
-  if (!role) return <p className="text-muted-foreground">No roles yet.</p>
-  const perms = draft?.key === role.key ? draft.perms : role.permissions
-  const saved = new Set(role.permissions)
-  const now = new Set(perms)
-  const changes = [...now].filter((p) => !saved.has(p)).length + [...saved].filter((p) => !now.has(p)).length
-  const toggle = (p: string) => {
-    const next = now.has(p) ? perms.filter((x) => x !== p) : [...perms, p]
-    setDraft({ key: role.key, perms: next })
+  const permsOf = (role: AuthRole) => draft[role.key] ?? role.permissions
+  const has = (role: AuthRole, p: string) => permsOf(role).includes(p)
+  const changedRoles = r.roles.filter((x) => {
+    const d = draft[x.key]
+    if (!d) return false
+    const a = new Set(x.permissions)
+    return d.length !== a.size || d.some((p) => !a.has(p))
+  })
+  const changes = changedRoles.reduce((n, x) => {
+    const a = new Set(x.permissions)
+    const d = new Set(draft[x.key])
+    return n + [...d].filter((p) => !a.has(p)).length + [...a].filter((p) => !d.has(p)).length
+  }, 0)
+  const toggle = (role: AuthRole, p: string) => {
+    const cur = permsOf(role)
+    setDraft({ ...draft, [role.key]: cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p] })
   }
   const features = new Map<string, { key: string; action: string }[]>()
   for (const p of r.permissions.filter((x) => !x.system)) {
     const { feature: f, action } = splitPermission(p.key)
     features.set(f, [...(features.get(f) ?? []), { key: p.key, action }])
   }
-  const isCreator = role.key === r.creator_role
-  const isDefault = role.key === r.default_role
+  const actionCount = [...features.values()].reduce((n, a) => n + a.length, 0)
+  const creatorName = r.roles.find((x) => x.key === r.creator_role)?.name ?? r.creator_role
+  const defaultName = r.roles.find((x) => x.key === r.default_role)?.name ?? r.default_role
+  const allKeys = [...features.values()].flat().map((a) => a.key)
+  const firstKey = allKeys.includes('devices:command') ? 'devices:command' : ([...allKeys].sort((a, b) => a.length - b.length)[0] ?? 'devices:command')
+  const cols = r.roles.length
+  const makeDefault = (role: AuthRole) =>
+    settings.data &&
+    void putSettings.mutateAsync({ ...settings.data, orgs: { ...settings.data.orgs, default_role: role.key } }).then(
+      () => toast.success(`${role.name} is the default role`),
+      (e: unknown) => toast.error('That didn’t work', errorMessage(e)),
+    )
 
-  const pick = (key: string) => {
-    if (changes > 0 && !window.confirm('Discard the unsaved changes to this role?')) return
-    setDraft(null)
-    setPicked(key)
-  }
+  const cell = (role: AuthRole, p: string, label: string, locked = false) => (
+    <td key={role.key} className="px-3 py-2.5 text-center">
+      <Checkbox
+        aria-label={`${role.name}: ${label}`}
+        checked={locked || has(role, p)}
+        disabled={locked}
+        onCheckedChange={() => toggle(role, p)}
+      />
+    </td>
+  )
+  const groupRow = (title: React.ReactNode, menu?: React.ReactNode) => (
+    <tr className="bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))]">
+      <th scope="rowgroup" colSpan={cols + 1} className="border-y border-divider px-5 py-2 text-left font-normal">
+        <div className="flex items-center justify-between gap-3">
+          {title}
+          {menu}
+        </div>
+      </th>
+    </tr>
+  )
 
   return (
-    <>
+    <div className="flex flex-col gap-6">
       <PageHeader
         title="Roles and permissions"
-        description={`What each role may do inside ${noun.a}. Changes need no redeploy.`}
+        description={`What each role may do inside ${noun.a}. Your backend checks them; Floor puts the role in every token.`}
         actions={
           <>
-            <Button variant="secondary" asChild>
-              <a href="https://github.com/alihussnainrb/floor/blob/main/docs/auth.md#organizations" target="_blank" rel="noreferrer">
-                <BookOpenIcon className="size-4" aria-hidden="true" />
-                Read about roles
-              </a>
+            <Button variant="secondary" onClick={() => setFeature(true)}>
+              <PlusIcon className="size-4" aria-hidden="true" />
+              New feature
             </Button>
             <Button
               onClick={() => setMaking(true)}
@@ -368,244 +430,201 @@ export function AuthRoles() {
           </>
         }
       />
-      <div className="flex flex-wrap items-start gap-4">
-        <div className="flex flex-[1_1_300px] flex-col gap-4">
-          <Card className="p-0">
-            <CardHeader className="border-b border-divider">
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+          <Card className="gap-0 overflow-hidden p-0">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-divider px-5 py-3.5">
               <div className="flex flex-col gap-0.5">
-                <CardTitle>
-                  Roles{' '}
-                  <span className="text-[12.5px] font-normal text-faint tabular-nums">
-                    {r.roles.length} of {MAX_ROLES}
-                  </span>
-                </CardTitle>
-                <CardDescription>Each member holds one in each {noun.one}.</CardDescription>
+                <h2 className="m-0 text-[15px] font-medium text-heading">Permissions</h2>
+                <span className="text-[13px] text-muted-foreground">
+                  Tick what each role may do. Changes reach each person with their next token, no redeploy.
+                </span>
               </div>
-            </CardHeader>
-            <div role="listbox" aria-label="Roles" className="flex flex-col">
-              {r.roles.map((x) => (
-                <button
-                  key={x.key}
-                  type="button"
-                  role="option"
-                  aria-selected={x.key === role.key}
-                  onClick={() => pick(x.key)}
-                  className={cn(
-                    'flex cursor-pointer flex-col gap-1 border-0 border-b border-l-2 border-divider border-l-transparent bg-transparent px-4 py-3 text-left last:border-b-0 hover:bg-active',
-                    x.key === role.key && 'border-l-primary bg-active',
-                  )}
-                >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2">
-                      <span className="font-medium text-ink">{x.name}</span>
-                      {x.key === r.creator_role ? <Badge tone="brand">Creator role</Badge> : null}
-                      {x.key === r.default_role ? <Badge tone="neutral">Default role</Badge> : null}
-                    </span>
-                    <span className="text-[12.5px] text-faint tabular-nums">{x.members}</span>
-                  </span>
-                  <span className="font-mono text-[12px] text-faint">{x.key}</span>
-                  {x.description ? <span className="text-[13px] text-muted-foreground">{x.description}</span> : null}
-                </button>
-              ))}
-            </div>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Check it in your backend</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <pre className="m-0 overflow-auto rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))] px-3.5 py-3 font-mono text-[12.5px] leading-relaxed text-ink">
-                {`#[post(signed_in)]
-async fn dim(cx: Cx, …) -> Result<…> {
-    cx.require("${[...features.values()][0]?.[0]?.key ?? 'devices:command'}")?;
-    // only this ${noun.one}'s rows
-    let org = cx.org_id()?;
-    …
-}`}
-              </pre>
-            </CardContent>
-          </Card>
-        </div>
-
-        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-2.5">
-                <h2 className="m-0 text-[20px] font-semibold tracking-[-0.015em] text-heading">{role.name}</h2>
-                <Badge tone="neutral" className="font-mono">
-                  {role.key}
-                </Badge>
-              </div>
-              <span className="text-[13.5px] text-muted-foreground">
-                {role.members} {role.members === 1 ? 'member' : 'members'} in {role.orgs} {role.orgs === 1 ? noun.one : noun.many} · {perms.length}{' '}
-                {perms.length === 1 ? 'permission' : 'permissions'}
+              <span className="text-[13px] text-faint tabular-nums">
+                {features.size} {features.size === 1 ? 'feature' : 'features'} · {actionCount} {actionCount === 1 ? 'action' : 'actions'} · {cols} of {MAX_ROLES} roles
               </span>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => setEditing(true)}>
-                Edit details
-              </Button>
-              {!isDefault && settings.data ? (
-                <Button
-                  variant="secondary"
-                  disabled={putSettings.isPending}
-                  onClick={() =>
-                    settings.data &&
-                    void putSettings
-                      .mutateAsync({ ...settings.data, orgs: { ...settings.data.orgs, default_role: role.key } })
-                      .then(
-                        () => toast.success(`${role.name} is the default role`),
-                        (e: unknown) => toast.error('That didn’t work', errorMessage(e)),
-                      )
-                  }
-                >
-                  Make default
-                </Button>
-              ) : null}
-              {!isCreator && !isDefault ? (
-                <Button variant="danger-outline" onClick={() => setDeleting(true)}>
-                  Delete role
-                </Button>
-              ) : null}
-            </div>
-          </div>
-
-          <Card className="p-0">
-            <CardHeader className="border-b border-divider">
-              <div className="flex flex-col gap-0.5">
-                <CardTitle>Permissions</CardTitle>
-                <CardDescription>
-                  Your backend checks these with <code className="font-mono text-[12px]">cx.can(&quot;devices:command&quot;)</code>. Add a feature for each part of {project.name}.
-                </CardDescription>
-              </div>
-              <Button variant="secondary" size="sm" onClick={() => setFeature(true)}>
-                <PlusIcon className="size-4" aria-hidden="true" />
-                New feature
-              </Button>
-            </CardHeader>
-            {features.size === 0 ? (
-              <CardContent>
-                <p className="m-0 text-[13.5px] text-subtle">No features yet. Add one, like devices with read and command.</p>
-              </CardContent>
-            ) : (
-              [...features.entries()].map(([f, actions]) => (
-                <div key={f} className="flex flex-wrap items-center gap-x-6 gap-y-2.5 border-divider px-4 py-3 [&:not(:last-child)]:border-b">
-                  <div className="flex w-[160px] flex-col">
-                    <span className="text-[14px] font-medium text-heading capitalize">{f.replace(/[-_]/g, ' ')}</span>
-                    <span className="font-mono text-[12px] text-faint">{f}:*</span>
-                  </div>
-                  <div className="flex flex-1 flex-wrap items-center gap-2" role="group" aria-label={`${f} permissions`}>
-                    {actions.map((a) => (
-                      <ActionChip key={a.key} label={a.action} on={now.has(a.key)} onToggle={() => toggle(a.key)} />
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-[14px]">
+                <thead>
+                  <tr>
+                    <th scope="col" className="px-5 py-3 text-left align-bottom text-[12.5px] font-normal text-muted-foreground">
+                      Permission
+                    </th>
+                    {r.roles.map((x) => (
+                      <RoleHead
+                        key={x.key}
+                        role={x}
+                        creator={x.key === r.creator_role}
+                        dflt={x.key === r.default_role}
+                        onEdit={() => setEditing(x)}
+                        onDefault={() => makeDefault(x)}
+                        onDelete={() => setDeleting(x)}
+                      />
                     ))}
-                    <AddAction
-                      onAdd={async (action) => {
-                        const p = await createPermission.mutateAsync({ key: `${f}:${action}` }).catch((e: unknown) => {
-                          toast.error('That didn’t work', errorMessage(e))
-                          return null
-                        })
-                        if (p) setDraft({ key: role.key, perms: [...perms, p.key] })
-                      }}
-                    />
-                  </div>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" aria-label={`More for ${f}`}>
-                        <EllipsisIcon className="size-4" aria-hidden="true" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem className="text-destructive" onSelect={() => setDropFeature(f)}>
-                        Delete {f} from every role
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              ))
-            )}
-          </Card>
-
-          <Card className="p-0">
-            <CardHeader className="border-b border-divider">
-              <div className="flex flex-col gap-0.5">
-                <CardTitle>Floor permissions</CardTitle>
-                <CardDescription>What Floor itself lets this role do in {noun.a}, through the auth API.</CardDescription>
-              </div>
-            </CardHeader>
-            <div className="grid md:grid-cols-2">
-              {SYSTEM_PERMISSIONS.map((p, i) => {
-                const locked = isCreator && ['sys:members:manage', 'sys:members:read', 'sys:profile:delete'].includes(p.key)
-                return (
-                  <div
-                    key={p.key}
-                    className={cn('flex items-center justify-between gap-3 border-divider px-4 py-3', i < SYSTEM_PERMISSIONS.length - 2 && 'border-b', i % 2 === 0 && 'md:border-r')}
-                  >
-                    <div className="flex flex-col">
-                      <label htmlFor={`ar-${p.key}`} className="text-[14px] font-medium text-heading">
-                        {p.title}
-                      </label>
-                      <span className="font-mono text-[12px] text-faint">{p.key}</span>
-                    </div>
-                    <Switch
-                      id={`ar-${p.key}`}
-                      checked={now.has(p.key)}
-                      disabled={locked}
-                      onCheckedChange={() => toggle(p.key)}
-                    />
-                  </div>
-                )
-              })}
+                  </tr>
+                </thead>
+                {features.size === 0 ? (
+                  <tbody>
+                    <tr>
+                      <td colSpan={cols + 1} className="border-t border-divider px-5 py-4 text-[13.5px] text-subtle">
+                        No features yet. Add one for each part of {project.name}, like devices with read and command.
+                      </td>
+                    </tr>
+                  </tbody>
+                ) : (
+                  [...features.entries()].map(([f, actions]) => (
+                    <tbody key={f}>
+                      {groupRow(
+                        <span className="font-mono text-[13px] text-muted-foreground">{f}</span>,
+                        <span className="flex items-center gap-1">
+                          <AddAction
+                            onAdd={async (action) => {
+                              await createPermission.mutateAsync({ key: `${f}:${action}` }).catch((e: unknown) => {
+                                toast.error('That didn’t work', errorMessage(e))
+                              })
+                            }}
+                          />
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="ghost" size="icon" aria-label={`More for ${f}`}>
+                                <EllipsisIcon className="size-4" aria-hidden="true" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem tone="danger" onSelect={() => setDropFeature(f)}>
+                                Delete {f} from every role
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </span>,
+                      )}
+                      {actions.map((a) => (
+                        <tr key={a.key} className="border-divider [&:not(:last-child)]:border-b">
+                          <th scope="row" className="px-5 py-2.5 pl-7 text-left font-mono text-[13px] font-normal text-ink">
+                            {a.key}
+                          </th>
+                          {r.roles.map((x) => cell(x, a.key, a.key))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  ))
+                )}
+                <tbody>
+                  {groupRow(
+                    <span className="flex flex-col">
+                      <span className="text-[13px] font-medium text-heading">Floor permissions</span>
+                      <span className="text-[12.5px] text-faint">What Floor itself lets the role do in {noun.a}, through the auth API</span>
+                    </span>,
+                  )}
+                  {SYSTEM_PERMISSIONS.map((p) => (
+                    <tr key={p.key} className="border-divider [&:not(:last-child)]:border-b">
+                      <th scope="row" className="px-5 py-2.5 pl-7 text-left font-normal">
+                        <span className="flex flex-col">
+                          <span className="text-[13.5px] text-ink">{p.title}</span>
+                          <span className="font-mono text-[12px] text-faint">{p.key}</span>
+                        </span>
+                      </th>
+                      {r.roles.map((x) =>
+                        cell(x, p.key, p.title, x.key === r.creator_role && ['sys:members:manage', 'sys:members:read', 'sys:profile:delete'].includes(p.key)),
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            {isCreator ? (
-              <p className="m-0 border-t border-divider px-4 py-2.5 text-[12.5px] text-faint">
-                The creator role always manages members and may delete the {noun.one}, so someone can always run it.
-              </p>
-            ) : null}
+            <p className="m-0 border-t border-divider px-5 py-2.5 text-[12.5px] text-faint">
+              The creator role always sees and manages members and may delete the {noun.one}, so someone can always run it.
+            </p>
           </Card>
 
           {changes > 0 ? (
             <Card className="sticky bottom-3 flex-row flex-wrap items-center gap-3 px-4 py-2.5 shadow-lg">
               <ClockIcon className="size-4 text-faint" aria-hidden="true" />
               <span className="flex-1 text-[13px] text-muted-foreground">
-                {changes === 1 ? '1 unsaved change' : `${changes} unsaved changes`}. Members get them at their next refresh.
+                {changes === 1 ? '1 unsaved change' : `${changes} unsaved changes`} to {changedRoles.map((x) => x.name).join(', ')}. Members get them at their next refresh.
               </span>
-              <Button variant="secondary" size="sm" onClick={() => setDraft(null)}>
+              <Button variant="secondary" size="sm" onClick={() => setDraft({})}>
                 Discard
               </Button>
               <Button
                 size="sm"
-                disabled={update.isPending}
-                onClick={() =>
-                  void update.mutateAsync({ key: role.key, body: { permissions: perms } }).then(
-                    () => {
-                      setDraft(null)
-                      toast.success(`${role.name} is saved`)
-                    },
-                    (e: unknown) => toast.error('That didn’t work', errorMessage(e)),
-                  )
-                }
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true)
+                  try {
+                    for (const x of changedRoles) await update.mutateAsync({ key: x.key, body: { permissions: draft[x.key] } })
+                    setDraft({})
+                    toast.success(changedRoles.length === 1 ? `${changedRoles[0].name} is saved` : 'Roles are saved')
+                  } catch (e) {
+                    toast.error('That didn’t work', errorMessage(e))
+                  } finally {
+                    setSaving(false)
+                  }
+                }}
               >
-                Save role
+                Save
               </Button>
             </Card>
           ) : null}
         </div>
+
+        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+          <section className="flex flex-col gap-3">
+            <h3 className="m-0 text-[12px] font-medium text-faint">Who gets which role</h3>
+            <dl className="m-0 flex flex-col gap-2.5">
+              <RailRow k="Creator role">{creatorName}</RailRow>
+              <RailRow k="Default role">{defaultName}</RailRow>
+              <RailRow k="In tokens as">
+                <code className="font-mono text-[13px]">org_role</code>
+              </RailRow>
+            </dl>
+            <span className="text-[13px] text-faint">
+              Whoever makes {noun.a} gets the creator role. People who join get the default. Change it from a role&apos;s menu.
+            </span>
+          </section>
+          <section className="flex flex-col gap-3">
+            <h3 className="m-0 text-[12px] font-medium text-faint">Check it in your backend</h3>
+            <pre className="m-0 overflow-auto rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink">
+              {`// 403 unless their role may
+cx.require("${firstKey}")?;
+
+if cx.can("${firstKey}") {
+    // show the button
+}`}
+            </pre>
+            <span className="text-[13px] text-faint">Both read the signed-in person&apos;s role in the {noun.one} they are using.</span>
+          </section>
+          <section className="flex flex-col gap-2">
+            <h3 className="m-0 text-[12px] font-medium text-faint">Read more</h3>
+            <a
+              className="flex items-center gap-2 text-ink no-underline hover:underline"
+              href="https://github.com/alihussnainrb/floor/blob/main/docs/auth.md#organizations"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <BookOpenIcon className="size-4 text-faint" aria-hidden="true" />
+              Roles in the auth docs
+            </a>
+          </section>
+        </aside>
       </div>
 
-      <NewRoleDialog slug={slug} roles={r} open={making} onOpenChange={setMaking} onMade={(k) => (setDraft(null), setPicked(k))} />
-      {editing ? <DetailsDialog slug={slug} role={role} onClose={() => setEditing(false)} /> : null}
-      <NewFeatureDialog slug={slug} open={feature} onOpenChange={setFeature} onMade={(keys) => setDraft({ key: role.key, perms: [...perms, ...keys] })} />
+      <NewRoleDialog slug={slug} roles={r} open={making} onOpenChange={setMaking} onMade={() => undefined} />
+      {editing ? <DetailsDialog slug={slug} role={editing} onClose={() => setEditing(null)} /> : null}
+      <NewFeatureDialog slug={slug} open={feature} onOpenChange={setFeature} onMade={() => undefined} />
       <ConfirmDialog
-        open={deleting}
-        onOpenChange={setDeleting}
-        title={`Delete ${role.name}?`}
-        description={role.members > 0 ? `${role.members} members hold it: give them another role first.` : 'Pending invitations with this role go too.'}
+        open={!!deleting}
+        onOpenChange={(o) => (o ? null : setDeleting(null))}
+        title={`Delete ${deleting?.name ?? ''}?`}
+        description={deleting && deleting.members > 0 ? `${deleting.members} members hold it: give them another role first.` : 'Pending invitations with this role go too.'}
         confirmLabel="Delete"
+        destructive
         onConfirm={async () => {
-          await del.mutateAsync(role.key)
-          setDeleting(false)
-          setPicked(null)
-          setDraft(null)
+          if (deleting) await del.mutateAsync(deleting.key)
+          const { [deleting?.key ?? '']: _drop, ...rest } = draft
+          setDraft(rest)
+          setDeleting(null)
         }}
       />
       <ConfirmDialog
@@ -614,12 +633,13 @@ async fn dim(cx: Cx, …) -> Result<…> {
         title={`Delete ${dropFeature ?? ''}?`}
         description={`Its permissions (${(features.get(dropFeature ?? '') ?? []).map((a) => a.key).join(', ')}) leave every role. A backend that checks them will refuse.`}
         confirmLabel="Delete"
+        destructive
         onConfirm={async () => {
           for (const a of features.get(dropFeature ?? '') ?? []) await deletePermission.mutateAsync(a.key)
           setDropFeature(null)
-          setDraft(null)
+          setDraft({})
         }}
       />
-    </>
+    </div>
   )
 }

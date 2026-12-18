@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BellIcon,
-  CheckIcon,
-  CopyIcon,
   DiamondIcon,
   EllipsisIcon,
   LayersIcon,
+  MapIcon,
   MessageCircleIcon,
+  PencilIcon,
   PlusIcon,
   WebhookIcon,
   ZapIcon,
@@ -17,11 +17,13 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { useConfirm } from '@/components/Confirm'
 import { lineDiff, secs } from '@/components/devices/typeText'
+import { Toml } from '@/components/code/Toml'
+import { CopyButton } from '@/components/CopyButton'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -56,10 +58,11 @@ import {
   api,
   errorMessage,
 } from '@/lib/api'
+import { usePaneCrumb } from '@/lib/crumb'
 import { useDocumentTitle } from '@/lib/media'
 import { paths } from '@/lib/paths'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatDate, formatDateTime, formatTime } from '@/lib/utils'
+import { cn, formatDateTime, formatTime, formatWhen } from '@/lib/utils'
 
 const rulesKey = (slug: string) => ['projects', slug, 'rules'] as const
 const ruleKey = (slug: string, name: string) => ['projects', slug, 'rules', name] as const
@@ -154,29 +157,6 @@ function fieldOf(catalog: TelemetryCatalog | undefined, name: string) {
 function typeName(catalog: TelemetryCatalog | undefined, slug?: string) {
   if (!slug) return 'any device'
   return catalog?.types.find((t) => t.slug === slug)?.name ?? slug
-}
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <Button
-      variant="secondary"
-      size="sm"
-      aria-label={`Copy ${label}`}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 2000)
-        } catch {
-          // clipboard blocked: the text is selectable
-        }
-      }}
-    >
-      {copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}
-      {copied ? 'Copied' : 'Copy'}
-    </Button>
-  )
 }
 
 // --- a new rule ---------------------------------------------------------------------------------
@@ -340,7 +320,6 @@ function RuleList() {
   const slug = useProjectSlug() ?? ''
   const [params, setParams] = useSearchParams()
   const q = useQuery({ queryKey: rulesKey(slug), queryFn: () => api.rules(slug) })
-  const catalog = useCatalog(slug)
   const fences = useGeofences(slug)
   const [adding, setAdding] = useState(false)
   const fromLink = params.get('new') === '1'
@@ -350,95 +329,123 @@ function RuleList() {
     if (fromLink) setParams({}, { replace: true })
   }
 
+  const navigate = useNavigate()
+  const list = q.data ?? []
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Rules"
-        description="Rules watch device telemetry as it arrives and act for each device: open an alert, send a message, call webhooks."
-        actions={
-          <Button onClick={() => setAdding(true)}>
-            <PlusIcon className="size-4" aria-hidden="true" />
-            New rule
-          </Button>
-        }
-      />
-      {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
-      <Card aria-labelledby="rules-all">
-        <CardHeader>
-          <CardTitle id="rules-all">Device rules</CardTitle>
-          {q.data ? (
-            <span className="text-[13px] text-muted-foreground">
-              {plural(q.data.length, 'rule')}
-              {q.data.some((r) => r.firing > 0)
-                ? ` · ${plural(
-                    q.data.reduce((n, r) => n + r.firing, 0),
-                    'device',
-                  )} firing`
-                : ''}
-            </span>
-          ) : null}
-        </CardHeader>
-        <div className="rounded-xl bg-card">
+    <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+        <PageHeader
+          title="Rules"
+          description="Rules watch device telemetry and geofences as readings arrive. When one holds, Floor opens an alert, tells someone, or calls your webhooks."
+          actions={
+            <Button onClick={() => setAdding(true)}>
+              <PlusIcon className="size-4" aria-hidden="true" />
+              New rule
+            </Button>
+          }
+        />
+        {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
+        <Card aria-labelledby="rules-all" className="gap-0 overflow-hidden p-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+            <h2 id="rules-all" className="m-0 text-[15px] font-medium text-heading">
+              Device rules
+            </h2>
+            {q.data ? (
+              <span className="text-[13.5px] text-muted-foreground">
+                {plural(list.length, 'rule')}
+                {list.some((r) => r.firing > 0) ? ` · ${plural(list.reduce((n, r) => n + r.firing, 0), 'device')} firing` : ''}
+              </span>
+            ) : null}
+          </div>
           {!q.data ? (
-            <p className="m-0 p-4 text-muted-foreground">Loading rules…</p>
-          ) : q.data.length === 0 ? (
-            <div className="flex flex-col items-start gap-2 p-5">
+            <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
+          ) : list.length === 0 ? (
+            <div className="flex flex-col items-start gap-1.5 px-5 py-4">
               <p className="m-0 text-heading">No rules yet.</p>
-              <p className="m-0 max-w-[560px] text-muted-foreground">
-                Start from a field in Telemetry (Make a rule), or write one here. Each rule is a small TOML file, the
-                same one the flow editor draws.
+              <p className="m-0 max-w-[560px] text-[14px] text-muted-foreground">
+                Start from a field in Telemetry (Make a rule), or write one here. Each rule is a small TOML file, the same one the flow draws.
               </p>
             </div>
           ) : (
-            <Table stackBelow={760}>
+            <Table stackBelow={720} className="text-[14px]">
               <TableHeader>
                 <TableRow>
-                  <TableHead>Rule</TableHead>
+                  <TableHead className="pl-5">Rule</TableHead>
                   <TableHead>Watches</TableHead>
                   <TableHead>Now</TableHead>
-                  <TableHead>Fired in 30 days</TableHead>
-                  <TableHead>Changed</TableHead>
+                  <TableHead className="text-right">Fired in 30 d</TableHead>
+                  <TableHead className="pr-5 text-right">Changed</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {q.data.map((r) => (
-                  <TableRow key={r.name}>
-                    <TableCell>
-                      <Link to={paths.rule(slug, r.name)} className="font-mono font-medium text-heading">
+                {list.map((r) => (
+                  <TableRow key={r.name} className="cursor-pointer" onClick={() => navigate(paths.rule(slug, r.name))}>
+                    <TableCell className="pl-5">
+                      <Link to={paths.rule(slug, r.name)} className="font-mono font-medium text-heading no-underline" onClick={(e) => e.stopPropagation()}>
                         {r.name}
                       </Link>
-                      {r.description ? (
-                        <span className="mt-0.5 block max-w-[420px] text-[13px] text-muted-foreground">{r.description}</span>
-                      ) : null}
+                      <span className="mt-0.5 block text-[13px] text-muted-foreground">{r.severity === 'critical' ? 'Critical' : 'Warning'}</span>
                     </TableCell>
                     <TableCell>
-                      {r.trigger.geofence ? (
-                        <span>Geofence {fenceTitle(fences.data, r.trigger.geofence)}</span>
-                      ) : (
-                        <span className="font-mono">{r.trigger.telemetry}</span>
-                      )}
-                      <span className="text-muted-foreground"> · {typeName(catalog.data, r.trigger.device_type)}</span>
+                      <span className="font-mono text-[13px]">{r.trigger.device_type ?? 'any device'}</span>
+                      <span className="text-muted-foreground">
+                        {' · '}
+                        {r.trigger.geofence ? `geofence ${fenceTitle(fences.data, r.trigger.geofence)}` : <span className="font-mono text-[13px]">{r.trigger.telemetry}</span>}
+                      </span>
+                      {r.description ? <span className="mt-0.5 block max-w-[420px] text-[13px] text-muted-foreground">{r.description}</span> : null}
                     </TableCell>
                     <TableCell>
                       {!r.enabled ? (
                         <Badge tone="neutral">Off</Badge>
                       ) : r.firing > 0 ? (
-                        <Badge tone="danger">Firing for {plural(r.firing, 'device')}</Badge>
+                        <Badge tone={r.severity === 'critical' ? 'danger' : 'warning'}>{r.firing} firing</Badge>
                       ) : (
-                        <Badge tone="success">Quiet</Badge>
+                        <span className="text-muted-foreground">Quiet</span>
                       )}
                     </TableCell>
-                    <TableCell>{count.format(r.fired_30d)}</TableCell>
-                    <TableCell className="text-muted-foreground">
-                      v{r.version} · {r.updated_by}, {formatDate(r.updated_at)}
+                    <TableCell className="text-right tabular-nums">{count.format(r.fired_30d)}</TableCell>
+                    <TableCell className="pr-5 text-right whitespace-nowrap text-muted-foreground" title={`v${r.version} · ${r.updated_by}`}>
+                      {formatWhen(r.updated_at)}
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           )}
-        </div>
-      </Card>
+        </Card>
+      </div>
+
+      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <section className="flex flex-col gap-2">
+          <h2 className="m-0 text-[12px] font-medium text-faint">Geofences</h2>
+          {fences.data?.length ? (
+            <dl className="m-0">
+              {fences.data.slice(0, 8).map((f) => (
+                <div key={f.name} className="flex min-h-8 items-baseline gap-3 py-1">
+                  <dt className="w-[120px] shrink-0 truncate text-muted-foreground">{f.title}</dt>
+                  <dd className="m-0 text-foreground">{plural(f.inside, 'device')}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="m-0 text-muted-foreground">No geofences yet. Draw one on the map, then a rule can watch devices leave or enter it.</p>
+          )}
+          <div>
+            <Button size="sm" variant="secondary" asChild>
+              <Link to={paths.map(slug)} className="no-underline">
+                <MapIcon aria-hidden="true" />
+                Draw on the map
+              </Link>
+            </Button>
+          </div>
+        </section>
+        <section className="flex flex-col gap-2">
+          <h2 className="m-0 text-[12px] font-medium text-faint">How rules run</h2>
+          <p className="m-0 text-muted-foreground">
+            Floor checks each reading as it arrives and picks up a changed rule within 30 s. One alert per device, cleared once the condition stops for the time you set.
+          </p>
+        </section>
+      </aside>
       {open ? <NewRuleDialog field={params.get('field') ?? ''} type={params.get('type') ?? ''} geofence={params.get('geofence') ?? ''} onClose={close} /> : null}
     </div>
   )
@@ -1066,14 +1073,17 @@ function TestCard({ def, name }: { def: RuleDefinition; name: string }) {
   const devices = r ? [...new Set(r.fires.map((f) => f.device))] : []
   const span = hours === 24 ? '24 h' : '7 days'
   return (
-    <Card aria-labelledby="rule-test">
-      <CardHeader>
-        <CardTitle id="rule-test">Test</CardTitle>
+    <Card aria-labelledby="rule-test" className="gap-0 overflow-hidden p-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3">
+        <h2 id="rule-test" className="m-0 text-[15px] font-medium text-heading">
+          Test against real readings
+        </h2>
         <span className="flex items-center gap-2">
           <ToggleGroup
             type="single"
             variant="segment"
             aria-label="Replay"
+            size="sm"
             value={String(hours)}
             onValueChange={(v) => {
               if (v) setHours(Number(v) as 24 | 168)
@@ -1088,8 +1098,8 @@ function TestCard({ def, name }: { def: RuleDefinition; name: string }) {
             </Button>
           ) : null}
         </span>
-      </CardHeader>
-      <div className="flex flex-col gap-3 rounded-xl bg-card p-4">
+      </div>
+      <div className="flex flex-col gap-3 px-5 py-4">
         {q.error ? (
           <Alert tone="danger">{errorMessage(q.error)}</Alert>
         ) : !r ? (
@@ -1138,43 +1148,53 @@ function labelsText(f: RuleFiring) {
 
 function FiringCard({ d }: { d: RuleDetail }) {
   const slug = useProjectSlug() ?? ''
-  const sev = d.definition.severity
   return (
-    <Card aria-labelledby="rule-firing">
-      <CardHeader>
-        <CardTitle id="rule-firing">Firing now</CardTitle>
-        <span className="text-[13px] text-muted-foreground">{plural(d.firing.length, 'device')}</span>
-      </CardHeader>
-      <div className="flex flex-col rounded-xl bg-card">
-        {d.firing.length === 0 ? (
-          <p className="m-0 p-4 text-muted-foreground">Not firing for any device.</p>
-        ) : (
-          <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
-            {d.firing.slice(0, 8).map((f) => (
-              <li key={f.device} className="flex flex-col gap-1 px-4 py-3">
-                <span className="flex flex-wrap items-center gap-2">
-                  <Badge tone={sev === 'critical' ? 'danger' : 'warning'}>{sev === 'critical' ? 'Critical' : 'Warning'}</Badge>
-                  <span className="font-medium text-heading">{f.title}</span>
-                </span>
-                <span className="text-[13px] text-muted-foreground">
-                  Since {formatTime(f.since)}
-                  {labelsText(f) ? ` · ${labelsText(f)}` : ''}
-                  {f.actions.length ? ` · ${f.actions.join(', ')}` : ''}
-                </span>
-              </li>
-            ))}
-            {d.firing.length > 8 ? (
-              <li className="px-4 py-3 text-[13px] text-muted-foreground">and {d.firing.length - 8} more</li>
-            ) : null}
-          </ul>
-        )}
-        <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3 text-[13px] text-muted-foreground">
-          <span>Fired {d.fired_30d === 1 ? 'once' : `${count.format(d.fired_30d)} times`} in 30 days</span>
-          <Link to={paths.alerts(slug)} className="font-medium text-heading">
-            Open alerts
-          </Link>
-        </div>
+    <Card aria-labelledby="rule-firing" className="gap-0 overflow-hidden p-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3">
+        <span className="flex items-baseline gap-2">
+          <h2 id="rule-firing" className="m-0 text-[15px] font-medium text-heading">
+            Firing now
+          </h2>
+          <span className="text-[13px] text-muted-foreground">{plural(d.firing.length, 'device')}</span>
+        </span>
+        <Link to={paths.alerts(slug)} className="text-[13.5px] text-muted-foreground no-underline hover:text-ink">
+          Open in Alerts
+        </Link>
       </div>
+      {d.firing.length === 0 ? (
+        <p className="m-0 px-5 py-4 text-[14px] text-subtle">Not firing for any device.</p>
+      ) : (
+        <Table stackBelow={640} className="text-[14px]">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-5">Device</TableHead>
+              <TableHead>Where</TableHead>
+              <TableHead className="text-right">Value</TableHead>
+              <TableHead>Since</TableHead>
+              <TableHead className="pr-5">Done</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {d.firing.slice(0, 8).map((f) => (
+              <TableRow key={f.device}>
+                <TableCell className="pl-5">
+                  <Link to={paths.device(slug, f.device)} className="font-mono text-heading no-underline hover:underline">
+                    {f.device}
+                  </Link>
+                  <div className="text-[13px] text-muted-foreground">{f.title}</div>
+                </TableCell>
+                <TableCell className="text-muted-foreground">{labelsText(f) || '—'}</TableCell>
+                <TableCell className="text-right tabular-nums">{f.value == null ? '—' : compact.format(f.value)}</TableCell>
+                <TableCell className="whitespace-nowrap text-muted-foreground">{formatTime(f.since)}</TableCell>
+                <TableCell className="pr-5 text-muted-foreground">{f.actions.length ? f.actions.join(' · ') : '—'}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-muted-foreground">
+        {d.firing.length > 8 ? `And ${d.firing.length - 8} more. ` : ''}Fired {d.fired_30d === 1 ? 'once' : `${count.format(d.fired_30d)} times`} in 30 days.
+      </p>
     </Card>
   )
 }
@@ -1297,6 +1317,7 @@ function RuleView({ name }: { name: string }) {
   const [editing, setEditing] = useState(false)
   const [version, setVersion] = useState<number | null>(null)
   useDocumentTitle(name)
+  usePaneCrumb(name)
 
   const save = useMutation({
     mutationFn: (def: RuleDefinition) => api.putRule(slug, name, { definition: def }),
@@ -1351,95 +1372,91 @@ function RuleView({ name }: { name: string }) {
         : `${typeName(catalog.data, d.definition.trigger.device_type)} ${d.definition.trigger.telemetry} is ${conditionText(d.definition, field?.unit).toLowerCase()}`
     }.`
 
+  const sev = d.definition.severity
   return (
-    <div className="flex flex-col gap-6">
-      <nav aria-label="Breadcrumb" className="text-[13px] text-muted-foreground">
-        <Link to={paths.rules(slug)} className="text-muted-foreground hover:text-heading">
-          Rules
-        </Link>{' '}
-        / <span className="font-mono text-heading">{name}</span>
-      </nav>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex max-w-[720px] flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="m-0 font-mono text-[22px] font-medium tracking-[-0.01em] text-heading">{name}</h1>
-            <label className="flex items-center gap-2 text-[14px] text-heading">
-              <Switch
-                checked={d.definition.enabled}
-                disabled={enable.isPending}
-                onCheckedChange={(on) => enable.mutate(on)}
-                aria-label="Enabled"
-              />
-              {d.definition.enabled ? 'Enabled' : 'Off'}
-            </label>
-            {d.firing.length > 0 ? <Badge tone="danger">Firing for {plural(d.firing.length, 'device')}</Badge> : null}
-          </div>
-          <p className="m-0 text-muted-foreground">
-            {sentence} Watches {plural(d.devices, 'device')}. Version {d.version}, edited by {d.updated_by} on{' '}
-            {formatDate(d.updated_at)}.
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="secondary" disabled={duplicate.isPending} onClick={() => duplicate.mutate(d)}>
-            Duplicate
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="secondary" size="icon" aria-label={`More for ${name}`}>
-                <EllipsisIcon className="size-4" aria-hidden="true" />
+    <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+        <PageHeader
+          title={
+            <span className="flex flex-wrap items-center gap-3">
+              <span className="font-mono">{name}</span>
+              {!d.definition.enabled ? (
+                <Badge tone="neutral">Off</Badge>
+              ) : d.firing.length > 0 ? (
+                <Badge tone={sev === 'critical' ? 'danger' : 'warning'}>{d.firing.length} firing</Badge>
+              ) : (
+                <Badge tone="neutral">Quiet</Badge>
+              )}
+            </span>
+          }
+          description={`${sentence} Watches ${plural(d.devices, 'device')}.`}
+          actions={
+            <>
+              <label className="flex items-center gap-2 text-[14px] text-heading">
+                <Switch checked={d.definition.enabled} disabled={enable.isPending} onCheckedChange={(on) => enable.mutate(on)} aria-label="On" />
+                {d.definition.enabled ? 'On' : 'Off'}
+              </label>
+              <Button variant="secondary" onClick={() => setEditing(true)}>
+                <PencilIcon aria-hidden="true" />
+                Edit
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setEditing(true)}>Edit file</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                tone="danger"
-                onSelect={() =>
-                  void confirm({
-                    title: `Delete ${name}?`,
-                    description: 'Its open alerts close and its history goes. Devices keep reporting as before.',
-                    confirmLabel: 'Delete rule',
-                    destructive: true,
-                    onConfirm: async () => {
-                      await api.deleteRule(slug, name)
-                      await qc.invalidateQueries({ queryKey: rulesKey(slug) })
-                      navigate(paths.rules(slug))
-                    },
-                  })
-                }
-              >
-                Delete…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="secondary" size="icon" aria-label={`More for ${name}`}>
+                    <EllipsisIcon className="size-4" aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem disabled={duplicate.isPending} onSelect={() => duplicate.mutate(d)}>
+                    Duplicate
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    tone="danger"
+                    onSelect={() =>
+                      void confirm({
+                        title: `Delete ${name}?`,
+                        description: 'Its open alerts close and its history goes. Devices keep reporting as before.',
+                        confirmLabel: 'Delete rule',
+                        destructive: true,
+                        onConfirm: async () => {
+                          await api.deleteRule(slug, name)
+                          await qc.invalidateQueries({ queryKey: rulesKey(slug) })
+                          navigate(paths.rules(slug))
+                        },
+                      })
+                    }
+                  >
+                    Delete…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          }
+        />
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <Card aria-labelledby="rule-flow">
-          <CardHeader className="flex-wrap">
+        <Card aria-labelledby="rule-flow" className="gap-0 overflow-hidden p-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3">
             <span className="flex items-baseline gap-2">
-              <CardTitle id="rule-flow">Flow</CardTitle>
+              <h2 id="rule-flow" className="m-0 text-[15px] font-medium text-heading">
+                Flow
+              </h2>
               <span className="text-[13px] text-muted-foreground">
-                {nodes} nodes · {dirty ? 'unsaved changes' : 'no unsaved changes'}
+                {nodes} steps{dirty ? ' · unsaved changes' : ''}
               </span>
             </span>
             <span className="flex flex-wrap items-center gap-2">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="secondary" size="sm" disabled={def.actions.length >= 10}>
+                  <Button variant="ghost" size="sm" disabled={def.actions.length >= 10}>
                     <PlusIcon className="size-3.5" aria-hidden="true" />
                     Add action
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem onSelect={() => addAction({ type: 'open_alert', title: '' })}>Open alert</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => addAction({ type: 'notify', channel: 'email', to: '' })}>
-                    Send a message
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => addAction({ type: 'webhook', event: 'rule.fired' })}>
-                    Call webhooks
-                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => addAction({ type: 'notify', channel: 'email', to: '' })}>Send a message</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => addAction({ type: 'webhook', event: 'rule.fired' })}>Call webhooks</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
               {dirty ? (
@@ -1453,106 +1470,81 @@ function RuleView({ name }: { name: string }) {
                 </>
               ) : null}
             </span>
-          </CardHeader>
-          <div className="flex flex-col gap-3 rounded-xl bg-card p-3">
+          </div>
+          <div className="p-3">
             <Flow def={def} d={d} catalog={catalog.data} fences={fences.data} selected={node} onSelect={setNode} />
-            {save.error ? <Alert tone="danger">{errorMessage(save.error)}</Alert> : null}
-            <p className="m-0 text-[13px] text-muted-foreground">
-              Select a node to change it. The flow and the file below are the same rule; saving either updates both.
-            </p>
           </div>
-        </Card>
-        <Card aria-labelledby="rule-node">
-          <CardHeader>
-            <CardTitle id="rule-node">{nodeLabel}</CardTitle>
-            <span className="rounded-md bg-card px-2 py-0.5 font-mono text-[12px] text-muted-foreground">node {nodeIndex}</span>
-          </CardHeader>
-          <div className="rounded-xl bg-card p-4">
-            <NodeEditor
-              def={def}
-              d={d}
-              catalog={catalog.data}
-              fences={fences.data}
-              node={node}
-              change={change}
-              onRemove={(i) => {
-                change((r) => ({ ...r, actions: r.actions.filter((_, j) => j !== i) }))
-                setNode('group')
-              }}
-            />
-          </div>
-        </Card>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <TestCard key={d.version} def={def} name={name} />
-        <FiringCard d={d} />
-      </div>
-
-      <Card aria-labelledby="rule-file">
-        <CardHeader className="flex-wrap">
-          <span className="flex flex-wrap items-baseline gap-2">
-            <CardTitle id="rule-file" className="font-mono">
-              rules/{name}.toml
-            </CardTitle>
-            <span className="text-[13px] text-muted-foreground">The same rule as the flow</span>
-          </span>
-          <span className="flex gap-2">
-            <CopyButton text={d.source} label={`rules/${name}.toml`} />
-            <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
-              Edit file
-            </Button>
-          </span>
-        </CardHeader>
-        <div className="rounded-xl bg-card p-4">
-          {dirty ? (
-            <p className="m-0 mb-3 text-[13px] text-warning">The flow has unsaved changes; this is the saved file.</p>
+          {save.error ? (
+            <div className="px-5 pb-3">
+              <Alert tone="danger">{errorMessage(save.error)}</Alert>
+            </div>
           ) : null}
-          <pre className="m-0 rounded-xl border border-border bg-inner p-4 font-mono text-[12.5px] leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap text-heading">
-            {d.source}
-          </pre>
-        </div>
-      </Card>
+          <section aria-labelledby="rule-node" className="border-t border-divider bg-inner/40 px-5 py-4">
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h3 id="rule-node" className="m-0 text-[14px] font-medium text-heading">
+                {nodeLabel}
+              </h3>
+              <span className="text-[12.5px] text-muted-foreground">Step {nodeIndex} · pick another step in the flow to change it</span>
+            </div>
+            <div className="max-w-[640px]">
+              <NodeEditor
+                def={def}
+                d={d}
+                catalog={catalog.data}
+                fences={fences.data}
+                node={node}
+                change={change}
+                onRemove={(i) => {
+                  change((r) => ({ ...r, actions: r.actions.filter((_, j) => j !== i) }))
+                  setNode('group')
+                }}
+              />
+            </div>
+          </section>
+        </Card>
 
-      <Card aria-labelledby="rule-history">
-        <CardHeader>
-          <CardTitle id="rule-history">History</CardTitle>
-          <span className="text-[13px] text-muted-foreground">{plural(d.versions.length, 'version')}</span>
-        </CardHeader>
-        <div className="rounded-xl bg-card">
-          <Table stackBelow={640}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Version</TableHead>
-                <TableHead>Changed by</TableHead>
-                <TableHead>When</TableHead>
-                <TableHead>
-                  <span className="sr-only">Compare</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {d.versions.map((v) => (
-                <TableRow key={v.version}>
-                  <TableCell className="font-mono text-heading">
-                    v{v.version}
-                    {v.version === d.version ? <span className="ml-2 font-sans text-muted-foreground">current</span> : null}
-                  </TableCell>
-                  <TableCell>{v.changed_by}</TableCell>
-                  <TableCell className="text-muted-foreground">{formatDateTime(v.changed_at)}</TableCell>
-                  <TableCell className="text-right">
-                    {v.version === d.version ? null : (
-                      <Button variant="ghost" size="sm" onClick={() => setVersion(v.version)}>
-                        Compare with current
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </Card>
+        <FiringCard d={d} />
+        <TestCard key={d.version} def={def} name={name} />
+      </div>
+
+      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[340px] lg:border-l lg:border-divider lg:pl-8">
+        <section className="flex flex-col gap-3">
+          <h2 className="m-0 text-[12px] font-medium text-faint">Rule file</h2>
+          <div className="overflow-hidden rounded-lg border border-border bg-inner">
+            <div className="flex items-center justify-between gap-2 border-b border-divider py-1.5 pr-1.5 pl-3.5">
+              <span className="min-w-0 truncate font-mono text-[12.5px] text-heading">rules/{name}.toml</span>
+              <CopyButton text={d.source} label={`rules/${name}.toml`} />
+            </div>
+            {dirty ? <p className="m-0 border-b border-divider px-3.5 py-2 text-[12.5px] text-warning">The flow has unsaved changes; this is the saved file.</p> : null}
+            <pre className="m-0 max-h-[560px] overflow-auto px-3.5 py-3 font-mono text-[12px] leading-[1.65] whitespace-pre text-heading">
+              <Toml source={d.source} />
+            </pre>
+          </div>
+          <p className="m-0 text-[13px] text-muted-foreground">The flow and this file are the same rule; saving either updates both.</p>
+        </section>
+        <section className="flex flex-col gap-3">
+          <h2 className="m-0 text-[12px] font-medium text-faint">History</h2>
+          <ol className="m-0 flex list-none flex-col gap-3 p-0">
+            {d.versions.map((v) => (
+              <li key={v.version} className="flex items-baseline gap-3">
+                <span className="w-7 shrink-0 font-mono text-[13px] text-muted-foreground">v{v.version}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-heading">{v.version === d.version ? 'Current' : v.changed_by}</div>
+                  <div className="text-[13px] text-muted-foreground">
+                    {formatDateTime(v.changed_at)}
+                    {v.version === d.version ? ` · ${v.changed_by}` : ''}
+                  </div>
+                </div>
+                {v.version === d.version ? null : (
+                  <Button variant="ghost" size="sm" onClick={() => setVersion(v.version)}>
+                    Compare
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
+      </aside>
 
       {editing ? <EditFileDialog d={d} onClose={() => setEditing(false)} /> : null}
       {version != null ? <VersionDialog d={d} version={version} onClose={() => setVersion(null)} /> : null}

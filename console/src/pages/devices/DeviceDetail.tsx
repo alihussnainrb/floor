@@ -1,153 +1,356 @@
+import { useQuery } from '@tanstack/react-query'
+import { CheckIcon, EllipsisIcon, SendIcon, SquareTerminalIcon } from 'lucide-react'
 import { useState } from 'react'
+import { usePaneCrumb, usePaneStepper } from '@/lib/crumb'
 import { useDocumentTitle } from '@/lib/media'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CommandsCard, ConfigCard, SendCommandDialog } from '@/components/devices/Control'
-import { ConnectionBar, connectionSummary, HealthTiles, reportedAgo } from '@/components/devices/Health'
+import { deviceOrder } from '@/pages/devices/DevicesFleet'
+import { ConnectionBar, connectionStory, HealthTiles, reportedAgo } from '@/components/devices/Health'
+import { withUnit } from '@/components/devices/typeText'
 import { DevicePositionCard } from '@/components/devices/PositionCards'
 import { DeviceStatusBadge, site } from '@/components/devices/shared'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
-import { ApiError, type Device, errorMessage } from '@/lib/api'
+import { api, ApiError, type ConnectSession, type Device, errorMessage } from '@/lib/api'
 import {
   useApproveDevice,
   useDeleteDevice,
   useDevice,
+  useDeviceCommands,
   useDeviceConnection,
+  useDevices,
   useReleases,
   useRevokeDevice,
   useSendCommand,
   useUpdateDevice,
 } from '@/lib/queries'
 import { paths } from '@/lib/paths'
-import { formatDate, formatWhen } from '@/lib/utils'
+import { cn, formatAgo, formatDate, formatDuration, formatWhen } from '@/lib/utils'
 
 const ROLLOUT_LABEL = { rolling: 'Rolling out', paused: 'Paused', complete: 'Complete', aborted: 'Aborted' } as const
 
-/** Releases for this kind of device in its project, newest first, and which one it runs. */
-function UpdatesCard({ device }: { device: Device }) {
+/** Releases for this kind of device, newest first, and which one it runs. */
+function UpdateHistory({ device }: { device: Device }) {
   const releases = useReleases(true, device.project)
-  const mine = (releases.data ?? [])
-    .filter((r) => r.project === device.project && r.target === device.kind)
-    .slice(0, 6)
+  const mine = (releases.data ?? []).filter((r) => r.project === device.project && r.target === device.kind).slice(0, 5)
   return (
-    <Card aria-labelledby="dd-updates">
-      <CardHeader>
-        <CardTitle id="dd-updates">Update history</CardTitle>
-        <Link to={paths.releases(device.project)} className="text-[14px] font-medium">
-          Releases
-        </Link>
-      </CardHeader>
-      <CardContent>
-        {releases.isPending ? (
-          <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
-        ) : releases.error ? (
-          <p role="alert" className="m-0 text-[14px] text-destructive">
-            {errorMessage(releases.error)}
-          </p>
-        ) : mine.length === 0 ? (
-          <p className="m-0 text-[14px] text-subtle">
-            No releases for {device.kind || 'this kind of device'} yet.
-          </p>
-        ) : (
-          <ul className="m-0 flex list-none flex-col p-0 text-[14px]">
-            {mine.map((r) => (
-              <li key={r.id} className="flex items-center justify-between gap-3 border-t border-divider py-2 first:border-t-0">
-                <div className="min-w-0">
-                  <Link to={paths.release(r.project, r.id)} className="font-mono font-medium">
-                    {r.version}
-                  </Link>{' '}
-                  <span className="text-muted-foreground">
-                    {r.kind} · {formatDate(r.created_at)}
-                  </span>
-                </div>
-                {r.kind === 'firmware' && device.firmware_version === r.version ? (
-                  <Badge tone="success">Installed</Badge>
-                ) : r.rollout ? (
-                  <Badge tone={r.rollout.state === 'paused' || r.rollout.state === 'aborted' ? 'warning' : 'neutral'}>
-                    {ROLLOUT_LABEL[r.rollout.state]}
-                  </Badge>
-                ) : (
-                  <Badge tone="neutral">Not rolled out</Badge>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
+    <section aria-labelledby="dd-updates" className="flex flex-col">
+      <h2 id="dd-updates" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
+        Update history
+      </h2>
+      {releases.isPending ? (
+        <p className="m-0 text-muted-foreground">Loading…</p>
+      ) : mine.length === 0 ? (
+        <p className="m-0 text-subtle">No releases for {device.kind ? <span className="font-mono">{device.kind}</span> : 'this kind of device'} yet.</p>
+      ) : (
+        <dl className="m-0">
+          {mine.map((r) => (
+            <div key={r.id} className="flex min-h-8 items-baseline gap-3 py-1">
+              <dt className="w-[96px] shrink-0">
+                <Link to={paths.release(r.project, r.id)} className="font-mono text-[13px] text-foreground">
+                  {r.version}
+                </Link>
+              </dt>
+              <dd className="m-0 flex min-w-0 items-center gap-2 text-muted-foreground">
+                {formatDate(r.created_at)}
+                {r.kind === 'firmware' && device.firmware_version === r.version ? <Badge tone="success">Running</Badge> : r.rollout?.state === 'rolling' || r.rollout?.state === 'paused' ? <Badge tone="neutral">{ROLLOUT_LABEL[r.rollout.state]}</Badge> : null}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
   )
 }
 
-function DetailsCard({ device }: { device: Device }) {
+/** Edits name, type and site, from the rail's Edit. */
+function EditDetailsDialog({ device, open, onOpenChange }: { device: Device; open: boolean; onOpenChange: (o: boolean) => void }) {
   const update = useUpdateDevice(device.project, device.id)
   const [name, setName] = useState(device.name)
   const [kind, setKind] = useState(device.kind)
   const [siteValue, setSiteValue] = useState(site(device) ?? '')
-  const dirty = name !== device.name || kind !== device.kind || siteValue !== (site(device) ?? '')
-
   return (
-    <Card aria-labelledby="dd-details">
-      <CardHeader>
-        <CardTitle id="dd-details">Details</CardTitle>
-        {dirty ? (
-          <Button
-            size="sm"
-            disabled={update.isPending}
-            onClick={() =>
-              update.mutate({
-                name: name.trim(),
-                kind: kind.trim(),
-                labels: { ...device.labels, site: siteValue.trim() || undefined },
-              })
-            }
-          >
-            {update.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        ) : null}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Edit {device.hardware_id}</DialogTitle>
+          <DialogDescription>The name and site show in the device list and on the map.</DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            const ok = await update
+              .mutateAsync({ name: name.trim(), kind: kind.trim(), labels: { ...device.labels, site: siteValue.trim() || undefined } })
+              .catch(() => null)
+            if (ok) onOpenChange(false)
+          }}
+        >
           <Field label="Name" htmlFor="dd-name">
             <Input id="dd-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional" />
           </Field>
           <Field label="Type" htmlFor="dd-kind">
-            <Input id="dd-kind" value={kind} onChange={(e) => setKind(e.target.value)} placeholder="ESP32 gateway" />
+            <Input id="dd-kind" value={kind} onChange={(e) => setKind(e.target.value)} placeholder="sl-gateway" className="font-mono" />
           </Field>
-        </div>
-        <Field label="Site" htmlFor="dd-site" hint="Shown in the fleet list, e.g. Gulberg III, Lahore.">
-          <Input id="dd-site" value={siteValue} onChange={(e) => setSiteValue(e.target.value)} />
-        </Field>
-        {update.error ? (
-          <p className="m-0 text-[14px] text-destructive">{errorMessage(update.error)}</p>
-        ) : null}
-      </CardContent>
-    </Card>
+          <Field label="Site" htmlFor="dd-site" hint="e.g. Gulberg III, Lahore.">
+            <Input id="dd-site" value={siteValue} onChange={(e) => setSiteValue(e.target.value)} />
+          </Field>
+          {update.error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(update.error)}</p> : null}
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={update.isPending}>
+              {update.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
 
 function ConnectionCard({ slug, id }: { slug: string; id: string }) {
   const history = useDeviceConnection(slug, id)
+  const story = history.data ? connectionStory(history.data) : null
   return (
-    <Card aria-labelledby="dd-uptime" className="gap-2 px-5 py-4">
-      <div className="flex flex-wrap justify-between gap-2">
-        <h2 id="dd-uptime" className="m-0 text-base font-medium text-heading">
-          Connection, last 24 h
-        </h2>
-        {history.data ? <span className="text-[14px] text-subtle">{connectionSummary(history.data)}</span> : null}
+    <Card aria-labelledby="dd-uptime" className="gap-0 p-0">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-divider px-5 py-3.5">
+        <div>
+          <h2 id="dd-uptime" className="m-0 text-[15px] font-medium text-heading">
+            Connection, last 24 h
+          </h2>
+          {story ? <p className="m-0 mt-0.5 text-[13.5px] text-muted-foreground">{story.story}</p> : null}
+        </div>
+        {story ? <Badge tone={story.pct >= 99 ? 'success' : story.pct >= 90 ? 'warning' : 'danger'}>{story.share}</Badge> : null}
       </div>
-      {history.error ? (
-        <p className="m-0 text-[14px] text-destructive">{errorMessage(history.error)}</p>
-      ) : history.data ? (
-        <ConnectionBar history={history.data} />
+      <div className="px-5 pt-4 pb-3.5">
+        {history.error ? (
+          <p className="m-0 text-[14px] text-destructive">{errorMessage(history.error)}</p>
+        ) : history.data ? (
+          <ConnectionBar history={history.data} />
+        ) : (
+          <div className="h-[44px] animate-pulse rounded-md bg-muted" />
+        )}
+      </div>
+    </Card>
+  )
+}
+
+/** The readings its type declares, last 24 h, one sparkline each. */
+function TelemetryPanel({ device }: { device: Device }) {
+  const catalog = useQuery({ queryKey: ['projects', device.project, 'telemetry', 'catalog'], queryFn: () => api.telemetryCatalog(device.project) })
+  const fields = (catalog.data?.fields ?? []).filter((f) => !device.kind || f.types.includes(device.kind)).slice(0, 4)
+  return (
+    <Card aria-labelledby="dd-tel" className="gap-0 p-0">
+      <div className="flex items-center justify-between border-b border-divider px-5 py-3.5">
+        <h2 id="dd-tel" className="m-0 text-[15px] font-medium text-heading">
+          Telemetry
+        </h2>
+        <Link to={`${paths.telemetry(device.project)}?group=device${device.kind ? `&type=${encodeURIComponent(device.kind)}` : ""}`} className="text-[13.5px] text-muted-foreground no-underline hover:text-ink">
+          All readings
+        </Link>
+      </div>
+      {catalog.isPending ? (
+        <div className="m-5 h-24 animate-pulse rounded-md bg-muted" />
+      ) : fields.length === 0 ? (
+        <p className="m-0 px-5 py-4 text-[14px] text-subtle">
+          {device.kind ? (
+            <>
+              The <span className="font-mono">{device.kind}</span> type declares no readings yet.{' '}
+              <Link to={paths.types(device.project)}>Add them to the type</Link>.
+            </>
+          ) : (
+            'Give it a type to see its readings here.'
+          )}
+        </p>
       ) : (
-        <p className="m-0 text-[14px] text-muted-foreground">Loading…</p>
+        <ul className="m-0 list-none p-0">
+          {fields.map((f) => (
+            <Reading key={f.name} device={device} field={f.name} />
+          ))}
+        </ul>
       )}
     </Card>
+  )
+}
+
+function Reading({ device, field }: { device: Device; field: string }) {
+  const q = useQuery({
+    queryKey: ['projects', device.project, 'telemetry', 'device', device.hardware_id, field],
+    queryFn: () => api.telemetryQuery(device.project, { field, agg: 'avg', devices: [device.hardware_id], range: '24h' }),
+    refetchInterval: 60_000,
+  })
+  const points = q.data?.groups[0]?.points ?? []
+  const last = points.length ? points[points.length - 1][1] : null
+  return (
+    <li className="flex items-center gap-4 border-t border-divider px-5 py-3 first:border-t-0">
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13.5px] text-muted-foreground">{field.replace(/_/g, ' ')}</div>
+        <div className="font-medium text-ink tabular-nums">{last === null ? (q.isPending ? '…' : 'No readings') : withUnit(last, q.data?.unit)}</div>
+      </div>
+      <Sparkline points={points} />
+    </li>
+  )
+}
+
+function Sparkline({ points }: { points: [number, number][] }) {
+  if (points.length < 2) return null
+  const w = 132
+  const h = 34
+  const xs = points.map((p) => p[0])
+  const ys = points.map((p) => p[1])
+  const x0 = Math.min(...xs)
+  const x1 = Math.max(...xs)
+  const y0 = Math.min(...ys)
+  const y1 = Math.max(...ys)
+  const d = points
+    .map((p, i) => `${i ? 'L' : 'M'}${(((p[0] - x0) / (x1 - x0 || 1)) * w).toFixed(1)},${(h - 3 - ((p[1] - y0) / (y1 - y0 || 1)) * (h - 6)).toFixed(1)}`)
+    .join(' ')
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" className="shrink-0">
+      <path d={d} fill="none" stroke="var(--brand)" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+interface Happening {
+  at: string
+  dot: string
+  text: string
+  sub?: string
+}
+
+/** What happened to it lately: drops, commands, joining. */
+function EventsPanel({ device }: { device: Device }) {
+  const history = useDeviceConnection(device.project, device.id)
+  const commands = useDeviceCommands(device.project, device.hardware_id)
+  const start = history.data ? new Date(history.data.from).getTime() : 0
+  const list: Happening[] = []
+  for (const s of history.data?.segments ?? []) {
+    if (s.online || new Date(s.from).getTime() <= start) continue
+    const ongoing = new Date(s.to).getTime() >= new Date(history.data!.to).getTime() - 60_000
+    list.push({
+      at: s.from,
+      dot: 'var(--warning)',
+      text: ongoing ? 'Went offline' : `Dropped off, back ${formatDuration(Math.round((new Date(s.to).getTime() - new Date(s.from).getTime()) / 1000))} later`,
+      sub: s.reason ?? undefined,
+    })
+  }
+  for (const c of commands.data ?? []) {
+    list.push({
+      at: c.sent_at,
+      dot: c.status === 'acked' ? 'var(--success)' : c.status === 'sent' ? 'var(--info)' : 'var(--destructive)',
+      text: `${c.sent_by.split('@')[0]} sent ${c.name}`,
+      sub: c.error ?? { sent: 'waiting for an answer', acked: 'answered', failed: 'failed', timed_out: 'no answer in time' }[c.status],
+    })
+  }
+  if (device.approved_at) list.push({ at: device.approved_at, dot: 'var(--faint)', text: `Let in${device.approved_by ? ` by ${device.approved_by.split('@')[0]}` : ''}` })
+  list.sort((a, b) => b.at.localeCompare(a.at))
+  return (
+    <Card aria-labelledby="dd-events" className="gap-0 p-0">
+      <div className="flex items-center justify-between border-b border-divider px-5 py-3.5">
+        <h2 id="dd-events" className="m-0 text-[15px] font-medium text-heading">
+          Recent events
+        </h2>
+        <Link to={`${paths.logs(device.project)}?q=${encodeURIComponent(device.hardware_id)}`} className="text-[13.5px] text-muted-foreground no-underline hover:text-ink">
+          Logs
+        </Link>
+      </div>
+      {list.length === 0 ? (
+        <p className="m-0 px-5 py-4 text-[14px] text-subtle">{history.isPending ? 'Loading…' : 'Nothing in the last day.'}</p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-4 px-5 py-4">
+          {list.slice(0, 5).map((e, i) => (
+            <li key={i} className="flex gap-3">
+              <span aria-hidden="true" className="mt-[7px] size-2 shrink-0 rounded-full" style={{ background: e.dot }} />
+              <div className="min-w-0">
+                <div className="truncate text-heading">{e.text}</div>
+                <div className="truncate text-[13px] text-muted-foreground">
+                  {formatWhen(e.at)}
+                  {e.sub ? ` · ${e.sub}` : ''}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+function bytes(n: number) {
+  return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
+}
+
+function sessionLine(c: ConnectSession) {
+  if (!c.ended_at) return c.connected_at ? 'Open now' : 'Ringing'
+  if (!c.connected_at) return c.end_reason ? c.end_reason[0].toUpperCase() + c.end_reason.slice(1) : 'Never connected'
+  const secs = Math.round((new Date(c.ended_at).getTime() - new Date(c.connected_at).getTime()) / 1000)
+  return `${formatDuration(Math.max(secs, 1))} · ${c.end_reason ?? 'ended'} · ${bytes(c.bytes_in)} in, ${bytes(c.bytes_out)} out`
+}
+
+/** Floor Connect sessions on this device, as audit rows: who, when, how long, how it ended. */
+function SessionsCard({ device }: { device: Device }) {
+  const sessions = useQuery({
+    queryKey: ['connect-sessions', device.project, device.hardware_id],
+    queryFn: () => api.connectSessions(device.project, device.hardware_id),
+    refetchInterval: 15_000,
+  })
+  return (
+    <Card aria-labelledby="dd-sessions" className="gap-0 p-0">
+      <div className="flex items-center justify-between border-b border-divider px-5 py-3.5">
+        <h2 id="dd-sessions" className="m-0 text-[15px] font-medium text-heading">
+          Terminal sessions
+        </h2>
+        <span className="text-[13.5px] text-muted-foreground">Floor Connect</span>
+      </div>
+      {sessions.error ? (
+        <p className="m-0 px-5 py-4 text-[14px] text-destructive">{errorMessage(sessions.error)}</p>
+      ) : !sessions.data?.length ? (
+        <p className="m-0 px-5 py-4 text-[14px] text-subtle">
+          {sessions.isPending ? 'Loading…' : (
+            <>
+              Nobody has opened a shell on it yet. Use Connect above, or <span className="font-mono text-[13px]">floor connect {device.project}/{device.hardware_id}</span>.
+            </>
+          )}
+        </p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col divide-y divide-divider p-0">
+          {sessions.data.slice(0, 6).map((c) => (
+            <li key={c.id} className="flex items-center gap-3 px-5 py-3">
+              <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                <SquareTerminalIcon className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-heading">
+                  {c.actor.split('@')[0]} opened a shell
+                </div>
+                <div className="truncate text-[13px] text-muted-foreground">{sessionLine(c)}</div>
+              </div>
+              <span className="shrink-0 text-[13px] text-muted-foreground">{formatWhen(c.started_at)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+function RailRow({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
+  return (
+    <div className="flex min-h-8 items-baseline gap-3 py-1">
+      <dt className="w-[96px] shrink-0 text-muted-foreground">{label}</dt>
+      <dd className={cn('m-0 min-w-0 truncate text-foreground', mono && 'font-mono text-[13px]')}>{children}</dd>
+    </div>
   )
 }
 
@@ -162,8 +365,18 @@ export function DeviceDetail() {
   const [deleting, setDeleting] = useState(false)
   const [commanding, setCommanding] = useState(false)
   const [rebooting, setRebooting] = useState(false)
+  const [editing, setEditing] = useState(false)
   const command = useSendCommand(device.data?.project ?? '', device.data?.hardware_id ?? '')
   useDocumentTitle(device.data?.hardware_id ?? 'Device')
+  usePaneCrumb(device.data?.hardware_id)
+  const siblings = useDevices(true, slug)
+  const list = (siblings.data ?? []).filter((x) => x.status !== 'pending').sort(deviceOrder)
+  const at = list.findIndex((x) => x.id === id)
+  usePaneStepper(
+    at < 0
+      ? undefined
+      : { index: at + 1, total: list.length, prev: at > 0 ? paths.device(slug, list[at - 1].id) : undefined, next: at < list.length - 1 ? paths.device(slug, list[at + 1].id) : undefined },
+  )
 
   if (device.isPending) return <p className="text-muted-foreground">Loading device…</p>
   // A device from another project isn't one of this project's pages.
@@ -186,162 +399,181 @@ export function DeviceDetail() {
   const error = approve.error
 
   return (
-    <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-3.5">
-          <div>
+    <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="m-0 text-[24px] font-semibold tracking-[-0.022em]">{d.hardware_id}</h1>
               <DeviceStatusBadge device={d} detail />
             </div>
             <div className="mt-1 text-muted-foreground">
               {[d.name, site(d)].filter(Boolean).join(' · ') || 'No name or site yet'}
-              <span className="ml-2 font-mono text-[12px] text-faint">
-                {d.project}/{d.hardware_id}/#
-              </span>
+              <span className="ml-2 font-mono text-[12.5px] text-faint">{d.mqtt_topics}</span>
             </div>
           </div>
-          {/* Its properties as chips, the way the design lays out an item. */}
-          <dl className="m-0 flex flex-wrap gap-x-6 gap-y-3">
-            {[
-              { label: 'Type', value: d.kind || 'None', dot: 'var(--info)' },
-              { label: 'Firmware', value: d.firmware_version ?? 'Unknown', dot: 'var(--violet)' },
-              { label: 'Last seen', value: d.online ? 'Now' : d.last_seen_at ? formatWhen(d.last_seen_at) : 'Never', dot: d.online ? 'var(--success)' : 'var(--faint)' },
-              { label: 'Joined', value: formatDate(d.claimed_at), dot: 'var(--faint)' },
-            ].map((p) => (
-              <div key={p.label} className="flex flex-col gap-1.5">
-                <dt className="text-[12px] text-muted-foreground">{p.label}</dt>
-                <dd className="m-0 flex h-7 items-center gap-2 rounded-full border border-border bg-[color-mix(in_oklab,var(--ink)_2%,transparent)] px-2.5 text-[13px] whitespace-nowrap text-foreground">
-                  <span aria-hidden="true" className="size-[7px] rounded-full" style={{ background: p.dot }} />
-                  {p.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-        <div className="flex flex-wrap gap-2.5">
-          {d.status !== 'revoked' ? (
-            <Button variant="danger-outline" onClick={() => setRevoking(true)}>
-              {d.status === 'pending' ? 'Reject' : 'Revoke'}
-            </Button>
-          ) : null}
-          {d.status === 'pending' ? (
-            <Button onClick={() => approve.mutate(d)} disabled={approve.isPending}>
-              {approve.isPending ? 'Letting in…' : 'Let in'}
-            </Button>
-          ) : null}
-          {d.status === 'active' ? (
-            <>
+          <div className="flex flex-wrap items-center gap-2">
+            {d.status === 'active' ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label="More actions">
+                    <EllipsisIcon />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem disabled={!d.online} onSelect={() => setRebooting(true)}>
+                    Reboot
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(`floor connect ${d.project}/${d.hardware_id}`)}>
+                    Copy CLI command
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setEditing(true)}>Edit details</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setRevoking(true)} className="text-destructive">
+                    Revoke
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            {d.status === 'pending' ? (
+              <>
+                <Button variant="danger-outline" onClick={() => setRevoking(true)}>
+                  Reject
+                </Button>
+                <Button onClick={() => approve.mutate(d)} disabled={approve.isPending}>
+                  <CheckIcon />
+                  {approve.isPending ? 'Letting in…' : 'Let in'}
+                </Button>
+              </>
+            ) : null}
+            {d.status === 'active' ? (
               <Button
                 variant="secondary"
                 disabled={!d.online}
-                aria-describedby={d.online ? undefined : 'dd-offline'}
-                onClick={() => setRebooting(true)}
+                title={d.online ? 'Open a shell on it through Floor Connect' : 'It answers once it’s online'}
+                onClick={() => navigate(paths.deviceConnect(d.project, d.id))}
               >
-                Reboot
+                <SquareTerminalIcon />
+                Connect
               </Button>
-              <Button
-                disabled={!d.online}
-                aria-describedby={d.online ? undefined : 'dd-offline'}
-                onClick={() => setCommanding(true)}
-              >
+            ) : null}
+            {d.status === 'active' ? (
+              <Button disabled={!d.online} title={d.online ? undefined : 'Commands need it connected'} onClick={() => setCommanding(true)}>
+                <SendIcon />
                 Send command
               </Button>
-            </>
-          ) : null}
-        </div>
-      </div>
-      {d.status === 'active' && !d.online ? (
-        <p id="dd-offline" className="-mt-3 m-0 text-right text-[14px] text-muted-foreground">
-          The device is offline{d.last_seen_at ? ` (last seen ${formatWhen(d.last_seen_at)})` : ''}; commands need it connected.
-        </p>
-      ) : null}
-      {d.status === 'pending' && !d.claim_code_registered ? (
-        <Alert tone="warning">
-          <p className="m-0">
-            <strong>Its claim code isn't one you registered.</strong> Let it in only if this
-            fingerprint matches the one on the device's label or console:{' '}
-            <span className="font-mono break-all">{d.key_fingerprint}</span>
-          </p>
-        </Alert>
-      ) : null}
-      {error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(error)}</p> : null}
-
-      {d.status === 'active' ? (
-        <>
-          <div className="-mb-2 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="m-0 text-base font-medium text-heading">Health</h2>
-            <span className="text-[14px] text-subtle">{reportedAgo(d)}</span>
+            ) : null}
           </div>
-          <HealthTiles device={d} />
-          <ConnectionCard slug={d.project} id={d.id} />
-        </>
-      ) : null}
-
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(460px,100%),1fr))] gap-4">
-        <Card aria-labelledby="dd-ident">
-          <CardHeader>
-            <CardTitle id="dd-ident">Identity</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl className="m-0 grid grid-cols-[140px_1fr] gap-x-3 gap-y-2 text-[14px]">
-              <dt className="text-muted-foreground">Device ID</dt>
-              <dd className="m-0 font-mono break-all">{d.id}</dd>
-              <dt className="text-muted-foreground">Key fingerprint</dt>
-              <dd className="m-0 font-mono break-all">{d.key_fingerprint} (P-256)</dd>
-              <dt className="text-muted-foreground">Token</dt>
-              <dd className="m-0">
-                {d.status !== 'active'
-                  ? "Can't get tokens"
-                  : d.last_token_at
-                    ? `Renews hourly · last issued ${formatWhen(d.last_token_at)} · ${d.token_count} issued`
-                    : 'Not requested yet'}
-              </dd>
-              <dt className="text-muted-foreground">Allowed topics</dt>
-              <dd className="m-0 font-mono">{d.mqtt_topics}</dd>
-              <dt className="text-muted-foreground">Video path</dt>
-              <dd className="m-0 font-mono">
-                {d.project}/{d.hardware_id}
-              </dd>
-              <dt className="text-muted-foreground">Firmware</dt>
-              <dd className="m-0 font-mono">{d.firmware_version ?? '—'}</dd>
-              <dt className="text-muted-foreground">Claimed</dt>
-              <dd className="m-0">
-                {formatDate(d.claimed_at)}
-                {d.claim_code_hint
-                  ? ` with code ${d.claim_code_hint} (${d.claim_code_registered ? 'pre-registered' : 'not registered'})`
-                  : ''}
-                {d.approved_by ? `, approved by ${d.approved_by}` : ''}
-              </dd>
-            </dl>
-          </CardContent>
-        </Card>
-
-        <DetailsCard key={`${d.name}|${d.kind}|${site(d)}`} device={d} />
-        <DevicePositionCard device={d} />
+        </div>
+        {d.status === 'pending' && !d.claim_code_registered ? (
+          <Alert tone="warning">
+            <p className="m-0">
+              <strong>Its claim code isn't one you registered.</strong> Let it in only if this fingerprint matches the one on the device's label or console:{' '}
+              <span className="font-mono break-all">{d.key_fingerprint}</span>
+            </p>
+          </Alert>
+        ) : null}
+        {error ? <p className="m-0 text-[14px] text-destructive">{errorMessage(error)}</p> : null}
 
         {d.status === 'active' ? (
           <>
-            <ConfigCard device={d} />
-            <CommandsCard device={d} />
+            <section aria-labelledby="dd-health" className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 id="dd-health" className="m-0 text-[15px] font-medium text-heading">
+                  Health
+                </h2>
+                <span className="text-[13.5px] text-muted-foreground">{reportedAgo(d).replace(/^r/, 'R')}</span>
+              </div>
+              <HealthTiles device={d} />
+            </section>
+            <ConnectionCard slug={d.project} id={d.id} />
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-4">
+              <TelemetryPanel device={d} />
+              <EventsPanel device={d} />
+            </div>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-4">
+              <ConfigCard device={d} />
+              <CommandsCard device={d} />
+            </div>
+            <SessionsCard device={d} />
           </>
         ) : null}
-        <UpdatesCard device={d} />
+        <DevicePositionCard device={d} />
       </div>
 
-      <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
-        <div className="flex-[1_1_300px]">
-          <h2 className="m-0 text-base font-medium">Delete this device</h2>
-          <p className="m-0 mt-0.5 text-subtle">
-            Removes it from Floor. If it still has its key it can claim again and land in the
-            approval queue.
-          </p>
-        </div>
-        <Button variant="danger-outline" onClick={() => setDeleting(true)}>
-          Delete device
-        </Button>
-      </Card>
+      <aside aria-label="About this device" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <section aria-labelledby="dd-details" className="flex flex-col">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h2 id="dd-details" className="m-0 text-[12px] font-medium text-faint">
+              Details
+            </h2>
+            <button type="button" onClick={() => setEditing(true)} className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-muted-foreground hover:text-ink">
+              Edit
+            </button>
+          </div>
+          <dl className="m-0">
+            <RailRow label="Type" mono>
+              {d.kind || <span className="font-sans text-faint">None</span>}
+            </RailRow>
+            <RailRow label="Firmware">{d.firmware_version ?? <span className="text-faint">Unknown</span>}</RailRow>
+            <RailRow label="Site">{site(d) ?? <span className="text-faint">None</span>}</RailRow>
+            {d.name ? <RailRow label="Name">{d.name}</RailRow> : null}
+            <RailRow label="Last seen">{d.online ? 'Now' : d.last_seen_at ? formatAgo(d.last_seen_at) : 'Never'}</RailRow>
+            <RailRow label="Joined">{formatDate(d.claimed_at)}</RailRow>
+            {d.claim_code_hint ? (
+              <RailRow label="Claimed">
+                with <span className="font-mono text-[13px]">{d.claim_code_hint}</span>
+                {d.claim_code_registered ? '' : ' (not registered)'}
+              </RailRow>
+            ) : null}
+          </dl>
+        </section>
 
+        <section aria-labelledby="dd-ident" className="flex flex-col">
+          <h2 id="dd-ident" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
+            Identity
+          </h2>
+          <dl className="m-0">
+            <RailRow label="Device ID" mono>
+              <span title={d.id}>{d.id}</span>
+            </RailRow>
+            <RailRow label="Key" mono>
+              <span title={`${d.key_fingerprint} (P-256)`}>{d.key_fingerprint}</span>
+            </RailRow>
+            <RailRow label="Token">
+              {d.status !== 'active' ? "Can't get tokens" : d.last_token_at ? `Renews hourly · ${d.token_count} issued` : 'Not requested yet'}
+            </RailRow>
+            <RailRow label="Topics" mono>
+              {d.mqtt_topics}
+            </RailRow>
+            <RailRow label="Video path" mono>
+              {d.project}/{d.hardware_id}
+            </RailRow>
+          </dl>
+        </section>
+
+        <UpdateHistory device={d} />
+
+        <section aria-labelledby="dd-danger" className="flex flex-col gap-2">
+          <h2 id="dd-danger" className="m-0 text-[12px] font-medium text-faint">
+            Danger zone
+          </h2>
+          <p className="m-0 text-muted-foreground">
+            {d.status === 'revoked' ? 'Deleting removes its record.' : 'Revoking stops it connecting at once. Deleting removes its record.'}
+          </p>
+          <div className="mt-1 flex gap-2">
+            {d.status === 'active' ? (
+              <Button size="sm" variant="danger-outline" onClick={() => setRevoking(true)}>
+                Revoke
+              </Button>
+            ) : null}
+            <Button size="sm" variant="ghost" onClick={() => setDeleting(true)}>
+              Delete
+            </Button>
+          </div>
+        </section>
+      </aside>
+
+      <EditDetailsDialog key={`${d.name}|${d.kind}|${site(d)}|${editing}`} device={d} open={editing} onOpenChange={setEditing} />
       <ConfirmDialog
         open={revoking}
         onOpenChange={setRevoking}
@@ -363,7 +595,7 @@ export function DeviceDetail() {
         open={deleting}
         onOpenChange={setDeleting}
         title={`Delete ${d.hardware_id}?`}
-        description="The device record is removed. This can't be undone."
+        description="The device record is removed. If it still has its key it can claim again and land in the approval queue. This can't be undone."
         confirmLabel="Delete device"
         typeToConfirm={d.hardware_id}
         onConfirm={async () => {
@@ -371,6 +603,6 @@ export function DeviceDetail() {
           navigate(paths.devices(d.project), { replace: true })
         }}
       />
-    </>
+    </div>
   )
 }

@@ -107,7 +107,8 @@ pub fn operator_router(state: IdentityState) -> Router {
         .merge(crate::feature_requests::operator_router(state.clone()))
         .merge(crate::limiter::operator_router(state.clone()))
         .merge(crate::team::router(state.clone()))
-        .merge(crate::cli_login::router(state))
+        .merge(crate::cli_login::router(state.clone()))
+        .merge(crate::ai_tools::router(state))
 }
 
 // --- personal access tokens -----------------------------------------------------------------
