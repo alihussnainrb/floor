@@ -1,0 +1,484 @@
+.f-pricing {
+  padding-top: var(--bar);
+  --rim: color-mix(in srgb, var(--line) 85%, var(--soft));
+  --blue: #2e65ef;
+  --panel-space: clamp(24px, 2.5vw, 38px);
+}
+.f-price-intro {
+  text-align: center;
+  padding-block: clamp(60px, 6vw, 104px) clamp(40px, 4vw, 70px);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.f-price-intro .f-signals {
+  top: 50%;
+  left: -7%;
+  z-index: -1;
+  transform: translateY(-50%);
+}
+.f-price-intro .f-signals + .f-signals {
+  left: auto;
+  right: -7%;
+  transform: translateY(-50%) scale(-1);
+}
+.f-price-intro .f-wrap > span {
+  color: var(--floor-accent);
+  font-size: 14px;
+  font-weight: 520;
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+}
+.f-price-intro .f-wrap > span:before {
+  content: '';
+  background: var(--floor-accent);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 5px #568ef51a,
+    0 0 14px #367fff77;
+}
+.f-price-intro h1 {
+  font-size: clamp(48px, 5.45vw, 84px);
+  margin-block: 18px 22px;
+  letter-spacing: -0.06em;
+}
+.f-price-intro p {
+  max-width: 29em;
+  margin-inline: auto;
+  text-wrap: balance;
+  font-size: clamp(17px, 1.4vw, 20px);
+  color: var(--soft);
+  line-height: 1.55;
+}
+.f-price-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(15px, 1.6vw, 24px);
+}
+.f-price-grid article,
+.f-estimate-grid {
+  background: linear-gradient(140deg, var(--card), color-mix(in srgb, var(--card) 32%, var(--paper)));
+  border-radius: 20px;
+  border: 1px solid var(--rim);
+  box-shadow:
+    inset 0 1px #ffffff0d,
+    0 15px 44px -34px #08102b55;
+}
+.f-price-grid article {
+  padding: var(--panel-space);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.25s;
+}
+.f-price-grid article:nth-child(2) {
+  background:
+    radial-gradient(ellipse 100% 85% at 95% 0%, #427dff1a, transparent),
+    linear-gradient(150deg, var(--card), var(--paper));
+  border-color: color-mix(in srgb, var(--rim), var(--floor-accent) 42%);
+  box-shadow:
+    inset 0 1px #a1cbff38,
+    0 8px 44px -21px #306fea45;
+}
+.f-price-grid article:is(:hover, :focus-within) {
+  border-color: color-mix(in srgb, var(--rim), var(--floor-accent) 75%);
+}
+.f-price-grid .f-hardware {
+  z-index: -1;
+  position: absolute;
+  top: 0;
+  right: -14%;
+  width: 76%;
+  aspect-ratio: 1.75;
+  mask-image: linear-gradient(90deg, transparent, #000 28%);
+}
+.f-price-grid .f-hardware img {
+  width: 43%;
+}
+.f-price-grid article:is(:hover, :focus-within) img {
+  transform: translateY(-6px) rotate(-3deg);
+}
+.f-price-grid article:is(:hover, :focus-within) .f-signal {
+  animation: f-pulse 2s linear infinite;
+}
+.f-price-grid h2 {
+  font-size: clamp(21px, 1.8vw, 27px);
+  font-weight: 550;
+  letter-spacing: -0.04em;
+  margin-top: 0.3em;
+  margin-bottom: clamp(40px, 4vw, 65px);
+}
+.f-price-value {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: clamp(38px, 3.44vw, 52px);
+  line-height: 1.1;
+  font-weight: 545;
+  letter-spacing: -0.055em;
+}
+.f-price-value span {
+  color: var(--soft);
+  font-size: 15px;
+  font-weight: 440;
+  letter-spacing: -0.01em;
+}
+.f-price-value + p {
+  font-size: 16px;
+  color: var(--soft);
+  line-height: 1.55;
+  margin: 16px 0 32px;
+  text-wrap: pretty;
+}
+.f-price-grid .f-btn {
+  margin-top: auto;
+  min-height: 44px;
+}
+.f-price-note {
+  text-align: center;
+  color: var(--soft);
+  font-size: 14px;
+  margin-top: 24px;
+}
+.f-estimator {
+  padding: clamp(65px, 6.5vw, 102px) 0;
+  border-bottom: 1px solid var(--line);
+}
+.f-estimate-grid {
+  margin-top: clamp(32px, 3.5vw, 50px);
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  overflow: hidden;
+}
+.f-usage,
+.f-estimate-total {
+  padding: clamp(30px, 3.7vw, 54px);
+}
+.f-estimate-total {
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse 95% 98% at 100% 0%, #357bff1a, transparent), var(--paper);
+}
+.f-samples,
+.f-usage label,
+.f-estimate-total dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.f-samples {
+  justify-content: start;
+  margin-bottom: 32px;
+}
+.f-samples button {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--soft);
+}
+.f-samples button:hover,
+.f-samples button[aria-pressed='true'] {
+  color: var(--floor-accent);
+  background: #5481ec14;
+  border-color: #608bf666;
+}
+.f-samples button:last-child {
+  margin-left: auto;
+  padding: 10px;
+  border-color: transparent;
+}
+.f-usage label {
+  color: var(--ink);
+  font-weight: 510;
+}
+.f-usage-field + .f-usage-field {
+  margin-top: 21px;
+}
+.f-usage-field span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 8px;
+  background: var(--paper);
+  padding-inline: 12px;
+  white-space: nowrap;
+  gap: 8px;
+  border: 1px solid var(--rim);
+  color: var(--soft);
+  font-size: 14px;
+}
+.f-usage-field input[type='number'] {
+  font: 15px var(--font-mono);
+  width: 6.5ch;
+  padding-block: 9px;
+  color: var(--ink);
+  appearance: textfield;
+}
+.f-usage-field input::-webkit-inner-spin-button,
+.f-usage-field input::-webkit-outer-spin-button {
+  appearance: none;
+}
+.f-usage-field input[type='range'] {
+  display: block;
+  appearance: none;
+  cursor: pointer;
+  height: 32px;
+  width: 100%;
+  margin-top: 9px;
+  background: linear-gradient(90deg, var(--blue), #6398ff) left center no-repeat;
+}
+.f-usage-field input::-webkit-slider-runnable-track {
+  height: 4px;
+  background-color: color-mix(in srgb, var(--soft) 22%, transparent);
+  border-radius: 10px;
+}
+.f-usage-field input::-moz-range-track {
+  height: 4px;
+  background-color: color-mix(in srgb, var(--soft) 22%, transparent);
+  border-radius: 10px;
+}
+.f-usage-field input::-webkit-slider-thumb {
+  appearance: none;
+  margin-top: -7px;
+  width: 18px;
+  height: 18px;
+  background: white;
+  border: 4px solid var(--blue);
+  box-shadow: 0 1px 12px #357bff6e;
+  border-radius: 50%;
+}
+.f-usage-field input::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  background: white;
+  border: 4px solid var(--blue);
+  border-radius: 50%;
+}
+.f-usage p,
+.f-always span {
+  font-size: 14px;
+  color: var(--soft);
+}
+.f-usage .f-always {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.f-always input {
+  margin-left: auto;
+  appearance: none;
+  width: 42px;
+  height: 24px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--soft) 65%, var(--line));
+  padding: 3px;
+  cursor: pointer;
+}
+.f-always input::before {
+  display: block;
+  content: '';
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 0.2s;
+}
+.f-always input:checked {
+  background-color: var(--blue);
+}
+.f-always input:checked::before {
+  transform: translateX(18px);
+}
+.f-estimate-total h3 {
+  font-weight: 510;
+  color: var(--soft);
+}
+.f-estimate-total output {
+  font-size: clamp(36px, 3.65vw, 56px);
+  font-weight: 540;
+  margin-top: 8px;
+  line-height: 1.2;
+  letter-spacing: -0.05em;
+  overflow-wrap: anywhere;
+}
+.f-estimate-total dl {
+  margin-block: 28px 32px;
+}
+.f-estimate-total dl > div {
+  padding-block: 13px;
+  border-top: 1px solid var(--line);
+}
+.f-estimate-total dd {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.f-estimate-total dt span:before {
+  content: '· ';
+}
+.f-estimate-total dt span {
+  color: var(--soft);
+  font-size: 14px;
+}
+.f-estimate-total .f-btn {
+  margin-top: auto;
+}
+.f-pricing details p {
+  scroll-margin-top: calc(var(--bar) + 110px);
+}
+.f-pricing .f-faq .f-link {
+  margin-top: 24px;
+}
+@media (max-width: 1000px) {
+  .f-price-grid .f-hardware {
+    right: -17%;
+    top: -4px;
+  }
+  .f-price-grid .f-hardware img {
+    width: 39%;
+  }
+  .f-price-value {
+    gap: 6px;
+  }
+  .f-price-value span,
+  .f-price-note {
+    font-size: 13px;
+  }
+  .f-price-value + p {
+    font-size: 15px;
+  }
+  .f-estimate-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (min-width: 851px) and (max-width: 910px) {
+  .f-price-grid article {
+    padding: 20px;
+  }
+  .f-price-value {
+    font-size: 34px;
+  }
+}
+@media (max-width: 850px) {
+  .f-price-grid,
+  .f-estimate-grid {
+    grid-template-columns: 1fr;
+  }
+  .f-price-grid article {
+    padding: 28px;
+  }
+  .f-price-grid h2 {
+    font-size: 24px;
+    margin: 0 0 23px;
+  }
+  .f-price-grid .f-hardware {
+    width: 268px;
+    right: -58px;
+    top: -8px;
+  }
+  .f-price-value + p {
+    margin: 14px 0 24px;
+  }
+  .f-estimate-total {
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  .f-price-intro .f-signals {
+    width: 45vw;
+    left: -21%;
+  }
+  .f-price-intro .f-signals + .f-signals {
+    right: -21%;
+  }
+  .f-price-intro h1 {
+    max-width: 10em;
+    margin-inline: auto;
+  }
+}
+@media (max-width: 580px) {
+  .f-price-intro .f-signals {
+    top: 28%;
+    width: 65vw;
+    left: -30%;
+  }
+  .f-price-intro .f-signals + .f-signals {
+    right: -30%;
+  }
+  .f-price-intro h1 {
+    max-width: 6em;
+  }
+  .f-price-grid article,
+  .f-usage,
+  .f-estimate-total {
+    padding: 23px;
+  }
+  .f-price-grid .f-hardware {
+    width: 205px;
+    right: -40px;
+    top: -10px;
+  }
+  .f-usage label {
+    font-size: 15px;
+  }
+  .f-usage-field span {
+    font-size: 13px;
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .f-usage-field input[type='number'] {
+    width: 5ch;
+  }
+  .f-samples {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .f-samples button {
+    font-size: 13px;
+    padding: 7px 9px;
+  }
+  .f-samples button:last-child {
+    padding: 6px;
+  }
+  .f-estimate-total dt span:before {
+    content: none;
+  }
+  .f-estimate-total dt span {
+    display: block;
+  }
+}
+@media (max-width: 380px) {
+  .f-estimate-total output {
+    font-size: 30px;
+  }
+  .f-samples button {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+  .f-price-grid .f-hardware {
+    width: 172px;
+  }
+  .f-price-grid h2 {
+    font-size: 21px;
+  }
+}
+
+@media (forced-colors: active) {
+  .f-always input,
+  .f-usage-field input[type='range'] {
+    appearance: auto;
+  }
+  .f-always input::before {
+    display: none;
+  }
+}

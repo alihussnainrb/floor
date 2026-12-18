@@ -10,7 +10,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   return [
     { url: siteUrl, changeFrequency: 'weekly', priority: 1 },
     ...posts.map(({ slug }) => ({ url: siteUrl + '/blog/' + slug })),
-    ...['/blog', '/early-access', '/changelog', '/feedback'].map((path) => ({ url: siteUrl + path })),
+    ...['/pricing', '/blog', '/early-access', '/changelog', '/feedback'].map((path) => ({ url: siteUrl + path })),
     ...source.getPages().map((page) => ({
       url: `${siteUrl}${page.url}`,
       changeFrequency: 'weekly' as const,

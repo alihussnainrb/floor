@@ -15,6 +15,7 @@ const links = {
   Floor: [
     ['Get started', START],
     ['Sign in', SIGN_IN],
+    ['Pricing', '/pricing'],
     ['Blog', '/blog'],
     ['Changelog', '/changelog'],
     ['Request a feature', '/feedback'],

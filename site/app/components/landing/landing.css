@@ -205,6 +205,7 @@ a:hover > .f-link svg {
   gap: 4px;
   padding-block: 12px;
 }
+.f-bar nav > a[aria-current='page'],
 .f-bar nav > a:hover,
 .f-login:hover {
   color: var(--floor-accent);
@@ -664,7 +665,7 @@ a:hover > .f-link svg {
   margin-left: auto;
 }
 
-:is(.f-platform, .f-dev, .f-host, .f-faq, .f-stories, .f-news) .f-h2 em,
+:is(.f-platform, .f-dev, .f-host, .f-faq, .f-stories, .f-news, .f-pricing, .f-rates) .f-h2 em,
 .f-invite .f-h2 em {
   background: linear-gradient(165deg, color-mix(in srgb, var(--ink) 80%, var(--soft)) 4%, var(--soft) 85%);
   color: transparent;

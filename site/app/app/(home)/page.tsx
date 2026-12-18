@@ -2,6 +2,7 @@ import { LatestPosts } from '@/components/landing/blog';
 import { CompanyStories } from '@/components/landing/company-stories';
 import type { Metadata } from 'next';
 import { Hero, Hosting, Questions, Invite } from '@/components/landing/sections';
+import { PricingSummary } from '@/components/landing/pricing';
 import { Platform } from '@/components/landing/platform';
 import { Developer } from '@/components/landing/install';
 import { ToolLogos } from '@/components/landing/tool-logos';
@@ -51,6 +52,7 @@ export default function Landing() {
         <CompanyStories />
         <Developer />
         <Hosting />
+        <PricingSummary />
         <LatestPosts />
         <Questions />
         <Invite />

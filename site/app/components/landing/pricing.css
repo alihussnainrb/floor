@@ -1,0 +1,116 @@
+.f-signals {
+  position: absolute;
+  width: min(43vw, 800px);
+  pointer-events: none;
+  stroke: var(--floor-accent);
+  stroke-width: 0.75;
+  mask-image: linear-gradient(90deg, #000 10%, transparent 93%);
+  opacity: 0.64;
+}
+.f-signals .f-signal {
+  stroke: var(--floor-accent);
+  stroke-width: 2;
+  animation: f-pulse 4.5s ease-in-out infinite reverse;
+}
+.f-rates {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-block: 1px solid var(--line);
+  margin-top: -1px;
+  background: linear-gradient(115deg, #4982ff0a, transparent 60%), var(--paper);
+}
+.f-rates .f-signals {
+  left: -8%;
+  bottom: -24%;
+  z-index: -1;
+  opacity: 0.36;
+}
+.f-rates .f-wrap {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7%;
+  align-items: center;
+}
+.f-rates p {
+  max-width: 24em;
+  color: var(--soft);
+  font-size: 17px;
+  line-height: 1.6;
+  margin: 20px 0 24px;
+  text-wrap: pretty;
+}
+.f-rates .f-link {
+  color: var(--floor-accent);
+}
+.f-rates dl > div,
+.f-rates dt,
+.f-rates dd {
+  display: flex;
+  align-items: center;
+}
+.f-rates dl > div {
+  justify-content: space-between;
+  gap: 12px;
+  padding: 24px 0;
+  font-size: clamp(18px, 1.5vw, 22px);
+  font-weight: 530;
+  letter-spacing: -0.035em;
+}
+.f-rates dl > div + div {
+  border-top: 1px solid var(--line);
+}
+.f-rates dt {
+  gap: 16px;
+}
+.f-rates dt svg {
+  color: var(--floor-accent);
+  width: 21px;
+}
+.f-rates dd {
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.f-rates dd span {
+  color: var(--soft);
+  font-size: 15px;
+  font-weight: 430;
+  letter-spacing: -0.015em;
+  width: 6.1em;
+  white-space: nowrap;
+}
+@media (max-width: 850px) {
+  .f-rates .f-wrap {
+    grid-template-columns: 1fr;
+    gap: 30px;
+  }
+  .f-rates .f-signals {
+    top: 0;
+    left: auto;
+    right: -8%;
+    transform: scaleX(-1);
+  }
+  .f-rates dl > div {
+    padding-block: 18px;
+  }
+  .f-rates dl > div:last-child {
+    padding-bottom: 0;
+  }
+}
+@media (max-width: 480px) {
+  .f-rates p {
+    font-size: 16px;
+  }
+  .f-rates dt {
+    gap: 9px;
+  }
+  .f-rates dd {
+    flex-direction: column;
+    align-items: end;
+    gap: 0;
+  }
+  .f-rates dd span {
+    font-size: 13px;
+    width: auto;
+  }
+}

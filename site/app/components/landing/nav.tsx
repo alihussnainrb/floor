@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { useTheme } from 'fumadocs-ui/provider/base';
 import { ArrowUpRight, Menu, Moon, Sun, X } from 'lucide-react';
 import { FloorLogo } from '@/components/logo';
@@ -20,6 +21,7 @@ const legacy: Record<string, string> = {
 };
 
 export function Nav() {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [scroll, setScroll] = useState(false);
   const { resolvedTheme, setTheme } = useTheme();
@@ -119,6 +121,9 @@ export function Nav() {
           <a href="/blog">Blog</a>
           <a href="/changelog">Changelog</a>
           <a href="/#hosting">Hosting</a>
+          <a href="/pricing" aria-current={pathname === '/pricing' ? 'page' : undefined}>
+            Pricing
+          </a>
           <a className="f-mobile-login" href={SIGN_IN}>
             Sign in <ArrowUpRight size={14} />
           </a>
