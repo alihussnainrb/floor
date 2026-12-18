@@ -22,13 +22,13 @@
 }
 .f-rates .f-signals {
   left: -8%;
-  bottom: -24%;
+  bottom: -18%;
   z-index: -1;
   opacity: 0.36;
 }
 .f-rates .f-wrap {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 0.91fr 1.09fr;
   gap: 7%;
   align-items: center;
 }
@@ -43,16 +43,18 @@
 .f-rates .f-link {
   color: var(--floor-accent);
 }
-.f-rates dl > div,
-.f-rates dt,
-.f-rates dd {
-  display: flex;
-  align-items: center;
+.f-rates small {
+  display: block;
+  font-size: 13px;
+  color: var(--soft);
+  margin-top: 14px;
 }
 .f-rates dl > div {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 24px 0;
+  gap: 14px;
+  padding: 18px 0;
   font-size: clamp(18px, 1.5vw, 22px);
   font-weight: 530;
   letter-spacing: -0.035em;
@@ -60,24 +62,24 @@
 .f-rates dl > div + div {
   border-top: 1px solid var(--line);
 }
-.f-rates dt {
-  gap: 16px;
+.f-rates dl span {
+  font-size: 14px;
+  color: var(--soft);
+  font-weight: 430;
+  letter-spacing: -0.015em;
 }
-.f-rates dt svg {
-  color: var(--floor-accent);
-  width: 21px;
+.f-rates dt span {
+  display: block;
+  margin-top: 2px;
+  text-wrap: pretty;
 }
 .f-rates dd {
-  gap: 10px;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .f-rates dd span {
-  color: var(--soft);
-  font-size: 15px;
-  font-weight: 430;
-  letter-spacing: -0.015em;
-  width: 6.1em;
-  white-space: nowrap;
+  display: inline-block;
+  min-width: 3.6em;
 }
 @media (max-width: 850px) {
   .f-rates .f-wrap {
@@ -101,16 +103,13 @@
   .f-rates p {
     font-size: 16px;
   }
-  .f-rates dt {
-    gap: 9px;
+  .f-rates dl span {
+    font-size: 13px;
   }
   .f-rates dd {
-    flex-direction: column;
-    align-items: end;
-    gap: 0;
+    text-align: right;
   }
   .f-rates dd span {
-    font-size: 13px;
-    width: auto;
+    display: block;
   }
 }

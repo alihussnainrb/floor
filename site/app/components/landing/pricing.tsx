@@ -1,5 +1,5 @@
-import { Activity, ArrowRight, Cpu, Power } from 'lucide-react';
-import { computeRate, monthlyFee, requestRate } from '@/lib/pricing';
+import { ArrowRight } from 'lucide-react';
+import { computeRate, monthlyFee, plans, requestRate } from '@/lib/pricing';
 import './pricing.css';
 
 // A bundle of signal traces, rendered as a static graphic with a moving highlight.
@@ -28,38 +28,33 @@ export function PricingSummary() {
       <div className="f-wrap f-section">
         <div>
           <h2 className="f-h2" id="rates-title">
-            Pay for <em>what you use.</em>
+            Pricing <em>for every stage.</em>
           </h2>
-          <p>Hosted projects are free when idle. Preview rates are in USD and may change.</p>
+          <p>
+            Pay only when your project runs, or choose a monthly plan with usage included. Always on adds{' '}
+            {monthlyFee} per month on Pay as you go and Starter.
+          </p>
           <a className="f-link" href="/pricing">
-            View pricing and calculator <ArrowRight size={17} />
+            Compare plans and estimate cost <ArrowRight size={17} />
           </a>
+          <small>Proposed rates in USD per project. Extra usage is metered.</small>
         </div>
         <dl>
-          <div>
-            <dt>
-              <Activity /> Requests
-            </dt>
-            <dd>
-              {requestRate} <span>per million</span>
-            </dd>
-          </div>
-          <div>
-            <dt>
-              <Cpu /> Compute
-            </dt>
-            <dd>
-              {computeRate} <span>per GB-hour</span>
-            </dd>
-          </div>
-          <div>
-            <dt>
-              <Power /> Always on
-            </dt>
-            <dd>
-              +{monthlyFee} <span>per month</span>
-            </dd>
-          </div>
+          {plans.map((plan) => (
+            <div key={plan.id}>
+              <dt>
+                {plan.name}
+                <span>
+                  {plan.fee === 0
+                    ? `${requestRate} / million requests · ${computeRate} / GB-hour`
+                    : `${plan.millions}M requests · ${plan.gbHours.toLocaleString('en-US')} GB-hours${plan.alwaysOn ? ' · Always on' : ''}`}
+                </span>
+              </dt>
+              <dd>
+                ${plan.fee} <span>{plan.fee === 0 ? '+ usage' : '/ mo'}</span>
+              </dd>
+            </div>
+          ))}
         </dl>
       </div>
     </section>

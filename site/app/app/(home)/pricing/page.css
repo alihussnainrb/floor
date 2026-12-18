@@ -2,11 +2,11 @@
   padding-top: var(--bar);
   --rim: color-mix(in srgb, var(--line) 85%, var(--soft));
   --blue: #2e65ef;
-  --panel-space: clamp(24px, 2.5vw, 38px);
+  --panel-space: clamp(20px, 1.95vw, 30px);
 }
 .f-price-intro {
   text-align: center;
-  padding-block: clamp(60px, 6vw, 104px) clamp(40px, 4vw, 70px);
+  padding-block: clamp(48px, 4.4vw, 80px) clamp(34px, 3.25vw, 58px);
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -42,7 +42,7 @@
 }
 .f-price-intro h1 {
   font-size: clamp(48px, 5.45vw, 84px);
-  margin-block: 18px 22px;
+  margin-block: 12px 18px;
   letter-spacing: -0.06em;
 }
 .f-price-intro p {
@@ -53,10 +53,27 @@
   color: var(--soft);
   line-height: 1.55;
 }
+.f-price-jumps {
+  margin-top: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+}
+.f-price-jumps .f-link {
+  color: var(--floor-accent);
+}
+.f-price-jumps .f-link:hover {
+  color: var(--ink);
+}
+.f-price-jumps .f-link:hover svg {
+  transform: none;
+}
 .f-price-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(15px, 1.6vw, 24px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(12px, 1.2vw, 20px);
 }
 .f-price-grid article,
 .f-estimate-grid {
@@ -76,7 +93,7 @@
   flex-direction: column;
   transition: border-color 0.25s;
 }
-.f-price-grid article:nth-child(2) {
+.f-price-grid article[data-plan='pro'] {
   background:
     radial-gradient(ellipse 100% 85% at 95% 0%, #427dff1a, transparent),
     linear-gradient(150deg, var(--card), var(--paper));
@@ -91,14 +108,14 @@
 .f-price-grid .f-hardware {
   z-index: -1;
   position: absolute;
-  top: 0;
-  right: -14%;
-  width: 76%;
+  top: -4px;
+  right: max(-16%, -52px);
+  width: min(76%, 250px);
   aspect-ratio: 1.75;
   mask-image: linear-gradient(90deg, transparent, #000 28%);
 }
 .f-price-grid .f-hardware img {
-  width: 43%;
+  width: 42%;
 }
 .f-price-grid article:is(:hover, :focus-within) img {
   transform: translateY(-6px) rotate(-3deg);
@@ -107,11 +124,11 @@
   animation: f-pulse 2s linear infinite;
 }
 .f-price-grid h2 {
-  font-size: clamp(21px, 1.8vw, 27px);
+  font-size: clamp(20px, 1.6vw, 24px);
   font-weight: 550;
   letter-spacing: -0.04em;
   margin-top: 0.3em;
-  margin-bottom: clamp(40px, 4vw, 65px);
+  margin-bottom: clamp(30px, 2.7vw, 44px);
 }
 .f-price-value {
   display: flex;
@@ -130,14 +147,30 @@
   letter-spacing: -0.01em;
 }
 .f-price-value + p {
-  font-size: 16px;
+  font-size: 15px;
   color: var(--soft);
   line-height: 1.55;
-  margin: 16px 0 32px;
+  margin: 14px 0 22px;
   text-wrap: pretty;
 }
-.f-price-grid .f-btn {
+.f-price-grid ul {
   margin-top: auto;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 9px;
+  padding-block: 20px 25px;
+}
+.f-price-grid li {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-size: 14px;
+}
+.f-price-grid li .lucide {
+  stroke-width: 2;
+  color: var(--floor-accent);
+}
+.f-price-grid .f-btn {
   min-height: 44px;
 }
 .f-price-note {
@@ -146,6 +179,93 @@
   font-size: 14px;
   margin-top: 24px;
 }
+.f-plan-compare {
+  padding-top: clamp(52px, 6vw, 90px);
+}
+.f-compare-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: clamp(24px, 3vw, 42px);
+}
+.f-compare-head label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  cursor: pointer;
+  color: var(--soft);
+}
+.f-compare-head input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+.f-plan-compare:has(input:checked) [data-shared='true'],
+.f-table-hint {
+  display: none;
+}
+.f-compare-scroll {
+  border: 1px solid var(--rim);
+  border-radius: 16px;
+  overflow: auto;
+}
+.f-compare-scroll table {
+  width: 100%;
+  min-width: 810px;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: center;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+.f-compare-scroll :is(th, td) {
+  padding: 17px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.f-compare-scroll th {
+  font-weight: 500;
+  color: var(--ink);
+}
+.f-compare-scroll th:first-child {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  width: 23%;
+  padding-left: clamp(18px, 2vw, 32px);
+  text-align: left;
+  background: var(--paper);
+}
+.f-compare-scroll thead th {
+  background: var(--card);
+  font-size: 17px;
+  letter-spacing: -0.03em;
+  padding-block: 22px;
+}
+.f-compare-scroll thead th:first-child {
+  color: var(--soft);
+  background: var(--card);
+}
+.f-compare-scroll [data-plan='pro'] {
+  background: #4a82f410;
+  color: var(--ink);
+}
+.f-compare-scroll thead [data-plan='pro'] {
+  color: var(--floor-accent);
+  background: #4a82f41c;
+}
+.f-compare-scroll tbody tr:hover > * {
+  background-color: color-mix(in srgb, var(--paper), var(--floor-accent) 6%);
+}
+.f-compare-scroll tbody tr:last-child > *,
+.f-plan-compare:has(input:checked) tr:has(+ [data-shared='true']) > * {
+  border-bottom: 0;
+}
 .f-estimator {
   padding: clamp(65px, 6.5vw, 102px) 0;
   border-bottom: 1px solid var(--line);
@@ -153,7 +273,7 @@
 .f-estimate-grid {
   margin-top: clamp(32px, 3.5vw, 50px);
   display: grid;
-  grid-template-columns: 1.2fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   overflow: hidden;
 }
 .f-usage,
@@ -166,6 +286,9 @@
   flex-direction: column;
   background: radial-gradient(ellipse 95% 98% at 100% 0%, #357bff1a, transparent), var(--paper);
 }
+.f-usage {
+  container-type: inline-size;
+}
 .f-samples,
 .f-usage label,
 .f-estimate-total dl > div {
@@ -175,15 +298,15 @@
   gap: 8px;
 }
 .f-samples {
-  justify-content: start;
   margin-bottom: 32px;
 }
 .f-samples button {
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 8px 14px;
+  padding: 8px;
   font-size: 14px;
   font-weight: 500;
+  min-height: 38px;
   color: var(--soft);
 }
 .f-samples button:hover,
@@ -193,9 +316,26 @@
   border-color: #608bf666;
 }
 .f-samples button:last-child {
-  margin-left: auto;
-  padding: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   border-color: transparent;
+}
+@container (max-width: 505px) {
+  .f-samples {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .f-samples button {
+    padding-inline: 4px;
+    font-size: 13px;
+  }
+}
+@container (max-width: 295px) {
+  .f-samples {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 .f-usage label {
   color: var(--ink);
@@ -278,6 +418,7 @@
 .f-always input {
   margin-left: auto;
   appearance: none;
+  flex: none;
   width: 42px;
   height: 24px;
   border-radius: 16px;
@@ -301,35 +442,57 @@
   transform: translateX(18px);
 }
 .f-estimate-total h3 {
-  font-weight: 510;
-  color: var(--soft);
+  font-size: 25px;
+  font-weight: 540;
+  letter-spacing: -0.045em;
 }
 .f-estimate-total output {
-  font-size: clamp(36px, 3.65vw, 56px);
-  font-weight: 540;
-  margin-top: 8px;
-  line-height: 1.2;
-  letter-spacing: -0.05em;
+  font-size: 15px;
+  margin-top: 4px;
+  color: var(--soft);
   overflow-wrap: anywhere;
 }
-.f-estimate-total dl {
-  margin-block: 28px 32px;
+.f-plan-totals {
+  margin-block: 22px 29px;
 }
-.f-estimate-total dl > div {
-  padding-block: 13px;
+.f-plan-totals details {
   border-top: 1px solid var(--line);
 }
-.f-estimate-total dd {
-  font-family: var(--font-mono);
-  font-size: 15px;
+.f-plan-totals summary {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  list-style: none;
+  padding-block: 14px;
+}
+.f-plan-totals summary::-webkit-details-marker {
+  display: none;
+}
+.f-plan-totals [data-lowest='true'] summary,
+.f-plan-totals summary:hover {
+  color: var(--floor-accent);
+}
+.f-plan-totals summary strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+  font-size: 18px;
   overflow-wrap: anywhere;
 }
-.f-estimate-total dt span:before {
-  content: '· ';
+.f-plan-totals details[open] svg {
+  transform: rotate(180deg);
 }
-.f-estimate-total dt span {
-  color: var(--soft);
+.f-plan-totals dl {
+  display: grid;
+  gap: 6px;
+  padding: 0 28px 16px 0;
   font-size: 14px;
+  color: var(--soft);
+}
+.f-plan-totals dd {
+  font: 13px var(--font-mono);
+  overflow-wrap: anywhere;
 }
 .f-estimate-total .f-btn {
   margin-top: auto;
@@ -340,55 +503,45 @@
 .f-pricing .f-faq .f-link {
   margin-top: 24px;
 }
-@media (max-width: 1000px) {
-  .f-price-grid .f-hardware {
-    right: -17%;
-    top: -4px;
-  }
-  .f-price-grid .f-hardware img {
-    width: 39%;
-  }
-  .f-price-value {
-    gap: 6px;
-  }
-  .f-price-value span,
-  .f-price-note {
-    font-size: 13px;
-  }
-  .f-price-value + p {
-    font-size: 15px;
-  }
-  .f-estimate-grid {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-@media (min-width: 851px) and (max-width: 910px) {
-  .f-price-grid article {
-    padding: 20px;
-  }
-  .f-price-value {
-    font-size: 34px;
-  }
-}
-@media (max-width: 850px) {
-  .f-price-grid,
-  .f-estimate-grid {
-    grid-template-columns: 1fr;
+@media (max-width: 1150px) {
+  .f-price-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
   }
   .f-price-grid article {
-    padding: 28px;
+    padding: 26px;
   }
   .f-price-grid h2 {
     font-size: 24px;
-    margin: 0 0 23px;
   }
-  .f-price-grid .f-hardware {
-    width: 268px;
-    right: -58px;
-    top: -8px;
+  .f-usage,
+  .f-estimate-total {
+    padding: 30px;
   }
-  .f-price-value + p {
-    margin: 14px 0 24px;
+}
+@media (max-width: 910px) {
+  .f-table-hint {
+    display: block;
+    margin: -10px 0 14px;
+    font-size: 14px;
+    color: var(--soft);
+  }
+  .f-compare-scroll th:first-child {
+    width: 145px;
+    border-right: 1px solid var(--line);
+    padding-inline: 15px;
+  }
+  .f-compare-scroll table {
+    min-width: 740px;
+    font-size: 14px;
+  }
+  .f-compare-scroll thead th {
+    font-size: 15px;
+  }
+}
+@media (max-width: 850px) {
+  .f-estimate-grid {
+    grid-template-columns: 1fr;
   }
   .f-estimate-total {
     border: 0;
@@ -404,6 +557,33 @@
   .f-price-intro h1 {
     max-width: 10em;
     margin-inline: auto;
+  }
+}
+@media (max-width: 685px) {
+  .f-price-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .f-price-grid h2 {
+    margin: 0 0 22px;
+  }
+  .f-price-grid .f-hardware {
+    width: 220px;
+    right: -44px;
+    top: -12px;
+  }
+  .f-price-value + p {
+    margin: 12px 0 18px;
+  }
+  .f-price-grid ul {
+    gap: 6px;
+    padding-block: 15px 20px;
+  }
+  .f-price-jumps {
+    gap: 15px;
+  }
+  .f-price-jumps .f-link {
+    font-size: 14px;
+    gap: 5px;
   }
 }
 @media (max-width: 580px) {
@@ -439,31 +619,24 @@
   .f-usage-field input[type='number'] {
     width: 5ch;
   }
-  .f-samples {
-    flex-wrap: wrap;
-    gap: 5px;
+  .f-plan-totals summary {
+    font-size: 14px;
+    gap: 6px;
   }
-  .f-samples button {
+  .f-plan-totals summary strong {
+    font-size: 15px;
+  }
+  .f-always span {
     font-size: 13px;
-    padding: 7px 9px;
-  }
-  .f-samples button:last-child {
-    padding: 6px;
-  }
-  .f-estimate-total dt span:before {
-    content: none;
-  }
-  .f-estimate-total dt span {
-    display: block;
+    max-width: 10em;
   }
 }
 @media (max-width: 380px) {
-  .f-estimate-total output {
-    font-size: 30px;
+  .f-always span {
+    max-width: 8em;
   }
-  .f-samples button {
-    font-size: 12px;
-    padding-inline: 5px;
+  .f-price-jumps .f-link {
+    font-size: 13px;
   }
   .f-price-grid .f-hardware {
     width: 172px;

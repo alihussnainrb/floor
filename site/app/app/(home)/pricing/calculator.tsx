@@ -1,16 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRight, RotateCcw } from 'lucide-react';
+import { ArrowRight, ChevronDown, RotateCcw } from 'lucide-react';
 import { START } from '@/components/landing/data';
-import { computeRate, estimate, monthlyFee, requestRate } from '@/lib/pricing';
+import { cost, estimate, monthlyFee } from '@/lib/pricing';
 
 const examples = {
   Idle: { millions: '0', gbHours: '0' },
   'Side project': { millions: '1', gbHours: '50' },
-  'Busy API': { millions: '20', gbHours: '500' },
+  'Web app': { millions: '20', gbHours: '500' },
+  'Busy API': { millions: '60', gbHours: '1500' },
+  'High traffic': { millions: '200', gbHours: '6000' },
 };
-const initial = examples['Side project'];
+const initial = examples['Web app'];
 
 type UsageFieldProps = {
   label: string;
@@ -60,8 +62,17 @@ function UsageField({ label, unit, value, max, step, onChange }: UsageFieldProps
 export function Calculator() {
   const [usage, setUsage] = useState(initial);
   const [alwaysOn, setAlwaysOn] = useState(false);
-  const costs = estimate(Number(usage.millions), Number(usage.gbHours), alwaysOn);
+  const { totals, lowest, savings } = estimate(Number(usage.millions), Number(usage.gbHours), alwaysOn);
 
+  const metered = totals[0];
+  let comparison = alwaysOn
+    ? 'No single plan is cheapest across the full always-on price range.'
+    : 'Two or more plans share the lowest estimate.';
+  if (lowest === metered) {
+    comparison = 'Pay as you go costs the least at this usage.';
+  } else if (lowest && savings) {
+    comparison = `${lowest.plan.name} saves ${savings} vs. pay as you go.`;
+  }
   return (
     <section id="calculator" className="f-estimator" aria-labelledby="estimate-title">
       <h2 id="estimate-title" className="f-h2">
@@ -94,13 +105,13 @@ export function Calculator() {
                 setAlwaysOn(false);
               }}
             >
-              <RotateCcw size={16} />
+              <RotateCcw size={15} /> Reset
             </button>
           </div>
           <UsageField
             label="Requests"
             unit="million"
-            max={25}
+            max={200}
             step={0.1}
             value={usage.millions}
             onChange={(millions) => setUsage({ ...usage, millions })}
@@ -108,14 +119,14 @@ export function Calculator() {
           <UsageField
             label="Compute"
             unit="GB-hours"
-            max={500}
+            max={6000}
             step={1}
             value={usage.gbHours}
             onChange={(gbHours) => setUsage({ ...usage, gbHours })}
           />
-          <p>1 GB of memory running for 1 hour = 1 GB-hour.</p>
+          <p>1 GB for 1 hour = 1 GB-hour. Include idle runtime if always on is enabled.</p>
           <label className="f-always">
-            Always on <span>+{monthlyFee}/mo</span>
+            Always on <span>Included on Pro and Scale</span>
             <input
               type="checkbox"
               role="switch"
@@ -126,26 +137,37 @@ export function Calculator() {
           </label>
         </div>
         <div className="f-estimate-total">
-          <h3>Estimated monthly total</h3>
-          <output aria-label="Estimated monthly total in USD">{costs.total}</output>
-          <dl>
-            <div>
-              <dt>
-                Requests <span>{requestRate} / million</span>
-              </dt>
-              <dd>{costs.requests}</dd>
-            </div>
-            <div>
-              <dt>
-                Compute <span>{computeRate} / GB-hour</span>
-              </dt>
-              <dd>{costs.compute}</dd>
-            </div>
-            <div>
-              <dt>Always on</dt>
-              <dd>{alwaysOn ? monthlyFee : 'Off'}</dd>
-            </div>
-          </dl>
+          <h3>Monthly estimates</h3>
+          <output aria-live="polite">{comparison}</output>
+          <div className="f-plan-totals">
+            {totals.map(({ plan, total, requests, compute }) => (
+              <details key={plan.id} data-lowest={plan === lowest?.plan}>
+                <summary>
+                  <span>{plan.name}</span>
+                  <strong>{total}</strong>
+                  <ChevronDown size={16} />
+                </summary>
+                <dl>
+                  <div>
+                    <dt>Base fee</dt>
+                    <dd>{cost(plan.fee)}</dd>
+                  </div>
+                  <div>
+                    <dt>{plan.fee ? 'Extra requests' : 'Requests'}</dt>
+                    <dd>{cost(requests)}</dd>
+                  </div>
+                  <div>
+                    <dt>{plan.fee ? 'Extra compute' : 'Compute'}</dt>
+                    <dd>{cost(compute)}</dd>
+                  </div>
+                  <div>
+                    <dt>Always on</dt>
+                    <dd>{plan.alwaysOn ? 'Included' : alwaysOn ? monthlyFee : 'Off'}</dd>
+                  </div>
+                </dl>
+              </details>
+            ))}
+          </div>
           <a className="f-btn f-btn-pri" href={START}>
             Request access <ArrowRight size={16} />
           </a>
