@@ -1,3 +1,5 @@
+mod admin;
+mod billing;
 mod config;
 mod mailer;
 mod sampler;
@@ -458,6 +460,32 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         data: data.clone(),
     };
 
+    // What teams use and pay: counted always, billed on Floor's hosted service.
+    let prices = match &cfg.billing.prices {
+        Some(path) => billing::prices::Prices::parse(
+            &std::fs::read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?,
+        )
+        .with_context(|| format!("billing.prices {}", path.display()))?,
+        None => {
+            billing::prices::Prices::parse(billing::prices::BUILT_IN).context("built-in prices")?
+        }
+    };
+    let billing = billing::BillingState {
+        db: db.clone(),
+        prices: std::sync::Arc::new(prices),
+        paddle: cfg
+            .billing
+            .paddle
+            .as_ref()
+            .map(billing::paddle::Paddle::new),
+        data: data.clone(),
+        mailer: Some(std::sync::Arc::new(mailer::NotifyMailer(notify.clone()))),
+        public_url: cfg.server.public_url.clone(),
+        hosted: cfg.server.hosted,
+    };
+    billing::spawn_workers(billing.clone());
+
     // The MCP tools' docs search reads the pages from Floor's site, not from floord.
     floor_docs::refresh_in_background();
     let app = server::app(
@@ -484,6 +512,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             ops,
             deploys,
             settings,
+            billing,
             gateway: gateway.clone(),
             engine,
             media,

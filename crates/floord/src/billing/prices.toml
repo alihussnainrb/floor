@@ -1,0 +1,98 @@
+# Floor's prices: the one place they live. floord reads this file at start (built in), or the
+# file `[billing] prices` names, so a price changes without a new build. Amounts are in US
+# dollars. These are the proposal's numbers (pricing plan v3, 2026-12-18), not final.
+
+currency = "USD"
+
+[free]
+# Free has hard caps and no bill: past a cap, the thing stops until next month.
+projects = 2
+caps = [
+  { meter = "function_calls", limit = 3_000_000 },
+  { meter = "active_devices", limit = 50 },
+  { meter = "device_messages", limit = 1_000_000 },
+  { meter = "database_bytes", limit = 500_000_000 },
+  { meter = "file_bytes", limit = 1_000_000_000 },
+]
+
+[paid]
+# Every Paid team pays the base; usage past each allowance is added at its rate.
+base = 5.00
+# The spend limit a team starts with: usage past the allowances, not the base.
+default_spend_limit = 50.00
+# Days of grace once usage reaches the limit, before the team is slowed.
+grace_days = 7
+# Days a failed payment is retried before the team drops to Free's caps.
+past_due_days = 14
+# Emails go to the owners at these shares of the limit.
+notify_at = [50, 80, 100]
+
+# One line per thing on the bill. `meter` is what floord counts (floor_core::meter and the
+# daily levels); `per` is how many of it the price buys; `level` lines bill the month's
+# highest day instead of adding days up.
+[[paid.lines]]
+meter = "function_calls"
+label = "Function calls"
+included = 10_000_000
+price = 0.30
+per = 1_000_000
+unit = "per 1M"
+
+[[paid.lines]]
+meter = "function_cpu_ms"
+label = "Function CPU"
+included = 30_000_000
+price = 0.02
+per = 1_000_000
+unit = "per 1M ms"
+
+[[paid.lines]]
+meter = "active_devices"
+label = "Active devices"
+included = 100
+price = 0.03
+per = 1
+unit = "each"
+level = true
+
+[[paid.lines]]
+meter = "device_messages"
+label = "Device messages"
+included = 10_000_000
+price = 0.10
+per = 1_000_000
+unit = "per 1M"
+
+[[paid.lines]]
+meter = "realtime_messages"
+label = "Realtime messages"
+included = 10_000_000
+price = 0.50
+per = 1_000_000
+unit = "per 1M"
+
+[[paid.lines]]
+meter = "data_out_bytes"
+label = "Data out"
+included = 10_000_000_000
+price = 0.12
+per = 1_000_000_000
+unit = "a GB"
+
+[[paid.lines]]
+meter = "database_bytes"
+label = "Database"
+included = 2_000_000_000
+price = 0.25
+per = 1_000_000_000
+unit = "a GB"
+level = true
+
+[[paid.lines]]
+meter = "file_bytes"
+label = "Files and recordings"
+included = 10_000_000_000
+price = 0.025
+per = 1_000_000_000
+unit = "a GB"
+level = true

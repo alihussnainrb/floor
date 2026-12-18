@@ -38,9 +38,13 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The console's Content-Security-Policy. Map tiles, camera streams (WHEP) and fonts come from
 /// other origins over https; MapLibre runs its workers from blobs.
-const CONSOLE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+// Paddle's checkout is the one outside script and frame: card details go into Paddle's own
+// page (in a frame), never the console's.
+const CONSOLE_CSP: &str = "default-src 'self'; script-src 'self' https://cdn.paddle.com; \
+    style-src 'self' 'unsafe-inline'; \
     img-src 'self' data: blob: https:; font-src 'self' data: https:; \
     connect-src 'self' https: wss:; media-src 'self' blob: https:; worker-src 'self' blob:; \
+    frame-src 'self' https://buy.paddle.com https://sandbox-buy.paddle.com; \
     frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
@@ -64,6 +68,7 @@ pub struct AppParts {
     pub deploys: floor_deploys::DeploysState,
     pub packages: floor_packages::PackagesState,
     pub settings: crate::settings::SettingsState,
+    pub billing: crate::billing::BillingState,
     pub console_dir: Option<PathBuf>,
     /// Origins allowed to call the API from browsers elsewhere (`server.cors_origins`).
     pub cors_origins: Vec<String>,
@@ -117,6 +122,9 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             parts.packages.clone(),
         ))
         .merge(crate::settings::router(parts.settings.clone()))
+        .merge(crate::admin::router(parts.settings.clone()))
+        .merge(crate::billing::http::admin_router(parts.billing.clone()))
+        .merge(crate::billing::http::team_router(parts.billing.clone()))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))
@@ -145,6 +153,8 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
         // The console's hosts (public: it reads them before sign-in).
         .merge(crate::settings::public_router(parts.settings))
         .merge(floor_devices::http::device_router(identity))
+        // Paddle's webhook: signed with the notification secret instead of a token.
+        .merge(crate::billing::http::public_router(parts.billing))
         // Meta's WhatsApp webhook: a verify token and an HMAC signature instead of a token.
         .merge(floor_notify::http::public_router(parts.notify.clone()))
         // Every change made through the API, whoever made it (auth hands the caller back).

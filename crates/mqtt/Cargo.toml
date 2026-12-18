@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 bytes.workspace = true
+floor-core.workspace = true
 metrics.workspace = true
 rumqttc.workspace = true
 serde_json.workspace = true

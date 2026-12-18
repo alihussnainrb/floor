@@ -12,6 +12,9 @@ export const paths = {
   onboard: '/onboard',
   /** A customer's own team. */
   team: '/team',
+  /** The team's usage (everyone) and billing (owners, hosted). */
+  usage: '/usage',
+  billing: '/billing',
   /** AI tools connected through Floor's MCP server. */
   aiTools: '/ai-tools',
   aiTool: (id: string) => `/ai-tools/${encodeURIComponent(id)}`,
@@ -26,6 +29,10 @@ export const paths = {
   // The admin panel: Floor itself, for its super admins
   admin: '/admin',
   server: '/admin/server',
+  adminUsage: '/admin/usage',
+  adminBilling: '/admin/billing',
+  accessRequest: (id: string) => `/admin/people/early-access/${e(id)}`,
+  adminTeam: (slug: string) => `/admin/people/orgs/${e(slug)}`,
   gateway: '/admin/gateway',
   people: '/admin/people',
   orgs: '/admin/people/orgs',

@@ -31,10 +31,10 @@ import type { Project } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colors'
 import { FLOOR_DOCS } from '@/lib/floor'
-import { type NavGroup, activeGroup } from '@/lib/nav'
+import { type NavGroup, activeGroup, inAdmin } from '@/lib/nav'
 import { usePaneCrumbValue, usePaneStepperValue } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
-import { useAlerts, useConsoleConfig, useDevices, useHomeName, useMe, useOrgs, usePendingDevices, useSuperAdmin } from '@/lib/queries'
+import { useAdminSummary, useAlerts, useConsoleConfig, useDevices, useFeatureRequests, useHomeName, useMe, useOrgs, usePendingDevices, useSuperAdmin, useTeamUsage } from '@/lib/queries'
 import { setTheme, useTheme } from '@/lib/theme'
 import { cn, initials } from '@/lib/utils'
 
@@ -91,9 +91,20 @@ function useBadges(project?: Project): Badges {
   const firing = (alerts.data?.active ?? []).filter(
     (a) => a.state === 'firing' && (!project || a.labels.project === project.slug),
   ).length
+  // The admin panel's: who's waiting for early access, and feedback nobody has read.
+  const { pathname } = useLocation()
+  const inPanel = superAdmin && !project && inAdmin(pathname)
+  const summary = useAdminSummary(inPanel)
+  // Feedback comes from the hosted landing page's form: a self-hosted Floor has none.
+  const hosted = useConsoleConfig().data?.hosted === true
+  const feedback = useFeatureRequests('new', inPanel && hosted)
+  const early = summary.data?.early_access.waiting ?? 0
+  const unread = feedback.data?.new ?? 0
   return {
     fleet: project && waiting ? { n: waiting, label: `${waiting} waiting to join` } : undefined,
     watch: firing ? { n: firing, label: `${firing} going off` } : undefined,
+    early: early ? { n: early, label: `${early} waiting for early access` } : undefined,
+    feedback: unread ? { n: unread, label: `${unread} new` } : undefined,
   }
 }
 
@@ -454,14 +465,20 @@ function NavTree({ scope, badges }: { scope: Scope; badges: Badges }) {
         const Icon = g.icon
         const on = g === current
         const badge = badges[g.id]
+        const heading = g.section ? (
+          <span key={`${g.id}-section`} className="mt-3.5 flex h-6 items-center px-2 text-[12px] font-medium text-faint">
+            {g.section}
+          </span>
+        ) : null
         if (g.items.length === 1) {
-          return (
+          return [
+            heading,
             <Link key={g.id} to={g.items[0].to} aria-current={on ? 'page' : undefined} className={cn(navRow, on && navRowOn)}>
               <Icon className={cn('size-[15px] shrink-0', on ? 'text-brand' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">{g.label}</span>
               {badge ? <NavCount badge={badge} /> : null}
-            </Link>
-          )
+            </Link>,
+          ]
         }
         const open = opened[g.id] ?? on
         return (
@@ -537,7 +554,9 @@ function TeamButton({ scope }: { scope: Scope }) {
       : []
   const current = (scope.root ?? scope.project)?.org ?? mine?.slug ?? null
   const name = teams.find((t) => t.slug === current)?.name ?? mine?.name ?? home
-  const plan = config.data && !config.data.hosted ? 'Self-hosted' : null
+  // A customer's team on Floor's hosted service shows its plan; a self-hosted Floor says so.
+  const usage = useTeamUsage(!superAdmin && config.data?.hosted === true && !!mine)
+  const plan = config.data && !config.data.hosted ? 'Self-hosted' : usage.data ? (usage.data.plan === 'paid' ? 'Paid' : 'Free') : null
   const row =
     'flex h-8 items-center gap-2.5 rounded-[7px] px-2 text-[13.5px] text-foreground no-underline transition-colors hover:bg-active hover:text-ink'
   return (
@@ -711,8 +730,6 @@ export function SideNav({
   assistant?: { open: boolean; toggle: () => void }
 }) {
   const badges = useBadges(scope.project)
-  // In a project the row above names it; elsewhere, say where the menu is.
-  const section = scope.project ? null : scope.groups.some((g) => g.id === 'server') ? 'Admin' : null
   return (
     <aside className="flex w-[236px] shrink-0 flex-col gap-1">
       <div className="flex h-11 shrink-0 items-center gap-1 pr-1 pl-2.5">
@@ -738,7 +755,6 @@ export function SideNav({
       </button>
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col px-1">
-          {section ? <span className="flex h-6 items-center px-2 text-[12px] font-medium text-faint">{section}</span> : null}
           <NavTree scope={scope} badges={badges} />
         </div>
       </ScrollArea>

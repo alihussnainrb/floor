@@ -36,7 +36,7 @@ function Requests() {
   return (
     <>
       <PageHeader
-        title="Feature requests"
+        title="Feedback"
         description={
           data
             ? `${data.new} new, ${data.planned} planned, ${data.done} done, ${data.declined} declined.`

@@ -583,6 +583,14 @@ where
                         } else if fresh {
                             inner.stats.messages_in.fetch_add(1, Ordering::Relaxed);
                             metrics::counter!("floor_mqtt_messages_in_total").increment(1);
+                            // A device signs in as `<project>:<hardware_id>`: its project pays.
+                            if let Some((project, _)) = grant.username.split_once(':') {
+                                floor_core::meter::add(
+                                    project,
+                                    floor_core::meter::DEVICE_MESSAGES,
+                                    1,
+                                );
+                            }
                             broker
                                 .route(Message {
                                     topic: p.topic.clone(),

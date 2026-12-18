@@ -937,6 +937,10 @@ fn kind(t: &Trigger) -> &'static str {
 }
 
 fn count(project: &str, kind: &'static str, outcome: &'static str) {
+    // A trigger the backend ran, whatever came of it, is a function call the project pays for.
+    if outcome == "ok" || outcome == "error" {
+        floor_core::meter::add(project, floor_core::meter::FUNCTION_CALLS, 1);
+    }
     metrics::counter!("floor_engine_triggers_total", "project" => project.to_owned(), "kind" => kind, "outcome" => outcome)
         .increment(1);
 }

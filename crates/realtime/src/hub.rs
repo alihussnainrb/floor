@@ -118,6 +118,7 @@ impl Hub {
         match tx {
             Some(tx) if tx.receiver_count() > 0 => {
                 self.published.fetch_add(1, Ordering::Relaxed);
+                floor_core::meter::add(project, floor_core::meter::REALTIME_MESSAGES, 1);
                 tx.send(Arc::new(Msg {
                     channel,
                     data,
