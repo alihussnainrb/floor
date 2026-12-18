@@ -17,7 +17,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/v1': floord,
+      '/v1': { target: floord, ws: true },
       '/healthz': floord,
       '/readyz': floord,
     },

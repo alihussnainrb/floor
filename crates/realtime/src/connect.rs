@@ -1,0 +1,565 @@
+//! Floor Connect: a shell on a Linux device, from the console, the CLI or a script, without
+//! opening a port on the device.
+//!
+//! 1. A person asks for a session: `POST /v1/projects/{slug}/devices/{hw}/connect`. Floor keeps
+//!    two single-use tickets for a minute (one for the device, one for the person) and rings
+//!    the device on MQTT: `<project>/<device>/connect/ring` with
+//!    `{"session", "ticket", "url", "kind": "shell", "cols", "rows", "expires_at"}`.
+//! 2. The device's agent, if its owner turned shells on (`floor connect agent --allow-shell`;
+//!    Floor can't turn that on from here), opens a WebSocket out to `url` with its ticket and
+//!    starts a shell.
+//! 3. The person's side opens `/v1/connect/sessions/{id}/client?ticket=…`. Floor pipes the two
+//!    together: binary frames are terminal bytes; text frames are JSON:
+//!    `{"type":"resize","cols","rows"}` (person → device), `{"type":"exit","code"}` (device →
+//!    person), and from Floor `{"type":"status","state":"waiting"|"connected"}` and
+//!    `{"type":"error","message"}`.
+//!
+//! Every session is a row in `devices.connect_sessions` (who, when, how long, bytes, how it
+//! ended), shown on the device's page and announced on the project's `devices` channel.
+//! Sessions live in this floord's memory: both sides must reach the same floord.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use floor_core::{Error, Result};
+use floor_identity::Principal;
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::RealtimeState;
+
+/// How long the tickets wait for both sides.
+const TICKET_TTL: Duration = Duration::from_secs(60);
+/// How long one side waits for the other once it's in.
+const PAIR_WAIT: Duration = Duration::from_secs(30);
+/// A session with nothing typed or printed for this long ends.
+const IDLE: Duration = Duration::from_secs(30 * 60);
+/// The longest a session lasts.
+const MAX_SESSION: Duration = Duration::from_secs(8 * 60 * 60);
+/// Sessions open at once on one device, and in one project.
+const PER_DEVICE: usize = 3;
+const PER_PROJECT: usize = 20;
+/// Biggest frame either side may send.
+const MAX_FRAME: usize = 64 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Side {
+    Device,
+    Person,
+}
+
+struct Slot {
+    project: String,
+    hw: String,
+    device_ticket: Vec<u8>,
+    person_ticket: Vec<u8>,
+    expires: tokio::time::Instant,
+    /// The side that came first, waiting for the other.
+    waiting: Option<(Side, WebSocket)>,
+    /// Each side may come once.
+    came: Vec<Side>,
+    paired: bool,
+}
+
+/// Sessions not over yet, by id.
+#[derive(Default)]
+pub struct Sessions {
+    open: Mutex<HashMap<Uuid, Slot>>,
+}
+
+impl Sessions {
+    fn count(&self, project: &str, hw: Option<&str>) -> usize {
+        self.open
+            .lock()
+            .expect("connect lock")
+            .values()
+            .filter(|s| s.project == project && hw.is_none_or(|h| s.hw == h))
+            .count()
+    }
+}
+
+pub fn project_router(state: RealtimeState) -> Router {
+    Router::new()
+        .route("/projects/{slug}/devices/{hw}/connect", post(start))
+        .route("/projects/{slug}/connect/sessions", get(list))
+        .with_state(state)
+}
+
+/// The WebSockets: tickets stand in for tokens (browsers can't set headers on one).
+pub fn public_router(state: RealtimeState) -> Router {
+    Router::new()
+        .route("/connect/agent", get(agent))
+        .route("/connect/sessions/{id}/client", get(client))
+        .with_state(state)
+}
+
+fn ticket() -> Result<(String, Vec<u8>)> {
+    let t = floor_identity::tokens::generate("flx_")?;
+    let h = hash(&t);
+    Ok((t, h))
+}
+
+fn hash(t: &str) -> Vec<u8> {
+    floor_identity::tokens::hash(t)
+}
+
+#[derive(Deserialize)]
+struct Start {
+    #[serde(default = "shell")]
+    kind: String,
+    #[serde(default = "cols")]
+    cols: u16,
+    #[serde(default = "rows")]
+    rows: u16,
+}
+
+fn shell() -> String {
+    "shell".into()
+}
+fn cols() -> u16 {
+    100
+}
+fn rows() -> u16 {
+    30
+}
+
+#[derive(Serialize)]
+struct Started {
+    session: Uuid,
+    /// For the person's side, once: `/v1/connect/sessions/{session}/client?ticket=…`.
+    ticket: String,
+    path: String,
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
+/// Who may open a shell: a person (super admin or the project's team), not a service token,
+/// and not an AI tool's token (shells for AI tools need their own yes, not built yet).
+async fn person(s: &RealtimeState, p: &Principal, headers: &HeaderMap) -> Result<String> {
+    if !matches!(p, Principal::Operator { .. } | Principal::Member { .. }) {
+        return Err(Error::forbidden(
+            "only a person can open a shell on a device",
+        ));
+    }
+    if let Some(t) = floor_identity::auth::bearer_of(headers) {
+        let ai: Option<bool> = sqlx::query_scalar(
+            "SELECT client_id IS NOT NULL FROM identity.access_tokens WHERE token_hash = $1",
+        )
+        .bind(floor_identity::tokens::hash(t))
+        .fetch_optional(&s.identity.db)
+        .await?;
+        if ai == Some(true) {
+            return Err(Error::forbidden(
+                "AI tools can't open a shell on a device yet; use the console or the floor CLI",
+            ));
+        }
+    }
+    Ok(p.actor())
+}
+
+async fn start(
+    State(s): State<RealtimeState>,
+    Extension(p): Extension<Principal>,
+    headers: HeaderMap,
+    Path((slug, hw)): Path<(String, String)>,
+    Json(body): Json<Start>,
+) -> Result<(StatusCode, Json<Started>)> {
+    let actor = person(&s, &p, &headers).await?;
+    if body.kind != "shell" {
+        return Err(Error::invalid("a session's kind is shell"));
+    }
+    let (cols, rows) = (body.cols.clamp(20, 500), body.rows.clamp(5, 200));
+    let device: Option<(Uuid, Uuid, String, bool)> = sqlx::query_as(
+        "SELECT d.id, p.id, d.status, d.online FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+          WHERE p.slug = $1 AND d.hardware_id = $2",
+    )
+    .bind(&slug)
+    .bind(&hw)
+    .fetch_optional(&s.identity.db)
+    .await?;
+    let Some((device_id, project_id, status, online)) = device else {
+        return Err(Error::not_found(format!("no device {hw} in {slug}")));
+    };
+    if status != "active" {
+        return Err(Error::conflict("approve the device first"));
+    }
+    if !online {
+        return Err(Error::conflict(format!(
+            "{hw} is offline; it can answer once it's connected"
+        )));
+    }
+    if s.connect.count(&slug, Some(&hw)) >= PER_DEVICE {
+        return Err(Error::conflict(format!(
+            "{hw} has {PER_DEVICE} sessions open already; close one first"
+        )));
+    }
+    if s.connect.count(&slug, None) >= PER_PROJECT {
+        return Err(Error::conflict(format!(
+            "{slug} has {PER_PROJECT} sessions open already"
+        )));
+    }
+
+    let id = Uuid::now_v7();
+    let (device_ticket, device_hash) = ticket()?;
+    let (person_ticket, person_hash) = ticket()?;
+    let expires_at = OffsetDateTime::now_utc() + TICKET_TTL;
+    sqlx::query(
+        "INSERT INTO devices.connect_sessions (id, project_id, device_id, hardware_id, kind, actor)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(id)
+    .bind(project_id)
+    .bind(device_id)
+    .bind(&hw)
+    .bind(&body.kind)
+    .bind(&actor)
+    .execute(&s.identity.db)
+    .await?;
+    s.connect.open.lock().expect("connect lock").insert(
+        id,
+        Slot {
+            project: slug.clone(),
+            hw: hw.clone(),
+            device_ticket: device_hash,
+            person_ticket: person_hash,
+            expires: tokio::time::Instant::now() + TICKET_TTL,
+            waiting: None,
+            came: Vec::new(),
+            paired: false,
+        },
+    );
+    // Nobody came: forget it.
+    {
+        let s = s.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(TICKET_TTL + PAIR_WAIT).await;
+            let unpaired = {
+                let mut open = s.connect.open.lock().expect("connect lock");
+                match open.get(&id) {
+                    Some(slot) if !slot.paired => open.remove(&id),
+                    _ => None,
+                }
+            };
+            if let Some(mut slot) = unpaired {
+                let reason = match slot.waiting.as_ref().map(|w| w.0) {
+                    Some(Side::Person) | None => "the device didn't answer",
+                    Some(Side::Device) => "nobody opened the terminal",
+                };
+                if let Some((_, ws)) = slot.waiting.take() {
+                    close(ws, reason).await;
+                }
+                end(&s, id, reason, 0, 0).await;
+            }
+        });
+    }
+
+    let url = format!(
+        "{}/v1/connect/agent",
+        s.identity.issuer.trim_end_matches('/')
+    );
+    let ring = json!({
+        "session": id,
+        "ticket": device_ticket,
+        "url": url,
+        "kind": body.kind,
+        "cols": cols,
+        "rows": rows,
+        "expires_at": expires_at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default(),
+    });
+    let topic = format!("{slug}/{hw}/connect/ring");
+    if let Err(e) = s.bridge.publish(&topic, &ring, false).await {
+        s.connect.open.lock().expect("connect lock").remove(&id);
+        end(&s, id, "Floor wasn't connected to its MQTT broker", 0, 0).await;
+        return Err(e);
+    }
+    s.hub.publish(
+        &slug,
+        "devices".into(),
+        json!({ "type": "connect.started", "device": hw, "session": id, "by": actor }),
+    );
+    Ok((
+        StatusCode::CREATED,
+        Json(Started {
+            session: id,
+            path: format!("/v1/connect/sessions/{id}/client?ticket={person_ticket}"),
+            ticket: person_ticket,
+            expires_at,
+        }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct AgentQuery {
+    session: Uuid,
+    ticket: String,
+}
+
+#[derive(Deserialize)]
+struct ClientQuery {
+    ticket: String,
+}
+
+async fn agent(
+    State(s): State<RealtimeState>,
+    Query(q): Query<AgentQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    come(s, q.session, Side::Device, &q.ticket, ws)
+}
+
+async fn client(
+    State(s): State<RealtimeState>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<ClientQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    come(s, id, Side::Person, &q.ticket, ws)
+}
+
+/// One side arrives: check its ticket (once), then wait for the other side or pipe to it.
+fn come(s: RealtimeState, id: Uuid, side: Side, ticket: &str, ws: WebSocketUpgrade) -> Response {
+    let presented = hash(ticket);
+    {
+        let mut open = s.connect.open.lock().expect("connect lock");
+        let ok = open.get_mut(&id).is_some_and(|slot| {
+            let want = match side {
+                Side::Device => &slot.device_ticket,
+                Side::Person => &slot.person_ticket,
+            };
+            let fresh = tokio::time::Instant::now() < slot.expires && !slot.came.contains(&side);
+            if fresh && *want == presented {
+                slot.came.push(side);
+                true
+            } else {
+                false
+            }
+        });
+        if !ok {
+            return (
+                StatusCode::UNAUTHORIZED,
+                "this session's ticket is wrong, used or expired; start the session again",
+            )
+                .into_response();
+        }
+    }
+    ws.max_frame_size(MAX_FRAME)
+        .max_message_size(MAX_FRAME)
+        .on_upgrade(move |socket| arrive(s, id, side, socket))
+}
+
+async fn arrive(s: RealtimeState, id: Uuid, side: Side, mut socket: WebSocket) {
+    enum Next {
+        Pair(Box<WebSocket>),
+        Wait,
+        Gone,
+    }
+    let next = {
+        let mut open = s.connect.open.lock().expect("connect lock");
+        match open.get_mut(&id) {
+            None => Next::Gone,
+            Some(slot) => match slot.waiting.take() {
+                Some((_, other)) => {
+                    slot.paired = true;
+                    Next::Pair(Box::new(other))
+                }
+                None => Next::Wait,
+            },
+        }
+    };
+    let other = match next {
+        Next::Pair(other) => *other,
+        Next::Gone => return close(socket, "this session ended").await,
+        Next::Wait => {
+            if side == Side::Person {
+                let _ = socket
+                    .send(Message::Text(
+                        json!({"type":"status","state":"waiting"})
+                            .to_string()
+                            .into(),
+                    ))
+                    .await;
+            }
+            // Wait in the slot: the other side, or the timeout, takes it.
+            let refused = {
+                let mut open = s.connect.open.lock().expect("connect lock");
+                match open.get_mut(&id) {
+                    Some(slot) if slot.waiting.is_none() && !slot.paired => {
+                        slot.waiting = Some((side, socket));
+                        None
+                    }
+                    _ => Some(socket),
+                }
+            };
+            if let Some(socket) = refused {
+                close(socket, "this session ended").await;
+            }
+            return;
+        }
+    };
+    let (device, mut person) = match side {
+        Side::Device => (socket, other),
+        Side::Person => (other, socket),
+    };
+    let _ = person
+        .send(Message::Text(
+            json!({"type":"status","state":"connected"})
+                .to_string()
+                .into(),
+        ))
+        .await;
+    sqlx::query("UPDATE devices.connect_sessions SET connected_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&s.identity.db)
+        .await
+        .ok();
+    let (reason, to_device, from_device) = pipe(device, person).await;
+    s.connect.open.lock().expect("connect lock").remove(&id);
+    end(&s, id, reason, to_device, from_device).await;
+}
+
+/// Pipe the two sockets until one closes, the shell exits, or time runs out. Answers why it
+/// ended and the bytes each way.
+async fn pipe(device: WebSocket, person: WebSocket) -> (&'static str, i64, i64) {
+    let (mut dev_tx, mut dev_rx) = device.split();
+    let (mut per_tx, mut per_rx) = person.split();
+    let (mut to_device, mut from_device) = (0i64, 0i64);
+    let deadline = tokio::time::sleep(MAX_SESSION);
+    tokio::pin!(deadline);
+    let reason = loop {
+        let idle = tokio::time::sleep(IDLE);
+        tokio::select! {
+            () = &mut deadline => break "it reached 8 hours",
+            () = idle => break "nothing happened for 30 minutes",
+            m = per_rx.next() => match m {
+                Some(Ok(Message::Binary(b))) => {
+                    to_device += i64::try_from(b.len()).unwrap_or(0);
+                    if dev_tx.send(Message::Binary(b)).await.is_err() { break "the device went away"; }
+                }
+                Some(Ok(Message::Text(t))) => {
+                    if dev_tx.send(Message::Text(t)).await.is_err() { break "the device went away"; }
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the terminal was closed",
+                Some(Ok(_)) => {}
+            },
+            m = dev_rx.next() => match m {
+                Some(Ok(Message::Binary(b))) => {
+                    from_device += i64::try_from(b.len()).unwrap_or(0);
+                    if per_tx.send(Message::Binary(b)).await.is_err() { break "the terminal was closed"; }
+                }
+                Some(Ok(Message::Text(t))) => {
+                    let exit = serde_json::from_str::<serde_json::Value>(&t)
+                        .is_ok_and(|v| v["type"] == "exit");
+                    let _ = per_tx.send(Message::Text(t)).await;
+                    if exit { break "the shell exited"; }
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the device went away",
+                Some(Ok(_)) => {}
+            },
+        }
+    };
+    let frame = |r: &str| {
+        Message::Close(Some(CloseFrame {
+            code: 1000,
+            reason: r.to_owned().into(),
+        }))
+    };
+    let _ = per_tx.send(frame(reason)).await;
+    let _ = dev_tx.send(frame(reason)).await;
+    (reason, to_device, from_device)
+}
+
+async fn close(mut ws: WebSocket, reason: &str) {
+    let _ = ws
+        .send(Message::Text(
+            json!({"type":"error","message": reason}).to_string().into(),
+        ))
+        .await;
+    let _ = ws
+        .send(Message::Close(Some(CloseFrame {
+            code: 1000,
+            reason: reason.to_owned().into(),
+        })))
+        .await;
+}
+
+async fn end(s: &RealtimeState, id: Uuid, reason: &str, to_device: i64, from_device: i64) {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "UPDATE devices.connect_sessions c
+            SET ended_at = now(), end_reason = $2, bytes_in = $3, bytes_out = $4
+           FROM core.projects p
+          WHERE c.id = $1 AND p.id = c.project_id AND c.ended_at IS NULL
+      RETURNING p.slug, c.hardware_id",
+    )
+    .bind(id)
+    .bind(reason)
+    .bind(to_device)
+    .bind(from_device)
+    .fetch_optional(&s.identity.db)
+    .await
+    .unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "couldn't record a Connect session's end");
+        None
+    });
+    if let Some((slug, hw)) = row {
+        s.hub.publish(
+            &slug,
+            "devices".into(),
+            json!({ "type": "connect.ended", "device": hw, "session": id, "reason": reason }),
+        );
+    }
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    device: Option<String>,
+    limit: Option<i64>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct SessionRow {
+    id: Uuid,
+    hardware_id: String,
+    kind: String,
+    actor: String,
+    #[serde(with = "time::serde::rfc3339")]
+    started_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    connected_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    ended_at: Option<OffsetDateTime>,
+    end_reason: Option<String>,
+    bytes_in: i64,
+    bytes_out: i64,
+}
+
+/// A project's sessions (or one device's), newest first.
+async fn list(
+    State(s): State<RealtimeState>,
+    Path(slug): Path<String>,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Vec<SessionRow>>> {
+    Ok(Json(
+        sqlx::query_as(
+            "SELECT c.id, c.hardware_id, c.kind, c.actor, c.started_at, c.connected_at, c.ended_at,
+                    c.end_reason, c.bytes_in, c.bytes_out
+               FROM devices.connect_sessions c JOIN core.projects p ON p.id = c.project_id
+              WHERE p.slug = $1 AND ($2::text IS NULL OR c.hardware_id = $2)
+              ORDER BY c.started_at DESC LIMIT $3",
+        )
+        .bind(&slug)
+        .bind(q.device.as_deref())
+        .bind(q.limit.unwrap_or(50).clamp(1, 200))
+        .fetch_all(&s.identity.db)
+        .await?,
+    ))
+}

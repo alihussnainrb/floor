@@ -45,6 +45,7 @@ import { UserDetail } from '@/pages/identity/UserDetail'
 import { Login } from '@/pages/Login'
 
 // MapLibre is large: only the map page loads it.
+const DeviceConnect = lazy(() => import('@/pages/devices/DeviceConnect').then((m) => ({ default: m.DeviceConnect })))
 const FleetMap = lazy(() => import('@/pages/devices/FleetMap').then((m) => ({ default: m.FleetMap })))
 import { AuthKeys } from '@/pages/auth/AuthKeys'
 import { AuthOrg } from '@/pages/auth/AuthOrg'
@@ -310,6 +311,14 @@ export function App() {
           <Route index element={<ProjectHome />} />
           <Route path="fleet/devices" element={<DevicesFleet />} />
           <Route path="fleet/devices/:id" element={<DeviceDetail />} />
+          <Route
+            path="fleet/devices/:id/connect"
+            element={
+              <Suspense fallback={null}>
+                <DeviceConnect />
+              </Suspense>
+            }
+          />
           <Route
             path="fleet/map"
             element={

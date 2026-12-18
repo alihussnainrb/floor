@@ -595,6 +595,29 @@ export interface PutIngestRule {
 
 export type DeviceStatus = 'pending' | 'active' | 'revoked'
 
+/** One Floor Connect session: who opened a shell on which device, and how it ended. */
+export interface ConnectSession {
+  id: string
+  hardware_id: string
+  kind: 'shell'
+  actor: string
+  started_at: string
+  connected_at: string | null
+  ended_at: string | null
+  end_reason: string | null
+  /** Bytes typed into the device. */
+  bytes_in: number
+  /** Bytes the device sent back. */
+  bytes_out: number
+}
+
+export interface ConnectStarted {
+  session: string
+  /** The WebSocket path (same origin) with its single-use ticket. */
+  path: string
+  expires_at: string
+}
+
 export interface Device {
   id: string
   project: string
@@ -1825,6 +1848,10 @@ export const api = {
   createTeam: (body: { name: string; slug: string; your_name?: string }) => request<Org>('POST', '/v1/team', body),
   team: () => request<Team>('GET', '/v1/team'),
   cliLoginInfo: (code: string) => request<CliLogin>('POST', '/v1/auth/cli/info', { code }),
+  startConnect: (slug: string, hw: string, size: { cols: number; rows: number }) =>
+    request<ConnectStarted>('POST', `/v1/projects/${enc(slug)}/devices/${enc(hw)}/connect`, { kind: 'shell', ...size }),
+  connectSessions: (slug: string, hw?: string) =>
+    request<ConnectSession[]>('GET', `/v1/projects/${enc(slug)}/connect/sessions${hw ? `?device=${enc(hw)}` : ''}`),
   aiToolRequest: (id: string) => request<AiToolRequest>('GET', `/v1/ai-tools/requests/${enc(id)}`),
   allowAiTool: (id: string, body: { projects: string[] | null; access: 'read' | 'write'; days: number }) =>
     request<{ redirect: string }>('POST', `/v1/ai-tools/requests/${enc(id)}/allow`, body),

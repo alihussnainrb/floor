@@ -7,6 +7,7 @@
 
 pub mod access;
 pub mod bridge;
+pub mod connect;
 pub mod control;
 pub mod http;
 pub mod hub;
@@ -33,6 +34,8 @@ pub struct RealtimeState {
     pub ota: Arc<std::sync::OnceLock<OtaHandler>>,
     /// Desired-config publishes one at a time, so the retained message is always the newest.
     pub(crate) config_publish: Arc<tokio::sync::Mutex<()>>,
+    /// Floor Connect sessions not over yet.
+    pub connect: Arc<connect::Sessions>,
 }
 
 /// Called with (project, hardware id, payload) for each `ota/status` message.
@@ -45,6 +48,7 @@ impl RealtimeState {
             hub: Arc::default(),
             bridge: Arc::default(),
             config_publish: Arc::default(),
+            connect: Arc::default(),
             data: None,
             telemetry: None,
             webhooks: None,

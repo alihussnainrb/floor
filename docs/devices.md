@@ -153,6 +153,41 @@ with `POST /v1/projects/<project>/devices/<device>/commands {"name", "args", "ti
 the device must be online. `floor devices simulate --stay 60` answers commands (and fails on
 `fail`, ignores `ignore`) and applies config, as a reference.
 
+## Floor Connect (a shell on a Linux device)
+
+`floor connect sl/SL-GW-0141` opens a shell on a device in your terminal (Ctrl-] leaves), and
+the device page's **Connect** button opens the same shell in the console. The device dials out,
+so nothing listens on it and no port is opened on its network.
+
+1. A person (an operator or a project member, never an admin token or an AI tool's token) asks
+   for a session: `POST /v1/projects/<project>/devices/<device>/connect {"kind":"shell","cols","rows"}`.
+   The device must be active and online; at most 3 sessions per device and 20 per project are
+   open at once. The answer has a WebSocket `path` with the person's single-use ticket.
+2. Floor rings the device on `<project>/<device>/connect/ring` (not retained):
+
+   ```json
+   { "session": "01a2…", "ticket": "flx_…", "url": "https://app.usefloor.dev/v1/connect/agent",
+     "kind": "shell", "cols": 120, "rows": 32, "expires_at": "2026-12-18T07:36:00Z" }
+   ```
+
+3. The device opens a WebSocket to `url?session=<session>&ticket=<ticket>`, starts a shell in a
+   pseudo-terminal and pipes it: binary frames are terminal bytes both ways; text frames are JSON,
+   `{"type":"resize","cols","rows"}` from the person and `{"type":"exit","code"}` from the device
+   when the shell ends. Tickets work once and only for 60 seconds; a side that comes alone waits 30
+   seconds more for the other.
+4. A session ends when either side closes, the shell exits, nothing happens for 30 minutes, or
+   after 8 hours. Frames are at most 64 KiB.
+
+Every session is recorded in `devices.connect_sessions` (who, when, how long, why it ended and
+the bytes each way, never what was typed) and listed by
+`GET /v1/projects/<project>/connect/sessions?device=<device>` and on the device page. The
+`devices` realtime channel hears `connect.started` and `connect.ended`.
+
+Try it on your own computer: `floor devices simulate sl --hardware-id SL-GW-0141 --stay 3600
+--allow-shell` answers rings with your own shell, as a reference for a device agent. Not built
+yet: an agent command for real devices, MCP tools, the serial console for microcontrollers, and
+relaying between floords (today both sides must reach the same floord).
+
 ## Presence and health
 
 Floor knows when a device connects and disconnects from the broker itself, so firmware needs

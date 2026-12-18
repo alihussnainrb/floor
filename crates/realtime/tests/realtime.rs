@@ -863,3 +863,237 @@ async fn mqtt_over_websocket(db: PgPool) {
         "the WebSocket session should end when its socket does"
     );
 }
+
+/// Floor Connect: a person starts a session, the device hears the ring on MQTT, both sides
+/// come with their single-use tickets, bytes flow both ways, and the session is recorded.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn connect_pairs_a_person_and_a_device(db: PgPool) {
+    use futures_util::{SinkExt, StreamExt};
+    use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+    use tokio_tungstenite::tungstenite::Message;
+
+    project(&db, "sl").await;
+    let id = device(&db, "sl", "GW-1").await;
+    let ident = identity(&db);
+    let state = RealtimeState::new(ident.clone());
+    let broker = floor_mqtt::Broker::new(
+        floor_mqtt::Config::default(),
+        std::sync::Arc::new(floor_realtime::DeviceAuth(state.identity.clone())),
+        floor_realtime::hooks(&state),
+        Some(db.clone()),
+    );
+    broker.start().await.unwrap();
+    let mqtt = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mqtt_port = mqtt.local_addr().unwrap().port();
+    let b = broker.clone();
+    tokio::spawn(async move { b.serve(mqtt).await });
+    state.spawn_bridge(broker.clone());
+
+    let project_api = floor_realtime::connect::project_router(state.clone()).layer(
+        axum::middleware::from_fn_with_state(ident.clone(), floor_identity::require_project_caller),
+    );
+    let operator_api = floor_identity::http::operator_router(ident.clone()).layer(
+        axum::middleware::from_fn_with_state(ident.clone(), floor_identity::require_operator),
+    );
+    let app = Router::new().nest(
+        "/v1",
+        project_api
+            .merge(operator_api)
+            .merge(floor_realtime::connect::public_router(state.clone()))
+            .merge(floor_identity::http::public_router(ident)),
+    );
+    let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = http.local_addr().unwrap().port();
+    tokio::spawn({
+        let app = app.clone();
+        async move { axum::serve(http, app).await.unwrap() }
+    });
+
+    // The admin token isn't a person: refused.
+    let start = "/v1/projects/sl/devices/GW-1/connect";
+    let body = json!({ "kind": "shell", "cols": 80, "rows": 24 });
+    let (status, _) = post(&app, start, ADMIN, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // An operator signs in.
+    let (status, _) = post(
+        &app,
+        "/v1/users",
+        ADMIN,
+        json!({ "email": "ops@example.com", "name": "Ops", "org": "floor", "operator": true,
+                "password": "correct horse battery" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/auth/login")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "email": "ops@example.com", "password": "correct horse battery" }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let login: Value = serde_json::from_slice(&bytes).unwrap();
+    let session_token = login["token"].as_str().expect("a session token").to_owned();
+
+    // Offline devices can't answer.
+    let (status, _) = post(&app, start, &session_token, body.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // The device comes online and listens for rings.
+    let key = keys::active(&db, &state.identity.secrets).await.unwrap();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let token = keys::sign(
+        &key,
+        &json!({
+            "iss": ISSUER, "sub": format!("device:{id}"), "aud": "floor-device",
+            "iat": now, "exp": now + 3600, "token_use": "device", "mqtt_username": "sl:GW-1",
+            "acl": [{ "permission": "allow", "action": "all", "topic": "sl/GW-1/#" }],
+        }),
+    )
+    .unwrap();
+    let mut o = MqttOptions::new("gw-1", "127.0.0.1", mqtt_port);
+    o.set_credentials("sl:GW-1", token);
+    let (gw, mut el) = AsyncClient::new(o, 16);
+    gw.subscribe("sl/GW-1/connect/ring", QoS::AtLeastOnce)
+        .await
+        .unwrap();
+    let mut online = false;
+    for _ in 0..50 {
+        let _ = tokio::time::timeout(Duration::from_millis(100), el.poll()).await;
+        let o: bool = sqlx::query_scalar("SELECT online FROM devices.devices WHERE id = $1")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        if o {
+            online = true;
+            break;
+        }
+    }
+    assert!(online, "the device should be online");
+
+    let (status, started) = post(&app, start, &session_token, body).await;
+    assert_eq!(status, StatusCode::CREATED, "{started}");
+    let ring: Value = loop {
+        match tokio::time::timeout(Duration::from_secs(5), el.poll())
+            .await
+            .expect("a ring")
+        {
+            Ok(Event::Incoming(Packet::Publish(p))) if p.topic == "sl/GW-1/connect/ring" => {
+                break serde_json::from_slice(&p.payload).unwrap();
+            }
+            Ok(_) => {}
+            Err(e) => panic!("{e}"),
+        }
+    };
+    assert_eq!(ring["session"], started["session"]);
+    assert_eq!(ring["cols"], 80);
+    assert!(ring["url"].as_str().unwrap().ends_with("/v1/connect/agent"));
+
+    // A wrong ticket is refused before the upgrade.
+    let base = format!("ws://127.0.0.1:{port}");
+    let bad = format!(
+        "{base}/v1/connect/agent?session={}&ticket=flx_nope",
+        ring["session"].as_str().unwrap()
+    );
+    assert!(tokio_tungstenite::connect_async(bad).await.is_err());
+
+    // Both sides come.
+    let agent = format!(
+        "{base}/v1/connect/agent?session={}&ticket={}",
+        ring["session"].as_str().unwrap(),
+        ring["ticket"].as_str().unwrap()
+    );
+    let (mut dev, _) = tokio_tungstenite::connect_async(agent.clone())
+        .await
+        .unwrap();
+    let (mut person, _) =
+        tokio_tungstenite::connect_async(format!("{base}{}", started["path"].as_str().unwrap()))
+            .await
+            .unwrap();
+    // A ticket works once.
+    assert!(tokio_tungstenite::connect_async(agent).await.is_err());
+
+    async fn next(
+        ws: &mut (impl StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin),
+    ) -> Message {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+            {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(m)) => return m,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+    let connected = |m: Message| match m {
+        Message::Text(t) => serde_json::from_str::<Value>(&t).unwrap()["state"] == "connected",
+        _ => false,
+    };
+    // The person hears "connected" (after "waiting", having come second).
+    let mut m = next(&mut person).await;
+    if !connected(m.clone()) {
+        m = next(&mut person).await;
+    }
+    assert!(connected(m));
+
+    person
+        .send(Message::Binary(b"ls\r".to_vec().into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        next(&mut dev).await,
+        Message::Binary(b"ls\r".to_vec().into())
+    );
+    dev.send(Message::Binary(b"floor.toml\r\n".to_vec().into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        next(&mut person).await,
+        Message::Binary(b"floor.toml\r\n".to_vec().into())
+    );
+
+    // The shell exits: the person hears it and the session is recorded.
+    dev.send(Message::Text(
+        json!({ "type": "exit", "code": 0 }).to_string().into(),
+    ))
+    .await
+    .unwrap();
+    assert!(matches!(next(&mut person).await, Message::Text(t) if t.contains("exit")));
+    let mut row = None;
+    for _ in 0..50 {
+        let r: Option<(String, Option<String>, i64, i64)> = sqlx::query_as(
+            "SELECT actor, end_reason, bytes_in, bytes_out FROM devices.connect_sessions
+              WHERE ended_at IS NOT NULL",
+        )
+        .fetch_optional(&db)
+        .await
+        .unwrap();
+        if r.is_some() {
+            row = r;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (actor, reason, bytes_in, bytes_out) = row.expect("an ended session");
+    assert_eq!(actor, "ops@example.com");
+    assert_eq!(reason.as_deref(), Some("the shell exited"));
+    assert_eq!((bytes_in, bytes_out), (3, 12));
+
+    // The list shows it.
+    let req = Request::builder()
+        .uri("/v1/projects/sl/connect/sessions?device=GW-1")
+        .header("authorization", format!("Bearer {session_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let list: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
