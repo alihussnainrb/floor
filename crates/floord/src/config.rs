@@ -50,6 +50,39 @@ pub struct Config {
     pub sign_in: SignInSection,
     #[serde(default)]
     pub log: LogConfig,
+    /// What teams pay: the prices file and Paddle. Usage is counted either way; without
+    /// `[billing.paddle]` nobody can move to Paid.
+    #[serde(default)]
+    pub billing: BillingConfig,
+}
+
+/// Billing (docs/billing.md).
+#[derive(Debug, Default, Deserialize)]
+pub struct BillingConfig {
+    /// A prices file to use instead of the built-in one (`crates/floord/src/billing/prices.toml`).
+    pub prices: Option<std::path::PathBuf>,
+    pub paddle: Option<PaddleConfig>,
+}
+
+/// Paddle Billing, Floor's merchant of record. Make these in Paddle's dashboard (Developer
+/// tools): an API key, a client-side token, a notification destination pointing at
+/// `<public_url>/v1/billing/paddle` (its secret is `webhook_secret`), a "Floor Paid" product
+/// with a $5 monthly price (`base_price_id`), and a "Floor usage" product (`usage_product_id`).
+#[derive(Debug, Deserialize)]
+pub struct PaddleConfig {
+    /// `sandbox` (test cards, no money moves) or `production`.
+    #[serde(default = "default_paddle_environment")]
+    pub environment: String,
+    pub api_key: Redacted,
+    /// The client-side token Paddle.js opens checkout with (safe to send to browsers).
+    pub client_token: String,
+    pub webhook_secret: Redacted,
+    pub base_price_id: String,
+    pub usage_product_id: String,
+}
+
+fn default_paddle_environment() -> String {
+    "sandbox".into()
 }
 
 /// Email and password always work. The rest is off until set up: passkeys with `passkeys =

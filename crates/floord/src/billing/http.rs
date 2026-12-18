@@ -1,0 +1,550 @@
+//! Billing's HTTP API.
+//!
+//! A customer's team (console session):
+//! - `GET /team/usage`: this period's usage, its bill, and per day (everyone in the team);
+//! - `GET /team/billing`: the plan, card, receipts and what checkout needs (owners);
+//! - `PUT /team/billing/spend-limit`: `{ "limit_cents": 5000 }`, or `null` for none (owners);
+//! - `POST /team/billing/card`: a Paddle transaction to change the card with (owners);
+//! - `POST /team/billing/move-to-free` and `/keep-paid` (owners).
+//!
+//! Super admins: `GET /admin/billing` (every team) and `GET /admin/teams/{slug}/billing`.
+//! Paddle: `POST /billing/paddle`, its webhook (signed).
+
+use std::collections::{BTreeMap, HashMap};
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post, put};
+use axum::{Extension, Json, Router};
+use floor_core::{Error, Result};
+use floor_identity::Principal;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::{BillingState, Standing, account, period, projects, standing};
+
+pub fn team_router(state: BillingState) -> Router {
+    Router::new()
+        .route("/team/usage", get(team_usage))
+        .route("/team/billing", get(team_billing))
+        .route("/team/billing/spend-limit", put(set_limit))
+        .route("/team/billing/card", post(change_card))
+        .route("/team/billing/move-to-free", post(move_to_free))
+        .route("/team/billing/keep-paid", post(keep_paid))
+        .with_state(state)
+}
+
+pub fn admin_router(state: BillingState) -> Router {
+    Router::new()
+        .route("/admin/billing", get(admin_billing))
+        .route("/admin/teams/{slug}/billing", get(admin_team))
+        .with_state(state)
+}
+
+pub fn public_router(state: BillingState) -> Router {
+    Router::new()
+        .route("/billing/paddle", post(webhook))
+        .with_state(state)
+}
+
+struct Caller {
+    org_id: Uuid,
+    email: String,
+    owner: bool,
+}
+
+async fn caller(s: &BillingState, p: &Principal) -> Result<Caller> {
+    let Principal::Member {
+        user_id,
+        email,
+        org_id: Some(org_id),
+        ..
+    } = p
+    else {
+        return Err(Error::invalid(
+            "this is a customer team's billing; super admins see every team's in the admin panel",
+        ));
+    };
+    let role: Option<String> =
+        sqlx::query_scalar("SELECT team_role FROM identity.users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&s.db)
+            .await?;
+    Ok(Caller {
+        org_id: *org_id,
+        email: email.clone(),
+        owner: role.as_deref() == Some("owner"),
+    })
+}
+
+fn owners_only(c: &Caller) -> Result<()> {
+    if c.owner {
+        Ok(())
+    } else {
+        Err(Error::forbidden(
+            "only your team's owners see and change billing; ask one of them",
+        ))
+    }
+}
+
+fn not_hosted(s: &BillingState) -> Result<()> {
+    if s.hosted {
+        Ok(())
+    } else {
+        Err(Error::not_found(
+            "billing is part of Floor's hosted service",
+        ))
+    }
+}
+
+#[derive(Serialize)]
+struct Day {
+    day: time::Date,
+    /// Usage past the allowance up to the end of this day, in cents.
+    usage_cents: i64,
+}
+
+#[derive(Serialize)]
+struct Usage {
+    #[serde(flatten)]
+    standing: Standing,
+    days: Vec<Day>,
+    currency: String,
+}
+
+/// The period day by day: what usage past the allowance had come to by each day's end.
+async fn days(s: &BillingState, org: Uuid, st: &Standing, paid: bool) -> Result<Vec<Day>> {
+    let slugs: Vec<String> = projects(&s.db, org)
+        .await?
+        .into_iter()
+        .map(|(s, _)| s)
+        .collect();
+    let rows: Vec<(time::Date, String, i64)> = sqlx::query_as(
+        "SELECT day, meter, sum(quantity)::bigint FROM billing.usage
+          WHERE project = ANY($1) AND day >= $2 AND day < $3 GROUP BY day, meter ORDER BY day",
+    )
+    .bind(&slugs)
+    .bind(st.period_start.date())
+    .bind(st.period_end.date())
+    .fetch_all(&s.db)
+    .await?;
+    let mut by_day: BTreeMap<time::Date, HashMap<String, i64>> = BTreeMap::new();
+    for (d, m, v) in rows {
+        by_day.entry(d).or_default().insert(m, v);
+    }
+    let mut so_far: HashMap<String, i64> = HashMap::new();
+    let mut out = Vec::new();
+    for (day, meters) in by_day {
+        for (m, v) in meters {
+            let e = so_far.entry(m.clone()).or_default();
+            *e = if s.prices.is_level(&m) {
+                (*e).max(v)
+            } else {
+                *e + v
+            };
+        }
+        out.push(Day {
+            day,
+            usage_cents: s.prices.bill(&so_far, paid).usage_cents,
+        });
+    }
+    Ok(out)
+}
+
+async fn team_usage(
+    State(s): State<BillingState>,
+    Extension(p): Extension<Principal>,
+) -> Result<Json<Usage>> {
+    let c = caller(&s, &p).await?;
+    let (a, st) = standing(&s, c.org_id, OffsetDateTime::now_utc()).await?;
+    let days = days(&s, c.org_id, &st, a.paid()).await?;
+    Ok(Json(Usage {
+        standing: st,
+        days,
+        currency: s.prices.currency.clone(),
+    }))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct Receipt {
+    id: String,
+    status: String,
+    amount_cents: i32,
+    currency: String,
+    invoice_number: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    billed_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    period_start: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    period_end: Option<OffsetDateTime>,
+}
+
+#[derive(Serialize)]
+struct Card {
+    brand: Option<String>,
+    last4: String,
+    expires: Option<String>,
+}
+
+/// What Paddle.js needs to open checkout in the page. The client token is meant for browsers.
+#[derive(Serialize)]
+struct Checkout {
+    environment: String,
+    client_token: String,
+    price_id: String,
+    email: String,
+    custom_data: Value,
+}
+
+#[derive(Serialize)]
+struct TeamBilling {
+    #[serde(flatten)]
+    standing: Standing,
+    currency: String,
+    base_cents: i64,
+    default_limit_cents: i64,
+    #[serde(with = "time::serde::rfc3339::option")]
+    paid_since: Option<OffsetDateTime>,
+    card: Option<Card>,
+    receipts: Vec<Receipt>,
+    /// Set when Paddle is: how to open checkout (for Free) or change the card (for Paid).
+    checkout: Option<Checkout>,
+    owners: Vec<String>,
+    /// The prices: Free's caps and every Paid line, for the plan table.
+    prices: super::prices::Prices,
+}
+
+async fn billing_of(s: &BillingState, org: Uuid, email: &str) -> Result<TeamBilling> {
+    let (a, st) = standing(s, org, OffsetDateTime::now_utc()).await?;
+    let receipts: Vec<Receipt> = sqlx::query_as(
+        "SELECT id, status, amount_cents, currency, invoice_number, billed_at, period_start, period_end
+           FROM billing.receipts WHERE org_id = $1 ORDER BY billed_at DESC NULLS LAST LIMIT 24",
+    )
+    .bind(org)
+    .fetch_all(&s.db)
+    .await?;
+    let owners: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM identity.users WHERE org_id = $1 AND team_role = 'owner' AND status = 'active' ORDER BY name",
+    )
+    .bind(org)
+    .fetch_all(&s.db)
+    .await?;
+    Ok(TeamBilling {
+        currency: s.prices.currency.clone(),
+        base_cents: s.prices.base_cents(),
+        default_limit_cents: s.prices.default_limit_cents(),
+        paid_since: a.paid_since,
+        card: a.card_last4.clone().map(|last4| Card {
+            brand: a.card_brand.clone(),
+            last4,
+            expires: a.card_expires.clone(),
+        }),
+        receipts,
+        checkout: s.paddle.as_ref().map(|p| Checkout {
+            environment: if p.sandbox() {
+                "sandbox".into()
+            } else {
+                "production".into()
+            },
+            client_token: p.client_token.clone(),
+            price_id: p.base_price_id.clone(),
+            email: email.to_owned(),
+            custom_data: json!({ "org_id": org }),
+        }),
+        owners,
+        prices: (*s.prices).clone(),
+        standing: st,
+    })
+}
+
+async fn team_billing(
+    State(s): State<BillingState>,
+    Extension(p): Extension<Principal>,
+) -> Result<Json<TeamBilling>> {
+    not_hosted(&s)?;
+    let c = caller(&s, &p).await?;
+    owners_only(&c)?;
+    Ok(Json(billing_of(&s, c.org_id, &c.email).await?))
+}
+
+#[derive(Deserialize)]
+struct SetLimit {
+    /// Cents of usage a period may reach; `null` for no limit.
+    limit_cents: Option<i64>,
+}
+
+async fn set_limit(
+    State(s): State<BillingState>,
+    Extension(p): Extension<Principal>,
+    Json(body): Json<SetLimit>,
+) -> Result<Json<Value>> {
+    not_hosted(&s)?;
+    let c = caller(&s, &p).await?;
+    owners_only(&c)?;
+    if let Some(l) = body.limit_cents
+        && !(0..=100_000_000).contains(&l)
+    {
+        return Err(Error::invalid("a spend limit is between $0 and $1,000,000"));
+    }
+    sqlx::query(
+        "INSERT INTO billing.accounts (org_id, spend_limit_cents) VALUES ($1, $2)
+         ON CONFLICT (org_id) DO UPDATE SET spend_limit_cents = EXCLUDED.spend_limit_cents,
+            -- A higher limit lifts the grace and the slowdown until it is reached again.
+            limit_reached_at = NULL, updated_at = now()",
+    )
+    .bind(c.org_id)
+    .bind(body.limit_cents.map(|l| l as i32))
+    .execute(&s.db)
+    .await?;
+    // The emails start over for the new limit.
+    let a = account(&s.db, c.org_id, &s.prices).await?;
+    let (from, _) = period(&a, OffsetDateTime::now_utc());
+    sqlx::query("DELETE FROM billing.notices WHERE org_id = $1 AND period_start = $2")
+        .bind(c.org_id)
+        .bind(from)
+        .execute(&s.db)
+        .await?;
+    Ok(Json(json!({ "limit_cents": body.limit_cents })))
+}
+
+async fn subscription(s: &BillingState, c: &Caller) -> Result<(super::paddle::Paddle, String)> {
+    let Some(paddle) = s.paddle.clone() else {
+        return Err(Error::conflict(
+            "this Floor isn't set up to take payments yet",
+        ));
+    };
+    let a = account(&s.db, c.org_id, &s.prices).await?;
+    match (a.paid(), a.paddle_subscription_id) {
+        (true, Some(sub)) => Ok((paddle, sub)),
+        _ => Err(Error::conflict(
+            "your team is on Free: there's no subscription to change",
+        )),
+    }
+}
+
+async fn change_card(
+    State(s): State<BillingState>,
+    Extension(p): Extension<Principal>,
+) -> Result<Json<Value>> {
+    not_hosted(&s)?;
+    let c = caller(&s, &p).await?;
+    owners_only(&c)?;
+    let (paddle, sub) = subscription(&s, &c).await?;
+    let txn = paddle.card_change(&sub).await?;
+    Ok(Json(json!({
+        "transaction_id": txn,
+        "environment": if paddle.sandbox() { "sandbox" } else { "production" },
+        "client_token": paddle.client_token,
+    })))
+}
+
+async fn move_to_free(
+    State(s): State<BillingState>,
+    Extension(p): Extension<Principal>,
+) -> Result<Json<Value>> {
+    not_hosted(&s)?;
+    let c = caller(&s, &p).await?;
+    owners_only(&c)?;
+    let (paddle, sub) = subscription(&s, &c).await?;
+    let at = paddle.cancel_at_period_end(&sub).await?;
+    sqlx::query("UPDATE billing.accounts SET cancel_at = $2, updated_at = now() WHERE org_id = $1")
+        .bind(c.org_id)
+        .bind(at)
+        .execute(&s.db)
+        .await?;
+    Ok(Json(json!({ "cancel_at": at.map(|t| t.unix_timestamp()) })))
+}
+
+async fn keep_paid(
+    State(s): State<BillingState>,
+    Extension(p): Extension<Principal>,
+) -> Result<Json<Value>> {
+    not_hosted(&s)?;
+    let c = caller(&s, &p).await?;
+    owners_only(&c)?;
+    let (paddle, sub) = subscription(&s, &c).await?;
+    paddle.keep(&sub).await?;
+    sqlx::query(
+        "UPDATE billing.accounts SET cancel_at = NULL, updated_at = now() WHERE org_id = $1",
+    )
+    .bind(c.org_id)
+    .execute(&s.db)
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// --- super admins -----------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct AdminTeam {
+    slug: String,
+    name: String,
+    plan: String,
+    state: &'static str,
+    usage_cents: i64,
+    total_cents: i64,
+    spend_limit_cents: Option<i64>,
+    percent: i64,
+    #[serde(with = "time::serde::rfc3339::option")]
+    past_due_since: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339")]
+    period_end: OffsetDateTime,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct AdminReceipt {
+    id: String,
+    team: String,
+    slug: String,
+    status: String,
+    amount_cents: i32,
+    currency: String,
+    invoice_number: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    billed_at: Option<OffsetDateTime>,
+}
+
+#[derive(Serialize)]
+struct AdminBilling {
+    /// `sandbox`, `production`, or `null` when Paddle isn't set up.
+    paddle: Option<String>,
+    currency: String,
+    teams: Vec<AdminTeam>,
+    paid_teams: usize,
+    bases_cents: i64,
+    usage_cents: i64,
+    receipts: Vec<AdminReceipt>,
+    prices: super::prices::Prices,
+}
+
+async fn admin_billing(State(s): State<BillingState>) -> Result<Json<AdminBilling>> {
+    let now = OffsetDateTime::now_utc();
+    let orgs: Vec<(Uuid, String, String)> =
+        sqlx::query_as("SELECT id, slug, name FROM identity.orgs ORDER BY name")
+            .fetch_all(&s.db)
+            .await?;
+    let mut teams = Vec::new();
+    for (id, slug, name) in orgs {
+        let (_, st) = standing(&s, id, now).await?;
+        teams.push(AdminTeam {
+            slug,
+            name,
+            plan: st.plan.clone(),
+            state: st.state,
+            usage_cents: st.bill.usage_cents,
+            total_cents: st.bill.total_cents,
+            spend_limit_cents: st.spend_limit_cents,
+            percent: st.percent,
+            past_due_since: st.past_due_since,
+            period_end: st.period_end,
+        });
+    }
+    let receipts: Vec<AdminReceipt> = sqlx::query_as(
+        "SELECT r.id, o.name AS team, o.slug, r.status, r.amount_cents, r.currency, r.invoice_number, r.billed_at
+           FROM billing.receipts r JOIN identity.orgs o ON o.id = r.org_id
+          ORDER BY r.billed_at DESC NULLS LAST LIMIT 30",
+    )
+    .fetch_all(&s.db)
+    .await?;
+    let paid: Vec<&AdminTeam> = teams.iter().filter(|t| t.plan == "paid").collect();
+    Ok(Json(AdminBilling {
+        paddle: s.paddle.as_ref().map(|p| {
+            if p.sandbox() {
+                "sandbox".into()
+            } else {
+                "production".into()
+            }
+        }),
+        currency: s.prices.currency.clone(),
+        paid_teams: paid.len(),
+        bases_cents: paid.len() as i64 * s.prices.base_cents(),
+        usage_cents: paid.iter().map(|t| t.usage_cents).sum(),
+        teams,
+        receipts,
+        prices: (*s.prices).clone(),
+    }))
+}
+
+async fn admin_team(
+    State(s): State<BillingState>,
+    Path(slug): Path<String>,
+) -> Result<Json<TeamBilling>> {
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM identity.orgs WHERE slug = $1")
+        .bind(&slug)
+        .fetch_optional(&s.db)
+        .await?;
+    let Some(id) = id else {
+        return Err(Error::not_found(format!("team {slug}")));
+    };
+    let mut b = billing_of(&s, id, "").await?;
+    // Super admins don't open checkout for a team.
+    b.checkout = None;
+    Ok(Json(b))
+}
+
+// --- Paddle's webhook ---------------------------------------------------------------------
+
+async fn webhook(
+    State(s): State<BillingState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode> {
+    let Some(paddle) = &s.paddle else {
+        return Err(Error::not_found("payments aren't set up on this Floor"));
+    };
+    let sig = headers
+        .get("paddle-signature")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !paddle.verify(sig, &body, OffsetDateTime::now_utc().unix_timestamp()) {
+        return Err(Error::Unauthorized);
+    }
+    let event: Value = serde_json::from_slice(&body).map_err(|_| Error::invalid("not JSON"))?;
+    let Some(id) = event["event_id"].as_str() else {
+        return Err(Error::invalid("no event_id"));
+    };
+    let fresh = sqlx::query(
+        "INSERT INTO billing.paddle_events (id, type, occurred_at, payload)
+         VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(event["event_type"].as_str().unwrap_or(""))
+    .bind(event["occurred_at"].as_str().and_then(|t| {
+        OffsetDateTime::parse(t, &time::format_description::well_known::Rfc3339).ok()
+    }))
+    .bind(&event)
+    .execute(&s.db)
+    .await?
+    .rows_affected()
+        == 1;
+    if !fresh {
+        return Ok(StatusCode::OK);
+    }
+    let outcome = super::paddle::handle(&s.db, &event).await;
+    sqlx::query("UPDATE billing.paddle_events SET error = $2 WHERE id = $1")
+        .bind(id)
+        .bind(match &outcome {
+            Ok(_) => None,
+            Err(e) => Some(e.to_string()),
+        })
+        .execute(&s.db)
+        .await?;
+    match outcome {
+        Ok(note) => {
+            tracing::info!(event = id, %note, "paddle event");
+            Ok(StatusCode::OK)
+        }
+        // A 5xx makes Paddle send it again; the event is kept to look at either way.
+        Err(e) => {
+            sqlx::query("DELETE FROM billing.paddle_events WHERE id = $1")
+                .bind(id)
+                .execute(&s.db)
+                .await?;
+            Err(e)
+        }
+    }
+}

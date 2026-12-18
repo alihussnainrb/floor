@@ -5,6 +5,7 @@ pub mod audit;
 pub mod crypto;
 pub mod error;
 pub mod http;
+pub mod meter;
 pub mod mqtt;
 pub mod net;
 pub mod projects;
