@@ -117,6 +117,7 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             parts.packages.clone(),
         ))
         .merge(crate::settings::router(parts.settings.clone()))
+        .merge(crate::admin::router(parts.settings.clone()))
         .merge(floor_realtime::http::operator_router(
             parts.realtime.clone(),
         ))

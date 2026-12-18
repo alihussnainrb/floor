@@ -560,7 +560,7 @@ export function Gateway() {
   return (
     <>
       <PageHeader
-        title="Gateway"
+        title="Domains"
         description="Every address that reaches this server, where it goes, and its certificate."
         actions={
           <Button onClick={() => setAdding(true)}>

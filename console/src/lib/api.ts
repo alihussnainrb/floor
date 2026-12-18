@@ -1639,6 +1639,60 @@ export interface AccessRequest {
   created_at: string
 }
 
+/** One project of a team in the admin summary: its name and totals only. */
+export interface AdminProject {
+  slug: string
+  name: string
+  devices: number
+  database_bytes: number
+  file_bytes: number
+  last_deploy_at: string | null
+}
+
+/** What one team's apps may take of the server together, and what they take now. */
+export interface TeamAppLimits {
+  team: string
+  /** `null` for Floor's own team: no limits. */
+  limits: { apps: number; memory_mb: number; cpu: number } | null
+  /** Whether the team has limits of its own, rather than floord's defaults. */
+  custom: boolean
+  usage: { apps: number; memory_mb: number; cpu: number }
+}
+
+/** One team in the admin summary, added up from its projects. */
+export interface AdminTeam {
+  slug: string
+  name: string
+  status: 'active' | 'suspended'
+  created_at: string | null
+  people: number
+  owner: string | null
+  projects: AdminProject[]
+  devices: number
+  devices_online: number
+  database_bytes: number
+  file_bytes: number
+  last_active_at: string | null
+}
+
+/** The admin panel's summary (`/v1/admin/summary`): teams, people and early access. */
+export interface AdminSummary {
+  teams: AdminTeam[]
+  /** Projects in no team. */
+  unowned: AdminTeam
+  people: { total: number; active_7d: number; new_30d: number; super_admins: number }
+  early_access: {
+    waiting: number
+    oldest_waiting_at: string | null
+    approved: number
+    declined: number
+    asked_30d: number
+    approved_30d: number
+  }
+  latest: { kind: 'asked' | 'approved' | 'declined' | 'team'; text: string; detail: string | null; at: string }[]
+  files_counted_at: string | null
+}
+
 export interface AccessRequests {
   mode: AccountsMode
   waiting: number
@@ -1812,11 +1866,16 @@ export const api = {
   updateOrg: (slug: string, body: { name?: string; status?: 'active' | 'suspended' }) =>
     request<Org>('PATCH', `/v1/orgs/${enc(slug)}`, body),
   getOrg: (slug: string) => request<Org>('GET', `/v1/orgs/${enc(slug)}`),
+  teamAppLimits: (slug: string) => request<TeamAppLimits>('GET', `/v1/orgs/${enc(slug)}/app-limits`),
+  /** A field left out keeps the team's own value; `null` goes back to floord's default. */
+  putTeamAppLimits: (slug: string, body: { apps?: number | null; memory_mb?: number | null; cpu?: number | null }) =>
+    request<TeamAppLimits>('PUT', `/v1/orgs/${enc(slug)}/app-limits`, body),
 
   /** Where the console and the admin panel live (the same console on two hosts). */
   consoleConfig: () => request<ConsoleConfig>('GET', '/v1/console', undefined, { anonymous: true }),
 
   /** Whether this Floor takes early-access requests: only Floor's own hosted service does (404 elsewhere). */
+  adminSummary: () => request<AdminSummary>('GET', '/v1/admin/summary'),
   earlyAccessOn: async () => {
     const r = await request<{ mode?: AccountsMode }>('GET', '/v1/early-access/status', undefined, {
       anonymous: true,

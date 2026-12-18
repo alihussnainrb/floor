@@ -5,6 +5,9 @@
 import {
   ActivityIcon,
   BotIcon,
+  ChartColumnIcon,
+  InboxIcon,
+  UserIcon,
   ArchiveIcon,
   ClockIcon,
   CodeIcon,
@@ -37,6 +40,8 @@ export interface NavGroup {
   label: string
   icon: LucideIcon
   items: NavItem[]
+  /** A small heading above this group, starting a section of the sidebar (the admin panel's). */
+  section?: string
 }
 
 /**
@@ -176,48 +181,23 @@ function allProjectGroups(slug: string, root: string): NavGroup[] {
   ]
 }
 
-/** The admin panel (/admin): Floor itself, for its super admins. */
+/** The admin panel (/admin): Floor itself, for its super admins. One row per page, in three sections. */
 export const floorGroups: NavGroup[] = [
   { id: 'home', label: 'Overview', icon: HouseIcon, items: [{ label: 'Overview', to: paths.admin, end: true }] },
-  { id: 'server', label: 'Server', icon: ServerIcon, items: [{ label: 'Server', to: paths.server, end: true }, { label: 'Rate limits', to: paths.rateLimits }] },
-  { id: 'gateway', label: 'Gateway', icon: GlobeIcon, items: [{ label: 'Gateway', to: paths.gateway }] },
-  {
-    id: 'people',
-    label: 'Accounts',
-    icon: UsersIcon,
-    items: [
-      { label: 'Early access', to: paths.earlyAccess },
-      { label: 'People', to: paths.people, end: true },
-      { label: 'Teams', to: paths.orgs },
-    ],
-  },
-  {
-    id: 'feedback',
-    label: 'Feedback',
-    icon: MessageSquareIcon,
-    items: [{ label: 'Feature requests', to: paths.featureRequests }],
-  },
+  { id: 'server', label: 'Resources', icon: ServerIcon, items: [{ label: 'Resources', to: paths.server }] },
+  { id: 'usage', label: 'Usage', icon: ChartColumnIcon, items: [{ label: 'Usage', to: paths.adminUsage }] },
+  // Billing (paths.adminBilling) joins here with the Paddle work.
+  { id: 'early', section: 'Accounts', label: 'Early access', icon: InboxIcon, items: [{ label: 'Early access', to: paths.earlyAccess }] },
+  { id: 'people', label: 'People', icon: UserIcon, items: [{ label: 'People', to: paths.people, end: true }] },
+  { id: 'teams', label: 'Teams', icon: UsersIcon, items: [{ label: 'Teams', to: paths.orgs }] },
+  { id: 'gateway', section: 'Floor', label: 'Domains', icon: GlobeIcon, items: [{ label: 'Domains', to: paths.gateway }] },
+  { id: 'feedback', label: 'Feedback', icon: MessageSquareIcon, items: [{ label: 'Feedback', to: paths.featureRequests }] },
   { id: 'backups', label: 'Backups', icon: ArchiveIcon, items: [{ label: 'Backups', to: paths.backups }] },
   { id: 'jobs', label: 'Jobs', icon: ClockIcon, items: [{ label: 'Jobs', to: paths.jobs }] },
   { id: 'packages', label: 'CLI releases', icon: PackageIcon, items: [{ label: 'CLI releases', to: paths.packages }] },
-  {
-    id: 'watch',
-    label: 'Watch',
-    icon: ActivityIcon,
-    items: [
-      { label: 'Logs', to: paths.watch, end: true },
-      { label: 'Alerts', to: paths.watchAlerts },
-    ],
-  },
+  { id: 'watch', label: 'Logs and alerts', icon: ActivityIcon, items: [{ label: 'Logs and alerts', to: paths.watch }] },
   { id: 'audit', label: 'Audit log', icon: ScrollTextIcon, items: [{ label: 'Audit log', to: paths.audit }] },
-  {
-    id: 'settings',
-    label: 'Settings',
-    icon: SlidersHorizontalIcon,
-    items: [
-      { label: 'Platform', to: paths.settings, end: true },
-    ],
-  },
+  { id: 'settings', label: 'Settings', icon: SlidersHorizontalIcon, items: [{ label: 'Settings', to: paths.settings }] },
 ]
 
 /** A super admin's console outside a project: every project, and the way into the admin panel. */
@@ -242,7 +222,8 @@ export function inAdmin(pathname: string) {
 /** The admin panel's groups. Early access is on Floor's hosted service only. */
 export function adminGroups(earlyAccess = false): NavGroup[] {
   if (earlyAccess) return floorGroups
-  return floorGroups.map((g) => (g.id === 'people' ? { ...g, items: g.items.filter((it) => it.to !== paths.earlyAccess) } : g))
+  // Without early access, People starts the Accounts section.
+  return floorGroups.filter((g) => g.id !== 'early').map((g) => (g.id === 'people' ? { ...g, section: 'Accounts' } : g))
 }
 
 /** The groups outside a project for this person: the admin panel's inside it, else the console's. */

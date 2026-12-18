@@ -26,6 +26,10 @@ export const paths = {
   // The admin panel: Floor itself, for its super admins
   admin: '/admin',
   server: '/admin/server',
+  adminUsage: '/admin/usage',
+  adminBilling: '/admin/billing',
+  accessRequest: (id: string) => `/admin/people/early-access/${e(id)}`,
+  adminTeam: (slug: string) => `/admin/people/orgs/${e(slug)}`,
   gateway: '/admin/gateway',
   people: '/admin/people',
   orgs: '/admin/people/orgs',

@@ -24,23 +24,24 @@ import { Types } from '@/pages/devices/Types'
 import { DevicesFleet } from '@/pages/devices/DevicesFleet'
 import { Provisioning } from '@/pages/devices/Provisioning'
 import { Backups } from '@/pages/floor/Backups'
-import { EarlyAccess } from '@/pages/floor/EarlyAccess'
+import { AccessRequestPage, EarlyAccess } from '@/pages/admin/EarlyAccess'
 import { FeatureRequests } from '@/pages/floor/FeatureRequests'
 import { RateLimits } from '@/pages/floor/RateLimits'
 import { PackageDetailPage } from '@/pages/floor/PackageDetail'
 import { Packages } from '@/pages/floor/Packages'
-import { FloorHome } from '@/pages/floor/FloorHome'
+import { Overview } from '@/pages/admin/Overview'
+import { Usage } from '@/pages/admin/Usage'
+import { TeamPage, Teams } from '@/pages/admin/Teams'
 import { Gateway } from '@/pages/floor/Gateway'
 import { NewProject } from '@/pages/floor/NewProject'
-import { People } from '@/pages/floor/People'
-import { Server } from '@/pages/floor/Server'
+import { People } from '@/pages/admin/People'
+import { Resources } from '@/pages/admin/Resources'
 import { AiAllow } from '@/pages/ai/AiAllow'
 import { AiToolPage } from '@/pages/ai/AiToolPage'
 import { AiToolsPage } from '@/pages/ai/AiToolsPage'
 import { CliApprove } from '@/pages/CliApprove'
 import { Team } from '@/pages/floor/Team'
 import { TeamHome } from '@/pages/floor/TeamHome'
-import { OrgsTab } from '@/pages/identity/OrgsTab'
 import { UserDetail } from '@/pages/identity/UserDetail'
 import { Login } from '@/pages/Login'
 
@@ -248,21 +249,17 @@ export function App() {
 
         {/* The admin panel: Floor itself, for its super admins */}
         <Route path="admin" element={<RequireSuperAdmin />}>
-          <Route index element={<FloorHome />} />
-          <Route path="server" element={<Server />} />
+          <Route index element={<Overview />} />
+          <Route path="server" element={<Resources />} />
+          <Route path="usage" element={<Usage />} />
           <Route path="gateway" element={<Gateway />} />
           <Route path="people" element={<People />} />
           <Route path="people/early-access" element={<EarlyAccess />} />
+          <Route path="people/early-access/:id" element={<AccessRequestPage />} />
           <Route path="feature-requests" element={<FeatureRequests />} />
           <Route path="limits" element={<RateLimits />} />
-          <Route
-            path="people/orgs"
-            element={
-              <Titled title="Teams" description="Each customer works in a team: its people, projects and usage. Super admins can open any of them.">
-                <OrgsTab />
-              </Titled>
-            }
-          />
+          <Route path="people/orgs" element={<Teams />} />
+          <Route path="people/orgs/:slug" element={<TeamPage />} />
           <Route path="people/:id" element={<UserDetail />} />
           <Route path="backups" element={<Backups />} />
           <Route path="packages" element={<Packages />} />

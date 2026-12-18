@@ -1971,6 +1971,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "usefloor",
+ "uuid",
 ]
 
 [[package]]
