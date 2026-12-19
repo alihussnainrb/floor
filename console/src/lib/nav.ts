@@ -191,6 +191,7 @@ export const floorGroups: NavGroup[] = [
   { id: 'early', section: 'Accounts', label: 'Early access', icon: InboxIcon, items: [{ label: 'Early access', to: paths.earlyAccess }] },
   { id: 'people', label: 'People', icon: UserIcon, items: [{ label: 'People', to: paths.people, end: true }] },
   { id: 'teams', label: 'Teams', icon: UsersIcon, items: [{ label: 'Teams', to: paths.orgs }] },
+  { id: 'super-users', label: 'Super users', icon: ShieldIcon, items: [{ label: 'Super users', to: paths.superUsers }] },
   { id: 'gateway', section: 'Floor', label: 'Domains', icon: GlobeIcon, items: [{ label: 'Domains', to: paths.gateway }] },
   { id: 'feedback', label: 'Feedback', icon: MessageSquareIcon, items: [{ label: 'Feedback', to: paths.featureRequests }] },
   { id: 'backups', label: 'Backups', icon: ArchiveIcon, items: [{ label: 'Backups', to: paths.backups }] },

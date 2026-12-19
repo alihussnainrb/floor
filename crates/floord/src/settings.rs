@@ -221,8 +221,8 @@ async fn overview(State(s): State<SettingsState>) -> Result<Json<PlatformSetting
         .fetch_one(&s.db)
         .await?;
     let operators: Vec<(String, String, Option<OffsetDateTime>)> = sqlx::query_as(
-        "SELECT email, name, last_sign_in_at FROM identity.users
-          WHERE operator AND status = 'active' ORDER BY last_sign_in_at DESC NULLS LAST",
+        "SELECT email, name, last_sign_in_at FROM identity.superusers
+          WHERE status = 'active' ORDER BY last_sign_in_at DESC NULLS LAST",
     )
     .fetch_all(&s.db)
     .await?;
@@ -282,19 +282,21 @@ async fn set_admin_token(
             }
         ) {
             return Err(Error::forbidden(
-                "sign in with your operator account to turn the admin token off, so you know it works",
+                "sign in with your super user account to turn the admin token off, so you know it works",
             ));
         }
         // Someone must still be able to get in.
         let can_sign_in: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM identity.users
-              WHERE operator AND status = 'active' AND password_hash IS NOT NULL",
+            "SELECT count(*) FROM identity.superusers u
+              WHERE u.status = 'active'
+                AND ((u.password_hash IS NOT NULL AND u.totp_confirmed_at IS NOT NULL)
+                     OR EXISTS (SELECT 1 FROM identity.superuser_passkeys p WHERE p.superuser_id = u.id))",
         )
         .fetch_one(&s.db)
         .await?;
         if can_sign_in == 0 {
             return Err(Error::conflict(
-                "no operator can sign in with a password yet; invite one first, or you'd lock everyone out",
+                "no super user can sign in yet (a password and an authenticator app, or a passkey); add one first, or you'd lock everyone out",
             ));
         }
     }

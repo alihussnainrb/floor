@@ -109,34 +109,32 @@ pub(crate) struct Credentials {
     pub id: Uuid,
     pub password_hash: Option<String>,
     pub status: UserStatus,
-    pub operator: bool,
     /// A customer (early access): may use the console for their own team.
     pub customer: bool,
 }
 
 impl Credentials {
-    /// A super admin, or a customer: the people the console is for.
+    /// A customer: the people the console is for (super users sign in to the admin panel).
     pub fn console(&self) -> bool {
-        self.operator || self.customer
+        self.customer
     }
 }
 
 pub(crate) async fn credentials(db: &PgPool, email: &str) -> Result<Option<Credentials>> {
-    let row: Option<(Uuid, Option<String>, String, bool, bool)> = sqlx::query_as(
-        "SELECT id, password_hash, status, operator, customer FROM identity.users WHERE email = $1",
+    let row: Option<(Uuid, Option<String>, String, bool)> = sqlx::query_as(
+        "SELECT id, password_hash, status, customer FROM identity.users WHERE email = $1",
     )
     .bind(email)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(
-        |(id, password_hash, status, operator, customer)| Credentials {
+    Ok(
+        row.map(|(id, password_hash, status, customer)| Credentials {
             id,
             password_hash,
             status: parse_status(&status),
-            operator,
             customer,
-        },
-    ))
+        }),
+    )
 }
 
 /// Insert a user row inside a transaction; shared by `create` and invites.
@@ -181,7 +179,14 @@ pub(crate) async fn insert(
     Ok(id)
 }
 
+/// Super users are accounts of their own (`identity.superusers`): the old flag grants nothing.
+const NOT_OPERATORS: &str =
+    "super users are accounts of their own now: add one in the admin panel under Super users";
+
 pub async fn create(db: &PgPool, input: CreateUser, actor: &str) -> Result<User> {
+    if input.operator {
+        return Err(Error::invalid(NOT_OPERATORS));
+    }
     let password_hash = match &input.password {
         Some(p) => {
             validate::password(p)?;
@@ -217,6 +222,9 @@ pub(crate) fn describe_access(input: &CreateUser) -> String {
 }
 
 pub async fn update(db: &PgPool, id: Uuid, input: UpdateUser, actor: &str) -> Result<User> {
+    if input.operator == Some(true) {
+        return Err(Error::invalid(NOT_OPERATORS));
+    }
     if let Some(name) = &input.name {
         validate::person_name(name)?;
     }

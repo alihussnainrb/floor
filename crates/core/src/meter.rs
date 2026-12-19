@@ -5,14 +5,19 @@
 //! Meters are named in `billing/prices.toml` (floord): a meter nobody prices is still counted,
 //! so a price can be added later for usage already seen.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
 /// Functions run for the project: each trigger delivered to its backend.
 pub const FUNCTION_CALLS: &str = "function_calls";
+/// Milliseconds its functions took, wall clock: from a trigger reaching the backend to its ack.
+/// Kept for insight, not billed: the bill's `function_cpu_ms` is CPU time, which comes from
+/// the functions runtime once functions run in the shared workerd pool.
+pub const FUNCTION_WALL_MS: &str = "function_wall_ms";
 /// Messages its devices sent over MQTT.
 pub const DEVICE_MESSAGES: &str = "device_messages";
 /// Messages sent to its apps' realtime subscribers.
@@ -97,6 +102,108 @@ pub async fn level(db: &PgPool, project: &str, meter: &str, value: i64) -> crate
     Ok(())
 }
 
+// --- Gates: what billing holds back -------------------------------------------------------
+
+/// What billing holds back for one project, set by floord's billing every few minutes: a Paid
+/// team past its spend limit's grace is `slowed`; a Free team (or one whose payment failed for
+/// too long) is `stopped` on each meter at its cap.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Gate {
+    pub slowed: bool,
+    pub stopped: HashSet<String>,
+}
+
+/// What a slowed project may still do, per meter, each second.
+pub const SLOWED_PER_SECOND: u32 = 10;
+
+fn gates() -> &'static RwLock<HashMap<String, Gate>> {
+    static GATES: OnceLock<RwLock<HashMap<String, Gate>>> = OnceLock::new();
+    GATES.get_or_init(Default::default)
+}
+
+/// Per project and meter: when the current second began, and how many it has let in.
+type Buckets = HashMap<(String, &'static str), (Instant, u32)>;
+
+fn buckets() -> &'static Mutex<Buckets> {
+    static B: OnceLock<Mutex<Buckets>> = OnceLock::new();
+    B.get_or_init(Default::default)
+}
+
+/// Replaces every project's gate (projects not named are open).
+pub fn set_gates(next: HashMap<String, Gate>) {
+    let next: HashMap<String, Gate> = next
+        .into_iter()
+        .filter(|(_, g)| g.slowed || !g.stopped.is_empty())
+        .collect();
+    *gates().write().expect("gates lock") = next;
+}
+
+/// The project's gate, if billing holds anything back.
+pub fn gate(project: &str) -> Option<Gate> {
+    gates().read().expect("gates lock").get(project).cloned()
+}
+
+/// Whether `meter` is stopped for `project` (a Free cap reached).
+pub fn stopped(project: &str, meter: &str) -> bool {
+    gates()
+        .read()
+        .expect("gates lock")
+        .get(project)
+        .is_some_and(|g| g.stopped.contains(meter))
+}
+
+/// Whether one more of `meter` may happen now: no when it's stopped; for a slowed project, at
+/// most [`SLOWED_PER_SECOND`] a second; otherwise yes. Call it where the thing happens, before
+/// [`add`].
+pub fn admit(project: &str, meter: &'static str) -> bool {
+    let slowed = {
+        let g = gates().read().expect("gates lock");
+        match g.get(project) {
+            None => return true,
+            Some(g) if g.stopped.contains(meter) => return false,
+            Some(g) => g.slowed,
+        }
+    };
+    if !slowed {
+        return true;
+    }
+    let now = Instant::now();
+    let mut b = buckets().lock().expect("buckets lock");
+    let (start, n) = b.entry((project.to_owned(), meter)).or_insert((now, 0));
+    if now.duration_since(*start) >= Duration::from_secs(1) {
+        *start = now;
+        *n = 0;
+    }
+    if *n < SLOWED_PER_SECOND {
+        *n += 1;
+        true
+    } else {
+        false
+    }
+}
+
+fn project_caps() -> &'static RwLock<HashMap<uuid::Uuid, i64>> {
+    static CAPS: OnceLock<RwLock<HashMap<uuid::Uuid, i64>>> = OnceLock::new();
+    CAPS.get_or_init(Default::default)
+}
+
+/// Replaces the teams with a cap on their projects (Free teams on Floor's hosted service).
+pub fn set_project_caps(caps: HashMap<uuid::Uuid, i64>) {
+    *project_caps().write().expect("caps lock") = caps;
+}
+
+/// How many projects team `org` may have, if it is capped.
+pub fn project_cap(org: uuid::Uuid) -> Option<i64> {
+    project_caps().read().expect("caps lock").get(&org).copied()
+}
+
+/// The error a stopped meter answers with.
+pub fn stopped_error(what: &str) -> crate::Error {
+    crate::Error::forbidden(format!(
+        "this team has used Free's {what} for the month: it starts over next month, or the team can move to Paid in Billing"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +219,34 @@ mod tests {
             .collect();
         assert_eq!(got, vec![("t-meter".to_owned(), FUNCTION_CALLS, 5)]);
         assert!(take().into_iter().all(|(p, _, _)| p != "t-meter"));
+    }
+
+    #[test]
+    fn gates_stop_and_slow() {
+        let mut g = HashMap::new();
+        g.insert(
+            "t-gate-free".to_owned(),
+            Gate {
+                slowed: false,
+                stopped: [FUNCTION_CALLS.to_owned()].into(),
+            },
+        );
+        g.insert(
+            "t-gate-slow".to_owned(),
+            Gate {
+                slowed: true,
+                stopped: HashSet::new(),
+            },
+        );
+        set_gates(g);
+        assert!(!admit("t-gate-free", FUNCTION_CALLS));
+        assert!(admit("t-gate-free", DEVICE_MESSAGES));
+        assert!(admit("t-gate-open", FUNCTION_CALLS));
+        let let_in = (0..50)
+            .filter(|_| admit("t-gate-slow", DEVICE_MESSAGES))
+            .count();
+        assert_eq!(let_in, SLOWED_PER_SECOND as usize);
+        set_gates(HashMap::new());
+        assert!(admit("t-gate-free", FUNCTION_CALLS));
     }
 }

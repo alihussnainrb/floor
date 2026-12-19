@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
-import { useConfirm } from '@/components/Confirm'
 import { DetailState } from '@/components/layout/DetailState'
 import { SaveState } from '@/components/SaveState'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -24,7 +23,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Select } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { errorMessage, type Link as LinkT, type User, type UserEvent } from '@/lib/api'
 import { usePaneCrumb } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
@@ -222,12 +220,10 @@ function RolesCard({ user }: { user: User }) {
   )
 }
 
-/** The rail's account facts, and the two switches a super admin may flip: team and super admin. */
+/** The rail's account facts, and the team a super user may move them to. */
 function AccountRail({ user, isSelf, onDelete }: { user: User; isSelf: boolean; onDelete: () => void }) {
   const orgs = useOrgs()
   const update = useUpdateUser(user.id)
-  const access = useUpdateUser(user.id)
-  const confirm = useConfirm()
   return (
     <Rail label="Account">
       <RailSection title="Account">
@@ -257,34 +253,14 @@ function AccountRail({ user, isSelf, onDelete }: { user: User; isSelf: boolean; 
           <SaveState m={update} />
         </div>
       </RailSection>
-      <RailSection title="Super admin">
-        <div className="flex items-center gap-2.5">
-          <Switch
-            checked={user.operator}
-            onCheckedChange={(operator) =>
-              void confirm(
-                operator
-                  ? {
-                      title: `Make ${user.name} a super admin?`,
-                      description: 'Super admins run Floor itself: every team, the server, sign-ups and billing.',
-                      confirmLabel: 'Make super admin',
-                      onConfirm: () => access.mutateAsync({ operator }),
-                    }
-                  : {
-                      title: `Remove super admin from ${user.name}?`,
-                      description: 'Their admin panel sessions and access tokens stop working at once. Their own team is unchanged.',
-                      confirmLabel: 'Remove',
-                      onConfirm: () => access.mutateAsync({ operator }),
-                    },
-              )
-            }
-            disabled={isSelf || access.isPending}
-            aria-label="Super admin"
-          />
-          <span>{user.operator ? 'Super admin' : 'No'}</span>
-          <SaveState m={access} />
-        </div>
-        {isSelf ? <p className="m-0 text-[13px] text-muted-foreground">You can't remove your own.</p> : null}
+      <RailSection title="Super user">
+        <p className="m-0 text-[13px] text-muted-foreground">
+          Super users are accounts of their own, with a second factor. Add or remove them under{' '}
+          <Link to={paths.superUsers} className="text-foreground underline underline-offset-2">
+            Super users
+          </Link>
+          .
+        </p>
       </RailSection>
       {user.org ? (
         <RailSection title="Support">

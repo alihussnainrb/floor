@@ -2,8 +2,9 @@
 
 Floor's console has two kinds of people:
 
-- **Super admins** (`users.operator`): the people who run this Floor, on its own team (`floor`).
-  They see everything: the server, every project, every team, and **Accounts** (People, Teams,
+- **Super users** (`identity.superusers`, see [Super users](#super-users-the-admin-panels-own-accounts)):
+  the people who run this Floor, with accounts of their own and a second factor. They sign in to
+  the admin panel, not the console, and see everything: the server, every project, every team, and **Accounts** (People, Teams,
   and Early access on Floor's hosted service). Like PocketBase's superusers or InsForge's root admin.
 - **Customers** (`users.customer`): people from a team (an organization). They see only their
   team's projects (`core.projects.org_id`), and only the project pages that use the project's
@@ -84,3 +85,29 @@ no projects.
 
 A project's Sign-in and access page shows a customer their team (owners invite on the Team page),
 the roles the project's own users hold, and its sign-in clients.
+
+## Super users (the admin panel's own accounts)
+
+Super users are accounts of their own (`identity.superusers`, migration `20261219000001`), apart
+from customers' (`identity.users`). Operators of before were copied in with the same id, password,
+passkeys and GitHub link; their own account stays, as an owner in Floor's team (`floor`).
+
+- **Signing in** (`/admin/login`, `floor_identity::superusers`): a password, then a 6-digit code
+  from an authenticator app (TOTP, RFC 6238), set up at the first sign-in; or a passkey, which
+  counts as both. 5 tries per email and per code in 15 minutes; each code works once.
+- **Sessions** are `fsu_…`: 12 hours at most, 30 minutes idle. Until the code is checked a
+  session can only finish signing in (10 minutes).
+- **Tokens** are `fsa_…` (`POST /v1/admin/tokens`), for the CLI and scripts: they always expire,
+  in 90 days at most.
+- **Invites and resets** are `fsk_…` links to `/admin/welcome#…`: 24 hours, once. Super users
+  are listed, added and turned off at `/admin/super-users` (`/v1/admin/superusers`). The admin
+  token adds only the first one. Adding, turning off and resetting need a code from the last
+  15 minutes. The audit log names them `superuser:<email>`.
+
+The cutover (migration 20261219000003) ended every console session and access token of an old
+operator account. `users.operator` now grants nothing, and the API refuses to set it: such an
+account is a customer in Floor's own team, and its person signs in to the admin panel as a super
+user (the migration before copied them, same id).
+
+Still to do: adding passkeys and GitHub sign-in for super users; super user sign-in only on the
+admin host (YAR-107); `floor users create --operator` and a CLI bootstrap (YAR-106).
