@@ -959,15 +959,20 @@ async fn connect_pairs_a_person_and_a_device(db: PgPool) {
     gw.subscribe("sl/GW-1/connect/ring", QoS::AtLeastOnce)
         .await
         .unwrap();
-    let mut online = false;
+    // Online, and subscribed: a ring sent before the broker has the subscription is lost.
+    let (mut online, mut subscribed) = (false, false);
     for _ in 0..50 {
-        let _ = tokio::time::timeout(Duration::from_millis(100), el.poll()).await;
+        if let Ok(Ok(Event::Incoming(Packet::SubAck(_)))) =
+            tokio::time::timeout(Duration::from_millis(100), el.poll()).await
+        {
+            subscribed = true;
+        }
         let o: bool = sqlx::query_scalar("SELECT online FROM devices.devices WHERE id = $1")
             .bind(id)
             .fetch_one(&db)
             .await
             .unwrap();
-        if o {
+        if o && subscribed {
             online = true;
             break;
         }
