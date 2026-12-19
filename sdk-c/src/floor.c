@@ -4,8 +4,16 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Renew the token this long before it ends. */
+/* Renew the token this long before it ends, plus a random part up to RENEW_SPREAD, so a fleet
+ * that connected together doesn't renew together. */
 #define RENEW_BEFORE 300
+#define RENEW_SPREAD 600
+/* After a connection that was up drops, come back within this (ms). */
+#define RECONNECT_SPREAD_MS 5000u
+#define BACKOFF_MIN_MS 1000u
+#define BACKOFF_MAX_MS 60000u
+/* Wait up to this after connecting before sending the backlog (s). */
+#define FLUSH_SPREAD 3
 /* Assertions live two minutes (Floor takes at most five). */
 #define ASSERTION_LIFETIME 120
 
@@ -20,6 +28,17 @@ static int build_topic(floor_device_t *dev, const char *subtopic)
     int n = snprintf(dev->topic, sizeof dev->topic, "%s/%s/%s", dev->opt.project,
                      dev->opt.hardware_id, subtopic);
     return (n < 0 || (size_t)n >= sizeof dev->topic) ? FLOOR_ERR_TOO_BIG : FLOOR_OK;
+}
+
+/* A small PRNG for jitter: seeded from the hardware ID, so devices differ. */
+static uint32_t next_random(floor_device_t *dev)
+{
+    uint32_t x = dev->seed ? dev->seed : 0x9e3779b9u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    dev->seed = x;
+    return x;
 }
 
 int floor_init(floor_device_t *dev, const floor_options_t *opt)
@@ -40,6 +59,15 @@ int floor_init(floor_device_t *dev, const floor_options_t *opt)
     if (url_len == 0 || opt->url[url_len - 1] == '/')
         return FLOOR_ERR_ARG;
     dev->opt = *opt;
+    {
+        /* FNV-1a of the hardware ID and the clock. */
+        const char *c;
+        uint32_t h = 2166136261u;
+        for (c = opt->hardware_id; *c; c++)
+            h = (h ^ (uint8_t)*c) * 16777619u;
+        h ^= (uint32_t)opt->now(opt->user);
+        dev->seed = h ? h : 1;
+    }
     n = snprintf(dev->username, sizeof dev->username, "%s:%s", opt->project, opt->hardware_id);
     if (n < 0 || (size_t)n >= sizeof dev->username)
         return FLOOR_ERR_TOO_BIG;
@@ -121,6 +149,8 @@ int floor_claim(floor_device_t *dev)
         return FLOOR_ERR_PROTOCOL;
     resp_string(dev, "device_id", dev->device_id, sizeof dev->device_id);
     resp_string(dev, "key_fingerprint", dev->key_fingerprint, sizeof dev->key_fingerprint);
+    if (resp_string(dev, "org", dev->org, sizeof dev->org) != FLOOR_OK)
+        dev->org[0] = '\0'; /* none, null, or a floord from before organizations */
     if (strcmp(status, "active") == 0)
         dev->status = FLOOR_ACTIVE;
     else if (strcmp(status, "pending") == 0)
@@ -228,6 +258,9 @@ int floor_fetch_token(floor_device_t *dev)
         return rc;
     resp_string(dev, "mqtt_username", dev->username, sizeof dev->username);
     dev->token_expires_at = now + expires_in;
+    dev->renew_at = dev->token_expires_at - RENEW_BEFORE - (int64_t)(next_random(dev) % RENEW_SPREAD);
+    if (dev->renew_at < now + 60)
+        dev->renew_at = now + 60;
     dev->status = FLOOR_ACTIVE;
     return FLOOR_OK;
 }
@@ -239,6 +272,11 @@ static int subscribe_all(floor_device_t *dev)
     size_t i;
     for (i = 0; i < sizeof own / sizeof own[0]; i++) {
         if (build_topic(dev, own[i]) != FLOOR_OK ||
+            t->mqtt_subscribe(t->ctx, dev->topic, 1) != 0)
+            return FLOOR_ERR_TRANSPORT;
+    }
+    if (dev->opt.on_connect_ring) {
+        if (build_topic(dev, "connect/ring") != FLOOR_OK ||
             t->mqtt_subscribe(t->ctx, dev->topic, 1) != 0)
             return FLOOR_ERR_TRANSPORT;
     }
@@ -264,27 +302,61 @@ int floor_connect(floor_device_t *dev)
     }
     if (!dev->token[0] || now >= dev->token_expires_at - RENEW_BEFORE) {
         rc = floor_fetch_token(dev);
-        if (rc != FLOOR_OK)
+        if (rc != FLOOR_OK) {
+            dev->attempts++;
+            dev->was_connected = 0;
             return rc;
+        }
     }
     /* The username is also the client id: connecting again takes the old session over. */
-    if (t->mqtt_connect(t->ctx, dev->username, dev->username, dev->token) != 0)
+    if (t->mqtt_connect(t->ctx, dev->username, dev->username, dev->token) != 0) {
+        dev->attempts++;
+        dev->was_connected = 0;
         return FLOOR_ERR_TRANSPORT;
+    }
     dev->connected = 1;
     rc = subscribe_all(dev);
     if (rc != FLOOR_OK) {
         t->mqtt_disconnect(t->ctx);
         dev->connected = 0;
+        dev->attempts++;
+        dev->was_connected = 0;
+        return rc;
     }
+    dev->attempts = 0;
+    dev->was_connected = 1;
+    dev->flush_after = now + (int64_t)(next_random(dev) % (FLUSH_SPREAD + 1));
     return rc;
+}
+
+uint32_t floor_retry_delay_ms(floor_device_t *dev)
+{
+    uint32_t d;
+    unsigned i;
+    if (dev->was_connected) {
+        /* Dropped while up: everyone likely did. Spread the comeback. */
+        dev->was_connected = 0;
+        return next_random(dev) % (RECONNECT_SPREAD_MS + 1);
+    }
+    d = BACKOFF_MIN_MS;
+    for (i = 1; i < dev->attempts && d < BACKOFF_MAX_MS; i++)
+        d *= 2;
+    if (d > BACKOFF_MAX_MS)
+        d = BACKOFF_MAX_MS;
+    return d / 2 + next_random(dev) % (d / 2 + 1);
 }
 
 int floor_tick(floor_device_t *dev)
 {
     int64_t now = dev->opt.now(dev->opt.user);
     int rc;
-    if (!dev->connected || now < dev->token_expires_at - RENEW_BEFORE)
+    if (!dev->connected)
         return FLOOR_OK;
+    if (now < dev->renew_at) {
+        if (dev->outbox_count && now >= dev->flush_after)
+            floor_outbox_flush(dev, FLOOR_FLUSH_PER_TICK);
+        return FLOOR_OK;
+    }
     rc = floor_fetch_token(dev);
     if (rc != FLOOR_OK)
         return rc; /* keep the connection; try again on the next tick */
@@ -408,6 +480,21 @@ int floor_handle_message(floor_device_t *dev, const char *topic, const uint8_t *
         return handle_config(dev, json, len);
     if (strcmp(sub, "ota") == 0)
         return handle_ota(dev, json, len);
+    if (strcmp(sub, "connect/ring") == 0 && dev->opt.on_connect_ring) {
+        floor_connect_ring_t r;
+        memset(&r, 0, sizeof r);
+        get_str(json, len, "session", r.session, sizeof r.session);
+        get_str(json, len, "ticket", r.ticket, sizeof r.ticket);
+        get_str(json, len, "url", r.url, sizeof r.url);
+        get_str(json, len, "kind", r.kind, sizeof r.kind);
+        get_str(json, len, "expires_at", r.expires_at, sizeof r.expires_at);
+        r.cols = (int)get_int(json, len, "cols");
+        r.rows = (int)get_int(json, len, "rows");
+        if (!r.session[0] || !r.ticket[0] || !r.url[0])
+            return FLOOR_ERR_PROTOCOL;
+        dev->opt.on_connect_ring(dev, &r, dev->opt.user);
+        return FLOOR_OK;
+    }
     if (dev->opt.on_message)
         dev->opt.on_message(dev, sub, payload, len, dev->opt.user);
     return FLOOR_OK;
@@ -430,9 +517,183 @@ int floor_publish(floor_device_t *dev, const char *subtopic, const void *payload
                : FLOOR_ERR_TRANSPORT;
 }
 
+/* ---- The outbox --------------------------------------------------------------------------- */
+
+int floor_outbox_init(floor_device_t *dev, void *buf, size_t cap)
+{
+    if (!dev || !buf || cap < 64)
+        return FLOOR_ERR_ARG;
+    dev->outbox = (char *)buf;
+    dev->outbox_cap = cap - 1; /* a spare byte for the batch's closing ']' */
+    dev->outbox_len = 0;
+    dev->outbox_count = 0;
+    memset(&dev->outbox_stats, 0, sizeof dev->outbox_stats);
+    return FLOOR_OK;
+}
+
+floor_outbox_stats_t floor_outbox_stats(const floor_device_t *dev)
+{
+    floor_outbox_stats_t s = dev->outbox_stats;
+    s.queued = dev->outbox_count;
+    s.queued_bytes = dev->outbox_len;
+    return s;
+}
+
+/* The length of the first record (",{...}") in the outbox. */
+static size_t first_record(const floor_device_t *dev)
+{
+    floor_json_value_t v;
+    const char *start = dev->outbox + 1, *end = dev->outbox + dev->outbox_len;
+    const char *after = floor_json_skip(start, end, &v);
+    return after ? (size_t)(after - dev->outbox) : dev->outbox_len;
+}
+
+static void drop_first(floor_device_t *dev)
+{
+    size_t n = first_record(dev);
+    memmove(dev->outbox, dev->outbox + n, dev->outbox_len - n);
+    dev->outbox_len -= n;
+    dev->outbox_count--;
+}
+
+/* A reading's time in unix ms (its "ts": seconds or ms), or -1. */
+static int64_t record_ms(const char *json, size_t len)
+{
+    floor_json_value_t v;
+    double t;
+    if (floor_json_find(json, len, "ts", &v) != 1 || floor_json_double(&v, &t) != 0)
+        return -1;
+    return t > 1e11 ? (int64_t)t : (int64_t)(t * 1000.0);
+}
+
+/* Write `json` with "ts" into `out` (a ',' first when `comma`). Returns the length, or -1. */
+static int stamped(const char *json, size_t len, int64_t now_ms, char *out, size_t cap, int comma)
+{
+    floor_json_value_t v;
+    size_t n = 0, body;
+    int k;
+    while (len && (json[0] == ' ' || json[0] == '\n' || json[0] == '\r' || json[0] == '\t')) {
+        json++;
+        len--;
+    }
+    while (len && (json[len - 1] == ' ' || json[len - 1] == '\n' || json[len - 1] == '\r' ||
+                   json[len - 1] == '\t'))
+        len--;
+    if (len < 2 || json[0] != '{' || json[len - 1] != '}')
+        return -1;
+    if (comma) {
+        if (cap < 1)
+            return -1;
+        out[n++] = ',';
+    }
+    if (floor_json_find(json, len, "ts", &v) == 1) {
+        if (n + len > cap)
+            return -1;
+        memcpy(out + n, json, len);
+        return (int)(n + len);
+    }
+    body = len - 1; /* without the closing brace */
+    {
+        size_t i = 1;
+        while (i < body && (json[i] == ' ' || json[i] == '\n' || json[i] == '\r' || json[i] == '\t'))
+            i++;
+        if (n + body > cap)
+            return -1;
+        memcpy(out + n, json, body);
+        n += body;
+        k = snprintf(out + n, cap - n, "%s\"ts\":%lld}", i < body ? "," : "", (long long)now_ms);
+    }
+    if (k < 0 || (size_t)k >= cap - n)
+        return -1;
+    return (int)(n + (size_t)k);
+}
+
+static int outbox_push(floor_device_t *dev, const char *json, size_t len, int64_t now_ms)
+{
+    char *tail;
+    int n;
+    size_t need = len + 32;
+    if (need > dev->outbox_cap) {
+        dev->outbox_stats.dropped_full++;
+        return FLOOR_ERR_TOO_BIG;
+    }
+    while (dev->outbox_count && dev->outbox_len + need > dev->outbox_cap) {
+        drop_first(dev);
+        dev->outbox_stats.dropped_full++;
+    }
+    tail = dev->outbox + dev->outbox_len;
+    n = stamped(json, len, now_ms, tail, dev->outbox_cap - dev->outbox_len, 1);
+    if (n < 0)
+        return FLOOR_ERR_ARG;
+    dev->outbox_len += (size_t)n;
+    dev->outbox_count++;
+    return FLOOR_OK;
+}
+
+int floor_outbox_flush(floor_device_t *dev, int max_batches)
+{
+    int sent = 0;
+    int64_t oldest = (dev->opt.now(dev->opt.user) - FLOOR_OUTBOX_MAX_AGE) * 1000;
+    while (dev->outbox && dev->outbox_count && dev->connected && sent < max_batches) {
+        size_t end = 0, count = 0, rec;
+        char saved;
+        int rc;
+        /* Too old for Floor to file at the right time: drop. */
+        while (dev->outbox_count) {
+            rec = first_record(dev);
+            if (record_ms(dev->outbox + 1, rec - 1) >= oldest)
+                break;
+            drop_first(dev);
+            dev->outbox_stats.dropped_old++;
+        }
+        if (!dev->outbox_count)
+            break;
+        /* As many readings as fit, from the front. */
+        while (count < dev->outbox_count && count < FLOOR_BATCH_MAX) {
+            floor_json_value_t v;
+            const char *after = floor_json_skip(dev->outbox + end + 1,
+                                                dev->outbox + dev->outbox_len, &v);
+            rec = after ? (size_t)(after - (dev->outbox + end)) : dev->outbox_len - end;
+            if (count > 0 && end + rec + 1 > FLOOR_BATCH_BYTES)
+                break;
+            end += rec;
+            count++;
+        }
+        /* ",{a},{b}" becomes "[{a},{b}]" in place for the publish, then goes back. */
+        saved = dev->outbox[end];
+        dev->outbox[0] = '[';
+        dev->outbox[end] = ']';
+        rc = floor_publish(dev, "telemetry/batch", dev->outbox, end + 1, 1, 0);
+        dev->outbox[0] = ',';
+        dev->outbox[end] = saved;
+        if (rc != FLOOR_OK)
+            break;
+        memmove(dev->outbox, dev->outbox + end, dev->outbox_len - end);
+        dev->outbox_len -= end;
+        dev->outbox_count -= count;
+        dev->outbox_stats.sent += (uint32_t)count;
+        sent++;
+    }
+    return sent;
+}
+
 int floor_publish_telemetry(floor_device_t *dev, const char *json)
 {
-    return floor_publish(dev, "telemetry", json, strlen(json), 0, 0);
+    int64_t now_ms;
+    size_t len = strlen(json);
+    int n, rc;
+    if (!dev->outbox)
+        return floor_publish(dev, "telemetry", json, len, 0, 0);
+    now_ms = dev->opt.now(dev->opt.user) * 1000;
+    if (dev->connected && dev->outbox_count == 0) {
+        n = stamped(json, len, now_ms, dev->req, sizeof dev->req, 0);
+        if (n < 0)
+            return FLOOR_ERR_TOO_BIG;
+        rc = floor_publish(dev, "telemetry", dev->req, (size_t)n, 0, 0);
+        if (rc == FLOOR_OK)
+            return rc;
+    }
+    return outbox_push(dev, json, len, now_ms);
 }
 
 int floor_publish_health(floor_device_t *dev, const char *json)

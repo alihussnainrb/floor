@@ -415,8 +415,13 @@ static void test_claim(void)
     CHECK(floor_json_find(pk.start, pk.len, "y", &v) == 1 &&
           b64url_decode(v.start, v.len, got, sizeof got) == 32 && memcmp(got, xy + 32, 32) == 0);
 
-    answer(200, "{\"device_id\":\"0192-dev\",\"status\":\"pending\",\"key_fingerprint\":\"3B\"}");
+    CHECK_STR(dev.org, ""); /* "org" missing (an older floord) */
+    answer(200, "{\"device_id\":\"0192-dev\",\"status\":\"active\",\"key_fingerprint\":\"3B\",\"org\":\"acme\"}");
+    CHECK(floor_claim(&dev) == FLOOR_OK);
+    CHECK_STR(dev.org, "acme");
+    answer(200, "{\"device_id\":\"0192-dev\",\"status\":\"pending\",\"key_fingerprint\":\"3B\",\"org\":null}");
     CHECK(floor_claim(&dev) == FLOOR_OK && dev.status == FLOOR_PENDING);
+    CHECK_STR(dev.org, "");
     answer(403, "{\"error\":{\"code\":\"forbidden\",\"message\":\"rejected\"}}");
     CHECK(floor_claim(&dev) == FLOOR_ERR_REFUSED);
     answer(409, "{\"error\":{\"code\":\"conflict\",\"message\":\"different key\"}}");
@@ -595,6 +600,146 @@ static void test_buffers(void)
     CHECK(floor_ack_command(&dev, "id", long_cmd) == FLOOR_OK);
 }
 
+static int rings;
+static floor_connect_ring_t last_ring;
+static void on_ring(floor_device_t *d, const floor_connect_ring_t *r, void *u)
+{
+    (void)d;
+    (void)u;
+    rings++;
+    last_ring = *r;
+}
+
+static void test_outbox(void)
+{
+    floor_options_t o = options();
+    static char box[200];
+    floor_outbox_stats_t st;
+    const char *e;
+    reset_net();
+    floor_init(&dev, &o);
+    CHECK(floor_outbox_init(&dev, box, sizeof box) == FLOOR_OK);
+
+    /* Offline: kept, stamped with ts in ms; its own ts kept as it is. */
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":1}") == FLOOR_OK);
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":2,\"ts\":1794476400}") == FLOOR_OK);
+    CHECK(floor_publish_telemetry(&dev, " {} ") == FLOOR_OK);
+    CHECK(floor_publish_telemetry(&dev, "[1]") == FLOOR_ERR_ARG);
+    st = floor_outbox_stats(&dev);
+    CHECK(st.queued == 3 && st.dropped_full == 0);
+
+    /* Full: the oldest goes. */
+    clock_now += 1;
+    {
+        int i;
+        for (i = 0; i < 6; i++)
+            floor_publish_telemetry(&dev, "{\"pad\":\"xxxxxxxxxxxxxxxxxxxx\"}");
+    }
+    st = floor_outbox_stats(&dev);
+    CHECK(st.dropped_full > 0);
+    CHECK(st.queued_bytes <= sizeof box - 1);
+
+    /* Connected: nothing goes before the random 0-3 s pause, then one batch per tick's turn. */
+    answer(200, TOKEN_OK);
+    CHECK(floor_connect(&dev) == FLOOR_OK);
+    CHECK(dev.flush_after >= clock_now && dev.flush_after <= clock_now + 3);
+    clock_now = dev.flush_after;
+    net.n_events = 0;
+    CHECK(floor_tick(&dev) == FLOOR_OK);
+    e = find_event("pub sl/SL-GW-0142/telemetry/batch 10 [");
+    CHECK(e != NULL);
+    CHECK(e && e[strlen(e) - 1] == ']');
+    st = floor_outbox_stats(&dev);
+    CHECK(st.queued == 0 && st.sent > 0);
+    /* The buffer is still well-formed for more. */
+    net.n_events = 0;
+    dev.connected = 0;
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":9}") == FLOOR_OK);
+    dev.connected = 1;
+    floor_outbox_flush(&dev, 1);
+    e = find_event("pub sl/SL-GW-0142/telemetry/batch 10 ");
+    CHECK(e && strstr(e, "[{\"t\":9,\"ts\":") != NULL);
+
+    /* Online with nothing waiting: straight out, stamped. */
+    net.n_events = 0;
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":3}") == FLOOR_OK);
+    e = find_event("pub sl/SL-GW-0142/telemetry 00 ");
+    CHECK(e && strstr(e, "{\"t\":3,\"ts\":") != NULL);
+
+    /* Readings older than FLOOR_OUTBOX_MAX_AGE are dropped, not sent. */
+    dev.connected = 0;
+    CHECK(floor_publish_telemetry(&dev, "{\"t\":4,\"ts\":1000}") == FLOOR_OK);
+    dev.connected = 1;
+    net.n_events = 0;
+    CHECK(floor_outbox_flush(&dev, 4) == 0);
+    CHECK(floor_outbox_stats(&dev).dropped_old == 1);
+    CHECK(find_event("pub ") == NULL);
+}
+
+static void test_retry_and_renewal(void)
+{
+    floor_options_t o = options();
+    uint32_t d;
+    int i, differ = 0;
+    reset_net();
+    floor_init(&dev, &o);
+    /* Failed connects back off from about 1 s to 60 s, between half and all of it. */
+    net.fail_connect = 1;
+    answer(200, TOKEN_OK);
+    for (i = 1; i <= 10; i++) {
+        uint32_t full = 1000u << (i - 1 > 6 ? 6 : i - 1);
+        if (full > 60000u)
+            full = 60000u;
+        CHECK(floor_connect(&dev) == FLOOR_ERR_TRANSPORT);
+        d = floor_retry_delay_ms(&dev);
+        CHECK(d >= full / 2 && d <= full);
+    }
+    /* The token renews 5-15 minutes before it ends. */
+    CHECK(dev.renew_at >= dev.token_expires_at - 900 && dev.renew_at <= dev.token_expires_at - 300);
+    /* A connection that was up and dropped: back within 5 s, at different times. */
+    net.fail_connect = 0;
+    for (i = 0; i < 20; i++) {
+        CHECK(floor_connect(&dev) == FLOOR_OK);
+        floor_connection_lost(&dev);
+        d = floor_retry_delay_ms(&dev);
+        CHECK(d <= 5000);
+        if (d != floor_retry_delay_ms(&dev))
+            differ = 1;
+    }
+    CHECK(differ);
+}
+
+static void test_connect_ring(void)
+{
+    floor_options_t o = options();
+    const char *ring = "{\"session\":\"01a2\",\"ticket\":\"flx_abc\","
+                       "\"url\":\"https://floor.test/v1/connect/agent\",\"kind\":\"shell\","
+                       "\"cols\":120,\"rows\":32,\"expires_at\":\"2026-12-18T07:36:00Z\"}";
+    reset_net();
+    rings = 0;
+    /* Without on_connect_ring: no subscription, and a ring is just another message. */
+    floor_init(&dev, &o);
+    answer(200, TOKEN_OK);
+    floor_connect(&dev);
+    CHECK(find_event("sub sl/SL-GW-0142/connect/ring") == NULL);
+    o.on_connect_ring = on_ring;
+    reset_net();
+    floor_init(&dev, &o);
+    answer(200, TOKEN_OK);
+    floor_connect(&dev);
+    CHECK(find_event("sub sl/SL-GW-0142/connect/ring 1") != NULL);
+    CHECK(floor_handle_message(&dev, "sl/SL-GW-0142/connect/ring", (const uint8_t *)ring,
+                               strlen(ring)) == FLOOR_OK);
+    CHECK(rings == 1);
+    CHECK_STR(last_ring.session, "01a2");
+    CHECK_STR(last_ring.ticket, "flx_abc");
+    CHECK_STR(last_ring.url, "https://floor.test/v1/connect/agent");
+    CHECK(last_ring.cols == 120 && last_ring.rows == 32);
+    CHECK(floor_handle_message(&dev, "sl/SL-GW-0142/connect/ring", (const uint8_t *)"{}", 2) ==
+          FLOOR_ERR_PROTOCOL);
+    CHECK(rings == 1);
+}
+
 int main(void)
 {
     char path[] = "/tmp/floor-test-key-XXXXXX";
@@ -626,6 +771,9 @@ int main(void)
     test_token();
     test_connect_and_messages();
     test_buffers();
+    test_outbox();
+    test_retry_and_renewal();
+    test_connect_ring();
 
     floor_openssl_free(&key);
     printf("%d checks, %d failed\n", checks, failures);

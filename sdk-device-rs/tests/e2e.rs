@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use floor_device::{Config, Device, DeviceKey, Error, Event, Gateway, Status};
+use floor_device::{Config, Device, DeviceKey, Error, Event, Gateway, Outbox, Status};
 use serde_json::{Value, json};
 
 #[derive(Clone)]
@@ -410,6 +410,262 @@ async fn gateway_speaks_for_children_through_approval_and_revocation() {
     floor.remove(&claim_a.device_id).await;
     floor.remove(&claim_b.device_id).await;
     let _ = std::fs::remove_dir_all(&dir);
+    if let Err(e) = outcome {
+        std::panic::resume_unwind(e.into_panic());
+    }
+}
+
+/// How many `temp_c` readings Floor stored for `hw` in the last hour.
+async fn stored_count(floor: &Floor, hw: &str) -> f64 {
+    let q = floor
+        .post(
+            "/telemetry/query",
+            json!({ "field": "temp_c", "agg": "count", "devices": [hw], "range": "1h" }),
+        )
+        .await;
+    q["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|g| g["points"].as_array().cloned().unwrap_or_default())
+        .map(|p| p[1].as_f64().unwrap_or(0.0))
+        .sum()
+}
+
+/// Readings taken while Floor can't be reached wait in the spool file, survive a restart of the
+/// device, and reach Floor in a batch, each at the time it was taken.
+#[tokio::test]
+#[ignore = "needs a running Floor: see the file's header"]
+async fn offline_readings_reach_floor_in_a_batch() {
+    let floor = Floor::from_env();
+    floor.ensure_type().await;
+    let hw = hardware_id("OUTBOX");
+    let dir = std::env::temp_dir().join(format!("floor-e2e-{hw}"));
+    let spool = dir.join("outbox.spool");
+    let key = DeviceKey::generate().unwrap();
+    let config = Config::new(&floor.url, &floor.project, &hw)
+        .claim_code(floor.claim_code().await)
+        .kind("sdk-e2e")
+        .outbox(Outbox::new().spool(&spool).batch_size(2));
+
+    // No broker on this port: the device can't connect, so readings wait.
+    let offline = Device::new(config.clone().mqtt("mqtt://127.0.0.1:1"), key.clone()).unwrap();
+    let claim = offline.claim().await.unwrap();
+    let f = floor.clone();
+    let result = async move {
+        let floor = f;
+        let conn = offline.connect().await.unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        for (i, t) in [20.0, 20.5, 21.0, 21.5, 22.0].iter().enumerate() {
+            conn.telemetry(&json!({ "temp_c": t, "ts": now - 600 + i as i64 * 60 }))
+                .await
+                .unwrap();
+        }
+        let stats = conn.publisher().outbox().unwrap();
+        assert_eq!(stats.queued, 5);
+        // The device restarts: the spool keeps the readings.
+        conn.close().await;
+        assert!(spool.exists());
+
+        let device = Device::new(config, key).unwrap();
+        let mut conn = device.connect().await.unwrap();
+        expect(&mut conn, "Connected", |e| {
+            matches!(e, Event::Connected).then_some(())
+        })
+        .await;
+        assert_eq!(conn.publisher().outbox().unwrap().queued, 5);
+        let mut stored = 0.0;
+        for _ in 0..60 {
+            stored = stored_count(&floor, &hw).await;
+            if stored >= 5.0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        assert_eq!(stored, 5.0, "Floor should have stored all five readings");
+        let stats = conn.publisher().outbox().unwrap();
+        assert_eq!((stats.queued, stats.sent), (0, 5), "{stats:?}");
+
+        // A batch while connected goes straight through the outbox too.
+        conn.publisher()
+            // Each with its own time: Floor keeps one point per field and time.
+            .telemetry_batch(&[
+                json!({ "temp_c": 1.0, "ts": now - 30 }),
+                json!({ "temp_c": 2.0, "ts": now - 20 }),
+            ])
+            .await
+            .unwrap();
+        for _ in 0..60 {
+            stored = stored_count(&floor, &hw).await;
+            if stored >= 7.0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        assert_eq!(stored, 7.0);
+        conn.close().await;
+    };
+    let outcome = tokio::spawn(result).await;
+    floor.remove(&claim.device_id).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(e) = outcome {
+        std::panic::resume_unwind(e.into_panic());
+    }
+}
+
+/// MQTT over WebSocket, as for networks that only let HTTPS out.
+#[tokio::test]
+#[ignore = "needs a running Floor: see the file's header"]
+async fn device_connects_over_websocket() {
+    let floor = Floor::from_env();
+    let hw = hardware_id("WS");
+    let ws = floor.url.replacen("http", "ws", 1) + "/mqtt";
+    let device = Device::new(
+        Config::new(&floor.url, &floor.project, &hw)
+            .claim_code(floor.claim_code().await)
+            .mqtt(ws),
+        DeviceKey::generate().unwrap(),
+    )
+    .unwrap();
+    let claim = device.claim().await.unwrap();
+    let f = floor.clone();
+    let result = async move {
+        let floor = f;
+        let mut conn = device.connect().await.unwrap();
+        expect(&mut conn, "Connected", |e| {
+            matches!(e, Event::Connected).then_some(())
+        })
+        .await;
+        let id = floor.command(&hw, "ping", json!(null)).await;
+        let cmd = expect(&mut conn, "Command", |e| match e {
+            Event::Command(c) => Some(c),
+            _ => None,
+        })
+        .await;
+        cmd.ack(json!("pong")).await.unwrap();
+        assert_eq!(floor.command_status(&hw, &id).await["status"], "acked");
+        conn.close().await;
+    };
+    let outcome = tokio::spawn(result).await;
+    floor.remove(&claim.device_id).await;
+    if let Err(e) = outcome {
+        std::panic::resume_unwind(e.into_panic());
+    }
+}
+
+/// Floor Connect: a person opens a session, the device answers the ring with its shell, and
+/// what the shell prints reaches the person. Needs the `connect` feature.
+#[cfg(feature = "connect")]
+#[tokio::test]
+#[ignore = "needs a running Floor: see the file's header"]
+async fn connect_answers_a_ring_with_a_shell() {
+    use floor_device::{ConnectEvent, ConnectPolicy};
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let floor = Floor::from_env();
+    // A person: only people may open sessions (not admin or AI tokens).
+    let email = format!("connect-e2e-{}@example.com", std::process::id());
+    let _ = floor
+        .http
+        .post(format!("{}/v1/users", floor.url))
+        .bearer_auth(&floor.token)
+        .json(
+            &json!({ "email": email, "name": "Connect E2E", "org": "floor", "operator": true,
+                       "password": "correct horse battery staple" }),
+        )
+        .send()
+        .await
+        .unwrap();
+    let login: Value = floor
+        .http
+        .post(format!("{}/v1/auth/login", floor.url))
+        .json(&json!({ "email": email, "password": "correct horse battery staple" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let person = login["token"].as_str().expect("a session token").to_owned();
+
+    let hw = hardware_id("CONNECT");
+    let device = Device::new(
+        Config::new(&floor.url, &floor.project, &hw)
+            .claim_code(floor.claim_code().await)
+            .connect(
+                ConnectPolicy::shell("/bin/sh")
+                    .args(["-c", "echo hello-from-$FLOOR_SESSION_NAME; sleep 1"])
+                    .env("FLOOR_SESSION_NAME", "device"),
+            ),
+        DeviceKey::generate().unwrap(),
+    )
+    .unwrap();
+    let claim = device.claim().await.unwrap();
+    let f = floor.clone();
+    let result = async move {
+        let floor = f;
+        let mut conn = device.connect().await.unwrap();
+        expect(&mut conn, "Connected", |e| {
+            matches!(e, Event::Connected).then_some(())
+        })
+        .await;
+        // Presence lands a moment after the connect.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let started: Value = floor
+            .http
+            .post(format!(
+                "{}/v1/projects/{}/devices/{hw}/connect",
+                floor.url, floor.project
+            ))
+            .bearer_auth(&person)
+            .json(&json!({ "kind": "shell", "cols": 80, "rows": 24 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let path = started["path"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{started}"));
+        let ws = format!("{}{path}", floor.url.replacen("http", "ws", 1));
+        let (mut client, _) = tokio_tungstenite::connect_async(ws).await.unwrap();
+        let session = expect(&mut conn, "Connect started", |e| match e {
+            Event::Connect(ConnectEvent::Started { session }) => Some(session),
+            _ => None,
+        })
+        .await;
+        assert_eq!(session, started["session"].as_str().unwrap());
+        let mut seen = String::new();
+        let mut exited = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while let Ok(Some(Ok(m))) = tokio::time::timeout_at(deadline, client.next()).await {
+            match m {
+                Message::Binary(b) => seen.push_str(&String::from_utf8_lossy(&b)),
+                Message::Text(t) if t.contains("\"exit\"") => {
+                    exited = true;
+                    break;
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        assert!(seen.contains("hello-from-device"), "{seen:?}");
+        assert!(exited, "the device should say the shell exited");
+        let ended = expect(&mut conn, "Connect ended", |e| match e {
+            Event::Connect(ConnectEvent::Ended { reason, .. }) => Some(reason),
+            _ => None,
+        })
+        .await;
+        assert!(ended.contains("exited"), "{ended}");
+        conn.close().await;
+    };
+    let outcome = tokio::spawn(result).await;
+    floor.remove(&claim.device_id).await;
     if let Err(e) = outcome {
         std::panic::resume_unwind(e.into_panic());
     }

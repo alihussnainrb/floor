@@ -772,6 +772,9 @@ pub struct DeviceClaimResponse {
     /// The enrollment group that admitted it.
     #[serde(default)]
     pub group: Option<String>,
+    /// The Auth organization it belongs to (its slug), when it belongs to one.
+    #[serde(default)]
+    pub org: Option<String>,
 }
 
 // ---- Provisioning ---------------------------------------------------------------------------

@@ -1,0 +1,346 @@
+#include "floor_esp.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include <time.h>
+
+#include "esp_crt_bundle.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_sntp.h"
+#include "nvs.h"
+
+static const char *TAG = "floor";
+
+#define CONNECTED_BIT BIT0
+#define CLOSED_BIT BIT1
+#define PUBLISHED_BIT BIT2
+
+typedef struct {
+    char *topic;
+    uint8_t *payload;
+    size_t len;
+} inbound_t;
+
+/* ---- HTTP ---------------------------------------------------------------------------------- */
+
+static int http_post(void *ctx, const char *url, const char *body, size_t body_len, int *status,
+                     char *resp, size_t resp_cap)
+{
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .method = HTTP_METHOD_POST,
+        .timeout_ms = 15000,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .user_agent = "floor-device-c/" FLOOR_SDK_VERSION " esp-idf",
+    };
+    esp_http_client_handle_t c;
+    int n = 0, got;
+    (void)ctx;
+    c = esp_http_client_init(&cfg);
+    if (!c)
+        return -1;
+    esp_http_client_set_header(c, "Content-Type", "application/json");
+    if (esp_http_client_open(c, (int)body_len) != ESP_OK ||
+        esp_http_client_write(c, body, (int)body_len) != (int)body_len ||
+        esp_http_client_fetch_headers(c) < 0) {
+        esp_http_client_cleanup(c);
+        return -1;
+    }
+    *status = esp_http_client_get_status_code(c);
+    while ((size_t)n + 1 < resp_cap &&
+           (got = esp_http_client_read(c, resp + n, (int)(resp_cap - 1 - (size_t)n))) > 0)
+        n += got;
+    resp[n] = '\0';
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    return 0;
+}
+
+/* ---- MQTT ---------------------------------------------------------------------------------- */
+
+static void free_rx(floor_esp_t *esp)
+{
+    free(esp->rx_topic);
+    free(esp->rx);
+    esp->rx_topic = NULL;
+    esp->rx = NULL;
+    esp->rx_len = esp->rx_total = 0;
+}
+
+static void on_data(floor_esp_t *esp, esp_mqtt_event_handle_t e)
+{
+    inbound_t in;
+    if (e->current_data_offset == 0) {
+        free_rx(esp);
+        if (e->total_data_len > FLOOR_ESP_RX_MAX || e->topic_len <= 0) {
+            esp->dropped++;
+            ESP_LOGW(TAG, "a %d-byte message is over FLOOR_ESP_RX_MAX; dropped", e->total_data_len);
+            return;
+        }
+        esp->rx_topic = malloc((size_t)e->topic_len + 1);
+        esp->rx = malloc((size_t)e->total_data_len + 1);
+        if (!esp->rx_topic || !esp->rx) {
+            free_rx(esp);
+            esp->dropped++;
+            return;
+        }
+        memcpy(esp->rx_topic, e->topic, (size_t)e->topic_len);
+        esp->rx_topic[e->topic_len] = '\0';
+        esp->rx_total = e->total_data_len;
+    }
+    if (!esp->rx || e->current_data_offset != esp->rx_len ||
+        esp->rx_len + e->data_len > esp->rx_total)
+        return; /* a piece of a message already dropped */
+    memcpy(esp->rx + esp->rx_len, e->data, (size_t)e->data_len);
+    esp->rx_len += e->data_len;
+    if (esp->rx_len < esp->rx_total)
+        return;
+    in.topic = esp->rx_topic;
+    in.payload = esp->rx;
+    in.len = (size_t)esp->rx_len;
+    if (xQueueSend(esp->inbox, &in, 0) != pdTRUE) {
+        esp->dropped++;
+        ESP_LOGW(TAG, "floor_esp_poll isn't keeping up; dropped a message on %s", in.topic);
+        free_rx(esp);
+        return;
+    }
+    /* The queue owns them now. */
+    esp->rx_topic = NULL;
+    esp->rx = NULL;
+    esp->rx_len = esp->rx_total = 0;
+}
+
+static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    floor_esp_t *esp = (floor_esp_t *)arg;
+    esp_mqtt_event_handle_t e = (esp_mqtt_event_handle_t)data;
+    size_t i;
+    (void)base;
+    switch ((esp_mqtt_event_id_t)id) {
+    case MQTT_EVENT_CONNECTED:
+        xEventGroupSetBits(esp->events, CONNECTED_BIT);
+        break;
+    case MQTT_EVENT_DISCONNECTED:
+    case MQTT_EVENT_ERROR:
+        if (xEventGroupGetBits(esp->events) & CONNECTED_BIT)
+            esp->lost = 1;
+        xEventGroupClearBits(esp->events, CONNECTED_BIT);
+        xEventGroupSetBits(esp->events, CLOSED_BIT);
+        break;
+    case MQTT_EVENT_PUBLISHED:
+        xSemaphoreTake(esp->lock, portMAX_DELAY);
+        for (i = sizeof esp->acked / sizeof esp->acked[0] - 1; i > 0; i--)
+            esp->acked[i] = esp->acked[i - 1];
+        esp->acked[0] = e->msg_id;
+        xSemaphoreGive(esp->lock);
+        xEventGroupSetBits(esp->events, PUBLISHED_BIT);
+        break;
+    case MQTT_EVENT_DATA:
+        on_data(esp, e);
+        break;
+    default:
+        break;
+    }
+}
+
+static void stop(floor_esp_t *esp)
+{
+    if (esp->mqtt) {
+        esp_mqtt_client_stop(esp->mqtt);
+        esp_mqtt_client_destroy(esp->mqtt);
+        esp->mqtt = NULL;
+    }
+    xEventGroupClearBits(esp->events, CONNECTED_BIT | CLOSED_BIT);
+}
+
+static int mqtt_connect(void *ctx, const char *client_id, const char *username, const char *password)
+{
+    floor_esp_t *esp = (floor_esp_t *)ctx;
+    EventBits_t bits;
+    esp_mqtt_client_config_t cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.broker.address.uri = esp->mqtt_uri;
+    cfg.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+    cfg.credentials.client_id = client_id;
+    cfg.credentials.username = username;
+    cfg.credentials.authentication.password = password;
+    cfg.session.keepalive = 30;
+    /* The SDK decides when to connect again (a fresh token, with jitter). */
+    cfg.network.disable_auto_reconnect = true;
+    cfg.network.timeout_ms = 15000;
+    cfg.buffer.size = 2048;
+    cfg.buffer.out_size = FLOOR_BATCH_BYTES + 512;
+    stop(esp);
+    esp->mqtt = esp_mqtt_client_init(&cfg);
+    if (!esp->mqtt)
+        return -1;
+    esp_mqtt_client_register_event(esp->mqtt, ESP_EVENT_ANY_ID, on_event, esp);
+    if (esp_mqtt_client_start(esp->mqtt) != ESP_OK) {
+        stop(esp);
+        return -1;
+    }
+    bits = xEventGroupWaitBits(esp->events, CONNECTED_BIT | CLOSED_BIT, pdFALSE, pdFALSE,
+                               pdMS_TO_TICKS(20000));
+    if (!(bits & CONNECTED_BIT)) {
+        stop(esp);
+        return -1;
+    }
+    esp->lost = 0;
+    return 0;
+}
+
+static int mqtt_subscribe(void *ctx, const char *topic, int qos)
+{
+    floor_esp_t *esp = (floor_esp_t *)ctx;
+    return esp->mqtt && esp_mqtt_client_subscribe(esp->mqtt, topic, qos) >= 0 ? 0 : -1;
+}
+
+static int was_acked(floor_esp_t *esp, int msg_id)
+{
+    size_t i;
+    int found = 0;
+    xSemaphoreTake(esp->lock, portMAX_DELAY);
+    for (i = 0; i < sizeof esp->acked / sizeof esp->acked[0]; i++)
+        if (esp->acked[i] == msg_id)
+            found = 1;
+    xSemaphoreGive(esp->lock);
+    return found;
+}
+
+/* QoS 1 returns once the broker acknowledged it, so the outbox only lets go of a batch Floor
+ * has. QoS 0 returns once it's on its way. */
+static int mqtt_publish(void *ctx, const char *topic, const void *payload, size_t len, int qos,
+                        int retain)
+{
+    floor_esp_t *esp = (floor_esp_t *)ctx;
+    TickType_t until = xTaskGetTickCount() + pdMS_TO_TICKS(10000);
+    int id;
+    if (!esp->mqtt || !(xEventGroupGetBits(esp->events) & CONNECTED_BIT))
+        return -1;
+    id = esp_mqtt_client_publish(esp->mqtt, topic, (const char *)payload, (int)len, qos, retain);
+    if (id < 0)
+        return -1;
+    if (qos == 0)
+        return 0;
+    while (!was_acked(esp, id)) {
+        TickType_t now = xTaskGetTickCount();
+        if ((int32_t)(until - now) <= 0 || !(xEventGroupGetBits(esp->events) & CONNECTED_BIT))
+            return -1;
+        xEventGroupWaitBits(esp->events, PUBLISHED_BIT | CLOSED_BIT, pdTRUE, pdFALSE, until - now);
+    }
+    return 0;
+}
+
+static void mqtt_disconnect(void *ctx)
+{
+    stop((floor_esp_t *)ctx);
+}
+
+int floor_esp_init(floor_esp_t *esp, floor_options_t *o, const char *mqtt_uri)
+{
+    if (!esp || !o || !mqtt_uri)
+        return FLOOR_ERR_ARG;
+    memset(esp, 0, sizeof *esp);
+    esp->mqtt_uri = mqtt_uri;
+    esp->events = xEventGroupCreate();
+    esp->inbox = xQueueCreate(FLOOR_ESP_QUEUE, sizeof(inbound_t));
+    esp->lock = xSemaphoreCreateMutex();
+    if (!esp->events || !esp->inbox || !esp->lock)
+        return FLOOR_ERR_ARG;
+    o->transport.ctx = esp;
+    o->transport.http_post = http_post;
+    o->transport.mqtt_connect = mqtt_connect;
+    o->transport.mqtt_subscribe = mqtt_subscribe;
+    o->transport.mqtt_publish = mqtt_publish;
+    o->transport.mqtt_disconnect = mqtt_disconnect;
+    if (!o->now)
+        o->now = floor_esp_now;
+    return FLOOR_OK;
+}
+
+void floor_esp_poll(floor_esp_t *esp, floor_device_t *dev, int wait_ms)
+{
+    inbound_t in;
+    TickType_t wait = pdMS_TO_TICKS(wait_ms > 0 ? wait_ms : 0);
+    while (xQueueReceive(esp->inbox, &in, wait) == pdTRUE) {
+        floor_handle_message(dev, in.topic, in.payload, in.len);
+        free(in.topic);
+        free(in.payload);
+        wait = 0;
+    }
+    if (esp->lost) {
+        esp->lost = 0;
+        floor_connection_lost(dev);
+        stop(esp);
+        ESP_LOGW(TAG, "MQTT connection lost");
+        return;
+    }
+    if (dev->connected)
+        floor_tick(dev);
+}
+
+/* ---- Key and clock ------------------------------------------------------------------------- */
+
+int floor_esp_key_load_or_create(floor_mbedtls_key_t *key, const char *ns)
+{
+    nvs_handle_t h;
+    uint8_t d[32];
+    size_t len = sizeof d;
+    int rc;
+    if (nvs_open(ns ? ns : "floor", NVS_READWRITE, &h) != ESP_OK)
+        return FLOOR_ERR_CRYPTO;
+    if (nvs_get_blob(h, "key", d, &len) == ESP_OK && len == sizeof d) {
+        rc = floor_mbedtls_load(key, d);
+    } else {
+        rc = floor_mbedtls_generate(key, d);
+        if (rc == FLOOR_OK && (nvs_set_blob(h, "key", d, sizeof d) != ESP_OK ||
+                               nvs_commit(h) != ESP_OK)) {
+            floor_mbedtls_free(key);
+            rc = FLOOR_ERR_CRYPTO;
+        }
+        if (rc == FLOOR_OK)
+            ESP_LOGI(TAG, "made a new device key");
+    }
+    memset(d, 0, sizeof d);
+    nvs_close(h);
+    return rc;
+}
+
+int floor_esp_key_erase(const char *ns)
+{
+    nvs_handle_t h;
+    esp_err_t e;
+    if (nvs_open(ns ? ns : "floor", NVS_READWRITE, &h) != ESP_OK)
+        return FLOOR_ERR_CRYPTO;
+    e = nvs_erase_key(h, "key");
+    if (e == ESP_OK || e == ESP_ERR_NVS_NOT_FOUND)
+        e = nvs_commit(h);
+    nvs_close(h);
+    return e == ESP_OK ? FLOOR_OK : FLOOR_ERR_CRYPTO;
+}
+
+int floor_esp_time_sync(const char *server, int timeout_ms)
+{
+    int waited = 0;
+    if (!esp_sntp_enabled()) {
+        esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+        esp_sntp_setservername(0, server ? server : "pool.ntp.org");
+        esp_sntp_init();
+    }
+    /* Anything before 2024 is a clock that hasn't been set. */
+    while (time(NULL) < 1704067200) {
+        if (waited >= timeout_ms)
+            return FLOOR_ERR_TRANSPORT;
+        vTaskDelay(pdMS_TO_TICKS(250));
+        waited += 250;
+    }
+    return FLOOR_OK;
+}
+
+int64_t floor_esp_now(void *user)
+{
+    (void)user;
+    return (int64_t)time(NULL);
+}

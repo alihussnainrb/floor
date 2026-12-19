@@ -1,21 +1,24 @@
 # Floor device SDK for C.
 #
-# - ESP-IDF: put this folder in your project's components/ (or EXTRA_COMPONENT_DIRS); it builds
-#   the SDK with the mbedTLS port.
+# - ESP-IDF: add it with the component manager (idf_component.yml, see examples/esp-idf) or put
+#   this folder in your project's components/; it builds the SDK with the mbedTLS and ESP-IDF
+#   ports (esp_http_client, esp-mqtt, NVS, SNTP).
 # - Any other CMake build: add_subdirectory(sdk-c) and link floor_device.
 # - On its own (Linux): builds the unit tests and the example too.
 #     cmake -S sdk-c -B build/sdk-c && cmake --build build/sdk-c && ctest --test-dir build/sdk-c
 
-if(ESP_PLATFORM)
+if(ESP_PLATFORM OR CMAKE_BUILD_EARLY_EXPANSION OR COMMAND idf_component_register)
   idf_component_register(
     SRCS "src/floor.c" "src/floor_json.c" "src/floor_util.c" "ports/mbedtls/floor_mbedtls.c"
-    INCLUDE_DIRS "include" "ports/mbedtls"
-    REQUIRES mbedtls)
+         "ports/esp-idf/floor_esp.c"
+    INCLUDE_DIRS "include" "ports/mbedtls" "ports/esp-idf"
+    REQUIRES mbedtls mqtt esp_http_client nvs_flash lwip
+    PRIV_REQUIRES esp-tls)
   return()
 endif()
 
 cmake_minimum_required(VERSION 3.16)
-project(floor_device VERSION 0.1.0 LANGUAGES C)
+project(floor_device VERSION 0.2.0 LANGUAGES C)
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
   set(FLOOR_TOP_LEVEL ON)

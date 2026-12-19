@@ -23,6 +23,7 @@ futures-util.workspace = true
 reqwest.workspace = true
 floor-mqtt.workspace = true
 bytes.workspace = true
+metrics.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

@@ -23,6 +23,11 @@ use time::OffsetDateTime;
 use crate::RealtimeState;
 
 const FLUSH_SEEN_EVERY: Duration = Duration::from_secs(15);
+/// Readings in one `telemetry/batch` message; the rest are counted as rejected.
+pub const MAX_BATCH_READINGS: usize = 500;
+/// Batches waiting to be expanded. Past this a batch is dropped and counted: a device sending
+/// its backlog can't pile up floord's memory.
+const BATCHES_WAITING: usize = 1024;
 const RECONCILE_EVERY: Duration = Duration::from_secs(60);
 
 /// Devices sign in to the broker with their Floor device token as the password: signed by
@@ -115,6 +120,11 @@ pub struct BridgeStatus {
     saving: Arc<tokio::sync::Semaphore>,
     /// Device messages dropped because saving was saturated.
     pub dropped: AtomicU64,
+    /// Readings that came in `telemetry/batch` messages and went on as `telemetry`.
+    pub batch_readings: AtomicU64,
+    /// Readings (or whole batches) refused: not a JSON array of objects, over
+    /// [`MAX_BATCH_READINGS`], or floord too far behind.
+    pub batch_rejected: AtomicU64,
 }
 
 impl Default for BridgeStatus {
@@ -129,6 +139,8 @@ impl Default for BridgeStatus {
             client: Mutex::default(),
             saving: Arc::new(tokio::sync::Semaphore::new(SAVING_AT_ONCE)),
             dropped: AtomicU64::default(),
+            batch_readings: AtomicU64::default(),
+            batch_rejected: AtomicU64::default(),
         }
     }
 }
@@ -251,6 +263,19 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
             }
         });
     }
+    // `telemetry/batch` messages are expanded in order, by one task, into ordinary `telemetry`
+    // messages published through the broker: the telemetry store, ingest rules, backend
+    // triggers, MQTT subscribers and the realtime hub all see them as they see any reading.
+    let (batches, mut batch_rx) =
+        tokio::sync::mpsc::channel::<(String, bytes::Bytes, u8)>(BATCHES_WAITING);
+    {
+        let s = s.clone();
+        tokio::spawn(async move {
+            while let Some((topic, payload, qos)) = batch_rx.recv().await {
+                expand_batch(&s, &topic, &payload, qos).await;
+            }
+        });
+    }
     let event = |connected: bool| {
         let events = events.clone();
         move |_client: &str, username: &str, addr: Option<std::net::SocketAddr>| {
@@ -261,6 +286,15 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
     Hooks {
         // Live messages: not retained replays (the broker only replays to subscribers).
         message: Some(Arc::new(move |m: &floor_mqtt::Message| {
+            if is_batch_topic(&m.topic)
+                && batches
+                    .try_send((m.topic.clone(), m.payload.clone(), m.qos))
+                    .is_err()
+            {
+                on_msg.bridge.batch_rejected.fetch_add(1, Ordering::Relaxed);
+                metrics::counter!("floor_mqtt_batch_rejected_total").increment(1);
+                tracing::warn!(topic = %m.topic, "too many telemetry batches waiting; dropped one");
+            }
             on_message(&on_msg, &m.topic, &m.payload, false);
         })),
         connected: Some(Arc::new(event(true))),
@@ -314,6 +348,59 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
             json!({ "topic": topic, "payload": payload_value(payload) }),
         );
     }
+}
+
+/// `<project>/<device>/telemetry/batch`.
+fn is_batch_topic(topic: &str) -> bool {
+    let mut levels = topic.split('/');
+    matches!(
+        (levels.next(), levels.next(), levels.next(), levels.next(), levels.next()),
+        (Some(p), Some(d), Some("telemetry"), Some("batch"), None) if !p.is_empty() && !d.is_empty()
+    )
+}
+
+/// The readings of a batch, each as its own JSON object, and how many were refused.
+pub fn split_batch(payload: &[u8]) -> (Vec<Vec<u8>>, u64) {
+    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(payload) else {
+        return (Vec::new(), 1);
+    };
+    let mut rejected = items.len().saturating_sub(MAX_BATCH_READINGS) as u64;
+    let mut out = Vec::with_capacity(items.len().min(MAX_BATCH_READINGS));
+    for item in items.into_iter().take(MAX_BATCH_READINGS) {
+        if item.is_object() {
+            out.push(item.to_string().into_bytes());
+        } else {
+            rejected += 1;
+        }
+    }
+    (out, rejected)
+}
+
+async fn expand_batch(s: &RealtimeState, topic: &str, payload: &[u8], qos: u8) {
+    let Some(broker) = s.bridge.broker() else {
+        return;
+    };
+    let single = topic.trim_end_matches("/batch");
+    let (readings, rejected) = split_batch(payload);
+    if rejected > 0 {
+        s.bridge
+            .batch_rejected
+            .fetch_add(rejected, Ordering::Relaxed);
+        metrics::counter!("floor_mqtt_batch_rejected_total").increment(rejected);
+        tracing::debug!(%topic, rejected, "refused readings in a telemetry batch");
+    }
+    let n = readings.len() as u64;
+    for r in readings {
+        if let Err(e) = broker
+            .publish(single, bytes::Bytes::from(r), qos, false)
+            .await
+        {
+            tracing::warn!(%topic, error = %e, "expanding a telemetry batch failed");
+            return;
+        }
+    }
+    s.bridge.batch_readings.fetch_add(n, Ordering::Relaxed);
+    metrics::counter!("floor_mqtt_batch_readings_total").increment(n);
 }
 
 fn on_health(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: OffsetDateTime) {
@@ -519,5 +606,19 @@ mod tests {
         assert_eq!(payload_value(br#"{"lux":40}"#), json!({ "lux": 40 }));
         assert_eq!(payload_value(b"online"), json!("online"));
         assert_eq!(payload_value(&[0xff, 0x00]), json!({ "base64": "/wA=" }));
+    }
+
+    #[test]
+    fn batch_topics_and_splitting() {
+        assert!(is_batch_topic("sl/GW-1/telemetry/batch"));
+        assert!(!is_batch_topic("sl/GW-1/telemetry"));
+        assert!(!is_batch_topic("sl/GW-1/telemetry/batch/x"));
+        assert!(!is_batch_topic("sl//telemetry/batch"));
+        let (r, bad) = split_batch(br#"[{"a":1},2,{"b":2}]"#);
+        assert_eq!((r.len(), bad), (2, 1));
+        assert_eq!(split_batch(b"{}").1, 1);
+        let big = serde_json::to_vec(&vec![json!({"a": 1}); MAX_BATCH_READINGS + 7]).unwrap();
+        let (r, bad) = split_batch(&big);
+        assert_eq!((r.len(), bad), (MAX_BATCH_READINGS, 7));
     }
 }

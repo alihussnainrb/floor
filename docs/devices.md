@@ -8,6 +8,9 @@ to the device's own topics and video paths.
 `floor devices simulate <project>` runs this whole protocol from a laptop. Read
 [the CLI's devices.rs](../crates/floor/src/bin/floor/devices.rs) (`simulate`) as a reference implementation.
 
+Firmware rarely needs to write it by hand: see [Device SDKs](#device-sdks) for Rust (Linux and
+gateways), C (any RTOS), ESP-IDF and Arduino.
+
 ## 1. First boot: make a key
 
 Generate a P-256 (secp256r1) key pair and keep the private key in flash (NVS on ESP32, a
@@ -44,7 +47,8 @@ own certificate first (for this key, with the hardware ID as its common name), t
 intermediates. Response:
 
 ```json
-{ "device_id": "…", "status": "pending" | "active", "key_fingerprint": "3B:91:F0:…", "group": "Batch 2612" }
+{ "device_id": "…", "status": "pending" | "active", "key_fingerprint": "3B:91:F0:…",
+  "group": "Batch 2612", "org": "acme" }
 ```
 
 - `active` when an enrollment group admitted it (`group` names it), or with a pre-registered
@@ -101,7 +105,8 @@ Topic conventions (from [architecture.md](architecture.md)):
 ```
 <project>/<device>/status      optional; Floor tracks online/offline from the broker itself
 <project>/<device>/health      JSON: rssi_dbm, uptime_s, free_heap_kb, temp_c, firmware… (shown in the console)
-<project>/<device>/telemetry   product data
+<project>/<device>/telemetry   product data: one JSON object (may carry "ts")
+<project>/<device>/telemetry/batch   a JSON array of up to 500 such objects (a backlog)
 <project>/<device>/events, logs
 <project>/<device>/config      desired config (retained, from Floor); the device reports on state
 <project>/<device>/cmd         commands from Floor; the device answers on cmd/ack
@@ -184,9 +189,35 @@ the bytes each way, never what was typed) and listed by
 `devices` realtime channel hears `connect.started` and `connect.ended`.
 
 Try it on your own computer: `floor devices simulate sl --hardware-id SL-GW-0141 --stay 3600
---allow-shell` answers rings with your own shell, as a reference for a device agent. Not built
-yet: an agent command for real devices, MCP tools, the serial console for microcontrollers, and
-relaying between floords (today both sides must reach the same floord).
+--allow-shell` answers rings with your own shell.
+
+On a real Linux device, the Rust SDK answers rings with its `connect` feature: give the device a
+`ConnectPolicy` (what runs, as whom, how many at once) and it subscribes to rings, dials back only
+to its own Floor's URL, and refuses rings past its session limit or ticket time. Without a policy
+the device doesn't even listen for rings, so floord can't open a shell on a device that didn't
+agree to it. The C SDK hands rings to `on_connect_ring` for firmware that runs its own agent. Not
+built yet: MCP tools, the serial console for microcontrollers, and relaying between floords
+(today both sides must reach the same floord).
+
+## Batches and offline readings
+
+A device that was offline, or samples faster than it sends, publishes its backlog as one message
+on `<project>/<device>/telemetry/batch`: a JSON array of up to 500 readings, each a JSON object
+with its own `ts` (unix seconds or milliseconds, or RFC 3339). floord expands it into ordinary
+`telemetry` messages, in order, so the telemetry store, ingest rules, backend `#[mqtt]` handlers
+(batched ones too), MQTT subscribers and the realtime hub see what they'd see had the readings
+come one by one.
+
+- Readings past 500, and items that aren't objects, are dropped and counted
+  (`floor_mqtt_batch_rejected_total`; `floor_mqtt_batch_readings_total` counts the rest). A
+  payload that isn't an array is rejected whole.
+- Floor files a reading at its `ts` when it's within the last 7 days (and no more than 5 minutes
+  ahead); older ones are filed when they arrive. The SDKs drop readings older than 6 days for
+  that reason.
+- A reading Floor already has (the same device, field and time) isn't stored twice, so a batch
+  sent again after a lost acknowledgment does no harm.
+- Up to 1,024 batches wait to be expanded; past that floord drops new ones and counts them, so a
+  fleet sending backlogs at once can't take its memory.
 
 ## Presence and health
 
@@ -228,7 +259,7 @@ codes made with `org` (`ClaimCodes::new(n).org("acme")`, or `"org"` in
 `POST /v1/projects/{slug}/claim-codes`) put the devices that claim with them in it;
 `PUT /v1/projects/{slug}/devices/{hw}/org` moves one (`{"org": null}` takes it out); a backend
 uses `cx.set_device_org` and `cx.devices_in(org, status)`. The device list shows it, a
-device's token says it (`org`, `org_id` on `cx.user()` for a device route), and the realtime
+device's claim answer says it (`org`), so does `cx.user()` for a device route (`org`, `org_id`), and the realtime
 hub sends its `devices` and `mqtt:` messages only to that organization's members (see
 [realtime.md](realtime.md)). Deleting an organization leaves its devices in none.
 
@@ -247,3 +278,30 @@ SAC, STS and street-lights already use P-256 device keys with claim codes and JW
 for EMQX, and Floor's broker takes the same tokens and ACL format, so the change on the device is
 small: point the claim and token calls at Floor, use
 `<project>/<hardware_id>/` topics, and drop the product's own JWKS endpoint and ACL files.
+
+## Device SDKs
+
+| SDK | For | Where |
+|-----|-----|-------|
+| `usefloor-device` (Rust) | Linux devices and gateways (Raspberry Pi, Jetson, industrial PCs) | [sdk-device-rs](../sdk-device-rs) |
+| Floor C SDK | any C99 firmware: bring an HTTP POST and four MQTT calls | [sdk-c](../sdk-c) |
+| ESP-IDF port | ESP32, -S3, -C3, -C6 on ESP-IDF 5 | [sdk-c/ports/esp-idf](../sdk-c/ports/esp-idf), [example](../examples/devices/esp-idf) |
+| Arduino library | ESP32 with the Arduino core 3.x | [sdk-arduino](../sdk-arduino) |
+
+All of them claim, keep the hourly token fresh, reconnect, hand over config, commands and
+release offers once each, and:
+
+- **keep readings while offline** in an outbox (the Rust SDK optionally in a spool file that
+  survives a restart; C in a buffer you give it, which can live in RTC memory through deep
+  sleep), stamped with the time they were taken, and send them as `telemetry/batch` messages
+  once connected again, oldest first, a batch leaving the outbox once the broker acknowledged
+  it. Full, the oldest reading goes first, and the drops are counted;
+- **spread reconnects**: after floord restarts every device drops at once, so each comes back at
+  a random moment within 5 seconds, then backs off from 1 s to 60 s with jitter; tokens renew 5
+  to 15 minutes before they end, not all at minute 55. For 1,000 gateways that's about 200
+  sign-ins a second instead of 1,000 in the same instant, and again spread an hour later;
+- **wait after connecting** a random 0-3 seconds before sending a backlog.
+
+The Rust SDK also speaks MQTT over WebSocket (`wss://<host>/mqtt`), streams release images to
+disk with `OtaOffer::download_to` and `verify_digest`, and answers Floor Connect rings (feature
+`connect`). The C SDK checks release signatures on mbedTLS with `floor_mbedtls_verify_digest`.

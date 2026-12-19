@@ -113,12 +113,14 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
             ));
         }
         // Same device claiming again (e.g. after a reboot): nothing changes.
+        let org = org_slug(&mut tx, *id).await?;
         tx.commit().await?;
         return Ok(DeviceClaimResponse {
             device_id: *id,
             status: DeviceStatus::Active,
             key_fingerprint: fingerprint(&sec1),
             group: None,
+            org,
         });
     }
     // A key proven by a registered code or a trusted certificate may replace a waiting one.
@@ -333,6 +335,7 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
         )
         .await?;
     }
+    let org = org_slug(&mut tx, device_id).await?;
     tx.commit().await?;
     tracing::info!(project = %input.project, hardware_id = %hw, %status, "device claimed");
     Ok(DeviceClaimResponse {
@@ -340,7 +343,18 @@ pub async fn claim(db: &sqlx::PgPool, input: DeviceClaim) -> Result<DeviceClaimR
         status: parse_status(status),
         key_fingerprint: fingerprint(&sec1),
         group: group.map(|g| g.name),
+        org,
     })
+}
+
+/// The slug of the organization a device belongs to, if any.
+async fn org_slug(tx: &mut sqlx::PgConnection, device_id: Uuid) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT o.slug FROM devices.devices d JOIN auth.orgs o ON o.id = d.org_id WHERE d.id = $1",
+    )
+    .bind(device_id)
+    .fetch_optional(&mut *tx)
+    .await?)
 }
 
 /// Escape a hardware ID for MediaMTX's path regex.

@@ -1,23 +1,31 @@
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use rumqttc::QoS;
 use rumqttc::{
     AsyncClient, ConnectReturnCode, ConnectionError, Event as MqttEvent, EventLoop, MqttOptions,
-    Packet, Publish, SubscribeReasonCode, TlsConfiguration, Transport,
+    Outgoing, Packet, Publish, SubscribeReasonCode, TlsConfiguration, Transport,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::config::Endpoint;
 use crate::device::unix_now;
 use crate::messages::ota_status_body;
+use crate::outbox::{OutboxStats, Queue};
 use crate::{Command, Config, Desired, Device, Error, OtaOffer, OtaState, Result, Token};
 
 /// Renew the token this long before it ends: the broker closes connections whose token ended.
 const RENEW_BEFORE: i64 = 300;
+/// ...plus a random part up to this, so a fleet that connected together doesn't renew together.
+const RENEW_SPREAD: u64 = 600;
+/// A batch not acknowledged within this goes back to the outbox.
+const BATCH_ACK_TIMEOUT: Duration = Duration::from_secs(20);
+/// After connecting, wait a random time up to this before sending the backlog.
+const FLUSH_SPREAD: Duration = Duration::from_secs(3);
 /// Floor's broker takes packets up to 256 KiB.
 const MAX_PACKET: usize = 256 * 1024;
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -47,8 +55,13 @@ pub enum Event {
         subtopic: String,
         payload: Vec<u8>,
     },
+    /// A Floor Connect session started, ended or was refused (with the `connect` feature and a
+    /// [`ConnectPolicy`](crate::ConnectPolicy)).
+    #[cfg(feature = "connect")]
+    Connect(crate::connect::ConnectEvent),
 }
 
+#[derive(Clone)]
 pub(crate) enum Sink {
     Single(mpsc::Sender<Event>),
     Tagged(String, mpsc::Sender<(String, Event)>),
@@ -56,7 +69,7 @@ pub(crate) enum Sink {
 
 impl Sink {
     /// False when nobody listens any more.
-    async fn send(&self, event: Event) -> bool {
+    pub(crate) async fn send(&self, event: Event) -> bool {
         match self {
             Self::Single(tx) => tx.send(event).await.is_ok(),
             Self::Tagged(tag, tx) => tx.send((tag.clone(), event)).await.is_ok(),
@@ -69,6 +82,27 @@ struct Shared {
     client: Mutex<Option<AsyncClient>>,
     token: Mutex<Option<String>>,
     http: reqwest::Client,
+    outbox: Option<Mutex<Queue>>,
+    /// Publishes go to the client in the order their tags are kept.
+    send_lock: tokio::sync::Mutex<()>,
+    flight: Mutex<Flight>,
+    /// New readings in the outbox, a batch acknowledged, or the connection changed.
+    wake: Notify,
+    online: watch::Sender<bool>,
+}
+
+/// Which outgoing publish is the outbox's batch, to know when the broker acknowledged it.
+/// rumqttc reports every publish as it goes out (`Outgoing::Publish(pkid)`), in the order they
+/// were handed to it; one tag per publish says whether it was the batch.
+#[derive(Default)]
+struct Flight {
+    tags: VecDeque<bool>,
+    /// The batch's packet id, once it went out.
+    batch_pkid: Option<u16>,
+    acked: bool,
+    /// rumqttc held a publish back (a packet id collision), so the tags may be out of step:
+    /// no batch counts as acknowledged until the next connection (it's sent again then).
+    unsure: bool,
 }
 
 /// Publishes under one device's topics. Cheap to clone and to keep in other tasks.
@@ -87,20 +121,42 @@ impl std::fmt::Debug for Publisher {
 }
 
 impl Publisher {
-    fn new(prefix: String, http: reqwest::Client) -> Self {
+    fn new(prefix: String, http: reqwest::Client, outbox: Option<Queue>) -> Self {
         Self {
             shared: Arc::new(Shared {
                 prefix,
                 client: Mutex::new(None),
                 token: Mutex::new(None),
                 http,
+                outbox: outbox.map(Mutex::new),
+                send_lock: tokio::sync::Mutex::new(()),
+                flight: Mutex::new(Flight::default()),
+                wake: Notify::new(),
+                online: watch::channel(false).0,
             }),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn detached() -> Self {
-        Self::new("test/DEV/".into(), reqwest::Client::new())
+        Self::new("test/DEV/".into(), reqwest::Client::new(), None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn detached_with_outbox(outbox: crate::Outbox) -> Self {
+        Self::new(
+            "test/DEV/".into(),
+            reqwest::Client::new(),
+            Some(Queue::new(outbox)),
+        )
+    }
+
+    /// What the outbox holds and has done, when the device keeps one.
+    pub fn outbox(&self) -> Option<OutboxStats> {
+        self.shared
+            .outbox
+            .as_ref()
+            .map(|q| q.lock().expect("outbox lock").stats())
     }
 
     pub(crate) fn http(&self) -> &reqwest::Client {
@@ -108,7 +164,42 @@ impl Publisher {
     }
 
     fn set_client(&self, client: Option<AsyncClient>) {
+        let online = client.is_some();
         *self.shared.client.lock().expect("publisher lock") = client;
+        if !online {
+            // Whatever was in flight is lost with the connection; the batch goes out again.
+            *self.shared.flight.lock().expect("flight lock") = Flight::default();
+            if let Some(q) = &self.shared.outbox {
+                q.lock().expect("outbox lock").release();
+            }
+        }
+        self.shared.online.send_replace(online);
+        self.shared.wake.notify_waiters();
+    }
+
+    /// rumqttc sent a publish (`pkid` 0 for QoS 0).
+    fn sent(&self, pkid: u16) {
+        let mut f = self.shared.flight.lock().expect("flight lock");
+        if f.tags.pop_front() == Some(true) && !f.unsure {
+            f.batch_pkid = Some(pkid);
+        }
+    }
+
+    /// The broker acknowledged a QoS 1 publish.
+    fn acked(&self, pkid: u16) {
+        let mut f = self.shared.flight.lock().expect("flight lock");
+        if f.batch_pkid == Some(pkid) {
+            f.batch_pkid = None;
+            f.acked = true;
+            drop(f);
+            self.shared.wake.notify_waiters();
+        }
+    }
+
+    fn collided(&self) {
+        let mut f = self.shared.flight.lock().expect("flight lock");
+        f.unsure = true;
+        f.batch_pkid = None;
     }
 
     pub fn is_connected(&self) -> bool {
@@ -130,6 +221,19 @@ impl Publisher {
         qos: QoS,
         retain: bool,
     ) -> Result<()> {
+        self.publish_tagged(subtopic, payload.into(), qos, retain, false)
+            .await
+    }
+
+    async fn publish_tagged(
+        &self,
+        subtopic: &str,
+        payload: Vec<u8>,
+        qos: QoS,
+        retain: bool,
+        batch: bool,
+    ) -> Result<()> {
+        let _order = self.shared.send_lock.lock().await;
         let client = self
             .shared
             .client
@@ -137,15 +241,30 @@ impl Publisher {
             .expect("publisher lock")
             .clone()
             .ok_or(Error::NotConnected)?;
-        client
+        self.shared
+            .flight
+            .lock()
+            .expect("flight lock")
+            .tags
+            .push_back(batch);
+        let sent = client
             .publish(
                 format!("{}{subtopic}", self.shared.prefix),
                 qos,
                 retain,
-                payload.into(),
+                payload,
             )
-            .await
-            .map_err(|e| Error::Mqtt(e.to_string()))
+            .await;
+        if let Err(e) = sent {
+            self.shared
+                .flight
+                .lock()
+                .expect("flight lock")
+                .tags
+                .pop_back();
+            return Err(Error::Mqtt(e.to_string()));
+        }
+        Ok(())
     }
 
     async fn publish_json(
@@ -159,12 +278,101 @@ impl Publisher {
             .await
     }
 
-    /// Readings, as a JSON object (fields of the device's type; may carry `ts`). QoS 0.
+    /// Readings, as a JSON object (fields of the device's type). It's stamped with `ts` (unix
+    /// milliseconds) unless it has one. Online it goes out at once (QoS 0); offline it waits in
+    /// the [`Outbox`](crate::Outbox) and goes out in a batch after the next connect, so this
+    /// only fails offline when the device keeps no outbox ([`Config::no_outbox`]).
     pub async fn telemetry(&self, readings: &impl Serialize) -> Result<()> {
+        let now_ms = unix_now_ms();
+        let mut value = serde_json::to_value(readings)?;
+        let Value::Object(map) = &mut value else {
+            return Err(Error::Config("telemetry must be a JSON object".into()));
+        };
+        let at_ms = match map.get("ts") {
+            Some(ts) => ts_ms(ts).unwrap_or(now_ms),
+            None => {
+                map.insert("ts".into(), json!(now_ms));
+                now_ms
+            }
+        };
+        let body = serde_json::to_vec(&value)?;
+        let Some(outbox) = &self.shared.outbox else {
+            return self
+                .publish("telemetry", body, QoS::AtMostOnce, false)
+                .await;
+        };
+        // Online with nothing waiting: straight out. Otherwise behind the backlog, so readings
+        // reach Floor oldest first.
+        let waiting = !outbox.lock().expect("outbox lock").is_empty();
+        if !waiting && self.is_connected() {
+            match self
+                .publish("telemetry", body.clone(), QoS::AtMostOnce, false)
+                .await
+            {
+                Err(Error::NotConnected | Error::Mqtt(_)) => {}
+                other => return other,
+            }
+        }
+        outbox.lock().expect("outbox lock").push(body, at_ms);
+        self.shared.wake.notify_waiters();
+        Ok(())
+    }
+
+    /// Several readings at once (a JSON object each, up to 500), as one `telemetry/batch`
+    /// message at QoS 1: readings the device sampled itself (a sensor's buffer, a LoRa node's
+    /// backlog). Give each its own `ts`: Floor keeps one point per field and time, and readings
+    /// without one are all stamped now. They go through the outbox like
+    /// [`Publisher::telemetry`].
+    pub async fn telemetry_batch<T: Serialize>(&self, readings: &[T]) -> Result<()> {
+        if readings.len() > crate::outbox::MAX_BATCH {
+            return Err(Error::Config(format!(
+                "at most {} readings in a batch",
+                crate::outbox::MAX_BATCH
+            )));
+        }
+        let now_ms = unix_now_ms();
+        let mut items = Vec::with_capacity(readings.len());
+        for r in readings {
+            let mut v = serde_json::to_value(r)?;
+            let Value::Object(map) = &mut v else {
+                return Err(Error::Config("every reading must be a JSON object".into()));
+            };
+            let at = match map.get("ts") {
+                Some(ts) => ts_ms(ts).unwrap_or(now_ms),
+                None => {
+                    map.insert("ts".into(), json!(now_ms));
+                    now_ms
+                }
+            };
+            items.push((serde_json::to_vec(&v)?, at));
+        }
+        if let Some(outbox) = &self.shared.outbox {
+            let mut q = outbox.lock().expect("outbox lock");
+            for (body, at) in items {
+                q.push(body, at);
+            }
+            drop(q);
+            self.shared.wake.notify_waiters();
+            return Ok(());
+        }
+        let mut payload = b"[".to_vec();
+        for (i, (body, _)) in items.iter().enumerate() {
+            if i > 0 {
+                payload.push(b',');
+            }
+            payload.extend_from_slice(body);
+        }
+        payload.push(b']');
+        self.publish("telemetry/batch", payload, QoS::AtLeastOnce, false)
+            .await
+    }
+
+    /// An event for the product (`events`: a door forced, a fault), QoS 1. Not kept offline.
+    pub async fn event(&self, event: &impl Serialize) -> Result<()> {
         self.publish(
-            "telemetry",
-            serde_json::to_vec(readings)?,
-            QoS::AtMostOnce,
+            "events",
+            serde_json::to_vec(event)?,
+            QoS::AtLeastOnce,
             false,
         )
         .await
@@ -288,13 +496,113 @@ pub(crate) fn spawn_single(device: Device, token: Option<Token>) -> Connection {
 }
 
 pub(crate) fn spawn(device: Device, token: Option<Token>, sink: Sink) -> Handle {
-    let publisher = Publisher::new(device.config().prefix(), device.http().clone());
+    let outbox = device.config().outbox.clone().map(Queue::new);
+    let has_outbox = outbox.is_some();
+    let publisher = Publisher::new(device.config().prefix(), device.http().clone(), outbox);
     let (stop, stop_rx) = watch::channel(false);
-    let task = tokio::spawn(run(device, token, sink, publisher.clone(), stop_rx));
+    let flusher = has_outbox.then(|| tokio::spawn(flush(publisher.clone(), stop_rx.clone())));
+    let p = publisher.clone();
+    let task = tokio::spawn(async move {
+        run(device, token, sink, p.clone(), stop_rx).await;
+        if let Some(f) = flusher {
+            let _ = f.await;
+        }
+        if let Some(q) = &p.shared.outbox {
+            q.lock().expect("outbox lock").save();
+        }
+    });
     Handle {
         publisher,
         stop,
         task,
+    }
+}
+
+/// Send the outbox's backlog: one batch in flight at a time, each removed once acknowledged.
+async fn flush(p: Publisher, mut stop: watch::Receiver<bool>) {
+    let Some(outbox) = &p.shared.outbox else {
+        return;
+    };
+    let mut online = p.shared.online.subscribe();
+    let mut save = tokio::time::interval(Duration::from_secs(5));
+    save.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        // Wait to be online.
+        while !*online.borrow_and_update() {
+            tokio::select! {
+                _ = stop.changed() => return,
+                r = online.changed() => if r.is_err() { return },
+                _ = save.tick() => outbox.lock().expect("outbox lock").save(),
+            }
+        }
+        // A fleet coming back together doesn't send its backlogs together.
+        if wait(&mut stop, jitter_upto(FLUSH_SPREAD)).await {
+            return;
+        }
+        while *online.borrow() {
+            let wake = p.shared.wake.notified();
+            tokio::pin!(wake);
+            wake.as_mut().enable();
+            let next = outbox.lock().expect("outbox lock").lease(unix_now_ms());
+            let Some((batch, n)) = next else {
+                tokio::select! {
+                    _ = stop.changed() => return,
+                    () = &mut wake => {}
+                    _ = save.tick() => outbox.lock().expect("outbox lock").save(),
+                }
+                continue;
+            };
+            p.shared.flight.lock().expect("flight lock").acked = false;
+            if p.publish_tagged("telemetry/batch", batch, QoS::AtLeastOnce, false, true)
+                .await
+                .is_err()
+            {
+                outbox.lock().expect("outbox lock").release();
+                break;
+            }
+            let deadline = tokio::time::sleep(BATCH_ACK_TIMEOUT);
+            tokio::pin!(deadline);
+            let acked = loop {
+                let wake = p.shared.wake.notified();
+                tokio::pin!(wake);
+                wake.as_mut().enable();
+                if p.shared.flight.lock().expect("flight lock").acked {
+                    break true;
+                }
+                if !*online.borrow() {
+                    break false;
+                }
+                tokio::select! {
+                    _ = stop.changed() => {
+                        outbox.lock().expect("outbox lock").release();
+                        return;
+                    }
+                    () = &mut deadline => break false,
+                    () = &mut wake => {}
+                }
+            };
+            let done = {
+                let mut q = outbox.lock().expect("outbox lock");
+                if acked && q.leased() == n {
+                    q.ack();
+                    true
+                } else {
+                    q.release();
+                    false
+                }
+            };
+            if done {
+                tracing::debug!(readings = n, "outbox batch acknowledged");
+            } else {
+                tracing::debug!(
+                    readings = n,
+                    "outbox batch not acknowledged; sending it again later"
+                );
+                if wait(&mut stop, Duration::from_secs(5)).await {
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -308,6 +616,45 @@ async fn wait(stop: &mut watch::Receiver<bool>, how_long: Duration) -> bool {
 
 fn next_backoff(d: Duration) -> Duration {
     (d * 2).min(MAX_BACKOFF)
+}
+
+/// A random number below `n` (0 when `n` is 0).
+pub(crate) fn random_below(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let mut b = [0u8; 8];
+    if getrandom::fill(&mut b).is_err() {
+        return n / 2;
+    }
+    u64::from_le_bytes(b) % n
+}
+
+/// Somewhere in [0, d].
+fn jitter_upto(d: Duration) -> Duration {
+    Duration::from_millis(random_below(d.as_millis() as u64 + 1))
+}
+
+/// Somewhere in [d/2, d]: a backoff that keeps its size but doesn't line up with the fleet's.
+fn jittered(d: Duration) -> Duration {
+    d / 2 + jitter_upto(d / 2)
+}
+
+pub(crate) fn unix_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// A reading's `ts` (seconds, milliseconds or RFC 3339) in milliseconds, as Floor reads it.
+fn ts_ms(ts: &Value) -> Option<i64> {
+    let t = ts.as_f64()?;
+    Some(if t > 1e11 {
+        t as i64
+    } else {
+        (t * 1000.0) as i64
+    })
 }
 
 async fn close(publisher: &Publisher, client: AsyncClient, el: &mut EventLoop) {
@@ -338,6 +685,11 @@ async fn run(
     let mut backoff = Duration::from_secs(1);
     let mut said_waiting = false;
     let mut seen = Seen::default();
+    #[cfg(feature = "connect")]
+    let agent = cfg
+        .connect
+        .clone()
+        .map(|policy| crate::connect::Agent::new(policy, &cfg));
 
     'outer: loop {
         if *stop.borrow() {
@@ -371,7 +723,7 @@ async fn run(
                 Err(e) => {
                     let reason = format!("getting a token: {e}");
                     if !sink.send(Event::Disconnected { reason }).await
-                        || wait(&mut stop, backoff).await
+                        || wait(&mut stop, jittered(backoff)).await
                     {
                         break;
                     }
@@ -393,7 +745,11 @@ async fn run(
             }
         };
         let (client, mut el) = AsyncClient::new(opts, 64);
-        let renew_in = (t.expires_at() - RENEW_BEFORE - unix_now()).max(1) as u64;
+        // Renew 5 to 15 minutes before the token ends, so devices that connected together
+        // (after a floord restart, say) don't all reconnect together every hour.
+        let spread = random_below(RENEW_SPREAD) as i64;
+        let renew_in = (t.expires_at() - RENEW_BEFORE - spread - unix_now()).max(1) as u64;
+        let mut was_up = false;
         let renew = tokio::time::sleep(Duration::from_secs(renew_in));
         tokio::pin!(renew);
 
@@ -411,9 +767,15 @@ async fn run(
                 }
                 ev = el.poll() => match ev {
                     Ok(MqttEvent::Incoming(Packet::ConnAck(_))) => {
+                        was_up = true;
+                        #[cfg(feature = "connect")]
+                        let ring = agent.is_some().then(|| "connect/ring".to_owned());
+                        #[cfg(not(feature = "connect"))]
+                        let ring: Option<String> = None;
                         let subs = ["cmd", "config", "ota"]
                             .iter()
                             .map(|s| (*s).to_owned())
+                            .chain(ring)
                             .chain(cfg.subscribe.iter().cloned());
                         for sub in subs {
                             if let Err(e) = client.subscribe(format!("{prefix}{sub}"), QoS::AtLeastOnce).await {
@@ -430,6 +792,17 @@ async fn run(
                     Ok(MqttEvent::Incoming(Packet::SubAck(ack))) => {
                         if ack.return_codes.iter().any(|c| matches!(c, SubscribeReasonCode::Failure)) {
                             tracing::warn!(device = %cfg.hardware_id, "the broker refused a subscription");
+                        }
+                    }
+                    Ok(MqttEvent::Outgoing(Outgoing::Publish(pkid))) => publisher.sent(pkid),
+                    Ok(MqttEvent::Outgoing(Outgoing::AwaitAck(_))) => publisher.collided(),
+                    Ok(MqttEvent::Incoming(Packet::PubAck(ack))) => publisher.acked(ack.pkid),
+                    #[cfg(feature = "connect")]
+                    Ok(MqttEvent::Incoming(Packet::Publish(p)))
+                        if agent.is_some() && p.topic.strip_prefix(prefix.as_str()) == Some("connect/ring") =>
+                    {
+                        if let Some(agent) = &agent {
+                            agent.ring(&p.payload, &sink).await;
                         }
                     }
                     Ok(MqttEvent::Incoming(Packet::Publish(p))) => {
@@ -453,12 +826,21 @@ async fn run(
                             // new one tells which.
                             token = None;
                         }
+                        // A connection that was up drops: everyone else's likely did too (floord
+                        // restarted), so come back at a random moment within the spread.
+                        // Failing to connect: back off, with jitter.
+                        let pause = if was_up {
+                            jitter_upto(cfg.reconnect_spread)
+                        } else {
+                            let p = jittered(backoff);
+                            backoff = next_backoff(backoff);
+                            p
+                        };
                         if !sink.send(Event::Disconnected { reason: e.to_string() }).await
-                            || wait(&mut stop, backoff).await
+                            || wait(&mut stop, pause).await
                         {
                             break 'outer;
                         }
-                        backoff = next_backoff(backoff);
                         continue 'outer;
                     }
                 }
@@ -527,6 +909,8 @@ fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
     let endpoint = cfg.mqtt_endpoint()?;
     let (host, port) = match &endpoint {
         Endpoint::Tcp { host, port } | Endpoint::Tls { host, port } => (host.clone(), *port),
+        // rumqttc takes the whole URL as the host for WebSocket.
+        Endpoint::Ws { url, port } | Endpoint::Wss { url, port } => (url.clone(), *port),
     };
     // The username is also the client id: connecting again takes the old session over.
     let mut o = MqttOptions::new(t.mqtt_username.clone(), host, port);
@@ -538,6 +922,12 @@ fn mqtt_options(cfg: &Config, t: &Token) -> Result<MqttOptions> {
         Endpoint::Tcp { .. } => {}
         Endpoint::Tls { .. } => {
             o.set_transport(Transport::tls_with_config(tls_config()?));
+        }
+        Endpoint::Ws { .. } => {
+            o.set_transport(Transport::Ws);
+        }
+        Endpoint::Wss { .. } => {
+            o.set_transport(Transport::wss_with_config(tls_config()?));
         }
     }
     Ok(o)
@@ -615,6 +1005,34 @@ mod tests {
             .is_none()
         );
         assert!(route(prefix, &p, &publish("test/DEV/cmd", b"not json"), &mut seen).is_none());
+    }
+
+    #[tokio::test]
+    async fn offline_telemetry_waits_in_the_outbox() {
+        let p = Publisher::detached_with_outbox(crate::Outbox::new().capacity(2));
+        let a_minute_ago = unix_now() - 60;
+        p.telemetry(&json!({ "temp_c": 20 })).await.unwrap();
+        p.telemetry(&json!({ "temp_c": 21, "ts": a_minute_ago }))
+            .await
+            .unwrap();
+        p.telemetry(&json!({ "temp_c": 22 })).await.unwrap();
+        let stats = p.outbox().unwrap();
+        assert_eq!((stats.queued, stats.dropped_full), (2, 1));
+        let (batch, n) = p
+            .shared
+            .outbox
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .lease(unix_now_ms())
+            .unwrap();
+        assert_eq!(n, 2);
+        let v: Value = serde_json::from_slice(&batch).unwrap();
+        // Its own ts kept (seconds); the other stamped in milliseconds when taken.
+        assert_eq!(v[0]["ts"], a_minute_ago);
+        assert!(v[1]["ts"].as_i64().unwrap() > 1_700_000_000_000);
+        assert!(p.telemetry(&json!([1, 2])).await.is_err());
     }
 
     #[tokio::test]

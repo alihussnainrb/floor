@@ -230,6 +230,78 @@ impl OtaOffer {
         Ok(body)
     }
 
+    /// Stream the file into `out` (the spare partition, a file), checking its size and
+    /// SHA-256 as it comes, and report progress (bytes so far, size) after each chunk. Returns
+    /// the SHA-256, for [`OtaOffer::verify_digest`]. Nothing is held in memory but a chunk.
+    pub async fn download_to<W>(
+        &self,
+        out: &mut W,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<[u8; 32]>
+    where
+        W: tokio::io::AsyncWrite + Unpin,
+    {
+        use tokio::io::AsyncWriteExt;
+        let mut res = self.publisher.http().get(&self.url).send().await?;
+        if !res.status().is_success() {
+            return Err(Error::Update(format!("download answered {}", res.status())));
+        }
+        let mut hash = Sha256::new();
+        let mut got: u64 = 0;
+        while let Some(chunk) = res.chunk().await? {
+            got += chunk.len() as u64;
+            if self.size > 0 && got > self.size {
+                return Err(Error::Update(format!(
+                    "the download is longer than the {} bytes offered",
+                    self.size
+                )));
+            }
+            hash.update(&chunk);
+            out.write_all(&chunk)
+                .await
+                .map_err(|e| Error::Update(format!("writing the image: {e}")))?;
+            progress(got, self.size);
+        }
+        out.flush()
+            .await
+            .map_err(|e| Error::Update(format!("writing the image: {e}")))?;
+        if self.size > 0 && got != self.size {
+            return Err(Error::Update(format!(
+                "downloaded {got} bytes, expected {}",
+                self.size
+            )));
+        }
+        let digest: [u8; 32] = hash.finalize().into();
+        self.check_digest(&digest)?;
+        Ok(digest)
+    }
+
+    fn check_digest(&self, digest: &[u8; 32]) -> Result<()> {
+        let got: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        if !got.eq_ignore_ascii_case(&self.sha256) {
+            return Err(Error::Update("SHA-256 mismatch".into()));
+        }
+        Ok(())
+    }
+
+    /// [`OtaOffer::verify`] for a file you streamed: check its SHA-256 (from
+    /// [`OtaOffer::download_to`]) against the offer and the signature over it.
+    pub fn verify_digest(&self, digest: &[u8; 32], signing_key: &VerifyingKey) -> Result<()> {
+        use p256::ecdsa::signature::hazmat::PrehashVerifier;
+        self.check_digest(digest)?;
+        let sig = self.signature()?;
+        signing_key
+            .verify_prehash(digest, &sig)
+            .map_err(|_| Error::Update("the signature doesn't match".into()))
+    }
+
+    fn signature(&self) -> Result<Signature> {
+        let der = STANDARD
+            .decode(self.signature.trim())
+            .map_err(|_| Error::Update("the signature isn't base64".into()))?;
+        Signature::from_der(&der).map_err(|_| Error::Update("the signature isn't DER ECDSA".into()))
+    }
+
     fn check_sha256(&self, data: &[u8]) -> Result<()> {
         let got: String = Sha256::digest(data)
             .iter()
@@ -245,11 +317,7 @@ impl OtaOffer {
     /// with (the release's signing key, `floor releases keys add`).
     pub fn verify(&self, data: &[u8], signing_key: &VerifyingKey) -> Result<()> {
         self.check_sha256(data)?;
-        let der = STANDARD
-            .decode(self.signature.trim())
-            .map_err(|_| Error::Update("the signature isn't base64".into()))?;
-        let sig = Signature::from_der(&der)
-            .map_err(|_| Error::Update("the signature isn't DER ECDSA".into()))?;
+        let sig = self.signature()?;
         signing_key
             .verify(data, &sig)
             .map_err(|_| Error::Update("the signature doesn't match".into()))
@@ -316,6 +384,17 @@ mod tests {
         assert!(offer.verify(b"other", signer.verifying_key()).is_err());
         let other = SigningKey::from_slice(&[9u8; 32]).unwrap();
         assert!(offer.verify(&data, other.verifying_key()).is_err());
+        // The same check over a streamed file's digest.
+        let digest: [u8; 32] = Sha256::digest(&data).into();
+        offer
+            .verify_digest(&digest, signer.verifying_key())
+            .unwrap();
+        assert!(offer.verify_digest(&digest, other.verifying_key()).is_err());
+        assert!(
+            offer
+                .verify_digest(&[0u8; 32], signer.verifying_key())
+                .is_err()
+        );
     }
 
     #[test]

@@ -1,0 +1,41 @@
+menu "Floor example"
+
+config FLOOR_WIFI_SSID
+    string "Wi-Fi network"
+    default ""
+
+config FLOOR_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+
+config FLOOR_URL
+    string "Floor's URL"
+    default "https://usefloor.dev"
+    help
+        The URL Floor knows itself by: token assertions are signed for <url>/v1/devices/token.
+
+config FLOOR_MQTT_URI
+    string "Floor's broker"
+    default "mqtts://mqtt.usefloor.dev:8883"
+    help
+        mqtts://<host>:8883, or wss://<host>/mqtt where only HTTPS gets out.
+
+config FLOOR_PROJECT
+    string "Project slug"
+    default "sl"
+
+config FLOOR_HARDWARE_ID_PREFIX
+    string "Hardware ID prefix"
+    default "ESP32-"
+    help
+        The hardware ID is this followed by the chip's MAC address.
+
+config FLOOR_CLAIM_CODE
+    string "Claim code (from the label)"
+    default ""
+
+config FLOOR_DEVICE_TYPE
+    string "Device type"
+    default "esp32-sensor"
+
+endmenu
