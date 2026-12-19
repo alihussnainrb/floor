@@ -235,6 +235,13 @@ struct Caller {
 async fn caller(s: &IdentityState, p: &Principal) -> Result<Caller> {
     let (user_id, email, operator, org_id) = match p {
         Principal::Operator {
+            superuser: true, ..
+        } => {
+            return Err(Error::forbidden(
+                "AI tools connect to console accounts; sign in to the console to manage them",
+            ));
+        }
+        Principal::Operator {
             user_id,
             email,
             via_token: false,

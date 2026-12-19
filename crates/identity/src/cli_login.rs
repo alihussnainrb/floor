@@ -289,6 +289,11 @@ struct Info {
 fn who(p: &Principal) -> Result<(Uuid, String)> {
     match p {
         Principal::Operator {
+            superuser: true, ..
+        } => Err(Error::forbidden(
+            "`floor login` is for console accounts; super users make a token in the admin panel",
+        )),
+        Principal::Operator {
             user_id,
             email,
             via_token: false,

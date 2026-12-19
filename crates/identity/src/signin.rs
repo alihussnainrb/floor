@@ -570,6 +570,11 @@ async fn passkey_sign_in(
 fn session_operator(p: &Principal) -> Result<(Uuid, String)> {
     match p {
         Principal::Operator {
+            superuser: true, ..
+        } => Err(Error::forbidden(
+            "these passkeys are your console account's; sign in to the console to change them",
+        )),
+        Principal::Operator {
             user_id,
             email,
             via_token: false,

@@ -475,6 +475,52 @@ async fn me(State(s): State<IdentityState>, Extension(me): Extension<Session>) -
     ))
 }
 
+/// A super user in the shape the console knows from `GET /auth/me` (`operator` set).
+pub async fn as_user(db: &PgPool, id: Uuid) -> Result<floor::api::User> {
+    type Row = (
+        String,
+        String,
+        String,
+        bool,
+        i64,
+        Option<String>,
+        OffsetDateTime,
+        Option<OffsetDateTime>,
+    );
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT u.email, u.name, u.status, u.password_hash IS NOT NULL,
+                (SELECT count(*) FROM identity.superuser_passkeys p WHERE p.superuser_id = u.id),
+                u.github_login, u.created_at, u.last_sign_in_at
+           FROM identity.superusers u WHERE u.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let (email, name, status, has_password, passkeys, github, created_at, last_sign_in_at) =
+        row.ok_or_else(|| Error::not_found("super user not found"))?;
+    Ok(floor::api::User {
+        id,
+        email,
+        name,
+        org: None,
+        operator: true,
+        customer: false,
+        team_role: None,
+        passkeys,
+        github,
+        status: match status.as_str() {
+            "active" => floor::api::UserStatus::Active,
+            "invited" => floor::api::UserStatus::Invited,
+            _ => floor::api::UserStatus::Disabled,
+        },
+        roles: Vec::new(),
+        has_password,
+        created_at,
+        last_sign_in_at,
+        invite_expires_at: None,
+    })
+}
+
 // --- the authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds) -------------------------
 
 fn hotp(secret: &[u8], counter: u64) -> u32 {
