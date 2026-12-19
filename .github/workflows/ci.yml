@@ -78,6 +78,23 @@ jobs:
       - run: bun run lint
       - run: bun run build
 
+  # The TypeScript framework for functions (docs/functions.md): its tests run the built bundle
+  # on a Unix socket against a stand-in for floord's bindings socket.
+  sdk-functions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk-functions
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run build
+
   # Floor's site: the landing page and the docs (Fumadocs, static export on Vercel), with the
   # docs for agents (.md pages, llms.txt, pages.json for floord's docs search).
   docs-site:

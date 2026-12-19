@@ -1,0 +1,54 @@
+{
+  "name": "@usefloor/functions",
+  "version": "0.1.0",
+  "description": "Floor's framework for functions: Hono routes and event handlers (MQTT, devices, jobs, cron) that Floor starts on demand.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alihussnainrb/floor.git",
+    "directory": "sdk-functions"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "homepage": "https://usefloor.dev/docs",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    },
+    "./build": {
+      "types": "./dist/build.d.ts",
+      "import": "./dist/build.js"
+    }
+  },
+  "bin": {
+    "floor-functions": "./bin/floor-functions.ts"
+  },
+  "files": ["dist", "src", "bin", "README.md"],
+  "engines": {
+    "bun": ">=1.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "hono": "^4.6.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.14",
+    "hono": "^4.6.0",
+    "typescript": "~7.0.2"
+  }
+}
