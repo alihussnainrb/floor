@@ -47,3 +47,34 @@ after the first week.
   restart anyway.
 - **MCU console, files, tunnels** for Floor Connect aren't built in floord yet, so the SDKs
   can't speak them.
+
+## Learnings for whoever picks this up
+
+- **ESP-IDF names a component after its directory**, not after anything in its CMakeLists or
+  manifest. `override_path` and symlinks don't change that, so the example pulls the SDK in with
+  `EXTRA_COMPONENT_DIRS` and `PRIV_REQUIRES sdk-c`. When published to the ESP Component Registry
+  the name comes from the registry entry instead.
+- **ESP-IDF reads each component's CMakeLists once before `ESP_PLATFORM` is set** (early
+  expansion), so the SDK registers when `ESP_PLATFORM OR CMAKE_BUILD_EARLY_EXPANSION OR COMMAND
+  idf_component_register` holds.
+- **Identical `ts` values collapse.** Readings insert `ON CONFLICT DO NOTHING`, so two readings
+  from one device with the same millisecond count once. The SDKs stamp `ts` when a reading is
+  made; callers batching by hand must keep them distinct.
+- **rumqttc reports `Outgoing::Publish(pkid)` in send order**, which is how the outbox matches
+  PUBACKs to leased batches. A pkid collision shows up as `AwaitAck`; the flush waits rather than
+  resending.
+- **Arduino's downloads host is blocked in the cloud containers**, so the Arduino library is
+  checked by compiling it as an ESP-IDF component (`sdk-arduino/tools/idf-check`). Run it under
+  `arduino-cli` with the ESP32 core 3.x before publishing.
+- **Run `sdk-arduino/tools/vendor.sh` before packaging the Arduino library**: the library
+  carries a copy of the C SDK, which is git-ignored.
+
+## Still open
+
+- Run on real hardware: an ESP32 board (example + Arduino sketch) and a Raspberry Pi gateway
+  (Rust SDK, outbox spool across reboots, Connect shell).
+- Compile and run the Arduino library with `arduino-cli` and the ESP32 core 3.x.
+- Publish `usefloor-device` (crates.io), the C SDK (ESP Component Registry), the Arduino library
+  (Library Manager) and maybe PlatformIO. Waits for Ali's go.
+- Deploy floord with `telemetry/batch` before devices on SDK 0.2 come online.
+- Gateway token that can speak for its children (see "Kept as is").
