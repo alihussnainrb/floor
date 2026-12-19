@@ -577,7 +577,9 @@ fn seal_name(id: Uuid) -> String {
 }
 
 async fn totp_secret(s: &IdentityState, id: Uuid) -> Result<Option<(Vec<u8>, bool, Option<i64>)>> {
-    let row: Option<(Option<Vec<u8>>, Option<i16>, bool, Option<i64>)> = sqlx::query_as(
+    // The sealed secret, its key id, confirmed, the last step used.
+    type Row = (Option<Vec<u8>>, Option<i16>, bool, Option<i64>);
+    let row: Option<Row> = sqlx::query_as(
         "SELECT totp_secret_sealed, totp_key_id, totp_confirmed_at IS NOT NULL, totp_last_step
            FROM identity.superusers WHERE id = $1",
     )
