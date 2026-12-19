@@ -2,8 +2,9 @@
 
 Floor's console has two kinds of people:
 
-- **Super admins** (`users.operator`): the people who run this Floor, on its own team (`floor`).
-  They see everything: the server, every project, every team, and **Accounts** (People, Teams,
+- **Super users** (`identity.superusers`, see [Super users](#super-users-the-admin-panels-own-accounts)):
+  the people who run this Floor, with accounts of their own and a second factor. They sign in to
+  the admin panel, not the console, and see everything: the server, every project, every team, and **Accounts** (People, Teams,
   and Early access on Floor's hosted service). Like PocketBase's superusers or InsForge's root admin.
 - **Customers** (`users.customer`): people from a team (an organization). They see only their
   team's projects (`core.projects.org_id`), and only the project pages that use the project's
@@ -103,6 +104,10 @@ passkeys and GitHub link; their own account stays, as an owner in Floor's team (
   token adds only the first one. Adding, turning off and resetting need a code from the last
   15 minutes. The audit log names them `superuser:<email>`.
 
-Still to do: old operator console sessions (`fls_…`) keep working until the cutover, which ends
-them and makes `users.operator` grant nothing; adding passkeys and GitHub sign-in for super
-users; super user sign-in only on the admin host (YAR-107).
+The cutover (migration 20261219000003) ended every console session and access token of an old
+operator account. `users.operator` now grants nothing, and the API refuses to set it: such an
+account is a customer in Floor's own team, and its person signs in to the admin panel as a super
+user (the migration before copied them, same id).
+
+Still to do: adding passkeys and GitHub sign-in for super users; super user sign-in only on the
+admin host (YAR-107); `floor users create --operator` and a CLI bootstrap (YAR-106).

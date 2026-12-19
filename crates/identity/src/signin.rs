@@ -240,7 +240,7 @@ async fn operator_email(s: &IdentityState, user_id: Uuid) -> Result<String> {
             ));
         }
     }
-    if !user.operator && !user.customer {
+    if !user.customer {
         return Err(Error::forbidden("this account can't use the Floor console"));
     }
     Ok(user.email)
@@ -407,7 +407,7 @@ async fn redeem_link(
                    FROM identity.users u
                   WHERE l.token_hash = $1 AND l.kind = 'sign_in' AND l.used_at IS NULL
                     AND l.expires_at > now() AND u.id = l.user_id
-                    AND u.status = 'active' AND (u.operator OR u.customer)
+                    AND u.status = 'active' AND u.customer
                   RETURNING l.user_id, u.email",
             )
             .bind(tokens::hash(&body.token))
@@ -569,20 +569,17 @@ async fn passkey_sign_in(
 /// can't add a way in).
 fn session_operator(p: &Principal) -> Result<(Uuid, String)> {
     match p {
-        Principal::Operator {
-            superuser: true, ..
-        } => Err(Error::forbidden(
-            "these passkeys are your console account's; sign in to the console to change them",
-        )),
-        Principal::Operator {
+        Principal::Member {
             user_id,
             email,
             via_token: false,
             ..
-        }
-        | Principal::Member { user_id, email, .. } => Ok((*user_id, email.clone())),
-        Principal::Operator { .. } => Err(Error::forbidden(
+        } => Ok((*user_id, email.clone())),
+        Principal::Member { .. } => Err(Error::forbidden(
             "access tokens can't change how you sign in; use the console",
+        )),
+        Principal::Operator { .. } => Err(Error::forbidden(
+            "these are your customer account's passkeys; sign in to the console with it",
         )),
         _ => Err(Error::forbidden(
             "passkeys belong to an account: sign in with yours (not the admin token) to add one",

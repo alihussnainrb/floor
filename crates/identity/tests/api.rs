@@ -96,15 +96,59 @@ async fn seed_project(db: &PgPool, slug: &str, roles: &[&str]) {
     floor_identity::roles::set(db, slug, defs).await.unwrap();
 }
 
+/// Early access makes an account a customer; here the flag is set directly.
+async fn customer(db: &PgPool, email: &str) {
+    sqlx::query("UPDATE identity.users SET customer = true, team_role = 'owner' WHERE email = $1")
+        .bind(email)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+/// A super user signed in to the admin panel, second factor done (crates/identity/tests/superusers.rs
+/// walks the real sign-in).
+async fn superuser(db: &PgPool, email: &str) -> String {
+    let id = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO identity.superusers (id, email, name, status) VALUES ($1, $2, 'Super user', 'active')")
+        .bind(id)
+        .bind(email)
+        .execute(db)
+        .await
+        .unwrap();
+    let token = format!("fsu_test{}", id.simple());
+    sqlx::query(
+        "INSERT INTO identity.superuser_sessions (id, superuser_id, token_hash, mfa_at, expires_at)
+         VALUES ($1, $2, $3, now(), now() + interval '1 hour')",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(id)
+    .bind(floor_identity::tokens::hash(&token))
+    .execute(db)
+    .await
+    .unwrap();
+    token
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn operator_bootstrap_and_sign_in(db: PgPool) {
-    let app = app(db);
+async fn customers_sign_in_and_the_operator_flag_is_refused(db: PgPool) {
+    let app = app(db.clone());
 
     // Nothing without a token.
     let (status, _) = call(&app, Method::GET, "/users", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    // The admin token creates the first operator.
+    // Super users are accounts of their own: the old operator flag is refused.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/users",
+        Some(ADMIN),
+        Some(json!({ "email": "ayesha@example.com", "name": "Ayesha Khan", "operator": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // The admin token creates an account in a team; early access makes it a customer.
     let (status, body) = call(
         &app,
         Method::POST,
@@ -114,12 +158,12 @@ async fn operator_bootstrap_and_sign_in(db: PgPool) {
             "email": " Ayesha@Example.com ",
             "name": "Ayesha Khan",
             "org": "floor",
-            "operator": true,
             "password": "correct horse battery"
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+    customer(&db, "ayesha@example.com").await;
     let user: User = serde_json::from_value(body).unwrap();
     assert_eq!(user.email, "ayesha@example.com");
     assert_eq!(user.org.unwrap().slug, "floor");
@@ -211,7 +255,6 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
             "email": "nadia@lahorelighting.example.pk",
             "name": "Nadia Hussain",
             "org": "lahore-lighting",
-            "operator": true,
             "roles": [{ "project": "sl", "role": "viewer" }]
         })),
     )
@@ -275,6 +318,7 @@ async fn invite_link_sets_password_and_activates(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    customer(&db, "nadia@lahorelighting.example.pk").await;
     let (status, _) = login(
         &app,
         "nadia@lahorelighting.example.pk",
@@ -380,37 +424,23 @@ async fn roles_must_be_defined_by_the_project(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn disabling_signs_out_and_operators_cannot_lock_themselves_out(db: PgPool) {
+async fn disabling_a_customer_signs_them_out(db: PgPool) {
     let app = app(db.clone());
-    for (email, name) in [
-        ("a@example.com", "A Operator"),
-        ("b@example.com", "B Operator"),
-    ] {
-        call(
-            &app,
-            Method::POST,
-            "/users",
-            Some(ADMIN),
-            Some(json!({ "email": email, "name": name, "operator": true, "password": "password for tests" })),
-        )
-        .await;
-    }
-    let (_, a) = login(&app, "a@example.com", "password for tests").await;
-    let (_, b) = login(&app, "b@example.com", "password for tests").await;
-    let a_token = a["token"].as_str().unwrap();
-    let a_id = a["user"]["id"].as_str().unwrap();
-    let b_token = b["token"].as_str().unwrap();
-    let b_id = b["user"]["id"].as_str().unwrap();
-
-    let (status, _) = call(
+    let a_token = superuser(&db, "a@floor.example.com").await;
+    let a_token = a_token.as_str();
+    let (status, b) = call(
         &app,
-        Method::PATCH,
-        &format!("/users/{a_id}"),
-        Some(a_token),
-        Some(json!({ "status": "disabled" })),
+        Method::POST,
+        "/users",
+        Some(ADMIN),
+        Some(json!({ "email": "b@example.com", "name": "B Customer", "password": "password for tests" })),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(status, StatusCode::CREATED, "{b}");
+    customer(&db, "b@example.com").await;
+    let (_, b) = login(&app, "b@example.com", "password for tests").await;
+    let b_token = b["token"].as_str().unwrap();
+    let b_id = b["user"]["id"].as_str().unwrap();
 
     // A disables B: B's session stops working and B can't sign in.
     let (status, body) = call(
@@ -422,7 +452,7 @@ async fn disabling_signs_out_and_operators_cannot_lock_themselves_out(db: PgPool
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, _) = call(&app, Method::GET, "/users", Some(b_token), None).await;
+    let (status, _) = call(&app, Method::GET, "/projects", Some(b_token), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = login(&app, "b@example.com", "password for tests").await;
     assert_eq!(status, StatusCode::FORBIDDEN);

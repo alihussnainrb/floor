@@ -1099,10 +1099,7 @@ type TokenRow = (
 fn super_caller(p: &Principal) -> Result<(Uuid, bool)> {
     match p {
         Principal::Operator {
-            user_id,
-            via_token,
-            superuser: true,
-            ..
+            user_id, via_token, ..
         } => Ok((*user_id, *via_token)),
         _ => Err(Error::forbidden(
             "sign in to the admin panel with your super user account first",

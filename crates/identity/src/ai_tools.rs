@@ -57,7 +57,7 @@ pub(crate) struct Grant {
     pub days: u32,
 }
 
-/// Who may connect an AI tool: a super admin, or a customer in an active team.
+/// Who may connect an AI tool: a customer in an active team.
 pub(crate) async fn who_may_connect(db: &PgPool, user_id: Uuid) -> Result<Option<String>> {
     let row: Option<(bool, bool, Option<bool>)> = sqlx::query_as(
         "SELECT u.operator, u.customer, o.status = 'active'
@@ -68,8 +68,9 @@ pub(crate) async fn who_may_connect(db: &PgPool, user_id: Uuid) -> Result<Option
     .fetch_optional(db)
     .await?;
     Ok(match row {
-        Some((true, _, _)) => Some("operator".to_owned()),
-        Some((false, true, Some(true))) => Some("member".to_owned()),
+        // Super users' AI tools sign in to the admin panel, not here (an operator's account of
+        // before is a customer in Floor's own team).
+        Some((_, true, Some(true))) => Some("member".to_owned()),
         _ => None,
     })
 }
@@ -78,7 +79,7 @@ pub(crate) async fn who_may_connect(db: &PgPool, user_id: Uuid) -> Result<Option
 pub(crate) async fn team_look_only(db: &PgPool, user_id: Uuid) -> Result<bool> {
     let rule: Option<bool> = sqlx::query_scalar(
         "SELECT o.ai_tools_look_only FROM identity.users u JOIN identity.orgs o ON o.id = u.org_id
-          WHERE u.id = $1 AND u.customer AND NOT u.operator",
+          WHERE u.id = $1 AND u.customer",
     )
     .bind(user_id)
     .fetch_optional(db)
@@ -161,7 +162,7 @@ pub(crate) async fn tell_owners(s: &IdentityState, user_id: Uuid, tool: &str, to
         let team: Option<(Uuid, String, bool)> = sqlx::query_as(
             "SELECT o.id, o.name, o.ai_tools_notify FROM identity.users u
                JOIN identity.orgs o ON o.id = u.org_id
-              WHERE u.id = $1 AND u.customer AND NOT u.operator",
+              WHERE u.id = $1 AND u.customer",
         )
         .bind(user_id)
         .fetch_optional(&s.db)
@@ -234,19 +235,6 @@ struct Caller {
 /// The person, from a console session: an AI tool's token can't connect more tools.
 async fn caller(s: &IdentityState, p: &Principal) -> Result<Caller> {
     let (user_id, email, operator, org_id) = match p {
-        Principal::Operator {
-            superuser: true, ..
-        } => {
-            return Err(Error::forbidden(
-                "AI tools connect to console accounts; sign in to the console to manage them",
-            ));
-        }
-        Principal::Operator {
-            user_id,
-            email,
-            via_token: false,
-            ..
-        } => (*user_id, email.clone(), true, None),
         Principal::Member {
             user_id,
             email,

@@ -1,6 +1,9 @@
-//! Who is calling the admin API. Three kinds of bearer token are accepted:
+//! Who is calling the admin API. These bearer tokens are accepted:
 //! - the bootstrap admin token from floord's config (break-glass, CLI in CI),
-//! - console session tokens (`fls_…`) of platform operators, and
+//! - super users' admin panel sessions (`fsu_…`) and tokens (`fsa_…`), as
+//!   [`Principal::Operator`] (see [`crate::superusers`]),
+//! - customers' console sessions (`fls_…`) and access tokens (`flp_…`), as [`Principal::Member`],
+//!   and
 //! - on project routes only, service tokens a product's backend gets with `client_credentials`,
 //!   which reach only that project, and (on realtime routes) the access tokens of a project's
 //!   signed-in users.
@@ -83,15 +86,14 @@ fn digest(s: &str) -> [u8; 32] {
 #[derive(Debug, Clone)]
 pub enum Principal {
     AdminToken,
+    /// A super user (`identity.superusers`), signed in to the admin panel or with one of their
+    /// tokens. `user_id` is the super user's id.
     Operator {
         user_id: Uuid,
         email: String,
         session_id: Uuid,
         /// Signed in with an access token (`session_id` is the token's id), not a session.
         via_token: bool,
-        /// A super user (`identity.superusers`, signed in to the admin panel), not an operator's
-        /// console session of before. `user_id` is then the super user's id.
-        superuser: bool,
     },
     /// A customer signed in to the console: only their team's projects, and the few routes
     /// outside one project that [`member_path`] lists.
@@ -132,7 +134,6 @@ impl Principal {
             Self::AdminToken => "admin token".into(),
             Self::Operator {
                 email,
-                superuser: true,
                 via_token,
                 session_id,
                 ..
@@ -146,19 +147,13 @@ impl Principal {
                     format!("superuser:{email}")
                 }
             }
-            Self::Operator {
-                email,
-                via_token: true,
-                session_id,
-                ..
-            }
-            | Self::Member {
+            Self::Member {
                 email,
                 via_token: true,
                 session_id,
                 ..
             } => format!("{email} (token {})", &session_id.simple().to_string()[..8]),
-            Self::Operator { email, .. } | Self::Member { email, .. } => email.clone(),
+            Self::Member { email, .. } => email.clone(),
             Self::Service { client_id, .. } => format!("service {client_id}"),
             Self::User { user_id, .. } => format!("user {user_id}"),
             Self::Deploy { repository, .. } => format!("github {repository}"),
@@ -327,7 +322,6 @@ pub async fn operator(
                     email: s.email,
                     session_id: s.id,
                     via_token: false,
-                    superuser: true,
                 }),
                 Some(_) => Err(Error::forbidden(
                     "finish signing in first: enter the code from your authenticator app",
@@ -344,7 +338,6 @@ pub async fn operator(
                         email: u.email,
                         session_id: u.id,
                         via_token: true,
-                        superuser: true,
                     }),
                 None => Err(Error::Unauthorized),
             }
@@ -352,7 +345,7 @@ pub async fn operator(
         Some(t) if t.starts_with(access_tokens::PREFIX) => {
             match access_tokens::authenticate(&state.db, t).await? {
                 // A customer's token: what the token allows, then only where they may go.
-                Some(u) if !u.operator && u.customer => {
+                Some(u) if u.customer => {
                     token_reaches(&u, access, reach).map_err(Error::forbidden)?;
                     let session = sessions::SessionUser {
                         session_id: u.id,
@@ -366,38 +359,24 @@ pub async fn operator(
                     };
                     member(state, session, reach, true).await
                 }
-                Some(u) if !u.operator => Err(Error::forbidden(
-                    "this token's account isn't a super admin any more",
+                // An operator's token of before: super users have tokens of their own (`fsa_`).
+                Some(_) => Err(Error::forbidden(
+                    "this token's account can't use the console; super users make tokens in the admin panel",
                 )),
-                Some(u) => token_reaches(&u, access, reach)
-                    .map_err(Error::forbidden)
-                    .map(|()| Principal::Operator {
-                        user_id: u.user_id,
-                        email: u.email,
-                        // The token stands in for a session: signing out doesn't end it, revoking does.
-                        session_id: u.id,
-                        via_token: true,
-                        superuser: false,
-                    }),
                 None => Err(Error::Unauthorized),
             }
         }
         Some(t) if state.admin.matches(t) => Ok(Principal::AdminToken),
         Some(t) if state.admin.is_admin_token(t) => Err(Error::forbidden(
-            "the bootstrap admin token is turned off; sign in with an operator account",
+            "the bootstrap admin token is turned off; sign in with a super user account",
         )),
         Some(t) if t.starts_with(tokens::SESSION_PREFIX) => {
             match sessions::authenticate(&state.db, t, sessions::Kind::Console).await {
-                Ok(Some(s)) if s.operator => Ok(Principal::Operator {
-                    user_id: s.user_id,
-                    email: s.email,
-                    session_id: s.session_id,
-                    via_token: false,
-                    superuser: false,
-                }),
+                // An operator's account is a customer in Floor's own team: super users sign in to
+                // the admin panel with accounts of their own.
                 Ok(Some(s)) if s.customer => member(state, s, reach, false).await,
                 Ok(Some(_)) => Err(Error::forbidden(
-                    "this account isn't a platform operator, so it can't use the Floor console",
+                    "this account can't use the Floor console; super users sign in to the admin panel",
                 )),
                 Ok(None) => Err(Error::Unauthorized),
                 Err(e) => Err(e),

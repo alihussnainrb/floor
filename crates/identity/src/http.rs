@@ -143,15 +143,12 @@ async fn create_access_token(
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with(&format!("Bearer {}", crate::access_tokens::PREFIX)));
-    if let Principal::Operator {
-        superuser: true, ..
-    } = p
-    {
+    if let Principal::Operator { .. } = p {
         return Err(Error::forbidden(
-            "super users make their tokens in the admin panel (POST /v1/admin/tokens), not here",
+            "super users make tokens in the admin panel (Your account), not here",
         ));
     }
-    let (Principal::Operator { user_id, .. } | Principal::Member { user_id, .. }) = p else {
+    let Principal::Member { user_id, .. } = p else {
         return Err(Error::forbidden(
             "sign in with your own account to make an access token; the admin token belongs to no one",
         ));
@@ -395,16 +392,15 @@ async fn me(
 ) -> Result<Json<Me>> {
     Ok(Json(match p {
         Principal::AdminToken => Me::AdminToken,
-        Principal::Operator {
-            user_id,
-            superuser: true,
-            ..
-        } => Me::User {
+        Principal::Operator { user_id, .. } => Me::User {
             user: crate::superusers::as_user(&s.db, user_id).await?,
         },
-        Principal::Operator { user_id, .. } | Principal::Member { user_id, .. } => Me::User {
-            user: users::get(&s.db, user_id).await?,
-        },
+        Principal::Member { user_id, .. } => {
+            let mut user = users::get(&s.db, user_id).await?;
+            // An operator's account of before is a customer now; super users sign in apart.
+            user.operator = false;
+            Me::User { user }
+        }
         // Operator routes never see service tokens.
         Principal::Service { .. } | Principal::User { .. } | Principal::Deploy { .. } => {
             return Err(floor_core::Error::Unauthorized);

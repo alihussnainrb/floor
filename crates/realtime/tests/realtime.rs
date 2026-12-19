@@ -915,28 +915,27 @@ async fn connect_pairs_a_person_and_a_device(db: PgPool) {
     let (status, _) = post(&app, start, ADMIN, body.clone()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // An operator signs in.
-    let (status, _) = post(
-        &app,
-        "/v1/users",
-        ADMIN,
-        json!({ "email": "ops@example.com", "name": "Ops", "org": "floor", "operator": true,
-                "password": "correct horse battery" }),
+    // A super user, signed in to the admin panel with their second factor (the real sign-in is
+    // tested in crates/identity/tests/superusers.rs).
+    let ops = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.superusers (id, email, name, status) VALUES ($1, 'ops@example.com', 'Ops', 'active')",
     )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("/v1/auth/login")
-        .header("content-type", "application/json")
-        .body(Body::from(
-            json!({ "email": "ops@example.com", "password": "correct horse battery" }).to_string(),
-        ))
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    let login: Value = serde_json::from_slice(&bytes).unwrap();
-    let session_token = login["token"].as_str().expect("a session token").to_owned();
+    .bind(ops)
+    .execute(&db)
+    .await
+    .unwrap();
+    let session_token = format!("fsu_test{}", ops.simple());
+    sqlx::query(
+        "INSERT INTO identity.superuser_sessions (id, superuser_id, token_hash, mfa_at, expires_at)
+         VALUES ($1, $2, $3, now(), now() + interval '1 hour')",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(ops)
+    .bind(floor_identity::tokens::hash(&session_token))
+    .execute(&db)
+    .await
+    .unwrap();
 
     // Offline devices can't answer.
     let (status, _) = post(&app, start, &session_token, body.clone()).await;
@@ -1081,7 +1080,7 @@ async fn connect_pairs_a_person_and_a_device(db: PgPool) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let (actor, reason, bytes_in, bytes_out) = row.expect("an ended session");
-    assert_eq!(actor, "ops@example.com");
+    assert_eq!(actor, "superuser:ops@example.com");
     assert_eq!(reason.as_deref(), Some("the shell exited"));
     assert_eq!((bytes_in, bytes_out), (3, 12));
 

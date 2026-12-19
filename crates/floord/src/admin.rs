@@ -230,7 +230,7 @@ async fn summary(State(s): State<SettingsState>) -> Result<Json<Summary>> {
                                              WHERE se.user_id = u.id
                                                AND se.last_seen_at > now() - interval '7 days')),
                 count(*) FILTER (WHERE created_at > now() - interval '30 days'),
-                count(*) FILTER (WHERE operator)
+                (SELECT count(*) FROM identity.superusers WHERE status <> 'disabled')
            FROM identity.users u WHERE status <> 'disabled'",
     )
     .fetch_one(&s.db)
