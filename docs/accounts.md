@@ -84,3 +84,25 @@ no projects.
 
 A project's Sign-in and access page shows a customer their team (owners invite on the Team page),
 the roles the project's own users hold, and its sign-in clients.
+
+## Super users (the admin panel's own accounts)
+
+Super users are accounts of their own (`identity.superusers`, migration `20261219000001`), apart
+from customers' (`identity.users`). Operators of before were copied in with the same id, password,
+passkeys and GitHub link; their own account stays, as an owner in Floor's team (`floor`).
+
+- **Signing in** (`/admin/login`, `floor_identity::superusers`): a password, then a 6-digit code
+  from an authenticator app (TOTP, RFC 6238), set up at the first sign-in; or a passkey, which
+  counts as both. 5 tries per email and per code in 15 minutes; each code works once.
+- **Sessions** are `fsu_…`: 12 hours at most, 30 minutes idle. Until the code is checked a
+  session can only finish signing in (10 minutes).
+- **Tokens** are `fsa_…` (`POST /v1/admin/tokens`), for the CLI and scripts: they always expire,
+  in 90 days at most.
+- **Invites and resets** are `fsk_…` links to `/admin/welcome#…`: 24 hours, once. Super users
+  are listed, added and turned off at `/admin/super-users` (`/v1/admin/superusers`). The admin
+  token adds only the first one. Adding, turning off and resetting need a code from the last
+  15 minutes. The audit log names them `superuser:<email>`.
+
+Still to do: old operator console sessions (`fls_…`) keep working until the cutover, which ends
+them and makes `users.operator` grant nothing; adding passkeys and GitHub sign-in for super
+users; super user sign-in only on the admin host (YAR-107).
