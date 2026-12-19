@@ -19,6 +19,8 @@ CREATE TABLE identity.superusers (
     totp_secret_sealed bytea,
     totp_key_id        smallint,
     totp_confirmed_at  timestamptz,
+    -- The last 30-second step a code was used for: a code works once.
+    totp_last_step     bigint,
     -- GitHub's numeric user id and login, for signing in with GitHub.
     github_id          text UNIQUE,
     github_login       text,
@@ -31,8 +33,9 @@ CREATE TABLE identity.superusers (
     CHECK ((totp_secret_sealed IS NULL) = (totp_key_id IS NULL))
 );
 
--- Admin panel sessions (`fss_…`). Only a SHA-256 of the token is kept. 12 hours at most, and
--- 30 minutes idle; `mfa_at` is when the second factor was last checked.
+-- Admin panel sessions (`fsu_…`). Only a SHA-256 of the token is kept. 12 hours at most, and
+-- 30 minutes idle. Until `mfa_at` is set (the second factor checked) a session can only finish
+-- signing in, and lasts 10 minutes.
 CREATE TABLE identity.superuser_sessions (
     id           uuid PRIMARY KEY,
     superuser_id uuid NOT NULL REFERENCES identity.superusers (id) ON DELETE CASCADE,

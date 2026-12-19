@@ -28,8 +28,10 @@ async fn sessions_only(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    let from_token =
-        crate::auth::bearer(&req).is_some_and(|t| t.starts_with(crate::access_tokens::PREFIX));
+    let from_token = crate::auth::bearer(&req).is_some_and(|t| {
+        t.starts_with(crate::access_tokens::PREFIX)
+            || t.starts_with(crate::superusers::TOKEN_PREFIX)
+    });
     let path = req.uri().path();
     let path = path.strip_prefix("/v1").unwrap_or(path);
     let guarded = path.starts_with("/users")
@@ -101,6 +103,7 @@ pub fn operator_router(state: IdentityState) -> Router {
             post(rotate_client_secret),
         )
         .merge(crate::signin::operator_routes())
+        .merge(crate::superusers::admin_routes())
         .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state.clone())
         .merge(crate::early_access::operator_router(state.clone()))
@@ -192,6 +195,8 @@ pub fn public_router(state: IdentityState) -> Router {
         .route("/auth/links/redeem", post(redeem_link))
         .with_state(state.clone())
         .merge(crate::signin::public_router(state.clone()))
+        .merge(crate::superusers::public_router(state.clone()))
+        .merge(crate::superusers::session_router(state.clone()))
         .merge(crate::early_access::public_router(state.clone()))
         .merge(crate::feature_requests::public_router(state.clone()))
         .merge(crate::cli_login::public_router(state.clone()))

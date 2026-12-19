@@ -175,7 +175,7 @@ async fn put_state(
 }
 
 /// The state, used up: a second try finds nothing.
-async fn take_state(
+pub(crate) async fn take_state(
     s: &IdentityState,
     kind: &str,
     secret: &[u8],
@@ -436,7 +436,7 @@ async fn redeem_link(
 
 // --- passkeys: signing in --------------------------------------------------------------------
 
-fn party(s: &IdentityState) -> Party<'_> {
+pub(crate) fn party(s: &IdentityState) -> Party<'_> {
     Party {
         rp_id: &s.sign_in.rp_id,
         origins: &s.sign_in.origins,
@@ -445,7 +445,7 @@ fn party(s: &IdentityState) -> Party<'_> {
 
 /// `PublicKeyCredentialRequestOptions`, with binary fields as base64url.
 /// Passkeys are turned on for this Floor.
-fn passkeys_on(s: &IdentityState) -> Result<()> {
+pub(crate) fn passkeys_on(s: &IdentityState) -> Result<()> {
     if s.sign_in.passkeys {
         Ok(())
     } else {

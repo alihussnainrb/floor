@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::access_tokens;
 pub use crate::access_tokens::Area;
-use crate::{IdentityState, keys, sessions, tokens};
+use crate::{IdentityState, keys, sessions, superusers, tokens};
 
 /// The bootstrap admin token. Operators can turn it off once people sign in with accounts;
 /// while off it matches nothing.
@@ -89,6 +89,9 @@ pub enum Principal {
         session_id: Uuid,
         /// Signed in with an access token (`session_id` is the token's id), not a session.
         via_token: bool,
+        /// A super user (`identity.superusers`, signed in to the admin panel), not an operator's
+        /// console session of before. `user_id` is then the super user's id.
+        superuser: bool,
     },
     /// A customer signed in to the console: only their team's projects, and the few routes
     /// outside one project that [`member_path`] lists.
@@ -127,6 +130,22 @@ impl Principal {
     pub fn actor(&self) -> String {
         match self {
             Self::AdminToken => "admin token".into(),
+            Self::Operator {
+                email,
+                superuser: true,
+                via_token,
+                session_id,
+                ..
+            } => {
+                if *via_token {
+                    format!(
+                        "superuser:{email} (token {})",
+                        &session_id.simple().to_string()[..8]
+                    )
+                } else {
+                    format!("superuser:{email}")
+                }
+            }
             Self::Operator {
                 email,
                 via_token: true,
@@ -226,13 +245,24 @@ fn token_reaches(
     access: Access,
     reach: Reach<'_>,
 ) -> Result<(), String> {
+    reaches(u.scope, &u.areas, &u.projects, access, reach)
+}
+
+/// Whether a token of `scope` (or `areas`), for `projects` (none: any), may do `access` there.
+fn reaches(
+    scope: access_tokens::Scope,
+    areas: &Option<std::collections::BTreeMap<Area, access_tokens::Scope>>,
+    projects: &Option<Vec<String>>,
+    access: Access,
+    reach: Reach<'_>,
+) -> Result<(), String> {
     use access_tokens::Scope;
     let (area, project, shared) = match reach {
         Reach::Any => return Ok(()),
         Reach::To { area, project } => (area, project, false),
         Reach::Shared { area } => (area, None, true),
     };
-    match &u.areas {
+    match areas {
         Some(areas) => match areas.get(&area) {
             None => {
                 let list: Vec<&str> = areas.keys().map(|a| a.as_str()).collect();
@@ -248,14 +278,14 @@ fn token_reaches(
             }
             Some(_) => {}
         },
-        None if u.scope == Scope::Read && access == Access::Write => {
+        None if scope == Scope::Read && access == Access::Write => {
             return Err(
                 "this access token is read-only; use a read-write token to change things".into(),
             );
         }
         None => {}
     }
-    if let Some(projects) = &u.projects {
+    if let Some(projects) = projects {
         match project {
             Some(p) if projects.iter().any(|x| x == p) => {}
             Some(p) => {
@@ -290,6 +320,35 @@ pub async fn operator(
     reach: Reach<'_>,
 ) -> Result<Principal, Error> {
     match token {
+        Some(t) if t.starts_with(superusers::SESSION_PREFIX) => {
+            match superusers::session(&state.db, t).await? {
+                Some(s) if s.mfa_at.is_some() => Ok(Principal::Operator {
+                    user_id: s.superuser_id,
+                    email: s.email,
+                    session_id: s.id,
+                    via_token: false,
+                    superuser: true,
+                }),
+                Some(_) => Err(Error::forbidden(
+                    "finish signing in first: enter the code from your authenticator app",
+                )),
+                None => Err(Error::Unauthorized),
+            }
+        }
+        Some(t) if t.starts_with(superusers::TOKEN_PREFIX) => {
+            match superusers::token(&state.db, t).await? {
+                Some(u) => reaches(u.scope, &u.areas, &None, access, reach)
+                    .map_err(Error::forbidden)
+                    .map(|()| Principal::Operator {
+                        user_id: u.superuser_id,
+                        email: u.email,
+                        session_id: u.id,
+                        via_token: true,
+                        superuser: true,
+                    }),
+                None => Err(Error::Unauthorized),
+            }
+        }
         Some(t) if t.starts_with(access_tokens::PREFIX) => {
             match access_tokens::authenticate(&state.db, t).await? {
                 // A customer's token: what the token allows, then only where they may go.
@@ -318,6 +377,7 @@ pub async fn operator(
                         // The token stands in for a session: signing out doesn't end it, revoking does.
                         session_id: u.id,
                         via_token: true,
+                        superuser: false,
                     }),
                 None => Err(Error::Unauthorized),
             }
@@ -333,6 +393,7 @@ pub async fn operator(
                     email: s.email,
                     session_id: s.session_id,
                     via_token: false,
+                    superuser: false,
                 }),
                 Ok(Some(s)) if s.customer => member(state, s, reach, false).await,
                 Ok(Some(_)) => Err(Error::forbidden(
@@ -499,7 +560,9 @@ pub async fn project_access(
         Some(t)
             if !state.admin.is_admin_token(t)
                 && !t.starts_with(tokens::SESSION_PREFIX)
-                && !t.starts_with(access_tokens::PREFIX) =>
+                && !t.starts_with(access_tokens::PREFIX)
+                && !t.starts_with(superusers::SESSION_PREFIX)
+                && !t.starts_with(superusers::TOKEN_PREFIX) =>
         {
             match product_token(state, t, users).await? {
                 Principal::Service { project, .. } | Principal::User { project, .. }
