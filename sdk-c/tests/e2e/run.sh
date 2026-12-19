@@ -6,7 +6,8 @@
 # The token needs write access to the project's devices. The script:
 #   1. publishes a small device type, sdk-e2e, so Floor stores the device's telemetry;
 #   2. makes an auto-approve claim code;
-#   3. runs the device (claim, token, MQTT, telemetry, health);
+#   3. runs the device (claim, token, MQTT, telemetry, health, then readings kept offline and
+#      sent in a batch after reconnecting);
 #   4. changes its settings and sends it a command;
 #   5. checks Floor saw the command answered, the settings reported and the telemetry stored;
 #   6. revokes and deletes the test device.
@@ -89,10 +90,11 @@ for _ in $(seq 20); do
   points=$(api -X POST "$URL/v1/projects/$P/telemetry/query" \
     -d "$(jq -n --arg hw "$HW" '{field: "temp_c", agg: "count", devices: [$hw], range: "1h"}')" |
     jq '[.groups[].points[]? | .[1] // .value // 0] | add // 0')
-  [ "$points" != 0 ] && [ "$points" != null ] && break
+  # 2 live, then 3 kept offline and sent from the outbox.
+  [ "$points" != null ] && [ "${points%.*}" -ge 5 ] && break
   sleep 0.5
 done
 echo "telemetry: temp_c count $points"
-[ "$points" != 0 ] && [ "$points" != null ] || { echo "no telemetry stored"; exit 1; }
+[ "$points" != null ] && [ "${points%.*}" -ge 5 ] || { echo "Floor should have stored 5 readings (3 sent from the outbox)"; exit 1; }
 
 printf '\nC SDK end-to-end: ok\n'

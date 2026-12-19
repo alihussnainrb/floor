@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-#define FLOOR_SDK_VERSION "0.1.0"
+#define FLOOR_SDK_VERSION "0.2.0"
 
 /* Buffer sizes. Define them before including floor.h (or with -D) to change them. */
 #ifndef FLOOR_TOKEN_MAX
@@ -45,6 +45,20 @@ extern "C" {
 #endif
 #ifndef FLOOR_OTA_URL_MAX
 #define FLOOR_OTA_URL_MAX 1024 /* a release offer's signed download link */
+#endif
+#ifndef FLOOR_BATCH_MAX
+#define FLOOR_BATCH_MAX 100 /* readings in one telemetry/batch message (Floor takes up to 500) */
+#endif
+#ifndef FLOOR_BATCH_BYTES
+#define FLOOR_BATCH_BYTES 8192 /* bytes in one telemetry/batch message; keep it under your
+                                  MQTT client's buffer */
+#endif
+#ifndef FLOOR_FLUSH_PER_TICK
+#define FLOOR_FLUSH_PER_TICK 4 /* batches floor_tick sends from the outbox each time */
+#endif
+#ifndef FLOOR_OUTBOX_MAX_AGE
+#define FLOOR_OUTBOX_MAX_AGE (6 * 24 * 3600) /* seconds: Floor files readings over 7 days old at
+                                                the time they arrive, so older ones are dropped */
 #endif
 
 /* Errors: every function returns FLOOR_OK (0) or one of these. */
@@ -121,6 +135,29 @@ typedef struct floor_desired {
     size_t config_len;
 } floor_desired_t;
 
+/* A Floor Connect ring (on <project>/<device>/connect/ring): a person asked for a shell. To
+ * answer, open a WebSocket to `url`?session=<session>&ticket=<ticket> within 60 seconds and
+ * pipe a pseudo-terminal: binary frames are terminal bytes both ways, text frames are JSON
+ * ({"type":"resize","cols","rows"} in, {"type":"exit","code"} out). See docs/devices.md. Only
+ * answer when the device's own policy allows it, and only to `url`s on your Floor. */
+typedef struct floor_connect_ring {
+    char session[64];
+    char ticket[96];
+    char url[192];
+    char kind[16];      /* "shell" */
+    int cols, rows;
+    char expires_at[40]; /* RFC 3339, UTC */
+} floor_connect_ring_t;
+
+/* What the outbox holds and has done since floor_outbox_init. */
+typedef struct floor_outbox_stats {
+    size_t queued;       /* readings waiting */
+    size_t queued_bytes;
+    uint32_t sent;       /* readings sent from the outbox */
+    uint32_t dropped_full; /* dropped for room, oldest first */
+    uint32_t dropped_old;  /* dropped for being older than FLOOR_OUTBOX_MAX_AGE */
+} floor_outbox_stats_t;
+
 /* A firmware or model release offered to the device (retained on <project>/<device>/ota). */
 typedef struct floor_ota_offer {
     char release[64];
@@ -159,6 +196,9 @@ typedef struct floor_options {
     /* Anything else under the device's topics (the subtopics you subscribed to). */
     void (*on_message)(struct floor_device *dev, const char *subtopic, const uint8_t *payload,
                        size_t len, void *user);
+    /* Floor Connect rings. Set it only on a device that can run a shell: the SDK subscribes to
+     * rings only when it's set. */
+    void (*on_connect_ring)(struct floor_device *dev, const floor_connect_ring_t *ring, void *user);
     void *user;
 } floor_options_t;
 
@@ -180,6 +220,16 @@ typedef struct floor_device {
     char resp[FLOOR_RESP_MAX];
     char assertion[512];
     floor_ota_offer_t ota;
+    char org[64];             /* the Auth organization's slug, from the claim ("" when none) */
+    int64_t renew_at;         /* when floor_tick renews the token (5-15 min before it ends) */
+    uint32_t seed;            /* for jitter: differs between devices */
+    unsigned attempts;        /* failed connects since the last one that worked */
+    int was_connected;        /* the last connection was up before it dropped */
+    int64_t flush_after;      /* don't send the outbox's backlog before this (unix seconds) */
+    /* The outbox (floor_outbox_init): ",{reading},{reading}..." plus a spare byte. */
+    char *outbox;
+    size_t outbox_cap, outbox_len, outbox_count;
+    floor_outbox_stats_t outbox_stats;
 } floor_device_t;
 
 /* Check the options and set the device up. Strings in `opt` must outlive the device. */
@@ -201,8 +251,30 @@ int floor_connect(floor_device_t *dev);
  * again with it (the broker closes connections whose token ended). */
 int floor_tick(floor_device_t *dev);
 
-/* Tell the SDK the MQTT connection dropped; call floor_connect again (with a backoff). */
+/* Tell the SDK the MQTT connection dropped; call floor_connect again after
+ * floor_retry_delay_ms. */
 void floor_connection_lost(floor_device_t *dev);
+
+/* How long to wait before the next floor_connect, in milliseconds, with jitter so a fleet
+ * doesn't come back in lockstep: after a connection that was up drops, a random time up to
+ * 5 s (floord restarted: everyone dropped at once); after a failed connect, 1 s doubling to
+ * 60 s, each somewhere between half and all of it. floor_connect resets it when it works. */
+uint32_t floor_retry_delay_ms(floor_device_t *dev);
+
+/* Keep telemetry while offline in `buf` (a static array: 4-16 KB is typical on an ESP32).
+ * Without it floor_publish_telemetry fails with FLOOR_ERR_STATE offline. With it:
+ *   - every reading gets "ts" (unix ms from opt.now) unless it has one;
+ *   - online with nothing waiting it goes out at once; otherwise it waits here, oldest
+ *     dropped first when full;
+ *   - floor_tick sends what waits as telemetry/batch messages (QoS 1, up to FLOOR_BATCH_MAX
+ *     readings or FLOOR_BATCH_BYTES each, FLOOR_FLUSH_PER_TICK per tick), starting a random
+ *     0-3 s after a connect. A batch leaves the outbox once your client accepted the publish;
+ *     a QoS 1 publish your client loses with the connection is lost, so prefer a client that
+ *     resends (esp-mqtt does). Keep `buf` in RTC memory to survive deep sleep. */
+int floor_outbox_init(floor_device_t *dev, void *buf, size_t cap);
+floor_outbox_stats_t floor_outbox_stats(const floor_device_t *dev);
+/* Send up to `max_batches` batches now (floor_tick calls it). Returns how many went out. */
+int floor_outbox_flush(floor_device_t *dev, int max_batches);
 
 void floor_disconnect(floor_device_t *dev);
 
@@ -216,7 +288,8 @@ int floor_handle_message(floor_device_t *dev, const char *topic, const uint8_t *
 int floor_publish(floor_device_t *dev, const char *subtopic, const void *payload, size_t len,
                   int qos, int retain);
 
-/* A JSON object of readings, e.g. {"temp_c":21.5}; may carry "ts" (unix seconds or ms). QoS 0. */
+/* A JSON object of readings, e.g. {"temp_c":21.5}; may carry "ts" (unix seconds or ms). QoS 0.
+ * With an outbox it's stamped with "ts" and kept while offline (floor_outbox_init). */
 int floor_publish_telemetry(floor_device_t *dev, const char *json);
 
 /* A JSON object for the console: rssi_dbm, uptime_s, free_heap_kb, temp_c... Once a minute. QoS 0. */

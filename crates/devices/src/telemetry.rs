@@ -366,9 +366,13 @@ impl Telemetry {
             l.3.push(ts);
             l.4.push(value);
         }
+        // A device deleted while its readings waited here is skipped: its foreign key would
+        // otherwise fail the whole write, everyone else's latest values with it.
         sqlx::query(
             "INSERT INTO telemetry.latest (project_id, device_id, field, ts, value)
-             SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::timestamptz[], $5::float8[])
+             SELECT u.* FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::timestamptz[], $5::float8[])
+                    AS u(project_id, device_id, field, ts, value)
+              WHERE EXISTS (SELECT 1 FROM devices.devices d WHERE d.id = u.device_id)
              ON CONFLICT (device_id, field) DO UPDATE SET ts = excluded.ts, value = excluded.value
              WHERE telemetry.latest.ts < excluded.ts",
         )

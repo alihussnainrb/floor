@@ -335,6 +335,7 @@ async fn pre_registered_codes_auto_approve_once(db: PgPool) {
     )
     .await;
     assert_eq!(body["status"], "active", "auto-approved: {body}");
+    assert_eq!(body["org"], Value::Null, "no organization: {body}");
     let (status, _) = call(
         &app,
         Method::POST,
@@ -344,6 +345,49 @@ async fn pre_registered_codes_auto_approve_once(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+
+    // A code made for an organization says so in the claim's answer, and again on a re-claim.
+    sqlx::query(
+        "INSERT INTO auth.orgs (id, project_id, slug, name, created_via)
+         SELECT $1, id, 'acme', 'Acme', 'backend' FROM core.projects WHERE slug = 'sac'",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .execute(&db)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/projects/sac/claim-codes",
+        true,
+        json!({ "count": 1, "label": "Acme", "auto_approve": true, "org": "acme" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let acme_code = body["codes"][0].as_str().unwrap().to_owned();
+    let acme = Sim::new("sac", "SAC-GATE-07", 5);
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        "/devices/claim",
+        false,
+        acme.claim(Some(&acme_code)),
+    )
+    .await;
+    assert_eq!(
+        (body["status"].as_str(), body["org"].as_str()),
+        (Some("active"), Some("acme")),
+        "{body}"
+    );
+    let (_, body) = call(
+        &app,
+        Method::POST,
+        "/devices/claim",
+        false,
+        acme.claim(None),
+    )
+    .await;
+    assert_eq!(body["org"], "acme", "{body}");
 
     // Single use: a second device with the same code goes to review.
     let other = Sim::new("sac", "SAC-GATE-06", 4);
@@ -371,7 +415,8 @@ async fn pre_registered_codes_auto_approve_once(db: PgPool) {
         .iter()
         .map(|c| c["uses"].as_i64().unwrap())
         .collect();
-    assert_eq!(uses.iter().sum::<i64>(), 1);
+    // One use of the G-10 code, one of Acme's.
+    assert_eq!(uses.iter().sum::<i64>(), 2);
 
     // Claims are validated.
     let mut bad = gate.claim(None);

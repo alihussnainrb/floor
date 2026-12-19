@@ -50,19 +50,25 @@
 //! ```
 
 mod config;
+#[cfg(feature = "connect")]
+mod connect;
 mod connection;
 mod device;
 mod error;
 mod gateway;
 mod key;
 mod messages;
+mod outbox;
 
 pub use config::{Config, valid_hardware_id};
+#[cfg(feature = "connect")]
+pub use connect::{ConnectEvent, ConnectPolicy};
 pub use connection::{Connection, Event, Publisher, QoS};
 pub use device::{Claim, Device, Status, Token};
 pub use error::{Error, Result};
 pub use gateway::Gateway;
 pub use key::DeviceKey;
 pub use messages::{Command, Desired, OtaOffer, OtaState};
+pub use outbox::{Outbox, OutboxStats};
 /// The P-256 public key type, for [`OtaOffer::verify`].
 pub use p256::ecdsa::VerifyingKey;

@@ -772,6 +772,115 @@ async fn devices_on_floords_broker(db: PgPool) {
     spin.abort();
 }
 
+/// `telemetry/batch`: a device's backlog in one message comes out as ordinary readings.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn telemetry_batches_become_readings(db: PgPool) {
+    use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+    use std::sync::atomic::Ordering;
+
+    project(&db, "sl").await;
+    let id = device(&db, "sl", "GW-1").await;
+    let state = RealtimeState::new(identity(&db));
+    let broker = floor_mqtt::Broker::new(
+        floor_mqtt::Config::default(),
+        std::sync::Arc::new(floor_realtime::DeviceAuth(state.identity.clone())),
+        floor_realtime::hooks(&state),
+        Some(db.clone()),
+    );
+    broker.start().await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let b = broker.clone();
+    tokio::spawn(async move { b.serve(listener).await });
+    state.spawn_bridge(broker.clone());
+
+    let key = keys::active(&db, &state.identity.secrets).await.unwrap();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let token = keys::sign(
+        &key,
+        &json!({
+            "iss": ISSUER, "sub": format!("device:{id}"), "aud": "floor-device",
+            "iat": now, "exp": now + 3600, "token_use": "device", "mqtt_username": "sl:GW-1",
+            "acl": [{ "permission": "allow", "action": "all", "topic": "sl/GW-1/#" }],
+        }),
+    )
+    .unwrap();
+    let mut o = MqttOptions::new("gw-1", "127.0.0.1", port);
+    o.set_credentials("sl:GW-1", token);
+    let (gw, mut el) = AsyncClient::new(o, 16);
+    gw.subscribe("sl/GW-1/telemetry", QoS::AtLeastOnce)
+        .await
+        .unwrap();
+    // Wait for the SUBACK before publishing.
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), el.poll())
+            .await
+            .unwrap()
+        {
+            Ok(Event::Incoming(Packet::SubAck(_))) => break,
+            Ok(_) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+    let batch = json!([
+        { "ts": now - 120, "temp_c": 20.5 },
+        { "ts": now - 60, "temp_c": 21.0 },
+        "not an object",
+        { "ts": now, "temp_c": 21.5 },
+    ]);
+    gw.publish(
+        "sl/GW-1/telemetry/batch",
+        QoS::AtLeastOnce,
+        false,
+        batch.to_string(),
+    )
+    .await
+    .unwrap();
+    let mut got = Vec::new();
+    while got.len() < 3 {
+        match tokio::time::timeout(Duration::from_secs(5), el.poll())
+            .await
+            .expect("the readings")
+        {
+            Ok(Event::Incoming(Packet::Publish(p))) => {
+                assert_eq!(p.topic, "sl/GW-1/telemetry");
+                got.push(serde_json::from_slice::<Value>(&p.payload).unwrap());
+            }
+            Ok(_) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+    // In the order the device sent them.
+    let temps: Vec<f64> = got.iter().map(|v| v["temp_c"].as_f64().unwrap()).collect();
+    assert_eq!(temps, [20.5, 21.0, 21.5]);
+    assert_eq!(got[0]["ts"], now - 120);
+    assert_eq!(state.bridge.batch_readings.load(Ordering::Relaxed), 3);
+    assert_eq!(state.bridge.batch_rejected.load(Ordering::Relaxed), 1);
+
+    // Not an array at all: refused whole, nothing goes on.
+    gw.publish(
+        "sl/GW-1/telemetry/batch",
+        QoS::AtLeastOnce,
+        false,
+        r#"{"temp_c":1}"#,
+    )
+    .await
+    .unwrap();
+    let none = tokio::time::timeout(Duration::from_millis(500), async {
+        loop {
+            if let Ok(Event::Incoming(Packet::Publish(p))) = el.poll().await {
+                return p;
+            }
+        }
+    })
+    .await;
+    assert!(
+        none.is_err(),
+        "nothing should come of a batch that isn't an array"
+    );
+    assert_eq!(state.bridge.batch_rejected.load(Ordering::Relaxed), 2);
+}
+
 /// MQTT over WebSocket at `/mqtt` (subprotocol `mqtt`), as Smart Access Control's devices use it.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn mqtt_over_websocket(db: PgPool) {

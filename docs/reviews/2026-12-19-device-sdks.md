@@ -1,0 +1,39 @@
+# Device SDKs against today's floord, 19 December 2026
+
+Read: `sdk-device-rs` (usefloor-device 0.1.0) and `sdk-c` (0.1.0), both unchanged since
+7 December, against floord on main (a198a7a): the broker (`crates/mqtt`), the bridge
+(`realtime/bridge.rs`), Floor Connect (`realtime/connect.rs`), device orgs
+(`devices/protocol.rs`, `engine/services.rs`), telemetry and ingest.
+
+Both SDKs speak the protocol correctly as far as they go: claim, ES256 assertion, hourly token,
+renewal five minutes early, reconnect, retained config and offers handed over once, expired
+commands dropped, OTA reports and signature checks. What they lack is what a real fleet hits
+after the first week.
+
+## What a fleet loses today
+
+| # | Gap | Rust | C | Fix in this round |
+|---|-----|------|---|-------------------|
+| 1 | **Readings sent while offline are lost.** `publish` fails with `NotConnected`; nothing is kept. A floord restart or a cellular drop loses every reading in between. | yes | yes | A bounded outbox for telemetry, stamped with `ts` when taken, flushed on reconnect. Caps, drop-oldest with a counter, optional file spool (Rust). |
+| 2 | **No batch upload.** A backlog of 2,000 readings is 2,000 MQTT messages; on cellular every message costs a round of headers and, at QoS 1, an ack. floord only takes one JSON object per `telemetry` message. | yes | yes | New `telemetry/batch` subtopic: a JSON array of up to 500 readings. floord expands it into ordinary `telemetry` messages, so the telemetry store, ingest rules, backend `#[mqtt]` handlers and realtime see what they see today. |
+| 3 | **Reconnect storms.** Backoff doubles from 1 s with no jitter, and every device renews its token exactly 55 min after it connected. After a floord restart 1,000 gateways retry, ask for tokens and reconnect in lockstep, and do it again every hour. | yes | yes (no helper) | Full-jitter backoff (Rust built in, C `floor_backoff_ms`), a random first delay after a drop, and the renewal spread over minutes 45-55. |
+| 4 | **Floor Connect has no device agent.** floord rings `<p>/<d>/connect/ring`, but only `floor devices simulate --allow-shell` answers. A real Linux gateway can't be reached. | yes | ring not surfaced | Rust `connect` feature: an agent that answers rings with a shell in a pseudo-terminal, **off unless the device turns it on**, as a set user, capped sessions. C: an `on_connect_ring` callback with the session, ticket and URL. |
+| 5 | **No MQTT over WebSocket.** floord serves `wss://<host>/mqtt` for networks that only let HTTPS out; the Rust SDK only does `mqtt://` and `mqtts://`. | yes | transport's job | `Config::mqtt("wss://…/mqtt")`. |
+| 6 | **Device orgs are invisible to the device.** Claim codes put a device in an organization, but the claim answer doesn't say which, so a device can't show "Acme, Johar Town site" on its screen or pick a per-customer setting. | yes | yes | floord's claim answer gets `org` (the organization's slug, or null); both SDKs expose it. |
+| 7 | **OTA images are read into memory.** `OtaOffer::download` returns a `Vec<u8>`; a 400 MB Jetson image or model doesn't fit a gateway's RAM. | yes | n/a | `download_to(writer)`: streams to a file or partition, checking size and SHA-256 as it goes, with the signature checked against the digest. |
+| 8 | **No ESP-IDF port.** `CMakeLists.txt` registers an IDF component, but there's no `esp_http_client`/esp-mqtt transport, no NVS key storage and no example, so every ESP32 team writes the same 300 lines. | | yes | `ports/esp-idf`, `idf_component.yml`, `examples/esp-idf`, built with ESP-IDF 5.4 in CI. |
+| 9 | **No Arduino library.** | | yes | `arduino/FloorDevice`: ESP32 Arduino core (WiFiClientSecure, HTTPClient, PubSubClient, Preferences). |
+| 10 | **Nothing is published.** `publish = false`; no crates.io, ESP Component Registry, Arduino Library Manager or PlatformIO entry. | yes | yes | Metadata, READMEs and licences made ready. **Publishing waits for Ali**: a published version can't be taken back. |
+
+## Kept as is, with the reason
+
+- **A gateway opens one MQTT connection per child.** Every device token is confined to its own
+  topics, so a gateway with 200 Modbus nodes holds 200 connections. Changing it means a
+  gateway token allowed to speak for its children, a server change with its own security
+  review. Noted for the roadmap, not in this round.
+- **Persistent sessions** (`clean_session = false`). The broker supports them, but commands need
+  the device online and expire in seconds, config and offers are retained, and the outbox (1)
+  covers telemetry. A persistent session would only add queued QoS 1 messages floord drops on
+  restart anyway.
+- **MCU console, files, tunnels** for Floor Connect aren't built in floord yet, so the SDKs
+  can't speak them.

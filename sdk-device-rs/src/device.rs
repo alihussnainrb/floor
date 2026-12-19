@@ -30,6 +30,10 @@ pub struct Claim {
     /// The enrollment group that admitted it, if one did.
     #[serde(default)]
     pub group: Option<String>,
+    /// The Auth organization (a customer, a site) it belongs to, by slug: set by the claim
+    /// code it used, or by an operator. `None` on floord before 2026-12-19 too.
+    #[serde(default)]
+    pub org: Option<String>,
 }
 
 /// A device token: the MQTT password, and the bearer token for the product's device routes.

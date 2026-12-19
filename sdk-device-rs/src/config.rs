@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::outbox::Outbox;
 use crate::{Error, Result};
 
 /// Who the device is and where Floor is.
@@ -16,6 +17,10 @@ pub struct Config {
     pub(crate) subscribe: Vec<String>,
     pub(crate) keep_alive: Duration,
     pub(crate) approval_retry: Duration,
+    pub(crate) outbox: Option<Outbox>,
+    pub(crate) reconnect_spread: Duration,
+    #[cfg(feature = "connect")]
+    pub(crate) connect: Option<crate::connect::ConnectPolicy>,
 }
 
 impl Config {
@@ -38,10 +43,15 @@ impl Config {
             subscribe: Vec::new(),
             keep_alive: Duration::from_secs(30),
             approval_retry: Duration::from_secs(120),
+            outbox: Some(Outbox::default()),
+            reconnect_spread: Duration::from_secs(5),
+            #[cfg(feature = "connect")]
+            connect: None,
         }
     }
 
-    /// The broker: `mqtts://host:8883` or `mqtt://host:1883`. By default it follows `url`:
+    /// The broker: `mqtts://host:8883`, `mqtt://host:1883`, or MQTT over WebSocket,
+    /// `wss://host/mqtt` (for networks that only let HTTPS out). By default it follows `url`:
     /// MQTT over TLS on port 8883 for https, plain MQTT on 1883 for http (a Floor on your
     /// machine).
     pub fn mqtt(mut self, url: impl Into<String>) -> Self {
@@ -90,6 +100,36 @@ impl Config {
     /// How often a device waiting for approval asks again (2 minutes by default).
     pub fn approval_retry(mut self, every: Duration) -> Self {
         self.approval_retry = every;
+        self
+    }
+
+    /// How telemetry is kept while offline ([`Outbox::default`] unless you change it).
+    pub fn outbox(mut self, outbox: Outbox) -> Self {
+        self.outbox = Some(outbox);
+        self
+    }
+
+    /// Keep nothing while offline: [`Publisher::telemetry`](crate::Publisher::telemetry) fails
+    /// with [`Error::NotConnected`] then, as in 0.1.
+    pub fn no_outbox(mut self) -> Self {
+        self.outbox = None;
+        self
+    }
+
+    /// After a connection drops, wait a random time up to this before connecting again (5 s by
+    /// default). When floord restarts, every device drops at once; spreading them over 5 s
+    /// turns 1,000 gateways into about 200 sign-ins a second instead of 1,000 in the same
+    /// instant. Later retries back off from 1 s to 60 s, each with jitter.
+    pub fn reconnect_spread(mut self, spread: Duration) -> Self {
+        self.reconnect_spread = spread;
+        self
+    }
+
+    /// Answer Floor Connect rings with a shell ([`ConnectPolicy`](crate::ConnectPolicy)). Off
+    /// unless you call this: floord can ring, but only the device decides to answer.
+    #[cfg(feature = "connect")]
+    pub fn connect(mut self, policy: crate::connect::ConnectPolicy) -> Self {
+        self.connect = Some(policy);
         self
     }
 
@@ -172,9 +212,20 @@ impl Config {
                 let (host, port) = host_port(8883)?;
                 Ok(Endpoint::Tls { host, port })
             }
-            "ws" | "wss" => Err(Error::Config(
-                "MQTT over WebSocket isn't supported yet: use mqtts://<host>:8883".into(),
-            )),
+            "ws" | "wss" => {
+                let tls = scheme == "wss";
+                let (host, port) = host_port(if tls { 443 } else { 80 })?;
+                let path = match rest.find('/') {
+                    Some(i) => &rest[i..],
+                    None => "/mqtt",
+                };
+                let url = format!("{scheme}://{host}:{port}{path}");
+                Ok(if tls {
+                    Endpoint::Wss { url, port }
+                } else {
+                    Endpoint::Ws { url, port }
+                })
+            }
             other => Err(Error::Config(format!("unknown MQTT scheme {other:?}"))),
         }
     }
@@ -182,8 +233,23 @@ impl Config {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Endpoint {
-    Tcp { host: String, port: u16 },
-    Tls { host: String, port: u16 },
+    Tcp {
+        host: String,
+        port: u16,
+    },
+    Tls {
+        host: String,
+        port: u16,
+    },
+    /// MQTT over WebSocket: the whole URL, e.g. `wss://usefloor.dev:443/mqtt`.
+    Ws {
+        url: String,
+        port: u16,
+    },
+    Wss {
+        url: String,
+        port: u16,
+    },
 }
 
 fn host_of(rest: &str) -> String {
@@ -252,6 +318,26 @@ mod tests {
             }
         );
         assert!(c.clone().mqtt("mqtts://x").mqtt_endpoint().is_ok());
+        assert_eq!(
+            c.clone()
+                .mqtt("wss://usefloor.dev/mqtt")
+                .mqtt_endpoint()
+                .unwrap(),
+            Endpoint::Wss {
+                url: "wss://usefloor.dev:443/mqtt".into(),
+                port: 443
+            }
+        );
+        assert_eq!(
+            c.clone()
+                .mqtt("ws://127.0.0.1:8080")
+                .mqtt_endpoint()
+                .unwrap(),
+            Endpoint::Ws {
+                url: "ws://127.0.0.1:8080/mqtt".into(),
+                port: 8080
+            }
+        );
         assert!(c.clone().mqtt("gopher://x").validate().is_err());
         assert!(
             Config::new("usefloor.dev", "sl", "GW-1")
