@@ -21,9 +21,19 @@ after the first week.
 | 5 | **No MQTT over WebSocket.** floord serves `wss://<host>/mqtt` for networks that only let HTTPS out; the Rust SDK only does `mqtt://` and `mqtts://`. | yes | transport's job | `Config::mqtt("wss://…/mqtt")`. |
 | 6 | **Device orgs are invisible to the device.** Claim codes put a device in an organization, but the claim answer doesn't say which, so a device can't show "Acme, Johar Town site" on its screen or pick a per-customer setting. | yes | yes | floord's claim answer gets `org` (the organization's slug, or null); both SDKs expose it. |
 | 7 | **OTA images are read into memory.** `OtaOffer::download` returns a `Vec<u8>`; a 400 MB Jetson image or model doesn't fit a gateway's RAM. | yes | n/a | `download_to(writer)`: streams to a file or partition, checking size and SHA-256 as it goes, with the signature checked against the digest. |
-| 8 | **No ESP-IDF port.** `CMakeLists.txt` registers an IDF component, but there's no `esp_http_client`/esp-mqtt transport, no NVS key storage and no example, so every ESP32 team writes the same 300 lines. | | yes | `ports/esp-idf`, `idf_component.yml`, `examples/esp-idf`, built with ESP-IDF 5.4 in CI. |
-| 9 | **No Arduino library.** | | yes | `arduino/FloorDevice`: ESP32 Arduino core (WiFiClientSecure, HTTPClient, PubSubClient, Preferences). |
+| 8 | **No ESP-IDF port.** `CMakeLists.txt` registers an IDF component, but there's no `esp_http_client`/esp-mqtt transport, no NVS key storage and no example, so every ESP32 team writes the same 300 lines. (The component also failed to register at all: `ESP_PLATFORM` isn't set while ESP-IDF first reads a component's CMakeLists.) | | yes | `ports/esp-idf`, `idf_component.yml`, `examples/devices/esp-idf`, built for ESP32, C3 and S3 with ESP-IDF 5.4 in CI. |
+| 9 | **No Arduino library.** | | yes | `sdk-arduino` (`FloorDevice`): the ESP-IDF port wrapped in a C++ class for the ESP32 Arduino core 3.x, compiled against ESP-IDF 5.4 in CI. |
 | 10 | **Nothing is published.** `publish = false`; no crates.io, ESP Component Registry, Arduino Library Manager or PlatformIO entry. | yes | yes | Metadata, READMEs and licences made ready. **Publishing waits for Ali**: a published version can't be taken back. |
+
+## Found on the way
+
+- **floord: deleting a device could lose everyone's latest values.** Telemetry waits up to
+  250 ms before it's written; a reading from a device deleted meanwhile failed the foreign key
+  on `telemetry.latest`, and with it the whole write for every device in that batch. The write
+  now skips devices that are gone. (devices/telemetry.rs)
+- **The C SDK's end-to-end client lost acknowledgments** when a callback published while it was
+  waiting for one (settings reported while subscribing). It keeps them for the outer wait now.
+  (sdk-c/tests/e2e)
 
 ## Kept as is, with the reason
 
