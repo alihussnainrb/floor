@@ -6,6 +6,9 @@ use floor_core::MIGRATOR;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+/// id, email, status, has a password, GitHub id, copied from.
+type SuperRow = (Uuid, String, String, bool, Option<String>, Option<Uuid>);
+
 const MIGRATION: &str = include_str!("../../../migrations/20261219000001_superusers.sql");
 
 /// The migration's statements from "Copy today's operators" on.
@@ -75,7 +78,7 @@ async fn operators_become_super_users(db: PgPool) {
 
     sqlx::raw_sql(copy_steps()).execute(&db).await.unwrap();
 
-    let rows: Vec<(Uuid, String, String, bool, Option<String>, Option<Uuid>)> = sqlx::query_as(
+    let rows: Vec<SuperRow> = sqlx::query_as(
         "SELECT id, email, status, password_hash IS NOT NULL, github_id, migrated_from_user
            FROM identity.superusers ORDER BY email",
     )
