@@ -13,33 +13,28 @@
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.f-story-title > span {
-  color: var(--soft);
-  font-size: 13px;
+.f-story-title .f-btn {
+  min-height: 44px;
+  padding-inline: 18px;
 }
 .f-company-list {
   margin-top: clamp(38px, 4vw, 64px);
   border-block: 1px solid var(--line);
-  flex-wrap: wrap;
 }
 .f-company-list button {
   position: relative;
   justify-content: center;
-  gap: 10px;
-  min-width: 20%;
+  min-width: 0;
   flex: 1;
-  padding: 26px 10px;
-  font-size: clamp(18px, 1.65vw, 25px);
-  font-weight: 620;
-  letter-spacing: -0.045em;
+  height: clamp(76px, 6.7vw, 96px);
   color: var(--soft);
 }
-.f-company-list button:nth-child(2) {
-  letter-spacing: -0.065em;
-  font-weight: 520;
+.f-company-list button + button {
+  border-left: 1px solid var(--line);
 }
-.f-company-list button:nth-child(3) {
-  font-weight: 680;
+.f-company-list button i {
+  width: min(72%, 180px);
+  height: 34px;
 }
 .f-company-list button:hover,
 .f-company-list button[aria-pressed='true'] {
@@ -57,8 +52,6 @@
 }
 .f-stories-body i {
   display: block;
-  width: 1.42em;
-  aspect-ratio: 1;
   mask-repeat: no-repeat;
   mask-size: contain;
   mask-position: center;
@@ -206,11 +199,6 @@
   }
 }
 @media (max-width: 900px) {
-  .f-company-list button {
-    font-size: 17px;
-    gap: 7px;
-    padding: 20px 5px;
-  }
   .f-story {
     grid-template-columns: 1.5fr 1fr;
     min-height: 330px;
@@ -227,16 +215,13 @@
 }
 @media (max-width: 700px) {
   .f-company-list {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
     margin-top: 26px;
   }
-  .f-company-list button:nth-child(-n + 2) {
-    border-bottom: 1px solid var(--line);
-  }
   .f-company-list button {
-    min-width: 0;
-    font-size: clamp(15px, 4.5vw, 19px);
+    height: 70px;
+  }
+  .f-company-list button i {
+    height: clamp(22px, 6vw, 30px);
   }
   .f-story {
     display: flex;
@@ -251,7 +236,7 @@
     font-size: clamp(20px, 5.3vw, 25px);
   }
   .f-story-copy p {
-    font-size: 19px;
+    font-size: 18px;
   }
   .f-story-copy figcaption {
     font-size: 14px;
@@ -275,7 +260,81 @@
   .f-story-title {
     gap: 10px;
   }
-  .f-story-title > span {
-    font-size: 12px;
+  .f-story-title .f-h2 {
+    font-size: min(40px, 10.6vw);
   }
+  .f-story-title .f-btn {
+    margin-top: 8px;
+    font-size: 14px;
+  }
+}
+
+html:has(.f-listing[open]) {
+  overflow: hidden;
+}
+.f-listing {
+  margin: auto;
+  padding: 0;
+  color: var(--ink);
+  background: var(--card);
+  width: min(560px, 100% - 28px);
+  max-height: calc(100dvh - 34px);
+  border-radius: 18px;
+  overscroll-behavior: contain;
+  box-shadow: 0 20px 90px #0005;
+}
+.f-listing::backdrop {
+  background: #03060ba6;
+  backdrop-filter: blur(8px);
+}
+.f-listing[open] {
+  animation: f-arrive 0.2s ease-out;
+}
+.f-listing .f-access-card {
+  padding: clamp(22px, 4vw, 34px);
+  border-radius: inherit;
+  gap: 17px;
+}
+.f-listing h2 {
+  margin-right: 42px;
+  font-size: 30px;
+  line-height: 1.2;
+  font-weight: 550;
+  letter-spacing: -0.045em;
+}
+.f-listing h2 + p {
+  margin-top: 8px;
+  color: var(--soft);
+  font-size: 15px;
+  text-wrap: pretty;
+}
+.f-listing-close {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  color: var(--soft);
+  border-radius: 50%;
+}
+.f-listing-close:hover {
+  color: var(--ink);
+  background: var(--faint);
+}
+.f-listing-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--soft);
+  font-size: 14px;
+  cursor: pointer;
+}
+.f-listing-consent input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  accent-color: #2e65ef;
 }
