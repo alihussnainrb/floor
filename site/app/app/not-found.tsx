@@ -1,17 +1,27 @@
-import Link from 'next/link';
+import { FloorLogo } from '@/components/logo';
+import { ArrowRight } from 'lucide-react';
+import '@/components/landing/landing.css';
 
 export default function NotFound() {
   return (
-    <main className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-      <p className="text-sm font-medium text-floor-accent">404</p>
-      <h1 className="text-3xl font-semibold tracking-tight">No such docs page</h1>
-      <p className="text-fd-muted-foreground">It may have moved. Search the docs, or start from the top.</p>
-      <Link
-        href="/docs"
-        className="rounded-full bg-fd-primary px-4 py-2 text-sm font-medium text-fd-primary-foreground"
-      >
-        Floor docs
-      </Link>
+    <main className="f-lp f-lost">
+      <a aria-label="Floor home" href="/">
+        <FloorLogo className="f-logo" />
+      </a>
+
+      <p className="f-eyebrow">404</p>
+      <h1 className="f-h2">
+        Page <em>not found.</em>
+      </h1>
+      <p>Check the address or try searching the docs.</p>
+      <div className="f-buttons">
+        <a className="f-btn f-btn-pri" href="/">
+          Go home <ArrowRight size={16} />
+        </a>
+        <a className="f-btn f-btn-sec" href="/docs">
+          Browse docs
+        </a>
+      </div>
     </main>
   );
 }

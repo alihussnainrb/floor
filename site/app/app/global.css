@@ -2,8 +2,7 @@
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 
-/* Floor's look: ink, snow and Signal green, in Geist (the console's colours, docs board in the
-   landing design). Green is for what's current, never a fill behind text. */
+/* Shared typography, colors, and documentation styles. */
 @theme {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
@@ -11,49 +10,43 @@
 }
 
 :root {
-  --floor-accent: #2b6a3f;
-  --color-fd-background: #ffffff;
-  --color-fd-foreground: #14171c;
-  --color-fd-muted: #f2f4f7;
-  --color-fd-muted-foreground: #5e6672;
-  --color-fd-popover: #ffffff;
-  --color-fd-popover-foreground: #14171c;
-  --color-fd-card: #f7f8fa;
-  --color-fd-card-foreground: #14171c;
-  --color-fd-border: #e3e6ea;
-  --color-fd-primary: #14171c;
-  --color-fd-primary-foreground: #f2f4f7;
-  --color-fd-secondary: #f2f4f7;
-  --color-fd-secondary-foreground: #14171c;
-  --color-fd-accent: #eef0f3;
-  --color-fd-accent-foreground: #14171c;
-  --color-fd-ring: #2b6a3f;
+  --floor-accent: #194dbb;
+  --color-fd-background: #fafbfc;
+  --color-fd-foreground: #131519;
+  --color-fd-muted: #f0f2f6;
+  --color-fd-muted-foreground: #555d69;
+  --color-fd-popover: #fff;
+  --color-fd-popover-foreground: #131519;
+  --color-fd-card: #ffffff;
+  --color-fd-card-foreground: #131519;
+  --color-fd-border: #dfe2e8;
+  --color-fd-primary: #131519;
+  --color-fd-primary-foreground: #f0f2f6;
+  --color-fd-secondary: #f0f2f6;
+  --color-fd-secondary-foreground: #131519;
+  --color-fd-accent: #e6eaf2;
+  --color-fd-accent-foreground: #131519;
+  --color-fd-ring: #194dbb;
 }
 
 .dark {
-  --floor-accent: #4cc38a;
-  --color-fd-background: #0b0d10;
-  --color-fd-foreground: #e6e9ed;
-  --color-fd-muted: #14171c;
-  --color-fd-muted-foreground: #8d95a0;
-  --color-fd-popover: #111418;
-  --color-fd-popover-foreground: #e6e9ed;
-  --color-fd-card: #101317;
-  --color-fd-card-foreground: #f2f4f7;
-  --color-fd-border: #1e232a;
-  --color-fd-primary: #f2f4f7;
-  --color-fd-primary-foreground: #0b0d10;
-  --color-fd-secondary: #14171c;
-  --color-fd-secondary-foreground: #e6e9ed;
-  --color-fd-accent: #1a1f26;
-  --color-fd-accent-foreground: #f2f4f7;
-  --color-fd-ring: #4cc38a;
-}
-
-.dark #nd-sidebar {
-  --color-fd-muted: #14171c;
-  --color-fd-secondary: #14171c;
-  --color-fd-muted-foreground: #8d95a0;
+  --floor-accent: #91baff;
+  --color-fd-background: #08090b;
+  --color-fd-foreground: #f6f7fa;
+  --color-fd-muted: #131519;
+  --color-fd-muted-foreground: #a5aab4;
+  --color-fd-popover: #121316;
+  --color-fd-popover-foreground: #f6f7fa;
+  --color-fd-card: #111317;
+  --color-fd-card-foreground: #f0f2f6;
+  --color-fd-border: #26282e;
+  --color-fd-primary: #f0f2f6;
+  --color-fd-primary-foreground: #08090b;
+  --color-fd-secondary: #131519;
+  --color-fd-secondary-foreground: #f6f7fa;
+  --color-fd-accent: #1d2027;
+  --color-fd-accent-foreground: #f0f2f6;
+  --color-fd-ring: #91baff;
 }
 
 html {
@@ -65,26 +58,84 @@ html > body[data-scroll-locked] {
   --removed-body-scroll-bar-size: 0px !important;
 }
 
-/* What's current is green: the page in the sidebar and the heading in "On this page". */
-#nd-sidebar a[data-active='true'] {
-  color: var(--floor-accent);
-  background: color-mix(in oklab, var(--floor-accent) 10%, transparent);
+/* Span the outer notebook gutters, with controls aligned to the page grid. */
+#nd-notebook-layout:has(#nd-subnav) {
+  --fd-header-height: 64px;
 }
-#nd-toc a[data-active='true'],
-[data-toc] a[data-active='true'] {
-  color: var(--floor-accent);
+#nd-subnav {
+  grid-column: 1 / -1;
+  /* The search and links must not contribute to the notebook’s outer grid tracks. */
+  contain: inline-size;
+  min-width: 0;
+  z-index: 30;
+  background: color-mix(in srgb, var(--color-fd-background) 94%, transparent);
+  box-shadow: 0 1px var(--color-fd-border);
+  backdrop-filter: blur(18px);
+}
+#nd-subnav [data-header-body] {
+  width: min(100%, var(--fd-layout-width, 97rem));
+  margin-inline: auto;
+  height: var(--fd-header-height);
+  align-items: center;
+  border: 0;
+}
+#nd-subnav [data-header-body] > div:first-child {
+  gap: 12px;
+}
+#nd-subnav .docs-badge {
+  border: 1px solid var(--color-fd-border);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-fd-muted-foreground);
+}
+#nd-subnav .docs-badge:hover {
+  color: var(--color-fd-foreground);
+  background: var(--color-fd-muted);
+}
+#nd-subnav .f-menus {
+  margin-left: clamp(12px, 2vw, 36px);
+  gap: clamp(16px, 2vw, 30px);
+}
+#nd-subnav .f-pop:not([hidden]) {
+  top: calc(100% + 4px);
+}
+@media (min-width: 768px) {
+  #nd-subnav [data-header-body] {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    gap: clamp(12px, 1.8vw, 36px);
+  }
+  #nd-subnav [data-header-body] > button {
+    justify-self: center;
+    max-width: 26rem;
+    min-width: 0;
+  }
+}
+@media (min-width: 941px) and (max-width: 1180px) {
+  #nd-subnav .f-menus {
+    margin-left: 6px;
+    gap: 12px;
+  }
+  #nd-subnav [data-header-body] {
+    gap: 12px;
+    padding-inline: 16px;
+  }
+  #nd-subnav [data-header-body] > div:last-child > div:first-child {
+    gap: 13px;
+  }
+}
+@media (max-width: 940px) {
+  #nd-subnav .f-menus {
+    display: none;
+  }
 }
 
-/* Links in a page read as links. */
-.prose a:not([data-card]) {
-  text-decoration-color: color-mix(in oklab, var(--floor-accent) 60%, transparent);
-}
-
-/* Cards: an icon tile, a quiet border that warms on hover. */
-.prose [data-card] {
-  border-radius: 16px;
-  transition: border-color 0.15s, background 0.15s;
-}
-.prose [data-card]:hover {
-  border-color: color-mix(in oklab, var(--floor-accent) 45%, transparent);
+#nd-subnav a[href='/login'] {
+  border-radius: 7px;
+  background: var(--color-fd-foreground);
+  color: var(--color-fd-background);
+  padding: 7px 16px;
+  align-self: center;
 }
