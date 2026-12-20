@@ -1,0 +1,55 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.400
+[Electronic music builds]
+Floor, the open-source backend.
+
+00:00:05.400 --> 00:00:09.000
+Build a refrigerated fleet tracker.
+Truck TRK-042 reports 4.2°C.
+
+00:00:09.000 --> 00:00:10.800
+Create the Polar project and run floor dev.
+
+00:00:10.800 --> 00:00:14.400
+Approve TRK-042 in Floor.
+The sensor comes online.
+
+00:00:14.400 --> 00:00:18.000
+The sensor publishes its temperature
+over MQTT.
+
+00:00:18.000 --> 00:00:21.600
+An ingest rule stores each reading
+in Postgres.
+
+00:00:21.600 --> 00:00:25.200
+Only users with fleet:read permission
+can access the protected route.
+
+00:00:25.200 --> 00:00:28.800
+A Rust handler publishes live readings
+and triggers an alert above 8°C.
+
+00:00:28.800 --> 00:00:34.200
+The dashboard tracks TRK-042.
+Cargo temperature reaches 9.4°C.
+
+00:00:34.200 --> 00:00:37.800
+[Notification chime]
+Dispatch gets an SMS to check the cooling unit.
+
+00:00:37.800 --> 00:00:43.200
+Run floor deploy. Floor builds the API,
+runs migrations and checks its health.
+
+00:00:43.200 --> 00:00:45.000
+Version 1.43.0 is live.
+
+00:00:45.000 --> 00:00:52.200
+Roll out signed firmware in stages
+to 5%, 25% and then 100% of devices.
+
+00:00:52.200 --> 00:01:00.000
+One backend. Every layer.
+usefloor.dev [Music fades]
