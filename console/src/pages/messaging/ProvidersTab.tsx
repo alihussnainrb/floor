@@ -211,7 +211,7 @@ export function ProvidersTab() {
                 const noMain = c.channel !== 'push' && list.length > 0 && !list.some((p) => p.role === 'main')
                 return (
                   <Card key={c.channel} aria-labelledby={`pv-${c.channel}`} className="gap-0 overflow-hidden p-0">
-                    <CardHeader className="items-center border-b border-divider px-5 py-3.5">
+                    <CardHeader className="items-center border-b border-divider px-4 py-3.5">
                       <div className="flex min-w-0 items-center gap-3">
                         <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-card text-heading shadow-[0_0_0_1px_var(--color-border)]">
                           <Icon className="size-[18px]" aria-hidden="true" />
@@ -234,11 +234,11 @@ export function ProvidersTab() {
                         </Button>
                       ) : null}
                     </CardHeader>
-                    <CardContent className={list.length ? 'p-0' : 'px-5 py-4'}>
+                    <CardContent className={list.length ? 'p-0' : 'px-4 py-4'}>
                       {list.length ? (
                         <ul className="m-0 list-none divide-y divide-divider p-0">
                           {list.map((p) => (
-                            <li key={p.id} className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5', p.role === 'off' && 'opacity-70')}>
+                            <li key={p.id} className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5', p.role === 'off' && 'opacity-70')}>
                               <Link to={paths.provider(slug, p.id)} className="flex min-w-0 flex-[1_1_280px] items-center gap-3.5 text-inherit no-underline">
                                 <ProviderLogo kind={p.kind} host={String(p.settings.host ?? '')} name={p.name} />
                                 <span className="flex min-w-0 flex-col gap-0.5">
@@ -308,7 +308,7 @@ export function ProvidersTab() {
                             </li>
                           ))}
                           {noMain ? (
-                            <li className="px-5 py-3 text-[14px] text-warning-ink">
+                            <li className="px-4 py-3 text-[14px] text-warning-ink">
                               No main provider:{' '}
                               {list.some((p) => p.role === 'backup')
                                 ? 'messages go through the backup alone'
@@ -330,7 +330,7 @@ export function ProvidersTab() {
               })
             : null}
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           {o ? (
             <section className="flex flex-col gap-2">
               <h3 className="m-0 text-[12px] font-medium text-faint">Floor&apos;s built-in email</h3>

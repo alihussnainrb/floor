@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card'
 import { Label, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { type FeatureRequestRow, type FeatureStatus, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useEarlyAccessOn, useFeatureRequests, useSetFeatureRequest } from '@/lib/queries'
@@ -71,13 +72,13 @@ function Requests() {
         ))}
       </div>
       <Card className="overflow-hidden">
-        <div className="border-b border-divider px-5 py-3.5">
+        <div className="border-b border-divider px-4 py-3.5">
           <h2 className="m-0 text-base font-medium">{filter === 'all' ? 'Every request, newest first' : `${filter[0].toUpperCase()}${filter.slice(1)}, newest first`}</h2>
         </div>
         {list.error ? (
           <p className="m-0 p-5 text-destructive">{errorMessage(list.error)}</p>
         ) : list.isPending ? (
-          <p className="m-0 p-5 text-muted-foreground">Loading requests…</p>
+          <SkeletonRows />
         ) : (data?.requests ?? []).length === 0 ? (
           <p className="m-0 p-5 text-subtle">{filter === 'new' ? 'Nothing new.' : 'None yet.'}</p>
         ) : (
@@ -96,7 +97,7 @@ function RequestRow({ r }: { r: FeatureRequestRow }) {
   const saved = (what: string) => toast.success(what, r.title)
   const failed = (e: unknown) => toast.error('Not saved', errorMessage(e))
   return (
-    <li className="border-b border-divider px-5 py-4 last:border-b-0">
+    <li className="border-b border-divider px-4 py-4 last:border-b-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-[1_1_360px]">
           <div className="text-[15px] font-medium text-heading">{r.title}</div>

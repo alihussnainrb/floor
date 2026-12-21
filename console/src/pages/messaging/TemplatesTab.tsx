@@ -484,7 +484,7 @@ function TemplateEditor({
   return (
     <section
       aria-labelledby="mt-title"
-      className="flex min-w-0 flex-[999_1_640px] flex-col gap-4 rounded-xl border border-border bg-card px-5 py-[18px]"
+      className="flex min-w-0 flex-[999_1_640px] flex-col gap-4 rounded-xl border border-border bg-card px-4 py-[18px]"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
@@ -827,7 +827,7 @@ export function TemplatesTab() {
             </Card>
           ) : all.length ? (
             <Card className="gap-0 overflow-hidden p-0">
-              <div className="flex flex-wrap items-center gap-3 border-b border-divider px-5 py-3">
+              <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-3">
                 <div className="relative min-w-[200px] flex-1">
                   <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
                   <Input aria-label="Find a template" className="pl-9" placeholder="Find a template" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -857,11 +857,11 @@ export function TemplatesTab() {
                 <table className="w-full border-collapse text-[14px]">
                   <thead>
                     <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-                      <th className="w-[44%] px-5 py-2.5 font-normal">Template</th>
+                      <th className="w-[44%] px-4 py-2.5 font-normal">Template</th>
                       <th className="px-3 py-2.5 font-normal">Channel</th>
                       <th className="px-3 py-2.5 font-normal">Languages</th>
                       <th className="px-3 py-2.5 text-right font-normal">Sent today</th>
-                      <th className="px-5 py-2.5 text-right font-normal">Changed</th>
+                      <th className="px-4 py-2.5 text-right font-normal">Changed</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -873,7 +873,7 @@ export function TemplatesTab() {
                           className="cursor-pointer border-divider hover:bg-active [&:not(:last-child)]:border-b"
                           onClick={() => navigate(paths.template(slug, t.name))}
                         >
-                          <td className="max-w-0 px-5 py-3">
+                          <td className="max-w-0 px-4 py-3">
                             <Link to={paths.template(slug, t.name)} className="block font-mono text-[13.5px] text-heading no-underline" onClick={(e) => e.stopPropagation()}>
                               {t.name}
                             </Link>
@@ -902,7 +902,7 @@ export function TemplatesTab() {
                             ))}
                           </td>
                           <td className="px-3 py-3 text-right text-ink tabular-nums">{t.sent_today.toLocaleString()}</td>
-                          <td className="px-5 py-3 text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                          <td className="px-4 py-3 text-right whitespace-nowrap text-muted-foreground tabular-nums">
                             v{t.version} · {formatAgo(t.updated_at)}
                           </td>
                         </tr>
@@ -910,7 +910,7 @@ export function TemplatesTab() {
                     })}
                     {list.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-5 py-4 text-[13.5px] text-subtle">
+                        <td colSpan={5} className="px-4 py-4 text-[13.5px] text-subtle">
                           No template matches.
                         </td>
                       </tr>
@@ -921,7 +921,7 @@ export function TemplatesTab() {
             </Card>
           ) : null}
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Send one from your backend</h3>
             <pre className="m-0 overflow-auto rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink">

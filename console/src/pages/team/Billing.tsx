@@ -19,6 +19,7 @@ import { Card } from '@/components/ui/card'
 import { RadioGroup } from '@/components/ui/radio-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type TeamBilling, api, errorMessage } from '@/lib/api'
 import { useChangeCard, useKeepPaid, useMoveToFree, useTeamBilling } from '@/lib/queries'
 import { useTheme } from '@/lib/theme'
@@ -27,7 +28,7 @@ import { formatDate } from '@/lib/utils'
 export function TeamBillingPage() {
   const billing = useTeamBilling()
   const b = billing.data
-  if (billing.isPending) return <p className="m-0 text-muted-foreground">Loading billing…</p>
+  if (billing.isPending) return <PageSkeleton />
   if (billing.error || !b) return <p className="m-0 text-destructive">{errorMessage(billing.error)}</p>
   return b.plan === 'paid' ? <PaidBilling b={b} /> : <GoPaid b={b} />
 }

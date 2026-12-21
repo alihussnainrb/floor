@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { errorMessage, type LogHits, type LogLine, type LogParams } from '@/lib/api'
 import { useLogHits, useLogs } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
@@ -42,7 +43,7 @@ function Volume({ hits }: { hits: LogHits }) {
   const errors = hits.level_counts.error ?? 0
   const warns = hits.level_counts.warn ?? 0
   return (
-    <section aria-label="Log volume" className="border-b border-divider px-5 pt-4 pb-3">
+    <section aria-label="Log volume" className="border-b border-divider px-4 pt-4 pb-3">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 text-[15px] font-medium text-heading">Lines per {per === '1 min' ? 'minute' : per}</h2>
         <span className="text-[13.5px] text-muted-foreground tabular-nums">
@@ -107,7 +108,7 @@ function Line({ line, onFilter }: { line: LogLine; onFilter: (q: string) => void
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         disabled={extra.length === 0}
-        className="grid w-full cursor-pointer grid-cols-[96px_56px_minmax(0,128px)_1fr] items-baseline gap-x-4 border-0 bg-transparent px-5 py-2 text-left font-mono text-[12.5px] hover:bg-active disabled:cursor-default max-sm:grid-cols-[86px_50px_1fr]"
+        className="grid w-full cursor-pointer grid-cols-[96px_56px_minmax(0,128px)_1fr] items-baseline gap-x-4 border-0 bg-transparent px-4 py-2 text-left font-mono text-[12.5px] hover:bg-active disabled:cursor-default max-sm:grid-cols-[86px_50px_1fr]"
       >
         <span className="text-muted-foreground tabular-nums">{formatClock(line.time)}</span>
         <span className={cn('font-medium', style.text)}>{style.label}</span>
@@ -117,7 +118,7 @@ function Line({ line, onFilter }: { line: LogLine; onFilter: (q: string) => void
         <span className="min-w-0 break-words whitespace-pre-wrap text-heading">{line.message}</span>
       </button>
       {open ? (
-        <div className="flex flex-col gap-3 px-5 pb-3.5 sm:pl-[136px]">
+        <div className="flex flex-col gap-3 px-4 pb-3.5 sm:pl-[136px]">
           <dl className="m-0 grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-x-6 gap-y-1.5 font-mono text-[12.5px]">
             {extra.map(([k, v]) => (
               <div key={k} className="flex min-w-0 gap-3">
@@ -194,7 +195,7 @@ export function LogsTab() {
 
   return (
     <Card className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-col gap-3 border-b border-divider px-5 py-3.5">
+      <div className="flex flex-col gap-3 border-b border-divider px-4 py-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <form
             className="flex min-w-0 flex-[1_1_360px]"
@@ -264,21 +265,21 @@ export function LogsTab() {
       </div>
 
       {error ? (
-        <div className="border-b border-divider px-5 py-3">
+        <div className="border-b border-divider px-4 py-3">
           <Alert tone="danger">{errorMessage(error)}</Alert>
         </div>
       ) : null}
 
       {shownHits ? <Volume hits={shownHits} /> : <div className="m-5 h-[100px] animate-pulse rounded-md bg-muted" />}
 
-      <div className="grid grid-cols-[96px_56px_minmax(0,128px)_1fr] gap-x-4 border-b border-divider px-5 py-2 text-[12.5px] text-muted-foreground max-sm:hidden">
+      <div className="grid grid-cols-[96px_56px_minmax(0,128px)_1fr] gap-x-4 border-b border-divider px-4 py-2 text-[12.5px] text-muted-foreground max-sm:hidden">
         <span>Time</span>
         <span>Level</span>
         <span>Source</span>
         <span>Line</span>
       </div>
       {lines.isPending ? (
-        <p className="m-0 p-5 text-muted-foreground">Loading lines…</p>
+        <SkeletonRows />
       ) : (lines.data ?? []).length === 0 ? (
         <p className="m-0 p-5 text-[14px] text-subtle">
           No lines match in this range.{hiddenLevels.size ? ' Lines without a level show only when every level is on.' : ''}
@@ -290,7 +291,7 @@ export function LogsTab() {
           ))}
         </ol>
       )}
-      <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-muted-foreground">
+      <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-muted-foreground">
         Words and <span className="font-mono">"phrases"</span> match the line; <span className="font-mono">field:value</span> matches a field (
         <span className="font-mono">value*</span> its start); <span className="font-mono">-term</span> leaves lines out.
         {slug ? <> Only this project's lines show: its apps', its devices', and floord's about it.</> : null}

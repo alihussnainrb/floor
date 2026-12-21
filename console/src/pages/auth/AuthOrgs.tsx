@@ -20,6 +20,7 @@ import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type AuthEvent, type AuthOrgSummary, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import {
@@ -249,7 +250,7 @@ export function AuthOrgs() {
   const del = useDeleteAuthOrg(slug)
   const [making, setMaking] = useState(false)
   const [deleting, setDeleting] = useState<AuthOrgSummary | null>(null)
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
   const noun = nounOf(settings.data?.orgs)
   const on = settings.data?.orgs.on ?? false
   const s = stats.data
@@ -407,7 +408,7 @@ export function AuthOrgs() {
 
       </div>
 
-      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside className="rail">
         <section className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="m-0 text-[12px] font-medium text-faint">Roles in use</h2>

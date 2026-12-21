@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { type Deployment, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useDeployments } from '@/lib/queries'
@@ -185,7 +186,7 @@ export function DeploysList() {
         {deployments.error ? (
           <p className="m-0 p-5 text-destructive">{errorMessage(deployments.error)}</p>
         ) : deployments.isPending ? (
-          <p className="m-0 p-5 text-muted-foreground">Loading deployments…</p>
+          <SkeletonRows />
         ) : rows.length === 0 ? (
           <p className="m-0 p-5 text-[14px] text-subtle">
             {all.length === 0 ? (

@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type AuthRole, type AuthRoles as Roles, errorMessage } from '@/lib/api'
 import {
   useAuthRoles,
@@ -347,9 +348,9 @@ export function AuthRoles() {
   const [deleting, setDeleting] = useState<AuthRole | null>(null)
   const [dropFeature, setDropFeature] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
   if (roles.error) return <p className="text-destructive">{errorMessage(roles.error)}</p>
-  if (!roles.data) return <p className="text-muted-foreground">Loading…</p>
+  if (!roles.data) return <PageSkeleton />
   const r = roles.data
   const noun = nounOf(settings.data?.orgs)
   const permsOf = (role: AuthRole) => draft[role.key] ?? role.permissions
@@ -399,7 +400,7 @@ export function AuthRoles() {
   )
   const groupRow = (title: React.ReactNode, menu?: React.ReactNode) => (
     <tr className="bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))]">
-      <th scope="rowgroup" colSpan={cols + 1} className="border-y border-divider px-5 py-2 text-left font-normal">
+      <th scope="rowgroup" colSpan={cols + 1} className="border-y border-divider px-4 py-2 text-left font-normal">
         <div className="flex items-center justify-between gap-3">
           {title}
           {menu}
@@ -433,7 +434,7 @@ export function AuthRoles() {
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           <Card className="gap-0 overflow-hidden p-0">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-divider px-5 py-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-divider px-4 py-3.5">
               <div className="flex flex-col gap-0.5">
                 <h2 className="m-0 text-[15px] font-medium text-heading">Permissions</h2>
                 <span className="text-[13px] text-muted-foreground">
@@ -448,7 +449,7 @@ export function AuthRoles() {
               <table className="w-full border-collapse text-[14px]">
                 <thead>
                   <tr>
-                    <th scope="col" className="px-5 py-3 text-left align-bottom text-[12.5px] font-normal text-muted-foreground">
+                    <th scope="col" className="px-4 py-3 text-left align-bottom text-[12.5px] font-normal text-muted-foreground">
                       Permission
                     </th>
                     {r.roles.map((x) => (
@@ -467,7 +468,7 @@ export function AuthRoles() {
                 {features.size === 0 ? (
                   <tbody>
                     <tr>
-                      <td colSpan={cols + 1} className="border-t border-divider px-5 py-4 text-[13.5px] text-subtle">
+                      <td colSpan={cols + 1} className="border-t border-divider px-4 py-4 text-[13.5px] text-subtle">
                         No features yet. Add one for each part of {project.name}, like devices with read and command.
                       </td>
                     </tr>
@@ -501,7 +502,7 @@ export function AuthRoles() {
                       )}
                       {actions.map((a) => (
                         <tr key={a.key} className="border-divider [&:not(:last-child)]:border-b">
-                          <th scope="row" className="px-5 py-2.5 pl-7 text-left font-mono text-[13px] font-normal text-ink">
+                          <th scope="row" className="px-4 py-2.5 pl-7 text-left font-mono text-[13px] font-normal text-ink">
                             {a.key}
                           </th>
                           {r.roles.map((x) => cell(x, a.key, a.key))}
@@ -519,7 +520,7 @@ export function AuthRoles() {
                   )}
                   {SYSTEM_PERMISSIONS.map((p) => (
                     <tr key={p.key} className="border-divider [&:not(:last-child)]:border-b">
-                      <th scope="row" className="px-5 py-2.5 pl-7 text-left font-normal">
+                      <th scope="row" className="px-4 py-2.5 pl-7 text-left font-normal">
                         <span className="flex flex-col">
                           <span className="text-[13.5px] text-ink">{p.title}</span>
                           <span className="font-mono text-[12px] text-faint">{p.key}</span>
@@ -533,7 +534,7 @@ export function AuthRoles() {
                 </tbody>
               </table>
             </div>
-            <p className="m-0 border-t border-divider px-5 py-2.5 text-[12.5px] text-faint">
+            <p className="m-0 border-t border-divider px-4 py-2.5 text-[12.5px] text-faint">
               The creator role always sees and manages members and may delete the {noun.one}, so someone can always run it.
             </p>
           </Card>
@@ -569,7 +570,7 @@ export function AuthRoles() {
           ) : null}
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Who gets which role</h3>
             <dl className="m-0 flex flex-col gap-2.5">

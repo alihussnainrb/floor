@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { errorMessage, type MessageProvider } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useMessaging } from '@/lib/queries'
@@ -37,7 +38,7 @@ function Method({
   children?: React.ReactNode
 }) {
   return (
-    <div className="flex items-start gap-4 border-divider px-5 py-4 [&:not(:last-child)]:border-b">
+    <div className="flex items-start gap-4 border-divider px-4 py-4 [&:not(:last-child)]:border-b">
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-active text-muted-foreground">
         {icon}
       </span>
@@ -60,7 +61,7 @@ function Method({
 function Panel({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
   return (
     <Card className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-col gap-0.5 border-b border-divider px-5 py-3.5">
+      <div className="flex flex-col gap-0.5 border-b border-divider px-4 py-3.5">
         <h2 className="m-0 text-[15px] font-medium text-heading">{title}</h2>
         {note ? <span className="text-[13px] text-muted-foreground">{note}</span> : null}
       </div>
@@ -189,10 +190,10 @@ export function AuthMethods() {
   const d = useSettingsDraft(project?.slug ?? '')
   const messaging = useMessaging(project?.slug ?? '')
   const sms = (messaging.data?.providers ?? []).filter((p) => p.channel === 'sms' && p.role !== 'off')
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
   const s = d.current
   if (d.saved.error) return <p className="text-destructive">{errorMessage(d.saved.error)}</p>
-  if (!s) return <p className="text-muted-foreground">Loading…</p>
+  if (!s) return <PageSkeleton />
   const m = s.methods
   const on = methodsOn(s)
   const short = project.slug.slice(0, 2).toUpperCase()
@@ -302,7 +303,7 @@ export function AuthMethods() {
           </Panel>
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">What people see</h3>
             <Preview name={project.name} short={short} m={s} />

@@ -116,7 +116,7 @@ export function AiToolsPage() {
           </Card>
 
           <Card className="gap-0 overflow-hidden p-0">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
               <div>
                 <h2 className="m-0 text-[15px] font-medium text-heading">Connected</h2>
                 <p className="m-0 text-[13px] text-muted-foreground">A row opens what that tool did.</p>
@@ -134,11 +134,11 @@ export function AiToolsPage() {
               </ToggleGroup>
             </div>
             {list.isPending ? (
-              <p className="m-0 px-5 py-8 text-center text-[14px] text-muted-foreground">Loading…</p>
+              <p className="m-0 px-4 py-8 text-center text-[14px] text-muted-foreground">Loading…</p>
             ) : list.error ? (
-              <p className="m-0 px-5 py-8 text-center text-[14px] text-destructive">{errorMessage(list.error)}</p>
+              <p className="m-0 px-4 py-8 text-center text-[14px] text-destructive">{errorMessage(list.error)}</p>
             ) : tools.length === 0 ? (
-              <div className="flex flex-col items-center gap-1 px-5 py-10 text-center">
+              <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
                 <p className="m-0 text-[15px] font-medium text-heading">No AI tools connected</p>
                 <p className="m-0 max-w-[420px] text-[14px] text-muted-foreground">
                   Add Floor's MCP server to your tool below. It opens Floor in your browser to ask you first.
@@ -149,13 +149,13 @@ export function AiToolsPage() {
                 <table className="w-full text-left text-[14px]">
                   <thead className="text-[13px] text-muted-foreground">
                     <tr className="border-b border-divider">
-                      <th className="px-5 py-2.5 font-medium">Tool</th>
+                      <th className="px-4 py-2.5 font-medium">Tool</th>
                       {everyone ? <th className="px-3 py-2.5 font-medium">Who</th> : null}
                       <th className="px-3 py-2.5 font-medium">Can</th>
                       <th className="px-3 py-2.5 font-medium">Projects</th>
                       <th className="px-3 py-2.5 font-medium">Last used</th>
                       <th className="px-3 py-2.5 font-medium">Until</th>
-                      <th className="px-5 py-2.5" aria-label="Actions" />
+                      <th className="px-4 py-2.5" aria-label="Actions" />
                     </tr>
                   </thead>
                   <tbody>
@@ -165,7 +165,7 @@ export function AiToolsPage() {
                         onClick={() => navigate(paths.aiTool(t.id))}
                         className="cursor-pointer border-b border-divider last:border-0 hover:bg-muted/50"
                       >
-                        <td className="px-5 py-3">
+                        <td className="px-4 py-3">
                           <Link to={paths.aiTool(t.id)} onClick={(e) => e.stopPropagation()} className="block">
                             <ToolName t={t} />
                           </Link>
@@ -177,7 +177,7 @@ export function AiToolsPage() {
                         <td className="px-3 py-3 text-heading">{t.projects ? t.projects.join(', ') : 'All projects'}</td>
                         <td className="px-3 py-3 text-subtle">{t.last_used_at ? formatAgo(t.last_used_at) : 'Not yet'}</td>
                         <td className="px-3 py-3 text-subtle">{t.expires_at ? formatDate(t.expires_at) : 'No end'}</td>
-                        <td className="px-5 py-3 text-right">
+                        <td className="px-4 py-3 text-right">
                           {t.can_disconnect ? (
                             <Button
                               variant="ghost"
@@ -202,7 +202,7 @@ export function AiToolsPage() {
           <ConnectTool endpoint={endpoint} />
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           {customer ? (
             <Rules team={team ?? 'Your team'} owner={!!list.data?.owner} />
           ) : (
@@ -232,7 +232,7 @@ export function AiToolsPage() {
 
 function Stat({ label, value, note, warn }: { label: string; value: number; note: string; warn?: boolean }) {
   return (
-    <div className="flex flex-col gap-1 border-divider px-5 py-4 not-last:border-b sm:not-last:border-r sm:not-last:border-b-0">
+    <div className="flex flex-col gap-1 border-divider px-4 py-4 not-last:border-b sm:not-last:border-r sm:not-last:border-b-0">
       <span className="text-[13px] text-muted-foreground">{label}</span>
       <span className="text-[26px] font-semibold tabular-nums text-heading">{value.toLocaleString()}</span>
       <span className={warn ? 'text-[13px] text-warning' : 'text-[13px] text-muted-foreground'}>{note}</span>
@@ -255,13 +255,13 @@ function ConnectTool({ endpoint }: { endpoint: string }) {
   const s = setup(tool, url)
   return (
     <Card className="gap-0 overflow-hidden p-0">
-      <div className="border-b border-divider px-5 py-3.5">
+      <div className="border-b border-divider px-4 py-3.5">
         <h2 className="m-0 text-[15px] font-medium text-heading">Connect a tool</h2>
         <p className="m-0 text-[13px] text-muted-foreground">
           Floor's MCP server is at <span className="font-mono">{url}</span>.
         </p>
       </div>
-      <div className="flex flex-col gap-3 px-5 py-4">
+      <div className="flex flex-col gap-3 px-4 py-4">
         <ToggleGroup
           type="single"
           variant="segment"

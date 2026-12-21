@@ -370,7 +370,7 @@ export function MessageLogTab() {
       {all.length || status ? (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border bg-card">
           {tiles.map((t) => (
-            <div key={t.label} className="flex flex-col gap-1 border-divider px-5 py-4 [&:not(:last-child)]:border-r">
+            <div key={t.label} className="flex flex-col gap-1 border-divider px-4 py-4 [&:not(:last-child)]:border-r">
               <span className="text-[12.5px] text-muted-foreground">{t.label}</span>
               <span className="text-[22px] font-semibold text-heading tabular-nums">{t.value}</span>
               <span className="text-[12.5px] text-faint">{t.note}</span>
@@ -381,7 +381,7 @@ export function MessageLogTab() {
 
       {messages.error ? <Alert tone="danger">{errorMessage(messages.error)}</Alert> : null}
       <Card className="gap-0 overflow-hidden p-0" aria-label="Messages">
-        <div className="flex flex-wrap items-center gap-3 border-b border-divider px-5 py-3">
+        <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-3">
           <div className="relative min-w-[200px] flex-1">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
             <Input aria-label="Search messages" className="pl-9" placeholder="Search by address or template" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -412,7 +412,7 @@ export function MessageLogTab() {
           />
         </div>
         {messages.isSuccess && list.length === 0 ? (
-          <p className="m-0 px-5 py-5 text-[13.5px] text-subtle">
+          <p className="m-0 px-4 py-5 text-[13.5px] text-subtle">
             {status || channel || q
               ? 'No message matches in the last 30 days.'
               : `No messages yet. ${scoped ? 'This project sends' : 'Products send'} with cx.notify or POST /v1/projects/${scoped ?? '<project>'}/messages; a template test shows here too.`}
@@ -423,13 +423,13 @@ export function MessageLogTab() {
             <table className="w-full border-collapse text-[14px]">
               <thead>
                 <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-                  <th className="px-5 py-2.5 font-normal">Time</th>
+                  <th className="px-4 py-2.5 font-normal">Time</th>
                   <th className="px-3 py-2.5 font-normal">Channel</th>
                   <th className="px-3 py-2.5 font-normal">To</th>
                   <th className="px-3 py-2.5 font-normal">Template</th>
                   {scoped ? null : <th className="px-3 py-2.5 font-normal">Project</th>}
                   <th className="px-3 py-2.5 font-normal">Through</th>
-                  <th className="px-5 py-2.5 font-normal">Status</th>
+                  <th className="px-4 py-2.5 font-normal">Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -444,7 +444,7 @@ export function MessageLogTab() {
                         onClick={() => setOpen(isOpen ? null : m.id)}
                         className={cn('cursor-pointer border-b border-divider hover:bg-active', isOpen && 'bg-active')}
                       >
-                        <td className="px-5 py-3 font-mono text-[13px] whitespace-nowrap text-ink tabular-nums">{formatClock(m.created_at)}</td>
+                        <td className="px-4 py-3 font-mono text-[13px] whitespace-nowrap text-ink tabular-nums">{formatClock(m.created_at)}</td>
                         <td className="px-3 py-3 whitespace-nowrap">
                           <span className="flex items-center gap-2 text-ink">
                             <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -465,13 +465,13 @@ export function MessageLogTab() {
                             {m.provider ?? <span className="text-muted-foreground">{m.channel === 'email' ? 'Built-in email' : m.channel === 'push' ? 'Floor’s Expo' : '–'}</span>}
                           </span>
                         </td>
-                        <td className="px-5 py-3">
+                        <td className="px-4 py-3">
                           <MessageBadge status={m.status} />
                         </td>
                       </tr>
                       {isOpen ? (
                         <tr className="border-b border-divider bg-[color-mix(in_oklab,var(--primary)_4%,var(--card))]">
-                          <td colSpan={scoped ? 6 : 7} className="px-5 py-4">
+                          <td colSpan={scoped ? 6 : 7} className="px-4 py-4">
                             <MessageDetailPanel m={m} pin={() => setOpen(m.id)} />
                           </td>
                         </tr>
@@ -484,7 +484,7 @@ export function MessageLogTab() {
           </div>
         ) : null}
         {list.length ? (
-          <div className="border-t border-divider px-5 py-2.5 text-[13px] text-faint">
+          <div className="border-t border-divider px-4 py-2.5 text-[13px] text-faint">
             {list.length.toLocaleString()} of {all.length.toLocaleString()}, newest first
           </div>
         ) : null}

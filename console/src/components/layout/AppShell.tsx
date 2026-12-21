@@ -6,10 +6,12 @@ import { AssistantPanel } from '@/components/assistant/AssistantPanel'
 import { type UiHost, useAssistant } from '@/components/assistant/useAssistant'
 import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
 import { MobileBar, PaneHeader, SideNav } from '@/components/layout/Sidebar'
+import { Alert } from '@/components/ui/alert'
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { UiOutcome } from '@/lib/agent'
 import { FLOOR_COLOR, projectColor } from '@/lib/colors'
+import { BarTitle } from '@/lib/crumb'
 import { useMediaQuery } from '@/lib/media'
 import { type NavItem, activeGroup, homeGroups, projectGroups, under } from '@/lib/nav'
 import { pagesOf, resolvePage } from '@/lib/pages'
@@ -37,8 +39,8 @@ function overlayOpen(exceptMenu = false) {
   return Array.from(open).some((el) => !(exceptMenu && el.id === 'main-menu'))
 }
 
-/** Ctrl/Cmd+K opens the palette; `/` focuses the page's search; `g` then a letter navigates. */
-function useShortcuts(openPalette: () => void, slug: string | undefined) {
+/** Ctrl/Cmd+K opens the palette, Ctrl/Cmd+J Ask Floor; `/` focuses the page's search; `g` then a letter navigates. */
+function useShortcuts(openPalette: () => void, toggleAssistant: () => void, slug: string | undefined) {
   const navigate = useNavigate()
   const pendingG = useRef(0)
   useEffect(() => {
@@ -48,6 +50,13 @@ function useShortcuts(openPalette: () => void, slug: string | undefined) {
         if (overlayOpen(true)) return
         e.preventDefault()
         openPalette()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
+        // Works from a field too: asking about what you're typing is the point.
+        if (overlayOpen(true)) return
+        e.preventDefault()
+        toggleAssistant()
         return
       }
       if (overlayOpen()) return
@@ -73,7 +82,7 @@ function useShortcuts(openPalette: () => void, slug: string | undefined) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [navigate, openPalette, slug])
+  }, [navigate, openPalette, toggleAssistant, slug])
 }
 
 function MissingProject({ slug }: { slug: string }) {
@@ -146,7 +155,6 @@ export function AppShell() {
   const scope = { project, root, environments: environments ?? [], groups }
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openPalette = useCallback(() => setPaletteOpen(true), [])
-  useShortcuts(openPalette, slug)
   const wide = useMediaQuery('(min-width: 1024px)')
   const group = missing ? undefined : activeGroup(groups, pathname)
   const tab = group ? currentTab(group.items, pathname) : -1
@@ -195,6 +203,7 @@ export function AppShell() {
     if (xl) setFolded(!folded)
     else setSheet((o) => !o)
   }, [xl, folded, setFolded])
+  useShortcuts(openPalette, toggleAssistant, slug)
   const assistantButton = withAssistant ? { open: xl ? column : sheet, toggle: toggleAssistant } : undefined
   const phone = !useMediaQuery('(min-width: 640px)')
   // Not modal: the page behind stays live, so the assistant can work it while you watch (a phone
@@ -226,12 +235,13 @@ export function AppShell() {
     missing && slug ? (
       <MissingProject slug={slug} />
     ) : (
-      <main className={cn('flex min-w-0 flex-col gap-6', bleed && wide && 'min-h-0 flex-1 gap-0')}>
-        {project?.parent ? (
-          <p className="m-0 rounded-xl border border-warning-border bg-warning-bg px-4 py-3 text-[14px] text-warning-ink">
-            <b className="font-medium">This is {envName(project.environment)}.</b> It has its own database, devices, files and secrets.
+      <main className={cn('flex min-w-0 flex-col gap-6', bleed && 'min-h-0 flex-1 gap-0')}>
+        {/* Said once, on its home: every other page has the header's chip and the sidebar's card. */}
+        {project?.parent && pathname.replace(/\/$/, '') === paths.project(project.slug) ? (
+          <Alert tone="info">
+            <b className="font-medium text-heading">This is {envName(project.environment)}.</b> It has its own database, devices, files and secrets.
             Nothing here touches production.
-          </p>
+          </Alert>
         ) : null}
         {/* A new project starts its pages afresh: filters and open panels don't carry over. */}
         <Outlet key={slug ?? 'floor'} />
@@ -239,10 +249,14 @@ export function AppShell() {
     )
 
   if (!wide) {
+    const at = group ? (tab >= 0 ? group.items[tab] : { label: group.label, to: group.items[0].to }) : undefined
     return (
+      // A phone gives the page the whole width: cards sit on the ground, with no pane around them.
       <div className="flex min-h-screen flex-col">
-        <MobileBar key={slug ?? 'floor'} scope={scope} onSearch={openPalette} onAssistant={withAssistant ? toggleAssistant : undefined} />
-        <div className="m-2 flex-1 rounded-xl border border-border bg-card px-4 pt-5 pb-10 sm:px-6">{page}</div>
+        <MobileBar key={slug ?? 'floor'} scope={scope} page={at} onSearch={openPalette} assistant={assistantButton} />
+        <div className={cn('@container/pane flex flex-1 flex-col px-4 pt-5 pb-12 sm:px-6', bleed && 'px-0 pt-0 pb-0 sm:px-0')}>
+          <BarTitle value={at?.label === 'Home' ? project?.name : at?.label}>{page}</BarTitle>
+        </div>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
         {assistantSheet}
       </div>
@@ -276,7 +290,7 @@ export function AppShell() {
           )}
         >
           {/* The page uses the pane's width; only long text and forms cap their own. */}
-          <div className="mx-auto w-full max-w-[1320px] px-8 pt-7 pb-14">{page}</div>
+          <div className="@container/pane mx-auto w-full max-w-[1320px] px-8 pt-7 pb-14">{page}</div>
         </ScrollArea>
         )}
       </section>

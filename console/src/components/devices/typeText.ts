@@ -15,6 +15,34 @@ export function withUnit(n: number, unit?: string | null) {
   return unit === '%' ? `${num(n)}%` : `${num(n)} ${unit}`
 }
 
+/** What a field name ends in when it carries its unit: the unit shows beside the value instead. */
+const SUFFIX: Record<string, string> = {
+  pct: '%', percent: '%', v: 'V', mv: 'mV', a: 'A', ma: 'mA', w: 'W', kw: 'kW', kwh: 'kWh', c: '°C', f: '°F', dbm: 'dBm', lx: 'lx',
+  hz: 'Hz', pa: 'Pa', hpa: 'hPa', kb: 'KB', mb: 'MB', kbps: 'kbps', ms: 'ms', s: 's', m: 'm', km: 'km', kmh: 'km/h', rpm: 'rpm',
+}
+const ACRONYMS = new Set(['cpu', 'gpu', 'ram', 'gps', 'ph', 'id', 'ip', 'co2', 'pm25', 'rssi', 'snr', 'usb', 'sim', 'lte', 'led', 'ac', 'dc'])
+
+/** A field's name in words: `mains_v` in volts → `Mains`, `cabinet_open` → `Cabinet open`, `rssi_dbm` → `RSSI`. */
+export function fieldLabel(name: string, unit?: string | null) {
+  const words = name.split(/[_.\s]+/).filter(Boolean)
+  if (words.length > 1 && unit && SUFFIX[words.at(-1)!.toLowerCase()]?.toLowerCase() === unit.toLowerCase()) words.pop()
+  const text = words.map((w) => (ACRONYMS.has(w.toLowerCase()) ? (w.toLowerCase() === 'ph' ? 'pH' : w.toUpperCase()) : w)).join(' ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** A field's name in words and the unit its ending gives away, for a report with no type behind it. */
+export function guessField(name: string): { label: string; unit?: string } {
+  const last = name.split(/[_.\s]+/).at(-1)!.toLowerCase()
+  const unit = name.includes('_') ? SUFFIX[last] : undefined
+  return { label: fieldLabel(name, unit), unit }
+}
+
+/** A reading, in the words of its type: `231.6 V`, `Yes`. */
+export function reading(v: number, type?: string | null, unit?: string | null) {
+  if (type === 'bool') return v >= 0.5 ? 'Yes' : 'No'
+  return withUnit(v, unit)
+}
+
 /** 300 → `300 s`, 600 → `10 min`, 7200 → `2 h`. */
 export function secs(s: number) {
   if (s % 86400 === 0 && s >= 86400) return `${s / 86400} d`

@@ -13,6 +13,7 @@ import { Card } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { errorMessage, type Release, type SigningKey } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useProject, useProjects, useReleases, useRevokeSigningKey, useSigningKeys } from '@/lib/queries'
@@ -35,18 +36,18 @@ function ReleasesTable({ rows, all }: { rows: Release[]; all: Release[] }) {
     <Table stackBelow={1000} className="text-[14px]">
       <TableHeader>
         <tr>
-          <TableHead className="pl-5">Release</TableHead>
+          <TableHead>Release</TableHead>
           <TableHead>Kind</TableHead>
           <TableHead>Channel</TableHead>
           <TableHead>Signature</TableHead>
           <TableHead className="w-[280px]">Rollout</TableHead>
-          <TableHead className="pr-5 text-right">Uploaded</TableHead>
+          <TableHead className="text-right">Uploaded</TableHead>
         </tr>
       </TableHeader>
       <TableBody>
         {rows.map((r) => (
           <TableRow key={r.id} className="cursor-pointer hover:bg-inner" onClick={() => navigate(paths.release(r.project, r.id))}>
-            <TableCell className="py-3 pl-5">
+            <TableCell className="py-3">
               <Link to={paths.release(r.project, r.id)} className="font-mono font-medium text-heading no-underline" onClick={(e) => e.stopPropagation()}>
                 {r.target} {r.version}
               </Link>
@@ -62,7 +63,7 @@ function ReleasesTable({ rows, all }: { rows: Release[]; all: Release[] }) {
             <TableCell>
               <RolloutSummary release={r} replacedBy={replacedBy(r, all)} />
             </TableCell>
-            <TableCell className="pr-5 text-right whitespace-nowrap text-muted-foreground" title={`${formatWhen(r.created_at)} by ${r.uploaded_by}`}>
+            <TableCell className="text-right whitespace-nowrap text-muted-foreground" title={`${formatWhen(r.created_at)} by ${r.uploaded_by}`}>
               {formatAgo(r.created_at)}
             </TableCell>
           </TableRow>
@@ -93,7 +94,7 @@ function SigningKeys() {
   return (
     <>
       <Card aria-labelledby="rl-keys" className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-divider px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-divider px-4 py-3.5">
         {scoped ? (
           <div>
             <h2 id="rl-keys" className="m-0 text-[15px] font-medium text-heading">
@@ -121,16 +122,16 @@ function SigningKeys() {
         {error ? (
           <p className="m-0 p-5 text-destructive">{errorMessage(error)}</p>
         ) : loading ? (
-          <p className="m-0 p-5 text-muted-foreground">Loading keys…</p>
+          <SkeletonRows />
         ) : keys.length === 0 ? (
-          <p className="m-0 px-5 py-4 text-[14px] text-subtle">
+          <p className="m-0 px-4 py-4 text-[14px] text-subtle">
             No signing keys yet. Releases can't be verified until this project has one.
           </p>
         ) : (
           <Table stackBelow={760} className="text-[14px]">
             <TableHeader>
               <tr>
-                <TableHead className="pl-5">Name</TableHead>
+                <TableHead>Name</TableHead>
                 <TableHead>Fingerprint (SHA-256)</TableHead>
                 <TableHead>Added</TableHead>
                 <TableHead>
@@ -141,7 +142,7 @@ function SigningKeys() {
             <TableBody>
               {keys.map((k) => (
                 <TableRow key={k.id}>
-                  <TableCell className="pl-5 font-mono font-medium text-heading">
+                  <TableCell className="font-mono font-medium text-heading">
                     {k.name}{' '}
                     {k.revoked_at ? <Badge tone="neutral">Retired {formatDate(k.revoked_at)}</Badge> : null}
                   </TableCell>
@@ -206,7 +207,7 @@ export function ReleasesList() {
       />
 
       <Card aria-label="Releases" className="gap-0 overflow-hidden p-0">
-        <div className="border-b border-divider px-5 py-3">
+        <div className="border-b border-divider px-4 py-3">
           <ToggleGroup type="single" variant="segment" size="sm" value={tab} onValueChange={(v) => v && setTab(v as TabId)} aria-label="Release kinds">
             <ToggleGroupItem value="all">All</ToggleGroupItem>
             <ToggleGroupItem value="firmware">Firmware</ToggleGroupItem>
@@ -218,7 +219,7 @@ export function ReleasesList() {
         ) : releases.isPending ? (
           <div className="m-5 h-24 animate-pulse rounded-md bg-muted" />
         ) : rows.length === 0 ? (
-          <p className="m-0 px-5 py-4 text-[14px] text-subtle">
+          <p className="m-0 px-4 py-4 text-[14px] text-subtle">
             No releases {tab === 'all' ? 'yet' : 'of this kind'}. Add a signing key, then upload from CI.
           </p>
         ) : (
@@ -229,7 +230,7 @@ export function ReleasesList() {
       <SigningKeys />
 
       <Card aria-labelledby="rl-cli" className="gap-0 p-0">
-        <div className="flex items-center justify-between border-b border-divider px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-divider px-4 py-3.5">
           <h2 id="rl-cli" className="m-0 text-[15px] font-medium text-heading">
             Upload the next one
           </h2>

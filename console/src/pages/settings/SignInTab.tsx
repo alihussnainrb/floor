@@ -11,6 +11,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/ca
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { type Passkey, api, errorMessage } from '@/lib/api'
 import { addPasskey, deviceName, passkeyError, passkeysSupported } from '@/lib/passkeys'
 import { useMe } from '@/lib/queries'
@@ -118,7 +119,7 @@ export function SignInTab() {
           </Button>
         </CardHeader>
         {me.data && methods.data && (!isUser || !supported || !passkeysOn) ? (
-          <p id="pk-why" className="m-0 px-5 pb-3 text-[14px] text-muted-foreground">
+          <p id="pk-why" className="m-0 px-4 pb-3 text-[14px] text-muted-foreground">
             {!passkeysOn
               ? 'Passkeys are off on this Floor. A super admin turns them on with passkeys = true under [sign_in] in floord.toml.'
               : !isUser
@@ -127,13 +128,13 @@ export function SignInTab() {
           </p>
         ) : null}
         {!isUser ? null : passkeys.isPending ? (
-          <p className="m-0 px-5 pb-5 text-muted-foreground">Loading…</p>
+          <SkeletonRows />
         ) : passkeys.error ? (
-          <div className="px-5 pb-5">
+          <div className="px-4 pb-5">
             <Alert tone="danger">{errorMessage(passkeys.error)}</Alert>
           </div>
         ) : passkeys.data.length === 0 ? (
-          <p className="m-0 px-5 pb-5 text-muted-foreground">
+          <p className="m-0 px-4 pb-5 text-muted-foreground">
             No passkeys yet. Add one on each device you use, so a lost one doesn’t lock you out.
           </p>
         ) : (
@@ -177,7 +178,7 @@ export function SignInTab() {
             <CardDescription>What this Floor offers on its sign-in page, besides your passkeys.</CardDescription>
           </div>
         </CardHeader>
-        <ul className="m-0 flex list-none flex-col gap-2 px-5 pb-5 text-[14px]">
+        <ul className="m-0 flex list-none flex-col gap-2 px-4 pb-5 text-[14px]">
           <li className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-heading">A link by email</span>
             <Badge tone={m?.email_link ? 'success' : 'neutral'}>{m?.email_link ? 'On' : 'Off'}</Badge>

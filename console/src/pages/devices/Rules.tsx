@@ -45,6 +45,7 @@ import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import {
   type AlertSeverity,
   type CompareOp,
@@ -346,7 +347,7 @@ function RuleList() {
         />
         {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
         <Card aria-labelledby="rules-all" className="gap-0 overflow-hidden p-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
             <h2 id="rules-all" className="m-0 text-[15px] font-medium text-heading">
               Device rules
             </h2>
@@ -360,7 +361,7 @@ function RuleList() {
           {!q.data ? (
             <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
           ) : list.length === 0 ? (
-            <div className="flex flex-col items-start gap-1.5 px-5 py-4">
+            <div className="flex flex-col items-start gap-1.5 px-4 py-4">
               <p className="m-0 text-heading">No rules yet.</p>
               <p className="m-0 max-w-[560px] text-[14px] text-muted-foreground">
                 Start from a field in Telemetry (Make a rule), or write one here. Each rule is a small TOML file, the same one the flow draws.
@@ -370,17 +371,17 @@ function RuleList() {
             <Table stackBelow={720} className="text-[14px]">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="pl-5">Rule</TableHead>
+                  <TableHead>Rule</TableHead>
                   <TableHead>Watches</TableHead>
                   <TableHead>Now</TableHead>
                   <TableHead className="text-right">Fired in 30 d</TableHead>
-                  <TableHead className="pr-5 text-right">Changed</TableHead>
+                  <TableHead className="text-right">Changed</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {list.map((r) => (
                   <TableRow key={r.name} className="cursor-pointer" onClick={() => navigate(paths.rule(slug, r.name))}>
-                    <TableCell className="pl-5">
+                    <TableCell>
                       <Link to={paths.rule(slug, r.name)} className="font-mono font-medium text-heading no-underline" onClick={(e) => e.stopPropagation()}>
                         {r.name}
                       </Link>
@@ -404,7 +405,7 @@ function RuleList() {
                       )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{count.format(r.fired_30d)}</TableCell>
-                    <TableCell className="pr-5 text-right whitespace-nowrap text-muted-foreground" title={`v${r.version} · ${r.updated_by}`}>
+                    <TableCell className="text-right whitespace-nowrap text-muted-foreground" title={`v${r.version} · ${r.updated_by}`}>
                       {formatWhen(r.updated_at)}
                     </TableCell>
                   </TableRow>
@@ -415,7 +416,7 @@ function RuleList() {
         </Card>
       </div>
 
-      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside className="rail">
         <section className="flex flex-col gap-2">
           <h2 className="m-0 text-[12px] font-medium text-faint">Geofences</h2>
           {fences.data?.length ? (
@@ -1074,7 +1075,7 @@ function TestCard({ def, name }: { def: RuleDefinition; name: string }) {
   const span = hours === 24 ? '24 h' : '7 days'
   return (
     <Card aria-labelledby="rule-test" className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3">
         <h2 id="rule-test" className="m-0 text-[15px] font-medium text-heading">
           Test against real readings
         </h2>
@@ -1099,7 +1100,7 @@ function TestCard({ def, name }: { def: RuleDefinition; name: string }) {
           ) : null}
         </span>
       </div>
-      <div className="flex flex-col gap-3 px-5 py-4">
+      <div className="flex flex-col gap-3 px-4 py-4">
         {q.error ? (
           <Alert tone="danger">{errorMessage(q.error)}</Alert>
         ) : !r ? (
@@ -1150,7 +1151,7 @@ function FiringCard({ d }: { d: RuleDetail }) {
   const slug = useProjectSlug() ?? ''
   return (
     <Card aria-labelledby="rule-firing" className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3">
         <span className="flex items-baseline gap-2">
           <h2 id="rule-firing" className="m-0 text-[15px] font-medium text-heading">
             Firing now
@@ -1162,22 +1163,22 @@ function FiringCard({ d }: { d: RuleDetail }) {
         </Link>
       </div>
       {d.firing.length === 0 ? (
-        <p className="m-0 px-5 py-4 text-[14px] text-subtle">Not firing for any device.</p>
+        <p className="m-0 px-4 py-4 text-[14px] text-subtle">Not firing for any device.</p>
       ) : (
         <Table stackBelow={640} className="text-[14px]">
           <TableHeader>
             <TableRow>
-              <TableHead className="pl-5">Device</TableHead>
+              <TableHead>Device</TableHead>
               <TableHead>Where</TableHead>
               <TableHead className="text-right">Value</TableHead>
               <TableHead>Since</TableHead>
-              <TableHead className="pr-5">Done</TableHead>
+              <TableHead>Done</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {d.firing.slice(0, 8).map((f) => (
               <TableRow key={f.device}>
-                <TableCell className="pl-5">
+                <TableCell>
                   <Link to={paths.device(slug, f.device)} className="font-mono text-heading no-underline hover:underline">
                     {f.device}
                   </Link>
@@ -1186,13 +1187,13 @@ function FiringCard({ d }: { d: RuleDetail }) {
                 <TableCell className="text-muted-foreground">{labelsText(f) || '—'}</TableCell>
                 <TableCell className="text-right tabular-nums">{f.value == null ? '—' : compact.format(f.value)}</TableCell>
                 <TableCell className="whitespace-nowrap text-muted-foreground">{formatTime(f.since)}</TableCell>
-                <TableCell className="pr-5 text-muted-foreground">{f.actions.length ? f.actions.join(' · ') : '—'}</TableCell>
+                <TableCell className="text-muted-foreground">{f.actions.length ? f.actions.join(' · ') : '—'}</TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       )}
-      <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-muted-foreground">
+      <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-muted-foreground">
         {d.firing.length > 8 ? `And ${d.firing.length - 8} more. ` : ''}Fired {d.fired_30d === 1 ? 'once' : `${count.format(d.fired_30d)} times`} in 30 days.
       </p>
     </Card>
@@ -1349,7 +1350,7 @@ function RuleView({ name }: { name: string }) {
   })
 
   if (q.error) return <Alert tone="danger">{errorMessage(q.error)}</Alert>
-  if (!q.data) return <p className="m-0 text-muted-foreground">Loading {name}…</p>
+  if (!q.data) return <PageSkeleton />
   const d = q.data
   const def = draft ?? d.definition
   const dirty = draft != null && JSON.stringify(draft) !== JSON.stringify(d.definition)
@@ -1436,7 +1437,7 @@ function RuleView({ name }: { name: string }) {
         />
 
         <Card aria-labelledby="rule-flow" className="gap-0 overflow-hidden p-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3">
             <span className="flex items-baseline gap-2">
               <h2 id="rule-flow" className="m-0 text-[15px] font-medium text-heading">
                 Flow
@@ -1475,11 +1476,11 @@ function RuleView({ name }: { name: string }) {
             <Flow def={def} d={d} catalog={catalog.data} fences={fences.data} selected={node} onSelect={setNode} />
           </div>
           {save.error ? (
-            <div className="px-5 pb-3">
+            <div className="px-4 pb-3">
               <Alert tone="danger">{errorMessage(save.error)}</Alert>
             </div>
           ) : null}
-          <section aria-labelledby="rule-node" className="border-t border-divider bg-inner/40 px-5 py-4">
+          <section aria-labelledby="rule-node" className="border-t border-divider bg-inner/40 px-4 py-4">
             <div className="mb-3 flex items-baseline justify-between gap-3">
               <h3 id="rule-node" className="m-0 text-[14px] font-medium text-heading">
                 {nodeLabel}
@@ -1507,7 +1508,7 @@ function RuleView({ name }: { name: string }) {
         <TestCard key={d.version} def={def} name={name} />
       </div>
 
-      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[340px] lg:border-l lg:border-divider lg:pl-8">
+      <aside className="rail">
         <section className="flex flex-col gap-3">
           <h2 className="m-0 text-[12px] font-medium text-faint">Rule file</h2>
           <div className="overflow-hidden rounded-lg border border-border bg-inner">

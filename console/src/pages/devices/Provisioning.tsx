@@ -148,7 +148,7 @@ function GroupCard({ g }: { g: EnrollmentGroup }) {
   const who = g.hardware_prefix ? `IDs starting ${g.hardware_prefix}` : g.description || 'Any hardware ID'
   return (
     <TableRow>
-      <TableCell className="py-3 pl-5">
+      <TableCell className="py-3">
         <div className="font-medium text-heading">{g.name}</div>
         <div className="text-muted-foreground">{who}</div>
       </TableCell>
@@ -355,7 +355,7 @@ function CaRow({ c }: { c: CertificateAuthority }) {
   const expired = Date.parse(c.not_after) < now
   return (
     <TableRow>
-      <TableCell className="py-3 pl-5">
+      <TableCell className="py-3">
         <div className="font-medium text-heading">{c.name}</div>
         <div className="max-w-[340px] truncate text-muted-foreground" title={c.subject}>
           {c.subject} · {plural(c.devices, 'device')}
@@ -566,7 +566,7 @@ export function Provisioning() {
       ) : null}
 
       <Card aria-labelledby="pv-groups" className="gap-0 overflow-hidden p-0">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider px-4 py-3.5">
           <h2 id="pv-groups" className="m-0 text-[15px] font-medium text-heading">
             Enrollment groups
           </h2>
@@ -575,7 +575,7 @@ export function Provisioning() {
         {groups.isPending ? (
           <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
         ) : groupList.length === 0 ? (
-          <div className="flex flex-col items-start gap-3 px-5 py-4">
+          <div className="flex flex-col items-start gap-3 px-4 py-4">
             <p className="m-0 max-w-[620px] text-muted-foreground">
               None yet, so every new device waits for you on the device list. Make a claim-code group for devices with a code on the label, or add the CA that signs your devices at the factory and a group for each batch.
             </p>
@@ -587,7 +587,7 @@ export function Provisioning() {
           <Table stackBelow={860} className="text-[14px]">
             <TableHeader>
               <tr>
-                <TableHead className="pl-5">Group</TableHead>
+                <TableHead>Group</TableHead>
                 <TableHead>Devices prove it with</TableHead>
                 <TableHead>Slots</TableHead>
                 <TableHead>Device type</TableHead>
@@ -606,7 +606,7 @@ export function Provisioning() {
       </Card>
 
       <Card aria-labelledby="pv-cas" className="gap-0 overflow-hidden p-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
           <div>
             <h2 id="pv-cas" className="m-0 text-[15px] font-medium text-heading">
               Certificate authorities
@@ -619,12 +619,12 @@ export function Provisioning() {
           </Button>
         </div>
         {cas.isPending ? null : caList.length === 0 ? (
-          <p className="m-0 px-5 py-4 text-[14px] text-muted-foreground">None yet. Add the CA your factory signs device certificates with, and devices that present one can join by certificate.</p>
+          <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">None yet. Add the CA your factory signs device certificates with, and devices that present one can join by certificate.</p>
         ) : (
           <Table stackBelow={760} className="text-[14px]">
             <TableHeader>
               <tr>
-                <TableHead className="pl-5">Certificate authority</TableHead>
+                <TableHead>Certificate authority</TableHead>
                 <TableHead>Fingerprint</TableHead>
                 <TableHead>Expires</TableHead>
                 <TableHead>
@@ -643,10 +643,10 @@ export function Provisioning() {
 
       <div className="grid items-start gap-5 lg:grid-cols-2">
         <Card aria-labelledby="pv-how" className="gap-0 p-0">
-          <h2 id="pv-how" className="m-0 border-b border-divider px-5 py-3.5 text-[15px] font-medium text-heading">
+          <h2 id="pv-how" className="m-0 border-b border-divider px-4 py-3.5 text-[15px] font-medium text-heading">
             How a new device joins
           </h2>
-          <ol className="m-0 flex list-none flex-col gap-3 px-5 py-4">
+          <ol className="m-0 flex list-none flex-col gap-3 px-4 py-4">
             {[
               <>A device boots with its claim code or factory certificate and asks to join.</>,
               <>Floor checks it against a group here. A claim code is used once; a certificate must chain to a trusted CA.</>,
@@ -666,7 +666,7 @@ export function Provisioning() {
           </ol>
         </Card>
 
-        <Card aria-labelledby="pv-log" className="gap-0 px-5 py-3.5">
+        <Card aria-labelledby="pv-log" className="gap-0 px-4 py-3.5">
           <h2 id="pv-log" className="m-0 mb-1 text-[15px] font-medium text-heading">
             Recent enrollments
           </h2>

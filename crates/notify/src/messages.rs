@@ -1445,8 +1445,10 @@ pub async fn retry(s: &NotifyState, slug: Option<&str>, id: Uuid, actor: &str) -
 }
 
 pub async fn stats(s: &NotifyState, slug: Option<&str>) -> Result<MessageStats> {
-    let rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT m.status, count(*) FROM notify.messages m LEFT JOIN core.projects p ON p.id = m.project_id
+    let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT m.status, count(*),
+                count(*) FILTER (WHERE m.direction = 'out' AND m.created_at > now() - interval '24 hours')
+         FROM notify.messages m LEFT JOIN core.projects p ON p.id = m.project_id
          WHERE ($1::text IS NULL OR p.slug = $1) AND m.created_at > now() - interval '30 days'
          GROUP BY m.status",
     )
@@ -1454,8 +1456,9 @@ pub async fn stats(s: &NotifyState, slug: Option<&str>) -> Result<MessageStats> 
     .fetch_all(&s.db)
     .await?;
     let mut out = MessageStats::default();
-    for (st, n) in rows {
+    for (st, n, day) in rows {
         out.total += n;
+        out.sent_24h += day;
         match status(&st) {
             MessageStatus::Queued | MessageStatus::Sending => out.queued += n,
             MessageStatus::Sent => out.sent += n,

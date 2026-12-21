@@ -433,7 +433,7 @@ export function Telemetry() {
 
       {result.error ? <div className="p-4"><Alert tone="danger">{errorMessage(result.error)}</Alert></div> : null}
 
-        <div className="flex flex-wrap items-baseline justify-between gap-2 px-5 pt-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-4">
           <h2 id="tl-chart" className="m-0 text-[15px] font-medium text-heading">
             {aggWords} <span className="font-mono">{p.field}</span>
             {gw ? ` by ${gw}` : ''}, {rangeWords}
@@ -516,7 +516,7 @@ export function Telemetry() {
 
       {r ? <SqlCard sql={r.sql} /> : null}
       </div>
-      <aside aria-label="About telemetry" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About telemetry" className="rail">
         <RetentionCard />
       </aside>
       </div>

@@ -341,6 +341,7 @@ async fn sends_signed_template_email(db: PgPool) {
     let (_, stats) = call(&app, Method::GET, "/v1/messages/stats", json!({})).await;
     assert_eq!(stats["sent"], 3);
     assert_eq!(stats["queued"], 1);
+    assert_eq!(stats["sent_24h"], 4, "whatever became of them");
     let (_, overview) = call(&app, Method::GET, "/v1/email", json!({})).await;
     assert_eq!(overview["sent_today"], 3);
     assert_eq!(

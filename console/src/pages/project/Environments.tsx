@@ -14,6 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { api, type Deployment, errorMessage, type LinkedRepo, type Project } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useCreateEnvironment, useDeleteProject, useEnvironmentDeploys, useLinkRepo } from '@/lib/queries'
@@ -240,7 +241,7 @@ function EnvCard({
   const prod = env.environment === 'production'
   return (
     <Card aria-labelledby={`env-${env.slug}`} className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
         <span className="flex flex-wrap items-center gap-2.5">
           <span aria-hidden="true" className="size-2 rounded-full" style={{ background: live ? 'var(--success)' : 'var(--faint)' }} />
           <h2 id={`env-${env.slug}`} className="m-0 text-[15px] font-medium text-heading">
@@ -273,7 +274,7 @@ function EnvCard({
           </DropdownMenu>
         </span>
       </div>
-      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-x-6 gap-y-4 px-5 py-4">
+      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-x-6 gap-y-4 px-4 py-4">
         <Item k="Deploys from">
           {repo ? (
             <span className="flex items-center gap-1.5 font-mono text-[13.5px]">
@@ -317,7 +318,7 @@ export function Environments() {
   const [adding, setAdding] = useState(false)
   const [branching, setBranching] = useState<Project | null>(null)
   const [deleting, setDeleting] = useState<Project | null>(null)
-  if (loading || !root) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !root) return <PageSkeleton />
 
   const repoOf = (slug: string) => repos.find((r) => r.project === slug)
   const liveOf = (slug: string) =>
@@ -350,7 +351,7 @@ export function Environments() {
             />
           ))}
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">What each one gets</h3>
             {[

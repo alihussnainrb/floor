@@ -2342,7 +2342,7 @@ pub struct RegisterPushToken {
     pub device: String,
 }
 
-/// Message counts by status over the log's 30 days, and today's sends.
+/// Message counts by status over the log's 30 days, and how many went out in the last day.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MessageStats {
     pub total: i64,
@@ -2352,6 +2352,9 @@ pub struct MessageStats {
     pub read: i64,
     pub failed: i64,
     pub received: i64,
+    /// Messages the project sent in the last 24 hours, whatever became of them.
+    #[serde(default)]
+    pub sent_24h: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3687,6 +3690,22 @@ pub struct RolloutDevice {
     pub device: String,
     pub name: String,
     pub ring: i32,
+    /// `waiting`, `offered`, `downloading`, `installing`, `installed`, `failed`.
+    pub state: String,
+    pub progress: Option<i32>,
+    pub from_version: Option<String>,
+    pub error: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+/// One release as one device met it: whether the rollout reached it, and how that went.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceUpdate {
+    pub release: Uuid,
+    pub version: String,
+    /// `firmware` or `model`.
+    pub kind: String,
     /// `waiting`, `offered`, `downloading`, `installing`, `installed`, `failed`.
     pub state: String,
     pub progress: Option<i32>,

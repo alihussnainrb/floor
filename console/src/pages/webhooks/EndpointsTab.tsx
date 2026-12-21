@@ -49,7 +49,7 @@ function EndpointDetail({ endpoint: e, onEdit, onRotated }: { endpoint: WebhookE
     )
 
   return (
-    <aside aria-labelledby="we-detail" className="flex min-w-0 flex-col gap-3.5 rounded-xl border border-border bg-card px-5 py-[18px]">
+    <aside aria-labelledby="we-detail" className="flex min-w-0 flex-col gap-3.5 rounded-xl border border-border bg-card px-4 py-[18px]">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 id="we-detail" className="m-0 text-base font-medium break-all text-heading">
@@ -307,7 +307,7 @@ export function EndpointsTab() {
             </div>
           ) : null}
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Check the signature</h3>
             <pre className="m-0 overflow-auto rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink">

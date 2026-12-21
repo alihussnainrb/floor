@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type AuthMember, type AuthOrg as Org, type AuthOrgDomain, type AuthOrgInvitation, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import {
@@ -989,7 +990,7 @@ export function AuthOrg() {
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const creator = useMemo(() => members.data?.find((m) => m.user.id === org.data?.created_by), [members.data, org.data])
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
   const noun = nounOf(settings.data?.orgs)
   const defaultRole = settings.data?.orgs.default_role ?? 'member'
   const crumb = (

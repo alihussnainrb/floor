@@ -524,35 +524,14 @@ export function useDevices(enabled = true, project?: string) {
   })
 }
 
-/**
- * How many devices wait for approval, for the sidebar badge: the same cached list as the
- * Devices page, but polled once a minute when that page isn't open.
- */
-export function usePendingDeviceCount() {
-  return useQuery({
-    queryKey: keys.devices,
-    queryFn: () => api.listDevices(),
-    refetchInterval: 60_000,
-    staleTime: 30_000,
-    select: (list) => list.filter((d) => d.status === 'pending').length,
-  })
-}
-
-/** The devices waiting to join, for the top bar's badge (polled once a minute). */
-export function usePendingDevices(enabled = true) {
-  return useQuery({
-    queryKey: keys.devices,
-    queryFn: () => api.listDevices(),
-    enabled,
-    refetchInterval: 60_000,
-    staleTime: 30_000,
-    select: (list) => list.filter((d) => d.status === 'pending'),
-  })
-}
-
 export function useDevice(slug: string, id: string) {
   // Presence and health change while the page is open.
   return useQuery({ queryKey: keys.device(id), queryFn: () => api.getDevice(slug, id), refetchInterval: 5_000 })
+}
+
+/** The releases whose rollouts covered this device, newest first. */
+export function useDeviceUpdates(slug: string, id: string) {
+  return useQuery({ queryKey: [...keys.device(id), 'updates'], queryFn: () => api.deviceUpdates(slug, id), refetchInterval: 30_000 })
 }
 
 export function useDeviceConnection(slug: string, id: string) {

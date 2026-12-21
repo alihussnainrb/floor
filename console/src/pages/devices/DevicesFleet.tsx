@@ -10,9 +10,10 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { useConfirm } from '@/components/Confirm'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Select } from '@/components/ui/select'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -20,6 +21,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  ShowAll,
 } from '@/components/ui/table'
 import { type Device, type EnrollmentGroup, api, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
@@ -43,8 +45,8 @@ function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
           <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline hover:text-brand">
             {d.hardware_id}
           </Link>
+          <span className="truncate text-[12.5px] text-muted-foreground max-sm:hidden">{[d.kind, site(d)].filter(Boolean).join(' · ')}</span>
         </span>
-        {d.kind || site(d) ? <div className="pl-5 text-[12.5px] text-muted-foreground">{[d.kind, site(d)].filter(Boolean).join(' · ')}</div> : null}
         {error ? (
           <div role="alert" className="mt-1 text-destructive">
             {errorMessage(error)}
@@ -53,10 +55,10 @@ function QueueRow({ d, groups }: { d: Device; groups: EnrollmentGroup[] }) {
       </TableCell>
       <TableCell>
         {d.claim_code_hint ? <span className="font-mono">{d.claim_code_hint}</span> : '—'}
-        <div className="text-[12.5px] text-muted-foreground">{d.claim_code_registered ? 'Pre-registered' : 'Not one of yours: check the fingerprint'}</div>
+        <span className={cn('ml-2 text-[12.5px]', d.claim_code_registered ? 'text-success' : 'text-warning')}>{d.claim_code_registered ? 'Yours' : 'Unknown'}</span>
       </TableCell>
       <TableCell className="font-mono text-subtle">{shortFingerprint(d.key_fingerprint)}</TableCell>
-      <TableCell className="text-muted-foreground">{formatAgo(d.claimed_at)}</TableCell>
+      <TableCell data-minor className="text-muted-foreground">{formatAgo(d.claimed_at)}</TableCell>
       <TableCell data-actions>
         <div className="flex justify-end gap-2">
           <Button
@@ -105,6 +107,7 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
   const approve = useApproveDevice()
   const confirm = useConfirm()
   const matched = pending.filter((d) => d.claim_code_registered)
+  const [all, setAll] = useState(false)
   return (
     <Card aria-labelledby="df-claims" className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3">
@@ -113,8 +116,9 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
             Waiting to join
           </h2>
           <p className="m-0 text-[13px] text-muted-foreground">
-            Match the fingerprint to the one the device prints on its console before you let it in.
-            {matched.length && matched.length < pending.length ? ` ${matched.length} used a code you registered.` : ''}
+            {matched.length === pending.length
+              ? 'Each used a claim code you made. Approve the ones you expect.'
+              : `${matched.length ? `${pending.length - matched.length} of them` : 'They'} used a claim code Floor doesn't know: match the fingerprint to the one the device prints on its console first.`}
           </p>
         </div>
         {matched.length > 1 ? (
@@ -145,7 +149,7 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
           </Button>
         ) : null}
       </div>
-      <Table stackBelow={860} className="text-[14px]">
+      <Table stackBelow={680} stack="lines" className="text-[14px]">
         <TableHeader>
           <tr>
             <TableHead>Device</TableHead>
@@ -156,21 +160,26 @@ function ApprovalQueue({ pending, slug }: { pending: Device[]; slug: string }) {
           </tr>
         </TableHeader>
         <TableBody>
-          {pending.map((d) => (
+          {(all ? pending : pending.slice(0, 5)).map((d) => (
             <QueueRow key={d.id} d={d} groups={groups.data ?? []} />
           ))}
         </TableBody>
       </Table>
+      {pending.length > 5 ? <ShowAll n={pending.length} open={all} onToggle={() => setAll(!all)} /> : null}
     </Card>
   )
 }
 
 const PAGE = 50
 
-/** Offline first (the longest gone at the top), then online, then revoked. */
+/**
+ * Offline first (the longest gone at the top), then online by ID, then revoked. Not by when an
+ * online device last spoke: that changes every few seconds, and the list would never hold still.
+ */
 export function deviceOrder(a: Device, b: Device) {
   const rank = (d: Device) => (d.status === 'revoked' ? 2 : d.online ? 1 : 0)
-  return rank(a) - rank(b) || (a.last_seen_at ?? '').localeCompare(b.last_seen_at ?? '') || a.hardware_id.localeCompare(b.hardware_id)
+  const gone = rank(a) === 0 && rank(b) === 0 ? (a.last_seen_at ?? '').localeCompare(b.last_seen_at ?? '') : 0
+  return rank(a) - rank(b) || gone || a.hardware_id.localeCompare(b.hardware_id, undefined, { numeric: true })
 }
 
 export function DevicesFleet() {
@@ -191,7 +200,7 @@ export function DevicesFleet() {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState(() => params.get('type') ?? '')
   const [status, setStatus] = useState(() => (params.get('status') === 'revoked' ? 'revoked' : ''))
-  const [presence, setPresence] = useState('all')
+  const [presence, setPresence] = useState(() => (['online', 'offline'].includes(params.get('show') ?? '') ? params.get('show')! : 'all'))
   const [page, setPage] = useState(0)
 
   const all = (devices.data ?? []).filter((d) => !scoped || d.project === scoped)
@@ -262,29 +271,19 @@ export function DevicesFleet() {
 
       <Card aria-label="Fleet" className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
-          <label htmlFor="df-search" className="sr-only">
-            Search devices
-          </label>
-          <Input
-            id="df-search"
-            type="search"
-            placeholder="Search ID, site or firmware"
-            value={query}
-            onChange={(e) => filter(() => setQuery(e.target.value))}
-            className="max-w-[300px] flex-[1_1_220px]"
-          />
+          <SearchInput aria-label="Search devices" placeholder="ID, site or firmware" value={query} onChange={(e) => filter(() => setQuery(e.target.value))} />
           <Select
+            pill
             aria-label="Type"
             value={kind}
             onValueChange={(v) => filter(() => setKind(v))}
-            className="min-w-36"
             options={[{ value: '', label: 'All types' }, ...kinds.map((k) => ({ value: k, label: k }))]}
           />
           <Select
+            pill
             aria-label="Status"
             value={status}
             onValueChange={(v) => filter(() => setStatus(v))}
-            className="min-w-36"
             options={[
               { value: '', label: 'Approved' },
               { value: 'revoked', label: `Revoked${revoked.length ? ` (${revoked.length})` : ''}` },
@@ -295,7 +294,7 @@ export function DevicesFleet() {
             variant="segment"
             size="sm"
             aria-label="Online or offline"
-            className="ml-auto"
+            className="sm:ml-auto"
             value={presence}
             onValueChange={(v) => v && filter(() => setPresence(v))}
           >
@@ -305,11 +304,11 @@ export function DevicesFleet() {
           </ToggleGroup>
         </div>
         {devices.error ? (
-          <p className="m-0 p-5 text-destructive">{errorMessage(devices.error)}</p>
+          <p className="m-0 px-4 py-4 text-destructive">{errorMessage(devices.error)}</p>
         ) : devices.isPending ? (
-          <p className="m-0 p-5 text-muted-foreground">Loading devices…</p>
+          <SkeletonRows />
         ) : all.length === 0 ? (
-          <div className="flex flex-col items-start gap-3 p-5">
+          <div className="flex flex-col items-start gap-3 px-4 py-5">
             <p className="m-0 max-w-[620px] text-subtle">
               No devices yet. A device appears here when it asks to join. Make claim codes to let yours in by
               themselves, or try a simulated one with <span className="font-mono">floor devices simulate {scoped ?? '<project>'}</span>.
@@ -319,10 +318,10 @@ export function DevicesFleet() {
             </Button>
           </div>
         ) : rows.length === 0 ? (
-          <p className="m-0 p-5 text-subtle">No devices match these filters.</p>
+          <p className="m-0 px-4 py-4 text-subtle">No devices match these filters.</p>
         ) : (
           <>
-            <Table stackBelow={900} className="text-[14px]">
+            <Table stackBelow={640} stack="lines" className="text-[14px]">
               <TableHeader>
                 <tr>
                   <TableHead>Device</TableHead>
@@ -380,7 +379,7 @@ export function DevicesFleet() {
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
               <span className="text-[13px] text-muted-foreground">
                 {shown.length === rows.length ? rows.length : `${at * PAGE + 1}-${at * PAGE + shown.length} of ${rows.length}`}{' '}
-                {status === 'revoked' ? 'revoked' : 'approved'} {rows.length === 1 ? 'device' : 'devices'}, offline first
+                {status === 'revoked' ? 'revoked ' : ''}{rows.length === 1 ? 'device' : 'devices'}{offline.length && presence === 'all' && !status ? ', offline first' : ''}
               </span>
               {pages > 1 ? (
                 <span className="flex gap-2">

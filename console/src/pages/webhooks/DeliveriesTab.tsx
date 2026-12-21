@@ -70,7 +70,7 @@ function DeliveryDetail({ d, pin }: { d: WebhookDelivery; pin: () => void }) {
   const answered = d.attempts > 0
 
   return (
-    <aside aria-labelledby="wd-detail" className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card px-5 py-[18px]">
+    <aside aria-labelledby="wd-detail" className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card px-4 py-[18px]">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 id="wd-detail" className="m-0 font-mono text-base font-medium break-all text-heading">

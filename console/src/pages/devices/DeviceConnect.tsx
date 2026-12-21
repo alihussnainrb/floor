@@ -8,6 +8,7 @@ import { Link, useParams } from 'react-router'
 
 import { DeviceStatusBadge } from '@/components/devices/shared'
 import { Button } from '@/components/ui/button'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { api, errorMessage } from '@/lib/api'
 import { usePaneCrumb } from '@/lib/crumb'
 import { useDocumentTitle } from '@/lib/media'
@@ -135,7 +136,7 @@ export function DeviceConnect() {
     }
   }, [hw, slug, attempt, qc])
 
-  if (device.isPending) return <p className="text-muted-foreground">Loading device…</p>
+  if (device.isPending) return <PageSkeleton />
   if (!d) return <p className="text-destructive">{errorMessage(device.error)}</p>
   const back = paths.device(slug, d.id)
   const offline = d.status !== 'active' || !d.online

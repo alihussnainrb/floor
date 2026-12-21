@@ -246,7 +246,7 @@ function notifyText(r: AlertRule) {
 function Panel({ id, title, sub, right, children }: { id: string; title: string; sub?: React.ReactNode; right?: React.ReactNode; children: React.ReactNode }) {
   return (
     <Card aria-labelledby={id} className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
         <div className="min-w-0">
           <h2 id={id} className="m-0 text-[15px] font-medium text-heading">
             {title}
@@ -355,7 +355,7 @@ export function AlertsTab() {
 
         <section aria-label="Alert numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
           {tiles.map((t) => (
-            <div key={t.label} className="flex flex-col gap-1.5 border-divider px-5 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
+            <div key={t.label} className="flex flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
               <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
               <div className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">{t.value}</div>
               <div className="text-[12.5px] text-faint">{t.note}</div>
@@ -365,7 +365,7 @@ export function AlertsTab() {
 
         <Panel id="oa-firing" title="Firing now">
           {active.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-[14px] text-subtle">Nothing is firing.</p>
+            <p className="m-0 px-4 py-4 text-[14px] text-subtle">Nothing is firing.</p>
           ) : (
             <ul className="m-0 list-none p-0">
               {(showAll ? active : active.slice(0, 6)).map((a) => (
@@ -374,7 +374,7 @@ export function AlertsTab() {
             </ul>
           )}
           {active.length > 6 ? (
-            <div className="border-t border-divider px-5 py-2.5">
+            <div className="border-t border-divider px-4 py-2.5">
               <Button size="sm" variant="ghost" onClick={() => setShowAll(!showAll)}>
                 {showAll ? 'Show fewer' : `Show all ${active.length}`}
               </Button>
@@ -400,17 +400,17 @@ export function AlertsTab() {
           }
           right={<span className="text-[13.5px] text-muted-foreground">{o.rules.length} rule{o.rules.length === 1 ? '' : 's'}</span>}
         >
-          {put.error ? <p className="m-0 px-5 pt-3 text-[14px] text-destructive">{errorMessage(put.error)}</p> : null}
+          {put.error ? <p className="m-0 px-4 pt-3 text-[14px] text-destructive">{errorMessage(put.error)}</p> : null}
           <Table stackBelow={760} className="text-[14px]">
             <TableHeader>
               <tr>
-                <TableHead className="pl-5">Rule</TableHead>
+                <TableHead>Rule</TableHead>
                 <TableHead>Condition</TableHead>
                 <TableHead>Severity</TableHead>
                 <TableHead>Notify</TableHead>
-                <TableHead className={slug ? 'pr-5 text-right' : 'text-right'}>On</TableHead>
+                <TableHead className={slug ? 'text-right' : 'text-right'}>On</TableHead>
                 {!slug ? (
-                  <TableHead className="pr-5">
+                  <TableHead>
                     <span className="sr-only">Actions</span>
                   </TableHead>
                 ) : null}
@@ -419,7 +419,7 @@ export function AlertsTab() {
             <TableBody>
               {o.rules.map((r) => (
                 <TableRow key={r.id}>
-                  <TableCell className="pl-5">
+                  <TableCell>
                     <div className="font-medium text-heading">{r.name}</div>
                     <div className="text-[13px] text-muted-foreground">{r.for_minutes ? `for ${r.for_minutes} min` : 'at once'}</div>
                     {r.problem ? <div className="text-[13px] text-destructive">{r.problem}</div> : null}
@@ -433,7 +433,7 @@ export function AlertsTab() {
                     <Badge tone={r.severity === 'critical' ? 'danger' : 'warning'}>{r.severity === 'critical' ? 'Critical' : 'Warning'}</Badge>
                   </TableCell>
                   <TableCell className="whitespace-nowrap">{notifyText(r)}</TableCell>
-                  <TableCell className={slug ? 'pr-5 text-right' : 'text-right'}>
+                  <TableCell className={slug ? 'text-right' : 'text-right'}>
                     {slug ? (
                       r.enabled ? (
                         'On'
@@ -473,7 +473,7 @@ export function AlertsTab() {
         </Panel>
       </div>
 
-      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside className="rail">
         {/* Floor's on-call contacts are Floor's: a project's page leaves them out. */}
         {slug ? null : (
           <section className="flex flex-col gap-3">

@@ -27,7 +27,7 @@ export function Variables() {
           <DeployVariablesCard slug={slug} />
           <SecretsCard slug={slug} />
           <Card className="gap-0 overflow-hidden p-0" aria-labelledby="vr-floor">
-            <div className="flex flex-col gap-0.5 border-b border-divider px-5 py-3.5">
+            <div className="flex flex-col gap-0.5 border-b border-divider px-4 py-3.5">
               <h2 id="vr-floor" className="m-0 text-[15px] font-medium text-heading">
                 Set by Floor
               </h2>
@@ -36,14 +36,14 @@ export function Variables() {
             <table className="w-full border-collapse text-[14px]">
               <thead>
                 <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-                  <th className="w-[38%] px-5 py-2.5 font-normal">Name</th>
+                  <th className="w-[38%] px-4 py-2.5 font-normal">Name</th>
                   <th className="px-3 py-2.5 font-normal">What it is</th>
                 </tr>
               </thead>
               <tbody>
                 {SET_BY_FLOOR.map(([n, what]) => (
                   <tr key={n} className="border-divider [&:not(:last-child)]:border-b">
-                    <td className="px-5 py-2.5 font-mono text-[13px] text-ink">{n}</td>
+                    <td className="px-4 py-2.5 font-mono text-[13px] text-ink">{n}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{what(slug)}</td>
                   </tr>
                 ))}
@@ -51,7 +51,7 @@ export function Variables() {
             </table>
           </Card>
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Reading a value for apps</h3>
             <pre className="m-0 overflow-auto rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink">

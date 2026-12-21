@@ -31,6 +31,7 @@ import {
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import {
   type DeviceTypeDetail,
   type TypeChange,
@@ -296,7 +297,7 @@ function Detail({ kind }: { kind: string }) {
   const [compare, setCompare] = useState<number | null>(null)
   const [allVersions, setAllVersions] = useState(false)
   if (q.error) return <Alert tone="danger">{errorMessage(q.error)}</Alert>
-  if (!q.data) return <p className="m-0 text-muted-foreground">Loading {kind}…</p>
+  if (!q.data) return <PageSkeleton />
   const d = q.data
   const def = d.definition
   const now = new Map(d.now.map((n) => [n.field, n]))
@@ -311,7 +312,7 @@ function Detail({ kind }: { kind: string }) {
     <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
         <Card aria-labelledby="ty-fields" className="gap-0 p-0">
-          <CardHeader className="border-b border-divider px-5 py-3.5">
+          <CardHeader className="border-b border-divider px-4 py-3.5">
             <CardTitle id="ty-fields">Telemetry fields</CardTitle>
             <span className="text-[13px] text-muted-foreground">
               {plural(def.telemetry.length, 'field')}
@@ -319,7 +320,7 @@ function Detail({ kind }: { kind: string }) {
             </span>
           </CardHeader>
           {def.telemetry.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-muted-foreground">This type reports no telemetry.</p>
+            <p className="m-0 px-4 py-4 text-muted-foreground">This type reports no telemetry.</p>
           ) : (
             <Table stackBelow={720}>
               <TableHeader>
@@ -354,12 +355,12 @@ function Detail({ kind }: { kind: string }) {
         </Card>
 
         <Card aria-labelledby="ty-settings" className="gap-0 p-0">
-          <CardHeader className="border-b border-divider px-5 py-3.5">
+          <CardHeader className="border-b border-divider px-4 py-3.5">
             <CardTitle id="ty-settings">Settings</CardTitle>
             <span className="text-[13px] text-muted-foreground">{plural(def.settings.length, 'setting')}</span>
           </CardHeader>
           {def.settings.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-muted-foreground">Nothing to set.</p>
+            <p className="m-0 px-4 py-4 text-muted-foreground">Nothing to set.</p>
           ) : (
             <Table stackBelow={520}>
               <TableHeader>
@@ -385,12 +386,12 @@ function Detail({ kind }: { kind: string }) {
         </Card>
 
         <Card aria-labelledby="ty-commands" className="gap-0 p-0">
-          <CardHeader className="border-b border-divider px-5 py-3.5">
+          <CardHeader className="border-b border-divider px-4 py-3.5">
             <CardTitle id="ty-commands">Commands</CardTitle>
             <span className="text-[13px] text-muted-foreground">{plural(def.commands.length, 'command')}</span>
           </CardHeader>
           {def.commands.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-muted-foreground">Takes no commands.</p>
+            <p className="m-0 px-4 py-4 text-muted-foreground">Takes no commands.</p>
           ) : (
             <Table stackBelow={520}>
               <TableHeader>
@@ -426,7 +427,7 @@ function Detail({ kind }: { kind: string }) {
         <TypePositionCard key={def.version} slug={slug} kind={d.slug} fields={def.telemetry} />
       </div>
 
-      <aside aria-label="About this type" className="flex min-w-0 flex-[1_1_280px] flex-col gap-7 text-[14px] lg:max-w-[340px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About this type" className="rail">
         <section aria-labelledby="ty-file" className="flex flex-col gap-2.5">
           <h2 id="ty-file" className="m-0 text-[12px] font-medium text-faint">
             Type file

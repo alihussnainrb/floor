@@ -220,6 +220,75 @@
   --radius-2xl: 14px;
 }
 
+/*
+ * A page's rail: notes and properties beside the page while its pane has room for both, under it
+ * (behind a hairline, in as many columns as fit) when it hasn't. The page's own column is
+ * `min-w-0 flex-[999_1_560px]`, in a `flex flex-wrap items-start gap-x-10 gap-y-8` row. The pane
+ * is the container AppShell names.
+ */
+@utility rail {
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  align-items: start;
+  gap: 1.75rem 2.5rem;
+  min-width: 0;
+  border-top: 1px solid var(--divider);
+  padding-top: 1.75rem;
+  font-size: 14px;
+
+  & > * {
+    min-width: 0;
+  }
+
+  @container pane (min-width: 880px) {
+    display: flex;
+    flex: 1 1 288px;
+    flex-direction: column;
+    align-items: stretch;
+    max-width: 340px;
+    border-top: 0;
+    border-left: 1px solid var(--divider);
+    padding-top: 0;
+    padding-left: 2rem;
+  }
+}
+
+/*
+ * A strip of a page's numbers (components/ui/stats): two to a row on a phone, one row beside each
+ * other on a pane with room, three to a row from six up. The hairlines are the gaps between cells.
+ */
+@utility stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: linear-gradient(var(--divider), var(--divider)), var(--card);
+
+  & > * {
+    background-color: var(--card);
+  }
+  & > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  @container pane (min-width: 620px) {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-template-columns: none;
+
+    & > :last-child:nth-child(odd) {
+      grid-column: auto;
+    }
+    &:has(> :nth-child(6)) {
+      grid-auto-flow: row;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -295,12 +364,14 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
   gap: 0.625rem 1rem;
-  padding: 0.875rem 1.25rem;
+  padding: 0.875rem 1rem;
 }
 .ftable[data-stacked] > table > tbody > tr > td {
   display: block;
   min-width: 0;
+  max-width: none;
   padding: 0;
+  text-align: left;
 }
 .ftable[data-stacked] > table > tbody > tr > td:first-child,
 .ftable[data-stacked] > table > tbody > tr > td[colspan],
@@ -331,8 +402,71 @@
   top: 0.5rem;
   right: 0.75rem;
 }
+.ftable[data-stacked] > table > tbody > tr > td[data-actions]::before {
+  content: none !important;
+}
 .ftable[data-stacked] > table > tbody > tr:has(> td[data-actions]) > td:first-child {
   padding-right: 3rem;
+}
+
+/*
+ * <Table stack="lines">: a list you scan by its first column (devices, deploys, messages). A row
+ * takes two lines instead of labelled blocks: the first cell with the last one at its right, then
+ * the cells between them in one quiet line. Cells with nothing to say drop out, and so do the
+ * ones marked data-minor.
+ */
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem 0.75rem;
+  padding: 0.6875rem 1rem;
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr::after {
+  content: '';
+  order: 2;
+  flex-basis: 100%;
+  height: 0;
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td {
+  order: 3;
+  flex: 0 1 auto;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td:first-child {
+  order: 0;
+  flex: 1 1 55%;
+  font-size: 14px;
+  color: var(--foreground);
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td:last-child {
+  order: 1;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+/* Its actions stay at the end of the first line, in the flow. */
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-actions] {
+  position: static;
+  overflow: visible;
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr:has(> td[data-actions]) > td:first-child {
+  flex-basis: 40%;
+  padding-right: 0;
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[colspan] {
+  order: 0;
+  flex: 1 1 100%;
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-blank],
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-minor] {
+  display: none;
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-label]:not(:first-child)::before {
+  content: none;
 }
 
 /*
@@ -346,6 +480,10 @@
   }
   [data-slot='card'][data-shell]:has(> [data-slot='card-header']) > :not([data-slot='card-header']) {
     padding-top: 16px;
+  }
+  /* Rows run to the header's hairline, like a table's. */
+  [data-slot='card'][data-shell]:has(> [data-slot='card-header']) > [data-flush] {
+    padding-top: 0;
   }
   [data-slot='card'][data-shell]:has(> [data-slot='card-header']) > .ftable {
     padding-top: 0;

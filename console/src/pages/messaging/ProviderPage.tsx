@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import {
   type Channel,
   errorMessage,
@@ -463,7 +464,7 @@ export function ProviderForm() {
   const q = useMessaging(slug)
   const editing = id ? q.data?.providers.find((p) => p.id === id) : undefined
   if (q.error) return <Alert tone="danger">{errorMessage(q.error)}</Alert>
-  if (!q.data) return <p className="text-muted-foreground">Loading…</p>
+  if (!q.data) return <PageSkeleton />
   if (id && !editing) {
     return (
       <>

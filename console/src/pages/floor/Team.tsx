@@ -26,6 +26,7 @@ import {
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { errorMessage, type TeamInvited, type TeamMember, type TeamRole } from '@/lib/api'
 import { useInviteToTeam, useRemoveFromTeam, useResendTeamInvite, useSetTeamRole, useTeam } from '@/lib/queries'
 import { formatWhen, initials } from '@/lib/utils'
@@ -63,14 +64,14 @@ export function Team() {
         }
       />
       <Card aria-labelledby="team-people" className="overflow-hidden">
-        <h2 id="team-people" className="m-0 px-5 py-4 text-base font-medium text-heading">
+        <h2 id="team-people" className="m-0 px-4 py-4 text-base font-medium text-heading">
           People
           {team.data ? <span className="ml-2 font-normal text-muted-foreground">{team.data.members.length}</span> : null}
         </h2>
         {team.error ? (
-          <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(team.error)}</p>
+          <p className="m-0 px-4 pb-5 text-destructive">{errorMessage(team.error)}</p>
         ) : !team.data ? (
-          <p className="m-0 px-5 pb-5 text-muted-foreground">Loading your team…</p>
+          <SkeletonRows />
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">
             {team.data.members.map((m) => (
@@ -117,7 +118,7 @@ function MemberRow({ m, you, owner }: { m: TeamMember; you: boolean; owner: bool
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-x-[18px] gap-y-2 border-t border-divider px-5 py-3.5">
+    <li className="flex flex-wrap items-center gap-x-[18px] gap-y-2 border-t border-divider px-4 py-3.5">
       <span
         aria-hidden="true"
         className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-[13px] font-medium text-heading"

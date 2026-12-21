@@ -1,4 +1,5 @@
 import {
+  ArrowLeftIcon,
   ArrowUpRightIcon,
   CheckIcon,
   LayoutGridIcon,
@@ -17,10 +18,11 @@ import {
   XIcon,
 } from 'lucide-react'
 import { DialogBackdrop, DialogContent, DialogTrigger } from '@ui-sdk/react/dialog'
-import { type CSSProperties, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import type * as React from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 
-import { FloorLogo, FloorMark } from '@/components/brand/FloorLogo'
+import { FloorMark } from '@/components/brand/FloorLogo'
 import { EnvSwitcher, ProjectDot, ScopeSwitcher, envDot, envName } from '@/components/layout/ScopeSwitcher'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sparkle } from '@/components/assistant/Sparkle'
@@ -29,19 +31,17 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Project } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { FLOOR_COLOR, bandBackground, deepColor, projectColor } from '@/lib/colors'
+import { groupAlerts } from '@/lib/alerts'
 import { FLOOR_DOCS } from '@/lib/floor'
 import { type NavGroup, activeGroup, inAdmin } from '@/lib/nav'
 import { usePaneCrumbValue, usePaneStepperValue } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
-import { useAdminSummary, useAlerts, useConsoleConfig, useDevices, useFeatureRequests, useHomeName, useMe, useOrgs, usePendingDevices, useSuperAdmin, useTeamUsage } from '@/lib/queries'
+import { useAdminSummary, useAlerts, useConsoleConfig, useDevices, useFeatureRequests, useHomeName, useMe, useOrgs, useSuperAdmin, useTeamUsage } from '@/lib/queries'
 import { setTheme, useTheme } from '@/lib/theme'
-import { cn, initials } from '@/lib/utils'
+import { MOD, cn, initials } from '@/lib/utils'
 
-// The console's navigation. On a wide screen: a rail of floating capsules down the left (calm
-// pass, 2 Dec) and, above the panel, folder tabs for the current group's pages (FolderTabs.tsx).
-// Below lg: a bar across the top and a drawer whose header is filled with the project's colour
-// (striped in one of its environments) and holds the switchers; its groups open to list pages.
+// The console's navigation. On a wide screen: the sidebar on the ground, beside the page's pane.
+// Below lg: a bar across the top, and the same sidebar in a drawer with taller rows.
 
 /** What the shell is showing: Floor itself, or a project (or one of its environments). */
 export interface Scope {
@@ -52,26 +52,14 @@ export interface Scope {
   groups: NavGroup[]
 }
 
-type Badges = Record<string, { n: number; label: string } | undefined>
-
-interface Look {
-  /** The fill behind white text: the colour, deepened as needed, striped off production. */
-  band: string
-  /** The current page: a wash of the colour, with the colour as text. */
-  active: CSSProperties
-  striped: boolean
+/** A count that needs someone, and the page in the group it's about (by label). */
+interface GroupBadge {
+  n: number
+  label: string
+  page?: string
 }
 
-function useLook({ project, root }: Scope): Look {
-  const color = project ? projectColor(root?.slug ?? project.slug, root?.color ?? project.color) : FLOOR_COLOR
-  const deep = deepColor(color)
-  const striped = !!project?.parent
-  return {
-    band: bandBackground(color, striped),
-    active: { background: `${deep}1a`, color: deep, fontWeight: 500 },
-    striped,
-  }
-}
+type Badges = Record<string, GroupBadge | undefined>
 
 /** Where this console is: from the host name, since a staging Floor looks like production. */
 function environmentLabel(): 'Local' | 'Staging' | 'Production' {
@@ -83,17 +71,20 @@ function environmentLabel(): 'Local' | 'Staging' | 'Production' {
 
 /** Counts that need someone, by group: devices waiting to join, alerts going off. */
 function useBadges(project?: Project): Badges {
-  // Floor-wide lists: super admins' (a customer's console doesn't poll them).
-  const superAdmin = useSuperAdmin() === true
-  const pending = usePendingDevices(superAdmin)
-  const alerts = useAlerts(superAdmin)
-  const waiting = (pending.data ?? []).filter((d) => !project || d.project === project.slug).length
-  const firing = (alerts.data?.active ?? []).filter(
-    (a) => a.state === 'firing' && (!project || a.labels.project === project.slug),
-  ).length
+  // In a project: its own lists, which its team may read (the fleet card polls the same devices).
+  const devices = useDevices(!!project, project?.slug)
+  const alerts = useAlerts(!!project, project?.slug)
+  const waiting = project ? (devices.data ?? []).filter((d) => d.status === 'pending' && d.project === project.slug).length : 0
+  // One per rule, as Home and Alerts group them: nine lamps in one power cut are one problem.
+  const firing = project
+    ? groupAlerts((alerts.data?.active ?? []).filter((a) => a.state === 'firing' && a.labels.project === project.slug), project.slug).length
+    : 0
   // The admin panel's: who's waiting for early access, and feedback nobody has read.
+  const superAdmin = useSuperAdmin() === true
   const { pathname } = useLocation()
   const inPanel = superAdmin && !project && inAdmin(pathname)
+  const floorAlerts = useAlerts(inPanel)
+  const going = inPanel ? (floorAlerts.data?.active ?? []).filter((a) => a.state === 'firing').length : firing
   const summary = useAdminSummary(inPanel)
   // Feedback comes from the hosted landing page's form: a self-hosted Floor has none.
   const hosted = useConsoleConfig().data?.hosted === true
@@ -101,23 +92,14 @@ function useBadges(project?: Project): Badges {
   const early = summary.data?.early_access.waiting ?? 0
   const unread = feedback.data?.new ?? 0
   return {
-    fleet: project && waiting ? { n: waiting, label: `${waiting} waiting to join` } : undefined,
-    watch: firing ? { n: firing, label: `${firing} going off` } : undefined,
+    fleet: waiting ? { n: waiting, label: `${waiting} waiting to join`, page: 'Devices' } : undefined,
+    watch: going ? { n: going, label: `${going} going off`, page: 'Alerts' } : undefined,
     early: early ? { n: early, label: `${early} waiting for early access` } : undefined,
     feedback: unread ? { n: unread, label: `${unread} new` } : undefined,
   }
 }
 
-function Badge({ badge }: { badge: { n: number; label: string } }) {
-  return (
-    <span className="rounded-full bg-warning-bg px-[7px] text-[12px] font-medium text-warning-ink">
-      {badge.n}
-      <span className="sr-only">, {badge.label}</span>
-    </span>
-  )
-}
-
-function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
+function AccountMenu({ roomy = false }: { roomy?: boolean }) {
   const { signOut } = useAuth()
   const theme = useTheme()
   const me = useMe()
@@ -132,38 +114,34 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
       : me.data?.kind === 'admin_token'
         ? { short: 'AT', name: 'Admin token', role: 'Break-glass access' }
         : { short: '', name: '…', role: '' }
-  const avatar = (
-    <span
-      aria-hidden="true"
-      className={cn(
-        'flex shrink-0 items-center justify-center rounded-full bg-active font-semibold text-ink',
-        variant === 'row' ? 'size-[22px] text-[9.5px]' : 'size-[34px] text-[13px]',
-      )}
-    >
-      {who.short || <UserIcon className="size-4" />}
-    </span>
-  )
+  // What you are here: your role in the team, or for Floor's own people, which Floor this is.
+  const teamRole = me.data?.kind === 'user' && !me.data.user.operator ? me.data.user.team_role : null
+  const badge = teamRole ? teamRole.charAt(0).toUpperCase() + teamRole.slice(1) : env === 'Production' ? 'Super admin' : env
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        {variant === 'row' ? (
-          <button
-            type="button"
-            className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md border-0 bg-transparent px-1.5 text-left hover:bg-muted"
+        <button
+          type="button"
+          className={cn(
+            'flex w-full cursor-pointer items-center gap-2.5 rounded-md border-0 bg-transparent px-1.5 text-left hover:bg-muted',
+            roomy ? 'h-11 text-[15px]' : 'h-9 text-[13.5px]',
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'flex shrink-0 items-center justify-center rounded-full bg-active font-semibold text-ink',
+              roomy ? 'size-7 text-[11px]' : 'size-[22px] text-[9.5px]',
+            )}
           >
-            {avatar}
-            <span className="min-w-0 flex-1 truncate text-[13.5px] text-foreground">{who.name}</span>
-            <span className="shrink-0 text-[11.5px] text-faint">{env}</span>
-            <span className="sr-only">, your account</span>
-          </button>
-        ) : (
-          <button type="button" className="flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0">
-            {avatar}
-            <span className="sr-only">Your account</span>
-          </button>
-        )}
+            {who.short || <UserIcon className="size-4" />}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-foreground">{who.name}</span>
+          <span className="shrink-0 text-[11.5px] text-faint">{badge}</span>
+          <span className="sr-only">, your account</span>
+        </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side={variant === 'row' ? 'top' : 'right'} align={variant === 'row' ? 'start' : 'end'} className="min-w-60">
+      <DropdownMenuContent side="top" align="start" className="min-w-60">
         <div className="flex flex-col gap-0.5 px-2.5 py-2">
           <span className="text-[15px] font-medium text-heading">{who.name}</span>
           <span className="text-[13px] text-muted-foreground">
@@ -205,234 +183,15 @@ function AccountMenu({ variant }: { variant: 'row' | 'icon' }) {
   )
 }
 
-/** The coloured block at the top: Floor's mark, the scope switcher and the environment chip. */
-function ScopeHeader({
-  scope,
-  look,
-  close,
-}: {
-  scope: Scope
-  look: Look
-  close: { label: string; onClick: () => void }
-}) {
-  const home = useHomeName()
-  const { project, root, environments } = scope
-  const top = root ?? project
-  const prod = !project || project.environment === 'production'
-  return (
-    <div className="flex shrink-0 flex-col gap-2.5 rounded-2xl p-3 text-white" style={{ background: look.band }}>
-      <div className="flex items-center gap-2">
-        <Link to={paths.home} className="flex items-center rounded-md py-1 no-underline">
-          <FloorLogo height={20} tone={top ? 'white' : 'dark'} />
-        </Link>
-        <span className="flex-1" />
-        <button
-          type="button"
-          onClick={close.onClick}
-          className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-white/15 text-white hover:bg-white/25"
-        >
-          <XIcon className="size-4" aria-hidden="true" />
-          <span className="sr-only">{close.label}</span>
-        </button>
-      </div>
-      <ScopeSwitcher
-        project={top}
-        trigger={
-          <button
-            type="button"
-            className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent p-0.5 text-left text-white"
-          >
-            <span className="flex min-w-0 flex-1 flex-col leading-tight">
-              <span className="text-[12px] font-medium text-white/85">{top ? 'Project' : "You're in"}</span>
-              <span className="truncate text-[17px] font-medium">{top ? top.name : home}</span>
-            </span>
-            <ChevronsUpDownIcon className="size-4 shrink-0" aria-hidden="true" />
-            <span className="sr-only">, switch</span>
-          </button>
-        }
-      />
-      {project && root ? (
-        <EnvSwitcher
-          project={project}
-          root={root}
-          environments={environments}
-          trigger={
-            <button
-              type="button"
-              className={cn(
-                'flex h-[30px] cursor-pointer items-center gap-[7px] self-start rounded-full border-0 px-2.5 text-[13px] font-medium',
-                prod ? 'bg-white/20 text-white' : 'bg-warning-bg text-warning-ink',
-              )}
-            >
-              <span aria-hidden="true" className="size-2 rounded-full" style={{ background: envDot(project.environment) }} />
-              <span className="sr-only">Environment: </span>
-              {envName(project.environment)}
-              <ChevronDownIcon className="size-3.5" aria-hidden="true" />
-              <span className="sr-only">, switch</span>
-            </button>
-          }
-        />
-      ) : null}
-    </div>
-  )
-}
-
-const row =
-  'flex min-h-[34px] items-center gap-2.5 rounded-md px-2.5 text-[14px] text-foreground no-underline hover:bg-muted hover:text-ink'
-
-/** The groups, each opening to list its pages; the one you're in starts open. */
-function GroupList({
-  scope,
-  look,
-  badges,
-  onNavigate,
-}: {
-  scope: Scope
-  look: Look
-  badges: Badges
-  onNavigate?: () => void
-}) {
-  const home = useHomeName()
-  const { pathname } = useLocation()
-  const current = activeGroup(scope.groups, pathname)
-  const [opened, setOpened] = useState<Record<string, boolean>>({})
-  // Arriving in a group (from search, a link…) opens it, even if it was closed by hand.
-  const [seen, setSeen] = useState(current?.id)
-  if (current?.id !== seen) {
-    setSeen(current?.id)
-    if (current && current.id in opened) {
-      const { [current.id]: _, ...rest } = opened
-      setOpened(rest)
-    }
-  }
-
-  return (
-    <ScrollArea className="min-h-0 flex-1">
-      <nav aria-label={scope.project ? scope.project.name : home} className="flex flex-col gap-px pt-2.5">
-        {scope.groups.map((g) => {
-          const Icon = g.icon
-          const on = g === current
-          const badge = badges[g.id]
-          if (g.items.length === 1) {
-            return (
-              <Link
-                key={g.id}
-                to={g.items[0].to}
-                onClick={onNavigate}
-                aria-current={on ? 'page' : undefined}
-                className={row}
-                style={on ? look.active : undefined}
-              >
-                <Icon className="size-[18px] shrink-0" aria-hidden="true" />
-                <span className="flex-1">{g.label}</span>
-                {badge ? <Badge badge={badge} /> : null}
-              </Link>
-            )
-          }
-          const open = opened[g.id] ?? on
-          return (
-            <div key={g.id} className="flex flex-col">
-              <button
-                type="button"
-                aria-expanded={open}
-                onClick={() => setOpened((o) => ({ ...o, [g.id]: !open }))}
-                className={cn(row, 'w-full cursor-pointer border-0 bg-transparent text-left', on && 'font-medium text-ink')}
-              >
-                <Icon className="size-[18px] shrink-0" aria-hidden="true" />
-                <span className="flex-1">{g.label}</span>
-                {badge ? <Badge badge={badge} /> : null}
-                <ChevronRightIcon
-                  className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
-                  aria-hidden="true"
-                />
-              </button>
-              {open ? (
-                <div className="mt-px mb-1.5 ml-[18px] flex flex-col gap-px border-l-2 border-divider pl-2.5">
-                  {g.items.map((it) => (
-                    <NavLink
-                      key={it.to}
-                      to={it.to}
-                      end={it.end}
-                      onClick={onNavigate}
-                      className="flex min-h-8 items-center rounded-[9px] px-2.5 text-[14.5px] font-medium text-foreground no-underline hover:bg-muted hover:text-ink"
-                      style={({ isActive }) => (isActive ? look.active : undefined)}
-                    >
-                      {it.label}
-                    </NavLink>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          )
-        })}
-      </nav>
-    </ScrollArea>
-  )
-}
-
 /** Floor's docs, on Floor's own site, in a new tab. */
 const DOCS = FLOOR_DOCS
-
-function DocsRow() {
-  return (
-    <a href={DOCS} target="_blank" rel="noopener" className={row}>
-      <BookOpenIcon className="size-[18px] shrink-0" aria-hidden="true" />
-      <span className="flex-1">Docs</span>
-      <ArrowUpRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="sr-only">, opens in a new tab</span>
-    </a>
-  )
-}
-
-function SearchField({ onSearch }: { onSearch: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onSearch}
-      className="flex h-10 cursor-pointer items-center gap-2.5 rounded-[10px] border border-border bg-background pr-2.5 pl-3 text-[14px] font-medium text-muted-foreground hover:border-input hover:text-ink"
-    >
-      <SearchIcon className="size-4 shrink-0" aria-hidden="true" />
-      <span className="flex-1 text-left">Search</span>
-      <kbd className="rounded-md border border-border bg-card px-1.5 font-sans text-[12px] font-medium text-subtle">Ctrl K</kbd>
-    </button>
-  )
-}
-
-/** The open sidebar's contents, shared by the wide screen and the drawer. */
-function OpenMenu({
-  scope,
-  look,
-  close,
-  onSearch,
-  onNavigate,
-}: {
-  scope: Scope
-  look: Look
-  close: { label: string; onClick: () => void }
-  onSearch: () => void
-  onNavigate?: () => void
-}) {
-  const badges = useBadges(scope.project)
-  return (
-    <>
-      <ScopeHeader scope={scope} look={look} close={close} />
-      <GroupList scope={scope} look={look} badges={badges} onNavigate={onNavigate} />
-      <div className="mt-2 flex shrink-0 flex-col gap-1.5 border-t border-divider pt-2.5">
-        <DocsRow />
-        <SearchField onSearch={onSearch} />
-        <AccountMenu variant="row" />
-      </div>
-    </>
-  )
-}
 
 /** A row in the sidebar: 28px, quiet until hovered; the current one is raised. */
 const navRow =
   'flex h-[30px] min-w-0 items-center gap-2.5 rounded-[7px] px-2 text-[13.5px] text-subtle no-underline transition-colors hover:bg-muted hover:text-ink'
 const navRowOn = 'bg-active font-medium text-ink hover:bg-active'
-
-/** The modifier for shortcuts: ⌘ on a Mac, Ctrl elsewhere. */
-const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+/** The same row in the drawer, where a finger presses it. */
+const navRowRoomy = 'h-10 gap-3 px-2.5 text-[15px]'
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
@@ -442,7 +201,17 @@ function Kbd({ children }: { children: React.ReactNode }) {
   )
 }
 
-function NavCount({ badge }: { badge: { n: number; label: string } }) {
+/** A shortcut's keys, at the end of the row it belongs to. */
+function Keys({ k }: { k: string }) {
+  return (
+    <span aria-hidden="true" className="flex gap-[3px]">
+      <Kbd>{MOD}</Kbd>
+      <Kbd>{k}</Kbd>
+    </span>
+  )
+}
+
+function NavCount({ badge }: { badge: GroupBadge }) {
   return (
     <span className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--warning)_14%,transparent)] px-[5px] text-[11px] font-medium text-warning tabular-nums">
       {badge.n}
@@ -453,12 +222,15 @@ function NavCount({ badge }: { badge: { n: number; label: string } }) {
 
 /**
  * The groups as a tree: a group with one page is a row; a group with more opens to list them,
- * indented. The group you're in starts open; the chevron opens or closes any other.
+ * indented. The group you're in starts open; the chevron opens or closes any other. A closed
+ * group shows its count; an open one shows it on the page it's about.
  */
-function NavTree({ scope, badges }: { scope: Scope; badges: Badges }) {
+function NavTree({ scope, badges, roomy = false }: { scope: Scope; badges: Badges; roomy?: boolean }) {
   const { pathname } = useLocation()
   const current = activeGroup(scope.groups, pathname)
   const [opened, setOpened] = useState<Record<string, boolean>>({})
+  const size = roomy && navRowRoomy
+  const icon = cn('shrink-0', roomy ? 'size-[18px]' : 'size-[15px]')
   return (
     <nav aria-label={scope.project ? scope.project.name : 'Floor'} className="flex flex-col gap-px">
       {scope.groups.map((g) => {
@@ -473,44 +245,66 @@ function NavTree({ scope, badges }: { scope: Scope; badges: Badges }) {
         if (g.items.length === 1) {
           return [
             heading,
-            <Link key={g.id} to={g.items[0].to} aria-current={on ? 'page' : undefined} className={cn(navRow, on && navRowOn)}>
-              <Icon className={cn('size-[15px] shrink-0', on ? 'text-brand' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
+            <Link key={g.id} to={g.items[0].to} aria-current={on ? 'page' : undefined} className={cn(navRow, size, on && navRowOn)}>
+              <Icon className={cn(icon, on ? 'text-brand' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">{g.label}</span>
               {badge ? <NavCount badge={badge} /> : null}
             </Link>,
           ]
         }
         const open = opened[g.id] ?? on
+        const about = Math.max(0, g.items.findIndex((it) => it.label === badge?.page))
+        const toggle = () => setOpened((o) => ({ ...o, [g.id]: !open }))
         return (
           <div key={g.id} className="flex flex-col gap-px">
             <div className="group/row relative flex">
-              <Link to={g.items[0].to} className={cn(navRow, 'flex-1 pr-7', on && 'text-ink')}>
-                <Icon className={cn('size-[15px] shrink-0', on ? 'text-brand' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
-                <span className="truncate">{g.label}</span>
-                {badge && !open ? <NavCount badge={badge} /> : null}
-              </Link>
-              <button
-                type="button"
-                aria-expanded={open}
-                onClick={() => setOpened((o) => ({ ...o, [g.id]: !open }))}
-                className="absolute top-0.5 right-0.5 flex size-6 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent p-0 text-faint opacity-0 transition-opacity group-hover/row:opacity-100 hover:bg-active hover:text-ink focus-visible:opacity-100 aria-expanded:opacity-100"
-              >
-                <ChevronRightIcon className={cn('size-3.5 transition-transform duration-150', open && 'rotate-90')} aria-hidden="true" />
-                <span className="sr-only">{open ? `Close ${g.label}` : `Open ${g.label}`}</span>
-              </button>
+              {roomy ? (
+                // In the drawer a group's row opens it: its pages are one more press, not a page away.
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={toggle}
+                  className={cn(navRow, size, 'flex-1 cursor-pointer border-0 bg-transparent pr-9 text-left', on && 'text-ink')}
+                >
+                  <Icon className={cn(icon, on ? 'text-brand' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">{g.label}</span>
+                  {badge && !open ? <NavCount badge={badge} /> : null}
+                  <ChevronRightIcon
+                    className={cn('absolute right-3 size-4 text-faint transition-transform duration-150', open && 'rotate-90')}
+                    aria-hidden="true"
+                  />
+                </button>
+              ) : (
+                <>
+                  <Link to={g.items[0].to} className={cn(navRow, 'flex-1 pr-8', on && 'text-ink')}>
+                    <Icon className={cn(icon, on ? 'text-brand' : 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
+                    <span className="truncate">{g.label}</span>
+                    {badge && !open ? <NavCount badge={badge} /> : null}
+                  </Link>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={toggle}
+                    className="absolute top-[3px] right-[3px] flex size-6 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent p-0 text-faint transition-colors hover:bg-active hover:text-ink"
+                  >
+                    <ChevronRightIcon className={cn('size-3.5 transition-transform duration-150', open && 'rotate-90')} aria-hidden="true" />
+                    <span className="sr-only">{open ? `Close ${g.label}` : `Open ${g.label}`}</span>
+                  </button>
+                </>
+              )}
             </div>
             {open ? (
               <div className="relative flex flex-col gap-px">
-                <span aria-hidden="true" className="absolute top-1 bottom-1 left-[15px] w-px bg-divider" />
+                <span aria-hidden="true" className={cn('absolute top-1 bottom-1 w-px bg-divider', roomy ? 'left-[19px]' : 'left-[15px]')} />
                 {g.items.map((it, k) => (
                   <NavLink
                     key={it.to}
                     to={it.to}
                     end={it.end}
-                    className={({ isActive }) => cn(navRow, 'pl-[33px]', isActive && navRowOn)}
+                    className={({ isActive }) => cn(navRow, size, roomy ? 'pl-10' : 'pl-[33px]', isActive && navRowOn)}
                   >
                     <span className="truncate">{it.label}</span>
-                    {badge && k === 0 ? <NavCount badge={badge} /> : null}
+                    {badge && k === about ? <NavCount badge={badge} /> : null}
                   </NavLink>
                 ))}
               </div>
@@ -614,17 +408,20 @@ function TeamButton({ scope }: { scope: Scope }) {
 }
 
 /** The project in the pane's top bar: its tile and name; it opens the project switcher. */
-export function ProjectPill({ project }: { project: Project }) {
+export function ProjectPill({ project, wide = false }: { project: Project; wide?: boolean }) {
   return (
     <ScopeSwitcher
       project={project}
       trigger={
         <button
           type="button"
-          className="-ml-1.5 flex h-[30px] min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-active pr-2 pl-1.5 text-[13.5px] font-medium text-ink transition-colors hover:border-[color-mix(in_oklab,var(--ink)_16%,transparent)]"
+          className={cn(
+            'flex min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-active pr-2 pl-1.5 font-medium text-ink transition-colors hover:border-[color-mix(in_oklab,var(--ink)_16%,transparent)]',
+            wide ? 'h-10 w-full text-left text-[15px]' : '-ml-1.5 h-[30px] shrink-0 text-[13.5px]',
+          )}
         >
           <ProjectDot slug={project.slug} color={project.color} size={18} square />
-          <span className="truncate">{project.name}</span>
+          <span className={cn('truncate', wide && 'flex-1')}>{project.name}</span>
           <ChevronsUpDownIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
           <span className="sr-only">, switch project</span>
         </button>
@@ -715,23 +512,30 @@ function EnvCard({ scope }: { scope: Scope }) {
 }
 
 /**
- * The sidebar on a wide screen (Graphite, round 3): it sits on the ground, beside the page's
- * pane. The project switcher and search at the top, the groups as a tree, and at the foot the
- * environment, the assistant, docs and your account.
+ * What the sidebar holds, on a wide screen and in the drawer: the team and search at the top, the
+ * groups as a tree, and at the foot the assistant, docs, the environment and your account.
  */
-export function SideNav({
+function NavBody({
   scope,
   onSearch,
   assistant,
+  roomy = false,
+  close,
 }: {
   scope: Scope
   onSearch: () => void
   /** The assistant's column (or sheet): whether it shows, and the button that shows or folds it. */
   assistant?: { open: boolean; toggle: () => void }
+  /** The drawer's: taller rows, the project switcher (the pane header has it otherwise). */
+  roomy?: boolean
+  close?: React.ReactNode
 }) {
   const badges = useBadges(scope.project)
+  const top = scope.root ?? scope.project
+  const size = roomy && navRowRoomy
+  const icon = cn('shrink-0', roomy ? 'size-[18px]' : 'size-[15px]')
   return (
-    <aside className="flex w-[236px] shrink-0 flex-col gap-1">
+    <>
       <div className="flex h-11 shrink-0 items-center gap-1 pr-1 pl-2.5">
         <Link to={paths.home} title="Floor, all projects" className="flex size-7 shrink-0 items-center justify-center rounded-md no-underline">
           <FloorMark size={18} />
@@ -740,39 +544,45 @@ export function SideNav({
           /
         </span>
         <TeamButton scope={scope} />
+        {close}
       </div>
+      {roomy && top ? (
+        <div className="mx-2 mb-2 flex shrink-0">
+          <ProjectPill project={top} wide />
+        </div>
+      ) : null}
       <button
         type="button"
         onClick={onSearch}
-        className="mx-2 mb-2 flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-[color-mix(in_oklab,var(--brand)_28%,transparent)] bg-[color-mix(in_oklab,var(--brand)_6%,transparent)] pr-[7px] pl-2.5 text-[13px] text-subtle transition-colors hover:border-[color-mix(in_oklab,var(--brand)_45%,transparent)] hover:text-ink"
+        className={cn(
+          'mx-2 mb-2 flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-[color-mix(in_oklab,var(--brand)_28%,transparent)] bg-[color-mix(in_oklab,var(--brand)_6%,transparent)] pr-[7px] pl-2.5 text-subtle transition-colors hover:border-[color-mix(in_oklab,var(--brand)_45%,transparent)] hover:text-ink',
+          roomy ? 'h-10 text-[15px]' : 'h-8 text-[13px]',
+        )}
       >
         <SearchIcon className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="flex-1 text-left">Search or run…</span>
-        <span aria-hidden="true" className="flex gap-[3px]">
-          <Kbd>{MOD}</Kbd>
-          <Kbd>K</Kbd>
-        </span>
+        {roomy ? null : <Keys k="K" />}
       </button>
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col px-1">
-          <NavTree scope={scope} badges={badges} />
+          <NavTree scope={scope} badges={badges} roomy={roomy} />
         </div>
       </ScrollArea>
-      <div className="flex flex-col gap-px px-1">
+      <div className="flex flex-col gap-px px-1 pt-1">
         {assistant ? (
           <button
             type="button"
             onClick={assistant.toggle}
             aria-pressed={assistant.open}
-            className={cn(navRow, 'w-full cursor-pointer border-0 bg-transparent text-left', assistant.open && 'text-ink')}
+            className={cn(navRow, size, 'w-full cursor-pointer border-0 bg-transparent text-left', assistant.open && 'text-ink')}
           >
-            <Sparkle className="size-[15px] shrink-0" />
+            <Sparkle className={icon} />
             <span className="flex-1">Ask Floor</span>
-            <span className="text-[11.5px] text-faint">{assistant.open ? 'Open' : ''}</span>
+            {roomy ? null : <Keys k="J" />}
           </button>
         ) : null}
-        <a href={DOCS} target="_blank" rel="noopener" className={navRow}>
-          <BookOpenIcon className="size-[15px] shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+        <a href={DOCS} target="_blank" rel="noopener" className={cn(navRow, size)}>
+          <BookOpenIcon className={cn(icon, 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
           <span className="flex-1">Docs</span>
           <ArrowUpRightIcon className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
           <span className="sr-only">, opens in a new tab</span>
@@ -780,8 +590,17 @@ export function SideNav({
         <div className="mt-2 mb-1">
           <EnvCard scope={scope} />
         </div>
-        <AccountMenu variant="row" />
+        <AccountMenu roomy={roomy} />
       </div>
+    </>
+  )
+}
+
+/** The sidebar on a wide screen (Graphite, round 3): it sits on the ground, beside the page's pane. */
+export function SideNav(props: { scope: Scope; onSearch: () => void; assistant?: { open: boolean; toggle: () => void } }) {
+  return (
+    <aside className="flex w-[236px] shrink-0 flex-col gap-1">
+      <NavBody {...props} />
     </aside>
   )
 }
@@ -868,95 +687,111 @@ export function PaneHeader({
   )
 }
 
-/** Below lg: a bar in the project's colour, and the sidebar as a drawer from the left. */
+const barButton =
+  'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-ink no-underline hover:bg-active'
+
+/**
+ * Below lg: a bar with the page's name over the project's, and the sidebar in a drawer from the
+ * left. One thing's own page (a device, a deploy) gets a way back to its list instead.
+ */
 export function MobileBar({
   scope,
+  page,
   onSearch,
-  onAssistant,
+  assistant,
 }: {
   scope: Scope
+  /** The page you're on: its name, and where it is, for the way back to it. */
+  page?: { label: string; to: string }
   onSearch: () => void
-  onAssistant?: () => void
+  assistant?: { open: boolean; toggle: () => void }
 }) {
   const home = useHomeName()
-  const look = useLook(scope)
+  const leaf = usePaneCrumbValue()
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const { project, root } = scope
-  const current = activeGroup(scope.groups, pathname)
+  const top = root ?? project
   // Any navigation, from a link in the drawer or its switchers, closes it.
   const [at, setAt] = useState(pathname)
   if (at !== pathname) {
     setAt(pathname)
     setOpen(false)
   }
-  const where = [project ? envName(project.environment) : null, current?.label].filter(Boolean).join(' · ')
+  const env = project && project.environment !== 'production' ? envName(project.environment) : null
+  const isHome = !!top && page?.label === 'Home'
+  const title = leaf ?? (isHome ? top.name : (page?.label ?? top?.name ?? home))
+  const under = [leaf ? page?.label : isHome ? 'Home' : (top?.name ?? home), env].filter(Boolean).join(' · ')
   return (
     <header className="sticky top-0 z-30 flex min-h-16 items-center gap-2.5 border-b border-border bg-capsule px-3 py-2.5 backdrop-blur-md">
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger
-          render={
-            <button
-              ref={button}
-              type="button"
-              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-ink hover:bg-active"
-            />
-          }
-        >
+        <DialogTrigger render={<button ref={button} type="button" className={barButton} />}>
           <MenuIcon className="size-[18px]" aria-hidden="true" />
           <span className="sr-only">Menu</span>
         </DialogTrigger>
-        <DialogBackdrop className="fixed inset-0 z-40 bg-navy/45 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards" />
+        <DialogBackdrop className="fixed inset-0 z-40 bg-black/55 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards" />
         <DialogContent
           id="main-menu"
           aria-describedby={undefined}
           finalFocus={() => button.current}
-          className="fixed inset-y-0 left-0 z-50 m-0 flex h-full max-h-none w-[300px] max-w-[85vw] flex-col border-0 bg-card px-2.5 pt-2.5 pb-3 shadow-xl outline-none data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left data-closed:fill-mode-forwards"
+          className="fixed inset-y-0 left-0 z-50 m-0 flex h-full max-h-none w-[320px] max-w-[88vw] flex-col gap-1 border-0 border-r border-border bg-background p-2 pb-3 shadow-xl outline-none data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left data-closed:fill-mode-forwards"
         >
           <DialogTitle className="sr-only">Menu</DialogTitle>
-          <OpenMenu
+          <NavBody
             scope={scope}
-            look={look}
-            close={{ label: 'Close the menu', onClick: () => setOpen(false) }}
+            roomy
             onSearch={() => {
               setOpen(false)
               onSearch()
             }}
-            onNavigate={() => setOpen(false)}
+            assistant={
+              assistant && {
+                open: assistant.open,
+                toggle: () => {
+                  setOpen(false)
+                  assistant.toggle()
+                },
+              }
+            }
+            close={
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-muted-foreground hover:bg-active hover:text-ink"
+              >
+                <XIcon className="size-[18px]" aria-hidden="true" />
+                <span className="sr-only">Close the menu</span>
+              </button>
+            }
           />
         </DialogContent>
       </Dialog>
-      {root ?? project ? (
-        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full text-[13px] font-medium text-white uppercase" style={{ background: look.band }}>
-          {(root ?? project)?.slug.slice(0, 2)}
-        </span>
+      {leaf && page ? (
+        <Link to={page.to} className={barButton}>
+          <ArrowLeftIcon className="size-[18px]" aria-hidden="true" />
+          <span className="sr-only">Back to {page.label}</span>
+        </Link>
+      ) : top ? (
+        <ProjectDot slug={top.slug} color={top.color} size={40} square />
       ) : (
-        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-card">
-          <FloorMark size={22} />
+        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
+          <FloorMark size={20} />
         </span>
       )}
       <div className="flex min-w-0 flex-1 flex-col leading-tight">
-        <span className="truncate text-[15px] font-medium text-heading">{(root ?? project)?.name ?? home}</span>
-        {where ? <span className="truncate text-[13px] text-muted-foreground">{where}</span> : null}
+        <span className="truncate text-[15px] font-medium text-heading">{title}</span>
+        <span className={cn('truncate text-[13px]', env ? 'text-warning-ink' : 'text-muted-foreground')}>{under}</span>
       </div>
-      {onAssistant ? (
-        <button
-          type="button"
-          onClick={onAssistant}
-          className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-ink hover:bg-active"
-        >
+      {assistant ? (
+        <button type="button" onClick={assistant.toggle} aria-pressed={assistant.open} className={barButton}>
           <Sparkle className="size-[18px]" />
-          <span className="sr-only">Assistant</span>
+          <span className="sr-only">Ask Floor</span>
         </button>
       ) : null}
-      <button
-        type="button"
-        onClick={onSearch}
-        className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-ink hover:bg-active"
-      >
+      <button type="button" onClick={onSearch} className={barButton}>
         <SearchIcon className="size-[18px]" aria-hidden="true" />
-        <span className="sr-only">Search (Ctrl K)</span>
+        <span className="sr-only">Search</span>
       </button>
     </header>
   )

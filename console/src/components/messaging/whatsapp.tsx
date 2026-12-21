@@ -103,7 +103,7 @@ function WebhookCard({ n }: { n: WhatsappNumber }) {
           </CardDescription>
         </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 px-5 py-5">
+      <CardContent className="flex flex-col gap-4 px-4 py-5">
         <div className="flex flex-col gap-1.5">
           <span className="text-[14px] font-medium text-heading">Callback URL</span>
           <CopyBlock text={n.webhook_url} label="callback URL" />
@@ -147,7 +147,7 @@ function StatusCard({ slug, p, n }: { slug: string; p: MessageProvider; n: Whats
           {check.isPending ? 'Checking…' : 'Check with Meta'}
         </Button>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 px-5 py-5">
+      <CardContent className="flex flex-col gap-4 px-4 py-5">
         {check.error ? <Alert tone="danger">{errorMessage(check.error)}</Alert> : null}
         <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-2">
           <Stat label="Sent, 7 days" value={n.sent_7d.toLocaleString('en-US')} />

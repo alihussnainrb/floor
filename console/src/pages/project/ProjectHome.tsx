@@ -1,7 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { envName } from '@/components/layout/ScopeSwitcher'
 import {
+  BatteryLowIcon,
   BellIcon,
+  CheckIcon,
+  CpuIcon,
+  DatabaseIcon,
   MapIcon,
   MessageSquareIcon,
   PauseIcon,
@@ -22,8 +26,10 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { ProjectDot } from '@/components/layout/ScopeSwitcher'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Stat, Stats } from '@/components/ui/stats'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { type Device, type Release, api, errorMessage } from '@/lib/api'
+import { OFFLINE_RULE, groupAlerts } from '@/lib/alerts'
 import { projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
 import {
@@ -43,49 +49,6 @@ import {
 import { useScopedProject } from '@/lib/scope'
 import { cn, formatAgo, formatBytes, formatDate, formatDateTime, formatTime } from '@/lib/utils'
 
-/** One cell of the stats strip: a label, a number and its unit, and a line under it. */
-function Stat({
-  to,
-  label,
-  value,
-  unit,
-  foot,
-  footTone = 'muted',
-}: {
-  to: string
-  label: string
-  value: React.ReactNode
-  unit?: string
-  foot?: React.ReactNode
-  footTone?: 'muted' | 'warning' | 'success' | 'danger'
-}) {
-  return (
-    <Link
-      to={to}
-      className="group flex min-w-0 flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 text-foreground no-underline transition-colors hover:bg-[color-mix(in_oklab,var(--ink)_2.5%,transparent)] [&:not(:last-child)]:border-r"
-    >
-      <span className="text-[12.5px] text-muted-foreground">{label}</span>
-      <span className="flex items-baseline gap-1.5">
-        <span className="text-[22px] leading-none font-semibold tracking-[-0.02em] text-ink tabular-nums">{value}</span>
-        {unit ? <span className="text-[12.5px] text-faint">{unit}</span> : null}
-      </span>
-      {foot ? (
-        <span
-          className={cn(
-            'truncate text-[12px]',
-            footTone === 'warning' && 'text-warning',
-            footTone === 'success' && 'text-success',
-            footTone === 'danger' && 'text-destructive',
-            footTone === 'muted' && 'text-faint',
-          )}
-        >
-          {foot}
-        </span>
-      ) : null}
-    </Link>
-  )
-}
-
 /**
  * The fleet at a glance: a tile per device (online, waiting to join, offline), with a legend whose
  * counts are the same devices the tiles show.
@@ -95,7 +58,12 @@ function FleetStrip({ slug, devices }: { slug: string; devices: Device[] }) {
   const waiting = devices.filter((d) => d.status === 'pending')
   const offline = devices.filter((d) => d.status === 'active' && !d.online)
   // Waiting first: they need someone. Then offline, then online.
-  const shown = [...waiting, ...offline, ...online].slice(0, 12)
+  // Two rows: a few of each, so a big batch of one kind doesn't hide the others. The last tile
+  // links to the rest.
+  const room = devices.length > 12 ? 11 : 12
+  const w = Math.min(waiting.length, Math.max(3, room - offline.length - online.length))
+  const o = Math.min(offline.length, Math.max(3, room - w - online.length))
+  const shown = [...waiting.slice(0, w), ...offline.slice(0, o), ...online.slice(0, room - w - o)]
   const more = devices.length - shown.length
   return (
     <section aria-labelledby="ph-fleet" className="flex flex-col gap-2.5">
@@ -168,7 +136,7 @@ function FleetStrip({ slug, devices }: { slug: string; devices: Device[] }) {
 function Prop({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex min-h-8 items-center gap-3">
-      <span className="w-[104px] shrink-0 text-muted-foreground">{label}</span>
+      <span className="w-[92px] shrink-0 text-muted-foreground">{label}</span>
       <span className="min-w-0 truncate text-foreground">{children}</span>
     </div>
   )
@@ -219,12 +187,93 @@ function NeedsYou({ needs, slug }: { needs: Need[]; slug: string }) {
                 <Icon className="size-4" />
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-heading">{n.text}</span>
+                <span className="text-heading max-sm:line-clamp-2 sm:truncate">{n.text}</span>
                 {n.sub ? <span className="truncate text-[12.5px] text-muted-foreground">{n.sub}</span> : null}
               </span>
               <Button asChild size="sm" variant="secondary">
                 <Link to={n.to} className="no-underline">
                   {n.action}
+                </Link>
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+    </Card>
+  )
+}
+
+/**
+ * A new project's first things to do, in place of numbers that would all be zero. Each says what
+ * it gives you and has the one button that starts it; it goes once anything is in the project.
+ */
+function SetUp({ slug, name, repo, provider }: { slug: string; name: string; repo?: string; provider?: string }) {
+  const steps: { key: string; icon: LucideIcon; title: string; text: React.ReactNode; to: string; action: string; done?: string }[] = [
+    {
+      key: 'devices',
+      icon: CpuIcon,
+      title: 'Add your first device',
+      text: (
+        <>
+          Make a claim code for it, or try a pretend one: <span className="font-mono text-[12.5px] text-subtle">floor devices simulate {slug}</span>
+        </>
+      ),
+      to: `${paths.devices(slug)}?add=1`,
+      action: 'Add devices',
+    },
+    {
+      key: 'repo',
+      icon: RocketIcon,
+      title: 'Deploy from GitHub',
+      text: 'Each push to the branch you pick builds your backend, sites and apps, and puts them live.',
+      to: paths.projectSettings(slug),
+      action: 'Link a repository',
+      done: repo,
+    },
+    {
+      key: 'data',
+      icon: DatabaseIcon,
+      title: 'Make a database',
+      text: 'Postgres and a cache of its own, with a SQL editor. Your backend gets their addresses by itself.',
+      to: paths.database(slug),
+      action: 'Open Data',
+    },
+    {
+      key: 'messages',
+      icon: MessageSquareIcon,
+      title: 'Send email, SMS or WhatsApp',
+      text: 'Connect a provider you already pay for; sign-in codes and alerts go out through it too.',
+      to: paths.providers(slug),
+      action: 'Add a provider',
+      done: provider,
+    },
+  ]
+  return (
+    <Card aria-labelledby="ph-setup" className="overflow-hidden">
+      <div className="border-b border-divider px-4 py-3">
+        <h2 id="ph-setup" className="m-0 text-[14px] font-medium text-heading">
+          Set up {name}
+        </h2>
+        <p className="m-0 text-[13px] text-muted-foreground">Start with whichever you need. None of them has to come first.</p>
+      </div>
+      <ul className="m-0 list-none p-0">
+        {steps.map((s) => {
+          const Icon = s.done ? CheckIcon : s.icon
+          return (
+            <li key={s.key} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 border-divider px-4 py-3.5 [&:not(:last-child)]:border-b">
+              <span
+                aria-hidden="true"
+                className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', s.done ? 'bg-success-bg text-success' : 'bg-muted text-muted-foreground')}
+              >
+                <Icon className="size-4" />
+              </span>
+              <span className="flex min-w-0 flex-[1_1_240px] flex-col">
+                <span className="text-heading">{s.title}</span>
+                <span className="text-[13px] text-muted-foreground">{s.done ?? s.text}</span>
+              </span>
+              <Button asChild size="sm" variant="secondary" className="max-sm:ml-11">
+                <Link to={s.to} className="no-underline">
+                  {s.done ? 'Change' : s.action}
                 </Link>
               </Button>
             </li>
@@ -404,6 +453,27 @@ const toneColor: Record<Happening['tone'], string> = {
   project: '',
 }
 
+/** How many deploys the list asks for (lib/queries): from there on the count is "or more". */
+const DEPLOYS_LISTED = 300
+
+/** Things that happened within ten minutes of each other, newest first, as one happening. */
+function together<T>(xs: T[], at: (x: T) => string): T[][] {
+  const sorted = [...xs].sort((a, b) => at(b).localeCompare(at(a)))
+  const out: T[][] = []
+  for (const x of sorted) {
+    const last = out.at(-1)
+    if (last && Date.parse(at(last[0])) - Date.parse(at(x)) < 600_000) last.push(x)
+    else out.push([x])
+  }
+  return out
+}
+
+/** `SL-LT-1873, SL-LT-1880 and 5 more`. */
+function listed(names: string[]) {
+  if (names.length > 3) return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
+  return names.join(', ').replace(/, ([^,]*)$/, ' and $1')
+}
+
 /** A project's home: what's live, what just happened, and what needs someone. */
 export function ProjectHome() {
   const { project, root, slug = '' } = useScopedProject()
@@ -414,7 +484,9 @@ export function ProjectHome() {
   const messaging = useMessaging(slug)
   const deploys = useDeployments(on, slug)
   const releases = useReleases(on, slug)
-  const messages = useMessages('', slug, on)
+  // Only the ones that failed: the counts come from the log's own totals.
+  const messages = useMessages('failed', slug, on)
+  const stats = useMessageStats(slug)
   const alerts = useAlerts(on, slug)
   const repos = useRepos(on, slug)
   const color = projectColor(slug, project?.color)
@@ -441,8 +513,10 @@ export function ProjectHome() {
   const providers = messaging.data?.providers ?? []
   const troubled = providers.filter((p) => p.role !== 'off' && p.check_error)
   const channels = (['email', 'sms', 'whatsapp', 'push'] as const).filter((c) => providers.some((p) => p.channel === c && p.role !== 'off'))
-  const [today] = useState(() => new Date().toDateString())
-  const sentToday = mine.messages.filter((m) => m.direction === 'out' && new Date(m.created_at).toDateString() === today)
+  // Where each device is, so a group of alerts can say "in Clifton" when they all are.
+  const places = new Map(mine.devices.map((d) => [d.hardware_id, site(d)]))
+  // Devices that dropped show once, from the device list: their alerts would say it again.
+  const alertGroups = groupAlerts(mine.alerts, slug, (id) => places.get(id)).filter((g) => g.rule !== OFFLINE_RULE)
 
   const happenings = useMemo<Happening[]>(() => {
     const out: Happening[] = []
@@ -460,28 +534,34 @@ export function ProjectHome() {
         })
       }
     }
-    for (const d of pending) {
-      out.push({ at: d.claimed_at, tone: 'wait', text: <>A new device asked to join: <span className="font-mono text-[13px]">{d.hardware_id}</span></>, to: paths.device(slug, d.id) })
-    }
-    for (const d of offline) {
-      if (d.last_seen_at) out.push({ at: d.last_seen_at, tone: 'off', text: `${d.name || d.hardware_id} went offline`, to: paths.device(slug, d.id) })
-    }
-    for (const a of mine.alerts) {
-      out.push({ at: a.fired_at ?? a.started_at, tone: 'bad', text: a.summary, to: paths.alerts(slug) })
-    }
-    for (const m of mine.messages.filter((x) => x.status === 'failed').slice(0, 3)) {
-      out.push({ at: m.updated_at, tone: 'bad', text: `A${m.channel === 'sms' ? 'n SMS' : m.channel === 'email' ? 'n email' : m.channel === 'whatsapp' ? ' WhatsApp message' : ' push message'} failed`, sub: m.error ?? m.template ?? undefined, to: paths.messageLog(slug) })
-    }
-    if (sentToday.length) {
+    for (const batch of together(pending, (d) => d.claimed_at)) {
+      const [d] = batch
       out.push({
-        at: sentToday[0].created_at,
-        tone: 'good',
-        text: `${sentToday.length} ${sentToday.length === 1 ? 'message' : 'messages'} sent today`,
-        to: paths.messageLog(slug),
+        at: d.claimed_at,
+        tone: 'wait',
+        text: batch.length > 1 ? `${batch.length} new devices asked to join` : <>A new device asked to join: <span className="font-mono text-[13px]">{d.hardware_id}</span></>,
+        sub: batch.length > 1 ? listed(batch.map((x) => x.hardware_id)) : undefined,
+        to: batch.length > 1 ? paths.devices(slug) : paths.device(slug, d.id),
       })
     }
+    for (const batch of together(offline.filter((d) => d.last_seen_at), (d) => d.last_seen_at!)) {
+      const [d] = batch
+      out.push({
+        at: d.last_seen_at!,
+        tone: 'off',
+        text: batch.length > 1 ? `${batch.length} devices went offline` : `${d.name || d.hardware_id} went offline`,
+        sub: batch.length > 1 ? listed(batch.map((x) => x.name || x.hardware_id)) : (site(d) ?? undefined),
+        to: batch.length > 1 ? `${paths.devices(slug)}?show=offline` : paths.device(slug, d.id),
+      })
+    }
+    for (const g of groupAlerts(mine.alerts, slug).filter((x) => x.rule !== OFFLINE_RULE)) {
+      out.push({ at: g.since, tone: 'bad', text: g.title, sub: g.own ? `rule ${g.rule}` : undefined, to: paths.alerts(slug) })
+    }
+    for (const m of mine.messages.slice(0, 3)) {
+      out.push({ at: m.updated_at, tone: 'bad', text: `A${m.channel === 'sms' ? 'n SMS' : m.channel === 'email' ? 'n email' : m.channel === 'whatsapp' ? ' WhatsApp message' : ' push message'} failed`, sub: m.error ?? m.template ?? undefined, to: paths.messageLog(slug) })
+    }
     return out.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8)
-  }, [mine, pending, offline, sentToday, slug])
+  }, [mine, pending, offline, slug])
 
   const needs: Need[] = []
   if (pending.length)
@@ -494,18 +574,43 @@ export function ProjectHome() {
       icon: UserPlusIcon,
       tone: 'warning',
     })
-  for (const a of mine.alerts)
-    needs.push({ key: a.id, text: a.summary, sub: `Rule: ${a.rule} · since ${formatTime(a.fired_at ?? a.started_at)}`, to: paths.alerts(slug), action: 'Look', icon: BellIcon, tone: 'danger' })
-  for (const d of offline.slice(0, 3))
+  for (const g of alertGroups)
     needs.push({
-      key: d.id,
+      key: g.key,
+      text: g.title,
+      sub: [`${g.own ? 'Rule ' : ''}${g.rule}`, `since ${formatTime(g.since)}`, g.alerts.length > 1 ? listed(g.alerts.map((a) => a.labels.device ?? a.labels.camera ?? '').filter(Boolean)) : null]
+        .filter(Boolean)
+        .join(' · '),
+      to: paths.alerts(slug),
+      action: 'Look',
+      icon: /battery/i.test(g.rule) ? BatteryLowIcon : BellIcon,
+      tone: 'danger',
+    })
+  if (offline.length === 1) {
+    const [d] = offline
+    needs.push({
+      key: 'offline',
       text: `${d.name || d.hardware_id} is offline`,
-      sub: d.last_seen_at ? `Last seen ${formatAgo(d.last_seen_at)}${site(d) ? ` in ${site(d)}` : ''}` : 'Never connected',
+      sub: d.last_seen_at ? `Last seen ${formatAgo(d.last_seen_at)}${site(d) ? ` in ${site(d)}` : ''}` : 'It has never connected.',
       to: paths.device(slug, d.id),
       action: 'Look',
       icon: WifiOffIcon,
       tone: 'muted',
     })
+  } else if (offline.length) {
+    // "Clifton" is enough here: "Clifton, Karachi and Model Town, Lahore" reads as four places.
+    const where = new Set(offline.map((d) => (site(d) ?? '').split(',')[0]))
+    const latest = offline.map((d) => d.last_seen_at ?? '').sort().at(-1)
+    needs.push({
+      key: 'offline',
+      text: `${offline.length} devices are offline${where.size === 1 && [...where][0] ? ` in ${[...where][0]}` : ''}`,
+      sub: [where.size > 1 ? listed([...where].filter(Boolean)) : listed(offline.map((d) => d.name || d.hardware_id)), latest ? `the last dropped ${formatAgo(latest)}` : null].filter(Boolean).join(' · '),
+      to: `${paths.devices(slug)}?show=offline`,
+      action: 'Look',
+      icon: WifiOffIcon,
+      tone: 'muted',
+    })
+  }
   const lastProd = mine.deploys.find((d) => d.environment === 'production' && d.status !== 'removed')
   // Each target's newest production deploy: one that failed needs someone (its last good one serves).
   const failedTargets = [...new Set(mine.deploys.map((d) => d.target))]
@@ -535,7 +640,10 @@ export function ProjectHome() {
     needs.push({ key: p.id, text: `${p.name} failed its last test`, sub: p.check_error ?? undefined, to: paths.providers(slug), action: 'Look', icon: MessageSquareIcon, tone: 'danger' })
 
   const total = mine.devices.length
-  const summary = [
+  // Nothing in it yet: say what to do first, instead of a page of zeros.
+  const loaded = devices.isSuccess && deploys.isSuccess && cameras.isSuccess && messaging.isSuccess
+  const fresh = loaded && !total && !mine.cameras.length && !mine.deploys.length && !(stats.data?.total ?? 0)
+  const summary = fresh ? 'New and empty. Its address and sign-in are ready.' : [
     total ? `${total} ${total === 1 ? 'device' : 'devices'}${mine.cameras.length ? ` and ${mine.cameras.length} ${mine.cameras.length === 1 ? 'camera' : 'cameras'}` : ''}.` : 'No devices yet.',
     needs.length === 0
       ? 'Everything is running.'
@@ -569,8 +677,15 @@ export function ProjectHome() {
         />
 
         {needs.length ? <NeedsYou needs={needs} slug={slug} /> : null}
-
-        <section aria-label="Live now" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
+        {fresh ? (
+          <SetUp
+            slug={slug}
+            name={project?.name ?? slug}
+            repo={mine.repo ? `Linked to ${mine.repo.repository}. The next push deploys it.` : undefined}
+            provider={providers.length ? `Sending through ${listed(providers.map((p) => p.name))}.` : undefined}
+          />
+        ) : (
+        <Stats label="Live now">
           <Stat
             to={paths.devices(slug)}
             label="Devices online"
@@ -583,14 +698,14 @@ export function ProjectHome() {
             to={paths.cameras(slug)}
             label="Cameras"
             value={live.length}
-            unit="live"
+            unit={mine.cameras.length ? `of ${mine.cameras.length} live` : 'live'}
             foot={watching ? `${watching} being watched now` : mine.cameras.length ? 'Nobody watching' : 'None yet'}
           />
           <Stat
             to={paths.messageLog(slug)}
             label="Messages"
-            value={sentToday.length}
-            unit="sent today"
+            value={(stats.data?.sent_24h ?? 0).toLocaleString('en-GB')}
+            unit="in 24 h"
             foot={
               troubled.length
                 ? `${troubled.length} provider${troubled.length === 1 ? '' : 's'} failing`
@@ -603,17 +718,19 @@ export function ProjectHome() {
           <Stat
             to={paths.deploys(slug)}
             label="Deploys"
-            value={mine.deploys.length}
+            value={mine.deploys.length >= DEPLOYS_LISTED ? `${DEPLOYS_LISTED}+` : mine.deploys.length}
             unit={mine.deploys.length === 1 ? 'deploy' : 'deploys'}
-            foot={lastProd ? `Last ${formatAgo(lastProd.ready_at ?? lastProd.created_at)}` : mine.repo ? 'Waiting for a push' : 'No repository linked'}
+            foot={failedTargets.length ? `Last one of ${failedTargets.map((d) => d!.target).join(', ')} failed` : lastProd ? `Last ${formatAgo(lastProd.ready_at ?? lastProd.created_at)}` : mine.repo ? 'Waiting for a push' : 'No repository linked'}
             footTone={failedTargets.length ? 'danger' : 'muted'}
           />
-        </section>
+        </Stats>
+        )}
 
         {active.length ? <OnlineChart slug={slug} /> : null}
 
         {total ? <FleetStrip slug={slug} devices={mine.devices} /> : null}
 
+        {fresh ? null : (
         <section aria-labelledby="ph-happening" className="flex flex-col">
           <div className="flex items-center justify-between pb-1.5">
             <h2 id="ph-happening" className="m-0 text-[14px] font-medium text-heading">
@@ -647,18 +764,19 @@ export function ProjectHome() {
             </ul>
           )}
         </section>
+        )}
       </div>
 
-      <aside aria-label="About this project" className="flex min-w-0 flex-[1_1_260px] flex-col gap-6 lg:max-w-[300px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About this project" className="rail">
         <div className="flex flex-col">
           <span className="mb-1.5 text-[12px] font-medium text-faint">Properties</span>
           <Prop label="Status">
             <span className="flex items-center gap-2">
-              <span aria-hidden="true" className={cn('size-[7px] shrink-0 rounded-full', mine.alerts.length || failedTargets.length ? 'bg-destructive' : pending.length || offline.length ? 'bg-warning' : 'bg-success')} />
-              {mine.alerts.length || failedTargets.length ? 'Needs attention' : pending.length || offline.length ? 'Waiting on you' : 'Healthy'}
+              <span aria-hidden="true" className={cn('size-[7px] shrink-0 rounded-full', alertGroups.length || failedTargets.length ? 'bg-destructive' : pending.length || offline.length ? 'bg-warning' : 'bg-success')} />
+              {alertGroups.length || failedTargets.length ? 'Needs attention' : pending.length || offline.length ? 'Waiting on you' : 'Healthy'}
             </span>
           </Prop>
-          <Prop label="Environment">{project?.environment ?? 'production'}</Prop>
+          <Prop label="Environment">{envName(project?.environment ?? 'production')}</Prop>
           <Prop label="Short name">
             <span className="font-mono text-[12.5px]">{slug}</span>
           </Prop>

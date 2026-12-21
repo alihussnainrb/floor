@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { api, type AuditEvent, type AuditParams, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useAudit, useAuditActors, useProjects } from '@/lib/queries'
@@ -177,7 +178,7 @@ export function AuditTab() {
         {audit.error ? (
           <p className="m-0 p-5 text-destructive">{errorMessage(audit.error)}</p>
         ) : audit.isPending ? (
-          <p className="m-0 p-5 text-muted-foreground">Loading the audit log…</p>
+          <SkeletonRows />
         ) : rows.length === 0 ? (
           <p className="m-0 p-5 text-[14px] text-subtle">No changes match in this range.</p>
         ) : (
@@ -238,7 +239,7 @@ export function AuditTab() {
           </Table>
         )}
         {rows.length ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-4 py-3 text-[14px] text-muted-foreground">
             <span>
               Showing {rows.length.toLocaleString('en-US')} event{rows.length === 1 ? '' : 's'}
               {moreError ? <span className="text-destructive"> · {moreError}</span> : null}

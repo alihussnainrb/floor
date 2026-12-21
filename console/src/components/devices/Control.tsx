@@ -13,10 +13,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { type Device, type DeviceCommand, type DeviceConfig, errorMessage } from '@/lib/api'
 import { useDeviceCommands, useDeviceConfig, usePatchDeviceConfig, useSendCommand } from '@/lib/queries'
-import { formatTime, formatWhen } from '@/lib/utils'
+import { cn, formatWhen, whenIn } from '@/lib/utils'
 
 const show = (v: unknown) => (v === undefined || v === null ? '—' : typeof v === 'string' ? v : JSON.stringify(v))
 
@@ -103,76 +103,56 @@ function EditConfigDialog({
   )
 }
 
+/** What Floor asked it to run with, beside what it says it runs with. */
 export function ConfigCard({ device }: { device: Device }) {
   const config = useDeviceConfig(device.project, device.hardware_id)
   const [editing, setEditing] = useState(false)
   const c = config.data
+  const waiting = c?.settings.filter((s) => !s.in_sync && s.desired !== undefined && s.desired !== null).length ?? 0
   return (
-    <Card aria-labelledby="dd-config">
-      <CardHeader className="flex-wrap">
-        <CardTitle id="dd-config">Configuration</CardTitle>
-        <div className="flex items-center gap-2">
-          {c?.pending_since ? (
-            <Badge tone="warning">Change pending since {formatTime(c.pending_since)}</Badge>
-          ) : c && c.settings.length ? (
-            <Badge tone="success">In sync</Badge>
+    <Card aria-labelledby="dd-config" className="overflow-hidden">
+      <CardHeader>
+        <span className="min-w-0">
+          <CardTitle id="dd-config">Configuration</CardTitle>
+          {c?.settings.length ? (
+            <span className={cn('block truncate text-[13px]', waiting ? 'text-warning' : 'text-muted-foreground')}>
+              {waiting ? `${waiting} ${waiting === 1 ? 'change' : 'changes'} waiting since ${whenIn(c.pending_since ?? new Date().toISOString())}` : 'It runs with all of these'}
+            </span>
           ) : null}
-          {c ? (
-            <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
-              Edit
-            </Button>
-          ) : null}
-        </div>
+        </span>
+        {c ? (
+          <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
+            Edit
+          </Button>
+        ) : null}
       </CardHeader>
-      <CardContent className="flex flex-col gap-2.5">
-        {config.error ? (
-          <p className="m-0 text-destructive">{errorMessage(config.error)}</p>
-        ) : !c ? (
-          <p className="m-0 text-muted-foreground">Loading…</p>
-        ) : c.settings.length === 0 ? (
-          <p className="m-0 text-[14px] text-subtle">
-            No settings yet. Edit to send the device its first config.
-          </p>
-        ) : (
-          <Table stackBelow={520} className="text-[14px]">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Setting</TableHead>
-                <TableHead>Desired</TableHead>
-                <TableHead>Reported</TableHead>
-                <TableHead>
-                  <span className="sr-only">State</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="font-mono">
-              {c.settings.map((s) => (
-                <TableRow key={s.key} className={s.in_sync ? '' : 'bg-warning-bg'}>
-                  <TableCell className="break-all">{s.key}</TableCell>
-                  {/* Whole values, wrapped: long schedules have to be readable and comparable. */}
-                  <TableCell className="max-w-64 break-all" title={show(s.desired)}>
-                    {show(s.desired)}
-                  </TableCell>
-                  <TableCell className="max-w-64 break-all" title={show(s.reported)}>
-                    {show(s.reported)}
-                  </TableCell>
-                  <TableCell className={`font-sans font-medium ${s.in_sync ? 'text-success' : 'text-warning'}`}>
-                    {s.desired === undefined || s.desired === null ? 'Reported only' : s.in_sync ? 'In sync' : 'Pending'}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-        <p className="m-0 text-[14px] text-muted-foreground">
-          Desired config is published retained on{' '}
-          <span className="font-mono">
-            {device.project}/{device.hardware_id}/config
-          </span>
-          ; the device reports back on <span className="font-mono">state</span>
-          {c?.reported_at ? ` (last ${formatWhen(c.reported_at)})` : ''}.
-        </p>
-      </CardContent>
+      {config.error ? (
+        <CardContent className="text-destructive">{errorMessage(config.error)}</CardContent>
+      ) : !c ? (
+        <SkeletonRows rows={3} />
+      ) : c.settings.length === 0 ? (
+        <CardContent className="text-[14px] text-subtle">No settings yet. Edit to send the device its first config; it gets it now, or when it next connects.</CardContent>
+      ) : (
+        <dl data-flush className="m-0">
+          {c.settings.map((s) => {
+            const only = s.desired === undefined || s.desired === null
+            return (
+              <div key={s.key} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 border-divider px-4 py-2.5 [&:not(:last-child)]:border-b">
+                <dt className="min-w-0 flex-[1_1_120px] font-mono text-[13px] break-all text-subtle">{s.key}</dt>
+                {/* Whole values, wrapped: long schedules have to be readable and comparable. */}
+                <dd className="m-0 min-w-0 flex-[1_1_120px] text-right font-mono text-[13px] break-all text-heading">
+                  {show(only ? s.reported : s.desired)}
+                  {only ? (
+                    <span className="block font-sans text-[12px] text-faint">Set on the device</span>
+                  ) : s.in_sync ? null : (
+                    <span className="block font-sans text-[12px] text-warning">{s.reported === undefined || s.reported === null ? 'Not reported yet' : <>Still runs {show(s.reported)}</>}</span>
+                  )}
+                </dd>
+              </div>
+            )
+          })}
+        </dl>
+      )}
       {c ? <EditConfigDialog device={device} config={c} open={editing} onOpenChange={setEditing} /> : null}
     </Card>
   )
@@ -187,13 +167,13 @@ function took(c: DeviceCommand) {
 function CommandStatusBadge({ c }: { c: DeviceCommand }) {
   switch (c.status) {
     case 'sent':
-      return <Badge tone="brand">Sent · waiting for ack</Badge>
+      return <Badge tone="brand">Waiting for an answer</Badge>
     case 'acked':
-      return <Badge tone="success">Acked in {took(c)}</Badge>
+      return <Badge tone="success">Answered in {took(c)}</Badge>
     case 'failed':
       return <Badge tone="danger">Failed</Badge>
     default:
-      return <Badge tone="danger">Timed out after {c.timeout_secs} s</Badge>
+      return <Badge tone="danger">No answer in {c.timeout_secs} s</Badge>
   }
 }
 
@@ -201,60 +181,36 @@ export function CommandsCard({ device }: { device: Device }) {
   const commands = useDeviceCommands(device.project, device.hardware_id)
   const list = commands.data ?? []
   return (
-    <Card aria-labelledby="dd-cmds">
+    <Card aria-labelledby="dd-cmds" className="overflow-hidden">
       <CardHeader>
         <CardTitle id="dd-cmds">Commands</CardTitle>
       </CardHeader>
-      <CardContent>
-        {commands.isPending ? (
-          <p className="m-0 text-muted-foreground">Loading…</p>
-        ) : commands.error ? (
-          <p className="m-0 text-destructive">{errorMessage(commands.error)}</p>
-        ) : list.length === 0 ? (
-          <p className="m-0 text-[14px] text-subtle">
-            No commands yet. Commands go out on{' '}
-            <span className="font-mono">
-              {device.project}/{device.hardware_id}/cmd
-            </span>{' '}
-            and the device answers on <span className="font-mono">cmd/ack</span>.
-          </p>
-        ) : (
-          <Table stackBelow={480} className="text-[14px]">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Command</TableHead>
-                <TableHead>Sent</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.slice(0, 10).map((c) => (
-                <TableRow key={c.id} className="align-top">
-                  <TableCell>
-                    <div className="font-mono text-heading">
-                      {c.name}
-                      {c.args && typeof c.args === 'object' && Object.keys(c.args).length ? (
-                        <span className="text-subtle"> {JSON.stringify(c.args)}</span>
-                      ) : null}
-                    </div>
-                    <div className="text-muted-foreground">by {c.sent_by}</div>
-                  </TableCell>
-                  <TableCell className="text-subtle">{formatWhen(c.sent_at)}</TableCell>
-                  <TableCell>
-                    <CommandStatusBadge c={c} />
-                    {c.error ? <div className="mt-0.5 text-destructive">{c.error}</div> : null}
-                    {c.status === 'acked' && c.result !== null && c.result !== undefined ? (
-                      <div className="mt-0.5 max-w-64 break-all font-mono text-[12px] text-subtle">
-                        {show(c.result)}
-                      </div>
-                    ) : null}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </CardContent>
+      {commands.isPending ? (
+        <SkeletonRows rows={3} />
+      ) : commands.error ? (
+        <CardContent className="text-destructive">{errorMessage(commands.error)}</CardContent>
+      ) : list.length === 0 ? (
+        <CardContent className="text-[14px] text-subtle">None sent yet. Send command above runs one on the device and shows its answer here.</CardContent>
+      ) : (
+        <ul data-flush className="m-0 list-none p-0">
+          {list.slice(0, 6).map((c) => (
+            <li key={c.id} className="flex items-start justify-between gap-4 border-divider px-4 py-2.5 [&:not(:last-child)]:border-b">
+              <div className="min-w-0">
+                <div className="font-mono text-[13px] break-all text-heading">
+                  {c.name}
+                  {c.args && typeof c.args === 'object' && Object.keys(c.args).length ? <span className="text-subtle"> {JSON.stringify(c.args)}</span> : null}
+                </div>
+                <div className="text-[13px] text-muted-foreground">
+                  {c.sent_by.split('@')[0]} · {formatWhen(c.sent_at)}
+                </div>
+                {c.error ? <div className="text-[13px] text-destructive">{c.error}</div> : null}
+                {c.status === 'acked' && c.result !== null && c.result !== undefined ? <div className="font-mono text-[12px] break-all text-subtle">{show(c.result)}</div> : null}
+              </div>
+              <CommandStatusBadge c={c} />
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
   )
 }

@@ -11,6 +11,7 @@ import { ProviderLogo } from '@/components/messaging/ProviderLogo'
 import { Card } from '@/components/ui/card'
 import { Input, Textarea } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type AuthSettings, type Channel, errorMessage, type MessageTemplate } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useAuthSettings, useDeleteTemplate, useMessaging, usePutTemplate, useTemplates } from '@/lib/queries'
@@ -107,7 +108,7 @@ function Editor({ slug, product, kind, saved }: { slug: string; product: string;
   const id = `amsg-${kind.name}`
 
   return (
-    <div className="flex flex-wrap items-start gap-5 px-5 pt-1 pb-5 pl-[72px]">
+    <div className="flex flex-wrap items-start gap-5 px-4 pt-1 pb-5 pl-[72px]">
       <div className="flex min-w-[280px] flex-[1_1_380px] flex-col gap-3">
         {email ? (
           <div className="flex flex-col gap-1.5">
@@ -249,9 +250,9 @@ export function AuthMessages() {
   const templates = useTemplates(slug)
   const messaging = useMessaging(slug)
   const [open, setOpen] = useState<string | null>(null)
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
   if (settings.error) return <p className="text-destructive">{errorMessage(settings.error)}</p>
-  if (!settings.data || templates.isPending) return <p className="text-muted-foreground">Loading…</p>
+  if (!settings.data || templates.isPending) return <PageSkeleton />
   const kinds = KINDS.filter((k) => k.on(settings.data))
   const off = KINDS.filter((k) => !k.on(settings.data))
   const mine = (templates.data ?? []).filter((t) => t.project === slug)
@@ -278,7 +279,7 @@ export function AuthMessages() {
                     type="button"
                     aria-expanded={isOpen}
                     onClick={() => setOpen(isOpen ? '' : k.name)}
-                    className="flex w-full cursor-pointer items-center gap-4 border-0 bg-transparent px-5 py-4 text-left hover:bg-active"
+                    className="flex w-full cursor-pointer items-center gap-4 border-0 bg-transparent px-4 py-4 text-left hover:bg-active"
                   >
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-active text-muted-foreground">{k.icon}</span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -305,7 +306,7 @@ export function AuthMessages() {
           ) : null}
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Sent with</h3>
             <RailProvider label="Email" p={pick('email')} />

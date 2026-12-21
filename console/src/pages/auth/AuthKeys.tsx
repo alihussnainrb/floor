@@ -9,13 +9,14 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { errorMessage, type RedirectUrl } from '@/lib/api'
 import { useAuthKeys, useRollAuthKey, useSetRedirectUrls } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 
 function PanelHead({ id, title, note, children }: { id: string; title: string; note?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
       <div className="flex flex-col gap-0.5">
         <h2 id={id} className="m-0 text-[15px] font-medium text-heading">
           {title}
@@ -55,12 +56,12 @@ function RedirectUrls({ slug, saved }: { slug: string; saved: RedirectUrl[] }) {
         </Button>
       </PanelHead>
       {list.length === 0 ? (
-        <p className="m-0 px-5 py-4 text-[13.5px] text-subtle">None yet: links can&apos;t be sent until there&apos;s one.</p>
+        <p className="m-0 px-4 py-4 text-[13.5px] text-subtle">None yet: links can&apos;t be sent until there&apos;s one.</p>
       ) : (
         <table className="w-full border-collapse text-[14px]">
           <thead>
             <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-              <th className="px-5 py-2.5 font-normal">URL</th>
+              <th className="px-4 py-2.5 font-normal">URL</th>
               <th className="px-3 py-2.5 font-normal">For</th>
               <th className="w-12" aria-label="Remove" />
             </tr>
@@ -92,12 +93,12 @@ function RedirectUrls({ slug, saved }: { slug: string; saved: RedirectUrl[] }) {
         </table>
       )}
       {set.error ? (
-        <p className="m-0 border-t border-divider px-5 py-2.5 text-[13.5px] text-destructive" role="alert">
+        <p className="m-0 border-t border-divider px-4 py-2.5 text-[13.5px] text-destructive" role="alert">
           {errorMessage(set.error)}
         </p>
       ) : null}
       {dirty ? (
-        <div className="flex items-center justify-end gap-2 border-t border-divider px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-divider px-4 py-3">
           <span className="flex-1 text-[13px] text-muted-foreground">Unsaved changes</span>
           <Button variant="secondary" size="sm" onClick={() => setRows(null)}>
             Discard
@@ -131,9 +132,9 @@ export function AuthKeys() {
   const keys = useAuthKeys(slug)
   const roll = useRollAuthKey(slug)
   const [rolling, setRolling] = useState(false)
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
   if (keys.error) return <p className="text-destructive">{errorMessage(keys.error)}</p>
-  if (!keys.data) return <p className="text-muted-foreground">Loading…</p>
+  if (!keys.data) return <PageSkeleton />
   const k = keys.data
   const origin = k.auth_url.replace(/\/auth\/v1\/.*$/, '')
   const jwks = `${k.auth_url}/.well-known/jwks.json`
@@ -157,18 +158,18 @@ const auth = createAuth({
                 Roll the publishable key
               </Button>
             </PanelHead>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-divider px-5 py-3.5">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-divider px-4 py-3.5">
               <span className="w-[150px] text-[14px] text-muted-foreground">Auth URL</span>
               <Value text={k.auth_url} label="the auth URL" />
             </div>
-            <div className="flex flex-wrap items-start gap-x-6 gap-y-2 border-b border-divider px-5 py-3.5">
+            <div className="flex flex-wrap items-start gap-x-6 gap-y-2 border-b border-divider px-4 py-3.5">
               <span className="w-[150px] pt-2 text-[14px] text-muted-foreground">Publishable key</span>
               <div className="flex min-w-[260px] flex-1 flex-col gap-1.5">
                 <Value text={k.publishable_key} label="the publishable key" />
                 <span className="text-[12.5px] text-faint">Safe in a browser or a phone app: it names the project and opens nothing by itself.</span>
               </div>
             </div>
-            <div className="px-5 py-4">
+            <div className="px-4 py-4">
               <div data-agent-secret="" className="relative rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))]">
                 <pre className="m-0 overflow-x-auto px-4 py-3.5 pr-12 font-mono text-[12.5px] leading-relaxed text-ink">{setup}</pre>
                 <span className="absolute top-1.5 right-1.5">
@@ -182,14 +183,14 @@ const auth = createAuth({
 
           <Card className="gap-0 overflow-hidden p-0" aria-labelledby="ak-servers">
             <PanelHead id="ak-servers" title="For servers" />
-            <p className="m-0 px-5 py-4 text-[14px] text-muted-foreground">
+            <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">
               {project.name}&apos;s backend needs no key: <code className="font-mono text-[13px] text-ink">cx.user()</code> checks every token itself. Anything else
               that must check one can use the signing keys at <code className="font-mono text-[13px] break-all text-ink">{jwks}</code>.
             </p>
           </Card>
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-2">
             <h3 className="m-0 text-[12px] font-medium text-faint">Rolling the key</h3>
             <span className="text-[13.5px] text-muted-foreground">

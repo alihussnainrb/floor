@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { api, errorMessage } from '@/lib/api'
 import { usePaneCrumb } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
@@ -22,7 +23,7 @@ export function AiToolPage() {
   const disconnect = useDisconnect()
   usePaneCrumb(tool.data?.name ?? 'AI tool')
 
-  if (tool.isPending) return <p className="m-0 py-10 text-center text-muted-foreground">Loading…</p>
+  if (tool.isPending) return <PageSkeleton />
   if (tool.error) return <p className="m-0 py-10 text-center text-destructive">{errorMessage(tool.error)}</p>
   const t = tool.data
   const calls = t.calls.filter((c) => (show === 'refused' ? c.status >= 400 : show === 'changes' ? c.method !== 'GET' : true))
@@ -42,7 +43,7 @@ export function AiToolPage() {
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           <Card className="gap-0 overflow-hidden p-0">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
               <div>
                 <h2 className="m-0 text-[15px] font-medium text-heading">What it did</h2>
                 <p className="m-0 text-[13px] text-muted-foreground">Each call through Floor's MCP server, newest first. Kept 30 days.</p>
@@ -61,27 +62,27 @@ export function AiToolPage() {
               </ToggleGroup>
             </div>
             {calls.length === 0 ? (
-              <p className="m-0 px-5 py-10 text-center text-[14px] text-muted-foreground">{t.calls.length === 0 ? 'No calls yet.' : 'None of these.'}</p>
+              <p className="m-0 px-4 py-10 text-center text-[14px] text-muted-foreground">{t.calls.length === 0 ? 'No calls yet.' : 'None of these.'}</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[14px]">
                   <thead className="text-[13px] text-muted-foreground">
                     <tr className="border-b border-divider">
-                      <th className="px-5 py-2.5 font-medium">Time</th>
+                      <th className="px-4 py-2.5 font-medium">Time</th>
                       <th className="px-3 py-2.5 font-medium">Tool call</th>
                       <th className="px-3 py-2.5 font-medium">Request</th>
-                      <th className="px-5 py-2.5 font-medium">Answer</th>
+                      <th className="px-4 py-2.5 font-medium">Answer</th>
                     </tr>
                   </thead>
                   <tbody>
                     {calls.map((c, i) => (
                       <tr key={`${c.at}-${i}`} className="border-b border-divider last:border-0">
-                        <td className="px-5 py-2.5 whitespace-nowrap text-subtle tabular-nums">{formatClock(c.at)}</td>
+                        <td className="px-4 py-2.5 whitespace-nowrap text-subtle tabular-nums">{formatClock(c.at)}</td>
                         <td className="px-3 py-2.5 font-mono text-[13px] text-heading">{c.tool}</td>
                         <td className="max-w-[360px] truncate px-3 py-2.5 font-mono text-[13px] text-subtle">
                           {c.method} {c.path}
                         </td>
-                        <td className="px-5 py-2.5">
+                        <td className="px-4 py-2.5">
                           {c.status >= 400 ? (
                             <Badge tone={c.status === 403 ? 'warning' : 'danger'}>
                               {c.status === 403 ? 'Refused' : 'Failed'} {c.status}
@@ -99,7 +100,7 @@ export function AiToolPage() {
           </Card>
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Access</h3>
             <Item label="Can">

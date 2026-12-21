@@ -74,7 +74,7 @@ function Rings({ rollout, target }: { rollout: Rollout; target: string }) {
         const pct = ring.devices ? (ring.installed / ring.devices) * 100 : 0
         const bar = s.label === 'Done' ? 'bg-success' : s.label === 'Soaking' || s.label === 'In progress' ? 'bg-info' : s.label === 'Paused' ? 'bg-warning' : 'bg-faint'
         return (
-          <div key={ring.ring} className="flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4">
+          <div key={ring.ring} className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-4">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-heading">Ring {ring.ring}</span>
               <Badge tone={s.tone === 'brand' ? 'info' : s.tone}>{s.label}</Badge>
@@ -115,7 +115,7 @@ function Stats({ rollout }: { rollout: Rollout }) {
   return (
     <section aria-label="Rollout numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
       {tiles.map((t) => (
-        <div key={t.label} className="flex flex-col gap-1.5 border-divider px-5 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
+        <div key={t.label} className="flex flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
           <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
           <div className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">
             {t.value}
@@ -241,7 +241,7 @@ export function ReleaseRollout() {
 
       {ro ? (
         <Card aria-labelledby="ro-devices" className="gap-0 overflow-hidden p-0">
-          <div className="flex items-center justify-between border-b border-divider px-5 py-3.5">
+          <div className="flex items-center justify-between border-b border-divider px-4 py-3.5">
             <h2 id="ro-devices" className="m-0 text-[15px] font-medium text-heading">
               Devices
             </h2>
@@ -250,17 +250,17 @@ export function ReleaseRollout() {
             </span>
           </div>
           {devices.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-[14px] text-subtle">No devices of this type on the {r.channel} channel.</p>
+            <p className="m-0 px-4 py-4 text-[14px] text-subtle">No devices of this type on the {r.channel} channel.</p>
           ) : (
             <>
               <Table stackBelow={700} className="text-[14px]">
                 <TableHeader>
                   <tr>
-                    <TableHead className="pl-5">Device</TableHead>
+                    <TableHead>Device</TableHead>
                     <TableHead>Ring</TableHead>
                     <TableHead>From</TableHead>
                     <TableHead>State</TableHead>
-                    <TableHead className="pr-5 text-right">When</TableHead>
+                    <TableHead className="text-right">When</TableHead>
                   </tr>
                 </TableHeader>
                 <TableBody>
@@ -268,7 +268,7 @@ export function ReleaseRollout() {
                     const live = byHw.get(d.device)
                     return (
                       <TableRow key={d.device} className={live ? 'cursor-pointer hover:bg-inner' : undefined} onClick={live ? () => navigate(paths.device(r.project, live.id)) : undefined}>
-                        <TableCell className="pl-5">
+                        <TableCell>
                           <span className="flex items-center gap-2.5">
                             <span aria-label={live?.online ? 'Online' : 'Offline'} className={`size-2 shrink-0 rounded-full ${live?.online ? 'bg-success' : 'border border-faint'}`} />
                             <span className="font-mono text-heading">{d.device}</span>
@@ -280,14 +280,14 @@ export function ReleaseRollout() {
                           {deviceState(d)}
                           {d.state === 'waiting' && live && !live.online && live.last_seen_at ? <span className="ml-2 text-muted-foreground">offline {formatAgo(live.last_seen_at, true).replace(' ago', '')}</span> : null}
                         </TableCell>
-                        <TableCell className="pr-5 text-right text-muted-foreground tabular-nums">{d.state === 'waiting' ? '—' : formatTime(d.updated_at)}</TableCell>
+                        <TableCell className="text-right text-muted-foreground tabular-nums">{d.state === 'waiting' ? '—' : formatTime(d.updated_at)}</TableCell>
                       </TableRow>
                     )
                   })}
                 </TableBody>
               </Table>
               {devices.length > shownDevices.length ? (
-                <div className="border-t border-divider px-5 py-3">
+                <div className="border-t border-divider px-4 py-3">
                   <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>
                     Show all {devices.length} devices
                   </Button>
@@ -299,7 +299,7 @@ export function ReleaseRollout() {
       ) : null}
       </div>
 
-      <aside aria-label="About this release" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About this release" className="rail">
         <section aria-labelledby="ro-artifact" className="flex flex-col">
           <h2 id="ro-artifact" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
             Artifact

@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { errorMessage, type Project } from '@/lib/api'
 import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
@@ -318,7 +319,7 @@ export function Settings() {
   const remove = useDeleteProject()
   const [deleting, setDeleting] = useState(false)
 
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
   const primary = project.hostnames[0]
 
   return (
@@ -343,7 +344,7 @@ export function Settings() {
       <MapSettingsCard slug={project.slug} />
       <SetAsideCard project={project} />
 
-      <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-5 py-[18px]">
+      <Card className="flex-row flex-wrap items-center justify-between gap-4 border-destructive-border px-4 py-[18px]">
         <div className="flex-[1_1_300px]">
           <h2 className="m-0 text-base font-medium">Delete this project</h2>
           <p className="m-0 mt-0.5 text-subtle">

@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/table'
 import { api, type Connection, type Database, errorMessage, type KvNamespace } from '@/lib/api'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import {
   useCacheServer,
   useKvNamespaces,
@@ -105,13 +106,13 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
         </div>
       </CardHeader>
       {server.error ? (
-        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(server.error)}</p>
+        <p className="m-0 px-4 pb-5 text-destructive">{errorMessage(server.error)}</p>
       ) : !s ? (
-        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading databases…</p>
+        <SkeletonRows />
       ) : (
         <>
           {!s.reachable ? (
-            <div className="px-5 pb-3">
+            <div className="px-4 pb-3">
               <Alert tone="danger">
                 Floor can&apos;t reach the database server at <span className="font-mono">{s.host}</span>
                 {s.error ? `: ${s.error}` : '.'}
@@ -119,7 +120,7 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
             </div>
           ) : null}
           {scoped && databases.length === 0 ? (
-            <p className="m-0 px-5 pb-5 text-[14px] text-subtle">
+            <p className="m-0 px-4 pb-5 text-[14px] text-subtle">
               This project has no database yet. Create one when the product is ready to move to
               Floor.
             </p>
@@ -203,12 +204,12 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
             </Table>
           )}
           {scoped && databases.length > 0 ? (
-            <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-subtle">
+            <p className="m-0 border-t border-divider px-4 py-3 text-[14px] text-subtle">
               Backed up with the rest of Floor. See <Link to={paths.backups}>Backups</Link>.
             </p>
           ) : null}
           {!scoped && databases.length === 0 ? (
-            <p className="m-0 border-t border-divider px-5 py-4 text-[14px] text-subtle">
+            <p className="m-0 border-t border-divider px-4 py-4 text-[14px] text-subtle">
               No project databases yet. Products keep their current databases until they move to
               Floor; create one here when a product is ready.
             </p>
@@ -270,7 +271,7 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
         </div>
       </CardHeader>
       {s && s.configured && !s.reachable ? (
-        <div className="px-5 pb-3">
+        <div className="px-4 pb-3">
           <Alert tone="danger">
             Floor can&apos;t reach Valkey at <span className="font-mono">{s.host}</span>
             {s.error ? `: ${s.error}` : '.'}
@@ -278,9 +279,9 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
         </div>
       ) : null}
       {namespaces.error ? (
-        <p className="m-0 px-5 pb-5 text-destructive">{errorMessage(namespaces.error)}</p>
+        <p className="m-0 px-4 pb-5 text-destructive">{errorMessage(namespaces.error)}</p>
       ) : namespaces.isPending ? (
-        <p className="m-0 px-5 pb-5 text-muted-foreground">Loading namespaces…</p>
+        <SkeletonRows />
       ) : (
         <Table stackBelow={600} className="text-[14px]">
           <TableHeader>
@@ -347,7 +348,7 @@ function KvCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (p: Pend
         </Table>
       )}
       {s && !s.configured ? (
-        <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-subtle">
+        <p className="m-0 border-t border-divider px-4 py-3 text-[14px] text-subtle">
           Project caches are off: set <span className="font-mono">data.valkey_url</span> in
           floord&apos;s config.
         </p>
@@ -505,7 +506,7 @@ export function DatabasesTab() {
                 { label: 'Rows', value: tables.length ? new Intl.NumberFormat('en-GB', { notation: 'compact' }).format(tables.reduce((n, t) => n + Math.max(0, t.rows_estimate ?? 0), 0)) : '—', note: 'Estimated, all tables' },
                 { label: 'Password', value: d.password_rotated_at ? formatAgo(d.password_rotated_at, true) : 'Never', note: d.password_rotated_at ? 'Last rotated' : 'rotated since it was made' },
               ].map((t) => (
-                <div key={t.label} className="flex flex-col gap-1.5 border-divider px-5 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
+                <div key={t.label} className="flex flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
                   <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
                   <div className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">
                     {t.value}
@@ -517,7 +518,7 @@ export function DatabasesTab() {
             </section>
 
             <Card aria-labelledby="db-tables" className="gap-0 overflow-hidden p-0">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider px-4 py-3.5">
                 <div>
                   <h2 id="db-tables" className="m-0 text-[15px] font-medium text-heading">
                     Biggest tables
@@ -536,29 +537,29 @@ export function DatabasesTab() {
               {schema.isPending ? (
                 <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
               ) : schema.error ? (
-                <p className="m-0 px-5 py-4 text-destructive">{errorMessage(schema.error)}</p>
+                <p className="m-0 px-4 py-4 text-destructive">{errorMessage(schema.error)}</p>
               ) : tables.length === 0 ? (
-                <p className="m-0 px-5 py-4 text-subtle">No tables yet. Your backend's migrations make them, or start one in the SQL editor.</p>
+                <p className="m-0 px-4 py-4 text-subtle">No tables yet. Your backend's migrations make them, or start one in the SQL editor.</p>
               ) : (
                 <Table stackBelow={640} className="text-[14px]">
                   <TableHeader>
                     <tr>
-                      <TableHead className="pl-5">Table</TableHead>
+                      <TableHead>Table</TableHead>
                       <TableHead className="text-right">Rows</TableHead>
                       <TableHead className="text-right">Columns</TableHead>
-                      <TableHead className="pr-5">Primary key</TableHead>
+                      <TableHead>Primary key</TableHead>
                     </tr>
                   </TableHeader>
                   <TableBody>
                     {tables.slice(0, 6).map((t) => (
                       <TableRow key={`${t.schema}.${t.name}`}>
-                        <TableCell className="pl-5 font-mono text-heading">
+                        <TableCell className="font-mono text-heading">
                           {t.schema === 'public' ? '' : <span className="text-muted-foreground">{t.schema}.</span>}
                           {t.name}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{t.rows_estimate == null || t.rows_estimate < 0 ? '—' : t.rows_estimate.toLocaleString('en-GB')}</TableCell>
                         <TableCell className="text-right tabular-nums">{t.columns.length}</TableCell>
-                        <TableCell className="pr-5 font-mono text-muted-foreground">
+                        <TableCell className="font-mono text-muted-foreground">
                           {t.columns.filter((x) => x.primary_key).map((x) => x.name).join(', ') || '—'}
                         </TableCell>
                       </TableRow>
@@ -574,7 +575,7 @@ export function DatabasesTab() {
         <IngestCard />
       </div>
 
-      <aside aria-label="About this project's data" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About this project's data" className="rail">
         {d ? (
           <section aria-labelledby="db-about" className="flex flex-col">
             <div className="mb-1.5 flex items-center justify-between">

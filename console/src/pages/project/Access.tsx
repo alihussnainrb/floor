@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useProjectRoles, useSuperAdmin, useTeam, useUsers } from '@/lib/queries'
@@ -159,7 +160,7 @@ export function Access() {
   const superAdmin = useSuperAdmin()
   const roles = useProjectRoles(project?.slug ?? '')
   const [inviting, setInviting] = useState(false)
-  if (loading || !project || superAdmin === undefined) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project || superAdmin === undefined) return <PageSkeleton />
 
   const issuer = typeof window === 'undefined' ? '' : window.location.origin
   return (
@@ -184,7 +185,7 @@ export function Access() {
           )}
           <ClientsCard slug={project.slug} host={project.hostnames[0]} />
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-2">
             <h3 className="m-0 text-[12px] font-medium text-faint">Who can open it</h3>
             <span className="text-[13.5px] text-muted-foreground">

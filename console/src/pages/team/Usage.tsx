@@ -11,6 +11,7 @@ import { AreaChart } from '@/components/charts/AreaChart'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type TeamUsage, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useConsoleConfig, useTeam, useTeamUsage } from '@/lib/queries'
@@ -29,7 +30,7 @@ export function TeamUsagePage() {
   const [limitOpen, setLimitOpen] = useState(false)
   const u = usage.data
 
-  if (usage.isPending) return <p className="m-0 text-muted-foreground">Loading your usage…</p>
+  if (usage.isPending) return <PageSkeleton />
   if (usage.error || !u) return <p className="m-0 text-destructive">{errorMessage(usage.error)}</p>
   const paid = u.plan === 'paid'
 

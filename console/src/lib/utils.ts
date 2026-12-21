@@ -1,5 +1,8 @@
 export { cn } from 'cn'
 
+/** The modifier key for shortcuts: ⌘ on a Mac, Ctrl elsewhere. */
+export const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+
 /**
  * Times show in the time zone of whoever is looking: the browser's, unless they picked one
  * (Account › Time zone, kept in this browser). Never a fixed zone: an operator in Lahore and one
@@ -111,6 +114,11 @@ export function formatWhen(iso: string, now = new Date()) {
   const yesterday = new Date(now.getTime() - 86_400_000)
   if (localDay(d) === localDay(yesterday)) return `Yesterday ${time}`
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: timeZone() }).format(d)
+}
+
+/** The same, inside a sentence: `today 14:20`, `yesterday 09:10`, `2 Nov`. */
+export function whenIn(iso: string) {
+  return formatWhen(iso).replace(/^(Today|Yesterday)/, (w) => w.toLowerCase())
 }
 
 /**

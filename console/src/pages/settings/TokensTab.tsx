@@ -21,6 +21,7 @@ import {
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { type AccessToken, type NewAccessToken, type TokenArea, type TokenLevel, errorMessage } from '@/lib/api'
 import { FLOOR_DOCS } from '@/lib/floor'
 import { useAccessTokens, useCreateAccessToken, useMe, useProjects, useRevokeAccessToken, useSettings } from '@/lib/queries'
@@ -131,7 +132,7 @@ function ConnectCard({ endpoint, customer }: { endpoint: string; customer: boole
           {url}
         </code>
       </CardHeader>
-      <div className="flex flex-col gap-4 px-5 pb-5">
+      <div className="flex flex-col gap-4 px-4 pb-5">
         <div role="group" aria-label="AI tool" className="inline-flex flex-wrap gap-1 self-start rounded-lg bg-muted p-[3px]">
           {TOOLS.map((t) => (
             <button
@@ -627,7 +628,7 @@ function CliCard({ endpoint }: { endpoint: string }) {
           then gets a token of its own, listed below, that lasts 90 days.
         </CardDescription>
       </CardHeader>
-      <div className="flex flex-col gap-2 px-5 pb-5">
+      <div className="flex flex-col gap-2 px-4 pb-5">
         <CopyBlock text={`floor login --endpoint ${endpoint}`} label="the login command" />
         <p className="m-0 text-[14px] text-subtle">
           No browser on that machine (CI, a server)? Make a token below and pipe it in:{' '}
@@ -692,18 +693,18 @@ export function TokensTab() {
           </div>
         </CardHeader>
         {!isUser && me.data ? (
-          <p id="tok-why" className="m-0 px-5 pb-3 text-[14px] text-muted-foreground">
+          <p id="tok-why" className="m-0 px-4 pb-3 text-[14px] text-muted-foreground">
             Tokens act as the person who made them: sign in with your own account to make one. The admin token belongs to no one.
           </p>
         ) : null}
         {tokens.isPending ? (
-          <p className="m-0 px-5 pb-5 text-muted-foreground">Loading…</p>
+          <SkeletonRows />
         ) : tokens.error ? (
-          <div className="px-5 pb-5">
+          <div className="px-4 pb-5">
             <Alert tone="danger">{errorMessage(tokens.error)}</Alert>
           </div>
         ) : tokens.data.length === 0 ? (
-          <p className="m-0 px-5 pb-5 text-muted-foreground">
+          <p className="m-0 px-4 pb-5 text-muted-foreground">
             {customer
               ? 'You have no tokens yet. Run floor login, or make one for a script.'
               : mine && isUser

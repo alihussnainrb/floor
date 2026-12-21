@@ -137,13 +137,13 @@ export function SecretsCard({ slug }: { slug: string }) {
         </Button>
       </CardHeader>
       {values.error ? (
-        <p className="m-0 px-5 pb-4 text-destructive" role="alert">
+        <p className="m-0 px-4 pb-4 text-destructive" role="alert">
           {errorMessage(values.error)}
         </p>
       ) : values.isPending ? (
-        <p className="m-0 px-5 pb-4 text-[14px] text-muted-foreground">Loading…</p>
+        <p className="m-0 px-4 pb-4 text-[14px] text-muted-foreground">Loading…</p>
       ) : list.length === 0 ? (
-        <p className="m-0 px-5 pb-4 text-[14px] text-subtle">Nothing for apps yet.</p>
+        <p className="m-0 px-4 pb-4 text-[14px] text-subtle">Nothing for apps yet.</p>
       ) : (
         <Table stackBelow={700} className="text-[14px]">
           <TableHeader>
@@ -185,7 +185,7 @@ export function SecretsCard({ slug }: { slug: string }) {
           </TableBody>
         </Table>
       )}
-      <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
+      <p className="m-0 border-t border-divider px-4 py-3 text-[14px] text-muted-foreground">
         A change is read the next time an app asks for the value, with no deploy.
       </p>
       {adding ? <AppValueDialog slug={slug} editing={null} open onOpenChange={setAdding} /> : null}

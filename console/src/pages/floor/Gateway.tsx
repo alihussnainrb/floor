@@ -27,6 +27,7 @@ import {
 import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import {
   type Certificate,
   type CreateRoute,
@@ -443,7 +444,7 @@ function HostRow({
   const open = checksDns && !!h.dns && (opened ?? (h.dns.state === 'pending_dns' || h.dns.state === 'wrong_records'))
   const panelId = `dns-${h.hostname}`
   return (
-    <li className="flex flex-col gap-2.5 border-t border-divider px-5 py-4 first:border-t-0">
+    <li className="flex flex-col gap-2.5 border-t border-divider px-4 py-4 first:border-t-0">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <span className="flex min-w-0 flex-[2_1_240px] items-center gap-3">
           {owner ? <ProjectDot slug={owner} size={26} /> : isFloor ? <FloorMark size={26} /> : null}
@@ -577,11 +578,11 @@ export function Gateway() {
       <div className="flex flex-wrap items-start gap-5">
         <Card aria-label="Addresses" className="min-w-0 flex-[999_1_620px] overflow-hidden">
           {routes.error ? (
-            <p className="m-0 px-5 py-4 text-destructive">{errorMessage(routes.error)}</p>
+            <p className="m-0 px-4 py-4 text-destructive">{errorMessage(routes.error)}</p>
           ) : routes.isPending ? (
-            <p className="m-0 px-5 py-4 text-muted-foreground">Loading…</p>
+            <SkeletonRows />
           ) : hosts.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-[14px] text-subtle">No addresses yet. Add Floor&apos;s own first, so the console has a certificate.</p>
+            <p className="m-0 px-4 py-4 text-[14px] text-subtle">No addresses yet. Add Floor&apos;s own first, so the console has a certificate.</p>
           ) : (
             <ul className="m-0 flex list-none flex-col p-0">
               {hosts.map((h) => (
@@ -592,7 +593,7 @@ export function Gateway() {
         </Card>
 
         <div className="flex flex-[1_1_300px] flex-col gap-5">
-          <Card aria-labelledby="gw-certs" className="flex flex-col gap-3 px-5 py-[18px]">
+          <Card aria-labelledby="gw-certs" className="flex flex-col gap-3 px-4 py-[18px]">
             <CardHeader className="p-0">
               <CardTitle id="gw-certs">Certificates</CardTitle>
             </CardHeader>
@@ -640,7 +641,7 @@ export function Gateway() {
             ) : null}
           </Card>
           {checksDns && (domains.data?.hostname || domains.data?.addresses.length) ? (
-            <Card aria-labelledby="gw-target" className="flex flex-col gap-2 px-5 py-[18px] text-[14px]">
+            <Card aria-labelledby="gw-target" className="flex flex-col gap-2 px-4 py-[18px] text-[14px]">
               <h2 id="gw-target" className="m-0 text-base font-medium text-heading">
                 Point addresses here
               </h2>
@@ -665,7 +666,7 @@ export function Gateway() {
               ))}
             </Card>
           ) : null}
-          <Card aria-labelledby="gw-ports" className="flex flex-col gap-2 px-5 py-[18px] text-[14px]">
+          <Card aria-labelledby="gw-ports" className="flex flex-col gap-2 px-4 py-[18px] text-[14px]">
             <h2 id="gw-ports" className="m-0 text-base font-medium text-heading">
               Listening on
             </h2>

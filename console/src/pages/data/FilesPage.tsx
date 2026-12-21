@@ -221,7 +221,7 @@ export function ProjectFiles() {
 
             <section aria-label="Storage numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
               {tiles.map((t) => (
-                <div key={t.label} className="flex flex-col gap-1.5 border-divider px-5 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
+                <div key={t.label} className="flex flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
                   <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
                   <div className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">
                     {t.value}
@@ -235,7 +235,7 @@ export function ProjectFiles() {
             {ready ? (
               <>
                 <Card aria-labelledby="files-folders" className="gap-0 overflow-hidden p-0">
-                  <div className="border-b border-divider px-5 py-3.5">
+                  <div className="border-b border-divider px-4 py-3.5">
                     <h2 id="files-folders" className="m-0 text-[15px] font-medium text-heading">
                       Folders
                     </h2>
@@ -243,9 +243,9 @@ export function ProjectFiles() {
                   {summary.isPending ? (
                     <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
                   ) : summary.error ? (
-                    <p className="m-0 px-5 py-4 text-destructive">{errorMessage(summary.error)}</p>
+                    <p className="m-0 px-4 py-4 text-destructive">{errorMessage(summary.error)}</p>
                   ) : list.length === 0 ? (
-                    <p className="m-0 px-5 py-4 text-[14px] text-subtle">
+                    <p className="m-0 px-4 py-4 text-[14px] text-subtle">
                       No files yet. Upload one here, or have your backend hand a device an upload link with{' '}
                       <span className="font-mono text-[13px]">cx.upload_url</span>.
                     </p>
@@ -253,11 +253,11 @@ export function ProjectFiles() {
                     <Table stackBelow={640} className="text-[14px]">
                       <TableHeader>
                         <tr>
-                          <TableHead className="pl-5">Folder</TableHead>
+                          <TableHead>Folder</TableHead>
                           <TableHead className="text-right">Files</TableHead>
                           <TableHead className="text-right">Size</TableHead>
                           <TableHead>Deleted after</TableHead>
-                          <TableHead className="pr-5">
+                          <TableHead>
                             <span className="sr-only">Open</span>
                           </TableHead>
                         </tr>
@@ -267,7 +267,7 @@ export function ProjectFiles() {
                           const days = keptFor(mine, f.name)
                           return (
                             <TableRow key={f.name || '.'} className="cursor-pointer" onClick={() => setPath(f.name ? [f.name] : [])}>
-                              <TableCell className="pl-5">
+                              <TableCell>
                                 <span className="flex items-center gap-2.5">
                                   <FolderIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                                   {f.name ? <span className="font-mono text-heading">{f.name}/</span> : <span className="text-muted-foreground">Not in a folder</span>}
@@ -276,7 +276,7 @@ export function ProjectFiles() {
                               <TableCell className="text-right tabular-nums">{f.files.toLocaleString('en-GB')}</TableCell>
                               <TableCell className="text-right tabular-nums">{formatBytes(f.bytes)}</TableCell>
                               <TableCell className={days === null ? 'text-muted-foreground' : ''}>{days === null ? 'Kept forever' : `${days} days`}</TableCell>
-                              <TableCell className="pr-5 text-right">
+                              <TableCell className="text-right">
                                 <Button
                                   size="sm"
                                   variant="ghost"
@@ -295,7 +295,7 @@ export function ProjectFiles() {
                     </Table>
                   )}
                   {summary.data?.next ? (
-                    <p className="m-0 border-t border-divider px-5 py-3 text-[13px] text-subtle">
+                    <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-subtle">
                       Folders are split from the first {SUMMARY.toLocaleString('en-GB')} files. The numbers above count them all.
                     </p>
                   ) : null}
@@ -308,7 +308,7 @@ export function ProjectFiles() {
         )}
       </div>
 
-      <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside className="rail">
         <section className="flex flex-col gap-3">
           <h2 className="m-0 text-[12px] font-medium text-faint">Lifecycle rules</h2>
           {mine?.rules.length ? (
@@ -416,7 +416,7 @@ function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath:
 
   return (
     <Card aria-label="Files in this folder" className="gap-0 overflow-hidden p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-2.5">
         <nav aria-label="Folder" className="flex min-w-0 flex-wrap items-center gap-1.5 font-mono text-[13.5px]">
           <button type="button" className="text-muted-foreground hover:text-ink" onClick={() => go([])}>
             {slug}
@@ -451,25 +451,25 @@ function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath:
         </label>
       </div>
       {note ? (
-        <p role="status" className={`m-0 border-b border-divider px-5 py-2.5 text-[13.5px] ${note.ok ? 'text-muted-foreground' : 'text-destructive'}`}>
+        <p role="status" className={`m-0 border-b border-divider px-4 py-2.5 text-[13.5px] ${note.ok ? 'text-muted-foreground' : 'text-destructive'}`}>
           {note.text}
         </p>
       ) : null}
       {page.isPending ? (
         <div className="m-5 h-24 animate-pulse rounded-md bg-muted" />
       ) : page.error ? (
-        <p className="m-0 px-5 py-4 text-destructive">{errorMessage(page.error)}</p>
+        <p className="m-0 px-4 py-4 text-destructive">{errorMessage(page.error)}</p>
       ) : objects.length === 0 ? (
-        <p className="m-0 px-5 py-4 text-[14px] text-subtle">{find ? `No files start with "${find}" here.` : 'No files in this folder.'}</p>
+        <p className="m-0 px-4 py-4 text-[14px] text-subtle">{find ? `No files start with "${find}" here.` : 'No files in this folder.'}</p>
       ) : (
         <Table stackBelow={640} className="text-[14px]">
           <TableHeader>
             <tr>
-              <TableHead className="pl-5">Name</TableHead>
+              <TableHead>Name</TableHead>
               <TableHead className="text-right">Size</TableHead>
               <TableHead>Type</TableHead>
               <TableHead>Uploaded</TableHead>
-              <TableHead className="pr-5">
+              <TableHead>
                 <span className="sr-only">Actions</span>
               </TableHead>
             </tr>
@@ -481,7 +481,7 @@ function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath:
               const name = rel.slice(sub.length)
               return (
                 <TableRow key={o.key}>
-                  <TableCell className="w-full pl-5">
+                  <TableCell className="w-full">
                     <span className="flex min-w-0 items-center gap-2.5">
                       <TypeIcon name={name} />
                       <span className="truncate font-mono">
@@ -527,7 +527,7 @@ function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath:
           </TableBody>
         </Table>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
         <span className="text-[13px] text-muted-foreground">
           {objects.length ? `${(cursors.length - 1) * PAGE + 1}–${(cursors.length - 1) * PAGE + objects.length}` : '0'} · A to Z by name
         </span>

@@ -1363,6 +1363,8 @@ export interface MessageStats {
   read: number
   failed: number
   received: number
+  /** Messages the project sent in the last 24 hours, whatever became of them. */
+  sent_24h: number
 }
 
 export interface TemplateVariable {
@@ -2122,6 +2124,8 @@ export const api = {
     request<SavedQuery>('PUT', `/v1/projects/${enc(slug)}/sql/queries/${enc(id)}`, { name, sql }),
   deleteSavedQuery: (slug: string, id: string) => request<void>('DELETE', `/v1/projects/${enc(slug)}/sql/queries/${enc(id)}`),
   fleetOnline: (slug: string, hours = 24) => request<FleetOnline>('GET', `/v1/projects/${enc(slug)}/fleet/online?hours=${hours}`),
+  deviceUpdates: (slug: string, id: string) =>
+    request<DeviceUpdate[]>('GET', `/v1/projects/${enc(slug)}/devices/${enc(id)}/updates`),
   deviceConnection: (slug: string, id: string, hours = 24) =>
     request<ConnectionHistory>('GET', `${deviceUrl(slug, id)}/connection?hours=${hours}`),
   updateDevice: (slug: string, id: string, body: UpdateDevice) =>
@@ -2771,6 +2775,18 @@ export interface RolloutDevice {
   ring: number
   /** `waiting`, `offered`, `downloading`, `installing`, `installed`, `failed` */
   state: string
+  progress: number | null
+  from_version: string | null
+  error: string | null
+  updated_at: string
+}
+
+/** One release as one device met it: whether its rollout reached it, and how that went. */
+export interface DeviceUpdate {
+  release: string
+  version: string
+  kind: string
+  state: RolloutDevice['state']
   progress: number | null
   from_version: string | null
   error: string | null

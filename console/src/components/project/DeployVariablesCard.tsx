@@ -134,11 +134,11 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
         </Button>
       </CardHeader>
       {vars.error ? (
-        <p className="m-0 px-5 pb-4 text-destructive">{errorMessage(vars.error)}</p>
+        <p className="m-0 px-4 pb-4 text-destructive">{errorMessage(vars.error)}</p>
       ) : vars.isPending ? (
-        <p className="m-0 px-5 pb-4 text-[14px] text-muted-foreground">Loading…</p>
+        <p className="m-0 px-4 pb-4 text-[14px] text-muted-foreground">Loading…</p>
       ) : list.length === 0 ? (
-        <p className="m-0 px-5 pb-4 text-[14px] text-subtle">Nothing for deploys yet.</p>
+        <p className="m-0 px-4 pb-4 text-[14px] text-subtle">Nothing for deploys yet.</p>
       ) : (
         <Table stackBelow={700} className="text-[14px]">
           <TableHeader>
@@ -178,7 +178,7 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
           </TableBody>
         </Table>
       )}
-      <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
+      <p className="m-0 border-t border-divider px-4 py-3 text-[14px] text-muted-foreground">
         Each environment has its own. A change reaches apps and sites on their next deploy.
       </p>
       {adding ? <VariableDialog slug={slug} editing={null} open onOpenChange={setAdding} /> : null}

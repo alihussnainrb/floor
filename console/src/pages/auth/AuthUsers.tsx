@@ -20,6 +20,7 @@ import { Field, Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type AuthUser, errorMessage } from '@/lib/api'
 import {
   useAuthOrgs,
@@ -235,7 +236,7 @@ export function AuthUsers() {
   const orgList = orgs.data?.orgs ?? []
   const orgCount = orgList.length
   const orgName = new Map(orgList.flatMap((o) => [[o.id, o.name] as const, [o.slug, o.name] as const]))
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
+  if (loading || !project) return <PageSkeleton />
 
   const run = async (label: string, p: Promise<unknown>) => {
     try {
@@ -269,7 +270,7 @@ export function AuthUsers() {
           { label: 'Invited, not joined', value: stats.data?.invited, note: stats.data?.invited ? 'Their invite links still work' : 'No open invites' },
           { label: 'Failed sign-ins today', value: stats.data?.failed_today, note: stats.data?.failed_today ? 'Wrong codes or passwords' : 'None today', warn: true },
         ].map((t) => (
-          <div key={t.label} className="flex flex-col gap-1.5 border-divider px-5 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
+          <div key={t.label} className="flex flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
             <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
             <div className={cn('text-[22px] leading-tight font-semibold tracking-[-0.02em] tabular-nums', t.warn && t.value ? 'text-warning' : 'text-ink')}>
               {t.value == null ? '—' : t.value.toLocaleString('en-GB')}
@@ -280,7 +281,7 @@ export function AuthUsers() {
       </section>
 
       <Card className="gap-0 overflow-hidden p-0">
-        <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-5 py-3">
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
           <label htmlFor="au-search" className="relative min-w-[240px] flex-[1_1_320px]">
             <span className="sr-only">Search users</span>
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -310,24 +311,24 @@ export function AuthUsers() {
           </span>
         </div>
         {users.error ? (
-          <p className="m-0 px-5 py-4 text-destructive">{errorMessage(users.error)}</p>
+          <p className="m-0 px-4 py-4 text-destructive">{errorMessage(users.error)}</p>
         ) : users.isPending ? (
           <div className="m-5 h-24 animate-pulse rounded-md bg-muted" />
         ) : users.data.users.length === 0 ? (
-          <p className="m-0 px-5 py-4 text-[14px] text-subtle">
+          <p className="m-0 px-4 py-4 text-[14px] text-subtle">
             {q || status ? 'Nobody matches.' : 'No users yet. Add someone, or turn on sign-ups in Sign-ups and sessions.'}
           </p>
         ) : (
           <Table stackBelow={760} className="text-[14px]">
             <TableHeader>
               <TableRow>
-                <TableHead className="pl-5">Person</TableHead>
+                <TableHead>Person</TableHead>
                 <TableHead>Role</TableHead>
                 <TableHead>Organization</TableHead>
                 <TableHead>Signs in with</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Last sign-in</TableHead>
-                <TableHead className="pr-5">
+                <TableHead>
                   <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
@@ -343,7 +344,7 @@ export function AuthUsers() {
                   .join('')
                 return (
                   <TableRow key={u.id}>
-                    <TableCell className="pl-5">
+                    <TableCell>
                       <div className="flex items-center gap-3">
                         <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full border border-border bg-inner text-[10.5px] font-medium text-muted-foreground">
                           {initials}

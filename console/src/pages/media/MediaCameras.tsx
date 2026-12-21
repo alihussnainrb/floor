@@ -210,7 +210,7 @@ export function MediaCameras() {
         </section>
       </div>
 
-      <aside aria-label="About cameras" className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About cameras" className="rail">
         <section aria-labelledby="mc-leases" className="flex flex-col">
           <h2 id="mc-leases" className="m-0 mb-2 text-[12px] font-medium text-faint">
             Watching now
