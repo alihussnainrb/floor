@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ActivityIcon,
   BellIcon,
-  DiamondIcon,
   EllipsisIcon,
-  LayersIcon,
+  ListFilterIcon,
   MapIcon,
   MessageCircleIcon,
   PencilIcon,
   PlusIcon,
   WebhookIcon,
-  ZapIcon,
+  XIcon,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type * as React from 'react'
@@ -43,7 +43,7 @@ import { Field, Input, Textarea } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ShowAll, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { PageSkeleton } from '@/components/ui/skeleton'
 import {
@@ -62,6 +62,7 @@ import {
 import { usePaneCrumb } from '@/lib/crumb'
 import { useDocumentTitle } from '@/lib/media'
 import { paths } from '@/lib/paths'
+import { useDevices } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatDateTime, formatTime, formatWhen } from '@/lib/utils'
 
@@ -348,7 +349,7 @@ function RuleList() {
         {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
         <Card aria-labelledby="rules-all" className="gap-0 overflow-hidden p-0">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
-            <h2 id="rules-all" className="m-0 text-[15px] font-medium text-heading">
+            <h2 id="rules-all" className="m-0 text-[14px] font-medium text-heading">
               Device rules
             </h2>
             {q.data ? (
@@ -460,18 +461,16 @@ function FlowNode({
   kind,
   icon,
   title,
-  lines,
+  sub,
   selected,
   onSelect,
-  tone,
 }: {
   kind: string
   icon: React.ReactNode
   title: React.ReactNode
-  lines: React.ReactNode[]
+  sub?: React.ReactNode
   selected: boolean
   onSelect: () => void
-  tone?: 'danger'
 }) {
   return (
     <button
@@ -479,145 +478,131 @@ function FlowNode({
       onClick={onSelect}
       aria-pressed={selected}
       className={cn(
-        'flex w-full cursor-pointer flex-col gap-1 rounded-xl border bg-card px-3.5 py-2.5 text-left shadow-[0_1px_2px_rgba(30,38,33,0.05)] transition-colors hover:border-[color-mix(in_oklab,var(--input)_60%,var(--ink)_15%)]',
-        selected ? 'border-brand ring-2 ring-brand/20' : 'border-border',
+        'flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-xl border bg-background px-3.5 py-3 text-left transition-[border-color,box-shadow] hover:border-[color-mix(in_oklab,var(--ink)_22%,transparent)]',
+        selected ? 'border-brand ring-3 ring-brand/15 hover:border-brand' : 'border-border',
       )}
     >
-      <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-        <span className={cn('flex size-5 items-center justify-center rounded-md bg-muted', tone === 'danger' && 'bg-destructive-bg text-destructive')}>
-          {icon}
-        </span>
+      <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground [&_svg]:size-3.5">
+        {icon}
         {kind}
-        {selected ? ' · selected' : ''}
       </span>
-      <span className="font-medium text-heading">{title}</span>
-      {lines.map((l, i) => (
-        <span key={i} className="text-[13px] text-muted-foreground">
-          {l}
-        </span>
-      ))}
+      <span className="font-medium [overflow-wrap:anywhere] text-heading">{title}</span>
+      {sub ? <span className="text-[13px] [overflow-wrap:anywhere] text-muted-foreground">{sub}</span> : null}
     </button>
   )
 }
 
-function Edge({ label }: { label?: string }) {
+/** The line into the next step: down on a narrow page, across on a wide one. */
+function Edge() {
   return (
-    <div className="flex h-9 items-center justify-center gap-2" aria-hidden="true">
-      <span className="h-full w-px bg-faint" />
-      {label ? <span className="text-[12px] text-muted-foreground">{label}</span> : null}
-    </div>
+    <span aria-hidden="true" className="relative mx-auto block h-5 w-px bg-input @min-[700px]/pane:mx-0 @min-[700px]/pane:h-px @min-[700px]/pane:w-8" />
   )
 }
 
+/** What an action does, in two short lines. */
+function actionLines(a: RuleAction, severity: AlertSeverity): [React.ReactNode, React.ReactNode] {
+  switch (a.type) {
+    case 'open_alert':
+      return [`Open a ${(a.severity ?? severity) === 'critical' ? 'critical alert' : 'warning'}`, a.title ? `“${a.title}”` : 'Named after the device and its value']
+    case 'notify': {
+      const how = { sms: 'SMS', whatsapp: 'WhatsApp', email: 'Email', push: 'Push' }[a.channel]
+      return [`${a.channel === 'sms' ? 'Text' : a.channel === 'email' ? 'Email' : 'Message'} ${a.to || '…'}`, `${how}${a.template ? `, template ${a.template}` : ''}`]
+    }
+    default:
+      return [
+        'Call webhooks',
+        <span key="e" className="font-mono text-[12.5px]">
+          {a.event}
+        </span>,
+      ]
+  }
+}
+
+/** The rule as it runs: what starts it, when it holds, and what it does then. */
 function Flow({
   def,
-  d,
   catalog,
   fences,
   selected,
   onSelect,
 }: {
   def: RuleDefinition
-  d: RuleDetail
   catalog?: TelemetryCatalog
   fences?: Geofence[]
-  selected: NodeId
+  selected: NodeId | null
   onSelect: (n: NodeId) => void
 }) {
   const field = fieldOf(catalog, def.trigger.telemetry)
   const n = def.actions.length
+  const only = def.condition.only_if
   return (
     <div
-      className="flex flex-col items-stretch rounded-xl border border-border bg-inner bg-[radial-gradient(#DCE1DD_1px,transparent_1px)] p-4 [background-size:16px_16px] sm:p-6"
+      role="group"
       aria-label="Rule flow"
+      className="flex flex-col @min-[700px]/pane:grid @min-[700px]/pane:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] @min-[700px]/pane:items-center"
     >
-      <div className="mx-auto flex w-full max-w-[300px] flex-col">
-        <FlowNode
-          kind="Trigger"
-          icon={<ZapIcon className="size-3.5" />}
-          title={
-            def.trigger.geofence ? (
-              <>A device crosses {fenceTitle(fences, def.trigger.geofence)}</>
-            ) : (
-              <>
-                Telemetry <span className="font-mono">{def.trigger.telemetry}</span> arrives
-              </>
-            )
-          }
-          lines={[
-            def.trigger.geofence
-              ? `Watching ${def.trigger.device_type ? typeName(catalog, def.trigger.device_type) : 'every type'} · ${plural(d.devices, 'device')}`
-              : `From ${typeName(catalog, def.trigger.device_type)} · ${plural(d.devices, 'device')}`,
-          ]}
-          selected={selected === 'trigger'}
-          onSelect={() => onSelect('trigger')}
-        />
-        <Edge
-          label={
-            def.trigger.geofence
-              ? `${compact.format(d.readings_24h)} crossings in 24 h`
-              : `${compact.format(d.readings_24h)} readings in 24 h`
-          }
-        />
-        <FlowNode
-          kind="Condition"
-          icon={<DiamondIcon className="size-3.5" />}
-          title={conditionText(def, field?.unit)}
-          lines={def.condition.only_if ? [<>Only while <span className="font-mono">{def.condition.only_if.replace(/^!/, '')}</span> is {def.condition.only_if.startsWith('!') ? 'false' : 'true'}</>] : []}
-          selected={selected === 'condition'}
-          onSelect={() => onSelect('condition')}
-        />
-        <Edge label={`true for ${plural(d.firing.length, 'device')} now`} />
-        <FlowNode
-          kind="Group"
-          icon={<LayersIcon className="size-3.5" />}
-          title="One alert per device"
-          lines={[`Clears after ${secs(def.group.clear_after_secs)} back`]}
-          selected={selected === 'group'}
-          onSelect={() => onSelect('group')}
-        />
-      </div>
-      {n > 0 ? (
+      <FlowNode
+        kind="Starts when"
+        icon={<ActivityIcon aria-hidden="true" />}
+        title={
+          def.trigger.geofence ? (
+            <>A device crosses {fenceTitle(fences, def.trigger.geofence)}</>
+          ) : (
+            <>
+              <span className="font-mono text-[13.5px]">{def.trigger.telemetry}</span> arrives
+            </>
+          )
+        }
+        sub={`from ${typeName(catalog, def.trigger.device_type)}`}
+        selected={selected === 'trigger'}
+        onSelect={() => onSelect('trigger')}
+      />
+      <Edge />
+      <FlowNode
+        kind="Holds when"
+        icon={<ListFilterIcon aria-hidden="true" />}
+        title={conditionText(def, field?.unit)}
+        sub={
+          only ? (
+            <>
+              only while <span className="font-mono text-[12.5px]">{only.replace(/^!/, '')}</span> is {only.startsWith('!') ? 'false' : 'true'}
+            </>
+          ) : undefined
+        }
+        selected={selected === 'condition'}
+        onSelect={() => onSelect('condition')}
+      />
+      {n === 0 ? (
+        <p className="m-0 mt-4 text-[14px] text-muted-foreground @min-[700px]/pane:col-span-2 @min-[700px]/pane:mt-0 @min-[700px]/pane:pl-6">Nothing happens yet. Add an action.</p>
+      ) : (
         <>
           <Edge />
-          <div className="relative">
-            {n > 1 ? (
-              <span
-                aria-hidden="true"
-                className="absolute top-0 hidden h-px bg-faint sm:block"
-                style={{ left: `${50 / n}%`, right: `${50 / n}%` }}
-              />
-            ) : null}
-            <div className={cn('grid gap-3', n === 1 ? 'mx-auto w-full max-w-[300px]' : n === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3')}>
-              {def.actions.map((a, i) => (
-                <div key={i} className="flex flex-col">
-                  <span className="mx-auto hidden h-4 w-px bg-faint sm:block" aria-hidden="true" />
+          <div className="flex min-w-0 flex-col gap-3">
+            {def.actions.map((a, i) => {
+              const [title, sub] = actionLines(a, def.severity)
+              return (
+                <div key={i} className="relative">
+                  {/* Several actions branch from one line: each has its own stub, joined down the side. */}
+                  {n > 1 ? (
+                    <span aria-hidden="true" className="absolute inset-y-0 right-full hidden w-4 @min-[700px]/pane:block">
+                      <span className={cn('absolute left-0 w-px bg-input', i === 0 ? 'top-1/2' : '-top-1.5', i === n - 1 ? 'bottom-1/2' : '-bottom-1.5')} />
+                      <span className="absolute top-1/2 h-px w-full bg-input" />
+                    </span>
+                  ) : null}
                   <FlowNode
-                    kind="Action"
-                    icon={<ActionIcon a={a} className="size-3.5" />}
-                    tone={a.type === 'open_alert' ? 'danger' : undefined}
-                    title={actionTitle(a)}
-                    lines={
-                      a.type === 'open_alert'
-                        ? [
-                            <Badge key="s" tone={(a.severity ?? def.severity) === 'critical' ? 'danger' : 'warning'}>
-                              {a.severity ?? def.severity}
-                            </Badge>,
-                            a.title ? `“${a.title}”` : 'Titled with the device and value',
-                          ]
-                        : a.type === 'notify'
-                          ? [a.template ? `Template ${a.template}` : 'The alert title as text']
-                          : [`Sends ${a.event} to the project's webhooks`]
-                    }
+                    kind={i === 0 ? 'Then' : 'And'}
+                    icon={<ActionIcon a={a} />}
+                    title={title}
+                    sub={sub}
                     selected={selected === `action-${i}`}
                     onSelect={() => onSelect(`action-${i}`)}
                   />
                 </div>
-              ))}
-            </div>
+              )
+            })}
           </div>
         </>
-      ) : null}
+      )}
     </div>
   )
 }
@@ -1048,7 +1033,7 @@ function NodeEditor({
       )}
       <div>
         <Button variant="secondary" size="sm" className="text-destructive" onClick={() => onRemove(i)}>
-          Remove node
+          Remove this action
         </Button>
       </div>
     </div>
@@ -1076,7 +1061,7 @@ function TestCard({ def, name }: { def: RuleDefinition; name: string }) {
   return (
     <Card aria-labelledby="rule-test" className="gap-0 overflow-hidden p-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3">
-        <h2 id="rule-test" className="m-0 text-[15px] font-medium text-heading">
+        <h2 id="rule-test" className="m-0 text-[14px] font-medium text-heading">
           Test against real readings
         </h2>
         <span className="flex items-center gap-2">
@@ -1109,8 +1094,8 @@ function TestCard({ def, name }: { def: RuleDefinition; name: string }) {
           <>
             <p className="m-0 text-heading">
               Replayed on the last {span}
-              {stale ? ' (as saved)' : ''}: would have fired{' '}
-              {fired === 0 ? 'never' : fired === 1 ? 'once' : `${count.format(fired)} times`}
+              {stale ? ' (as saved)' : ''}: it would {fired === 0 ? 'not have fired' : 'have fired'}{' '}
+              {fired === 0 ? '' : fired === 1 ? 'once' : `${count.format(fired)} times`}
               {devices.length ? ` (${devices.slice(0, 3).join(', ')}${devices.length > 3 ? ` and ${devices.length - 3} more` : ''})` : ''}.
             </p>
             <div className="flex h-7 items-end gap-px rounded-md bg-muted px-1 py-1" role="img" aria-label={`Devices firing over the last ${span}`}>
@@ -1147,16 +1132,22 @@ function labelsText(f: RuleFiring) {
     .join(' · ')
 }
 
-function FiringCard({ d }: { d: RuleDetail }) {
+function FiringCard({ d, unit }: { d: RuleDetail; unit?: string | null }) {
   const slug = useProjectSlug() ?? ''
+  const devices = useDevices(true, slug)
+  const [all, setAll] = useState(false)
+  // A device's page goes by its id; the rule knows it by its hardware id.
+  const page = new Map((devices.data ?? []).map((x) => [x.hardware_id, x.id]))
   return (
     <Card aria-labelledby="rule-firing" className="gap-0 overflow-hidden p-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3">
         <span className="flex items-baseline gap-2">
-          <h2 id="rule-firing" className="m-0 text-[15px] font-medium text-heading">
+          <h2 id="rule-firing" className="m-0 text-[14px] font-medium text-heading">
             Firing now
           </h2>
-          <span className="text-[13px] text-muted-foreground">{plural(d.firing.length, 'device')}</span>
+          <span className="text-[13px] text-muted-foreground">
+            {d.fired_30d === 0 ? 'Never in 30 days' : d.fired_30d === 1 ? 'Once in 30 days' : `${count.format(d.fired_30d)} times in 30 days`}
+          </span>
         </span>
         <Link to={paths.alerts(slug)} className="text-[13.5px] text-muted-foreground no-underline hover:text-ink">
           Open in Alerts
@@ -1176,26 +1167,27 @@ function FiringCard({ d }: { d: RuleDetail }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {d.firing.slice(0, 8).map((f) => (
+            {(all ? d.firing : d.firing.slice(0, 8)).map((f) => (
               <TableRow key={f.device}>
                 <TableCell>
-                  <Link to={paths.device(slug, f.device)} className="font-mono text-heading no-underline hover:underline">
-                    {f.device}
-                  </Link>
-                  <div className="text-[13px] text-muted-foreground">{f.title}</div>
+                  {page.has(f.device) ? (
+                    <Link to={paths.device(slug, page.get(f.device)!)} className="font-medium text-heading no-underline hover:underline">
+                      {f.device}
+                    </Link>
+                  ) : (
+                    <span className="font-medium text-heading">{f.device}</span>
+                  )}
                 </TableCell>
                 <TableCell className="text-muted-foreground">{labelsText(f) || '—'}</TableCell>
-                <TableCell className="text-right tabular-nums">{f.value == null ? '—' : compact.format(f.value)}</TableCell>
-                <TableCell className="whitespace-nowrap text-muted-foreground">{formatTime(f.since)}</TableCell>
+                <TableCell className="text-right tabular-nums">{f.value == null ? '—' : unitText(f.value, unit)}</TableCell>
+                <TableCell className="whitespace-nowrap text-muted-foreground">{formatWhen(f.since)}</TableCell>
                 <TableCell className="text-muted-foreground">{f.actions.length ? f.actions.join(' · ') : '—'}</TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       )}
-      <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-muted-foreground">
-        {d.firing.length > 8 ? `And ${d.firing.length - 8} more. ` : ''}Fired {d.fired_30d === 1 ? 'once' : `${count.format(d.fired_30d)} times`} in 30 days.
-      </p>
+      {d.firing.length > 8 ? <ShowAll n={d.firing.length} open={all} onToggle={() => setAll(!all)} /> : null}
     </Card>
   )
 }
@@ -1314,7 +1306,7 @@ function RuleView({ name }: { name: string }) {
   const catalog = useCatalog(slug)
   const fences = useGeofences(slug)
   const [draft, setDraft] = useState<RuleDefinition | null>(null)
-  const [node, setNode] = useState<NodeId>('condition')
+  const [node, setNode] = useState<NodeId | null>(null)
   const [editing, setEditing] = useState(false)
   const [version, setVersion] = useState<number | null>(null)
   useDocumentTitle(name)
@@ -1356,17 +1348,15 @@ function RuleView({ name }: { name: string }) {
   const dirty = draft != null && JSON.stringify(draft) !== JSON.stringify(d.definition)
   const change = (f: (r: RuleDefinition) => RuleDefinition) => setDraft(f(def))
   const field = fieldOf(catalog.data, d.definition.trigger.telemetry)
-  const nodes = 3 + def.actions.length
   const addAction = (a: RuleAction) => {
     change((r) => ({ ...r, actions: [...r.actions, a] }))
     setNode(`action-${def.actions.length}`)
   }
   const nodeLabel =
-    node === 'trigger' ? 'Trigger' : node === 'condition' ? 'Condition' : node === 'group' ? 'Group' : 'Action'
-  const nodeIndex =
-    node === 'trigger' ? 1 : node === 'condition' ? 2 : node === 'group' ? 3 : 4 + Number(node.slice('action-'.length))
+    node === 'trigger' ? 'Starts when' : node === 'condition' ? 'Holds when' : node === 'group' ? 'When it clears' : node ? actionTitle(def.actions[Number(node.slice('action-'.length))]) : ''
+  const said = d.definition.description.trim()
   const sentence =
-    d.definition.description ||
+    (said && (/[.!?]$/.test(said) ? said : `${said}.`)) ||
     `${d.definition.actions.some((a) => a.type === 'open_alert') ? `Opens a ${d.definition.severity} alert` : 'Acts'} when ${
       d.definition.trigger.geofence
         ? `${d.definition.trigger.device_type ? `a ${typeName(catalog.data, d.definition.trigger.device_type)}` : 'a device'} ${geofenceVerb(d.definition.condition, fenceTitle(fences.data, d.definition.trigger.geofence))}`
@@ -1439,12 +1429,10 @@ function RuleView({ name }: { name: string }) {
         <Card aria-labelledby="rule-flow" className="gap-0 overflow-hidden p-0">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3">
             <span className="flex items-baseline gap-2">
-              <h2 id="rule-flow" className="m-0 text-[15px] font-medium text-heading">
+              <h2 id="rule-flow" className="m-0 text-[14px] font-medium text-heading">
                 Flow
               </h2>
-              <span className="text-[13px] text-muted-foreground">
-                {nodes} steps{dirty ? ' · unsaved changes' : ''}
-              </span>
+              <span className="text-[13px] text-muted-foreground">{dirty ? 'Unsaved changes' : node ? null : 'Pick a step to change it'}</span>
             </span>
             <span className="flex flex-wrap items-center gap-2">
               <DropdownMenu>
@@ -1472,39 +1460,54 @@ function RuleView({ name }: { name: string }) {
               ) : null}
             </span>
           </div>
-          <div className="p-3">
-            <Flow def={def} d={d} catalog={catalog.data} fences={fences.data} selected={node} onSelect={setNode} />
+          <div className="px-4 py-5">
+            <Flow def={def} catalog={catalog.data} fences={fences.data} selected={node} onSelect={(n) => setNode(n === node ? null : n)} />
+          </div>
+          <div className="border-t border-divider px-4 py-2.5 text-[13px] text-muted-foreground">
+            One alert per device.{' '}
+            <button
+              type="button"
+              aria-pressed={node === 'group'}
+              onClick={() => setNode(node === 'group' ? null : 'group')}
+              className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-foreground underline decoration-input underline-offset-3 hover:decoration-current"
+            >
+              {def.group.clear_after_secs ? `Clears ${secs(def.group.clear_after_secs)} after it stops holding` : 'Clears as soon as it stops holding'}
+            </button>
           </div>
           {save.error ? (
             <div className="px-4 pb-3">
               <Alert tone="danger">{errorMessage(save.error)}</Alert>
             </div>
           ) : null}
-          <section aria-labelledby="rule-node" className="border-t border-divider bg-inner/40 px-4 py-4">
-            <div className="mb-3 flex items-baseline justify-between gap-3">
-              <h3 id="rule-node" className="m-0 text-[14px] font-medium text-heading">
-                {nodeLabel}
-              </h3>
-              <span className="text-[12.5px] text-muted-foreground">Step {nodeIndex} · pick another step in the flow to change it</span>
-            </div>
-            <div className="max-w-[640px]">
-              <NodeEditor
-                def={def}
-                d={d}
-                catalog={catalog.data}
-                fences={fences.data}
-                node={node}
-                change={change}
-                onRemove={(i) => {
-                  change((r) => ({ ...r, actions: r.actions.filter((_, j) => j !== i) }))
-                  setNode('group')
-                }}
-              />
-            </div>
-          </section>
+          {node ? (
+            <section aria-labelledby="rule-node" className="border-t border-divider bg-shell px-4 py-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h3 id="rule-node" className="m-0 text-[14px] font-medium text-heading">
+                  {nodeLabel}
+                </h3>
+                <Button variant="ghost" size="icon" aria-label="Close this step" onClick={() => setNode(null)}>
+                  <XIcon className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
+              <div className="max-w-[640px]">
+                <NodeEditor
+                  def={def}
+                  d={d}
+                  catalog={catalog.data}
+                  fences={fences.data}
+                  node={node}
+                  change={change}
+                  onRemove={(i) => {
+                    change((r) => ({ ...r, actions: r.actions.filter((_, j) => j !== i) }))
+                    setNode(null)
+                  }}
+                />
+              </div>
+            </section>
+          ) : null}
         </Card>
 
-        <FiringCard d={d} />
+        <FiringCard d={d} unit={field?.unit} />
         <TestCard key={d.version} def={def} name={name} />
       </div>
 
@@ -1517,7 +1520,7 @@ function RuleView({ name }: { name: string }) {
               <CopyButton text={d.source} label={`rules/${name}.toml`} />
             </div>
             {dirty ? <p className="m-0 border-b border-divider px-3.5 py-2 text-[12.5px] text-warning">The flow has unsaved changes; this is the saved file.</p> : null}
-            <pre className="m-0 max-h-[560px] overflow-auto px-3.5 py-3 font-mono text-[12px] leading-[1.65] whitespace-pre text-heading">
+            <pre className="m-0 max-h-[720px] overflow-auto px-3.5 py-3 font-mono text-[12px] leading-[1.65] whitespace-pre text-heading">
               <Toml source={d.source} />
             </pre>
           </div>

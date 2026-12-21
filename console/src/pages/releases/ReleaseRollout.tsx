@@ -7,6 +7,7 @@ import { ChevronsRightIcon, PauseIcon, PlayIcon } from 'lucide-react'
 import { useConfirm } from '@/components/Confirm'
 import { DetailState } from '@/components/layout/DetailState'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { RailRow } from '@/components/layout/Rail'
 import { PauseRolloutDialog, StartRolloutDialog } from '@/components/releases/ReleaseDialogs'
 import { kindLabel, releaseName, rolloutHeadline } from '@/components/releases/shared'
 import { Alert } from '@/components/ui/alert'
@@ -125,15 +126,6 @@ function Stats({ rollout }: { rollout: Rollout }) {
         </div>
       ))}
     </section>
-  )
-}
-
-function RailRow({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
-  return (
-    <div className="flex min-h-8 items-baseline gap-3 py-1">
-      <dt className="w-[96px] shrink-0 text-muted-foreground">{label}</dt>
-      <dd className={`m-0 min-w-0 truncate text-foreground ${mono ? 'font-mono text-[13px]' : ''}`}>{children}</dd>
-    </div>
   )
 }
 

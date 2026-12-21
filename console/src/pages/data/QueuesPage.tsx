@@ -6,6 +6,7 @@ import type * as React from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { NewCronDialog, QueueJobsDialog } from '@/components/data/JobDialogs'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -162,15 +163,6 @@ async fn daily_report(cx: Cx)`}
 
       <NewCronDialog open={creating} onOpenChange={setCreating} />
       <QueueJobsDialog queue={open} onOpenChange={(o) => !o && setOpen(null)} />
-    </div>
-  )
-}
-
-function RailRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-h-8 items-baseline gap-3 py-1">
-      <dt className="w-[112px] shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="m-0 min-w-0 text-foreground">{children}</dd>
     </div>
   )
 }

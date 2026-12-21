@@ -180,3 +180,21 @@ export function formatDuration(secs: number) {
 export function secondsSince(iso: string, now = Date.now()) {
   return Math.max(0, (now - new Date(iso).getTime()) / 1000)
 }
+
+/** Things that happened within ten minutes of each other, newest first, as one happening. */
+export function together<T>(xs: T[], at: (x: T) => string): T[][] {
+  const sorted = [...xs].sort((a, b) => at(b).localeCompare(at(a)))
+  const out: T[][] = []
+  for (const x of sorted) {
+    const last = out.at(-1)
+    if (last && Date.parse(at(last[0])) - Date.parse(at(x)) < 600_000) last.push(x)
+    else out.push([x])
+  }
+  return out
+}
+
+/** `SL-LT-1873, SL-LT-1880 and 5 more`. */
+export function listed(names: string[]) {
+  if (names.length > 3) return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
+  return names.join(', ').replace(/, ([^,]*)$/, ' and $1')
+}

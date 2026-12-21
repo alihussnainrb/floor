@@ -1,7 +1,7 @@
 import { EyeIcon, VideoOffIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type * as React from 'react'
 
+import { RailRow } from '@/components/layout/Rail'
 import { CameraViewer } from '@/components/media/CameraViewer'
 import { formatKbps } from '@/components/media/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -130,15 +130,6 @@ function LeaseRow({ lease, labels }: { lease: ViewerLease; labels: Map<string, s
         </div>
       </div>
     </li>
-  )
-}
-
-function RailRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-h-8 items-baseline gap-3 py-1">
-      <dt className="w-[96px] shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="m-0 min-w-0 text-foreground">{children}</dd>
-    </div>
   )
 }
 

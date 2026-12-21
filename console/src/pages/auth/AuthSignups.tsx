@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow } from '@/components/layout/Rail'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -47,15 +48,6 @@ function Row({ id, title, note, children }: { id: string; title: string; note: R
         <span className="text-[13.5px] text-muted-foreground">{note}</span>
       </div>
       <div className="flex w-[240px] max-w-full justify-end">{children}</div>
-    </div>
-  )
-}
-
-function RailRow({ k, children }: { k: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-baseline gap-3">
-      <dt className="w-[132px] shrink-0 text-muted-foreground">{k}</dt>
-      <dd className="m-0 min-w-0 text-ink tabular-nums">{children}</dd>
     </div>
   )
 }
@@ -243,10 +235,10 @@ export function AuthSignups() {
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Right now</h3>
             <dl className="m-0 flex flex-col gap-2.5">
-              <RailRow k="People">{st ? st.users.toLocaleString() : '…'}</RailRow>
-              <RailRow k="Signed in this week">{st ? st.signed_in_week.toLocaleString() : '…'}</RailRow>
-              <RailRow k="Invites waiting">{st ? st.invited.toLocaleString() : '…'}</RailRow>
-              <RailRow k="Failed today">{st ? st.failed_today.toLocaleString() : '…'}</RailRow>
+              <RailRow label="People">{st ? st.users.toLocaleString() : '…'}</RailRow>
+              <RailRow label="Signed in this week">{st ? st.signed_in_week.toLocaleString() : '…'}</RailRow>
+              <RailRow label="Invites waiting">{st ? st.invited.toLocaleString() : '…'}</RailRow>
+              <RailRow label="Failed today">{st ? st.failed_today.toLocaleString() : '…'}</RailRow>
             </dl>
           </section>
           <section className="flex flex-col gap-2">

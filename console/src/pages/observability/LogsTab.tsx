@@ -294,7 +294,7 @@ export function LogsTab() {
       <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-muted-foreground">
         Words and <span className="font-mono">"phrases"</span> match the line; <span className="font-mono">field:value</span> matches a field (
         <span className="font-mono">value*</span> its start); <span className="font-mono">-term</span> leaves lines out.
-        {slug ? <> Only this project's lines show: its apps', its devices', and floord's about it.</> : null}
+        {slug ? <> Only this project's lines show: what its backend, apps and devices write, and what Floor writes about them.</> : null}
       </p>
     </Card>
   )

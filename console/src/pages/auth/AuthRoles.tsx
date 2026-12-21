@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow } from '@/components/layout/Rail'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Card } from '@/components/ui/card'
@@ -321,15 +322,6 @@ function RoleHead({
   )
 }
 
-function RailRow({ k, children }: { k: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-baseline gap-3">
-      <dt className="w-[112px] shrink-0 text-muted-foreground">{k}</dt>
-      <dd className="m-0 min-w-0 text-ink">{children}</dd>
-    </div>
-  )
-}
-
 /** Auth › Roles and permissions: one matrix, permissions down, roles across. */
 export function AuthRoles() {
   const { project, loading } = useScopedProject()
@@ -574,9 +566,9 @@ export function AuthRoles() {
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Who gets which role</h3>
             <dl className="m-0 flex flex-col gap-2.5">
-              <RailRow k="Creator role">{creatorName}</RailRow>
-              <RailRow k="Default role">{defaultName}</RailRow>
-              <RailRow k="In tokens as">
+              <RailRow label="Creator role">{creatorName}</RailRow>
+              <RailRow label="Default role">{defaultName}</RailRow>
+              <RailRow label="In tokens as">
                 <code className="font-mono text-[13px]">org_role</code>
               </RailRow>
             </dl>

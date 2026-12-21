@@ -47,7 +47,7 @@ import {
   useRolloutAction,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { cn, formatAgo, formatBytes, formatDate, formatDateTime, formatTime } from '@/lib/utils'
+import { cn, formatAgo, formatBytes, formatDate, formatDateTime, formatTime, listed, together } from '@/lib/utils'
 
 /**
  * The fleet at a glance: a tile per device (online, waiting to join, offline), with a legend whose
@@ -455,24 +455,6 @@ const toneColor: Record<Happening['tone'], string> = {
 
 /** How many deploys the list asks for (lib/queries): from there on the count is "or more". */
 const DEPLOYS_LISTED = 300
-
-/** Things that happened within ten minutes of each other, newest first, as one happening. */
-function together<T>(xs: T[], at: (x: T) => string): T[][] {
-  const sorted = [...xs].sort((a, b) => at(b).localeCompare(at(a)))
-  const out: T[][] = []
-  for (const x of sorted) {
-    const last = out.at(-1)
-    if (last && Date.parse(at(last[0])) - Date.parse(at(x)) < 600_000) last.push(x)
-    else out.push([x])
-  }
-  return out
-}
-
-/** `SL-LT-1873, SL-LT-1880 and 5 more`. */
-function listed(names: string[]) {
-  if (names.length > 3) return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
-  return names.join(', ').replace(/, ([^,]*)$/, ' and $1')
-}
 
 /** A project's home: what's live, what just happened, and what needs someone. */
 export function ProjectHome() {

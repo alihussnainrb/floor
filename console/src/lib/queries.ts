@@ -1227,11 +1227,12 @@ export function useDeleteAlertRule() {
 export function useAlertAction() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (v: { id: string; action: 'acknowledge' | 'silence'; minutes?: number; project?: string }) =>
-      v.action === 'acknowledge'
-        ? api.acknowledgeAlert(v.id, v.project)
-        : api.silenceAlert(v.id, v.minutes ?? 60, v.project),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
+    // One alert, or several that go off together: answering those is one act.
+    mutationFn: (v: { id: string | string[]; action: 'acknowledge' | 'silence'; minutes?: number; project?: string }) =>
+      Promise.all(
+        [v.id].flat().map((id) => (v.action === 'acknowledge' ? api.acknowledgeAlert(id, v.project) : api.silenceAlert(id, v.minutes ?? 60, v.project))),
+      ),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
     meta: {
       success: (_d, v) => {
         const { action, minutes } = v as { action: string; minutes?: number }

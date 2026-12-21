@@ -1,9 +1,9 @@
 import { EllipsisIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
-import { Link } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { RailRow } from '@/components/layout/Rail'
 import { Alert as Banner } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -26,34 +26,33 @@ import {
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { Stat, Stats } from '@/components/ui/stats'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type Alert, type AlertRule, type AlertSeverity, errorMessage } from '@/lib/api'
-import { paths } from '@/lib/paths'
 import { useAlertAction, useAlerts, useDeleteAlertRule, usePutAlertRule, useSuperAdmin } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
+import { ProjectAlerts } from '@/pages/observability/ProjectAlerts'
 import { formatDuration, formatTime, formatWhen, secondsSince } from '@/lib/utils'
 
-function labelLine(a: Alert, project?: string) {
+function labelLine(a: Alert) {
   return Object.entries(a.labels)
-    .filter(([k, v]) => !['job', 'instance'].includes(k) && !(k === 'project' && v === project))
+    .filter(([k]) => !['job', 'instance', 'rule', 'title'].includes(k))
     .map(([k, v]) => `${k} ${v}`)
     .join(' · ')
 }
 
-function ActiveAlert({ alert, project }: { alert: Alert; project?: string }) {
+function ActiveAlert({ alert }: { alert: Alert }) {
   const act = useAlertAction()
-  // Floor-wide, answering an alert is super admins' (it changes what Floor's on-call sees); on a
-  // project's page its team answers its own alerts.
-  const superAdmin = useSuperAdmin() === true
-  const canAnswer = superAdmin || !!project
+  // Answering an alert here is super admins': it changes what Floor's on-call sees.
+  const canAnswer = useSuperAdmin() === true
   const critical = alert.severity === 'critical'
   const pending = alert.state === 'pending'
   const silenced = alert.silenced_until !== null && secondsSince(alert.silenced_until) === 0
   const since = alert.fired_at ?? alert.started_at
   const held = secondsSince(since)
   const bar = pending ? 'bg-border' : critical ? 'bg-destructive' : 'bg-warning'
-  const labels = labelLine(alert, project)
+  const labels = labelLine(alert)
   return (
     <li className="relative flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-divider py-3.5 pr-5 pl-6 last:border-b-0">
       <span aria-hidden="true" className={`absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-r ${bar}`} />
@@ -76,12 +75,12 @@ function ActiveAlert({ alert, project }: { alert: Alert; project?: string }) {
       {canAnswer && !pending ? (
         <div className="flex gap-2">
           {!silenced ? (
-            <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => act.mutate({ id: alert.id, action: 'silence', minutes: 60, project })}>
+            <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => act.mutate({ id: alert.id, action: 'silence', minutes: 60 })}>
               Silence 1 h
             </Button>
           ) : null}
           {!alert.acknowledged_by ? (
-            <Button size="sm" variant="secondary" disabled={act.isPending} onClick={() => act.mutate({ id: alert.id, action: 'acknowledge', project })}>
+            <Button size="sm" variant="secondary" disabled={act.isPending} onClick={() => act.mutate({ id: alert.id, action: 'acknowledge' })}>
               Acknowledge
             </Button>
           ) : null}
@@ -260,9 +259,14 @@ function Panel({ id, title, sub, right, children }: { id: string; title: string;
   )
 }
 
+/** Watch › Alerts: a project's own page, or (without a project) Floor's. */
 export function AlertsTab() {
   const slug = useProjectSlug()
-  const alerts = useAlerts(true, slug)
+  return slug ? <ProjectAlerts slug={slug} /> : <FloorAlerts />
+}
+
+function FloorAlerts() {
+  const alerts = useAlerts(true)
   const del = useDeleteAlertRule()
   const put = usePutAlertRule()
   const [editing, setEditing] = useState<AlertRule | null>(null)
@@ -272,18 +276,12 @@ export function AlertsTab() {
   const header = (
     <PageHeader
       title="Alerts"
-      description={
-        slug
-          ? "What is firing now about this project, and the rules that watch Floor's numbers. Device rules live in Rules."
-          : 'What is firing across Floor, and the rules that watch its numbers.'
-      }
+      description="What is firing across Floor, and the rules that watch its numbers."
       actions={
-        slug ? null : (
-          <Button onClick={() => setCreating(true)}>
-            <PlusIcon aria-hidden="true" />
-            New alert rule
-          </Button>
-        )
+        <Button onClick={() => setCreating(true)}>
+          <PlusIcon aria-hidden="true" />
+          New alert rule
+        </Button>
       }
     />
   )
@@ -302,11 +300,7 @@ export function AlertsTab() {
         <div className="h-24 animate-pulse rounded-xl bg-muted" />
       </div>
     )
-  // On a project's page: the alerts whose series carry this project. Rules are Floor's, shared by
-  // every project, so they show here without the controls to change them.
-  const mine = (a: Alert) => !slug || a.labels.project === slug
-  const active = alerts.data.active.filter(mine)
-  const recent = alerts.data.recent.filter(mine)
+  const { active, recent } = alerts.data
   const today = recent.filter((a) => a.resolved_at && new Date(a.resolved_at).toDateString() === new Date().toDateString())
   const o = alerts.data
   const firing = active.filter((a) => a.state === 'firing')
@@ -353,15 +347,11 @@ export function AlertsTab() {
           <Banner tone="warning">floord couldn't read its metrics at the last check, so alerts aren't changing until it can.</Banner>
         ) : null}
 
-        <section aria-label="Alert numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
+        <Stats label="Alert numbers">
           {tiles.map((t) => (
-            <div key={t.label} className="flex flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
-              <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
-              <div className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">{t.value}</div>
-              <div className="text-[12.5px] text-faint">{t.note}</div>
-            </div>
+            <Stat key={t.label} label={t.label} value={t.value} foot={t.note} />
           ))}
-        </section>
+        </Stats>
 
         <Panel id="oa-firing" title="Firing now">
           {active.length === 0 ? (
@@ -369,7 +359,7 @@ export function AlertsTab() {
           ) : (
             <ul className="m-0 list-none p-0">
               {(showAll ? active : active.slice(0, 6)).map((a) => (
-                <ActiveAlert key={a.id} alert={a} project={slug || undefined} />
+                <ActiveAlert key={a.id} alert={a} />
               ))}
             </ul>
           )}
@@ -385,19 +375,7 @@ export function AlertsTab() {
         <Panel
           id="oa-rules"
           title="Alert rules"
-          sub={
-            slug ? (
-              <>
-                PromQL over Floor's metrics, shared by every project. Change them in{' '}
-                <Link to={paths.watchAlerts} className="text-foreground underline-offset-2 hover:underline">
-                  Floor's alerts
-                </Link>
-                .
-              </>
-            ) : (
-              "PromQL over Floor's metrics. Each rule watches every project."
-            )
-          }
+          sub="PromQL over Floor's metrics. Each rule watches every project."
           right={<span className="text-[13.5px] text-muted-foreground">{o.rules.length} rule{o.rules.length === 1 ? '' : 's'}</span>}
         >
           {put.error ? <p className="m-0 px-4 pt-3 text-[14px] text-destructive">{errorMessage(put.error)}</p> : null}
@@ -408,12 +386,10 @@ export function AlertsTab() {
                 <TableHead>Condition</TableHead>
                 <TableHead>Severity</TableHead>
                 <TableHead>Notify</TableHead>
-                <TableHead className={slug ? 'text-right' : 'text-right'}>On</TableHead>
-                {!slug ? (
-                  <TableHead>
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                ) : null}
+                <TableHead className="text-right">On</TableHead>
+                <TableHead>
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </tr>
             </TableHeader>
             <TableBody>
@@ -433,39 +409,29 @@ export function AlertsTab() {
                     <Badge tone={r.severity === 'critical' ? 'danger' : 'warning'}>{r.severity === 'critical' ? 'Critical' : 'Warning'}</Badge>
                   </TableCell>
                   <TableCell className="whitespace-nowrap">{notifyText(r)}</TableCell>
-                  <TableCell className={slug ? 'text-right' : 'text-right'}>
-                    {slug ? (
-                      r.enabled ? (
-                        'On'
-                      ) : (
-                        <span className="text-muted-foreground">Off</span>
-                      )
-                    ) : (
-                      <Switch checked={r.enabled} disabled={put.isPending} onCheckedChange={() => toggle(r)} aria-label={`${r.name} on`} />
-                    )}
+                  <TableCell className="text-right">
+                    <Switch checked={r.enabled} disabled={put.isPending} onCheckedChange={() => toggle(r)} aria-label={`${r.name} on`} />
                   </TableCell>
-                  {!slug ? (
-                    <TableCell data-actions className="w-12 py-1.5 pr-4 text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" aria-label={`Actions for ${r.name}`}>
-                            <EllipsisIcon className="size-[18px]" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => setEditing(r)}>Edit rule…</DropdownMenuItem>
-                          {!r.builtin ? (
-                            <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem tone="danger" onSelect={() => setDeleting(r)}>
-                                Delete rule…
-                              </DropdownMenuItem>
-                            </>
-                          ) : null}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  ) : null}
+                  <TableCell data-actions className="w-12 py-1.5 pr-4 text-right">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="icon" aria-label={`Actions for ${r.name}`}>
+                          <EllipsisIcon className="size-[18px]" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => setEditing(r)}>Edit rule…</DropdownMenuItem>
+                        {!r.builtin ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem tone="danger" onSelect={() => setDeleting(r)}>
+                              Delete rule…
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -474,44 +440,35 @@ export function AlertsTab() {
       </div>
 
       <aside className="rail">
-        {/* Floor's on-call contacts are Floor's: a project's page leaves them out. */}
-        {slug ? null : (
-          <section className="flex flex-col gap-3">
-            <h2 className="m-0 text-[12px] font-medium text-faint">Who gets alerts</h2>
-            {o.recipients.length && o.notify_project ? (
-              <ul className="m-0 flex list-none flex-col gap-3 p-0">
-                {o.recipients.map((r) => (
-                  <li key={r} className="flex items-start gap-3">
-                    <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border bg-inner text-[11px] font-medium text-muted-foreground">
-                      {r.includes('@') ? '@' : '#'}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-heading">{r}</div>
-                      <div className="text-[13px] text-muted-foreground">
-                        {r.includes('@') ? 'Email' : 'SMS'} through {o.notify_project}&apos;s providers
-                      </div>
+        <section className="flex flex-col gap-3">
+          <h2 className="m-0 text-[12px] font-medium text-faint">Who gets alerts</h2>
+          {o.recipients.length && o.notify_project ? (
+            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+              {o.recipients.map((r) => (
+                <li key={r} className="flex items-start gap-3">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border bg-inner text-[11px] font-medium text-muted-foreground">
+                    {r.includes('@') ? '@' : '#'}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-heading">{r}</div>
+                    <div className="text-[13px] text-muted-foreground">
+                      {r.includes('@') ? 'Email' : 'SMS'} through {o.notify_project}&apos;s providers
                     </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="m-0 text-muted-foreground">
-                No one yet. Set <span className="font-mono text-[13px]">[alerts]</span> project, sms_to and email_to in floord&apos;s config.
-              </p>
-            )}
-          </section>
-        )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="m-0 text-muted-foreground">
+              No one yet. Set <span className="font-mono text-[13px]">[alerts]</span> project, sms_to and email_to in floord&apos;s config.
+            </p>
+          )}
+        </section>
         <section className="flex flex-col gap-1">
           <h2 className="m-0 mb-1 text-[12px] font-medium text-faint">Project webhooks</h2>
           <dl className="m-0">
             <RailRow label="Endpoints">
-              {slug ? (
-                <Link to={paths.webhooks(slug)} className="text-foreground no-underline hover:text-ink hover:underline">
-                  This project&apos;s webhooks
-                </Link>
-              ) : (
-                "Each project's own"
-              )}
+              Each project&apos;s own
             </RailRow>
             <RailRow label="When it fires">
               <span className="font-mono text-[13px]">alert.fired</span>
@@ -554,15 +511,6 @@ export function AlertsTab() {
         destructive
         onConfirm={() => (deleting ? del.mutateAsync(deleting.name) : Promise.resolve())}
       />
-    </div>
-  )
-}
-
-function RailRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-h-8 items-baseline gap-3 py-1">
-      <dt className="w-[112px] shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="m-0 min-w-0 text-foreground">{children}</dd>
     </div>
   )
 }

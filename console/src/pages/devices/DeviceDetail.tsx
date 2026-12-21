@@ -12,6 +12,7 @@ import { ConnectionBar, connectionStory, HealthTiles, reportedAgo } from '@/comp
 import { fieldLabel, reading } from '@/components/devices/typeText'
 import { DevicePositionCard } from '@/components/devices/PositionCards'
 import { DeviceStatusBadge, site } from '@/components/devices/shared'
+import { RailRow } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -352,15 +353,6 @@ function SessionsCard({ device }: { device: Device }) {
         </ul>
       )}
     </Card>
-  )
-}
-
-function RailRow({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
-  return (
-    <div className="flex min-h-8 items-baseline gap-3 py-1">
-      <dt className="w-[92px] shrink-0 text-muted-foreground">{label}</dt>
-      <dd className={cn('m-0 min-w-0 truncate text-foreground', mono && 'font-mono text-[13px]')}>{children}</dd>
-    </div>
   )
 }
 

@@ -13,6 +13,7 @@ import { CreateDatabaseDialog, EditDatabaseDialog } from '@/components/data/Data
 import { IngestCard } from '@/components/data/IngestCard'
 import { KvBrowserDialog } from '@/components/data/KvBrowserDialog'
 import { projectColor } from '@/components/ProjectAvatar'
+import { RailRow } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -658,15 +659,6 @@ export function DatabasesTab() {
         </>
       ) : null}
       {dialogs}
-    </div>
-  )
-}
-
-function RailRow({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
-  return (
-    <div className="flex min-h-8 items-baseline gap-3 py-1">
-      <dt className="w-[96px] shrink-0 text-muted-foreground">{label}</dt>
-      <dd className={`m-0 min-w-0 [overflow-wrap:anywhere] text-foreground ${mono ? 'font-mono text-[13px]' : ''}`}>{children}</dd>
     </div>
   )
 }

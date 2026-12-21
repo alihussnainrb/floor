@@ -14,11 +14,11 @@ import {
   UploadIcon,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
-import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { LifecycleDialog } from '@/components/data/BlobDialogs'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -364,15 +364,6 @@ export function ProjectFiles() {
       </aside>
 
       <LifecycleDialog prefix={rules} onOpenChange={(o) => !o && setRules(null)} />
-    </div>
-  )
-}
-
-function RailRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-h-8 items-baseline gap-3 py-1">
-      <dt className="w-[112px] shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="m-0 min-w-0 text-foreground">{children}</dd>
     </div>
   )
 }
