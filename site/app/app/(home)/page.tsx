@@ -1,14 +1,13 @@
+import { LatestPosts } from '@/components/landing/blog';
+import { CompanyStories } from '@/components/landing/company-stories';
 import type { Metadata } from 'next';
-import { EarlyAccess } from '@/components/landing/early-access';
-import { FeatureRequest } from '@/components/landing/feature-request';
-import { Changelog, Footer, Products } from '@/components/landing/more';
-import { Nav } from '@/components/landing/nav';
-import { DevicesAndHow, Faq, Hero, Run, Safe } from '@/components/landing/sections';
-import { Ways } from '@/components/landing/ways';
+import { Hero, Hosting, Questions, Invite } from '@/components/landing/sections';
+import { PricingSummary } from '@/components/landing/pricing';
+import { Platform } from '@/components/landing/platform';
+import { Developer } from '@/components/landing/install';
+import { ToolLogos } from '@/components/landing/tool-logos';
 import { pageMeta, siteDescription, siteName, siteUrl, tagline } from '@/lib/seo';
-import '@/components/landing/landing.css';
-
-const title = `${siteName} · ${tagline.charAt(0).toLowerCase()}${tagline.slice(1)}`;
+const title = `${siteName} · ${tagline}`;
 
 export const metadata: Metadata = {
   title: { absolute: title },
@@ -39,32 +38,25 @@ const structuredData = {
   ],
 };
 
-// floord shows this at / to visitors who aren't signed in to the console.
 export default function Landing() {
   return (
-    <div className="f-lp">
+    <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, '\\u003c') }}
       />
-      <Nav />
-      <main className="f-frame">
+      <main id="main">
         <Hero />
-        <Ways />
-        <DevicesAndHow />
-        <Products />
-        <Safe />
-        <Run />
-        <Changelog />
-        <Faq />
-        <EarlyAccess />
-        <FeatureRequest />
-        <Footer />
+        <ToolLogos />
+        <Platform />
+        <CompanyStories />
+        <Developer />
+        <Hosting />
+        <PricingSummary />
+        <LatestPosts />
+        <Questions />
+        <Invite />
       </main>
-      <div className="f-legal">
-        <span>© 2026 Floor</span>
-        <span>Open source · run it anywhere</span>
-      </div>
-    </div>
+    </>
   );
 }

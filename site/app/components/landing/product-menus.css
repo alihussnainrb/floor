@@ -1,0 +1,147 @@
+.f-menus {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  font-size: 14px;
+  font-weight: 520;
+  line-height: 1.5;
+  letter-spacing: -0.015em;
+}
+.f-dropdown > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-block: 12px;
+  color: var(--color-fd-muted-foreground);
+  cursor: pointer;
+}
+.f-dropdown > button:hover,
+.f-dropdown > button[aria-expanded='true'] {
+  color: var(--floor-accent);
+}
+.f-pop {
+  color: var(--color-fd-foreground);
+}
+@media (min-width: 941px) {
+  /* Keep a continuous hit area from the trigger to the raised panel. */
+  .f-pop::before {
+    content: '';
+    position: absolute;
+    inset: -12px 0 100%;
+  }
+}
+.f-dropdown > button svg {
+  transition: transform 0.2s;
+  opacity: 0.8;
+}
+.f-dropdown > button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.f-dropdown {
+  position: relative;
+}
+.f-pop:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  position: absolute;
+  left: -28px;
+  top: calc(100% + 9px);
+  width: 504px;
+  background: var(--color-fd-popover);
+  border-radius: 12px;
+  box-shadow:
+    0 16px 48px -12px #0003,
+    0 2px 6px #0001;
+  border: 1px solid var(--color-fd-border);
+  padding: 10px;
+  animation: f-show 0.22s ease-out;
+}
+.f-pop a {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  padding: 15px;
+  border-radius: 12px;
+}
+.f-pop a:hover {
+  background: var(--color-fd-muted);
+}
+.f-pop a > svg {
+  color: var(--floor-accent);
+}
+.f-pop small {
+  display: block;
+  font-size: 13px;
+  color: var(--color-fd-muted-foreground);
+  font-weight: 420;
+  margin-top: 2px;
+}
+.f-pop .f-pop-all {
+  grid-column: 1/-1;
+  border-top: 1px solid var(--color-fd-border);
+  border-radius: 0 0 12px 12px;
+  margin-top: 6px;
+  justify-content: space-between;
+  padding-bottom: 10px;
+}
+
+@keyframes f-show {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 940px) {
+  .f-menus {
+    display: block;
+  }
+  .f-dropdown > button {
+    width: 100%;
+    justify-content: space-between;
+    border-top: 1px solid var(--color-fd-border);
+    padding-block: 16px;
+    font-size: 16px;
+  }
+  .f-pop:not([hidden]) {
+    position: static;
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    padding: 0 0 12px;
+  }
+  .f-pop .f-pop-all {
+    border: 0;
+    justify-content: start;
+    margin-top: 0;
+  }
+  .f-pop a {
+    padding: 10px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .f-pop:not([hidden]) {
+    animation: none;
+  }
+  .f-dropdown > button svg {
+    transition: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .f-pop:not([hidden]) {
+    grid-template-columns: 1fr;
+  }
+  .f-pop a {
+    padding: 10px 5px;
+  }
+  .f-pop small {
+    font-size: 12px;
+  }
+}

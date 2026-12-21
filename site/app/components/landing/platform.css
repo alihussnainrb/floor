@@ -1,0 +1,544 @@
+/* Project browser */
+.f-section-head,
+.f-release-title,
+.f-explain,
+.f-release-title > div,
+.f-section-head > span,
+.f-toolbar,
+.f-toolbar span,
+.f-release-title button,
+.f-output,
+.f-query,
+.f-more a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.f-section-head {
+  justify-content: space-between;
+  margin-bottom: clamp(32px, 3.6vw, 52px);
+}
+.f-section-head > span {
+  color: var(--soft);
+  font-size: 14px;
+  align-self: flex-end;
+  margin-bottom: 6px;
+}
+.f-toolbar > svg {
+  color: var(--floor-accent);
+}
+.f-console {
+  display: grid;
+  grid-template-columns: 46% minmax(0, 1fr);
+}
+.f-visual {
+  position: relative;
+  isolation: isolate;
+}
+.f-visual .f-hardware {
+  mask-image: linear-gradient(to bottom, #000 87%, transparent);
+  position: absolute;
+  inset: 0;
+}
+.f-visual img {
+  width: min(83%, 448px);
+}
+.f-toolbar {
+  position: absolute;
+  left: 26px;
+  top: 22px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 510;
+}
+.f-toolbar span {
+  font: 12px var(--font-mono, monospace);
+  color: var(--soft);
+  gap: 5px;
+  border-left: 1px solid var(--line);
+  padding-left: 10px;
+}
+.f-results {
+  padding: clamp(36px, 4.5vw, 64px) clamp(28px, 4vw, 60px) clamp(40px, 4.5vw, 64px) 3%;
+}
+.f-explain {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 14px;
+}
+.f-explain h3 {
+  font-weight: 550;
+  font-size: clamp(28px, 2.5vw, 36px);
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+}
+.f-explain .f-link {
+  font-size: 14px;
+  color: var(--floor-accent);
+  gap: 5px;
+}
+.f-explain p {
+  width: 100%;
+  font-size: 16px;
+  line-height: 1.56;
+  color: var(--soft);
+  min-height: 4.68em;
+  text-wrap: pretty;
+}
+.f-example {
+  margin-top: 26px;
+  min-height: 238px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  overflow: hidden;
+  box-shadow:
+    var(--shadow),
+    inset 0 1px #ffffff0a;
+  background: var(--card);
+}
+.f-release-title {
+  justify-content: space-between;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 540;
+  min-height: 60px;
+}
+.f-release-title > div > svg {
+  color: var(--floor-accent);
+}
+.f-release-title span,
+.f-output {
+  font-family: var(--font-mono, monospace);
+  letter-spacing: -0.02em;
+  font-size: 12px;
+  color: var(--soft);
+  font-weight: 400;
+}
+.f-release-title button,
+.f-query {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  border-radius: 7px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+.f-release-title button {
+  background: linear-gradient(#3169ee, #2154cb);
+  color: white;
+  box-shadow:
+    inset 0 1px 1px #ffffff57,
+    0 2px 6px #0b48c220;
+}
+.f-release-title button:not(:disabled):hover {
+  filter: brightness(1.09);
+  transform: translateY(-1px);
+}
+.f-release-title button:disabled {
+  cursor: progress;
+}
+.f-spin {
+  animation: f-spin 0.9s linear infinite;
+}
+@keyframes f-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.f-flow {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding-block: 30px 28px;
+  background: radial-gradient(var(--line) 0.7px, transparent 0.9px) center / 15px 15px;
+}
+.f-flow li {
+  position: relative;
+  text-align: center;
+  color: var(--soft);
+  font-size: 13px;
+}
+.f-flow li + li:before {
+  content: '';
+  position: absolute;
+  right: calc(50% + 18px);
+  width: calc(100% - 36px);
+  top: 17px;
+  height: 2px;
+  background: var(--line);
+}
+.f-flow li + li[data-state='done']:before {
+  background: #4985ef;
+  box-shadow: 0 0 10px #407fff8a;
+}
+.f-flow li + li[data-state='active']:before {
+  background: linear-gradient(90deg, #4985ef 50%, var(--line) 50%) 100% 0/200% 100%;
+  animation: f-progress 0.8s linear forwards;
+}
+@keyframes f-progress {
+  to {
+    background-position: 0 0;
+  }
+}
+.f-flow li div {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: 0 auto 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.f-flow li:not([data-state='waiting']) div {
+  border-color: #578aff94;
+  color: var(--floor-accent);
+  background: color-mix(in srgb, #477fff 13%, var(--card));
+  box-shadow:
+    inset 0 1px #ffffff1f,
+    0 0 19px #367dff26;
+}
+.f-output {
+  padding: 0 21px;
+  min-height: 52px;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 32%, var(--card));
+}
+.f-led {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: #23c789;
+  box-shadow:
+    0 0 0 4px #23c78914,
+    0 0 10px #23c78955;
+  border-radius: 50%;
+}
+.f-led[data-offline='true'] {
+  background: var(--soft);
+  box-shadow: none;
+}
+.f-query,
+.f-release-title .f-filter[aria-pressed='false'] {
+  border: 1px solid var(--line);
+  color: var(--soft);
+  background: var(--paper);
+  box-shadow: none;
+}
+.f-query input {
+  width: 104px;
+  color: var(--ink);
+  outline: none;
+}
+.f-query input::placeholder {
+  color: var(--soft);
+}
+.f-query:focus-within {
+  outline: 2px solid var(--floor-accent);
+}
+.f-table table {
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+}
+.f-table th {
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--paper) 45%, var(--card));
+}
+.f-table td,
+.f-table th {
+  padding: 0 8px;
+  height: 35px;
+  line-height: 1.25;
+}
+.f-table tr:not(:last-child) td,
+.f-table th {
+  border-bottom: 1px solid var(--line);
+}
+.f-table :is(td, th):first-child {
+  padding-left: 20px;
+}
+.f-table :is(td, th):last-child {
+  padding-right: 20px;
+  text-align: right;
+}
+.f-table td[colspan] {
+  text-align: center;
+  color: var(--soft);
+  height: 130px;
+}
+.f-table td:not(:first-child) {
+  color: var(--soft);
+}
+.f-recent {
+  background: #5489ff17;
+}
+.f-avatar {
+  display: inline-grid;
+  place-content: center;
+  width: 20px;
+  height: 20px;
+  background: #578aff20;
+  border-radius: 50%;
+  font-size: 11px;
+  color: var(--floor-accent);
+}
+.f-table td span {
+  margin-right: 8px;
+  vertical-align: middle;
+}
+.f-latency {
+  display: inline-block;
+  height: 4px;
+  background: #568aff;
+  border-radius: 2px;
+}
+
+.f-more {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0 4%;
+  margin-top: 26px;
+}
+.f-more a {
+  font-weight: 550;
+  gap: 16px;
+  padding: 26px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.f-service-icon {
+  display: grid;
+  place-content: center;
+  width: 44px;
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  border-radius: 12px;
+  color: var(--ink);
+  background: linear-gradient(145deg, var(--faint), var(--paper));
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 1px #ffffff15,
+    0 3px 5px #0001;
+  transition:
+    color 0.25s,
+    box-shadow 0.25s;
+}
+.f-more div span {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--soft);
+  margin-top: 3px;
+}
+.f-more a > svg {
+  margin-left: auto;
+  color: var(--soft);
+  transition: transform 0.25s;
+}
+.f-more a:is(:hover, :focus-visible) .f-service-icon {
+  color: var(--floor-accent);
+  box-shadow:
+    0 0 22px #387cff27,
+    inset 0 0 12px #387cff1f;
+}
+.f-more a:is(:hover, :focus-visible) > svg {
+  color: var(--floor-accent);
+  transform: translate(2px, -2px);
+}
+
+@media (max-width: 1050px) {
+  .f-more {
+    gap: 0 2%;
+  }
+  .f-more a {
+    gap: 12px;
+  }
+  .f-console {
+    grid-template-columns: 42% minmax(0, 1fr);
+  }
+  .f-visual img {
+    width: 93%;
+  }
+  .f-results {
+    padding-left: 0;
+  }
+}
+@media (max-width: 900px) {
+  .f-more {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0 5%;
+  }
+  .f-options button {
+    font-size: 14px;
+    gap: 6px;
+  }
+  .f-console {
+    grid-template-columns: 1fr;
+  }
+  .f-visual {
+    height: clamp(230px, 50vw, 365px);
+  }
+  .f-visual img {
+    width: min(87%, 386px);
+  }
+  .f-results {
+    padding: 0 5% 5%;
+    width: min(100%, 660px);
+    margin: auto;
+  }
+  .f-explain p {
+    min-height: 0;
+  }
+}
+@media (max-width: 700px) {
+  .f-options {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .f-options button {
+    font-size: 13px;
+    padding-block: 15px;
+  }
+  .f-options button:nth-child(-n + 3) {
+    border-bottom: 1px solid var(--line);
+  }
+  .f-options button:nth-child(4) {
+    border-left: 0;
+  }
+  .f-section-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+    margin-bottom: 22px;
+  }
+  .f-section-head > span {
+    font-size: 13px;
+    align-self: flex-start;
+    margin-bottom: 0;
+    gap: 6px;
+  }
+  .f-toolbar {
+    display: none;
+  }
+  .f-window {
+    border-radius: 15px;
+  }
+  .f-visual img {
+    width: min(76%, 335px, max(260px, 55vw));
+  }
+  .f-explain {
+    gap: 10px;
+  }
+  .f-explain h3 {
+    font-size: 25px;
+  }
+  .f-explain .f-link {
+    font-size: 13px;
+  }
+  .f-explain p {
+    font-size: 15px;
+  }
+  .f-example {
+    margin-top: 20px;
+    min-height: 214px;
+  }
+  .f-release-title {
+    padding: 11px 12px;
+    min-height: 54px;
+    font-size: 13px;
+  }
+  .f-release-title > div > svg,
+  .f-latency {
+    display: none;
+  }
+  .f-release-title button,
+  .f-query {
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .f-query input {
+    width: 84px;
+  }
+  .f-flow li {
+    font-size: 11px;
+  }
+  .f-flow {
+    padding-block: 24px 22px;
+  }
+  .f-output {
+    font-size: 11px;
+    min-height: 45px;
+    padding-inline: 14px;
+  }
+  .f-table :is(td, th) {
+    padding: 5px;
+    font-size: 12px;
+  }
+  .f-table :is(td, th):first-child {
+    padding-left: 11px;
+  }
+  .f-table :is(td, th):last-child {
+    padding-right: 11px;
+  }
+  .f-more {
+    grid-template-columns: 1fr;
+    margin-top: 12px;
+  }
+  .f-more a {
+    padding: 18px 3px;
+    gap: 16px;
+  }
+}
+@media (max-width: 430px) {
+  .f-visual img {
+    width: min(89%, 265px);
+  }
+  .f-visual {
+    height: 245px;
+  }
+  .f-avatar {
+    display: none;
+  }
+  .f-options button {
+    gap: 5px;
+  }
+  .f-options svg {
+    width: 15px;
+  }
+}
+@media (max-width: 380px) {
+  .f-options button {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .f-results {
+    padding: 0 12px 14px;
+  }
+  .f-explain h3 {
+    font-size: 21px;
+  }
+  .f-explain .f-link {
+    font-size: 12px;
+    gap: 2px;
+  }
+  .f-query {
+    padding-inline: 6px;
+  }
+  .f-explain p {
+    font-size: 14px;
+  }
+  .f-release-title span {
+    font-size: 11px;
+  }
+  .f-flow li {
+    font-size: 10px;
+  }
+  .f-table :is(td, th) {
+    font-size: 11px;
+  }
+}
