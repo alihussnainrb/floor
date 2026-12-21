@@ -5,7 +5,7 @@ import { Provider } from '@/components/provider';
 import { pageMeta, siteName, siteUrl } from '@/lib/seo';
 import './global.css';
 
-const description = "Floor's docs: build a product's backend in Rust, connect its devices, and ship it.";
+const description = "Build and deploy a Rust backend with Postgres, auth, realtime, and AI.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -24,8 +24,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: dark)', color: '#0B0D10' },
-    { media: '(prefers-color-scheme: light)', color: '#FFFFFF' },
+    { media: '(prefers-color-scheme: dark)', color: '#08090b' },
+    { media: '(prefers-color-scheme: light)', color: '#fafbfc' },
   ],
 };
 

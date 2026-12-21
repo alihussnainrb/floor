@@ -1,96 +1,70 @@
-import type { IconName } from './icons';
+import {
+  Database,
+  KeyRound,
+  Radio,
+  Sparkles,
+  Rocket,
+  Cpu,
+  FileBox,
+  Clock,
+  MessagesSquare,
+  MapPin,
+  Code2,
+  Waypoints,
+} from 'lucide-react';
 
-export interface Product {
-  icon: IconName;
-  name: string;
-  desc: string;
-  /** Its docs page, or the part of the landing page about it. */
-  href: string;
-}
-
-// The sixteen things every project gets, as the design groups them.
-export const GROUPS: { name: string; products: Product[] }[] = [
+export const services = [
+  { icon: Database, name: 'Database', href: '/docs/build/database', desc: 'Postgres and migrations' },
+  { icon: KeyRound, name: 'Auth', href: '/docs/services/sign-in', desc: 'Passkeys, GitHub and email' },
   {
-    name: 'Devices',
-    products: [
-      { icon: 'devices', name: 'Devices', desc: 'Twins, commands and groups', href: '/docs/services/devices-and-mqtt' },
-      { icon: 'types', name: 'Device types', desc: 'What each model reports and takes', href: '#how' },
-      { icon: 'telemetry', name: 'Telemetry', desc: 'Kept, rolled up, asked by place', href: '#how' },
-      { icon: 'rules', name: 'Rules', desc: 'Act per device as readings arrive', href: '#safe' },
-      { icon: 'shield', name: 'Provisioning', desc: 'Claim codes and approvals', href: '#devices' },
-      { icon: 'release', name: 'Firmware releases', desc: 'Waves that stop themselves', href: '#safe' },
-    ],
+    icon: Radio,
+    name: 'Realtime',
+    href: '/docs/build/realtime-and-permissions',
+    desc: 'Live, typed channels',
   },
+  { icon: Sparkles, name: 'AI', href: '/docs/services/ai', desc: 'Chat models and OCR' },
+  { icon: Rocket, name: 'Deploys', href: '/docs/ship/deploy', desc: 'GitHub and CLI releases' },
+  { icon: Cpu, name: 'Devices', href: '/docs/services/devices-and-mqtt', desc: 'MQTT and device SDKs' },
+] as const;
+
+export const extras = [
+  { icon: Code2, name: 'API routes', desc: 'Async Rust handlers', href: '/docs/build/routes' },
+  { icon: FileBox, name: 'Files', desc: 'Storage and signed URLs', href: '/docs/services/files' },
+  { icon: Clock, name: 'Jobs', desc: 'Queues, retries and cron', href: '/docs/build/triggers' },
+  { icon: MessagesSquare, name: 'Messages', desc: 'Email, SMS and push', href: '/docs/services/messages' },
   {
-    name: 'Backend',
-    products: [
-      { icon: 'db', name: 'Database', desc: 'Postgres of its own, per project', href: '/docs/build/database' },
-      { icon: 'lock', name: 'Auth', desc: 'Passkeys, email links and GitHub', href: '/docs/services/sign-in' },
-      { icon: 'radio', name: 'Realtime', desc: 'Live state over one socket', href: '/docs/build/realtime-and-permissions' },
-      { icon: 'code', name: 'Backends', desc: 'Rust services built from GitHub', href: '/docs/start/what-floor-is' },
-      { icon: 'clock', name: 'Jobs and cron', desc: 'Queues, schedules and retries', href: '/docs/build/triggers' },
-      { icon: 'link', name: 'Webhooks', desc: 'Events to your own services', href: '#build' },
-      { icon: 'file', name: 'Files', desc: 'Photos, clips and firmware, by signed URL', href: '/docs/services/files' },
-    ],
+    icon: MapPin,
+    name: 'Maps',
+    desc: 'Locations and geofences',
+    href: '/docs/services/maps-and-geofences',
   },
-  {
-    name: 'Reach',
-    products: [
-      { icon: 'chat', name: 'Messages', desc: 'Email, SMS and push', href: '/docs/services/messages' },
-      { icon: 'video', name: 'Cameras', desc: 'Streams in, recordings kept', href: '#build' },
-      { icon: 'spark', name: 'Assistant', desc: 'Knows your fleet, acts on your yes', href: '#product' },
-    ],
-  },
-];
-
-export const FOR_AI: Product[] = [
-  { icon: 'plug', name: 'MCP server', desc: 'Your projects inside your editor', href: '/docs/reference/cli' },
-  { icon: 'file', name: 'llms.txt', desc: 'Every docs page, as Markdown', href: '/docs/llms.txt' },
-];
-
-export const RUN_IT: Product[] = [
-  { icon: 'cloud', name: 'Hosted Floor', desc: 'Start in a minute', href: '#run' },
-  { icon: 'server', name: 'On your own server', desc: 'floord and Postgres, no Docker', href: '/docs/ship/self-host' },
-];
-
-export const LEARN: Product[] = [
-  { icon: 'rocket', name: 'Quickstart', desc: 'Your first backend, step by step', href: '/docs/start/first-backend' },
-  { icon: 'server', name: 'Self-hosting', desc: 'Floor on your own Linux server', href: '/docs/ship/self-host' },
-  { icon: 'file', name: 'llms.txt', desc: 'Every page, for your AI tools', href: '/docs/llms.txt' },
-];
-
-export const TOOLS: Product[] = [
-  { icon: 'terminal', name: 'floor CLI', desc: 'Projects, tokens and deploys', href: '/docs/reference/cli' },
-  { icon: 'plug', name: 'MCP server', desc: 'Your projects inside your editor', href: '/docs/reference/cli' },
-  { icon: 'package', name: 'Rust framework', desc: 'Backends as plain async functions', href: '/docs/reference/crate' },
-  { icon: 'braces', name: 'floor.toml', desc: "A backend's settings, one file", href: '/docs/reference/floor-toml' },
+  { icon: Waypoints, name: 'WebSockets', desc: 'Two-way connections', href: '/docs/build/websockets' },
 ];
 
 export const CHANGES = [
   {
     date: 'Dec 5, 2026',
     title: 'Device types, telemetry and rules',
-    text: 'Say what each model reports and takes. Floor checks every reading against its type, keeps and rolls it up, and runs rules per device as readings arrive.',
+    text: 'Define what each model reports. Floor checks and stores each reading, then evaluates the rules for that device.',
   },
   {
     date: 'Dec 3, 2026',
     title: 'Sign in with a passkey, an email link or GitHub',
-    text: "On Floor's own sign-in card, for you and for the people who use your products.",
+    text: 'Choose how you and your customers sign in to Floor and the products you build.',
   },
   {
     date: 'Dec 3, 2026',
-    title: 'The assistant, in the console',
-    text: 'Ask about a device, a rule or a release. It reads first, and changes things only after your yes.',
+    title: 'Console assistant',
+    text: 'Ask about a device, a rule or a release. The assistant asks for approval before making changes.',
   },
   {
     date: 'Dec 1, 2026',
     title: 'Telemetry that survives restarts',
-    text: 'Readings are kept across floord restarts and database outages, and written once they can be.',
+    text: 'Floor buffers readings during database outages and writes them when the database is available again.',
   },
 ];
 
-/** Where people go to start: the early-access form at the bottom of the landing page. */
-export const START = '/#start';
-/** Floor's own API, which the form posts to when the landing page is served elsewhere (Vercel). */
+export const START = '/early-access';
+export const REPO = 'https://github.com/alihussnainrb/floor';
 export const FLOOR_ORIGIN = 'https://app.usefloor.dev';
 export const SIGN_IN = '/login';
