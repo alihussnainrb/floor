@@ -95,7 +95,7 @@ pub struct Version {
 pub trait Instances: Send + Sync + 'static {
     /// The version's instance, started first when none runs. Many ask at once while it starts:
     /// one start serves them all.
-    fn acquire<'a>(&'a self, version: &'a Version) -> BoxFut<'a, Result<Instance, String>>;
+    fn acquire<'a>(&'a self, version: &'a Arc<Version>) -> BoxFut<'a, Result<Instance, String>>;
 }
 
 /// A running instance, for as long as this is held: an instance in use isn't stopped for being
@@ -374,10 +374,19 @@ impl Functions {
         self.pump(p, &mut st);
     }
 
+    /// The project's live version, when it has functions.
+    pub fn live(&self, project: &str) -> Option<Arc<Version>> {
+        self.project(project)?
+            .state
+            .lock()
+            .expect("project lock")
+            .version
+            .clone()
+    }
+
     /// The live version's schedules and channels.
     pub(crate) fn declared(&self, project: &str) -> (Vec<CronSpec>, Vec<ChannelSpec>) {
-        self.project(project)
-            .and_then(|p| p.state.lock().expect("project lock").version.clone())
+        self.live(project)
             .map(|v| {
                 (
                     v.manifest.crons().cloned().collect(),
@@ -616,7 +625,7 @@ impl Functions {
         }
     }
 
-    async fn attempt(&self, p: &Project, v: &Version, w: &Work) -> Outcome {
+    async fn attempt(&self, p: &Project, v: &Arc<Version>, w: &Work) -> Outcome {
         let within = match w.job() {
             Some(j) => {
                 let left = j

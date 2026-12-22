@@ -90,7 +90,7 @@ impl tower_service::Service<Uri> for Connector {
         Box::pin(async move {
             Ok(TokioIo::new(Io(match to {
                 #[cfg(unix)]
-                Upstream::Unix(path) => Box::new(tokio::net::UnixStream::connect(path).await?),
+                Upstream::Unix(path) => Box::new(floor_core::uds::connect(&path).await?),
                 #[cfg(not(unix))]
                 Upstream::Unix(_) => return Err(io::ErrorKind::Unsupported.into()),
                 Upstream::Tcp(addr) => {

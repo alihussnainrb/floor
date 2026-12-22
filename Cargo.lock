@@ -1466,6 +1466,7 @@ dependencies = [
  "getrandom 0.4.3",
  "http-body-util",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "sqlx",

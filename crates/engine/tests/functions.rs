@@ -309,7 +309,7 @@ impl Drop for Held {
 }
 
 impl Instances for Pointed {
-    fn acquire<'a>(&'a self, v: &'a Version) -> BoxFut<'a, Result<Instance, String>> {
+    fn acquire<'a>(&'a self, v: &'a Arc<Version>) -> BoxFut<'a, Result<Instance, String>> {
         Box::pin(async move {
             self.asked.fetch_add(1, Ordering::SeqCst);
             let at = self
