@@ -11,7 +11,7 @@ A backend runs as a plain process, with no container. Each deployment is one ins
 
 Every backend gets the same sandbox:
 
-- **Its own user.** A throwaway user made for this unit (`DynamicUser`), with no home folder.
+- **Its own user.** A throwaway user made for this unit (`DynamicUser`), with no home folder. It can't read another app's variables or files, or stop it.
 - **A read-only system.** Everything outside its own private `/tmp` is read-only. The release's files are mounted read-only at `/app`, which is the working directory.
 - **No devices, no new privileges.** No capabilities, no setuid, a system-call filter for ordinary services, and only Unix, IPv4 and IPv6 sockets.
 - **At most 256 tasks** (processes and threads).
@@ -28,7 +28,7 @@ The engine's socket (`/run/floor/link.sock`) is mounted in, which is how `Cx` re
 
 | Variable | |
 |---|---|
-| `PORT` | the port to serve HTTP on, on 127.0.0.1; the gateway sends requests here |
+| `PORT` | the port to serve HTTP on, on 127.0.0.1; the gateway sends requests here. It's between 20000 and 29999, and the only one of those an app may listen on |
 | `FLOOR_PROJECT` | the project, e.g. `sac` or `sac-staging` |
 | `FLOOR_ENVIRONMENT` | `production`, or the environment's name (`staging`) |
 | `FLOOR_DEPLOYMENT` | this deployment's id |

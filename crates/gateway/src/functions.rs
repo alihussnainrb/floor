@@ -115,7 +115,7 @@ fn socket_of(uri: &Uri) -> Option<PathBuf> {
 #[derive(Clone)]
 pub(crate) struct Sockets;
 
-impl tower_service::Service<Uri> for Sockets {
+impl tower::Service<Uri> for Sockets {
     #[cfg(unix)]
     type Response = hyper_util::rt::TokioIo<tokio::net::UnixStream>;
     #[cfg(not(unix))]

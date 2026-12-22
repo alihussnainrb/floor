@@ -68,6 +68,10 @@ impl Services for Fake {
         })
     }
 
+    fn is_project<'a>(&'a self, _: &'a str, _: Uuid) -> BoxFut<'a, Result<bool, String>> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
         self.devices.lock().unwrap().remove(project)
     }

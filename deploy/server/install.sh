@@ -51,7 +51,17 @@ secret() { head -c 96 /dev/urandom | base64 -w0 | tr -d '/+=' | head -c "${1:-40
 install_floord() {
     if [ -n "${FLOORD_BIN:-}" ]; then
         say "floord"
-        [ -x /usr/local/bin/floord ] && cp -p /usr/local/bin/floord /usr/local/bin/floord.prev
+        if [ -x /usr/local/bin/floord ]; then
+            cp -p /usr/local/bin/floord /usr/local/bin/floord.prev
+            # And the units it runs apps with: apps don't start with another floord's.
+            rm -rf /etc/floor/units.prev
+            install -d -m 0755 /etc/floor/units.prev
+            for unit in floord.service floor-app@.service floor-migrate@.service; do
+                if [ -f "/etc/systemd/system/$unit" ]; then
+                    cp -p "/etc/systemd/system/$unit" /etc/floor/units.prev/
+                fi
+            done
+        fi
         install -m 0755 "$FLOORD_BIN" /usr/local/bin/floord.new
         mv -f /usr/local/bin/floord.new /usr/local/bin/floord
     fi
@@ -108,6 +118,10 @@ restart_floord() {
     if [ -x /usr/local/bin/floord.prev ]; then
         echo "putting the previous floord back" >&2
         cp -p /usr/local/bin/floord.prev /usr/local/bin/floord
+        if [ -d /etc/floor/units.prev ]; then
+            cp -p /etc/floor/units.prev/*.service /etc/systemd/system/
+            systemctl daemon-reload
+        fi
         if [ -d /usr/share/floor/console.prev ]; then
             rm -rf /usr/share/floor/console && cp -r /usr/share/floor/console.prev /usr/share/floor/console
         fi

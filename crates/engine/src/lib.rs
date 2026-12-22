@@ -352,6 +352,9 @@ impl EngineState {
     /// An MQTT message: to the project's live backend if one of its filters matches, and to its
     /// functions.
     pub fn on_mqtt(&self, topic: &str, payload: &[u8], retain: bool) {
+        if floor_realtime::connect::is_ring(topic) {
+            return;
+        }
         self.inner.functions.on_mqtt(topic, payload, retain);
         let Some(project) = topic.split('/').next() else {
             return;

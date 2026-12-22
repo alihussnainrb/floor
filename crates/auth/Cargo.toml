@@ -29,6 +29,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+futures-util = { workspace = true, features = ["std"] }
 http-body-util = "0.1.5"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower.workspace = true

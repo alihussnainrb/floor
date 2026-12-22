@@ -270,5 +270,7 @@ mod tests {
         want.extend(run_flags(Some(&lib.join("passt"))));
         want.extend(["run", "--bundle=%d", "%i"].map(Into::into));
         assert_eq!(line, want.join(" "));
+        // Else systemd gives all instances one user: the template's.
+        assert!(unit.lines().any(|l| l == "User=fn-%i"));
     }
 }

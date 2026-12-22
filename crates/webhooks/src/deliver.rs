@@ -18,6 +18,9 @@ use crate::{WebhooksState, endpoints, matches};
 const BACKOFF: [u64; 7] = [30, 120, 600, 1800, 7200, 21_600, 54_000];
 pub const MAX_ATTEMPTS: i32 = 8;
 const BATCH: i64 = 32;
+/// How much of an endpoint's answer is read (bytes) and kept (characters).
+const READ_RESPONSE: usize = 8 * 1024;
+const KEEP_RESPONSE: usize = 2048;
 const KEEP_DAYS: i32 = 7;
 const KEEP_FAILED_DAYS: i32 = 30;
 
@@ -149,12 +152,10 @@ async fn attempt(s: &WebhooksState, j: Job) -> Result<()> {
         Ok(r) => {
             let code = i32::from(r.status().as_u16());
             let ok = r.status().is_success();
-            let text: String = r
-                .text()
+            let text: String = floor_core::net::text_up_to(r, READ_RESPONSE)
                 .await
-                .unwrap_or_default()
                 .chars()
-                .take(2048)
+                .take(KEEP_RESPONSE)
                 .collect();
             (
                 Some(code),

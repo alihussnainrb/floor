@@ -15,6 +15,11 @@ StartLimitIntervalSec=0
 Slice=floorfn.slice
 Type=exec
 DynamicUser=yes
+# A user of its own for each instance: without this line systemd names the user after the
+# template, one for all of them.
+User=fn-%i
+# Only its own processes in /proc.
+ProtectProc=invisible
 # The sandbox: what floord wrote in config.json. It has the project's variables, so only this
 # instance gets to read it. The flags are crates/functions/src/sandbox.rs's (a test compares).
 LoadCredential=config.json:/run/floorfn/%i/config.json

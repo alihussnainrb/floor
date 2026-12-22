@@ -338,6 +338,52 @@ pub async fn stats(db: &PgPool, project: Uuid) -> Result<AuthStats> {
     })
 }
 
+/// An address someone may have shown to be theirs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Address {
+    Email,
+    Phone,
+}
+
+/// Notes that the person holds `address`: a code or link sent there came back. When that's the
+/// first thing anyone has shown about an account made by signing up, a password on it may be a
+/// stranger's, who signed up with an address that isn't theirs and waits for its owner. So that
+/// password goes, and so do the account's sessions.
+pub async fn confirm(db: &PgPool, project: Uuid, user: Uuid, address: Address) -> Result<Row> {
+    let unproven: Option<bool> = sqlx::query_scalar(
+        "WITH old AS (
+             SELECT id, password_hash IS NOT NULL AND created_by = 'sign-up'
+                        AND email_confirmed_at IS NULL AND phone_confirmed_at IS NULL AS unproven
+               FROM auth.users WHERE project_id = $1 AND id = $2 FOR UPDATE)
+         UPDATE auth.users u
+            SET email_confirmed_at = CASE WHEN $3 THEN coalesce(u.email_confirmed_at, now())
+                                          ELSE u.email_confirmed_at END,
+                phone_confirmed_at = CASE WHEN $3 THEN u.phone_confirmed_at
+                                          ELSE coalesce(u.phone_confirmed_at, now()) END,
+                password_hash = CASE WHEN old.unproven THEN NULL ELSE u.password_hash END
+           FROM old WHERE u.id = old.id
+         RETURNING old.unproven",
+    )
+    .bind(project)
+    .bind(user)
+    .bind(address == Address::Email)
+    .fetch_optional(db)
+    .await?;
+    if unproven == Some(true) {
+        end_sessions(db, user, None).await?;
+        crate::event(
+            db,
+            project,
+            Some(user),
+            "password_removed",
+            "set before the address was confirmed",
+            None,
+        )
+        .await;
+    }
+    by_id(db, project, user).await
+}
+
 /// Ends every session of a user (a password change, a disable).
 pub async fn end_sessions(db: &PgPool, user: Uuid, except: Option<Uuid>) -> Result<u64> {
     Ok(sqlx::query(

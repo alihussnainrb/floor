@@ -104,6 +104,10 @@ impl Services for NoServices {
         Box::pin(async { Err("not_found: nothing here".into()) })
     }
 
+    fn is_project<'a>(&'a self, _: &'a str, _: Uuid) -> BoxFut<'a, Result<bool, String>> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn device_events(&self, _: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>> {
         None
     }
