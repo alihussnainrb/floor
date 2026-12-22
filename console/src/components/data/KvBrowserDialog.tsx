@@ -53,9 +53,9 @@ function ValuePreview({ slug, entry }: { slug: string; entry: KvKey }) {
   )
 }
 
-/** Browse a project's durable KV namespace: find keys by prefix, read and delete them. */
-export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; onOpenChange: (open: boolean) => void }) {
-  const [prefix, setPrefix] = useState('')
+/** Browse a project's keys: find them by how they start, read and delete them. Mount one per opening. */
+export function KvBrowserDialog({ slug, start = '', onOpenChange }: { slug: string | null; start?: string; onOpenChange: (open: boolean) => void }) {
+  const [prefix, setPrefix] = useState(start)
   const [selected, setSelected] = useState<KvKey | null>(null)
   const [confirming, setConfirming] = useState(false)
   const keys = useKvKeys(slug ?? '', prefix)
@@ -84,9 +84,9 @@ export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; o
     <Dialog open={!!slug} onOpenChange={close}>
       <DialogContent className="max-w-[820px]">
         <DialogHeader>
-          <DialogTitle>{slug} KV namespace</DialogTitle>
+          <DialogTitle>Keys</DialogTitle>
           <DialogDescription>
-            Durable keys in Floor&apos;s Postgres. Products read and write them with{' '}
+            Your backend reads one with <span className="font-mono">cx.kv_get</span>; anything else, at{' '}
             <span className="font-mono break-all">/v1/projects/{slug}/kv/&lt;key&gt;</span>.
           </DialogDescription>
         </DialogHeader>
@@ -96,7 +96,7 @@ export function KvBrowserDialog({ slug, onOpenChange }: { slug: string | null; o
         <Input
           id="kv-prefix"
           type="search"
-          placeholder="Filter by prefix, e.g. config/"
+          placeholder="Starts with…"
           value={prefix}
           onChange={(e) => {
             setPrefix(e.target.value)

@@ -291,20 +291,21 @@ function RoleHead({
   onDelete: () => void
 }) {
   return (
-    <th scope="col" className="px-3 py-3 text-center align-bottom font-normal">
+    <th scope="col" className="px-1 py-3 text-center align-bottom font-normal @min-[560px]/pane:px-3">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
             className="mx-auto flex cursor-pointer flex-col items-center gap-0.5 rounded-lg border-0 bg-transparent px-2 py-1 hover:bg-active"
             aria-label={`${role.name} role`}
+            title={`${role.key} in tokens`}
           >
             <span className="flex items-center gap-1.5 text-[14px] font-medium text-heading">
               {role.name}
               <ChevronDownIcon className="size-3.5 text-faint" aria-hidden="true" />
             </span>
             <span className="font-mono text-[12px] text-faint tabular-nums">
-              {role.key} · {role.members}
+              {role.members.toLocaleString('en-GB')} <span className="max-md:sr-only">{role.members === 1 ? 'person' : 'people'}</span>
             </span>
           </button>
         </DropdownMenuTrigger>
@@ -380,8 +381,10 @@ export function AuthRoles() {
       (e: unknown) => toast.error('That didn’t work', errorMessage(e)),
     )
 
+  // The first column stays in view when the roles run past the pane.
+  const rowHead = 'sticky left-0 z-10 min-w-[136px] bg-card px-4 py-2.5 text-left font-normal @min-[560px]/pane:pl-7'
   const cell = (role: AuthRole, p: string, label: string, locked = false) => (
-    <td key={role.key} className="px-3 py-2.5 text-center">
+    <td key={role.key} className="px-1 py-2.5 text-center @min-[560px]/pane:px-3">
       <Checkbox
         aria-label={`${role.name}: ${label}`}
         checked={locked || has(role, p)}
@@ -437,11 +440,11 @@ export function AuthRoles() {
                 {features.size} {features.size === 1 ? 'feature' : 'features'} · {actionCount} {actionCount === 1 ? 'action' : 'actions'} · {cols} of {MAX_ROLES} roles
               </span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full border-collapse text-[14px]">
                 <thead>
                   <tr>
-                    <th scope="col" className="px-4 py-3 text-left align-bottom text-[12.5px] font-normal text-muted-foreground">
+                    <th scope="col" className="sticky left-0 z-10 bg-card px-4 py-3 text-left align-bottom text-[12.5px] font-normal text-muted-foreground">
                       Permission
                     </th>
                     {r.roles.map((x) => (
@@ -494,8 +497,9 @@ export function AuthRoles() {
                       )}
                       {actions.map((a) => (
                         <tr key={a.key} className="border-divider [&:not(:last-child)]:border-b">
-                          <th scope="row" className="px-4 py-2.5 pl-7 text-left font-mono text-[13px] font-normal text-ink">
-                            {a.key}
+                          <th scope="row" className={`${rowHead} font-mono text-[13px] text-ink`} title={a.key}>
+                            <span className="@max-[560px]/pane:sr-only">{f}:</span>
+                            {a.action}
                           </th>
                           {r.roles.map((x) => cell(x, a.key, a.key))}
                         </tr>
@@ -512,10 +516,10 @@ export function AuthRoles() {
                   )}
                   {SYSTEM_PERMISSIONS.map((p) => (
                     <tr key={p.key} className="border-divider [&:not(:last-child)]:border-b">
-                      <th scope="row" className="px-4 py-2.5 pl-7 text-left font-normal">
+                      <th scope="row" className={rowHead}>
                         <span className="flex flex-col">
                           <span className="text-[13.5px] text-ink">{p.title}</span>
-                          <span className="font-mono text-[12px] text-faint">{p.key}</span>
+                          <span className="font-mono text-[12px] text-faint @max-[560px]/pane:hidden">{p.key}</span>
                         </span>
                       </th>
                       {r.roles.map((x) =>

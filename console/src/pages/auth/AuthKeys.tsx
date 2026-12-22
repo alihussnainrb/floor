@@ -58,39 +58,33 @@ function RedirectUrls({ slug, saved }: { slug: string; saved: RedirectUrl[] }) {
       {list.length === 0 ? (
         <p className="m-0 px-4 py-4 text-[13.5px] text-subtle">None yet: links can&apos;t be sent until there&apos;s one.</p>
       ) : (
-        <table className="w-full border-collapse text-[14px]">
-          <thead>
-            <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-              <th className="px-4 py-2.5 font-normal">URL</th>
-              <th className="px-3 py-2.5 font-normal">For</th>
-              <th className="w-12" aria-label="Remove" />
-            </tr>
-          </thead>
-          <tbody>
-            {list.map((r, i) => (
-              <tr key={i} className="border-divider [&:not(:last-child)]:border-b">
-                <td className="py-1.5 pr-2 pl-3">
-                  <Input
-                    aria-label="URL"
-                    className={`${cell} font-mono text-[13px]`}
-                    placeholder="https://lights.yarrel.com/*"
-                    value={r.url}
-                    autoFocus={!r.url && i === list.length - 1 && rows !== null}
-                    onChange={(e) => edit(i, { url: e.target.value })}
-                  />
-                </td>
-                <td className="px-2 py-1.5">
-                  <Input aria-label="What it is" className={cell} placeholder="The dashboard" value={r.note} onChange={(e) => edit(i, { note: e.target.value })} />
-                </td>
-                <td className="pr-3 text-right">
-                  <Button variant="ghost" size="icon" aria-label={`Remove ${r.url || 'this URL'}`} onClick={() => setRows(list.filter((_, j) => j !== i))}>
-                    <XIcon className="size-4" aria-hidden="true" />
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        // Each row is two fields; on a narrow pane, what it's for goes under the URL.
+        <ul className="m-0 list-none p-0">
+          {list.map((r, i) => (
+            <li key={i} className="flex items-center gap-1 border-divider py-1.5 pr-2 pl-1 [&:not(:last-child)]:border-b">
+              <div className="grid min-w-0 flex-1 @min-[560px]/pane:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @min-[560px]/pane:gap-2">
+                <Input
+                  aria-label="URL"
+                  className={`${cell} font-mono text-[13px]`}
+                  placeholder="https://lights.yarrel.com/*"
+                  value={r.url}
+                  autoFocus={!r.url && i === list.length - 1 && rows !== null}
+                  onChange={(e) => edit(i, { url: e.target.value })}
+                />
+                <Input
+                  aria-label={`What ${r.url || 'this URL'} is for`}
+                  className={`${cell} text-muted-foreground`}
+                  placeholder="What it's for, like the dashboard"
+                  value={r.note}
+                  onChange={(e) => edit(i, { note: e.target.value })}
+                />
+              </div>
+              <Button variant="ghost" size="icon" aria-label={`Remove ${r.url || 'this URL'}`} onClick={() => setRows(list.filter((_, j) => j !== i))}>
+                <XIcon className="size-4" aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
       {set.error ? (
         <p className="m-0 border-t border-divider px-4 py-2.5 text-[13.5px] text-destructive" role="alert">
@@ -159,11 +153,13 @@ const auth = createAuth({
               </Button>
             </PanelHead>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-divider px-4 py-3.5">
-              <span className="w-[150px] text-[14px] text-muted-foreground">Auth URL</span>
-              <Value text={k.auth_url} label="the auth URL" />
+              <span className="w-[150px] text-[14px] text-muted-foreground max-md:w-full">Auth URL</span>
+              <div className="min-w-[260px] flex-1">
+                <Value text={k.auth_url} label="the auth URL" />
+              </div>
             </div>
             <div className="flex flex-wrap items-start gap-x-6 gap-y-2 border-b border-divider px-4 py-3.5">
-              <span className="w-[150px] pt-2 text-[14px] text-muted-foreground">Publishable key</span>
+              <span className="w-[150px] pt-2 text-[14px] text-muted-foreground max-md:w-full max-md:pt-0">Publishable key</span>
               <div className="flex min-w-[260px] flex-1 flex-col gap-1.5">
                 <Value text={k.publishable_key} label="the publishable key" />
                 <span className="text-[12.5px] text-faint">Safe in a browser or a phone app: it names the project and opens nothing by itself.</span>
@@ -172,7 +168,7 @@ const auth = createAuth({
             <div className="px-4 py-4">
               <div data-agent-secret="" className="relative rounded-lg border border-divider bg-[color-mix(in_oklab,var(--ink)_3%,var(--card))]">
                 <pre className="m-0 overflow-x-auto px-4 py-3.5 pr-12 font-mono text-[12.5px] leading-relaxed text-ink">{setup}</pre>
-                <span className="absolute top-1.5 right-1.5">
+                <span className="absolute top-1.5 right-1.5 rounded-md bg-card">
                   <CopyButton text={setup} label="the client setup" />
                 </span>
               </div>

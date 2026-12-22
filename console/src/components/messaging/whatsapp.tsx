@@ -5,6 +5,7 @@ import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Stat, Stats } from '@/components/ui/stats'
 import { errorMessage, type MessageProvider, type WhatsappNumber } from '@/lib/api'
 import { useCheckWhatsapp } from '@/lib/queries'
 import { formatWhen } from '@/lib/utils'
@@ -30,7 +31,7 @@ export function numberLabel(n: WhatsappNumber) {
   return n.display_phone_number ?? `Number ${n.phone_number_id}`
 }
 
-/** The line under the badge: what it means and what to do. */
+/** What it means and what to do. */
 function statusNote(n: WhatsappNumber) {
   switch (n.status) {
     case 'pending':
@@ -46,32 +47,16 @@ function statusNote(n: WhatsappNumber) {
   }
 }
 
-export function NumberBadge({ n, withNote = false }: { n: WhatsappNumber; withNote?: boolean }) {
-  const note = withNote ? statusNote(n) : null
-  return (
-    <span className="inline-flex flex-col items-start gap-1">
-      <Badge tone={tones[n.status]}>{labels[n.status]}</Badge>
-      {note ? <span className="text-[13px] break-words text-muted-foreground">{note}</span> : null}
-    </span>
-  )
+export function NumberBadge({ n }: { n: WhatsappNumber }) {
+  return <Badge tone={tones[n.status]}>{labels[n.status]}</Badge>
 }
 
 /** Sends over the last 7 days, for the providers list. */
 export function SentThisWeek({ n }: { n: WhatsappNumber }) {
   return (
     <span className="text-[14px] whitespace-nowrap text-subtle tabular-nums">
-      {n.sent_7d.toLocaleString('en-US')} sent · {n.replies_7d.toLocaleString('en-US')} replies, 7 days
+      {n.sent_7d.toLocaleString('en-US')} sent · {n.replies_7d.toLocaleString('en-US')} {n.replies_7d === 1 ? 'reply' : 'replies'}, 7 days
     </span>
-  )
-}
-
-function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="flex flex-col gap-0.5 rounded-[10px] bg-inner px-3 py-2.5">
-      <span className="text-[13px] text-muted-foreground">{label}</span>
-      <span className="text-[20px] font-medium text-heading tabular-nums">{value}</span>
-      {sub ? <span className="text-[12px] text-muted-foreground">{sub}</span> : null}
-    </div>
   )
 }
 
@@ -103,7 +88,7 @@ function WebhookCard({ n }: { n: WhatsappNumber }) {
           </CardDescription>
         </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 px-4 py-5">
+      <CardContent className="flex flex-col gap-4 p-4">
         <div className="flex flex-col gap-1.5">
           <span className="text-[14px] font-medium text-heading">Callback URL</span>
           <CopyBlock text={n.webhook_url} label="callback URL" />
@@ -136,25 +121,26 @@ function WebhookCard({ n }: { n: WhatsappNumber }) {
 /** The number at Meta, how it's sending, and a button to ask Meta again. */
 function StatusCard({ slug, p, n }: { slug: string; p: MessageProvider; n: WhatsappNumber }) {
   const check = useCheckWhatsapp()
+  const note = statusNote(n)
   return (
     <Card aria-labelledby="wa-status">
-      <CardHeader className="items-start">
-        <div className="flex min-w-0 flex-col gap-1">
-          <CardTitle id="wa-status">Number</CardTitle>
-          <NumberBadge n={n} withNote />
+      <CardHeader className="border-b border-divider">
+        <div className="min-w-0">
+          <CardTitle id="wa-status">The number at Meta</CardTitle>
+          {note ? <p className="m-0 mt-0.5 text-[13.5px] text-muted-foreground">{note}</p> : null}
         </div>
         <Button size="sm" variant="secondary" disabled={check.isPending} onClick={() => check.mutate({ slug, id: p.id })}>
           {check.isPending ? 'Checking…' : 'Check with Meta'}
         </Button>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 px-4 py-5">
+      <CardContent className="flex flex-col gap-4 p-4">
         {check.error ? <Alert tone="danger">{errorMessage(check.error)}</Alert> : null}
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-2">
-          <Stat label="Sent, 7 days" value={n.sent_7d.toLocaleString('en-US')} />
-          <Stat label="Delivered" value={pct(n.delivered_7d, n.sent_7d)} sub={`${n.delivered_7d.toLocaleString('en-US')} of them`} />
-          <Stat label="Replies" value={n.replies_7d.toLocaleString('en-US')} />
-          <Stat label="Failed" value={n.failed_7d.toLocaleString('en-US')} />
-        </div>
+        <Stats label="The last 7 days">
+          <Stat label="Sent, 7 days" value={n.sent_7d.toLocaleString('en-GB')} />
+          <Stat label="Delivered" value={pct(n.delivered_7d, n.sent_7d)} foot={n.sent_7d ? `${n.delivered_7d.toLocaleString('en-GB')} of them` : undefined} />
+          <Stat label="Replies" value={n.replies_7d.toLocaleString('en-GB')} />
+          <Stat label="Failed" value={n.failed_7d.toLocaleString('en-GB')} />
+        </Stats>
         {n.last_error && n.status !== 'unreachable' ? <Alert tone="warning">Last error from Meta: {n.last_error}</Alert> : null}
         <dl className="m-0 grid grid-cols-[150px_1fr] gap-x-3 gap-y-1.5 text-[14px]">
           <dt className="text-muted-foreground">Phone</dt>

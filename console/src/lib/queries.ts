@@ -672,6 +672,10 @@ export function useKvNamespaces() {
   return useScopedQuery(keys.kv, api.kvNamespaces, api.projectKvNamespaces, 15_000)
 }
 
+export function useKvPrefixes(slug: string) {
+  return useQuery({ queryKey: [...keys.kv, 'prefixes', slug], queryFn: () => api.kvPrefixes(slug), enabled: !!slug, refetchInterval: 15_000 })
+}
+
 export function useKvKeys(slug: string, prefix: string) {
   return useQuery({
     queryKey: keys.kvKeys(slug, prefix),

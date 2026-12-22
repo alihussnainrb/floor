@@ -596,6 +596,24 @@ async fn kv_lifecycle(db: PgPool) {
         .find(|n| n["project"] == slug.as_str())
         .unwrap();
     assert_eq!(mine["keys"], 3);
+
+    // The live keys by how they start: list/b and list/c, config/…; the expired one isn't counted.
+    let (status, groups) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/kv-prefixes"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{groups}");
+    assert_eq!(
+        groups,
+        json!([
+            { "prefix": "list/", "keys": 2, "bytes": 2, "expiring": 0 },
+            { "prefix": "config/", "keys": 1, "bytes": 10, "expiring": 0 },
+        ])
+    );
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -1687,6 +1705,7 @@ async fn sql_editor_reads_writes_and_holds_writes_for_a_commit(db: PgPool) {
         t["columns"][0],
         json!({ "name": "id", "type": "integer", "nullable": false, "primary_key": true })
     );
+    assert!(t["size_bytes"].as_i64().unwrap() > 0, "{t}");
 
     // Saved queries, one name each.
     let (status, q) = call(

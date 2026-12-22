@@ -389,6 +389,14 @@ export interface KvPage {
   next: string | null
 }
 
+/** Keys that start the same way, up to the first `:` or `/`; an empty prefix has neither. */
+export interface KvPrefix {
+  prefix: string
+  keys: number
+  bytes: number
+  expiring: number
+}
+
 export interface KvNamespace {
   project: string
   keys: number
@@ -1105,6 +1113,8 @@ export interface SqlTable {
   name: string
   kind: string
   rows_estimate: number | null
+  /** On disk, indexes included; null for a view. */
+  size_bytes: number | null
   columns: { name: string; type: string; nullable: boolean; primary_key: boolean }[]
 }
 
@@ -2275,6 +2285,7 @@ export const api = {
     request<Connection>('POST', `/v1/projects/${enc(slug)}/cache/rotate-password`),
 
   kvNamespaces: () => request<KvNamespace[]>('GET', '/v1/kv'),
+  kvPrefixes: (slug: string) => request<KvPrefix[]>('GET', `/v1/projects/${enc(slug)}/kv-prefixes`),
   projectKvNamespaces: (slug: string) => request<KvNamespace[]>('GET', `/v1/projects/${slug}/kv-usage`),
   listKv: (slug: string, params: { prefix?: string; after?: string; limit?: number } = {}) =>
     request<KvPage>('GET', `/v1/projects/${enc(slug)}/kv${qs(params)}`),

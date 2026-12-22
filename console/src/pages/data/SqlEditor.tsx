@@ -14,7 +14,7 @@ import {
   XIcon,
 } from 'lucide-react'
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -384,6 +384,77 @@ function SaveDialog({ open, onOpenChange, initial, onSave, pending, error }: { o
 
 type Pane = 'results' | 'explain' | 'history'
 
+const tableName = (t: SqlTable) => (t.schema === 'public' ? t.name : `${t.schema}.${t.name}`)
+
+/** As written in SQL: a name that isn't plain lower case needs quotes. */
+const tableSql = (name: string) =>
+  `select *\nfrom ${name
+    .split('.')
+    .map((x) => (/^[a-z_][a-z0-9_]*$/.test(x) ? x : `"${x.replaceAll('"', '""')}"`))
+    .join('.')}\nlimit 100;`
+
+function tableNote(t: SqlTable) {
+  if (t.kind !== 'table') return t.kind
+  return t.rows_estimate != null ? `${t.rows_estimate.toLocaleString('en-GB')} rows` : `${t.columns.length} columns`
+}
+
+/** Before anything ran: an empty tab offers the project's tables and saved queries to start from. */
+function Start({
+  tables,
+  saved,
+  running,
+  onTable,
+  onSaved,
+}: {
+  tables: SqlTable[]
+  saved: SavedQuery[]
+  running: boolean
+  onTable: (name: string) => void
+  onSaved: (q: SavedQuery) => void
+}) {
+  if (running) return <p className="m-0 px-4 py-4 text-subtle">Running…</p>
+  const row = 'flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-left hover:bg-muted'
+  return (
+    <div className="@container flex min-h-0 flex-1 flex-col gap-6 overflow-auto px-4 py-4">
+      <p className="m-0 max-w-[640px] text-subtle">
+        Run a statement to see what it gives back. Reads never change anything; turn Read only off to write, and you&apos;ll see the change before it commits.
+      </p>
+      {tables.length || saved.length ? (
+        <div className="grid max-w-[860px] gap-x-10 gap-y-6 @min-[640px]:grid-cols-2">
+          {tables.length ? (
+            <section aria-labelledby="sql-start-tables">
+              <h2 id="sql-start-tables" className="m-0 mb-1.5 px-2.5 text-[12.5px] font-normal text-muted-foreground">
+                Look at a table
+              </h2>
+              {tables.slice(0, 6).map((t) => (
+                <button key={tableName(t)} type="button" className={row} onClick={() => onTable(tableName(t))}>
+                  <TableIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-heading">{tableName(t)}</span>
+                  <span className="text-[12.5px] text-faint tabular-nums">{tableNote(t)}</span>
+                </button>
+              ))}
+            </section>
+          ) : null}
+          {saved.length ? (
+            <section aria-labelledby="sql-start-saved">
+              <h2 id="sql-start-saved" className="m-0 mb-1.5 px-2.5 text-[12.5px] font-normal text-muted-foreground">
+                Open a saved query
+              </h2>
+              {saved.slice(0, 6).map((q) => (
+                <button key={q.id} type="button" className={row} onClick={() => onSaved(q)}>
+                  <FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate text-heading">{q.name}</span>
+                  <span className="text-[12.5px] text-faint">{formatAgo(q.updated_at)}</span>
+                </button>
+              ))}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function SqlEditor() {
   useDocumentTitle('SQL editor')
   const { project, slug = '' } = useScopedProject()
@@ -393,8 +464,11 @@ export function SqlEditor() {
   const tab = state.tabs.find((t) => t.id === state.active) ?? state.tabs[0]
   const [readOnly, setReadOnly] = useState(true)
   const [pane, setPane] = useState<Pane>('results')
-  const [result, setResult] = useState<SqlResult | null>(null)
-  const [plan, setPlan] = useState<SqlResult | null>(null)
+  // What each tab gave back, so switching tabs switches the answer with it.
+  const [results, setResults] = useState<Record<string, SqlResult | null>>({})
+  const [plans, setPlans] = useState<Record<string, SqlResult>>({})
+  const result = results[tab.id] ?? null
+  const plan = plans[tab.id] ?? null
   const [pos, setPos] = useState<[number, number]>([1, 1])
   const [saving, setSaving] = useState(false)
 
@@ -402,14 +476,16 @@ export function SqlEditor() {
   const saved = useQuery({ queryKey: ['sql', slug, 'saved'], queryFn: () => api.savedQueries(slug), enabled: !!slug })
 
   const setSql = (sql: string) => setState((s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, sql } : t)) }))
-  const openTab = (t: Partial<Tab>) =>
-    setState((s) => {
-      // Reuse an empty untitled tab rather than pile up blanks.
-      const blank = s.tabs.find((x) => x.id === s.active && !x.sql.trim() && !x.saved)
-      const next = { ...blankTab(s.tabs.length + 1), ...t }
-      if (blank) return { ...s, tabs: s.tabs.map((x) => (x.id === blank.id ? { ...next, id: blank.id } : x)) }
-      return { tabs: [...s.tabs, next], active: next.id }
-    })
+  /** Opens a tab (over an empty untitled one, rather than pile up blanks); its id. */
+  const openTab = (t: Partial<Tab>) => {
+    const blank = tab.sql.trim() || tab.saved ? null : tab
+    const next = { ...blankTab(state.tabs.length + 1), ...t, ...(blank ? { id: blank.id } : null) }
+    setState((s) => ({
+      tabs: blank ? s.tabs.map((x) => (x.id === blank.id ? next : x)) : [...s.tabs, next],
+      active: next.id,
+    }))
+    return next
+  }
   const closeTab = (id: string) =>
     setState((s) => {
       const tabs = s.tabs.filter((t) => t.id !== id)
@@ -421,17 +497,17 @@ export function SqlEditor() {
     })
 
   const run = useMutation({
-    mutationFn: () => api.sqlRun(slug, tab.sql, !readOnly),
-    onSuccess: (r) => {
-      setResult(r)
+    mutationFn: ({ sql, write }: { id: string; sql: string; write: boolean }) => api.sqlRun(slug, sql, write),
+    onSuccess: (r, { id }) => {
+      setResults((all) => ({ ...all, [id]: r }))
       setPane('results')
       void qc.invalidateQueries({ queryKey: ['sql', slug, 'history'] })
     },
   })
   const explain = useMutation({
-    mutationFn: () => api.sqlExplain(slug, tab.sql),
-    onSuccess: (r) => {
-      setPlan(r)
+    mutationFn: ({ sql }: { id: string; sql: string }) => api.sqlExplain(slug, sql),
+    onSuccess: (r, { id }) => {
+      setPlans((all) => ({ ...all, [id]: r }))
       setPane('explain')
       void qc.invalidateQueries({ queryKey: ['sql', slug, 'history'] })
     },
@@ -452,8 +528,38 @@ export function SqlEditor() {
   const holding = !!result?.pending && Date.parse(result.pending.expires_at) > Date.now()
   const doRun = () => {
     if (!tab.sql.trim() || run.isPending || holding) return
-    run.mutate()
+    run.mutate({ id: tab.id, sql: tab.sql, write: !readOnly })
   }
+  /** A table's rows, or a saved query, read at once: opening one is asking to see it. */
+  const openAndRun = (t: Partial<Tab> & { sql: string }) => {
+    const { id } = openTab(t)
+    run.mutate({ id, sql: t.sql, write: false })
+  }
+  const openTable = (name: string) => {
+    const open = state.tabs.find((t) => t.name === name && t.sql === tableSql(name))
+    if (!open) return openAndRun({ name, sql: tableSql(name) })
+    setState((s) => ({ ...s, active: open.id }))
+    run.mutate({ id: open.id, sql: open.sql, write: false })
+  }
+  const openSaved = (q: SavedQuery) => {
+    const open = state.tabs.find((t) => t.saved === q.id)
+    if (open) setState((s) => ({ ...s, active: open.id }))
+    else openTab({ name: q.name, sql: q.sql, saved: q.id })
+  }
+
+  // `?table=lights`, from the database page: open it once, and leave the address clean.
+  const [params, setParams] = useSearchParams()
+  const asked = params.get('table')
+  const tables = schema.data ?? []
+  const known = !!asked && tables.some((t) => tableName(t) === asked)
+  const opened = useRef<string | null>(null)
+  useEffect(() => {
+    if (!asked || !schema.data || opened.current === asked) return
+    opened.current = asked
+    setParams({}, { replace: true })
+    if (known) openTable(asked)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per address
+  }, [asked, known, schema.data])
   const savedNow = saved.data?.find((q) => q.id === tab.saved)
   const dirty = tab.saved ? savedNow?.sql !== tab.sql : !!tab.sql.trim()
 
@@ -477,14 +583,13 @@ export function SqlEditor() {
     )
   }
 
-  const tables = schema.data ?? []
   const errLine = pane === 'results' ? result?.error?.line : pane === 'explain' ? plan?.error?.line : null
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Tabs and actions */}
       <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-2">
-        <div role="tablist" aria-label="Queries" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <div role="tablist" aria-label="Queries" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto max-md:basis-full">
           {state.tabs.map((t) => {
             const on = t.id === tab.id
             const changed = t.saved ? saved.data?.find((q) => q.id === t.saved)?.sql !== t.sql : !!t.sql.trim()
@@ -532,14 +637,12 @@ export function SqlEditor() {
             {schema.error ? <p className="m-0 px-2.5 py-1.5 text-destructive">{errorMessage(schema.error)}</p> : null}
             {schema.data && !tables.length ? <p className="m-0 px-2.5 py-1.5 text-muted-foreground">No tables yet</p> : null}
             {tables.map((t: SqlTable) => {
-              const name = t.schema === 'public' ? t.name : `${t.schema}.${t.name}`
+              const name = tableName(t)
               return (
-                <DropdownMenuItem key={`${t.schema}.${t.name}`} onSelect={() => openTab({ name, sql: `select *\nfrom ${name}\nlimit 100;` })}>
+                <DropdownMenuItem key={name} onSelect={() => openTable(name)}>
                   <TableIcon />
                   <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{name}</span>
-                  <span className="text-[12px] text-faint tabular-nums">
-                    {t.kind !== 'table' ? t.kind : t.rows_estimate != null ? `~${t.rows_estimate.toLocaleString('en-GB')}` : `${t.columns.length} cols`}
-                  </span>
+                  <span className="text-[12px] text-faint tabular-nums">{tableNote(t)}</span>
                 </DropdownMenuItem>
               )
             })}
@@ -557,11 +660,7 @@ export function SqlEditor() {
             {saved.data?.map((q) => (
               <DropdownMenuItem
                 key={q.id}
-                onSelect={() => {
-                  const open = state.tabs.find((t) => t.saved === q.id)
-                  if (open) setState((s) => ({ ...s, active: open.id }))
-                  else openTab({ name: q.name, sql: q.sql, saved: q.id })
-                }}
+                onSelect={() => openSaved(q)}
               >
                 <FileTextIcon />
                 <span className="min-w-0 flex-1 truncate">{q.name}</span>
@@ -585,7 +684,7 @@ export function SqlEditor() {
           <Switch checked={readOnly} onCheckedChange={setReadOnly} aria-label="Read only" />
           Read only
         </label>
-        <Button variant="ghost" size="sm" disabled={!tab.sql.trim() || explain.isPending} onClick={() => explain.mutate()}>
+        <Button variant="ghost" size="sm" disabled={!tab.sql.trim() || explain.isPending} onClick={() => explain.mutate({ id: tab.id, sql: tab.sql })}>
           Explain
         </Button>
         <Button variant="secondary" size="sm" disabled={!tab.sql.trim() || (!!tab.saved && !dirty)} onClick={() => (tab.saved ? save.mutate(tab.name) : setSaving(true))}>
@@ -595,7 +694,7 @@ export function SqlEditor() {
         <Button size="sm" disabled={!tab.sql.trim() || run.isPending || holding} onClick={doRun} aria-keyshortcuts="Control+Enter Meta+Enter">
           <PlayIcon />
           {run.isPending ? 'Running…' : readOnly ? 'Run' : 'Run write'}
-          <kbd className="ml-1 rounded bg-[color-mix(in_oklab,white_16%,transparent)] px-1 font-sans text-[11px]">{MOD === '⌘' ? '⌘↵' : 'Ctrl ↵'}</kbd>
+          <kbd className="ml-1 rounded max-md:hidden bg-[color-mix(in_oklab,white_16%,transparent)] px-1 font-sans text-[11px]">{MOD === '⌘' ? '⌘↵' : 'Ctrl ↵'}</kbd>
         </Button>
       </div>
 
@@ -634,11 +733,17 @@ export function SqlEditor() {
           run.error ? (
             <p role="alert" className="m-0 px-4 py-4 text-destructive">{errorMessage(run.error)}</p>
           ) : !result ? (
-            <p className="m-0 px-4 py-4 text-subtle">Run a statement to see what it gives back. Reads never change anything; turn Read only off to write, and you'll see the change before it commits.</p>
+            <Start
+              tables={tab.sql.trim() ? [] : tables}
+              saved={tab.sql.trim() ? [] : (saved.data ?? [])}
+              running={run.isPending}
+              onTable={openTable}
+              onSaved={openSaved}
+            />
           ) : result.error ? (
             <ErrorView e={result.error} />
           ) : result.pending ? (
-            <Review slug={slug} r={result} onDone={() => setResult(null)} />
+            <Review slug={slug} r={result} onDone={() => setResults((all) => ({ ...all, [tab.id]: null }))} />
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
               {result.columns.length ? (

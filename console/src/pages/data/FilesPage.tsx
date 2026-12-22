@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import {
   EllipsisIcon,
   FileIcon,
@@ -9,7 +9,6 @@ import {
   LinkIcon,
   PlusIcon,
   RefreshCwIcon,
-  SearchIcon,
   TimerIcon,
   UploadIcon,
 } from 'lucide-react'
@@ -18,7 +17,7 @@ import { useRef, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { LifecycleDialog } from '@/components/data/BlobDialogs'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { RailRow } from '@/components/layout/Rail'
+import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -29,12 +28,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
+import { Skeleton, SkeletonRows } from '@/components/ui/skeleton'
+import { Stat, Stats } from '@/components/ui/stats'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { api, type BlobObject, type BlobPrefix, errorMessage } from '@/lib/api'
+import { api, type BlobObject, type BlobPage, type BlobPrefix, errorMessage } from '@/lib/api'
 import { useBlobStore, useDeleteBlob, useProject, useScanBlobs, useSuperAdmin } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { formatAgo, formatBytes, formatWhen } from '@/lib/utils'
+import { formatAgo, formatBytes, formatWhen, plural, splitBytes } from '@/lib/utils'
 
 const PAGE = 25
 /** How many files the folder summary reads; past this it says the split is partial. */
@@ -92,11 +93,6 @@ function folders(objects: BlobObject[]): Folder[] {
   return [...by.values()].sort((a, b) => b.bytes - a.bytes)
 }
 
-function splitBytes(n: number) {
-  const [value, unit] = formatBytes(n).split(' ')
-  return { value, unit }
-}
-
 /** A project's files: usage, folders, a file browser, and lifecycle rules. */
 export function ProjectFiles() {
   const slug = useProjectSlug() ?? ''
@@ -142,25 +138,13 @@ export function ProjectFiles() {
     }
   }
 
-  const used = splitBytes(mine?.bytes ?? 0)
-  const tiles = [
-    { label: 'Used', value: mine?.bytes == null ? '—' : used.value, unit: mine?.bytes == null ? '' : used.unit, note: `In ${slug}/ on ${s?.provider ?? 'storage'}` },
-    {
-      label: 'Files',
-      value: mine?.objects == null ? '—' : mine.objects.toLocaleString('en-GB'),
-      note: summary.data ? `In ${list.filter((f) => f.name).length} folder${list.filter((f) => f.name).length === 1 ? '' : 's'}` : 'Counting folders…',
-    },
-    {
-      label: 'Lifecycle rules',
-      value: String(mine?.rules.length ?? 0),
-      note: mine?.rules.length ? 'Old files are deleted on their own' : 'Everything is kept forever',
-    },
-    {
-      label: 'Last counted',
-      value: s?.scanned_at ? formatAgo(s.scanned_at, true) : 'Not yet',
-      note: 'Floor counts every 15 minutes',
-    },
-  ]
+  // Until Floor's first count, what the list itself adds up to, when it was read whole.
+  const listed = summary.data && !summary.data.next ? summary.data.objects : null
+  const used = splitBytes(mine?.bytes ?? listed?.reduce((n, o) => n + o.size, 0))
+  const count = mine?.objects ?? listed?.length
+  const named = list.filter((f) => f.name)
+  // Storage lists by name, so the newest is only known when the whole list was read.
+  const newest = listed ? listed.reduce<BlobObject | null>((a, o) => (o.last_modified && (!a || o.last_modified > a.last_modified!) ? o : a), null) : null
 
   return (
     <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
@@ -200,7 +184,7 @@ export function ProjectFiles() {
         {store.error ? (
           <Alert tone="danger">{errorMessage(store.error)}</Alert>
         ) : !s ? (
-          <div className="h-24 animate-pulse rounded-xl bg-muted" />
+          <Skeleton className="h-24 rounded-xl" />
         ) : !s.configured ? (
           <Card className="flex-row items-start gap-4 p-5">
             <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-inner">
@@ -219,98 +203,24 @@ export function ProjectFiles() {
             {!s.reachable ? <Alert tone="danger">{`Floor can't reach the bucket at ${s.endpoint}${s.error ? `: ${s.error}` : '.'}`}</Alert> : null}
             {uploadError ? <Alert tone="danger">{uploadError}</Alert> : null}
 
-            <section aria-label="Storage numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
-              {tiles.map((t) => (
-                <div key={t.label} className="flex flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
-                  <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
-                  <div className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink tabular-nums">
-                    {t.value}
-                    {t.unit ? <span className="ml-1 text-[13px] font-normal tracking-normal text-faint">{t.unit}</span> : null}
-                  </div>
-                  <div className="text-[12.5px] text-faint">{t.note}</div>
-                </div>
-              ))}
-            </section>
+            <Stats label="Storage numbers">
+              <Stat label="Used" value={used.value} unit={used.unit} foot={`On ${s.provider ?? 'storage'}`} />
+              <Stat
+                label="Files"
+                value={count === undefined ? '—' : count.toLocaleString('en-GB')}
+                foot={summary.data ? `In ${plural(named.length, 'folder')}` : 'Counting folders…'}
+              />
+              {named.length ? <Stat label="Biggest folder" value={`${named[0].name}/`} foot={formatBytes(named[0].bytes)} /> : null}
+              {newest?.last_modified ? <Stat label="Last upload" value={formatAgo(newest.last_modified)} foot={newest.key.split('/').pop()} /> : null}
+            </Stats>
 
-            {ready ? (
-              <>
-                <Card aria-labelledby="files-folders" className="gap-0 overflow-hidden p-0">
-                  <div className="border-b border-divider px-4 py-3.5">
-                    <h2 id="files-folders" className="m-0 text-[15px] font-medium text-heading">
-                      Folders
-                    </h2>
-                  </div>
-                  {summary.isPending ? (
-                    <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
-                  ) : summary.error ? (
-                    <p className="m-0 px-4 py-4 text-destructive">{errorMessage(summary.error)}</p>
-                  ) : list.length === 0 ? (
-                    <p className="m-0 px-4 py-4 text-[14px] text-subtle">
-                      No files yet. Upload one here, or have your backend hand a device an upload link with{' '}
-                      <span className="font-mono text-[13px]">cx.upload_url</span>.
-                    </p>
-                  ) : (
-                    <Table stackBelow={640} className="text-[14px]">
-                      <TableHeader>
-                        <tr>
-                          <TableHead>Folder</TableHead>
-                          <TableHead className="text-right">Files</TableHead>
-                          <TableHead className="text-right">Size</TableHead>
-                          <TableHead>Deleted after</TableHead>
-                          <TableHead>
-                            <span className="sr-only">Open</span>
-                          </TableHead>
-                        </tr>
-                      </TableHeader>
-                      <TableBody>
-                        {list.map((f) => {
-                          const days = keptFor(mine, f.name)
-                          return (
-                            <TableRow key={f.name || '.'} className="cursor-pointer" onClick={() => setPath(f.name ? [f.name] : [])}>
-                              <TableCell>
-                                <span className="flex items-center gap-2.5">
-                                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                                  {f.name ? <span className="font-mono text-heading">{f.name}/</span> : <span className="text-muted-foreground">Not in a folder</span>}
-                                </span>
-                              </TableCell>
-                              <TableCell className="text-right tabular-nums">{f.files.toLocaleString('en-GB')}</TableCell>
-                              <TableCell className="text-right tabular-nums">{formatBytes(f.bytes)}</TableCell>
-                              <TableCell className={days === null ? 'text-muted-foreground' : ''}>{days === null ? 'Kept forever' : `${days} days`}</TableCell>
-                              <TableCell className="text-right">
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    setPath(f.name ? [f.name] : [])
-                                  }}
-                                >
-                                  Open
-                                </Button>
-                              </TableCell>
-                            </TableRow>
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
-                  )}
-                  {summary.data?.next ? (
-                    <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-subtle">
-                      Folders are split from the first {SUMMARY.toLocaleString('en-GB')} files. The numbers above count them all.
-                    </p>
-                  ) : null}
-                </Card>
-
-                <Browser slug={slug} path={path} onPath={setPath} />
-              </>
-            ) : null}
+            {ready ? <Browser slug={slug} path={path} onPath={setPath} summary={summary} folders={named} keptFor={(f) => keptFor(mine, f)} /> : null}
           </>
         )}
       </div>
 
-      <aside className="rail">
-        <section className="flex flex-col gap-3">
-          <h2 className="m-0 text-[12px] font-medium text-faint">Lifecycle rules</h2>
+      <aside aria-label="About these files" className="rail">
+        <RailSection title="Lifecycle rules">
           {mine?.rules.length ? (
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
               {mine.rules.map((r) => (
@@ -318,7 +228,7 @@ export function ProjectFiles() {
                   <TimerIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <div className="min-w-0">
                     <div className="font-mono text-[13px] text-heading">{r.prefix || 'Everything'}</div>
-                    <div className="text-[13px] text-muted-foreground">Deleted {r.delete_after_days} days after upload</div>
+                    <div className="text-[13px] text-muted-foreground">Deleted {plural(r.delete_after_days, 'day')} after upload</div>
                   </div>
                 </li>
               ))}
@@ -327,40 +237,34 @@ export function ProjectFiles() {
             <p className="m-0 text-muted-foreground">No rules, so every file is kept until someone deletes it.</p>
           )}
           {mine ? (
-            <div>
-              <Button size="sm" variant="secondary" onClick={() => setRules(mine)}>
-                <PlusIcon aria-hidden="true" />
-                {mine.rules.length ? 'Change rules' : 'Add a rule'}
-              </Button>
-            </div>
+            <Button size="sm" variant="secondary" className="mt-3" onClick={() => setRules(mine)}>
+              <PlusIcon aria-hidden="true" />
+              {mine.rules.length ? 'Change rules' : 'Add a rule'}
+            </Button>
           ) : null}
-        </section>
+        </RailSection>
 
-        <section className="flex flex-col gap-1">
-          <h2 className="m-0 mb-1 text-[12px] font-medium text-faint">Signed links</h2>
+        <RailSection title="Signed links">
           <dl className="m-0">
             <RailRow label="Upload links">Last 15 min</RailRow>
             <RailRow label="Download links">Last 1 h</RailRow>
             <RailRow label="Made by">Your backend, or this page</RailRow>
           </dl>
-        </section>
+        </RailSection>
 
-        <section className="flex flex-col gap-2">
-          <h2 className="m-0 text-[12px] font-medium text-faint">Counting</h2>
+        <RailSection title="Counting">
           <p className="m-0 text-muted-foreground">
             Floor counts usage every 15 minutes.{' '}
             {s?.scanned_at ? `Last count ${formatWhen(s.scanned_at)}.` : "It hasn't counted yet."}
           </p>
           {canCount && s?.configured ? (
-            <div>
-              <Button size="sm" variant="secondary" disabled={scan.isPending || !s.reachable} onClick={() => scan.mutate()}>
-                <RefreshCwIcon className={scan.isPending ? 'animate-spin' : ''} aria-hidden="true" />
-                Count now
-              </Button>
-            </div>
+            <Button size="sm" variant="secondary" className="mt-3" disabled={scan.isPending || !s.reachable} onClick={() => scan.mutate()}>
+              <RefreshCwIcon className={scan.isPending ? 'animate-spin' : ''} aria-hidden="true" />
+              Count now
+            </Button>
           ) : null}
-          {scan.error ? <p className="m-0 text-[13px] text-destructive">{errorMessage(scan.error)}</p> : null}
-        </section>
+          {scan.error ? <p className="m-0 mt-2 text-[13px] text-destructive">{errorMessage(scan.error)}</p> : null}
+        </RailSection>
       </aside>
 
       <LifecycleDialog prefix={rules} onOpenChange={(o) => !o && setRules(null)} />
@@ -368,22 +272,39 @@ export function ProjectFiles() {
   )
 }
 
-/** One folder's files, a page at a time. Storage lists keys A to Z. */
-function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath: (p: string[]) => void }) {
+/** The folders at the top; inside one, its files a page at a time. Storage lists keys A to Z. */
+function Browser({
+  slug,
+  path,
+  onPath,
+  summary,
+  folders,
+  keptFor,
+}: {
+  slug: string
+  path: string[]
+  onPath: (p: string[]) => void
+  summary: UseQueryResult<BlobPage>
+  folders: Folder[]
+  keptFor: (folder: string) => number | null
+}) {
   const [find, setFind] = useState('')
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
   const [deleting, setDeleting] = useState<string | null>(null)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
   const remove = useDeleteBlob(slug)
+  const top = !path.length && !find
   const base = path.length ? `${path.join('/')}/` : ''
   const after = cursors[cursors.length - 1]
   const page = useQuery({
     queryKey: ['blobs', slug, 'browse', base + find, after],
     queryFn: () => api.listBlobs(slug, { prefix: base + find, after, limit: PAGE }),
-    enabled: !!slug,
+    enabled: !!slug && !top,
     placeholderData: (prev) => prev,
   })
-  const objects = page.data?.objects ?? []
+  const shown = top ? summary : page
+  // At the top, folders are rows of their own; what's left is the files in none.
+  const objects = top ? (summary.data?.objects ?? []).filter((o) => !o.key.includes('/')) : (page.data?.objects ?? [])
 
   function go(p: string[]) {
     setCursors([undefined])
@@ -426,34 +347,43 @@ function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath:
           ))}
           <span className="text-faint">/</span>
         </nav>
-        <label className="relative w-full max-w-[280px]">
-          <span className="sr-only">Find a file</span>
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <Input
-            type="search"
-            placeholder="Find a file by its start"
-            value={find}
-            onChange={(e) => {
-              setFind(e.target.value)
-              setCursors([undefined])
-            }}
-            className="h-9 rounded-full pl-9"
-          />
-        </label>
+        <SearchInput
+          aria-label="Find a file"
+          placeholder={path.length ? `Starts with, in ${path[path.length - 1]}/` : 'Starts with, like exports/2026'}
+          value={find}
+          onChange={(e) => {
+            setFind(e.target.value)
+            setCursors([undefined])
+          }}
+        />
       </div>
       {note ? (
         <p role="status" className={`m-0 border-b border-divider px-4 py-2.5 text-[13.5px] ${note.ok ? 'text-muted-foreground' : 'text-destructive'}`}>
           {note.text}
         </p>
       ) : null}
-      {page.isPending ? (
-        <div className="m-5 h-24 animate-pulse rounded-md bg-muted" />
-      ) : page.error ? (
-        <p className="m-0 px-4 py-4 text-destructive">{errorMessage(page.error)}</p>
+      {top && folders.length ? <FolderTable folders={folders} keptFor={keptFor} onOpen={(f) => go([f])} /> : null}
+      {shown.isPending ? (
+        <SkeletonRows rows={6} />
+      ) : shown.error ? (
+        <p className="m-0 px-4 py-4 text-destructive">{errorMessage(shown.error)}</p>
       ) : objects.length === 0 ? (
-        <p className="m-0 px-4 py-4 text-[14px] text-subtle">{find ? `No files start with "${find}" here.` : 'No files in this folder.'}</p>
+        top && folders.length ? null : (
+          <p className="m-0 px-4 py-4 text-[14px] text-subtle">
+            {find ? (
+              `No files start with "${find}" here.`
+            ) : top ? (
+              <>
+                No files yet. Upload one here, or have your backend hand a device an upload link with{' '}
+                <span className="font-mono text-[13px]">cx.upload_url</span>.
+              </>
+            ) : (
+              'No files in this folder.'
+            )}
+          </p>
+        )
       ) : (
-        <Table stackBelow={640} className="text-[14px]">
+        <Table stackBelow={600} stack="lines" className="text-[14px]">
           <TableHeader>
             <tr>
               <TableHead>Name</TableHead>
@@ -518,6 +448,12 @@ function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath:
           </TableBody>
         </Table>
       )}
+      {top && summary.data?.next ? (
+        <p className="m-0 border-t border-divider px-4 py-3 text-[13px] text-subtle">
+          Folders are split from the first {SUMMARY.toLocaleString('en-GB')} files. The numbers above count them all.
+        </p>
+      ) : null}
+      {!top && (cursors.length > 1 || page.data?.next) ? (
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
         <span className="text-[13px] text-muted-foreground">
           {objects.length ? `${(cursors.length - 1) * PAGE + 1}–${(cursors.length - 1) * PAGE + objects.length}` : '0'} · A to Z by name
@@ -536,6 +472,7 @@ function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath:
           </Button>
         </div>
       </div>
+      ) : null}
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
@@ -553,5 +490,41 @@ function Browser({ slug, path, onPath }: { slug: string; path: string[]; onPath:
         }}
       />
     </Card>
+  )
+}
+
+/** The folders at the top of a project's storage, biggest first. */
+function FolderTable({ folders, keptFor, onOpen }: { folders: Folder[]; keptFor: (folder: string) => number | null; onOpen: (name: string) => void }) {
+  return (
+    <Table stackBelow={560} stack="lines" className="text-[14px]">
+      <TableHeader>
+        <tr>
+          <TableHead>Folder</TableHead>
+          <TableHead className="text-right">Files</TableHead>
+          <TableHead className="text-right">Size</TableHead>
+          <TableHead className="text-right">Deleted after</TableHead>
+        </tr>
+      </TableHeader>
+      <TableBody>
+        {folders.map((f) => {
+          const days = keptFor(f.name)
+          return (
+            <TableRow key={f.name} className="cursor-pointer" onClick={() => onOpen(f.name)}>
+              <TableCell>
+                <button type="button" className="flex cursor-pointer items-center gap-2.5 font-mono text-[13px] text-heading">
+                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  {f.name}/
+                </button>
+              </TableCell>
+              <TableCell data-suffix={f.files === 1 ? 'file' : 'files'} className="text-right tabular-nums">
+                {f.files.toLocaleString('en-GB')}
+              </TableCell>
+              <TableCell className="text-right tabular-nums">{formatBytes(f.bytes)}</TableCell>
+              <TableCell className={days === null ? 'text-right text-muted-foreground' : 'text-right'}>{days === null ? 'Kept' : plural(days, 'day')}</TableCell>
+            </TableRow>
+          )
+        })}
+      </TableBody>
+    </Table>
   )
 }

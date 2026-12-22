@@ -39,7 +39,7 @@ function Alert({
       <span aria-hidden="true" className={chipVariants({ tone })}>
         <Icon className="size-4" />
       </span>
-      <div className="min-w-0 flex-1 py-[3px]">{children}</div>
+      <div className="min-w-0 flex-1 py-[3px] [overflow-wrap:anywhere]">{children}</div>
     </div>
   )
 }

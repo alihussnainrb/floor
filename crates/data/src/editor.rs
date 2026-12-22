@@ -515,12 +515,13 @@ pub async fn explain(s: &DataState, slug: &str, actor: &str, sql: &str) -> Resul
     Ok(result)
 }
 
-/// schema, table, kind, row estimate, column, type, nullable, primary key
+/// schema, table, kind, row estimate, size, column, type, nullable, primary key
 type SchemaRow = (
     String,
     String,
     String,
     Option<f32>,
+    Option<i64>,
     String,
     String,
     bool,
@@ -536,6 +537,10 @@ pub async fn schema(s: &DataState, slug: &str) -> Result<Vec<SqlTable>> {
                 CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view'
                                WHEN 'f' THEN 'foreign table' ELSE 'partitioned table' END,
                 CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples END,
+                CASE c.relkind WHEN 'r' THEN pg_total_relation_size(c.oid)
+                               WHEN 'm' THEN pg_total_relation_size(c.oid)
+                               WHEN 'p' THEN (SELECT sum(pg_total_relation_size(t.relid))::bigint
+                                                FROM pg_partition_tree(c.oid) t) END,
                 a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull,
                 EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY (i.indkey))
            FROM pg_class c
@@ -552,7 +557,7 @@ pub async fn schema(s: &DataState, slug: &str) -> Result<Vec<SqlTable>> {
     .await?;
     let _ = conn.close().await;
     let mut out: Vec<SqlTable> = Vec::new();
-    for (schema, name, kind, est, col, ty, nullable, pk) in rows {
+    for (schema, name, kind, est, size, col, ty, nullable, pk) in rows {
         if out
             .last()
             .is_none_or(|t| t.schema != schema || t.name != name)
@@ -562,6 +567,7 @@ pub async fn schema(s: &DataState, slug: &str) -> Result<Vec<SqlTable>> {
                 name,
                 kind,
                 rows_estimate: est.map(|e| e as i64),
+                size_bytes: size,
                 columns: Vec::new(),
             });
         }

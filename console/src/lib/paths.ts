@@ -68,6 +68,8 @@ export const paths = {
   deploys: (slug: string) => `${p(slug)}/code/deploys`,
   deploy: (slug: string, id: string) => `${p(slug)}/code/deploys/${e(id)}`,
   database: (slug: string) => `${p(slug)}/data`,
+  /** The SQL editor, with a table open. */
+  sqlTable: (slug: string, table: string) => `${p(slug)}/data/sql?table=${e(table)}`,
   sql: (slug: string) => `${p(slug)}/data/sql`,
   files: (slug: string) => `${p(slug)}/data/files`,
   queues: (slug: string) => `${p(slug)}/data/queues`,

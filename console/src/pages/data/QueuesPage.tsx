@@ -18,6 +18,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, type CronEntry, errorMessage, type Job, type QueueStats } from '@/lib/api'
 import { describeCron } from '@/lib/cron'
@@ -79,13 +80,13 @@ export function ProjectQueues() {
           {queues.error ? (
             <p className="m-0 px-4 py-4 text-destructive">{errorMessage(queues.error)}</p>
           ) : queues.isPending ? (
-            <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
+            <SkeletonRows rows={3} />
           ) : list.length === 0 ? (
             <p className="m-0 px-4 py-4 text-[14px] text-subtle">
               No jobs yet. A queue shows up here the first time your backend calls <span className="font-mono text-[13px]">cx.enqueue</span> or a schedule runs.
             </p>
           ) : (
-            <Table stackBelow={560} className="text-[14px]">
+            <Table stackBelow={560} stack="lines" className="text-[14px]">
               <TableHeader>
                 <tr>
                   <TableHead>Queue</TableHead>
@@ -101,7 +102,7 @@ export function ProjectQueues() {
                 {list.map((q) => (
                   <TableRow key={q.queue} className="cursor-pointer" onClick={() => setOpen(q)}>
                     <TableCell className="font-mono text-heading">{q.queue}</TableCell>
-                    <TableCell className="tabular-nums">
+                    <TableCell data-suffix="waiting" className="tabular-nums">
                       {q.waiting}
                       <span className="text-muted-foreground">
                         {q.oldest_waiting_secs !== null && q.waiting > 0
@@ -113,8 +114,8 @@ export function ProjectQueues() {
                               : ''}
                       </span>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{q.done_24h.toLocaleString('en-GB')}</TableCell>
-                    <TableCell className={`text-right tabular-nums ${q.failed > 0 ? 'font-medium text-destructive' : ''}`}>{q.failed}</TableCell>
+                    <TableCell data-suffix="done" className="text-right tabular-nums">{q.done_24h.toLocaleString('en-GB')}</TableCell>
+                    <TableCell data-suffix="failed" className={`text-right tabular-nums ${q.failed > 0 ? 'font-medium text-destructive' : ''}`}>{q.failed}</TableCell>
                     <TableCell className="w-16 py-1.5 text-right">
                       <Button
                         variant="ghost"
@@ -225,9 +226,9 @@ function FailedCard({ slug, queue, jobs, pending }: { slug: string; queue: Queue
         </div>
       ) : null}
       {pending ? (
-        <div className="m-5 h-12 animate-pulse rounded-md bg-muted" />
+        <SkeletonRows rows={2} />
       ) : (
-        <Table stackBelow={560} className="text-[14px]">
+        <Table stackBelow={560} stack="lines" className="text-[14px]">
           <TableHeader>
             <tr>
               <TableHead>Job</TableHead>
@@ -318,11 +319,11 @@ function Schedules({ slug }: { slug: string }) {
       {cron.error ? (
         <p className="m-0 px-4 py-4 text-destructive">{errorMessage(cron.error)}</p>
       ) : !cron.data ? (
-        <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
+        <SkeletonRows rows={3} />
       ) : entries.length === 0 ? (
         <p className="m-0 px-4 py-4 text-[14px] text-subtle">No schedules yet. A schedule puts a job on one of this project&apos;s queues at set times.</p>
       ) : (
-        <Table stackBelow={560} className="text-[14px]">
+        <Table stackBelow={560} stack="lines" className="text-[14px]">
           <TableHeader>
             <tr>
               <TableHead>Schedule</TableHead>

@@ -1910,6 +1910,17 @@ pub struct KvPage {
     pub next: Option<String>,
 }
 
+/// Keys that start the same way, up to the first `:` or `/`: `session:` for `session:ab12`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvPrefix {
+    /// Empty for the keys with neither.
+    pub prefix: String,
+    pub keys: i64,
+    pub bytes: i64,
+    /// How many of them expire.
+    pub expiring: i64,
+}
+
 /// A project's KV namespace with its durable keys, and the keys in its Valkey cache prefix.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KvNamespace {
@@ -5554,6 +5565,9 @@ pub struct SqlTable {
     pub kind: String,
     /// Postgres's estimate (`reltuples`); `null` before the table was ever analyzed.
     pub rows_estimate: Option<i64>,
+    /// On disk, with its indexes and long values; `null` for what stores nothing (a view).
+    #[serde(default)]
+    pub size_bytes: Option<i64>,
     pub columns: Vec<SqlTableColumn>,
 }
 

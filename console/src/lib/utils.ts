@@ -162,6 +162,13 @@ export function formatBytes(bytes: number) {
   return `${bytes} B`
 }
 
+/** `formatBytes` as a big number and its unit, for a stat. */
+export function splitBytes(bytes: number | null | undefined): { value: string; unit?: string } {
+  if (bytes == null) return { value: '—' }
+  const [value, unit] = formatBytes(bytes).split(' ')
+  return { value, unit }
+}
+
 /** `47 min`, `3 h 12 min`, `5 days`. */
 export function formatDuration(secs: number) {
   const s = Math.max(0, Math.round(secs))

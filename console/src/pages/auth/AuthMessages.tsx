@@ -108,7 +108,7 @@ function Editor({ slug, product, kind, saved }: { slug: string; product: string;
   const id = `amsg-${kind.name}`
 
   return (
-    <div className="flex flex-wrap items-start gap-5 px-4 pt-1 pb-5 pl-[72px]">
+    <div className="flex flex-wrap items-start gap-5 px-4 pt-1 pb-5 @min-[640px]/pane:pl-[72px]">
       <div className="flex min-w-[280px] flex-[1_1_380px] flex-col gap-3">
         {email ? (
           <div className="flex flex-col gap-1.5">
@@ -284,11 +284,13 @@ export function AuthMessages() {
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-active text-muted-foreground">{k.icon}</span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-[14.5px] font-medium text-heading">{k.title}</span>
-                      <span className="text-[12.5px] text-faint">
-                        <code className="font-mono">{k.name}</code> · {k.when}
-                      </span>
+                      <span className="text-[12.5px] text-faint">{k.when}</span>
                     </span>
-                    {saved ? <Badge tone="success">The product&apos;s own</Badge> : <Badge tone="neutral">Floor&apos;s wording</Badge>}
+                    {saved ? (
+                      <Badge tone="success">Yours</Badge>
+                    ) : (
+                      <span className="shrink-0 text-[13px] text-muted-foreground max-md:hidden">Floor&apos;s wording</span>
+                    )}
                     <ChevronDownIcon className={cn('size-4 text-faint transition-transform', !isOpen && '-rotate-90')} aria-hidden="true" />
                   </button>
                   {isOpen ? <Editor key={k.name} slug={slug} product={project.name} kind={k} saved={saved} /> : null}
