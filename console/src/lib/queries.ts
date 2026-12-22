@@ -44,6 +44,7 @@ import {
   type AuditParams,
   type LogParams,
   type PutAlertRule,
+  type CreateCamera,
   type UpdateCamera,
   type DeliveryStatus,
   type UpdateWebhook,
@@ -1078,6 +1079,10 @@ export function useViewerLeases(project?: string) {
     queryFn: () => api.viewerLeases(project),
     refetchInterval: 5_000,
   })
+}
+
+export function useCreateCamera() {
+  return useDataMutation(['media'], (v: { slug: string; body: CreateCamera }) => api.createCamera(v.slug, v.body))
 }
 
 export function useUpdateCamera() {

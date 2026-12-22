@@ -56,9 +56,11 @@ function pct(v: number) {
 /** The query, kept in the address so a view can be shared or turned into a rule. */
 function useTelemetryParams(catalog: TelemetryCatalog | undefined) {
   const [params, setParams] = useSearchParams()
-  const field = params.get('field') ?? catalog?.fields[0]?.name ?? ''
+  // A switch's average over the fleet says little, so the first number with a unit opens the page.
+  const field =
+    params.get('field') ?? (catalog?.fields.find((f) => f.unit) ?? catalog?.fields[0])?.name ?? ''
   const agg = (params.get('agg') as Aggregate | null) ?? 'avg'
-  const group = params.get('group') ?? (catalog?.label_keys[0] ? `label:${catalog.label_keys[0]}` : '')
+  const group = params.get('group') ?? ''
   const kind = params.get('type') ?? ''
   const range = (params.get('range') as Range | null) ?? '24h'
   const labels: Record<string, string> = {}
@@ -206,7 +208,7 @@ function Headline(result: TelemetryResult | undefined, groupBy: string) {
     .sort((a, b) => Math.abs(b.vs_usual!) - Math.abs(a.vs_usual!))
   if (off.length === 0) {
     const compared = result.groups.some((g) => g.vs_usual != null)
-    return compared ? 'Every group is within 3% of its usual for this stretch.' : null
+    return compared ? `${groupBy ? 'Every group is' : 'The fleet is'} within 3% of its usual for this stretch.` : null
   }
   const [g] = off
   const word = groupBy ? '' : 'The fleet '
@@ -324,14 +326,14 @@ export function Telemetry() {
           Group by
           <Select
             aria-label="Group by"
-            value={p.group === 'none' ? '' : p.group}
+            value={p.group}
             options={[
               { value: '', label: 'Nothing' },
               { value: 'type', label: 'Type' },
               { value: 'device', label: 'Device' },
               ...(catalog.data?.label_keys ?? []).map((k) => ({ value: `label:${k}`, label: k[0]!.toUpperCase() + k.slice(1) })),
             ]}
-            onValueChange={(v) => p.set({ group: v === '' ? 'none' : v })}
+            onValueChange={(v) => p.set({ group: v })}
           />
         </label>
         <div className="flex flex-col gap-1 text-[13px] text-muted-foreground">
@@ -409,8 +411,18 @@ export function Telemetry() {
             ) : null}
           </div>
         </div>
-        <div className="ml-auto flex flex-col gap-1 text-[13px] text-muted-foreground">
-          Range
+      </div>
+
+      {result.error ? <div className="p-4"><Alert tone="danger">{errorMessage(result.error)}</Alert></div> : null}
+
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-4 pt-4">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h2 id="tl-chart" className="m-0 text-[15px] font-medium text-heading">
+              {aggWords} <span className="font-mono">{p.field}</span>
+              {gw ? ` by ${gw}` : ''}, {rangeWords}
+            </h2>
+            {headline ? <span className="text-[13px] text-muted-foreground">{headline}</span> : null}
+          </div>
           <div role="radiogroup" aria-label="Range" className="flex rounded-full bg-muted p-1">
             {RANGES.map((x) => (
               <button
@@ -428,17 +440,6 @@ export function Telemetry() {
               </button>
             ))}
           </div>
-        </div>
-      </div>
-
-      {result.error ? <div className="p-4"><Alert tone="danger">{errorMessage(result.error)}</Alert></div> : null}
-
-        <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-4">
-          <h2 id="tl-chart" className="m-0 text-[15px] font-medium text-heading">
-            {aggWords} <span className="font-mono">{p.field}</span>
-            {gw ? ` by ${gw}` : ''}, {rangeWords}
-          </h2>
-          {headline ? <span className="text-[13px] text-muted-foreground">{headline}</span> : null}
         </div>
         <div className="flex flex-col gap-2 p-4 pt-2">
           {r ? (

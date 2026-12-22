@@ -53,7 +53,7 @@ import { paths } from '@/lib/paths'
 import { useProjectSlug } from '@/lib/scope'
 import { useDevices } from '@/lib/queries'
 import { useTheme } from '@/lib/theme'
-import { cn, formatAgo, formatDuration, listed, secondsSince } from '@/lib/utils'
+import { cn, formatAgo, formatDuration, listed, plural, secondsSince } from '@/lib/utils'
 
 type Show = 'all' | 'needs' | 'moving' | 'parked'
 type TrailHours = '0' | '1' | '2' | '24'
@@ -80,10 +80,6 @@ const DWELL = [0, 10, 30, 60, 120, 300, 600, 1800, 3600]
 function ago(iso: string) {
   const s = secondsSince(iso)
   return s < 5 ? 'just now' : `${formatDuration(s)} ago`
-}
-
-function plural(n: number, one: string, many = `${one}s`) {
-  return `${n} ${n === 1 ? one : many}`
 }
 
 /** What a geofence rule waits for, in a word or two. */

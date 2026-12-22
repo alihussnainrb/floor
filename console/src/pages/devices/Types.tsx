@@ -41,7 +41,7 @@ import {
 } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatWhen } from '@/lib/utils'
+import { cn, formatWhen, plural } from '@/lib/utils'
 
 const typesKey = (slug: string) => ['projects', slug, 'device-types'] as const
 const typeKey = (slug: string, kind: string) => ['projects', slug, 'device-types', kind] as const
@@ -52,10 +52,6 @@ function ChangeBadge({ change }: { change: TypeChange }) {
   if (change === 'breaking') return <Badge tone="warning">breaking</Badge>
   if (change === 'first') return <Badge tone="neutral">first</Badge>
   return <Badge tone="success">compatible</Badge>
-}
-
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
 }
 
 function CopyButton({ text, label }: { text: string; label: string }) {
@@ -329,7 +325,7 @@ function Detail({ kind }: { kind: string }) {
                   <TableHead>Unit</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Expected</TableHead>
-                  <TableHead>Fleet median now</TableHead>
+                  <TableHead>Typical now</TableHead>
                   <TableHead className="text-right">
                     <span className="sr-only">Reporting</span>
                   </TableHead>
@@ -344,7 +340,7 @@ function Detail({ kind }: { kind: string }) {
                       <TableCell>{f.unit ?? '—'}</TableCell>
                       <TableCell className="font-mono text-muted-foreground">{f.type}</TableCell>
                       <TableCell className="max-w-[300px]">{expected(f)}</TableCell>
-                      <TableCell className="tabular-nums">{n ? withUnit(n.median, f.unit) : <span className="text-muted-foreground">No reports yet</span>}</TableCell>
+                      <TableCell className="tabular-nums">{n ? (f.type === 'bool' ? `${n.median >= 0.5 ? 'Yes' : 'No'} on most` : withUnit(n.median, f.unit)) : <span className="text-muted-foreground">No reports yet</span>}</TableCell>
                       <TableCell className="text-right text-muted-foreground tabular-nums">{n ? `${count.format(n.devices)} report` : ''}</TableCell>
                     </TableRow>
                   )

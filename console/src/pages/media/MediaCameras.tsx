@@ -1,42 +1,20 @@
-import { EyeIcon, VideoOffIcon } from 'lucide-react'
+import { CctvIcon, EyeIcon, PlusIcon, VideoOffIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { RailRow } from '@/components/layout/Rail'
+import { RailRow, RailSection } from '@/components/layout/Rail'
+import { AddCameraDialog } from '@/components/media/AddCameraDialog'
 import { CameraViewer } from '@/components/media/CameraViewer'
 import { formatKbps } from '@/components/media/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { CopyBlock } from '@/components/CopyBlock'
 import { site } from '@/components/devices/shared'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { type Camera, errorMessage, type ViewerLease } from '@/lib/api'
 import { useCameras, useDevices, useMediaOverview, useSuperAdmin, useViewerLeases } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { formatTime, initials } from '@/lib/utils'
-
-function viewers(n: number) {
-  return `${n} viewer${n === 1 ? '' : 's'}`
-}
-
-/** Three lamp glows on a dark tile, so a camera that's idle still reads as a street view. */
-function TileArt({ dim }: { dim?: boolean }) {
-  return (
-    <div aria-hidden="true" className={`absolute inset-0 bg-[#141b24] ${dim ? 'opacity-45 saturate-50' : ''}`}>
-      {[
-        [22, 34],
-        [50, 26],
-        [78, 38],
-      ].map(([x, y]) => (
-        <span
-          key={x}
-          className="absolute size-16 -translate-x-1/2 -translate-y-1/2 rounded-full"
-          style={{ left: `${x}%`, top: `${y}%`, background: 'radial-gradient(circle, rgba(255,226,170,0.9) 0 6%, rgba(255,210,140,0.28) 22%, transparent 60%)' }}
-        />
-      ))}
-      <span className="absolute inset-x-0 bottom-0 h-[22%] bg-[linear-gradient(transparent,rgba(255,255,255,0.05))]" />
-    </div>
-  )
-}
 
 const STATUS: Record<Camera['status'], { label: string; tone: 'success' | 'warning' | 'neutral' | 'danger' }> = {
   live: { label: 'Live', tone: 'success' },
@@ -55,19 +33,19 @@ function CameraTile({ camera, site, onOpen }: { camera: Camera; site?: string; o
         .filter(Boolean)
         .join(' · ')
     : offline
-      ? `Asked to push and not publishing: ${camera.device} or its uplink is down`
+      ? `${camera.device} or its connection is down`
       : camera.status === 'starting'
-        ? 'Asked to push; waiting for the stream'
+        ? `Waiting for ${camera.device} to send`
         : camera.on_demand
-          ? 'Idle · starts pushing when someone opens it'
-          : 'Idle'
+          ? 'Starts when someone opens it'
+          : 'Not sending'
   return (
     <div className="flex flex-col gap-2">
       <button
         type="button"
         onClick={onOpen}
         aria-label={`Watch ${camera.label || camera.name}, ${st.label}`}
-        className="relative flex aspect-video cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-border bg-card p-0 text-left font-[inherit] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="group relative flex aspect-video cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-border bg-card p-0 text-left font-[inherit] transition-colors hover:border-[color-mix(in_oklab,var(--ink)_18%,var(--border))] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
         {offline ? (
           <span className="flex flex-col items-center gap-2 text-[13.5px] text-muted-foreground">
@@ -75,7 +53,10 @@ function CameraTile({ camera, site, onOpen }: { camera: Camera; site?: string; o
             {camera.live_since ? `No picture since ${formatTime(camera.live_since)}` : 'No picture'}
           </span>
         ) : (
-          <TileArt dim={!pushing} />
+          <span className="flex flex-col items-center gap-2 text-[13.5px] text-muted-foreground">
+            <CctvIcon className={`size-6 ${pushing ? 'text-success' : 'text-faint'}`} aria-hidden="true" />
+            <span className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">Watch</span>
+          </span>
         )}
         <span className="absolute top-2.5 left-2.5">
           <Badge tone={st.tone}>
@@ -84,13 +65,13 @@ function CameraTile({ camera, site, onOpen }: { camera: Camera; site?: string; o
           </Badge>
         </span>
         {camera.readers ? (
-          <span className="absolute top-2.5 right-2.5 flex items-center gap-1 rounded-md bg-black/60 px-1.5 py-0.5 text-[12px] text-white">
+          <span className="absolute top-2.5 right-2.5 flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[12px] text-heading">
             <EyeIcon className="size-3.5" aria-label="Watching" />
             {camera.readers}
           </span>
         ) : null}
         {pushing ? (
-          <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(0,0,0,0.55))] px-3 pt-6 pb-2 font-mono text-[11.5px] text-[#E4E8E4]">
+          <span className="absolute inset-x-3 bottom-2.5 truncate font-mono text-[11.5px] text-faint">
             {camera.path}
           </span>
         ) : null}
@@ -141,6 +122,7 @@ export function MediaCameras() {
   const cameras = useCameras(true, project)
   const leases = useViewerLeases(project)
   const [watching, setWatching] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
 
   const all = cameras.data ?? []
   const shown = all.filter((c) => !project || c.project === project)
@@ -160,7 +142,15 @@ export function MediaCameras() {
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
         <PageHeader
           title="Cameras"
-          description="This project's cameras, streamed through Floor. They push video only while someone watches, and nobody outside the project can."
+          description="Live video from your sites. A camera sends only while someone watches, and nobody outside the project can."
+          actions={
+            project && shown.length ? (
+              <Button onClick={() => setAdding(true)}>
+                <PlusIcon />
+                Add a camera
+              </Button>
+            ) : null
+          }
         />
 
         {o && !o.mediamtx ? (
@@ -184,12 +174,20 @@ export function MediaCameras() {
               ))}
             </div>
           ) : shown.length === 0 ? (
-            <Card className="items-start gap-2 p-5">
-              <h2 className="m-0 text-[15px] font-medium text-heading">No cameras yet</h2>
-              <p className="m-0 text-muted-foreground">
-                Add one from the CLI, with the device it hangs off and its stream. To try it without hardware, run{' '}
-                <span className="font-mono text-[13px]">floor devices simulate {project ?? '<project>'} --camera ffmpeg</span>.
+            <Card className="items-start gap-3 p-6">
+              <span className="grid size-10 place-items-center rounded-lg bg-muted text-muted-foreground" aria-hidden="true">
+                <CctvIcon className="size-5" />
+              </span>
+              <h2 className="m-0 text-[17px] font-medium text-heading">No cameras yet</h2>
+              <p className="m-0 max-w-[520px] text-muted-foreground">
+                Add one with the device it's plugged into. It shows up here at once and sends video when someone opens it.
               </p>
+              {project ? (
+                <Button onClick={() => setAdding(true)}>
+                  <PlusIcon />
+                  Add a camera
+                </Button>
+              ) : null}
             </Card>
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-5 gap-y-6">
@@ -202,14 +200,11 @@ export function MediaCameras() {
       </div>
 
       <aside aria-label="About cameras" className="rail">
-        <section aria-labelledby="mc-leases" className="flex flex-col">
-          <h2 id="mc-leases" className="m-0 mb-2 text-[12px] font-medium text-faint">
-            Watching now
-          </h2>
+        <RailSection title="Watching now">
           {leases.error ? (
             <p className="m-0 text-destructive">{errorMessage(leases.error)}</p>
           ) : shownLeases.length === 0 ? (
-            <p className="m-0 text-subtle">Nobody. Cameras stop pushing 30 s after the last viewer leaves.</p>
+            <p className="m-0 text-muted-foreground">Nobody. A camera stops sending 30 seconds after its last viewer leaves.</p>
           ) : (
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
               {shownLeases.map((l) => (
@@ -217,33 +212,29 @@ export function MediaCameras() {
               ))}
             </ul>
           )}
-        </section>
+        </RailSection>
 
-        <section aria-labelledby="mc-rec" className="flex flex-col">
-          <h2 id="mc-rec" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
-            Cameras
-          </h2>
-          <dl className="m-0">
-            <RailRow label="Live">
-              {count('live') + count('weak')} of {shown.length}
-              {count('weak') ? <span className="text-warning"> · {count('weak')} weak</span> : null}
-            </RailRow>
-            <RailRow label="Watching">{viewers(shown.reduce((n, c) => n + c.readers, 0))}</RailRow>
-            <RailRow label="Recording">
-              {recording.length ? `${recording.length} of ${shown.length}, kept ${keepDays.length === 1 ? `${keepDays[0]} days` : 'per camera'}` : 'Off'}
-            </RailRow>
-            {o ? <RailRow label="Server">{o.mediamtx ? 'MediaMTX, healthy' : <span className="text-destructive">MediaMTX not answering</span>}</RailRow> : null}
-          </dl>
-        </section>
+        {shown.length ? (
+          <RailSection title="Cameras">
+            <dl className="m-0">
+              <RailRow label="Live">
+                {count('live') + count('weak')} of {shown.length}
+                {count('weak') ? <span className="text-warning"> · {count('weak')} weak</span> : null}
+              </RailRow>
+              <RailRow label="Recording">
+                {recording.length ? `${recording.length} of ${shown.length}, kept ${keepDays.length === 1 ? `${keepDays[0]} days` : 'per camera'}` : 'Off'}
+              </RailRow>
+              {o ? <RailRow label="Server">{o.mediamtx ? 'MediaMTX, healthy' : <span className="text-destructive">MediaMTX not answering</span>}</RailRow> : null}
+            </dl>
+          </RailSection>
+        ) : null}
 
-        <section aria-labelledby="mc-cli" className="flex flex-col gap-2">
-          <h2 id="mc-cli" className="m-0 text-[12px] font-medium text-faint">
-            Add from the CLI
-          </h2>
-          <CopyBlock text={`floor media add ${project ?? '<project>'} gulberg-junction \\\n  --device SL-GW-0141 --stream cam1`} label="the add camera command" />
-        </section>
+        <RailSection title="Try it without hardware">
+          <CopyBlock text={`floor devices simulate ${project ?? '<project>'} --camera ffmpeg`} label="the simulate command" />
+        </RailSection>
       </aside>
 
+      {adding && project ? <AddCameraDialog slug={project} cameras={shown} onClose={() => setAdding(false)} /> : null}
       <CameraViewer camera={open} onClose={() => setWatching(null)} />
     </div>
   )

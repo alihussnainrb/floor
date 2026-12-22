@@ -2406,6 +2406,8 @@ export const api = {
     request<Camera[]>('GET', project ? `/v1/projects/${enc(project)}/media/cameras` : '/v1/media/cameras'),
   viewerLeases: (project?: string) =>
     request<ViewerLease[]>('GET', project ? `/v1/projects/${enc(project)}/media/leases` : '/v1/media/leases'),
+  createCamera: (slug: string, body: CreateCamera) =>
+    request<Camera>('POST', `/v1/projects/${enc(slug)}/media/cameras`, body),
   updateCamera: (slug: string, name: string, body: UpdateCamera) =>
     request<Camera>('PATCH', `/v1/projects/${enc(slug)}/media/cameras/${enc(name)}`, body),
   createLease: (slug: string, body: CreateLease) =>
@@ -2651,6 +2653,17 @@ export interface Camera {
   tracks: string[]
   live_since: string | null
   created_at: string
+}
+
+export interface CreateCamera {
+  name: string
+  label: string
+  /** Hardware id of the device it's plugged into. */
+  device: string
+  stream: string
+  on_demand: boolean
+  record: boolean
+  record_days?: number
 }
 
 export interface UpdateCamera {

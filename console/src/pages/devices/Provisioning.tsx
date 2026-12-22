@@ -42,14 +42,10 @@ import {
 import { paths } from '@/lib/paths'
 import { useDevices } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatDate, formatWhen } from '@/lib/utils'
+import { cn, formatDate, formatWhen, plural } from '@/lib/utils'
 
 const key = (slug: string, what: string) => ['projects', slug, 'provisioning', what] as const
 const count = new Intl.NumberFormat('en-GB')
-
-function plural(n: number, word: string, many = `${word}s`) {
-  return `${count.format(n)} ${n === 1 ? word : many}`
-}
 
 /** Changes here move devices too: refresh both. */
 function useProvisioningMutation<V, R>(slug: string, fn: (v: V) => Promise<R>, success?: (r: R, v: V) => string) {
@@ -154,7 +150,7 @@ function GroupCard({ g }: { g: EnrollmentGroup }) {
       </TableCell>
       <TableCell className="max-w-[260px]">{certificate ? `A certificate from ${g.ca_name ?? 'its CA'}` : 'A claim code on the label'}</TableCell>
       <TableCell className="w-[220px]">
-        <div className="flex flex-col gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="flex h-1.5 overflow-hidden rounded-full bg-divider" aria-hidden="true">
             <span className={cn('rounded-full', full ? 'bg-warning' : 'bg-success')} style={{ width: `${g.slots ? share * 100 : g.used ? 100 : 0}%` }} />
           </span>
@@ -490,7 +486,7 @@ const dot: Record<EnrollmentEvent['outcome'], string> = {
 
 function EventRow({ e, first }: { e: EnrollmentEvent; first: boolean }) {
   return (
-    <div className={cn('grid grid-cols-[92px_1fr] gap-3 py-3 text-[14px]', !first && 'border-t border-border')}>
+    <div className={cn('grid grid-cols-[92px_1fr] gap-3 px-4 py-3 text-[14px]', !first && 'border-t border-divider')}>
       <time className="text-subtle tabular-nums" dateTime={e.at}>
         {formatWhen(e.at)}
       </time>
@@ -666,14 +662,14 @@ export function Provisioning() {
           </ol>
         </Card>
 
-        <Card aria-labelledby="pv-log" className="gap-0 px-4 py-3.5">
-          <h2 id="pv-log" className="m-0 mb-1 text-[15px] font-medium text-heading">
+        <Card aria-labelledby="pv-log" className="gap-0 overflow-hidden p-0">
+          <h2 id="pv-log" className="m-0 border-b border-divider px-4 py-3.5 text-[15px] font-medium text-heading">
             Recent enrollments
           </h2>
           {events.error ? (
-            <p className="m-0 py-3 text-[14px] text-destructive">{errorMessage(events.error)}</p>
+            <p className="m-0 px-4 py-3 text-[14px] text-destructive">{errorMessage(events.error)}</p>
           ) : (events.data ?? []).length === 0 ? (
-            <p className="m-0 py-3 text-[14px] text-muted-foreground">Every claim, decision and refusal shows here.</p>
+            <p className="m-0 px-4 py-3 text-[14px] text-muted-foreground">Every claim, decision and refusal shows here.</p>
           ) : (
             (events.data ?? []).slice(0, 6).map((e, i) => <EventRow key={e.id} e={e} first={i === 0} />)
           )}

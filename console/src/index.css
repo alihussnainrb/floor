@@ -368,6 +368,7 @@
 }
 .ftable[data-stacked] > table > tbody > tr > td {
   display: block;
+  width: auto;
   min-width: 0;
   max-width: none;
   padding: 0;
@@ -467,6 +468,13 @@
 }
 .ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-label]:not(:first-child)::before {
   content: none;
+}
+/* A bare number says nothing without its column's name: `data-prefix="Ring"` puts a word before it. */
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-prefix]:not(:first-child)::before {
+  content: attr(data-prefix) ' ';
+  display: inline;
+  font-size: inherit;
+  font-weight: inherit;
 }
 
 /*

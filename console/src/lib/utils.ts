@@ -198,3 +198,8 @@ export function listed(names: string[]) {
   if (names.length > 3) return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
   return names.join(', ').replace(/, ([^,]*)$/, ' and $1')
 }
+
+/** `1 reply`, `1,240 replies`: a count with its word, the plural given when it isn't just an s. */
+export function plural(n: number, one: string, many = `${one}s`) {
+  return `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`
+}

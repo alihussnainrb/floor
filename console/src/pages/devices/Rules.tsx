@@ -64,7 +64,7 @@ import { useDocumentTitle } from '@/lib/media'
 import { paths } from '@/lib/paths'
 import { useDevices } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatDateTime, formatTime, formatWhen } from '@/lib/utils'
+import { cn, formatDateTime, formatTime, formatWhen, plural } from '@/lib/utils'
 
 const rulesKey = (slug: string) => ['projects', slug, 'rules'] as const
 const ruleKey = (slug: string, name: string) => ['projects', slug, 'rules', name] as const
@@ -85,10 +85,6 @@ const MORE_OPS: { value: CompareOp; words: string }[] = [
   { value: 'ne', words: 'not' },
   { value: 'inside', words: 'inside' },
 ]
-
-function plural(n: number, word: string) {
-  return `${count.format(n)} ${word}${n === 1 ? '' : 's'}`
-}
 
 function unitText(v: number, unit?: string | null) {
   const n = count.format(v)
