@@ -106,7 +106,7 @@ impl Area {
         match segment {
             "packages" => Area::Packages,
             "deployments" | "bundles" | "build-env" | "repos" | "deploy-variables" | "workers"
-            | "backends" => Area::Deploys,
+            | "backends" | "functions" => Area::Deploys,
             "database" | "databases" | "cache" | "caches" | "kv" | "blobs" | "queues" | "jobs"
             | "cron" | "secrets" | "webhooks" | "webhook-deliveries" | "realtime" | "ingest"
             | "kv-usage" | "blob-store" | "blob-rules" | "sql" => Area::Data,

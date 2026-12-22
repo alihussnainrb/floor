@@ -56,6 +56,10 @@ async fn stand_in() {
         .route("/_floor/health", get(|| async { StatusCode::OK }))
         .route("/api/version", get(move || async move { v }))
         .route(
+            "/api/slow",
+            get(|| async { tokio::time::sleep(Duration::from_secs(30)).await }),
+        )
+        .route(
             "/api/env/{name}",
             get(
                 |axum::extract::Path(n): axum::extract::Path<String>| async move {
@@ -457,6 +461,14 @@ impl Floord {
         panic!("{want:?} isn't in {}", self.get("/api/visits").await.1);
     }
 
+    /// What the project's instances are working on.
+    async fn in_use(&self, w: &World) -> u64 {
+        let uri = format!("/projects/{}/functions", w.project);
+        let (_, s) = self.api(Method::GET, &uri, Body::empty()).await;
+        let all = s["instances"].as_array().unwrap().iter();
+        all.map(|i| i["in_use"].as_u64().unwrap()).sum()
+    }
+
     async fn end(self) {
         let _ = self.stop.send(true);
         self.deploys.stop_functions().await;
@@ -599,6 +611,23 @@ async fn an_app_becomes_functions_and_goes_back(db: PgPool) {
     bad.migrations[0].1 = "CREATE TABLE visits (id int)";
     let why = f.ship(&w, &bad).await.unwrap_err();
     assert!(why.contains("0001 visits changed after it ran"), "{why}");
+    // Its SQL can't make floord hold what it answers, or write it all down.
+    for (sql, says) in [
+        (
+            "DO $$ BEGIN RAISE EXCEPTION '%', repeat('x', 5000000); END $$",
+            "xxx",
+        ),
+        ("SELECT repeat('x', 30000000)", "answered with over 16 MB"),
+    ] {
+        let mut bad = functions("bad");
+        bad.migrations.push(("0002_big", sql));
+        let why = f.ship(&w, &bad).await.unwrap_err();
+        assert!(
+            why.contains(says) && why.len() < 2_200,
+            "{} bytes",
+            why.len()
+        );
+    }
     let second = Release {
         target: "other",
         hostname: "gate.test/other",
@@ -647,8 +676,38 @@ async fn an_app_becomes_functions_and_goes_back(db: PgPool) {
     assert_eq!(f.get("/api/version").await.0, 404);
     let (_, s) = f.api(Method::GET, &status, Body::empty()).await;
     assert!(s["live"].is_null() && s["events"].is_null(), "{s}");
-    f.end().await;
+
+    // Its project is deleted: its instance ends with whatever it's doing, and its files go.
+    f.back_to(&w, &v2).await;
+    let (c, url) = (f.client(), f.url("/api/slow"));
+    let slow = tokio::spawn(async move { c.get(url).send().await });
+    let (run, apps) = (w.dir.join("run"), w.dir.join("apps"));
+    let instances = || {
+        let names = std::fs::read_dir(&run).unwrap();
+        let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.filter(|n| n.parse::<u32>().is_ok()).count()
+    };
+    while f.in_use(&w).await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(instances(), 1);
     floor_data::databases::delete(&w.data(), &w.project, "test")
         .await
         .unwrap();
+    floor_core::projects::delete(&w.db, &w.project)
+        .await
+        .unwrap();
+    let due = floor_core::projects::leftovers(&w.db).await.unwrap();
+    let began = std::time::Instant::now();
+    f.deploys
+        .forget_project(&w.project, &due[0].leftovers.apps)
+        .await
+        .unwrap();
+    assert!(began.elapsed() < Duration::from_secs(5), "it waited");
+    assert_eq!(instances(), 0);
+    assert_eq!(std::fs::read_dir(&apps).unwrap().count(), 0);
+    assert!(f.engine.functions().live(&w.project).is_none());
+    assert_ne!(slow.await.unwrap().unwrap().status(), 200);
+    assert_eq!(f.get("/api/version").await.0, 404);
+    f.end().await;
 }

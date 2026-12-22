@@ -54,6 +54,23 @@ key everywhere:
 Each module owns one Postgres schema in Floor's own database (`core`, `identity`, `devices`,
 `notify`, …). All migrations live in `/migrations`.
 
+### Deleting a project
+
+A project with environments, a database or a cache can't be deleted; those go first, each by
+hand. Then its rows go at once, and with them its devices, secrets, addresses and sign-ins. The
+rest follows within seconds, in the background (`crates/floord/src/cleanup.rs`): its apps stop and
+their folders and variables are removed, its releases, files and unfinished uploads are deleted,
+its retained MQTT messages are dropped, and its devices and backends are disconnected.
+
+- What that needs and can't be found by the slug (deployments, unfinished uploads) is written to
+  `core.retired_slugs` in the transaction that deletes the project. A pass that fails is tried
+  again every minute, and one that a restart cuts off is done over. **Floor itself › Jobs** shows
+  how the last one went (`projects.leftovers`).
+- It's done once more after an hour, or when the last upload link signed for the project has run
+  out: a deploy or an upload may have been under way.
+- The slug stays with its team, and can't be used again until the first pass is done.
+- What the team used stays on its bill, and the audit log keeps its entries.
+
 ## What lives in Floor vs. in each product
 
 | Concern | Floor owns | Product keeps |

@@ -210,6 +210,8 @@ pub async fn update(
         "UPDATE auth.users SET
             name = coalesce($3, name),
             role = CASE WHEN $4 THEN $5 ELSE role END,
+            granted_role = CASE WHEN NOT $4 THEN granted_role END,
+            granted_org = CASE WHEN NOT $4 THEN granted_org END,
             org = CASE WHEN $6 THEN $7 ELSE org END,
             status = coalesce($8, status),
             password_hash = coalesce($9, password_hash),

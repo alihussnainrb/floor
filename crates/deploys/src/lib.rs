@@ -291,6 +291,18 @@ impl DeploysState {
         Ok(())
     }
 
+    /// A deleted project (its rows are gone): its addresses stop leading anywhere, its `apps`
+    /// (their deployments) stop, and their files and its releases go. Returns how many ran.
+    pub async fn forget_project(&self, slug: &str, apps: &[Uuid]) -> floor_core::Result<usize> {
+        // First what sends people there, so nobody meets an app that has just stopped.
+        self.gateway.reload().await?;
+        sites::reload(self).await?;
+        functions::forget(self, slug, apps).await?;
+        let stopped = apps::forget(self, apps).await?;
+        bundles::forget(self, slug).await?;
+        Ok(stopped)
+    }
+
     /// While running: a deployment 'deploying' for over an hour, or 'pending' for a day, is
     /// failed (a dropped request, a lost CI run).
     async fn close_stuck(&self) -> anyhow::Result<()> {

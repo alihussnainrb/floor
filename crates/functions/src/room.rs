@@ -21,7 +21,7 @@ pub struct Share {
 /// What an instance has.
 pub(crate) struct Held {
     memory_mb: u32,
-    project: String,
+    pub project: String,
     /// The team it counts for.
     team: Option<String>,
 }

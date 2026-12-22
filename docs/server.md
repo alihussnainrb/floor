@@ -218,7 +218,7 @@ others, so floord never needs root. The sandbox:
   memory (systemd 256+), no devices, no new privileges, a system-call filter;
 - a firewall (`/etc/floor/floor-apps.nft`, loaded by `floor-apps-firewall.service`): on this
   machine an app reaches only Postgres, Valkey and DNS, and never port 25 or the cloud's metadata
-  service. If Postgres or Valkey listen on other ports, change them there and run
+  service, and its own port answers on loopback only, where the gateway asks. If Postgres or Valkey listen on other ports, change them there and run
   `systemctl reload floor-apps-firewall`;
 - a port of its own from 20000 to 29999, which floord checks before the gateway sends requests
   there ([deploys.md](deploys.md)): keep other services off those ports;

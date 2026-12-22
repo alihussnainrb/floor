@@ -12,10 +12,12 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::str::FromStr as _;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use floor_core::{Error, Result};
+use floor_data::capped;
 use floor_engine::EngineState;
 use floor_engine::functions::manifest::{Access, Manifest, Runtime};
 use floor_engine::functions::{FunctionsStatus, Version};
@@ -26,7 +28,8 @@ use floor_functions::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::migrate::{Migrate as _, MigrateError, MigrationType, Migrator};
-use sqlx::{Connection as _, PgConnection};
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{ConnectOptions as _, Connection as _, PgConnection};
 use uuid::Uuid;
 
 use crate::deployments::event;
@@ -39,8 +42,11 @@ const MIGRATIONS: &str = "db/migrations";
 const MAX_MIGRATIONS: u64 = 32 * 1024 * 1024;
 /// How long a release's migrations may take, as for apps.
 const MIGRATE_WITHIN: Duration = Duration::from_secs(600);
-/// How often what serves here is compared with the database: a project can be deleted.
-const SWEEP: Duration = Duration::from_secs(30);
+/// What Postgres may send back while they run: nothing reads it, and it comes through floord's
+/// memory, a row at a time.
+const MAX_ANSWERS: u64 = 16 * 1024 * 1024;
+/// The most of a reason that's kept in the deployment's log.
+const MAX_WHY: usize = 2_000;
 
 /// This floord's functions.
 pub struct Functions {
@@ -130,17 +136,6 @@ impl DeploysState {
             f.went_live(&place, r.route, v);
         }
         self.gateway.set_functions(Arc::new(f.requests.clone()));
-        let s = self.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(SWEEP);
-            tick.tick().await;
-            loop {
-                tick.tick().await;
-                if let Err(e) = sweep(&s).await {
-                    tracing::warn!(error = %e, "looking for functions that no longer serve failed");
-                }
-            }
-        });
         Ok(())
     }
 
@@ -331,6 +326,23 @@ impl Functions {
 pub(crate) fn gone(s: &DeploysState, deployment: Uuid) {
     if let Some(f) = &s.functions {
         f.gone(deployment);
+    }
+}
+
+/// A deleted project: none of its `deployments` serves any more, and its instances end.
+pub(crate) async fn forget(s: &DeploysState, project: &str, deployments: &[Uuid]) -> Result<()> {
+    let Some(f) = &s.functions else {
+        return Ok(());
+    };
+    for id in deployments {
+        f.gone(*id);
+    }
+    if f.pool.forget(project).await {
+        Ok(())
+    } else {
+        Err(Error::Internal(anyhow::anyhow!(
+            "{project}'s functions don't stop"
+        )))
     }
 }
 
@@ -531,17 +543,35 @@ fn migrations(dir: &Path) -> Result<Option<PathBuf>> {
 async fn apply(url: &str, migrator: &Migrator) -> (Vec<String>, Option<String>) {
     let mut done = Vec::new();
     let r = async {
-        let mut db = PgConnection::connect(url)
+        let opts = PgConnectOptions::from_str(url)
+            .map_err(|e| e.to_string())?
+            // floord's log isn't for a customer's SQL.
+            .disable_statement_logging();
+        let (mut db, over) = capped::connect(&opts, MAX_ANSWERS)
             .await
             .map_err(|e| e.to_string())?;
         let r = apply_on(&mut db, migrator, &mut done).await;
+        if over.is() {
+            return Err(format!(
+                "the database answered with over {} MB: migrations shouldn't select rows",
+                MAX_ANSWERS >> 20
+            ));
+        }
         // It's let go with the connection, too.
         let _ = db.unlock().await;
         let _ = db.close().await;
         r
     }
     .await;
-    (done, r.err())
+    // An error's text is as long as the SQL that raised it wants.
+    (done, r.err().map(|why| cut(&why)))
+}
+
+fn cut(why: &str) -> String {
+    match why.char_indices().nth(MAX_WHY) {
+        Some((end, _)) => format!("{}…", &why[..end]),
+        None => why.to_owned(),
+    }
 }
 
 async fn apply_on(
@@ -710,44 +740,6 @@ async fn active(s: &DeploysState) -> Result<Vec<Active>> {
     )
     .fetch_all(&s.db)
     .await?)
-}
-
-/// Takes away what serves here and no longer does by the database: its project was deleted.
-async fn sweep(s: &DeploysState) -> Result<()> {
-    let f = s.functions()?;
-    let here: Vec<(Uuid, Uuid, String, i32)> = f
-        .serving
-        .lock()
-        .expect("serving lock")
-        .iter()
-        .map(|(id, v)| (*id, v.target, v.environment.clone(), v.pr))
-        .collect();
-    if here.is_empty() {
-        return Ok(());
-    }
-    let ids: Vec<Uuid> = here.iter().map(|(id, ..)| *id).collect();
-    let serves = |ids: Vec<Uuid>| async move {
-        sqlx::query_scalar::<_, Uuid>(
-            "SELECT deployment_id FROM deploys.active WHERE deployment_id = ANY($1)",
-        )
-        .bind(ids)
-        .fetch_all(&s.db)
-        .await
-    };
-    let there = serves(ids).await?;
-    for (id, target, environment, pr) in here {
-        if there.contains(&id) {
-            continue;
-        }
-        // Not one that's going live right now.
-        let slot = s.live_lock(target, &environment, pr);
-        let _held = slot.lock().await;
-        if serves(vec![id]).await?.is_empty() {
-            tracing::info!(deployment = %id, "functions that no longer serve are taken away");
-            f.gone(id);
-        }
-    }
-    Ok(())
 }
 
 // --- status ----------------------------------------------------------------------------------

@@ -153,16 +153,38 @@ impl BridgeStatus {
 
     /// Publish bytes as they are; an empty retained message clears the topic's retained one.
     pub async fn publish_raw(&self, topic: &str, payload: &[u8], retain: bool) -> Result<()> {
-        let broker = self
-            .client
-            .lock()
-            .expect("bridge lock")
-            .clone()
-            .ok_or_else(|| Error::conflict("Floor's MQTT broker isn't running"))?;
-        broker
+        self.running()?
             .publish(topic, bytes::Bytes::copy_from_slice(payload), 1, retain)
             .await
             .map_err(|e| Error::Internal(e.context(format!("publishing to {topic}"))))
+    }
+
+    /// The same for a project's backend, whose retained messages are its project's part.
+    pub async fn publish_for_backend(
+        &self,
+        topic: &str,
+        payload: &[u8],
+        retain: bool,
+    ) -> Result<()> {
+        let sent = self
+            .running()?
+            .publish_for_backend(topic, bytes::Bytes::copy_from_slice(payload), 1, retain)
+            .await
+            .map_err(|e| Error::Internal(e.context(format!("publishing to {topic}"))))?;
+        if sent {
+            Ok(())
+        } else {
+            Err(Error::TooManyRequests(
+                "this project keeps as many retained messages as it may: publish an empty retained \
+                 message to a topic to clear it"
+                    .into(),
+            ))
+        }
+    }
+
+    fn running(&self) -> Result<Broker> {
+        self.broker()
+            .ok_or_else(|| Error::conflict("Floor's MQTT broker isn't running"))
     }
 
     /// The broker, once floord started it.

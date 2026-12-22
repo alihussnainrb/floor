@@ -902,19 +902,10 @@ pub(crate) async fn restore(s: &DeploysState) -> Result<()> {
             .iter()
             .flat_map(|a| [unit_name(a.id), old_unit_name(a.id)])
             .collect();
-        let listed = systemctl(&[
-            "list-units",
-            "floor-app@*",
-            "--all",
-            "--plain",
-            "--no-legend",
-        ])
-        .await
-        .unwrap_or_default();
-        for unit in listed.lines().filter_map(|l| l.split_whitespace().next()) {
-            if !keep.iter().any(|k| k == unit) {
+        for unit in app_units().await.unwrap_or_default() {
+            if !keep.contains(&unit) {
                 tracing::info!(%unit, "stopping an app nothing serves");
-                stop(s, unit).await;
+                stop(s, &unit).await;
             }
         }
     }
@@ -926,6 +917,20 @@ pub(crate) async fn restore(s: &DeploysState) -> Result<()> {
             .await;
     });
     Ok(())
+}
+
+/// The app units systemd knows, running or not.
+async fn app_units() -> Result<Vec<String>> {
+    let listed = systemctl(&[
+        "list-units",
+        "floor-app@*",
+        "--all",
+        "--plain",
+        "--no-legend",
+    ])
+    .await?;
+    let names = listed.lines().filter_map(|l| l.split_whitespace().next());
+    Ok(names.map(str::to_owned).collect())
 }
 
 /// An app that serves, as floord finds it when it starts.
@@ -1039,18 +1044,55 @@ pub(crate) async fn prune(s: &DeploysState, target_id: Uuid) {
     .await
     .unwrap_or_default();
     for id in old {
-        remove_files(s, id).await;
+        if let Err(e) = remove_files(s, id).await {
+            tracing::warn!(deployment = %id, error = %e, "removing an old release's files failed");
+        }
     }
 }
 
-/// Remove deployment `id`'s files, by their old names too (see [`link_old_files`]).
-async fn remove_files(s: &DeploysState, id: Uuid) {
-    for name in [floor_core::unit_instance(id), id.simple().to_string()] {
-        let at = |extension: &str| s.config.apps_dir.join(format!("{name}{extension}"));
-        let _ = tokio::fs::remove_dir_all(at("")).await;
-        let _ = tokio::fs::remove_file(at(".env")).await;
-        let _ = tokio::fs::remove_file(at(".log")).await;
+/// A deleted project's deployments: stop the apps that run, and remove their folders and the
+/// files that hold their variables. Returns how many ran.
+pub(crate) async fn forget(s: &DeploysState, ids: &[Uuid]) -> Result<usize> {
+    s.idle.forget(ids);
+    let running: Vec<String> = match s.runner() {
+        Ok(Runner::Systemd) => app_units().await?,
+        Ok(Runner::Process(children)) => children.lock().await.keys().cloned().collect(),
+        Err(_) => vec![],
+    };
+    let mut stopped = 0;
+    for id in ids {
+        for unit in [unit_name(*id), old_unit_name(*id)] {
+            if running.contains(&unit) {
+                stop(s, &unit).await;
+                stopped += 1;
+            } else {
+                s.ports.release(&unit);
+            }
+        }
+        remove_files(s, *id).await.map_err(|e| {
+            Error::Internal(anyhow::Error::from(e).context("removing an app's files"))
+        })?;
     }
+    Ok(stopped)
+}
+
+/// Remove deployment `id`'s files, by their old names too (see [`link_old_files`]).
+async fn remove_files(s: &DeploysState, id: Uuid) -> std::io::Result<()> {
+    for name in [floor_core::unit_instance(id), id.simple().to_string()] {
+        for extension in ["", ".env", ".log"] {
+            let path = s.config.apps_dir.join(format!("{name}{extension}"));
+            let gone = match tokio::fs::symlink_metadata(&path).await {
+                Ok(m) if m.is_dir() => tokio::fs::remove_dir_all(&path).await,
+                Ok(_) => tokio::fs::remove_file(&path).await,
+                Err(e) => Err(e),
+            };
+            match gone {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

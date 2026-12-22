@@ -519,6 +519,40 @@ impl Pool {
         }
     }
 
+    /// A deleted project: ends its instances with whatever they're doing, and lets go of what it
+    /// printed. True once none is left.
+    pub async fn forget(&self, project: &str) -> bool {
+        let none_left = self.until_gone(Why::Deleted, |p| p == project).await;
+        self.state().trouble.retain(|(p, _), _| p != project);
+        self.inner.logs.lock().expect("logs lock").remove(project);
+        none_left
+    }
+
+    /// Closes the instances of projects that `whose` picks, also those that are only starting,
+    /// and waits for them to end. False when some take too long.
+    async fn until_gone(&self, why: Why, whose: impl Fn(&str) -> bool) -> bool {
+        let all_gone = async {
+            loop {
+                let gone = self.inner.gone.notified();
+                tokio::pin!(gone);
+                gone.as_mut().enable();
+                {
+                    let st = self.state();
+                    if !st.places.values().any(|h| whose(&h.project)) {
+                        return;
+                    }
+                    for r in st.up.values().filter(|r| whose(&r.project)) {
+                        r.close(why);
+                    }
+                }
+                // One that was starting is up by the next look.
+                let _ = tokio::time::timeout(Duration::from_millis(200), gone).await;
+            }
+        };
+        let within = self.inner.config.times.stop_within + Duration::from_secs(2);
+        tokio::time::timeout(within, all_gone).await.is_ok()
+    }
+
     /// The project's instances, oldest first.
     pub fn status(&self, project: &str) -> Vec<InstanceStatus> {
         let st = self.state();
@@ -555,26 +589,8 @@ impl Pool {
 
     /// Stops them all; from now on none is started. For floord's own end.
     pub async fn stop_all(&self) {
-        {
-            let mut st = self.state();
-            st.closed = true;
-            for r in st.up.values() {
-                r.close(Why::Shutdown);
-            }
-        }
-        let all_gone = async {
-            loop {
-                let gone = self.inner.gone.notified();
-                tokio::pin!(gone);
-                gone.as_mut().enable();
-                if self.state().places.is_empty() {
-                    return;
-                }
-                gone.await;
-            }
-        };
-        let within = self.inner.config.times.stop_within + Duration::from_secs(2);
-        if tokio::time::timeout(within, all_gone).await.is_err() {
+        self.state().closed = true;
+        if !self.until_gone(Why::Shutdown, |_| true).await {
             tracing::warn!("some functions didn't stop in time");
         }
         if matches!(self.inner.config.runner, Runner::Systemd) {

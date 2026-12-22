@@ -17,6 +17,12 @@ use crate::config::{LogConfig, LogFormat};
 /// reads.
 pub fn init_logging(cfg: &LogConfig) {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&cfg.filter));
+    // What a customer's SQL says to its client (RAISE WARNING) isn't Floor's log.
+    let filter = filter.add_directive(
+        "sqlx::postgres::notice=off"
+            .parse()
+            .expect("a log directive"),
+    );
     let registry = tracing_subscriber::registry().with(filter);
     match cfg.format {
         LogFormat::Json => registry

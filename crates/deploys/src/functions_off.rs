@@ -62,6 +62,10 @@ pub(crate) fn gone(_: &DeploysState, _: Uuid) {}
 
 pub(crate) fn changed(_: &DeploysState, _: &str) {}
 
+pub(crate) async fn forget(_: &DeploysState, _: &str, _: &[Uuid]) -> Result<()> {
+    Ok(())
+}
+
 pub(crate) async fn prepare(s: &DeploysState, p: &Place<'_>) -> Result<Arc<Version>> {
     let _ = (p.deployment, p.project, p.project_id, p.target);
     let _ = (p.environment, p.pr, p.hostname, p.settings);

@@ -45,6 +45,8 @@ pub enum Why {
     Ended,
     /// floord is stopping.
     Shutdown,
+    /// Its project was deleted.
+    Deleted,
 }
 
 impl Why {
@@ -57,7 +59,13 @@ impl Why {
             Why::Stuck => "stuck",
             Why::Ended => "ended",
             Why::Shutdown => "shutdown",
+            Why::Deleted => "deleted",
         }
+    }
+
+    /// Whether it doesn't wait for what the instance is doing.
+    fn at_once(self) -> bool {
+        matches!(self, Why::Shutdown | Why::Deleted)
     }
 }
 
@@ -134,8 +142,8 @@ impl Running {
     pub fn close(&self, why: Why) {
         let mut u = self.usage.lock().expect("instance lock");
         match &mut u.closing {
-            // Shutting down doesn't wait for what it's doing, so it goes over the others.
-            Some(c) if why == Why::Shutdown => c.0 = why,
+            // These don't wait for what it's doing, so they go over the others.
+            Some(c) if why.at_once() => c.0 = why,
             Some(_) => return,
             None => u.closing = Some((why, Instant::now())),
         }
@@ -167,7 +175,7 @@ impl Running {
         let mut u = self.usage.lock().expect("instance lock");
         if let Some((why, since)) = u.closing {
             let left = DRAIN_WITHIN.saturating_sub(since.elapsed());
-            if u.in_use == 0 || why == Why::Shutdown || left.is_zero() {
+            if u.in_use == 0 || why.at_once() || left.is_zero() {
                 return Next::Stop(why);
             }
             return Next::Look(left);
