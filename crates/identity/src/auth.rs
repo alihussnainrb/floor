@@ -181,11 +181,10 @@ pub enum Access {
 }
 
 impl Access {
-    /// What a request does. GETs that hand out write credentials (database and cache
-    /// passwords) count as writes: a read-only token mustn't get there.
+    /// What a request does. GETs that hand out secret values (database and cache passwords, a
+    /// build's variables) count as writes: a read-only token mustn't get there.
     pub fn of_request(req: &Request) -> Self {
-        let path = req.uri().path();
-        if path.ends_with("/database/connection") || path.ends_with("/cache/connection") {
+        if hands_out_secrets(req.uri().path()) {
             return Self::Write;
         }
         Self::of(req.method())
@@ -200,6 +199,68 @@ impl Access {
             Self::Write
         }
     }
+}
+
+/// Routes that answer with a secret value: a password, a build's variables, a signing secret or
+/// a backend's link token.
+pub fn hands_out_secrets(path: &str) -> bool {
+    path.ends_with("/database/connection")
+        || path.ends_with("/database/rotate-password")
+        || path.ends_with("/cache/connection")
+        || path.ends_with("/cache/rotate-password")
+        || path.ends_with("/build-env")
+        || path.ends_with("/backends/tokens")
+        || (path.contains("/webhooks/") && path.ends_with("/secret"))
+}
+
+/// Whether a request deletes a whole project.
+fn deletes_a_project(method: &axum::http::Method, path: &str) -> bool {
+    let path = path.strip_prefix("/v1").unwrap_or(path);
+    *method == axum::http::Method::DELETE
+        && path
+            .strip_prefix("/projects/")
+            .is_some_and(|rest| !rest.trim_end_matches('/').contains('/'))
+}
+
+/// Why an AI tool may not do this, when it's one of the things the page that connects them
+/// promises they never do, however much they were allowed: read a secret value, or delete a
+/// project. Those need the person, in the console.
+fn never_for_ai_tools(req: &Request) -> Option<&'static str> {
+    if hands_out_secrets(req.uri().path()) {
+        Some("AI tools can't read secret values; open the project in the console")
+    } else if deletes_a_project(req.method(), req.uri().path()) {
+        Some("AI tools can't delete a project; do it in the console")
+    } else {
+        None
+    }
+}
+
+/// Refuses with `why` when the caller is an AI tool ([`never_for_ai_tools`]).
+async fn refuse_ai_tool(
+    state: &IdentityState,
+    p: &Principal,
+    why: Option<&'static str>,
+) -> Result<(), Error> {
+    let (
+        Some(why),
+        Principal::Member {
+            via_token: true,
+            session_id,
+            ..
+        }
+        | Principal::Operator {
+            via_token: true,
+            session_id,
+            ..
+        },
+    ) = (why, p)
+    else {
+        return Ok(());
+    };
+    if access_tokens::is_ai_tools(&state.db, *session_id).await? {
+        return Err(Error::forbidden(why));
+    }
+    Ok(())
 }
 
 /// Where a request goes, for access tokens that reach only some areas or projects.
@@ -633,8 +694,12 @@ pub async fn require_deployer(
 ) -> Response {
     let slug = params.get("slug").map(String::as_str).unwrap_or_default();
     let area = Area::of_path(req.uri().path()).0;
+    let never = never_for_ai_tools(&req);
     match deploy_access(&state, bearer(&req), slug, Access::of_request(&req), area).await {
         Ok(p) => {
+            if let Err(e) = refuse_ai_tool(&state, &p, never).await {
+                return e.into_response();
+            }
             scope(&mut req, &p);
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
@@ -663,8 +728,12 @@ pub async fn require_operator(
     };
     let listing = req.method() == axum::http::Method::GET
         && matches!(path.trim_end_matches('/'), "/v1/projects" | "/projects");
+    let never = never_for_ai_tools(&req);
     match operator(&state, bearer(&req), Access::of_request(&req), reach).await {
         Ok(p) => {
+            if let Err(e) = refuse_ai_tool(&state, &p, never).await {
+                return e.into_response();
+            }
             scope(&mut req, &p);
             // A token for some projects lists only those.
             if listing
@@ -713,6 +782,7 @@ pub async fn require_project_caller(
 ) -> Response {
     let slug = params.get("slug").map(String::as_str).unwrap_or_default();
     let area = Area::of_path(req.uri().path()).0;
+    let never = never_for_ai_tools(&req);
     match project_access(
         &state,
         bearer(&req),
@@ -724,6 +794,9 @@ pub async fn require_project_caller(
     .await
     {
         Ok(p) => {
+            if let Err(e) = refuse_ai_tool(&state, &p, never).await {
+                return e.into_response();
+            }
             scope(&mut req, &p);
             req.extensions_mut().insert(p.clone());
             with_principal(next.run(req).await, p)
@@ -745,6 +818,34 @@ mod tests {
         assert!(!t.matches("a-very-long-admin-token-for-tests-123"));
         assert!(t.is_admin_token("a-very-long-admin-token-for-tests-123"));
         assert!(!t.is_admin_token("something-else"));
+    }
+
+    #[test]
+    fn requests_that_hand_out_secrets_or_delete_projects() {
+        use axum::http::Method;
+        for path in [
+            "/v1/projects/sl/build-env",
+            "/v1/projects/sl/database/connection",
+            "/projects/sl/cache/rotate-password",
+            "/v1/projects/sl/webhooks/0198/secret",
+            "/v1/projects/sl/backends/tokens",
+        ] {
+            assert!(hands_out_secrets(path), "{path}");
+        }
+        for path in [
+            "/v1/projects/sl/secrets",
+            "/v1/projects/sl/webhooks/0198",
+            "/v1/projects/sl/devices/lamp-1/connection",
+        ] {
+            assert!(!hands_out_secrets(path), "{path}");
+        }
+        assert!(deletes_a_project(&Method::DELETE, "/v1/projects/sl"));
+        assert!(deletes_a_project(&Method::DELETE, "/projects/sl/"));
+        assert!(!deletes_a_project(&Method::PATCH, "/v1/projects/sl"));
+        assert!(!deletes_a_project(
+            &Method::DELETE,
+            "/v1/projects/sl/secrets/A"
+        ));
     }
 
     #[test]

@@ -30,6 +30,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use floor_core::{Error, Result};
 use floor_identity::Principal;
+use floor_identity::auth::{Access, Area, project_access};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -46,6 +47,9 @@ const PAIR_WAIT: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(30 * 60);
 /// The longest a session lasts.
 const MAX_SESSION: Duration = Duration::from_secs(8 * 60 * 60);
+/// How often an open session checks that its device is still approved and its person may still
+/// open one: it ends at most this long after either stops being true.
+const RECHECK: Duration = Duration::from_secs(30);
 /// Sessions open at once on one device, and in one project.
 const PER_DEVICE: usize = 3;
 const PER_PROJECT: usize = 20;
@@ -61,6 +65,8 @@ enum Side {
 struct Slot {
     project: String,
     hw: String,
+    /// What the person signed in with, to check it again while the session is open.
+    token: Option<String>,
     device_ticket: Vec<u8>,
     person_ticket: Vec<u8>,
     expires: tokio::time::Instant,
@@ -71,13 +77,42 @@ struct Slot {
     paired: bool,
 }
 
+/// Where Floor rings a device for a session.
+fn ring_topic(slug: &str, hw: &str) -> String {
+    format!("{slug}/{hw}/connect/ring")
+}
+
+/// Whether `topic` is a device's ring. It carries the ticket that lets the device in, so it's
+/// between Floor and the device alone: nobody listening to the project hears it, and only
+/// Floor sends it.
+pub fn is_ring(topic: &str) -> bool {
+    topic
+        .splitn(3, '/')
+        .nth(2)
+        .is_some_and(|rest| rest == "connect/ring")
+}
+
 /// Sessions not over yet, by id.
-#[derive(Default)]
 pub struct Sessions {
     open: Mutex<HashMap<Uuid, Slot>>,
+    recheck: Duration,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self::rechecked_every(RECHECK)
+    }
 }
 
 impl Sessions {
+    /// Sessions whose device and person are checked again this often.
+    pub fn rechecked_every(recheck: Duration) -> Self {
+        Self {
+            open: Mutex::default(),
+            recheck,
+        }
+    }
+
     fn count(&self, project: &str, hw: Option<&str>) -> usize {
         self.open
             .lock()
@@ -230,6 +265,7 @@ async fn start(
         Slot {
             project: slug.clone(),
             hw: hw.clone(),
+            token: floor_identity::auth::bearer_of(&headers).map(str::to_owned),
             device_ticket: device_hash,
             person_ticket: person_hash,
             expires: tokio::time::Instant::now() + TICKET_TTL,
@@ -276,8 +312,11 @@ async fn start(
         "rows": rows,
         "expires_at": expires_at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default(),
     });
-    let topic = format!("{slug}/{hw}/connect/ring");
-    if let Err(e) = s.bridge.publish(&topic, &ring, false).await {
+    if let Err(e) = s
+        .bridge
+        .publish(&ring_topic(&slug, &hw), &ring, false)
+        .await
+    {
         s.connect.open.lock().expect("connect lock").remove(&id);
         end(&s, id, "Floor wasn't connected to its MQTT broker", 0, 0).await;
         return Err(e);
@@ -359,7 +398,7 @@ fn come(s: RealtimeState, id: Uuid, side: Side, ticket: &str, ws: WebSocketUpgra
 
 async fn arrive(s: RealtimeState, id: Uuid, side: Side, mut socket: WebSocket) {
     enum Next {
-        Pair(Box<WebSocket>),
+        Pair(Box<WebSocket>, Terms),
         Wait,
         Gone,
     }
@@ -370,14 +409,21 @@ async fn arrive(s: RealtimeState, id: Uuid, side: Side, mut socket: WebSocket) {
             Some(slot) => match slot.waiting.take() {
                 Some((_, other)) => {
                     slot.paired = true;
-                    Next::Pair(Box::new(other))
+                    Next::Pair(
+                        Box::new(other),
+                        Terms {
+                            project: slot.project.clone(),
+                            hw: slot.hw.clone(),
+                            token: slot.token.clone(),
+                        },
+                    )
                 }
                 None => Next::Wait,
             },
         }
     };
-    let other = match next {
-        Next::Pair(other) => *other,
+    let (other, terms) = match next {
+        Next::Pair(other, terms) => (*other, terms),
         Next::Gone => return close(socket, "this session ended").await,
         Next::Wait => {
             if side == Side::Person {
@@ -422,26 +468,77 @@ async fn arrive(s: RealtimeState, id: Uuid, side: Side, mut socket: WebSocket) {
         .execute(&s.identity.db)
         .await
         .ok();
-    let (reason, to_device, from_device) = pipe(device, person).await;
+    let (reason, to_device, from_device) = pipe(&s, &terms, device, person).await;
     s.connect.open.lock().expect("connect lock").remove(&id);
     end(&s, id, reason, to_device, from_device).await;
 }
 
-/// Pipe the two sockets until one closes, the shell exits, or time runs out. Answers why it
-/// ended and the bytes each way.
-async fn pipe(device: WebSocket, person: WebSocket) -> (&'static str, i64, i64) {
+/// What has to stay true for a session to go on.
+struct Terms {
+    project: String,
+    hw: String,
+    token: Option<String>,
+}
+
+/// Why the session has to end now, if it does. A database that doesn't answer isn't a reason:
+/// the next check asks again.
+async fn over(s: &RealtimeState, t: &Terms) -> Option<&'static str> {
+    let status: std::result::Result<Option<String>, _> = sqlx::query_scalar(
+        "SELECT d.status FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
+          WHERE p.slug = $1 AND d.hardware_id = $2",
+    )
+    .bind(&t.project)
+    .bind(&t.hw)
+    .fetch_optional(&s.identity.db)
+    .await;
+    if status.is_ok_and(|st| st.as_deref() != Some("active")) {
+        return Some("the device was revoked");
+    }
+    match project_access(
+        &s.identity,
+        t.token.as_deref(),
+        &t.project,
+        false,
+        Access::Write,
+        Area::Devices,
+    )
+    .await
+    {
+        Err(Error::Unauthorized | Error::Forbidden(_) | Error::NotFound(_)) => {
+            Some("the person can't open sessions here any more")
+        }
+        _ => None,
+    }
+}
+
+/// Pipe the two sockets until one closes, the shell exits, time runs out, or the device or the
+/// person loses access. Answers why it ended and the bytes each way.
+async fn pipe(
+    s: &RealtimeState,
+    terms: &Terms,
+    device: WebSocket,
+    person: WebSocket,
+) -> (&'static str, i64, i64) {
     let (mut dev_tx, mut dev_rx) = device.split();
     let (mut per_tx, mut per_rx) = person.split();
     let (mut to_device, mut from_device) = (0i64, 0i64);
     let deadline = tokio::time::sleep(MAX_SESSION);
     tokio::pin!(deadline);
+    let every = s.connect.recheck;
+    let mut recheck = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Something typed or printed; a ping isn't.
+    let mut active = tokio::time::Instant::now();
     let reason = loop {
-        let idle = tokio::time::sleep(IDLE);
         tokio::select! {
             () = &mut deadline => break "it reached 8 hours",
-            () = idle => break "nothing happened for 30 minutes",
+            () = tokio::time::sleep_until(active + IDLE) => break "nothing happened for 30 minutes",
+            _ = recheck.tick() => {
+                if let Some(why) = over(s, terms).await { break why; }
+            }
             m = per_rx.next() => match m {
                 Some(Ok(Message::Binary(b))) => {
+                    active = tokio::time::Instant::now();
                     to_device += i64::try_from(b.len()).unwrap_or(0);
                     if dev_tx.send(Message::Binary(b)).await.is_err() { break "the device went away"; }
                 }
@@ -453,6 +550,7 @@ async fn pipe(device: WebSocket, person: WebSocket) -> (&'static str, i64, i64) 
             },
             m = dev_rx.next() => match m {
                 Some(Ok(Message::Binary(b))) => {
+                    active = tokio::time::Instant::now();
                     from_device += i64::try_from(b.len()).unwrap_or(0);
                     if per_tx.send(Message::Binary(b)).await.is_err() { break "the terminal was closed"; }
                 }
@@ -517,6 +615,19 @@ async fn end(s: &RealtimeState, id: Uuid, reason: &str, to_device: i64, from_dev
             json!({ "type": "connect.ended", "device": hw, "session": id, "reason": reason }),
         );
     }
+}
+
+/// Sessions a stopped floord never recorded the end of: any older than one can last. (Not all
+/// open ones: another floord may be piping them.)
+pub(crate) async fn close_forgotten(s: &RealtimeState) -> Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE devices.connect_sessions SET ended_at = now(), end_reason = 'Floor restarted'
+          WHERE ended_at IS NULL AND started_at < now() - make_interval(secs => $1)",
+    )
+    .bind((MAX_SESSION + TICKET_TTL + PAIR_WAIT).as_secs_f64())
+    .execute(&s.identity.db)
+    .await?
+    .rows_affected())
 }
 
 #[derive(Deserialize)]

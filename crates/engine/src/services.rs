@@ -13,6 +13,7 @@ use floor_core::SecretBox;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 use crate::{CronSpec, JobRef, Who};
 
@@ -32,6 +33,11 @@ pub const JOB_LEASE_SECS: u32 = 300;
 /// The engine's view of the rest of floord (a fake one in tests).
 pub trait Services: Send + Sync + 'static {
     fn call<'a>(&'a self, who: &'a Who, call: Call) -> BoxFut<'a, Result<Reply, String>>;
+
+    /// Whether `project` is still the project `id`, not deleted and not another by its name. An
+    /// error when that can't be told now.
+    fn is_project<'a>(&'a self, project: &'a str, id: Uuid) -> BoxFut<'a, Result<bool, String>>;
+
     /// Device events for `project` as they happen: (`online`, the hub's JSON). `None` when
     /// there's no realtime hub.
     fn device_events(&self, project: &str) -> Option<mpsc::UnboundedReceiver<(String, String)>>;
@@ -270,6 +276,10 @@ impl FloorServices {
                 };
                 if !floor_mqtt::topic::valid_name(&topic) {
                     return Err(format!("{topic:?} isn't a topic name"));
+                }
+                // A ring tells the device where to open a shell to: only Floor sends one.
+                if floor_realtime::connect::is_ring(&topic) {
+                    return Err("only Floor rings a device for a Connect session".into());
                 }
                 self.realtime
                     .bridge
@@ -944,6 +954,19 @@ impl FloorServices {
 impl Services for FloorServices {
     fn call<'a>(&'a self, who: &'a Who, call: Call) -> BoxFut<'a, Result<Reply, String>> {
         Box::pin(self.run(who, call))
+    }
+
+    fn is_project<'a>(&'a self, project: &'a str, id: Uuid) -> BoxFut<'a, Result<bool, String>> {
+        Box::pin(async move {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM core.projects WHERE id = $1 AND slug = $2)",
+            )
+            .bind(id)
+            .bind(project)
+            .fetch_one(&self.db)
+            .await
+            .map_err(|e| e.to_string())
+        })
     }
 
     fn sync_channels<'a>(

@@ -379,6 +379,19 @@ pub async fn revoke(db: &PgPool, id: Uuid) -> Result<AccessToken> {
     get(db, id).await
 }
 
+/// Whether an AI tool's sign-in made token `id` (and not a person, by hand).
+pub(crate) async fn is_ai_tools(db: &PgPool, id: Uuid) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar(
+            "SELECT client_id IS NOT NULL FROM identity.access_tokens WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .unwrap_or(false),
+    )
+}
+
 type AuthRow = (
     Uuid,
     Uuid,
