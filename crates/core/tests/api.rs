@@ -354,3 +354,65 @@ async fn app_values_can_be_plain_and_stay_secret_by_default(db: PgPool) {
         .unwrap();
     assert_eq!(v.as_deref(), Some("off"));
 }
+
+/// What a deleted project leaves behind (files, retained messages, logs) goes by its slug, so
+/// only the team that had the slug gets it back.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_deleted_projects_slug_stays_with_its_team(db: PgPool) {
+    use floor::api::{CreateEnvironment, CreateProject};
+    use floor_core::projects;
+    use uuid::Uuid;
+
+    let mut teams = Vec::new();
+    for slug in ["kestrel", "heron"] {
+        let id = Uuid::now_v7();
+        sqlx::query("INSERT INTO identity.orgs (id, slug, name) VALUES ($1, $2, $2)")
+            .bind(id)
+            .bind(slug)
+            .execute(&db)
+            .await
+            .unwrap();
+        teams.push(id);
+    }
+    let (kestrel, heron) = (teams[0], teams[1]);
+    let new = |slug: &str| CreateProject {
+        slug: slug.into(),
+        name: "Meters".into(),
+        hostnames: vec![],
+    };
+    let env = || serde_json::from_value::<CreateEnvironment>(json!({ "name": "staging" })).unwrap();
+    let conflict = |r: floor_core::Result<Project>| matches!(r, Err(floor_core::Error::Conflict(m)) if m.contains("deleted"));
+
+    for slug in ["meters", "pumps-staging"] {
+        projects::create_for(&db, new(slug), Some(kestrel))
+            .await
+            .unwrap();
+        projects::delete(&db, slug).await.unwrap();
+    }
+    assert!(conflict(
+        projects::create_for(&db, new("meters"), Some(heron)).await
+    ));
+    assert!(conflict(projects::create(&db, new("meters")).await));
+    // An environment takes a slug of its own: the same holds.
+    projects::create_for(&db, new("pumps"), Some(heron))
+        .await
+        .unwrap();
+    assert!(conflict(
+        projects::create_environment(&db, "pumps", env()).await
+    ));
+
+    // Its own team takes it back, and may delete it again.
+    projects::create_for(&db, new("meters"), Some(kestrel))
+        .await
+        .unwrap();
+    projects::delete(&db, "meters").await.unwrap();
+    // Any other name is free.
+    projects::create_for(&db, new("meters2"), Some(heron))
+        .await
+        .unwrap();
+    // Deleting what isn't there retires nothing.
+    assert!(projects::delete(&db, "nope").await.is_err());
+    projects::create_for(&db, new("nope"), Some(heron))
+        .await
+        .unwrap();
+}
