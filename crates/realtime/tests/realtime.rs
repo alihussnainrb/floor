@@ -379,7 +379,7 @@ async fn channels_declared_in_settings_keep_organizations_apart(db: PgPool) {
     let settings = declare_channels(&state, "desk", std::slice::from_ref(&tickets))
         .await
         .unwrap();
-    assert_eq!(settings.channels, [tickets.clone()]);
+    assert_eq!(settings.channels, std::slice::from_ref(&tickets));
     for bad in [
         ChannelAccess {
             name: "app:tickets".into(),
