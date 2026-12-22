@@ -482,6 +482,7 @@ async fn sites_environments_and_rollback(db: PgPool) {
             name: "staging".into(),
             hostnames: None,
         },
+        None,
     )
     .await
     .unwrap();

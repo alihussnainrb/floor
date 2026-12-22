@@ -9,6 +9,8 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use figment::Figment;
 use figment::providers::{Env, Format, Toml};
+use floor_core::ProjectsDomain;
+use floor_gateway::domains::hostname_of;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -227,6 +229,11 @@ pub struct DeploysSection {
     /// Pull-request previews are gone (each environment deploys from its own branch); this only
     /// keeps the wildcard certificate for previews deployed before. Leave it unset.
     pub preview_domain: Option<String>,
+    /// Give every project an address under this domain, `<project>.<domain>`, so its first
+    /// deploy needs no hostname of its own. `*.<domain>` must point at this server, and one
+    /// wildcard certificate covers it (`gateway.acme.dns`). Not the domain Floor itself is on:
+    /// docs/deploys.md, Project addresses. Unset: projects get no address until they're given one.
+    pub projects_domain: Option<String>,
     /// `https` when the gateway serves the hostnames with certificates.
     pub scheme: String,
     /// Run apps at all.
@@ -268,6 +275,7 @@ impl Default for DeploysSection {
     fn default() -> Self {
         Self {
             preview_domain: None,
+            projects_domain: None,
             scheme: "https".into(),
             apps: true,
             unsandboxed_apps: false,
@@ -807,7 +815,27 @@ impl Config {
                 bail!("server.admin_url must be a different origin from server.public_url");
             }
         }
+        self.projects_domain()?;
         Ok(())
+    }
+
+    /// `deploys.projects_domain`, once it's known not to be Floor's own.
+    pub fn projects_domain(&self) -> anyhow::Result<Option<ProjectsDomain>> {
+        let Some(domain) = &self.deploys.projects_domain else {
+            return Ok(None);
+        };
+        let floors: Vec<String> = [
+            Some(&self.server.public_url),
+            self.server.admin_url.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|url| hostname_of(url))
+        .collect();
+        let floors: Vec<&str> = floors.iter().map(String::as_str).collect();
+        let domain = ProjectsDomain::new(domain, &floors)
+            .map_err(|e| anyhow::anyhow!("deploys.projects_domain: {e}"))?;
+        Ok(Some(domain))
     }
 }
 
@@ -871,6 +899,35 @@ mod tests {
             jail.set_env("FLOORD_SECURITY__MASTER_KEY", "k");
             jail.set_env("FLOORD_SECURITY__ADMIN_TOKEN", "short");
             assert!(Config::load(None).is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn projects_get_a_domain_apart_from_floors() {
+        Jail::expect_with(|jail| {
+            jail.set_env("FLOORD_DATABASE__URL", "postgres://x");
+            jail.set_env("FLOORD_SECURITY__MASTER_KEY", "k");
+            jail.set_env("FLOORD_SECURITY__ADMIN_TOKEN", "x".repeat(32));
+            jail.set_env("FLOORD_SERVER__PUBLIC_URL", "https://app.floor.example");
+            jail.set_env("FLOORD_SERVER__ADMIN_URL", "https://admin.other.example");
+            // Unset: projects get no address.
+            assert!(
+                Config::load(None)
+                    .unwrap()
+                    .projects_domain()
+                    .unwrap()
+                    .is_none()
+            );
+            jail.set_env("FLOORD_DEPLOYS__PROJECTS_DOMAIN", "floor-apps.example");
+            let domain = Config::load(None).unwrap().projects_domain().unwrap();
+            assert_eq!(domain.unwrap().address("gate"), "gate.floor-apps.example");
+            // Floor's own, by either of its addresses, stops floord with the reason.
+            for own in ["floor.example", "x.app.floor.example", "other.example"] {
+                jail.set_env("FLOORD_DEPLOYS__PROJECTS_DOMAIN", own);
+                let e = Config::load(None).unwrap_err().to_string();
+                assert!(e.contains("deploys.projects_domain"), "{own}: {e}");
+            }
             Ok(())
         });
     }

@@ -4139,7 +4139,8 @@ pub enum DeployEnvironment {
 pub struct DeployTargetSpec {
     pub name: String,
     pub kind: Option<DeployKind>,
-    /// Production hostname: one of the project's. Previews get their own.
+    /// Where production answers: one of the project's hostnames, and for an app a path under it
+    /// (`gates.example.com/api`). `/api` alone, or nothing, is the project's own address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
     /// Sites: answer unknown paths with index.html (client-side routing).

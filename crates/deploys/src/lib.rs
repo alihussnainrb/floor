@@ -32,6 +32,9 @@ use uuid::Uuid;
 pub struct DeploysConfig {
     /// Previews live at `<target>-<project>-pr-<n>.<preview_domain>`; unset turns previews off.
     pub preview_domain: Option<String>,
+    /// Where projects get addresses of their own (`gate.<domain>`): what a target without a
+    /// hostname answers at.
+    pub projects_domain: Option<floor_core::ProjectsDomain>,
     /// `https` when the gateway has certificates for the hostnames.
     pub scheme: String,
     /// Each app release's files, its variables file and (in development) its log.
@@ -55,6 +58,7 @@ impl Default for DeploysConfig {
     fn default() -> Self {
         Self {
             preview_domain: None,
+            projects_domain: None,
             scheme: "http".into(),
             apps_dir: "apps".into(),
             releases_dir: "releases".into(),

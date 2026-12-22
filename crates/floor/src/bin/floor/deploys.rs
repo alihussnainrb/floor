@@ -107,7 +107,8 @@ struct AppSpec {
     dir: PathBuf,
     /// Run in that folder with `sh -c`, e.g. `./gates-api`.
     run: String,
-    /// `gates.example.com`, or `gates.example.com/api` to mount it under a path.
+    /// `gates.example.com`, or `gates.example.com/api` to mount it under a path. `/api` alone, or
+    /// nothing, is the project's own address.
     hostname: Option<String>,
     health: Option<String>,
     memory_mb: Option<i32>,
@@ -126,7 +127,9 @@ struct AppSpec {
 struct BackendSpec {
     #[serde(default = "api")]
     name: String,
-    /// Where it answers: `access-control.example.com/api` (the dashboard keeps the rest).
+    /// Where it answers: the path, on the project's own address (`/api`, the default, leaves the
+    /// rest to a dashboard), or on one of its hostnames (`access-control.example.com/api`).
+    #[serde(default = "api_path")]
     mount: String,
     /// Default `cargo build --release --locked`.
     build: Option<String>,
@@ -143,6 +146,10 @@ struct BackendSpec {
 
 fn api() -> String {
     "api".into()
+}
+
+fn api_path() -> String {
+    "/api".into()
 }
 
 /// What's being deployed, from GitHub Actions' environment or git.

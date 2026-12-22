@@ -6,7 +6,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
-use axum::{Json, Router, middleware};
+use axum::{Extension, Json, Router, middleware};
 use floor::api::{Health, HealthCheck, HealthStatus};
 use floor_core::{CoreState, Error};
 use sqlx::PgPool;
@@ -51,6 +51,8 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 pub struct AppParts {
     pub core: CoreState,
+    /// Where projects get addresses of their own (`deploys.projects_domain`).
+    pub projects_domain: Option<floor_core::ProjectsDomain>,
     pub identity: IdentityState,
     pub data: DataState,
     pub jobs: JobsState,
@@ -97,7 +99,12 @@ pub fn app(parts: AppParts, request_timeout: Duration) -> Router {
             identity.clone(),
             require_project_caller,
         ));
-    let v1 = floor_core::http::router(parts.core)
+    let projects = floor_core::http::router(parts.core);
+    let projects = match parts.projects_domain {
+        Some(domain) => projects.layer(Extension(domain)),
+        None => projects,
+    };
+    let v1 = projects
         .merge(floor_identity::http::operator_router(identity.clone()))
         .merge(floor_auth::admin::operator_router(parts.auth.clone()))
         .merge(floor_devices::http::operator_router(identity.clone()))

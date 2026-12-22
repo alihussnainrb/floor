@@ -191,6 +191,7 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
             name: "staging".into(),
             hostnames: None,
         },
+        None,
     )
     .await
     .unwrap()
@@ -664,6 +665,7 @@ async fn lists_the_apps_repositories(db: PgPool) {
             name: "staging".into(),
             hostnames: Some(vec![]),
         },
+        None,
     )
     .await
     .unwrap();
@@ -854,6 +856,7 @@ async fn customers_link_only_their_teams_repositories(db: PgPool) {
             name: "staging".into(),
             hostnames: Some(vec![]),
         },
+        None,
     )
     .await
     .unwrap()

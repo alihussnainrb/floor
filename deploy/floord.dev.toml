@@ -83,6 +83,8 @@ mqtt_upstream = "127.0.0.1:1883"
 allow_private_endpoints = true
 
 [deploys]
+# Every project answers at http://<project>.localhost:8081 once something is deployed to it.
+projects_domain = "localhost"
 preview_domain = "preview.localhost"
 scheme = "http"
 # WSL has systemd but no floor-app@ template: run deployed apps as child processes instead.

@@ -468,11 +468,22 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         floor_gateway::GatewayState::new(db.clone(), secrets.clone(), gateway_config(&cfg)?)?;
     gateway.spawn_workers();
 
+    let projects_domain = cfg.projects_domain()?;
+    if let Some(d) = &projects_domain
+        && floor_gateway::domains::hostname_of(&cfg.server.public_url).is_some_and(|f| d.beside(&f))
+    {
+        tracing::warn!(
+            "deploys.projects_domain shares a parent domain with Floor: a project's pages can set \
+             cookies Floor's console gets too. Give projects a domain of their own unless every \
+             project is yours"
+        );
+    }
     let deploys = floor_deploys::DeploysState::new(
         db.clone(),
         secrets.clone(),
         floor_deploys::DeploysConfig {
             preview_domain: cfg.deploys.preview_domain.clone(),
+            projects_domain: projects_domain.clone(),
             scheme: cfg.deploys.scheme.clone(),
             apps_dir: cfg.deploys.apps_dir.clone(),
             releases_dir: cfg.deploys.releases_dir.clone(),
@@ -653,6 +664,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             notify,
             identity,
             core: CoreState { db, secrets },
+            projects_domain,
             console_dir: cfg.server.console_dir.clone(),
             cors_origins: cfg.server.cors_origins.clone(),
         },
@@ -711,12 +723,14 @@ fn gateway_config(cfg: &Config) -> anyhow::Result<floor_gateway::GatewayConfig> 
             }),
             check_dns: a.check_dns,
         }),
-        // Every preview hostname is one label under the preview domain: one certificate.
+        // Every preview, and every project's own address, is one label under its domain: one
+        // certificate each.
         wildcards: cfg
             .deploys
             .preview_domain
             .iter()
             .map(|d| format!("*.{}", d.trim_start_matches("*.")))
+            .chain(cfg.projects_domain()?.and_then(|d| d.wildcard()))
             .collect(),
         server_hostname: floor_gateway::domains::hostname_of(&cfg.server.public_url),
         public_ips: g.public_ips.clone(),

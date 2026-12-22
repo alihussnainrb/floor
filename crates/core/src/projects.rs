@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
-use crate::validate;
+use crate::{ProjectsDomain, validate};
 
 #[derive(sqlx::FromRow)]
 struct ProjectRow {
@@ -128,11 +128,14 @@ pub async fn create_for(
 
 /// A new environment of a project: a project of its own, `<project>-<name>`, so it has its own
 /// database, devices, files, queues and secrets. It starts with the project's name, colour
-/// and time zone, and, unless told otherwise, each of the project's addresses as `<name>.<address>`.
+/// and time zone, and, unless told otherwise, each of the project's addresses as
+/// `<name>.<address>`; on Floor's own domain it gets one like any project
+/// (`gate-staging.<domain>`).
 pub async fn create_environment(
     db: &PgPool,
     parent_slug: &str,
     input: CreateEnvironment,
+    domain: Option<&ProjectsDomain>,
 ) -> Result<Project> {
     let parent = get(db, parent_slug).await?;
     if parent.parent.is_some() {
@@ -149,10 +152,17 @@ pub async fn create_environment(
         ))
     })?;
     let hostnames = normalize_hostnames(input.hostnames.unwrap_or_else(|| {
+        let on_floors = domain.map(|d| d.address(&parent.slug));
         parent
             .hostnames
             .iter()
+            .filter(|h| on_floors.as_ref() != Some(h))
             .map(|h| format!("{name}.{h}"))
+            .chain(
+                domain
+                    .filter(|d| d.check_slug(&slug).is_ok())
+                    .map(|d| d.address(&slug)),
+            )
             .collect()
     }))?;
 
@@ -278,6 +288,23 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
     }
     tracing::info!(%slug, "project deleted");
     Ok(())
+}
+
+/// Give a project the address on Floor's domain it would have got when it was made: one from
+/// before Floor had a domain, say. Returns the address.
+pub async fn claim_address(
+    db: &PgPool,
+    project: &Project,
+    domain: &ProjectsDomain,
+) -> Result<String> {
+    domain.check_slug(&project.slug)?;
+    let address = domain.address(&project.slug);
+    if !project.hostnames.contains(&address) {
+        let mut tx = db.begin().await?;
+        insert_hostnames(&mut tx, project.id, std::slice::from_ref(&address)).await?;
+        tx.commit().await?;
+    }
+    Ok(address)
 }
 
 async fn insert_hostnames(

@@ -232,7 +232,7 @@ floor = {{ {source}, default-features = false, features = ["build"] }}
     write_new(
         &root.join("floor.toml"),
         &format!(
-            "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's backend (docs/deploys.md).\n[backend]\n# One of the project's hostnames, and the path the backend serves under.\nmount = \"{project}.example.com/api\"\nhealth = \"/api/health\"\nmemory_mb = 128\n"
+            "project = \"{project}\"\n\n# `floor deploy` ships this crate as the project's backend (docs/deploys.md).\n[backend]\n# The path it serves under, on the project's own address. With several hostnames, name one:\n# mount = \"{project}.example.com/api\"\nmount = \"/api\"\nhealth = \"/api/health\"\n# The most it may use: a backend rarely needs a whole core.\nmemory_mb = 128\ncpu = 0.5\n"
         ),
     )?;
     write_new(
