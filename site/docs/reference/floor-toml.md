@@ -199,11 +199,16 @@ as environment variables, plus:
 | Variable | |
 |---|---|
 | `PORT` | where to listen |
+| `FLOOR_URL` | Floor's API, for an SDK |
 | `FLOOR_PROJECT` | the project, `sac` or `sac-staging` |
 | `FLOOR_ENVIRONMENT` | `production`, `staging`, … |
 | `FLOOR_DEPLOYMENT` | the deployment's id |
 | `DATABASE_URL` | when the project has a database |
 | `FLOOR_LINK`, `FLOOR_LINK_TOKEN` | the engine's link, for the backend |
+
+Names that start with `FLOOR_` are Floor's, except two that are yours to set: an app that calls
+Floor's API signs in with a service client, and keeps it in `FLOOR_CLIENT_ID` and
+`FLOOR_CLIENT_SECRET`.
 
 ## Environments
 

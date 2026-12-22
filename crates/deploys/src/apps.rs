@@ -234,6 +234,7 @@ pub async fn start(
             .await?;
     let env_name = named.unwrap_or_else(|| environment.to_owned());
     env.push(("PORT".into(), port.to_string()));
+    env.push(("FLOOR_URL".into(), s.identity.issuer.clone()));
     env.push(("FLOOR_PROJECT".into(), project.to_owned()));
     env.push(("FLOOR_ENVIRONMENT".into(), env_name));
     env.push(("FLOOR_DEPLOYMENT".into(), id.to_string()));

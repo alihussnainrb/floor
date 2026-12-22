@@ -144,8 +144,8 @@ and run it again to upgrade; see the [README](../README.md#install-the-floor-cli
 4. **The deployment's log** (`GET …/{id}`) records each step. `floor deploy` prints it as it goes.
 
 Apps get their environment's variables as environment variables, plus:
-- `PORT`, `FLOOR_PROJECT` (e.g. `sac-staging`), `FLOOR_ENVIRONMENT` (`production`, `staging`) and
-  `FLOOR_DEPLOYMENT`;
+- `PORT`, `FLOOR_URL` (Floor's API), `FLOOR_PROJECT` (e.g. `sac-staging`), `FLOOR_ENVIRONMENT`
+  (`production`, `staging`) and `FLOOR_DEPLOYMENT`;
 - `DATABASE_URL`, when the project has a database (unless a variable sets it);
 - `FLOOR_CACHE_URL` (and `REDIS_URL`, unless a variable sets it) and `FLOOR_CACHE_PREFIX`, when
   the project has a cache: its own Valkey user, limited to keys under the prefix;
@@ -273,6 +273,9 @@ floor deployments vars sl
   `preview` and `all` remain for the old previews; set `all` or `production`.)
 - **Storage:** values are sealed under the master key. Secret ones are never shown again.
 - **When they apply:** on an app's next deploy.
+- **Names:** `PORT` and names that start with `FLOOR_` are Floor's own, except `FLOOR_CLIENT_ID`
+  and `FLOOR_CLIENT_SECRET`: an app that calls Floor's API with an SDK keeps its service client
+  there ([data.md](data.md)).
 
 ## Configuration
 

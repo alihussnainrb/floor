@@ -22,6 +22,18 @@ fn aad_name(environment: &str, name: &str) -> String {
     format!("deploy:{environment}:{name}")
 }
 
+/// What every app gets from Floor, whatever its variables say.
+const SET_BY_FLOOR: [&str; 4] = [
+    "FLOOR_URL",
+    "FLOOR_PROJECT",
+    "FLOOR_ENVIRONMENT",
+    "FLOOR_DEPLOYMENT",
+];
+
+/// An app that calls Floor's API signs in with a service client the project made itself, so
+/// these two come from its variables.
+const YOURS: [&str; 2] = ["FLOOR_CLIENT_ID", "FLOOR_CLIENT_SECRET"];
+
 pub async fn put(
     s: &DeploysState,
     slug: &str,
@@ -42,8 +54,14 @@ pub async fn put(
             "variable names are UPPER_CASE letters, digits and underscores",
         ));
     }
-    if name.starts_with("FLOOR_") || name == "PORT" {
+    if name == "PORT" || SET_BY_FLOOR.contains(&name) {
         return Err(Error::invalid(format!("{name} is set by Floor")));
+    }
+    if name.starts_with("FLOOR_") && !YOURS.contains(&name) {
+        return Err(Error::invalid(format!(
+            "names that start with FLOOR_ are Floor's own, except {}",
+            YOURS.join(" and ")
+        )));
     }
     if value.len() > 32 * 1024 {
         return Err(Error::invalid("a value is at most 32 KB"));
