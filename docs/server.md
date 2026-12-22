@@ -129,7 +129,8 @@ After CI passes on `main`, `.github/workflows/deploy.yml`:
 `floor-deploy` (in `/usr/local/sbin`) does the rest:
 - installs the new floord and console, restarts floord, and waits for `/readyz`;
 - **rolls back:** if floord doesn't come up within 60 s, the previous floord and console go back
-  and the deploy fails;
+  and the deploy fails. Migrations that ran stay: the previous floord starts on them
+  (`floor_core::migrate`), so each one must leave the release before it working;
 - runs the whole install again when `deploy/server/` changed since the last release, or when
   the workflow is run by hand with mode `full`;
 - keeps the last 5 releases in `/var/lib/floor-releases`, and `current` says which commit runs.

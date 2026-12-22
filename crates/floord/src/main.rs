@@ -690,8 +690,7 @@ async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {
 }
 
 async fn migrate(db: &sqlx::PgPool) -> anyhow::Result<()> {
-    floor_core::MIGRATOR
-        .run(db)
+    floor_core::migrate(db)
         .await
         .context("running migrations")?;
     tracing::info!("migrations up to date");
