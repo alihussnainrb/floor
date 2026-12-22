@@ -2,6 +2,7 @@
 //! receiver that records what Floor posts.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -409,4 +410,59 @@ async fn retries_fail_and_redeliver(db: PgPool) {
     .await;
     assert_eq!(log[0]["last_error"], "couldn't connect", "{log}");
     assert!(log[0]["last_status_code"].is_null());
+}
+
+/// An endpoint's answer is read up to a point, however long it is, and the delivery is done.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_long_answer_is_cut_short(db: PgPool) {
+    let (app, hooks) = setup(&db).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hooks", listener.local_addr().unwrap());
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = sent.clone();
+    let router = Router::new().route(
+        "/hooks",
+        axum::routing::post(move || async move {
+            let chunk = axum::body::Bytes::from(vec![b'x'; 64 * 1024]);
+            // 256 MiB.
+            let long = futures_util::stream::iter((0..4096).map(move |_| {
+                counted.fetch_add(chunk.len(), std::sync::atomic::Ordering::Relaxed);
+                Ok::<_, std::io::Error>(chunk.clone())
+            }));
+            Body::from_stream(long)
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/v1/projects/sl/webhooks",
+        json!({ "url": url }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    hooks.emit("sl", "device.command", json!({})).await;
+    tokio::time::timeout(Duration::from_secs(5), run_due(&hooks))
+        .await
+        .expect("done without reading it all")
+        .unwrap();
+    let (_, log) = call(
+        &app,
+        Method::GET,
+        "/v1/projects/sl/webhook-deliveries?status=delivered",
+        json!({}),
+    )
+    .await;
+    assert_eq!(log.as_array().unwrap().len(), 1, "{log}");
+    let id = log[0]["id"].as_str().unwrap();
+    let (_, d) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/sl/webhook-deliveries/{id}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(d["last_response"].as_str().unwrap().len(), 2048);
+    let sent = sent.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(sent < 32 * 1024 * 1024, "{sent} bytes were taken");
 }
