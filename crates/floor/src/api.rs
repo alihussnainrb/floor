@@ -296,6 +296,20 @@ pub struct RoleDef {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetRoleDefs {
     pub roles: Vec<RoleDef>,
+    /// For a role this list leaves out: the role its people get instead, e.g.
+    /// `{ "warden": "guard" }`. Leaving out a role people hold is refused (409) without one.
+    #[serde(default)]
+    pub replace: std::collections::BTreeMap<String, String>,
+}
+
+/// One of a project's roles, and how many of the project's own users hold it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleInUse {
+    pub role: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub users: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

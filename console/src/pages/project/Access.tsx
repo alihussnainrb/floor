@@ -10,10 +10,9 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useProjectRoles, useSuperAdmin, useTeam, useUsers } from '@/lib/queries'
+import { useSuperAdmin, useTeam, useUsers } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { formatWhen, initials } from '@/lib/utils'
-import { ProjectRoles } from '@/pages/identity/RolesTab'
 
 /** The people who can open this project, with their role in it. */
 function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) {
@@ -157,7 +156,6 @@ function TeamCard() {
 export function Access() {
   const { project, loading } = useScopedProject()
   const superAdmin = useSuperAdmin()
-  const roles = useProjectRoles(project?.slug ?? '')
   const [inviting, setInviting] = useState(false)
   if (loading || !project || superAdmin === undefined) return <p className="text-muted-foreground">Loading…</p>
 
@@ -169,19 +167,12 @@ export function Access() {
         description={
           superAdmin
             ? `Who can use ${project.name}, and the apps that sign them in.`
-            : `Who works on ${project.name}, the roles its own users hold, and the apps that sign them in.`
+            : `Who works on ${project.name}, and the apps that sign its users in.`
         }
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           {superAdmin ? <PeopleCard slug={project.slug} onInvite={() => setInviting(true)} /> : <TeamCard />}
-          {roles.error ? (
-            <p className="m-0 text-destructive">{errorMessage(roles.error)}</p>
-          ) : roles.isPending ? (
-            <p className="m-0 text-muted-foreground">Loading roles…</p>
-          ) : (
-            <ProjectRoles project={project} saved={roles.data} titled />
-          )}
           <ClientsCard slug={project.slug} host={project.hostnames[0]} />
         </div>
         <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
@@ -195,7 +186,7 @@ export function Access() {
           </section>
           <section className="flex flex-col gap-2">
             <h3 className="m-0 text-[12px] font-medium text-faint">Your users&apos; roles</h3>
-            <span className="text-[13.5px] text-muted-foreground">The roles and permissions inside your product&apos;s organizations live in Auth.</span>
+            <span className="text-[13.5px] text-muted-foreground">The roles people hold in your app, and what each may do, live in Auth.</span>
             <Link to={paths.authRoles(project.slug)} className="flex items-center gap-1.5 text-[13.5px] text-ink no-underline hover:underline">
               Roles and permissions
               <ArrowRightIcon className="size-3.5" aria-hidden="true" />

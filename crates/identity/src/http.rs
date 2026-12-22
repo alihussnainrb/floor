@@ -8,8 +8,9 @@ use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use floor::api::{
     ClientSecret, CreateClient, CreateInvite, CreateOrg, CreateUser, CreatedClient, Invited, Link,
-    LinkInfo, LoginRequest, LoginResponse, Me, OidcClient, Org, RoleDef, SessionInfo, SetPassword,
-    SetRoleDefs, SetRoles, UpdateOrg, UpdateUser, UseLink, User, UserEvent, UserStatus,
+    LinkInfo, LoginRequest, LoginResponse, Me, OidcClient, Org, RoleInUse, SessionInfo,
+    SetPassword, SetRoleDefs, SetRoles, UpdateOrg, UpdateUser, UseLink, User, UserEvent,
+    UserStatus,
 };
 use floor_core::{AuditNote, Error, Result};
 use uuid::Uuid;
@@ -621,14 +622,17 @@ async fn invite(
 async fn list_roles(
     State(s): State<IdentityState>,
     Path(slug): Path<String>,
-) -> Result<Json<Vec<RoleDef>>> {
+) -> Result<Json<Vec<RoleInUse>>> {
     Ok(Json(roles::list(&s.db, &slug).await?))
 }
 
 async fn set_role_defs(
     State(s): State<IdentityState>,
+    Extension(p): Extension<Principal>,
     Path(slug): Path<String>,
     Json(body): Json<SetRoleDefs>,
-) -> Result<Json<Vec<RoleDef>>> {
-    Ok(Json(roles::set(&s.db, &slug, body.roles).await?))
+) -> Result<Json<Vec<RoleInUse>>> {
+    Ok(Json(
+        roles::replace(&s.db, &slug, body.roles, &body.replace, &p.actor()).await?,
+    ))
 }
