@@ -22,7 +22,7 @@ export const services = [
     href: '/docs/build/realtime-and-permissions',
     desc: 'Live, typed channels',
   },
-  { icon: Sparkles, name: 'AI', href: '/docs/services/ai', desc: 'Chat models and OCR' },
+  { icon: Sparkles, name: 'AI', href: '/docs/services/ai', desc: 'Chat models' },
   { icon: Rocket, name: 'Deploys', href: '/docs/ship/deploy', desc: 'GitHub and CLI releases' },
   { icon: Cpu, name: 'Devices', href: '/docs/services/devices-and-mqtt', desc: 'MQTT and device SDKs' },
 ] as const;

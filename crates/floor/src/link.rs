@@ -236,7 +236,10 @@ pub enum Call {
     AiChat {
         json: String,
     },
-    /// Text in an image (a JPEG or PNG), through Floor's OCR service. Replies with JSON.
+    /// Retired: Floor's OCR was removed, and floord answers with an error. The variant stays
+    /// because postcard numbers them by position: without it, backends built earlier would have
+    /// every call below read as another one.
+    #[doc(hidden)]
     AiOcr {
         image: Vec<u8>,
     },

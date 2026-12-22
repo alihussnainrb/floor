@@ -1,13 +1,13 @@
 ---
-title: "AI: models and OCR"
-description: "Ask a hosted language model and read text in images from a backend, with the project's key, limits and usage handled by Floor."
+title: "AI: models"
+description: "Ask a hosted language model from a backend, with the project's key, limits and usage handled by Floor."
 ---
 
-This page shows how a backend asks a language model and reads text in an image, and how a project's key, monthly limits and usage work. You need a backend (see [Your first backend](/docs/start/first-backend)).
+This page shows how a backend asks a language model, and how a project's key, monthly limit and usage work. You need a backend (see [Your first backend](/docs/start/first-backend)).
 
-Both calls go through Floor, not straight to a provider. Floor picks the key (the project's own, or Floor's), counts the request against the project's limits, and records it with its tokens, time and caller. Your backend needs no provider key and no `outbound` entry for it.
+The call goes through Floor, not straight to a provider. Floor picks the key (the project's own, or Floor's), counts the request against the project's limits, and records it with its tokens, time and caller. Your backend needs no provider key and no `outbound` entry for it.
 
-## 1. Ask a model
+## Ask a model
 
 A guard asks why a gate refused a car. The backend gathers the facts and asks for a one-line answer:
 
@@ -63,23 +63,6 @@ chat.effort = Some("low".into());
 let answer = cx.chat(chat).await?;
 ```
 
-## 2. Read text in an image
-
-```rust
-let ocr = cx.ocr(jpeg_bytes).await?;
-// ocr.text: lines joined with newlines, e.g. "LEB\n1234"
-for line in &ocr.lines {
-    // line.text, line.confidence (0 to 1), line.bbox: [x0, y0, x1, y1] in pixels
-}
-```
-
-- **Images.** PNG, JPEG, WebP or BMP, up to 16 MB.
-- **What it reads.** Latin letters, digits and punctuation: plates, labels, meters and notices photographed straight on. It doesn't straighten rotated text and doesn't read Urdu.
-- **Confidence.** Lines below 0.5 are dropped.
-- **Speed.** About a tenth of a second for a plate in Floor's tests.
-
-OCR runs in Floor's own OCR service (PaddleOCR models), not at a model provider.
-
 ## Models
 
 - **`claude-opus-5-5`** is Floor's default. Any `claude-…` model goes to Anthropic.
@@ -102,29 +85,28 @@ With neither key, the request is refused before anything is sent.
 
 ## Limits and usage
 
-Operators set monthly limits per project, in tokens and in images:
+Operators set a monthly token limit per project:
 
 ```bash
-floor ai limits sac --tokens 2000000 --images 20000
+floor ai limits sac --tokens 2000000
 floor ai usage sac                       # the last 30 days by model, and this month against the limits
-floor ai status                          # providers, the default model, the OCR service, the last day
+floor ai status                          # providers, the default model, the last day
 ```
 
 - **Months** are calendar months in UTC.
 - **At a limit,** Floor refuses further requests until the month turns.
-- **What counts.** Every request that reached a provider or the OCR service is recorded, with its tokens, images, time, outcome and the backend that asked. Requests refused earlier (a bad model, no key) aren't counted.
+- **What counts.** Every request that reached a provider is recorded, with its tokens, time, outcome and the backend that asked. Requests refused earlier (a bad model, no key) aren't counted.
 
 ## When a call fails
 
-`cx.chat` and `cx.ocr` return an error when Floor refuses or the provider fails: a limit reached, the provider rate limiting, a bad request, or the provider unreachable. Returned from a route with `?`, it answers 502. In a job, an `Err` fails the job and its queue retries it, which suits work like summaries that can wait.
+`cx.chat` returns an error when Floor refuses or the provider fails: a limit reached, the provider rate limiting, a bad request, or the provider unreachable. Returned from a route with `?`, it answers 502. In a job, an `Err` fails the job and its queue retries it, which suits work like summaries that can wait.
 
 ## From a terminal
 
 ```bash
 floor ai ask sac "Summarise yesterday's gate faults" --effort low
-floor ai ocr sac gate2-frame.jpg
 ```
 
 ## Testing
 
-`floor::testing::TestApp`'s fake Floor answers `chat` and `ocr` with what you set: `t.answer_chat(text)` and `t.set_ocr_text(text)`. See [Testing](/docs/build/testing).
+`floor::testing::TestApp`'s fake Floor answers `chat` with what you set: `t.answer_chat(text)`. See [Testing](/docs/build/testing).

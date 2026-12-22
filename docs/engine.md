@@ -78,7 +78,7 @@ visible part of each event's CPU cost.
 | `BlobUploadUrl { json }`, `BlobDownloadUrl { json }`, `BlobDelete { key }` | Signed URLs for the project's blob storage (the upload's size counts toward its quota), and deleting an object |
 | `DeviceGet { device }` | One of the project's devices by hardware id, with its presence and health |
 | `DeviceConfig { device, json }` | Changes its desired config (`set`, `remove`): saved, published retained, announced on `devices` |
-| `AiChat { json }`, `AiOcr { image }` | A model call or OCR through Floor's AI module, under the project's limits and usage log |
+| `AiChat { json }` | A model call through Floor's AI module, under the project's limits and usage log |
 | `BlobGet`, `BlobPut`, `BlobHead` | Small objects (3 MiB) through the link |
 | `KvSetNx`, `KvCas`, `KvIncr` | Atomic KV writes (`Reply::Flag`, `Reply::Number`) |
 | `Lock { name, ttl_ms, wait_ms }`, `LockRenew`, `Unlock` | Project-wide locks held by this link, with fencing tokens (`Reply::Lock`) |

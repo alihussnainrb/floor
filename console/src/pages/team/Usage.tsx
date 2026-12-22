@@ -174,9 +174,13 @@ function ByProject({ u }: { u: TeamUsage }) {
             {u.projects.map((p) => (
               <TableRow key={p.slug}>
                 <TableCell>
-                  <Link to={paths.project(p.slug)} className="text-heading no-underline hover:underline">
-                    {p.name}
-                  </Link>
+                  {p.deleted ? (
+                    <span className="text-muted-foreground">{p.name} (deleted)</span>
+                  ) : (
+                    <Link to={paths.project(p.slug)} className="text-heading no-underline hover:underline">
+                      {p.name}
+                    </Link>
+                  )}
                 </TableCell>
                 {lines.map((l) => (
                   <TableCell key={l.meter} className="text-right whitespace-nowrap tabular-nums">

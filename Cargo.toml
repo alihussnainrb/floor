@@ -21,7 +21,6 @@ members = [
     "crates/media",
     "crates/releases",
     "crates/ai",
-    "crates/ai-worker",
     "crates/ops",
     "crates/deploys",
     "crates/packages",
