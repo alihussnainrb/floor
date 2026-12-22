@@ -173,7 +173,7 @@ async fn a_target_without_a_hostname_answers_at_the_projects_own(db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn on_floors_domain_a_first_deploy_needs_no_hostname(db: PgPool) {
-    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"]).unwrap();
+    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"], false).unwrap();
     let s = deploys(&db, Some(domain.clone()));
     let ok = |a: &str| Ok(a.to_owned());
 

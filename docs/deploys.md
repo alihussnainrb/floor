@@ -88,7 +88,8 @@ To turn it on:
    one could take a name that passes for Floor, or set cookies Floor's console gets. floord
    refuses to start with `server.public_url`'s or `admin_url`'s hostname, anything under them, or
    a domain above them, and warns about a neighbour (`projects.example.com` beside
-   `floor.example.com`), which is fine only when every project is yours.
+   `floor.example.com`). While every project is yours, see
+   [sharing Floor's domain](#sharing-floors-domain).
 2. **Point `*.<domain>` at the server** and give floord DNS access for the certificate
    ([gateway.md](gateway.md#certificates)). Without `[gateway.acme.dns]` each address gets a
    certificate of its own once something is deployed to it, and Let's Encrypt limits how many a
@@ -100,7 +101,31 @@ To turn it on:
    Browsers can take months to pick the list up, so apps should also name their session cookies
    `__Host-…`, which no other hostname can set.
 
-What to know about them:
+### Sharing Floor's domain
+
+While every project on this Floor belongs to people you trust, `trusted_projects = true` lets
+projects use the domain Floor itself is under: `gate.example.com` beside a Floor at
+`app.example.com`.
+
+```toml
+[deploys]
+projects_domain = "example.com"
+trusted_projects = true
+```
+
+- **DNS:** point `*.example.com` at the server. Names with a record of their own (`www`, the
+  website) keep it. DNS access for floord can wait: without `[gateway.acme.dns]` each address gets
+  its own certificate, and Let's Encrypt gives a domain 50 new ones a week.
+- **What stays Floor's:** its own hostnames and anything under them, the names on them (no project
+  gets the address `app.example.com`), the names that pass for Floor's, and its sign-in cookie,
+  which no other hostname can set. floord refuses to start when `[sign_in] passkey_rp_id` is a
+  domain projects share.
+- **What doesn't:** a project's page can still set cookies for `example.com`, and browsers treat
+  its requests to Floor as coming from the same site. So before strangers sign up, give projects a
+  domain of their own and take `trusted_projects` out. Hostnames that projects already have keep
+  working, as long as the DNS record stays.
+
+What to know about addresses:
 
 - **Projects from before it was set** have no address yet. They get it with their first deploy
   that names no hostname, or when it's added in Settings › General.

@@ -49,6 +49,9 @@ scheme = "https"
 # its own. A domain apart from Floor's own, with *.<domain> pointing here, and
 # [gateway.acme.dns] for its certificate: docs/deploys.md, Project addresses.
 # projects_domain = "floor-apps.example"
+# While every project belongs to people you trust, it may be the domain Floor itself is under
+# (example.com for a Floor at app.example.com):
+# trusted_projects = true
 # Previews need a wildcard certificate (DNS-01 with a Cloudflare token): see docs/deploys.md.
 # preview_domain = "preview.inlights.ai"
 

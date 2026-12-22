@@ -98,7 +98,12 @@ async fn create_project(
         && body.hostnames.is_empty()
     {
         crate::validate::slug(&body.slug)?;
-        body.hostnames = vec![d.address(&body.slug)];
+        match d.check_slug(&body.slug) {
+            Ok(()) => body.hostnames = vec![d.address(&body.slug)],
+            // A super admin may take a name kept for Floor, but not its address.
+            Err(_) if team.is_none() => {}
+            Err(e) => return Err(e),
+        }
     }
     let project = projects::create_for(&s.db, body, org).await?;
     let note = AuditNote::project(&project.slug);

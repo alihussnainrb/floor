@@ -20,7 +20,8 @@ pub fn slug(s: &str) -> Result<()> {
     }
 }
 
-/// Names a customer's project can't have: addresses and mailboxes people take for Floor's own.
+/// Names a customer's project can't have: addresses and mailboxes people take for Floor's own, and
+/// names that programs ask a domain for by themselves (mail settings, proxies).
 const RESERVED_SLUGS: &[&str] = &[
     "abuse",
     "account",
@@ -31,9 +32,12 @@ const RESERVED_SLUGS: &[&str] = &[
     "apps",
     "assets",
     "auth",
+    "autoconfig",
+    "autodiscover",
     "billing",
     "blog",
     "cdn",
+    "connect",
     "console",
     "dashboard",
     "docs",
@@ -45,20 +49,26 @@ const RESERVED_SLUGS: &[&str] = &[
     "help",
     "hostmaster",
     "imap",
+    "install",
     "internal",
     "legal",
+    "link",
     "login",
     "mail",
     "media",
     "mqtt",
+    "mta-sts",
     "ns1",
     "ns2",
     "oauth",
+    "packages",
     "pay",
     "payments",
     "pop",
     "postgres",
     "postmaster",
+    "preview",
+    "projects",
     "public",
     "root",
     "secure",
@@ -68,6 +78,7 @@ const RESERVED_SLUGS: &[&str] = &[
     "signup",
     "smtp",
     "sso",
+    "staging",
     "static",
     "status",
     "support",
@@ -75,6 +86,7 @@ const RESERVED_SLUGS: &[&str] = &[
     "usefloor",
     "webhooks",
     "webmaster",
+    "wpad",
     "ws",
     "www",
 ];

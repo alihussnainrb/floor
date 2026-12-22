@@ -370,11 +370,45 @@ async fn app_values_can_be_plain_and_stay_secret_by_default(db: PgPool) {
     assert_eq!(v.as_deref(), Some("off"));
 }
 
+/// Projects on the domain Floor itself is under: nobody's project answers at Floor's address, not
+/// even one a super admin made with that name.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn projects_beside_floor_leave_its_address_alone(db: PgPool) {
+    let floor = ["portal.floor.test", "app.floor.test"];
+    let domain = ProjectsDomain::new("floor.test", &floor, true).unwrap();
+    let floors = app(db.clone()).layer(Extension(domain));
+    let org: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO identity.orgs (id, slug, name) VALUES (gen_random_uuid(), 'acme', 'Acme')
+         RETURNING id",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let theirs = floors
+        .clone()
+        .layer(Extension(TeamScope { org_id: Some(org) }));
+    let make = |app: &Router, slug: &str| {
+        let (app, body) = (app.clone(), json!({ "slug": slug, "name": slug }));
+        async move { call(&app, Method::POST, "/projects", Some(body)).await }
+    };
+
+    let (status, p) = make(&theirs, "gate").await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    assert_eq!(p["hostnames"], json!(["gate.floor.test"]));
+    for slug in ["portal", "app"] {
+        let (status, _) = make(&theirs, slug).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}");
+        let (status, p) = make(&floors, slug).await;
+        assert_eq!(status, StatusCode::CREATED, "{p}");
+        assert_eq!(p["hostnames"], json!([]), "{slug}");
+    }
+}
+
 /// Where Floor has a domain for projects, each answers at an address of its own from the start,
 /// and a customer can't take another name on it.
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn projects_get_an_address_of_their_own(db: PgPool) {
-    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"]).unwrap();
+    let domain = ProjectsDomain::new("floor-apps.test", &["floor.test"], false).unwrap();
     let floors = app(db.clone()).layer(Extension(domain));
     let org: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO identity.orgs (id, slug, name) VALUES (gen_random_uuid(), 'acme', 'Acme')

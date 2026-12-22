@@ -234,6 +234,10 @@ pub struct DeploysSection {
     /// wildcard certificate covers it (`gateway.acme.dns`). Not the domain Floor itself is on:
     /// docs/deploys.md, Project addresses. Unset: projects get no address until they're given one.
     pub projects_domain: Option<String>,
+    /// Every project on this Floor belongs to people you trust, so `projects_domain` may be the
+    /// domain Floor's own hostname is under (`usefloor.dev` for `app.usefloor.dev`). Off by
+    /// default: a stranger's page there could set cookies that Floor gets too.
+    pub trusted_projects: bool,
     /// `https` when the gateway serves the hostnames with certificates.
     pub scheme: String,
     /// Run apps at all.
@@ -276,6 +280,7 @@ impl Default for DeploysSection {
         Self {
             preview_domain: None,
             projects_domain: None,
+            trusted_projects: false,
             scheme: "https".into(),
             apps: true,
             unsandboxed_apps: false,
@@ -833,8 +838,18 @@ impl Config {
         .filter_map(|url| hostname_of(url))
         .collect();
         let floors: Vec<&str> = floors.iter().map(String::as_str).collect();
-        let domain = ProjectsDomain::new(domain, &floors)
+        let domain = ProjectsDomain::new(domain, &floors, self.deploys.trusted_projects)
             .map_err(|e| anyhow::anyhow!("deploys.projects_domain: {e}"))?;
+        if let Some(rp) = &self.sign_in.passkey_rp_id
+            && domain.reaches(rp)
+        {
+            bail!(
+                "sign_in.passkey_rp_id {rp:?} covers deploys.projects_domain ({}): a project's \
+                 page could ask for people's Floor passkeys. Leave it unset, or name Floor's own \
+                 hostname",
+                domain.as_str()
+            );
+        }
         Ok(Some(domain))
     }
 }
@@ -928,6 +943,19 @@ mod tests {
                 let e = Config::load(None).unwrap_err().to_string();
                 assert!(e.contains("deploys.projects_domain"), "{own}: {e}");
             }
+            // With only trusted projects, the domain above Floor's is fine; Floor's isn't.
+            jail.set_env("FLOORD_DEPLOYS__TRUSTED_PROJECTS", "true");
+            jail.set_env("FLOORD_DEPLOYS__PROJECTS_DOMAIN", "x.app.floor.example");
+            assert!(Config::load(None).is_err(), "under Floor's own");
+            jail.set_env("FLOORD_DEPLOYS__PROJECTS_DOMAIN", "floor.example");
+            let domain = Config::load(None).unwrap().projects_domain().unwrap();
+            assert_eq!(domain.unwrap().address("gate"), "gate.floor.example");
+            // Passkeys for a domain that projects share would be theirs to ask for.
+            jail.set_env("FLOORD_SIGN_IN__PASSKEY_RP_ID", "floor.example");
+            let e = Config::load(None).unwrap_err().to_string();
+            assert!(e.contains("passkey_rp_id"), "{e}");
+            jail.set_env("FLOORD_SIGN_IN__PASSKEY_RP_ID", "app.floor.example");
+            assert!(Config::load(None).is_ok());
             Ok(())
         });
     }

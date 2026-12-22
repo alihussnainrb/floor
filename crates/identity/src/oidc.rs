@@ -41,7 +41,11 @@ const ACCESS_TTL: i64 = 15 * 60;
 const CODE_TTL: Duration = Duration::seconds(60);
 const REQUEST_TTL: Duration = Duration::minutes(10);
 const REFRESH_TTL: Duration = Duration::days(30);
+/// The sign-in cookie. Over https it's `__Host-floor_sso`: browsers take a `__Host-` cookie only
+/// from the hostname itself, so a page on a hostname beside Floor's can't put its own there and
+/// sign someone in as somebody else.
 const COOKIE_NAME: &str = "floor_sso";
+const SECURE_COOKIE_NAME: &str = "__Host-floor_sso";
 const SUPPORTED_SCOPES: [&str; 4] = ["openid", "profile", "email", "offline_access"];
 
 /// Root-level routes: discovery, JWKS and the OAuth endpoints.
@@ -206,25 +210,36 @@ fn normalize_scope(scope: &str) -> String {
         .join(" ")
 }
 
-fn sso_cookie(headers: &HeaderMap) -> Option<String> {
+fn is_https(s: &IdentityState) -> bool {
+    s.issuer.starts_with("https://")
+}
+
+fn cookie_name(https: bool) -> &'static str {
+    if https {
+        SECURE_COOKIE_NAME
+    } else {
+        COOKIE_NAME
+    }
+}
+
+fn sso_cookie(headers: &HeaderMap, https: bool) -> Option<String> {
+    let name = cookie_name(https);
     headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|kv| kv.trim().split_once('='))
-        .find(|(k, _)| *k == COOKIE_NAME)
+        .find(|(k, _)| *k == name)
         .map(|(_, v)| v.to_owned())
 }
 
 fn cookie_header(s: &IdentityState, value: &str, max_age: i64) -> HeaderValue {
-    let secure = if s.issuer.starts_with("https://") {
-        "; Secure"
-    } else {
-        ""
-    };
+    let https = is_https(s);
+    let secure = if https { "; Secure" } else { "" };
+    let name = cookie_name(https);
     HeaderValue::from_str(&format!(
-        "{COOKIE_NAME}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
     ))
     .expect("cookie header is ASCII")
 }
@@ -445,7 +460,7 @@ async fn authorize_inner(
     // always gets the console's allow page: someone has to say what it may reach.)
     if !platform
         && q.prompt.as_deref() != Some("login")
-        && let Some(cookie) = sso_cookie(headers)
+        && let Some(cookie) = sso_cookie(headers, is_https(s))
         && let Some(session) = sessions::authenticate(&s.db, &cookie, Kind::Sso).await?
         && access_for(&s.db, session.user_id, &client).await?.is_some()
     {
@@ -1339,7 +1354,7 @@ async fn logout(
     headers: HeaderMap,
     Query(q): Query<LogoutParams>,
 ) -> Result<Response> {
-    if let Some(cookie) = sso_cookie(&headers) {
+    if let Some(cookie) = sso_cookie(&headers, is_https(&s)) {
         sqlx::query("DELETE FROM identity.sessions WHERE token_hash = $1 AND kind = 'sso'")
             .bind(tokens::hash(&cookie))
             .execute(&s.db)
@@ -1401,7 +1416,11 @@ mod tests {
             COOKIE,
             HeaderValue::from_static("a=1; floor_sso=fss_abc; b=2"),
         );
-        assert_eq!(sso_cookie(&h).as_deref(), Some("fss_abc"));
+        assert_eq!(sso_cookie(&h, false).as_deref(), Some("fss_abc"));
+        // Over https only the cookie that no other hostname can set counts.
+        assert_eq!(sso_cookie(&h, true), None);
+        h.append(COOKIE, HeaderValue::from_static("__Host-floor_sso=fss_own"));
+        assert_eq!(sso_cookie(&h, true).as_deref(), Some("fss_own"));
         assert_eq!(
             host_of("https://sl.example.com/auth/callback?x=1"),
             "sl.example.com"

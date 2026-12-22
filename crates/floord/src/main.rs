@@ -471,12 +471,13 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
 
     let projects_domain = cfg.projects_domain()?;
     if let Some(d) = &projects_domain
+        && !cfg.deploys.trusted_projects
         && floor_gateway::domains::hostname_of(&cfg.server.public_url).is_some_and(|f| d.beside(&f))
     {
         tracing::warn!(
             "deploys.projects_domain shares a parent domain with Floor: a project's pages can set \
-             cookies Floor's console gets too. Give projects a domain of their own unless every \
-             project is yours"
+             cookies Floor gets too. Give projects a domain of their own, or set \
+             deploys.trusted_projects if every project belongs to people you trust"
         );
     }
     let deploys = floor_deploys::DeploysState::new(

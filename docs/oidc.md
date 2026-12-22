@@ -129,7 +129,9 @@ old one stops working immediately.
 - Redirect URIs match exactly. https only, except `http://localhost` / `127.0.0.1` for
   development; custom schemes only for `native` clients.
 - PKCE (S256) is mandatory for every user sign-in.
-- The SSO cookie (`floor_sso`) is HttpOnly, SameSite=Lax, and Secure when the issuer is https.
+- The SSO cookie is HttpOnly and SameSite=Lax. When the issuer is https it's Secure and named
+  `__Host-floor_sso`, which browsers take only from Floor's own hostname: a page on a hostname
+  beside it can't sign someone in as somebody else. On http (development) it's `floor_sso`.
 - Disabling a user or "Sign out all" ends their console and SSO sessions and revokes every
   refresh token; access tokens already issued expire within 15 minutes.
 - Signing keys are sealed with the floord master key at rest. Changing `server.public_url`
