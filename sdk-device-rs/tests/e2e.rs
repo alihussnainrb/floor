@@ -95,13 +95,30 @@ impl Floor {
     }
 
     async fn command(&self, hw: &str, name: &str, args: Value) -> String {
-        let cmd = self
-            .post(
-                &format!("/devices/{hw}/commands"),
-                json!({ "name": name, "args": args, "timeout_secs": 20 }),
-            )
-            .await;
-        cmd["id"].as_str().unwrap().to_owned()
+        // Floor knows the device is online a moment after the device knows it's connected.
+        for _ in 0..40 {
+            let res = self
+                .http
+                .post(format!(
+                    "{}/v1/projects/{}/devices/{hw}/commands",
+                    self.url, self.project
+                ))
+                .bearer_auth(&self.token)
+                .json(&json!({ "name": name, "args": args, "timeout_secs": 20 }))
+                .send()
+                .await
+                .unwrap();
+            let status = res.status();
+            let text = res.text().await.unwrap();
+            if status == reqwest::StatusCode::CONFLICT && text.contains("offline") {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+            assert!(status.is_success(), "command {name}: {status} {text}");
+            let cmd: Value = serde_json::from_str(&text).unwrap();
+            return cmd["id"].as_str().unwrap().to_owned();
+        }
+        panic!("Floor never saw {hw} online");
     }
 
     /// Wait until Floor has the command answered.

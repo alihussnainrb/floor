@@ -24,7 +24,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// `url` is Floor's public URL (`https://usefloor.dev`): the device signs its assertions for
+    /// `url` is Floor's public URL (`https://app.usefloor.dev`): the device signs its assertions for
     /// `<url>/v1/devices/token`, so it must be the URL Floor knows itself by.
     pub fn new(
         url: impl Into<String>,
@@ -241,7 +241,7 @@ pub(crate) enum Endpoint {
         host: String,
         port: u16,
     },
-    /// MQTT over WebSocket: the whole URL, e.g. `wss://usefloor.dev:443/mqtt`.
+    /// MQTT over WebSocket: the whole URL, e.g. `wss://app.usefloor.dev:443/mqtt`.
     Ws {
         url: String,
         port: u16,
@@ -290,14 +290,14 @@ mod tests {
 
     #[test]
     fn mqtt_follows_floors_url() {
-        let c = Config::new("https://usefloor.dev/", "sl", "GW-1");
-        assert_eq!(c.url, "https://usefloor.dev");
-        assert_eq!(c.token_url(), "https://usefloor.dev/v1/devices/token");
+        let c = Config::new("https://app.usefloor.dev/", "sl", "GW-1");
+        assert_eq!(c.url, "https://app.usefloor.dev");
+        assert_eq!(c.token_url(), "https://app.usefloor.dev/v1/devices/token");
         assert_eq!(c.prefix(), "sl/GW-1/");
         assert_eq!(
             c.mqtt_endpoint().unwrap(),
             Endpoint::Tls {
-                host: "usefloor.dev".into(),
+                host: "app.usefloor.dev".into(),
                 port: 8883
             }
         );
@@ -320,11 +320,11 @@ mod tests {
         assert!(c.clone().mqtt("mqtts://x").mqtt_endpoint().is_ok());
         assert_eq!(
             c.clone()
-                .mqtt("wss://usefloor.dev/mqtt")
+                .mqtt("wss://app.usefloor.dev/mqtt")
                 .mqtt_endpoint()
                 .unwrap(),
             Endpoint::Wss {
-                url: "wss://usefloor.dev:443/mqtt".into(),
+                url: "wss://app.usefloor.dev:443/mqtt".into(),
                 port: 443
             }
         );
@@ -340,7 +340,7 @@ mod tests {
         );
         assert!(c.clone().mqtt("gopher://x").validate().is_err());
         assert!(
-            Config::new("usefloor.dev", "sl", "GW-1")
+            Config::new("app.usefloor.dev", "sl", "GW-1")
                 .validate()
                 .is_err()
         );

@@ -94,7 +94,7 @@ struct Inner {
 /// use floor_device::{Config, Device, DeviceKey, Event};
 ///
 /// let (key, _) = DeviceKey::load_or_create("/var/lib/floor/device.key")?;
-/// let config = Config::new("https://usefloor.dev", "sl", "SL-GW-0142")
+/// let config = Config::new("https://app.usefloor.dev", "sl", "SL-GW-0142")
 ///     .claim_code("K4M7-77Q2-X9AB")
 ///     .kind("sl-gateway")
 ///     .firmware_version("3.0.11");

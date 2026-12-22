@@ -43,7 +43,7 @@ const PASSED_ON: [&str; 9] = [
 /// use floor_device::{Config, ConnectPolicy};
 ///
 /// // A login shell as the `floor` user (floord runs as root here), at most 2 at once.
-/// let config = Config::new("https://usefloor.dev", "sl", "SL-GW-0142").connect(
+/// let config = Config::new("https://app.usefloor.dev", "sl", "SL-GW-0142").connect(
 ///     ConnectPolicy::shell("/usr/sbin/runuser")
 ///         .args(["-l", "floor"])
 ///         .max_sessions(2),
@@ -478,25 +478,25 @@ mod tests {
     #[test]
     fn origins_compare_hosts_and_ports() {
         assert_eq!(
-            origin_of("https://usefloor.dev"),
-            "https://usefloor.dev:443"
+            origin_of("https://app.usefloor.dev"),
+            "https://app.usefloor.dev:443"
         );
         assert_eq!(
-            origin_of("https://usefloor.dev/v1/connect/agent"),
-            "https://usefloor.dev:443"
+            origin_of("https://app.usefloor.dev/v1/connect/agent"),
+            "https://app.usefloor.dev:443"
         );
         assert_eq!(
-            origin_of("wss://USEFLOOR.dev:443/x"),
-            "https://usefloor.dev:443"
+            origin_of("wss://APP.usefloor.dev:443/x"),
+            "https://app.usefloor.dev:443"
         );
         assert_eq!(origin_of("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
         assert_ne!(
             origin_of("https://evil.dev/v1"),
-            origin_of("https://usefloor.dev")
+            origin_of("https://app.usefloor.dev")
         );
         assert_ne!(
-            origin_of("https://usefloor.dev@evil.dev/"),
-            origin_of("https://usefloor.dev")
+            origin_of("https://app.usefloor.dev@evil.dev/"),
+            origin_of("https://app.usefloor.dev")
         );
     }
 

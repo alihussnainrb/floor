@@ -27,7 +27,7 @@ Devices with a certificate from your factory's CA can join without codes: in **F
 floor devices simulate sac --hardware-id GATE-07 --stay 60 --health-every 5
 ```
 
-`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. Firmware can also use the [C SDK](/docs/services/device-sdk-c) on microcontrollers or the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways, which speak the whole protocol for it.
+`--stay 60` keeps it connected for a minute, publishing health and telemetry, answering commands (it fails a command named `fail` and ignores one named `ignore`) and applying config. Its source is the reference implementation for firmware. For firmware there are SDKs that speak the whole protocol: [ESP32](/docs/services/device-sdk-esp32) with ESP-IDF or Arduino, the [C SDK](/docs/services/device-sdk-c) on other microcontrollers, and the [Rust SDK](/docs/services/device-sdk-rust) on Linux devices and gateways.
 
 ## 3. Approve the device
 
@@ -114,11 +114,14 @@ A device may publish and subscribe only under `<project>/<hardware id>/`. Everyt
 |---|---|---|
 | `sac/GATE-07/health` | device → Floor | JSON: `rssi_dbm`, `uptime_s`, `free_heap_kb`, `temp_c`, any other short fields; once a minute is plenty |
 | `sac/GATE-07/events`, `telemetry`, `logs` | device → Floor | product data |
+| `sac/GATE-07/telemetry/batch` | device → Floor | a JSON array of up to 500 readings, each with its own `ts` |
 | `sac/GATE-07/config` | Floor → device | desired config, retained |
 | `sac/GATE-07/state` | device → Floor | the config it runs now, retained |
 | `sac/GATE-07/cmd` | Floor → device | commands |
 | `sac/GATE-07/cmd/ack` | device → Floor | answers to commands |
 | `sac/GATE-07/app/…` | either | anything product-specific |
+
+**Readings that must arrive** go at QoS 1. Floor acknowledges a reading or a batch once it has stored it, so a device can keep its copy until then and send it again on the next connection. Floor stores a reading once however often it comes, by device, field and `ts`. It files a reading at its `ts` when that's within the last 7 days. The SDKs do all of this.
 
 Firmware needs nothing for online and offline: Floor sees connects and disconnects in the broker itself. A `status` topic is optional.
 

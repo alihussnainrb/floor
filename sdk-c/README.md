@@ -11,14 +11,9 @@ telemetry without waiting for each acknowledgment), a P-256 signer and a clock.
 | [ports/mbedtls](ports/mbedtls) | the device key and release signature checks on mbedTLS 3 (ESP-IDF, Zephyr, most RTOSes) |
 | [ports/openssl](ports/openssl), [ports/posix](ports/posix) | Linux: the key in a file, HTTP over OpenSSL ([example](examples/linux)) |
 
-On ESP-IDF, add it with the component manager:
-
-```sh
-idf.py add-dependency "alihussnainrb/floor_device^0.2.0"
-```
-
-or put this folder in your project's `components/`. For the Arduino core, see
-[sdk-arduino](../sdk-arduino).
+On ESP-IDF, add this folder to `EXTRA_COMPONENT_DIRS` and `sdk-c` to your main component's
+`PRIV_REQUIRES`, as the example does. It isn't in the ESP Component Registry yet. For the Arduino
+core, see [sdk-arduino](../sdk-arduino).
 
 ## The loop
 

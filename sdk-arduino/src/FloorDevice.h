@@ -4,7 +4,7 @@
  *     #include <WiFi.h>
  *     #include <FloorDevice.h>
  *
- *     FloorDevice device("https://usefloor.dev", "mqtts://mqtt.usefloor.dev:8883", "sl");
+ *     FloorDevice device("https://app.usefloor.dev", "mqtts://app.usefloor.dev:8883", "sl");
  *
  *     void setup() {
  *       WiFi.begin("ssid", "password");

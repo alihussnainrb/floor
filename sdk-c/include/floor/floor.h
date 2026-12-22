@@ -191,7 +191,7 @@ typedef struct floor_ota_offer {
 struct floor_device;
 
 typedef struct floor_options {
-    const char *url;          /* Floor's public URL, e.g. "https://usefloor.dev" (no trailing /) */
+    const char *url;          /* Floor's public URL, e.g. "https://app.usefloor.dev" (no trailing /) */
     const char *project;      /* the project's slug */
     const char *hardware_id;  /* 1-64 of letters, digits, '.', '_', '-'; starts with a letter or digit */
     const char *claim_code;   /* optional: printed on the label */
