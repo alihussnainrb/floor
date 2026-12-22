@@ -69,12 +69,3 @@ export function deepColor(color: string) {
   for (let i = 0; i < 12 && contrastWithWhite(c) < 4.5; i++) c = darken(c, 0.06)
   return c
 }
-
-/**
- * The fill behind white text in the project's colour: solid in production, striped with a
- * darker shade in one of its environments (it isn't production).
- */
-export function bandBackground(color: string, striped: boolean) {
-  const deep = deepColor(color)
-  return striped ? `repeating-linear-gradient(135deg, ${deep} 0 12px, ${darken(deep, 0.22)} 12px 24px)` : deep
-}

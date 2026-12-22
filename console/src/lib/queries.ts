@@ -1,4 +1,4 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useMatch } from 'react-router'
 
 import { inAdmin } from '@/lib/nav'
@@ -44,6 +44,8 @@ import {
   type AuditParams,
   type LogParams,
   type PutAlertRule,
+  type CreateCamera,
+  type MessageFilter,
   type UpdateCamera,
   type DeliveryStatus,
   type UpdateWebhook,
@@ -539,35 +541,14 @@ export function useDevices(enabled = true, project?: string) {
   })
 }
 
-/**
- * How many devices wait for approval, for the sidebar badge: the same cached list as the
- * Devices page, but polled once a minute when that page isn't open.
- */
-export function usePendingDeviceCount() {
-  return useQuery({
-    queryKey: keys.devices,
-    queryFn: () => api.listDevices(),
-    refetchInterval: 60_000,
-    staleTime: 30_000,
-    select: (list) => list.filter((d) => d.status === 'pending').length,
-  })
-}
-
-/** The devices waiting to join, for the top bar's badge (polled once a minute). */
-export function usePendingDevices(enabled = true) {
-  return useQuery({
-    queryKey: keys.devices,
-    queryFn: () => api.listDevices(),
-    enabled,
-    refetchInterval: 60_000,
-    staleTime: 30_000,
-    select: (list) => list.filter((d) => d.status === 'pending'),
-  })
-}
-
 export function useDevice(slug: string, id: string) {
   // Presence and health change while the page is open.
   return useQuery({ queryKey: keys.device(id), queryFn: () => api.getDevice(slug, id), refetchInterval: 5_000 })
+}
+
+/** The releases whose rollouts covered this device, newest first. */
+export function useDeviceUpdates(slug: string, id: string) {
+  return useQuery({ queryKey: [...keys.device(id), 'updates'], queryFn: () => api.deviceUpdates(slug, id), refetchInterval: 30_000 })
 }
 
 export function useDeviceConnection(slug: string, id: string) {
@@ -704,6 +685,10 @@ export function useRotateCachePassword() {
 
 export function useKvNamespaces() {
   return useScopedQuery(keys.kv, api.kvNamespaces, api.projectKvNamespaces, 15_000)
+}
+
+export function useKvPrefixes(slug: string) {
+  return useQuery({ queryKey: [...keys.kv, 'prefixes', slug], queryFn: () => api.kvPrefixes(slug), enabled: !!slug, refetchInterval: 15_000 })
 }
 
 export function useKvKeys(slug: string, prefix: string) {
@@ -861,11 +846,15 @@ export function useWebhooks(project?: string) {
   })
 }
 
-/** The latest deliveries, every project's or (with `project`) one project's. */
-export function useDeliveries(status: DeliveryStatus | '', project?: string) {
-  return useQuery({
-    queryKey: keys.deliveries(status, project),
-    queryFn: () => api.deliveries({ status: status || undefined, project, limit: 200 }),
+/** The delivery log of a project, or of one of its endpoints: 50 at a time, newest first. */
+export function useDeliveryPages(filter: { status?: DeliveryStatus; endpoint?: string }, project: string) {
+  const size = 50
+  return useInfiniteQuery({
+    queryKey: [...keys.deliveries(filter.status ?? '', project), filter.endpoint ?? ''],
+    queryFn: ({ pageParam }) => api.deliveries({ ...filter, project, limit: size, before: pageParam || undefined }),
+    initialPageParam: '',
+    getNextPageParam: (last) => (last.length < size ? undefined : last.at(-1)?.id),
+    placeholderData: (prev) => prev,
     refetchInterval: 5_000,
   })
 }
@@ -921,6 +910,19 @@ export function useMessages(status: string, project?: string, enabled = true) {
     queryFn: () => api.messages({ status: status || undefined, project, limit: 200 }),
     enabled,
     refetchInterval: 5_000,
+  })
+}
+
+/** The message log: 50 at a time, newest first, each page asked for when it's wanted. */
+export function useMessagePages(filter: MessageFilter, project?: string) {
+  const size = 50
+  return useInfiniteQuery({
+    queryKey: [...keys.messages(filter.status ?? '', project), 'pages', filter.channel ?? '', filter.q ?? ''],
+    queryFn: ({ pageParam }) => api.messages({ ...filter, project, limit: size, before: pageParam || undefined }),
+    initialPageParam: '',
+    getNextPageParam: (last) => (last.length < size ? undefined : last.at(-1)?.id),
+    placeholderData: (prev) => prev,
+    refetchInterval: 10_000,
   })
 }
 
@@ -1116,6 +1118,10 @@ export function useViewerLeases(project?: string) {
   })
 }
 
+export function useCreateCamera() {
+  return useDataMutation(['media'], (v: { slug: string; body: CreateCamera }) => api.createCamera(v.slug, v.body))
+}
+
 export function useUpdateCamera() {
   return useDataMutation(['media'], (v: { slug: string; name: string; body: UpdateCamera }) =>
     api.updateCamera(v.slug, v.name, v.body),
@@ -1263,11 +1269,12 @@ export function useDeleteAlertRule() {
 export function useAlertAction() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (v: { id: string; action: 'acknowledge' | 'silence'; minutes?: number; project?: string }) =>
-      v.action === 'acknowledge'
-        ? api.acknowledgeAlert(v.id, v.project)
-        : api.silenceAlert(v.id, v.minutes ?? 60, v.project),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
+    // One alert, or several that go off together: answering those is one act.
+    mutationFn: (v: { id: string | string[]; action: 'acknowledge' | 'silence'; minutes?: number; project?: string }) =>
+      Promise.all(
+        [v.id].flat().map((id) => (v.action === 'acknowledge' ? api.acknowledgeAlert(id, v.project) : api.silenceAlert(id, v.minutes ?? 60, v.project))),
+      ),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['alerts'] }),
     meta: {
       success: (_d, v) => {
         const { action, minutes } = v as { action: string; minutes?: number }
@@ -1361,7 +1368,7 @@ export function useRepos(enabled = true, project?: string) {
 export function useEnvironmentDeploys(slugs: string[]) {
   const repos = useQueries({
     queries: slugs.map((slug) => ({ queryKey: ['deploys', 'repos', slug], queryFn: () => api.repos(slug) })),
-    combine: (rs) => rs.flatMap((r) => r.data ?? []),
+    combine: (rs) => ({ data: rs.flatMap((r) => r.data ?? []), pending: rs.some((r) => r.isPending), error: rs.find((r) => r.isLoadingError)?.error ?? null }),
   })
   const deploys = useQueries({
     queries: slugs.map((slug) => ({
@@ -1369,12 +1376,11 @@ export function useEnvironmentDeploys(slugs: string[]) {
       queryFn: () => api.deployments({ limit: 300, project: slug }),
       refetchInterval: 5_000,
     })),
-    combine: (rs) => rs.flatMap((r) => r.data ?? []),
+    combine: (rs) => ({ data: rs.flatMap((r) => r.data ?? []), pending: rs.some((r) => r.isPending), error: rs.find((r) => r.isLoadingError)?.error ?? null }),
   })
-  return { repos, deploys }
+  return { repos: repos.data, deploys: deploys.data, pending: repos.pending || deploys.pending, error: repos.error ?? deploys.error }
 }
 
-/** The repositories the Floor GitHub App can read, for New project. */
 export function useGithubBranches(repo: string, enabled: boolean) {
   return useQuery({
     queryKey: ['deploys', 'github', 'branches', repo.toLowerCase()],
@@ -1384,6 +1390,17 @@ export function useGithubBranches(repo: string, enabled: boolean) {
   })
 }
 
+/** What a branch's floor.toml says; asked again only when the page is opened again. */
+export function useGithubFloorToml(repo: string, branch: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['deploys', 'github', 'floor-toml', repo.toLowerCase(), branch],
+    queryFn: () => api.githubFloorToml(repo, branch),
+    enabled: enabled && branch !== '',
+    retry: false,
+  })
+}
+
+/** The repositories the Floor GitHub App can read, for New project. */
 export function useGithubRepositories(enabled = true) {
   return useQuery({ queryKey: ['deploys', 'github', 'repositories'], queryFn: api.githubRepositories, enabled })
 }
@@ -1473,6 +1490,18 @@ export function useAuthUsers(slug: string, o: { status?: string; q?: string }) {
   return useQuery({
     queryKey: [...authKey(slug), 'users', o.status ?? '', o.q ?? ''],
     queryFn: () => authApi.users(slug, o),
+    enabled: !!slug,
+    placeholderData: (prev) => prev,
+  })
+}
+
+/** The Users page's list: a page of 50 at a time, each asked for when it's wanted. */
+export function useAuthUserPages(slug: string, o: { status?: string; q?: string }) {
+  return useInfiniteQuery({
+    queryKey: [...authKey(slug), 'user-pages', o.status ?? '', o.q ?? ''],
+    queryFn: ({ pageParam }) => authApi.users(slug, { ...o, before: pageParam || undefined }),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next || undefined,
     enabled: !!slug,
     placeholderData: (prev) => prev,
   })

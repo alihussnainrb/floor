@@ -81,6 +81,20 @@ async fn github(
         };
         return axum::Json(json!({"tree": tree, "truncated": false})).into_response();
     }
+    if path == "/repos/acme/plain/contents/backend/floor.toml" {
+        let text = "project = \"sl\"\n\n[backend]\nmount = \"lights.example.com/api\"\nmemory_mb = 256\n\n\
+                    [[sites]]\nname = \"dashboard\"\ndir = \"web/dist\"\nhostname = \"lights.example.com\"\n\n\
+                    [[apps]]\nname = \"alerts\"\ndir = \"alerts\"\nrun = \"./alerts\"\nsoon = true\n";
+        // Wrapped, as GitHub wraps it.
+        let b64 = base64::engine::general_purpose::STANDARD.encode(text);
+        let wrapped: Vec<&str> = b64
+            .as_bytes()
+            .chunks(60)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect();
+        return axum::Json(json!({"encoding": "base64", "content": wrapped.join("\n")}))
+            .into_response();
+    }
     if path == "/repos/acme/plain" {
         return axum::Json(json!({"full_name": "acme/plain", "default_branch": "main"}))
             .into_response();
@@ -322,6 +336,37 @@ async fn reports_to_github_for_an_environment(db: PgPool) {
             {"name": "staging", "floor_toml": true},
         ])
     );
+    // Picking a branch fills New project in from its floor.toml: the project, and what it
+    // deploys. A key this Floor doesn't know (`soon`) is the CLI's business, not a problem here.
+    let (status, f) = call(
+        &app,
+        Method::GET,
+        "/v1/github/repositories/acme/plain/floor-toml?branch=staging",
+        &admin,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{f}");
+    assert_eq!(f["path"], "backend/floor.toml");
+    assert_eq!(f["project"], "sl");
+    assert_eq!(f["problem"], Value::Null);
+    assert_eq!(
+        f["targets"],
+        json!([
+            {"name": "api", "kind": "backend", "hostname": "lights.example.com/api", "dir": null, "memory_mb": 256},
+            {"name": "dashboard", "kind": "site", "hostname": "lights.example.com", "dir": "web/dist", "memory_mb": null},
+            {"name": "alerts", "kind": "app", "hostname": null, "dir": "alerts", "memory_mb": null},
+        ])
+    );
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/v1/github/repositories/acme/plain/floor-toml?branch=main",
+        &admin,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     // A floor.toml in a folder (backend/floor.toml) counts: staging links.
     let (status, body) = call(
         &app,
@@ -928,7 +973,12 @@ async fn customers_link_only_their_teams_repositories(db: PgPool) {
         let (status, _) = call(&app, Method::GET, path, &as_kim, Body::empty()).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
-    for path in ["/v1/repos", "/v1/deployments", "/v1/github/repositories"] {
+    for path in [
+        "/v1/repos",
+        "/v1/deployments",
+        "/v1/github/repositories",
+        "/v1/github/repositories/acme/plain/floor-toml?branch=staging",
+    ] {
         let (status, _) = call(&app, Method::GET, path, &as_kim, Body::empty()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }

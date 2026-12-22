@@ -1,4 +1,4 @@
-import { BellIcon, CheckIcon, CopyIcon, DownloadIcon, FileIcon, ImageIcon, MailIcon, MessageCircleIcon, SearchIcon, SmartphoneIcon } from 'lucide-react'
+import { BellIcon, CheckIcon, CopyIcon, DownloadIcon, FileIcon, ImageIcon, MailIcon, MessageCircleIcon, SendIcon, SmartphoneIcon } from 'lucide-react'
 import type * as React from 'react'
 import { Fragment, useState } from 'react'
 import { Link } from 'react-router'
@@ -6,27 +6,31 @@ import { Link } from 'react-router'
 import { ProviderLogo } from '@/components/messaging/ProviderLogo'
 import { LangText, MessageBadge, MessagingHeader, maskRecipient } from '@/components/messaging/shared'
 import { projectColor } from '@/components/ProjectAvatar'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError } from '@/components/layout/LoadError'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { SkeletonRows } from '@/components/ui/skeleton'
+import { Stat, Stats } from '@/components/ui/stats'
+import { ShowMore, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, errorMessage, type Message, type MessageDetail, type MessageStats, type WhatsappInbound } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { channelLabel as nameOf } from '@/lib/providers'
-import { useMessage, useMessageStats, useMessages, useMessaging, useRetryMessage } from '@/lib/queries'
+import { useMessage, useMessagePages, useMessageStats, useMessaging, useRetryMessage } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatBytes, formatClock } from '@/lib/utils'
+import { cn, formatBytes, formatClock, formatWhen } from '@/lib/utils'
 
-const FILTERS: { value: string; label: string; count: (s: MessageStats) => number }[] = [
-  { value: '', label: 'All', count: (s) => s.total },
-  { value: 'queued', label: 'Queued', count: (s) => s.queued },
+const STATUSES: { value: string; label: string; count: (s: MessageStats) => number }[] = [
+  { value: 'delivered', label: 'Delivered', count: (s) => s.delivered + s.read },
   { value: 'sent', label: 'Sent', count: (s) => s.sent },
-  { value: 'delivered', label: 'Delivered', count: (s) => s.delivered },
+  { value: 'queued', label: 'Waiting', count: (s) => s.queued },
   { value: 'failed', label: 'Failed', count: (s) => s.failed },
+  { value: 'received', label: 'Received', count: (s) => s.received },
 ]
 
 function channelLabel(m: Message) {
@@ -334,161 +338,173 @@ export function MessageLogTab() {
   const [channel, setChannel] = useState('')
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
+  const q = query.trim()
   const stats = useMessageStats(scoped)
-  const messages = useMessages(status, scoped)
+  const messages = useMessagePages({ status: status || undefined, channel: channel || undefined, q: q || undefined }, scoped)
   const providers = useMessaging(scoped ?? '')
   const kindOfProvider = (name?: string | null) => providers.data?.providers.find((p) => p.name === name)
-  const all = (messages.data ?? []).filter((m) => !scoped || m.project === scoped)
-  const q = query.trim().toLowerCase()
-  const list = all.filter(
-    (m) =>
-      (!channel || m.channel === channel) &&
-      (!q || [m.to, m.from, m.template ?? '', m.subject ?? '', m.preview].some((x) => x.toLowerCase().includes(q))),
-  )
-  const failed = all.filter((m) => m.status === 'failed').length
-  const waiting = all.filter((m) => m.status === 'queued').length
-  const reported = all.filter((m) => m.status === 'delivered' || m.status === 'read' || m.status === 'failed').length
-  const delivered = all.filter((m) => m.status === 'delivered' || m.status === 'read').length
-  const tiles = [
-    { label: 'Shown', value: all.length.toLocaleString(), note: status ? `${status} in the last 30 days` : 'In the last 30 days' },
-    { label: 'Delivered', value: reported ? `${((delivered / reported) * 100).toFixed(1)}%` : '–', note: 'Of those that report back' },
-    { label: 'Failed', value: failed.toLocaleString(), note: failed ? 'Retry one from its row' : 'None' },
-    { label: 'Waiting', value: waiting.toLocaleString(), note: waiting ? 'Queued for another try' : 'Nothing queued' },
-  ]
+  const list = messages.data?.pages.flat() ?? []
+  const s = stats.data
+  const filtered = !!(status || channel || q)
+  const none = messages.isSuccess && list.length === 0 && !filtered && !query
+  const arrived = s ? s.delivered + s.read : 0
+  const reported = s ? arrived + s.failed : 0
+  const num = (n?: number) => (n == null ? '—' : n.toLocaleString('en-GB'))
+  // Only a status alone has a count of its own; a search is as long as it turns out to be.
+  const total = !s || channel || q ? undefined : status ? STATUSES.find((x) => x.value === status)?.count(s) : s.total
 
   return (
     <div className="flex flex-col gap-6">
       <MessagingHeader
         title="Message log"
-        description={
-          scoped
-            ? 'Every email, SMS, WhatsApp and push message Floor queued or sent for this project, and the WhatsApp replies. Kept 30 days.'
-            : 'Every email, SMS, WhatsApp and push message Floor queued or sent for a product, and the WhatsApp replies. Kept 30 days.'
-        }
+        description={`Every email, SMS, WhatsApp and push message ${scoped ? 'this project' : 'a product'} sent, and the WhatsApp replies. Kept 30 days.`}
       />
 
-      {all.length || status ? (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border bg-card">
-          {tiles.map((t) => (
-            <div key={t.label} className="flex flex-col gap-1 border-divider px-5 py-4 [&:not(:last-child)]:border-r">
-              <span className="text-[12.5px] text-muted-foreground">{t.label}</span>
-              <span className="text-[22px] font-semibold text-heading tabular-nums">{t.value}</span>
-              <span className="text-[12.5px] text-faint">{t.note}</span>
-            </div>
-          ))}
-        </div>
+      {s?.total ? (
+        <Stats label="Message numbers, last 30 days">
+          <Stat label="Messages" value={num(s.total)} foot={`${num(s.sent_24h)} sent in the last 24 hours`} />
+          <Stat label="Delivered" value={reported ? ((arrived / reported) * 100).toFixed(1) : '—'} unit={reported ? '%' : undefined} foot="Of those that report back" />
+          <Stat label="Failed" value={num(s.failed)} foot={s.failed ? 'Retry one from its row' : 'None in 30 days'} footTone={s.failed ? 'danger' : 'muted'} />
+          <Stat label="Waiting" value={num(s.queued)} foot={s.queued ? 'Queued for another try' : 'Nothing queued'} footTone={s.queued ? 'warning' : 'muted'} />
+        </Stats>
       ) : null}
 
-      {messages.error ? <Alert tone="danger">{errorMessage(messages.error)}</Alert> : null}
-      <Card className="gap-0 overflow-hidden p-0" aria-label="Messages">
-        <div className="flex flex-wrap items-center gap-3 border-b border-divider px-5 py-3">
-          <div className="relative min-w-[200px] flex-1">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
-            <Input aria-label="Search messages" className="pl-9" placeholder="Search by address or template" value={query} onChange={(e) => setQuery(e.target.value)} />
+      {none ? (
+        <EmptyState
+          icon={SendIcon}
+          title="No messages yet"
+          action={
+            scoped && providers.data ? (
+              <Button variant={providers.data.providers.length ? 'secondary' : 'primary'} asChild>
+                <Link to={providers.data.providers.length ? paths.templates(scoped) : paths.providers(scoped)} className="no-underline">
+                  {providers.data.providers.length ? 'Send a test from a template' : 'Add a provider'}
+                </Link>
+              </Button>
+            ) : null
+          }
+        >
+          {scoped ? 'This project sends' : 'Products send'} them with <span className="font-mono text-[13px]">cx.notify</span>. Sign-in codes, invites, alerts and tests
+          show here too.
+        </EmptyState>
+      ) : (
+        <Card className="gap-0 overflow-hidden p-0" aria-label="Messages">
+          <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
+            <SearchInput aria-label="Search messages" placeholder="Address, template or subject" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Select
+              aria-label="Status"
+              pill
+              value={status}
+              onValueChange={(v) => {
+                setStatus(v)
+                setOpen(null)
+              }}
+              options={[
+                { value: '', label: 'Every status' },
+                ...STATUSES.map((f) => ({ value: f.value, label: s && f.count(s) ? `${f.label} · ${num(f.count(s))}` : f.label })),
+              ]}
+            />
+            <Select
+              aria-label="Channel"
+              pill
+              value={channel}
+              onValueChange={(v) => {
+                setChannel(v)
+                setOpen(null)
+              }}
+              options={[
+                { value: '', label: 'Every channel' },
+                { value: 'email', label: 'Email' },
+                { value: 'sms', label: 'SMS' },
+                { value: 'whatsapp', label: 'WhatsApp' },
+                { value: 'push', label: 'Push' },
+              ]}
+            />
           </div>
-          <ToggleGroup type="single" variant="segment" size="sm" value={status || 'all'} onValueChange={(v) => v && (setStatus(v === 'all' ? '' : v), setOpen(null))} aria-label="Status">
-            {FILTERS.map((f) => {
-              const n = stats.data && !scoped ? f.count(stats.data) : undefined
-              return (
-                <ToggleGroupItem key={f.value || 'all'} value={f.value || 'all'}>
-                  {f.label}
-                  {n !== undefined ? ` ${n.toLocaleString('en-US')}` : ''}
-                </ToggleGroupItem>
-              )
-            })}
-          </ToggleGroup>
-          <Select
-            aria-label="Channel"
-            className="w-[150px]"
-            value={channel}
-            onValueChange={setChannel}
-            options={[
-              { value: '', label: 'Every channel' },
-              { value: 'email', label: 'Email' },
-              { value: 'sms', label: 'SMS' },
-              { value: 'whatsapp', label: 'WhatsApp' },
-              { value: 'push', label: 'Push' },
-            ]}
-          />
-        </div>
-        {messages.isSuccess && list.length === 0 ? (
-          <p className="m-0 px-5 py-5 text-[13.5px] text-subtle">
-            {status || channel || q
-              ? 'No message matches in the last 30 days.'
-              : `No messages yet. ${scoped ? 'This project sends' : 'Products send'} with cx.notify or POST /v1/projects/${scoped ?? '<project>'}/messages; a template test shows here too.`}
-          </p>
-        ) : null}
-        {list.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-[14px]">
-              <thead>
-                <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-                  <th className="px-5 py-2.5 font-normal">Time</th>
-                  <th className="px-3 py-2.5 font-normal">Channel</th>
-                  <th className="px-3 py-2.5 font-normal">To</th>
-                  <th className="px-3 py-2.5 font-normal">Template</th>
-                  {scoped ? null : <th className="px-3 py-2.5 font-normal">Project</th>}
-                  <th className="px-3 py-2.5 font-normal">Through</th>
-                  <th className="px-5 py-2.5 font-normal">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((m) => {
-                  const Icon = CHANNEL_ICONS[m.channel]
-                  const isOpen = open === m.id
-                  const pv = kindOfProvider(m.provider)
-                  return (
-                    <Fragment key={m.id}>
-                      <tr
-                        aria-expanded={isOpen}
-                        onClick={() => setOpen(isOpen ? null : m.id)}
-                        className={cn('cursor-pointer border-b border-divider hover:bg-active', isOpen && 'bg-active')}
-                      >
-                        <td className="px-5 py-3 font-mono text-[13px] whitespace-nowrap text-ink tabular-nums">{formatClock(m.created_at)}</td>
-                        <td className="px-3 py-3 whitespace-nowrap">
-                          <span className="flex items-center gap-2 text-ink">
-                            <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                            {channelLabel(m)}
-                            {m.direction === 'in' ? <span className="text-[12px] text-faint">in</span> : null}
-                          </span>
-                        </td>
-                        <td className="max-w-[260px] truncate px-3 py-3 text-ink">{m.direction === 'in' ? maskRecipient(m.from) : maskRecipient(m.to)}</td>
-                        <td className="px-3 py-3 font-mono text-[13px] text-ink">{m.template ?? <span className="font-sans text-muted-foreground">{m.subject ?? 'No template'}</span>}</td>
-                        {scoped ? null : (
-                          <td className="px-3 py-3 font-mono" style={{ color: m.project ? projectColor(m.project) : undefined }}>
-                            {m.project ?? 'platform'}
-                          </td>
-                        )}
-                        <td className="px-3 py-3 whitespace-nowrap">
-                          <span className="flex items-center gap-2 text-ink">
-                            {pv ? <ProviderLogo kind={pv.kind} size="sm" host={String(pv.settings.host ?? '')} name={pv.name} /> : null}
-                            {m.provider ?? <span className="text-muted-foreground">{m.channel === 'email' ? 'Built-in email' : m.channel === 'push' ? 'Floor’s Expo' : '–'}</span>}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3">
-                          <MessageBadge status={m.status} />
-                        </td>
-                      </tr>
-                      {isOpen ? (
-                        <tr className="border-b border-divider bg-[color-mix(in_oklab,var(--primary)_4%,var(--card))]">
-                          <td colSpan={scoped ? 6 : 7} className="px-5 py-4">
-                            <MessageDetailPanel m={m} pin={() => setOpen(m.id)} />
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-        {list.length ? (
-          <div className="border-t border-divider px-5 py-2.5 text-[13px] text-faint">
-            {list.length.toLocaleString()} of {all.length.toLocaleString()}, newest first
-          </div>
-        ) : null}
-      </Card>
+          {messages.isLoadingError ? (
+            <LoadError error={messages.error} what="the messages" />
+          ) : messages.isPending ? (
+            <SkeletonRows rows={8} />
+          ) : list.length === 0 ? (
+            <p className="m-0 px-4 py-5 text-muted-foreground">No message matches in the last 30 days.</p>
+          ) : (
+            <>
+              <Table stackBelow={760} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Message</TableHead>
+                    <TableHead>Who</TableHead>
+                    {scoped ? null : <TableHead>Project</TableHead>}
+                    <TableHead>Through</TableHead>
+                    <TableHead>When</TableHead>
+                    <TableHead className="text-right">Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {list.map((m) => {
+                    const Icon = CHANNEL_ICONS[m.channel]
+                    const isOpen = open === m.id
+                    const pv = kindOfProvider(m.provider)
+                    const about = m.template ?? m.subject ?? (m.preview || channelLabel(m))
+                    return (
+                      <Fragment key={m.id}>
+                        <TableRow onClick={() => setOpen(isOpen ? null : m.id)} className={cn('cursor-pointer', isOpen && 'bg-active')}>
+                          <TableCell className="w-3/5 max-w-0">
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                              <button
+                                type="button"
+                                aria-expanded={isOpen}
+                                aria-label={`${channelLabel(m)}: ${about}`}
+                                className={cn('min-w-0 cursor-pointer truncate text-left text-heading', m.template && 'font-mono text-[13px]')}
+                              >
+                                {about}
+                              </button>
+                            </span>
+                          </TableCell>
+                          <TableCell className="w-2/5 max-w-0 truncate">
+                            {m.direction === 'in' ? <span className="text-muted-foreground">from </span> : null}
+                            {m.direction === 'in' ? m.from_name || maskRecipient(m.from) : maskRecipient(m.to)}
+                          </TableCell>
+                          {scoped ? null : (
+                            <TableCell className="font-mono" style={{ color: m.project ? projectColor(m.project) : undefined }}>
+                              {m.project ?? 'platform'}
+                            </TableCell>
+                          )}
+                          <TableCell data-minor className="whitespace-nowrap">
+                            <span className="flex items-center gap-2">
+                              {pv ? <ProviderLogo kind={pv.kind} size="sm" host={String(pv.settings.host ?? '')} name={pv.name} /> : null}
+                              {m.provider ?? <span className="text-muted-foreground">{m.channel === 'email' ? 'Built-in email' : m.channel === 'push' ? 'Floor’s Expo' : '—'}</span>}
+                            </span>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">{formatWhen(m.created_at)}</TableCell>
+                          <TableCell className="text-right">
+                            <MessageBadge status={m.status} />
+                          </TableCell>
+                        </TableRow>
+                        {isOpen ? (
+                          <TableRow className="bg-inner">
+                            <TableCell colSpan={scoped ? 5 : 6} className="py-4">
+                              <MessageDetailPanel m={m} pin={() => setOpen(m.id)} />
+                            </TableCell>
+                          </TableRow>
+                        ) : null}
+                      </Fragment>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+              {messages.hasNextPage ? (
+                <ShowMore
+                  shown={list.length}
+                  total={total !== undefined && total > list.length ? total : undefined}
+                  busy={messages.isFetchingNextPage}
+                  onMore={() => void messages.fetchNextPage()}
+                />
+              ) : null}
+            </>
+          )}
+        </Card>
+      )}
     </div>
   )
 }

@@ -1,8 +1,7 @@
 # Webhooks
 
 Floor tells a product's backend what happened by posting signed JSON to URLs the project
-registers. Device events, message status (`message.status`, see [messaging.md](messaging.md)) and
-alerts go out this way.
+registers: devices, rules, alerts and messages.
 
 ## Events
 
@@ -13,7 +12,10 @@ alerts go out this way.
 | `device.command` | A command was acked, failed or timed out | `command`: id, device, name, args, status, result, error, timestamps |
 | `release.paused` | A rollout paused itself: too many devices failed, or its file changed | `release`, `target`, `kind`, `version`, `installed`, `failed`, `total`, `reason` |
 | `release.completed` | A rollout reached its last device | same, `reason` null |
-| `message.status` | An email, SMS, WhatsApp or push was sent, delivered, read or failed | [messaging.md](messaging.md) |
+| `rule.fired`, `rule.cleared` | One of the project's rules started or stopped holding (a rule's webhook step can name its own event instead) | `rule`, `device`, `value`, `title`, `since` (unix seconds), `severity` |
+| `alert.fired`, `alert.resolved` | An alert opened or closed | `id`, `rule`, `severity`, `summary`, `labels`, `value` |
+| `message.received` | A reply came in on WhatsApp | see [messaging.md](messaging.md) |
+| `message.status` | An email, SMS, WhatsApp or push was sent, delivered, read or failed | see [messaging.md](messaging.md) |
 | `webhook.test` | Sent from the console or `floor webhooks test`, to that endpoint only | `message`, `sent_by` |
 
 An endpoint's filter lists event types or prefixes (`device.*`); an empty filter, or `*`, takes
@@ -113,7 +115,7 @@ HTTP, for an operator or the project's own backend (service token):
 | `GET/PATCH/DELETE /v1/projects/{slug}/webhooks/{id}` | read, change (`url`, `description`, `events`, `enabled`), delete |
 | `POST /v1/projects/{slug}/webhooks/{id}/secret` | rotate; the old secret stops working at once |
 | `POST /v1/projects/{slug}/webhooks/{id}/test` | queue a `webhook.test` |
-| `GET /v1/projects/{slug}/webhook-deliveries?status=&limit=` | the log, newest first |
+| `GET /v1/projects/{slug}/webhook-deliveries?status=&endpoint=&before=&limit=` | the log, newest first; `before` is the last delivery of the page before |
 | `GET /v1/projects/{slug}/webhook-deliveries/{id}` | one delivery with its body and last response |
 | `POST /v1/projects/{slug}/webhook-deliveries/{id}/redeliver` | queue again |
 | `POST /v1/projects/{slug}/webhook-deliveries/redeliver-failed` | queue every failed delivery again |

@@ -481,6 +481,13 @@ async fn passwords_codes_resets_and_invites(db: PgPool) {
     let (status, list) = t.admin(Method::GET, "/users?q=example", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["users"].as_array().unwrap().len(), 3);
+    assert_eq!(list["total"], json!(3));
+    // A page counts everyone it matches, not only who is on it.
+    let (_, page) = t
+        .admin(Method::GET, "/users?q=example&limit=1", Value::Null)
+        .await;
+    assert_eq!(page["users"].as_array().unwrap().len(), 1);
+    assert_eq!(page["total"], json!(3));
     let (_, stats) = t.admin(Method::GET, "/stats", Value::Null).await;
     assert_eq!(stats["users"], json!(3));
     assert!(stats["failed_today"].as_i64().unwrap() >= 5);

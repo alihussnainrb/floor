@@ -1,6 +1,6 @@
 //! A project's users: who they are, how they're found, and what an admin can change.
 
-use floor::api::{AuthStats, AuthUser, AuthUserStatus, AuthUsers};
+use floor::api::{AuthStats, AuthUser, AuthUserOrg, AuthUserStatus, AuthUsers};
 use floor_core::{Error, Result};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -89,6 +89,7 @@ impl Row {
             public_metadata: self.public_metadata.0.clone(),
             unsafe_metadata: self.unsafe_metadata.0.clone(),
             private_metadata: None,
+            orgs: Vec::new(),
         }
     }
 }
@@ -318,24 +319,53 @@ pub async fn list(
         )
     });
     let limit = limit.clamp(1, 200);
+    const MATCHES: &str = "project_id = $1
+            AND ($2::text IS NULL OR status = $2)
+            AND ($3::text IS NULL OR name ILIKE $3 OR email ILIKE $3 OR username ILIKE $3 OR phone ILIKE $3)";
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM auth.users WHERE {MATCHES}"
+    )))
+    .bind(project)
+    .bind(status)
+    .bind(&like)
+    .fetch_one(db)
+    .await?;
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM auth.users
-          WHERE project_id = $1
-            AND ($2::text IS NULL OR status = $2)
-            AND ($3::text IS NULL OR name ILIKE $3 OR email ILIKE $3 OR username ILIKE $3 OR phone ILIKE $3)
+          WHERE {MATCHES}
             AND ($4::uuid IS NULL OR id < $4)
           ORDER BY id DESC LIMIT $5"
     )))
     .bind(project)
     .bind(status)
-    .bind(like)
+    .bind(&like)
     .bind(before)
     .bind(limit + 1)
     .fetch_all(db)
     .await?;
     let more = rows.len() as i64 > limit;
-    let users: Vec<AuthUser> = rows.iter().take(limit as usize).map(Row::full).collect();
+    let mut users: Vec<AuthUser> = rows.iter().take(limit as usize).map(Row::full).collect();
+    let ids: Vec<Uuid> = users.iter().map(|u| u.id).collect();
+    let orgs: Vec<(Uuid, Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT m.user_id, o.id, o.slug, o.name, m.role
+           FROM auth.memberships m JOIN auth.orgs o ON o.id = m.org_id
+          WHERE m.user_id = ANY($1) ORDER BY m.created_at",
+    )
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+    for (user, id, slug, name, role) in orgs {
+        if let Some(u) = users.iter_mut().find(|u| u.id == user) {
+            u.orgs.push(AuthUserOrg {
+                id,
+                slug,
+                name,
+                role,
+            });
+        }
+    }
     Ok(AuthUsers {
+        total,
         next: more
             .then(|| users.last().map(|u| u.id.to_string()))
             .flatten(),

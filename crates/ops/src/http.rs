@@ -184,14 +184,18 @@ async fn project_log_hits(
     Ok(Json(logs::hits(&s, &q).await?))
 }
 
-/// The alerts whose series carry this project, and Floor's rules (read-only here). Who the ops
-/// messages go to is Floor's, so it's left out.
+/// The alerts whose series carry this project, and the rules that can open one about it
+/// (read-only here). The built-in rules that watch the server itself (its disk, its backups)
+/// are Floor's own business, and so is who the ops messages go to: both are left out.
 async fn project_alerts(
     State(s): State<OpsState>,
     Path(slug): Path<String>,
 ) -> Result<Json<AlertsOverview>> {
     floor_core::projects::id_for_slug(&s.db, &slug).await?;
     let mut o = alerts::overview(&s, Some(&slug)).await?;
+    // Floor's own rules that aren't about a project say nothing here.
+    o.rules
+        .retain(|r| !r.builtin || r.summary.contains("{{project}}"));
     o.recipients.clear();
     o.notify_project = None;
     Ok(Json(o))

@@ -18,7 +18,8 @@ function TabsList({
   return (
     <TabsListPrimitive
       className={cn(
-        'inline-flex w-fit items-center justify-center gap-1 text-muted-foreground',
+        // Too many for the width slide sideways; the padding leaves room for a focus ring.
+        '-m-1 inline-flex w-fit max-w-[calc(100%+0.5rem)] items-center justify-start gap-1 overflow-x-auto p-1 text-muted-foreground [scrollbar-width:none]',
         className,
       )}
       {...props}

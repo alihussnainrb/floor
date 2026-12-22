@@ -1,20 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { LayersIcon, MaximizeIcon, MinusIcon, PlusIcon, SearchIcon, Undo2Icon, XIcon } from 'lucide-react'
+import { LayersIcon, MapPinOffIcon, MaximizeIcon, MinusIcon, PlusIcon, SearchIcon, Undo2Icon, XIcon } from 'lucide-react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { useConfirm } from '@/components/Confirm'
+import { site } from '@/components/devices/shared'
 import { secs } from '@/components/devices/typeText'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { type Draft, FleetMapCanvas } from '@/components/map/FleetMapCanvas'
 import {
   basemapCredit,
   bounds,
-  COLOURS,
   compass,
   distance,
+  DOTS,
   fenceRing,
   formatArea,
   formatDistance,
@@ -50,7 +52,9 @@ import {
 } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatDuration, secondsSince } from '@/lib/utils'
+import { useDevices } from '@/lib/queries'
+import { useTheme } from '@/lib/theme'
+import { cn, formatAgo, formatDuration, listed, plural, secondsSince } from '@/lib/utils'
 
 type Show = 'all' | 'needs' | 'moving' | 'parked'
 type TrailHours = '0' | '1' | '2' | '24'
@@ -67,7 +71,7 @@ interface Editing {
 
 const FLOAT = 'border border-border bg-popover/95 shadow-float backdrop-blur-sm'
 const MAP_BUTTON =
-  'flex size-[34px] cursor-pointer items-center justify-center rounded-[12px] border border-border bg-popover/90 text-heading hover:bg-popover focus-visible:outline-2 focus-visible:outline-ring'
+  'flex size-9 cursor-pointer items-center justify-center text-subtle hover:bg-active hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
 
 /** The floating card's lists stop short of the bottom of the map, then scroll. */
 const LIST_HEIGHT = '[&>[data-slot=scroll-area-viewport]]:max-h-[max(330px,calc(100dvh-440px))]'
@@ -79,18 +83,14 @@ function ago(iso: string) {
   return s < 5 ? 'just now' : `${formatDuration(s)} ago`
 }
 
-function plural(n: number, one: string, many = `${one}s`) {
-  return `${n} ${n === 1 ? one : many}`
-}
-
 /** What a geofence rule waits for, in a word or two. */
 function ruleWhen(r: GeofenceRule) {
   if (!r.for_secs) return r.inside ? 'Arrives' : 'Leaves'
   return r.inside ? `Stays ${secs(r.for_secs)}` : `Away ${secs(r.for_secs)}`
 }
 
-function Dot({ colour, square }: { colour: string; square?: boolean }) {
-  return <span aria-hidden="true" className={cn('size-2 shrink-0', square ? 'rounded-[2px]' : 'rounded-full')} style={{ background: colour }} />
+function Dot({ colour }: { colour: string }) {
+  return <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: colour }} />
 }
 
 const STATUS_LABEL = { alerting: 'Alerting', online: 'Online', offline: 'Offline' } as const
@@ -106,7 +106,7 @@ export function FleetMap() {
 
   const mapRef = useRef<MapLibreMap | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const [mapError, setMapError] = useState<string | null>(null)
+  const [mapError, setMapError] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [selectedFence, setSelectedFence] = useState<string | null>(params.get('geofence'))
   const [show, setShow] = useState<Show>('all')
@@ -121,7 +121,9 @@ export function FleetMap() {
 
   const map = data.data
   const settings = map?.settings
-  const dark = (theme ?? (settings?.theme === 'dark' ? 'dark' : 'light')) === 'dark'
+  // `auto` follows the console's own theme.
+  const look = useTheme()
+  const dark = (theme ?? (settings && settings.theme !== 'auto' ? settings.theme : look)) === 'dark'
   const url = settings ? styleUrl(settings, dark) : null
 
   const devices = useMemo(() => map?.devices ?? [], [map])
@@ -167,7 +169,7 @@ export function FleetMap() {
     ]
     const b = bounds(pts)
     if (!b) return
-    m.fitBounds(b, { padding: { top: 80, bottom: 60, left: 340, right: 70 }, maxZoom: 15, animate })
+    m.fitBounds(b, { padding: room(m), maxZoom: 15, animate })
   }
   useEffect(() => {
     const m = mapRef.current
@@ -195,7 +197,7 @@ export function FleetMap() {
     setSelectedFence(f.name)
     setSelected(null)
     const b = bounds(fenceRing(f.shape, f.points, f.radius_m))
-    if (b) mapRef.current?.fitBounds(b, { padding: { top: 100, bottom: 80, left: 360, right: 80 }, maxZoom: 16 })
+    if (b) mapRef.current?.fitBounds(b, { padding: room(mapRef.current), maxZoom: 16 })
   }
   const selectFence = (name: string | null) => {
     setSelectedFence(name)
@@ -230,81 +232,46 @@ export function FleetMap() {
     )
     if (f) {
       const b = bounds(fenceRing(f.shape, f.points, f.radius_m))
-      if (b) mapRef.current?.fitBounds(b, { padding: { top: 80, bottom: 60, left: 80, right: 440 }, maxZoom: 17 })
+      if (b) mapRef.current?.fitBounds(b, { padding: 60, maxZoom: 17 })
     }
   }
   const changeDraft = (d: Draft) => setEditing((e) => (e ? { ...e, draft: d, history: [...e.history, e.draft].slice(-50) } : e))
 
-  // Placed devices by how they got there, for the header.
-  const reported = devices.filter((d) => d.source === 'reported').length
-  const placedByHand = devices.length - reported
-  const total = types.reduce((s, t) => s + t.devices, 0)
-  const unplaced = total - devices.length
-  const title = !map
-    ? 'Map'
-    : needs.length
-      ? `${plural(needs.length, 'device')} need${needs.length === 1 ? 's' : ''} you`
-      : devices.length
-        ? `All ${plural(devices.length, 'device')} on the map are fine`
-        : 'Map'
-  const description = map
-    ? [
-        `${plural(total, 'device')}`,
-        reported ? `${reported} report their position` : null,
-        placedByHand ? `${placedByHand} set by hand` : null,
-        unplaced ? `${unplaced} without one` : null,
-      ]
-        .filter(Boolean)
-        .join(', ')
-        .replace(/, /, ': ') + '.'
-    : 'Where your devices are, live, and the geofences that run rules.'
+  // What each one is about: when it was last heard from and where it stands, from the device list.
+  const list = useDevices(true, slug)
+  const known = useMemo(() => new Map((list.data ?? []).map((d) => [d.id, { seen: d.last_seen_at, site: site(d) }])), [list.data])
+  const pickMany = (ds: MapDevice[]) => {
+    if (ds.length === 1) return pick(ds[0])
+    setSelected(null)
+    setSelectedFence(null)
+    setShow('needs')
+    const b = bounds(ds.map((d) => [d.lon, d.lat] as LngLat))
+    if (b) mapRef.current?.fitBounds(b, { padding: room(mapRef.current), maxZoom: 16 })
+  }
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       {editing ? (
-      <div className="border-b border-divider px-6 py-4">
-      <PageHeader
-        title={editing ? (editing.name ? `Editing ${fences.find((f) => f.name === editing.name)?.title ?? editing.name}` : 'New geofence') : title}
-        description={
-          <>
-            {editing ? (
-              'Changes apply to new positions. Devices already inside are checked again when you save.'
-            ) : (
-              <>
-                {description} {data.dataUpdatedAt ? <UpdatedAgo at={data.dataUpdatedAt} /> : null}
-              </>
-            )}
-          </>
-        }
-        actions={
-          editing ? null : (
-            <>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setCardTab('fences')
-                  setShowFences(true)
-                }}
-              >
-                Geofences · {fences.length}
-              </Button>
-              <Button onClick={() => startEdit(null)} disabled={!map}>
-                Add a geofence
-              </Button>
-            </>
-          )
-        }
-      />
-      </div>
+        <div className="border-b border-divider px-4 py-4 sm:px-6">
+          <PageHeader
+            title={editing.name ? `Editing ${fences.find((f) => f.name === editing.name)?.title ?? editing.name}` : 'New geofence'}
+            description="Changes apply to new positions. Devices already inside are checked again when you save."
+          />
+        </div>
       ) : null}
 
-      {data.error ? <div className="absolute inset-x-3 top-16 z-20"><Alert tone="danger">{errorMessage(data.error)}</Alert></div> : null}
+      {data.isLoadingError ? (
+        <div className={cn('absolute top-1/2 left-1/2 z-20 w-[min(440px,calc(100%-24px))] -translate-1/2 rounded-xl', FLOAT)}>
+          <LoadError error={data.error} what="the map" />
+        </div>
+      ) : null}
 
       <div className={cn('relative flex min-h-0 flex-1 flex-col', editing && 'overflow-auto')}>
         <div className={cn('relative min-h-[420px] flex-1 overflow-hidden bg-inner', editing && 'min-h-[55%] flex-none basis-[55%]')}>
           {url ? (
             <FleetMapCanvas
               styleUrl={url}
+              dark={dark}
               devices={editing ? [] : visible}
               fences={showFences || editing ? fences : []}
               group={group}
@@ -323,12 +290,15 @@ export function FleetMap() {
             />
           ) : null}
 
-          {mapError ? (
-            <div className="absolute inset-x-3 bottom-14 z-10 md:left-auto md:w-[380px]">
-              <Alert tone="warning">
-                The basemap didn’t load: {mapError}. Devices and geofences still show.{' '}
-                <Link to={paths.projectSettings(slug)}>Check the map in Settings</Link>
-              </Alert>
+          {mapError && !editing && !device && !fence ? (
+            <div className={cn('absolute bottom-[76px] left-1/2 z-10 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2 rounded-full px-3.5 py-2 text-[13px] text-muted-foreground md:bottom-3', FLOAT)} role="status">
+              <MapPinOffIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />
+              <span>
+                No streets: the basemap didn’t answer.{' '}
+                <Link to={paths.projectSettings(slug)} className="text-foreground underline decoration-input underline-offset-3">
+                  Change it
+                </Link>
+              </span>
             </div>
           ) : null}
 
@@ -346,36 +316,17 @@ export function FleetMap() {
               onClose={() => changeDraft({ ...editing.draft, closed: true })}
             />
           ) : (
-            <TopBar devices={devices} needs={needs.length} show={show} onShow={setShow} onPick={pick} />
+            <TopBar ready={!!map} devices={devices} needs={needs.length} show={show} onShow={setShow} onPick={pick} known={known} />
           )}
 
-          {editing ? null : (
-            <div className="absolute top-3 right-14 z-10 hidden gap-1.5 md:flex">
-              <Button
-                size="sm"
-                variant="secondary"
-                className="shadow-sm"
-                onClick={() => {
-                  setCardTab('fences')
-                  setShowFences(true)
-                }}
-              >
-                Geofences · {fences.length}
-              </Button>
-              <Button size="sm" className="shadow-sm" onClick={() => startEdit(null)} disabled={!map}>
-                <PlusIcon />
-                Add a geofence
-              </Button>
-            </div>
-          )}
-
-          {!editing ? (
-            <div className={cn('absolute right-3 bottom-3 z-10 hidden rounded-lg px-3 py-2 md:block', FLOAT)}>
+          {!editing && !device && !fence && devices.length ? (
+            <div className={cn('absolute right-3 bottom-3 z-10 hidden rounded-full px-3.5 py-2 md:block', FLOAT)}>
               <Legend devices={visible} updated={data.dataUpdatedAt} />
             </div>
           ) : null}
 
-          <div className="absolute top-3 right-3 z-10 flex flex-col gap-1">
+          <div className="absolute top-3 right-3 z-10 flex flex-col gap-2">
+            <div className={cn('flex flex-col overflow-hidden rounded-xl', FLOAT)}>
             <button type="button" aria-label="Zoom in" className={MAP_BUTTON} onClick={() => mapRef.current?.zoomIn()}>
               <PlusIcon className="size-4" aria-hidden="true" />
             </button>
@@ -385,6 +336,7 @@ export function FleetMap() {
             <button type="button" aria-label="Fit all devices" className={MAP_BUTTON} onClick={() => fitAll(true)}>
               <MaximizeIcon className="size-4" aria-hidden="true" />
             </button>
+            </div>
             {editing || !map ? null : (
               <Layers
                 map={map}
@@ -413,13 +365,15 @@ export function FleetMap() {
 
           {!editing && map && devices.length ? (
             <FloatingCard
+              aside={!!device || !!fence}
               tab={cardTab}
               onTab={setCardTab}
               needs={needs}
               fences={fences}
               selectedFence={selectedFence}
               slug={slug}
-              onPick={pick}
+              known={known}
+              onPick={pickMany}
               onPickFence={pickFence}
               onDraw={() => startEdit(null)}
             />
@@ -431,6 +385,7 @@ export function FleetMap() {
             <DeviceCard
               slug={slug}
               device={device}
+              seen={known.get(device.id)?.seen ?? null}
               typeName={typeName.get(device.kind) ?? device.kind}
               fences={fences}
               settings={map?.settings}
@@ -477,6 +432,40 @@ export function FleetMap() {
   )
 }
 
+/** When each device was last heard from, and the site it stands at. */
+type Known = Map<string, { seen: string | null | undefined; site: string | null }>
+
+/** What needs someone: each alerting device, then the quiet ones a site at a time. */
+function needsRows(needs: MapDevice[], known: Known) {
+  const rows: { key: string; status: 'alerting' | 'offline'; text: string; sub: string; at?: string | null; devices: MapDevice[] }[] = []
+  for (const d of needs.filter((x) => x.alerting)) {
+    rows.push({ key: d.id, status: 'alerting', text: d.alerts[0] ?? `${d.name || d.hardware_id} is alerting`, sub: known.get(d.id)?.site ?? d.hardware_id, devices: [d] })
+  }
+  const quiet = new Map<string, MapDevice[]>()
+  for (const d of needs.filter((x) => !x.alerting)) {
+    const at = known.get(d.id)?.site ?? ''
+    quiet.set(at, [...(quiet.get(at) ?? []), d])
+  }
+  for (const [where, ds] of [...quiet].sort((a, b) => b[1].length - a[1].length)) {
+    const seen = ds.map((d) => known.get(d.id)?.seen).filter((x): x is string => !!x).sort().at(-1)
+    const names = ds.map((d) => d.name || d.hardware_id)
+    rows.push({
+      key: `quiet ${where}`,
+      status: 'offline',
+      text: ds.length === 1 ? `${names[0]} is offline` : `${ds.length} offline${where ? ` in ${where}` : ''}`,
+      sub: ds.length === 1 ? where || 'No site set' : listed(names),
+      at: seen,
+      devices: ds,
+    })
+  }
+  return rows
+}
+
+/** What the floating parts cover, so a fit lands in the open middle of the map. */
+function room(m: MapLibreMap) {
+  return m.getContainer().clientWidth < 720 ? { top: 120, bottom: 90, left: 28, right: 64 } : { top: 80, bottom: 70, left: 350, right: 80 }
+}
+
 function trailLength(points: LngLat[]) {
   let m = 0
   for (let i = 1; i < points.length; i++) m += distance(points[i - 1], points[i])
@@ -494,22 +483,31 @@ function UpdatedAgo({ at }: { at: number }) {
 }
 
 function TopBar({
+  ready,
   devices,
   needs,
   show,
   onShow,
   onPick,
+  known,
 }: {
   devices: MapDevice[]
   needs: number
   show: Show
   onShow: (s: Show) => void
   onPick: (d: MapDevice) => void
+  known: Known
+  /** False until the devices are here, so the counts don't say none. */
+  ready: boolean
 }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const needle = q.trim().toLowerCase()
-  const found = needle ? devices.filter((d) => d.name.toLowerCase().includes(needle) || d.hardware_id.toLowerCase().includes(needle)).slice(0, 6) : []
+  const found = needle
+    ? devices.filter((d) => [d.name, d.hardware_id, known.get(d.id)?.site ?? ''].some((x) => x.toLowerCase().includes(needle))).slice(0, 6)
+    : []
+  // Only a fleet that reports where it is can move.
+  const roams = devices.some((d) => d.source === 'reported')
   const moving = devices.filter(isMoving).length
   const choose = (d: MapDevice) => {
     onPick(d)
@@ -517,7 +515,7 @@ function TopBar({
     setOpen(false)
   }
   return (
-    <div className="absolute top-3 right-[60px] left-3 z-10 flex flex-wrap items-center gap-2">
+    <div className="pointer-events-none absolute top-3 right-[60px] left-3 z-10 flex flex-wrap items-center gap-2 *:pointer-events-auto">
       <Popover
         open={open && !!needle}
         onOpenChange={(next, details) => {
@@ -528,8 +526,8 @@ function TopBar({
           setOpen(next)
         }}
       >
-        <PopoverAnchor className="relative min-w-0 flex-[0_1_320px]">
-          <label className="flex h-10 items-center gap-2 rounded-full bg-popover/95 px-3.5 shadow-[0_0_0_1px_var(--border)]">
+        <PopoverAnchor className="relative min-w-0 flex-[1_1_100%] md:flex-[0_1_310px]">
+          <label className={cn('flex h-10 items-center gap-2 rounded-full px-3.5', FLOAT)}>
             <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="sr-only">Find a device</span>
             <input
@@ -558,8 +556,9 @@ function TopBar({
                 onClick={() => choose(d)}
                 className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left hover:bg-muted"
               >
-                <Dot colour={COLOURS[statusOf(d)]} square={d.source === 'set'} />
-                <span className="min-w-0 flex-1 truncate font-mono text-[13.5px]">{d.name || d.hardware_id}</span>
+                <Dot colour={DOTS[statusOf(d)]} />
+                <span className="min-w-0 flex-1 truncate text-[13.5px] text-heading">{d.name || d.hardware_id}</span>
+                <span className="max-w-[45%] shrink-0 truncate text-[12.5px] text-muted-foreground">{known.get(d.id)?.site}</span>
               </button>
             ))
           ) : (
@@ -567,7 +566,7 @@ function TopBar({
           )}
         </PopoverContent>
       </Popover>
-      <div className="rounded-full bg-popover/95 shadow-[0_0_0_1px_var(--border)]">
+      <div className={cn('max-w-full overflow-x-auto rounded-full [scrollbar-width:none]', FLOAT)}>
         <ToggleGroup
           type="single"
           variant="segment"
@@ -578,10 +577,10 @@ function TopBar({
             if (v) onShow(v as Show)
           }}
         >
-          <ToggleGroupItem value="all">{`All ${devices.length}`}</ToggleGroupItem>
-          <ToggleGroupItem value="needs">{`Needs you ${needs}`}</ToggleGroupItem>
-          <ToggleGroupItem value="moving">{`Moving ${moving}`}</ToggleGroupItem>
-          <ToggleGroupItem value="parked">{`Still ${devices.length - moving}`}</ToggleGroupItem>
+          <ToggleGroupItem value="all">{ready ? `All ${devices.length}` : 'All'}</ToggleGroupItem>
+          <ToggleGroupItem value="needs">{ready ? `Needs you ${needs}` : 'Needs you'}</ToggleGroupItem>
+          {roams ? <ToggleGroupItem value="moving">{`Moving ${moving}`}</ToggleGroupItem> : null}
+          {roams ? <ToggleGroupItem value="parked">{`Still ${devices.length - moving}`}</ToggleGroupItem> : null}
         </ToggleGroup>
       </div>
     </div>
@@ -632,7 +631,7 @@ function Layers({
     <Popover>
       <PopoverTrigger
         aria-label="Map layers"
-        className={cn(MAP_BUTTON, 'mt-1.5 data-open:border-heading data-open:bg-card')}
+        className={cn(MAP_BUTTON, FLOAT, 'rounded-xl data-open:text-ink')}
       >
         <LayersIcon className="size-4" aria-hidden="true" />
       </PopoverTrigger>
@@ -695,9 +694,11 @@ function Layers({
 }
 
 function FloatingCard({
+  aside,
   tab,
   onTab,
   needs,
+  known,
   fences,
   selectedFence,
   slug,
@@ -705,43 +706,56 @@ function FloatingCard({
   onPickFence,
   onDraw,
 }: {
+  /** Something is picked: on a phone its own card takes this one's place. */
+  aside: boolean
   tab: 'needs' | 'fences'
   onTab: (t: 'needs' | 'fences') => void
   needs: MapDevice[]
+  known: Known
   fences: Geofence[]
   selectedFence: string | null
   slug: string
-  onPick: (d: MapDevice) => void
+  onPick: (ds: MapDevice[]) => void
   onPickFence: (f: Geofence) => void
   onDraw: () => void
 }) {
+  // On a phone the card sits folded at the foot of the map: a tap on either tab opens it.
+  const [open, setOpen] = useState(false)
   return (
     <Tabs
       value={tab}
       onValueChange={(v) => onTab(v as 'needs' | 'fences')}
-      className={cn('absolute top-16 left-3 z-10 hidden w-[310px] gap-1.5 rounded-xl p-2 md:flex', FLOAT)}
+      className={cn('absolute z-10 gap-1.5 rounded-xl p-2 max-md:inset-x-3 max-md:bottom-3 md:top-16 md:left-3 md:w-[310px]', aside && 'max-md:hidden', !open && 'max-md:[&>:not([role=tablist])]:hidden', FLOAT)}
     >
-      <TabsList className="w-full">
+      <TabsList
+        className="w-full"
+        onClick={(e) => {
+          const t = (e.target as HTMLElement).closest('[role=tab]')
+          if (t) setOpen(!(open && t.getAttribute('aria-selected') === 'true'))
+        }}
+      >
         <TabsTrigger value="needs">Needs you {needs.length}</TabsTrigger>
         <TabsTrigger value="fences">Geofences {fences.length}</TabsTrigger>
       </TabsList>
       <TabsContent value="needs">
         <ScrollArea className={LIST_HEIGHT}>
           {needs.length ? (
-            needs.slice(0, 30).map((d) => (
+            needsRows(needs, known).map((n) => (
               <button
-                key={d.id}
+                key={n.key}
                 type="button"
-                onClick={() => onPick(d)}
+                onClick={() => {
+                  setOpen(false)
+                  onPick(n.devices)
+                }}
                 className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-2 text-left hover:bg-muted"
               >
-                <Dot colour={COLOURS[statusOf(d)]} square={d.source === 'set'} />
+                <Dot colour={DOTS[n.status]} />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-mono text-[13.5px] text-heading">{d.name || d.hardware_id}</span>
-                  <span className="truncate text-[12.5px] text-muted-foreground">
-                    {d.alerting ? d.alerts.join(' · ') || 'Alerting' : `Quiet since ${ago(d.ts)}`}
-                  </span>
+                  <span className="truncate text-[13.5px] text-heading">{n.text}</span>
+                  <span className="truncate text-[12.5px] text-muted-foreground">{n.sub}</span>
                 </span>
+                {n.at ? <span className="shrink-0 text-[12.5px] text-muted-foreground">{formatAgo(n.at, true)}</span> : null}
               </button>
             ))
           ) : (
@@ -756,7 +770,10 @@ function FloatingCard({
               <button
                 key={f.name}
                 type="button"
-                onClick={() => onPickFence(f)}
+                onClick={() => {
+                  setOpen(false)
+                  onPickFence(f)
+                }}
                 aria-current={f.name === selectedFence}
                 className={cn(
                   'flex w-full cursor-pointer flex-col gap-0.5 rounded-[12px] px-2.5 py-2 text-left hover:bg-muted',
@@ -788,7 +805,8 @@ function FloatingCard({
         ) : (
           <>
             <span className="text-[12.5px] text-muted-foreground">Crossings run rules</span>
-            <Button size="sm" onClick={onDraw}>
+            <Button size="sm" variant="secondary" onClick={onDraw}>
+              <PlusIcon aria-hidden="true" />
               Draw a geofence
             </Button>
           </>
@@ -810,6 +828,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function DeviceCard({
   slug,
   device: d,
+  seen,
   typeName,
   fences,
   settings,
@@ -820,6 +839,8 @@ function DeviceCard({
 }: {
   slug: string
   device: MapDevice
+  /** When it was last heard from, if ever. */
+  seen: string | null
   typeName: string
   fences: Geofence[]
   settings?: MapSettings
@@ -834,7 +855,7 @@ function DeviceCard({
   return (
     <section
       aria-labelledby="map-device"
-      className={cn('absolute right-3 bottom-8 left-3 z-10 flex flex-col gap-2 rounded-xl p-[18px] md:left-auto md:w-[360px]', FLOAT)}
+      className={cn('absolute right-3 bottom-3 left-3 z-10 flex flex-col gap-2 rounded-xl p-[18px] md:left-auto md:w-[360px]', FLOAT)}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-2">
@@ -853,12 +874,13 @@ function DeviceCard({
       <h2 id="map-device" className="m-0 font-mono text-[16px] font-medium text-heading">
         {d.name || d.hardware_id}
       </h2>
-      {d.alerts.length ? <p className="m-0 text-[14px] text-muted-foreground">{d.alerts.join(' · ')}</p> : null}
+      {d.alerts.length ? <p className="m-0 text-[14px] text-warning">{d.alerts.join(' · ')}</p> : null}
       <div>
         <Row label="Position">
           <span className="font-mono text-[13px]">{formatLatLon(d.lat, d.lon)}</span>
           {d.source === 'set' ? ' · set by hand' : d.accuracy_m != null ? ` · ±${Math.round(d.accuracy_m)} m` : ''}
         </Row>
+        <Row label="Heard from">{seen ? formatAgo(seen) : 'Never'}</Row>
         <Row label={d.source === 'set' ? 'Placed' : 'Last fix'}>
           {ago(d.ts)}
           {d.source === 'reported' && d.speed_kmh != null
@@ -909,7 +931,7 @@ function FenceCard({
   return (
     <section
       aria-labelledby="map-fence"
-      className={cn('absolute right-3 bottom-8 left-3 z-10 flex flex-col gap-2 rounded-xl p-[18px] md:left-auto md:w-[360px]', FLOAT)}
+      className={cn('absolute right-3 bottom-3 left-3 z-10 flex flex-col gap-2 rounded-xl p-[18px] md:left-auto md:w-[360px]', FLOAT)}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] text-muted-foreground">
@@ -1275,22 +1297,14 @@ function Legend({ devices, updated }: { devices: MapDevice[]; updated?: number }
   const count = (st: ReturnType<typeof statusOf>) => devices.filter((d) => statusOf(d) === st).length
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-muted-foreground">
-      <span className="flex items-center gap-1.5">
-        <Dot colour={COLOURS.online} />
-        Online {count('online')}
-      </span>
-      <span className="flex items-center gap-1.5">
-        <Dot colour={COLOURS.alerting} />
-        Alerting {count('alerting')}
-      </span>
-      <span className="flex items-center gap-1.5">
-        <Dot colour={COLOURS.offline} />
-        Offline {count('offline')}
-      </span>
-      <span className="flex items-center gap-1.5">
-        <Dot colour={COLOURS.ink} square />
-        Set by hand
-      </span>
+      {(['online', 'alerting', 'offline'] as const).map((st) =>
+        count(st) ? (
+          <span key={st} className="flex items-center gap-1.5">
+            <Dot colour={DOTS[st]} />
+            {STATUS_LABEL[st]} {count(st)}
+          </span>
+        ) : null,
+      )}
       {updated ? (
         <span className="text-faint">
           <UpdatedAgo at={updated} />

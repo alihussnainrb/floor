@@ -82,10 +82,11 @@ import { ReleaseRollout } from '@/pages/releases/ReleaseRollout'
 import { ReleasesList } from '@/pages/releases/ReleasesList'
 import { AuditTab } from '@/pages/settings/AuditTab'
 import { PlatformTab } from '@/pages/settings/PlatformTab'
-import { SignInTab } from '@/pages/settings/SignInTab'
+import { SignInPage } from '@/pages/settings/SignInTab'
 import { TokensPage } from '@/pages/settings/TokensTab'
-import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
-import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
+import { WebhookPage } from '@/pages/webhooks/WebhookPage'
+import { Webhooks } from '@/pages/webhooks/Webhooks'
+import { Starting, Unreachable } from '@/pages/Starting'
 import { Welcome } from '@/pages/Welcome'
 
 
@@ -107,12 +108,13 @@ function SignedIn({ children }: { children: React.ReactNode }) {
   const { token } = useAuth()
   const me = useMe()
   const location = useLocation()
-  if (me.isPending) return null
+  if (me.isPending) return <Starting />
   // A suspended team's people are refused everything, their own account included.
   if (me.error instanceof ApiError && me.error.status === 403) {
     if (token?.startsWith('fsu_')) return <Navigate to={paths.adminSignIn} replace state={{ from: location.pathname }} />
     return <Refused message={me.error.message} />
   }
+  if (!me.data) return <Unreachable error={me.error} retry={me.refetch} busy={me.isFetching} />
   const user = me.data?.kind === 'user' ? me.data.user : null
   if (user && !user.operator && user.customer) {
     // A customer without a team finishes onboarding first; Floor's own pages are its super admins'.
@@ -192,7 +194,7 @@ function HostGate({ children }: { children: React.ReactNode }) {
   const cfg = useConsoleConfig()
   const location = useLocation()
   if (cfg.data) setConsoleConfig(cfg.data)
-  if (!cfg.data) return cfg.isError ? children : null
+  if (!cfg.data) return cfg.isError ? children : <Starting />
   if (onAdminHost()) {
     if (location.pathname === '/') return <Navigate to={paths.admin} replace />
     const account = ['/login', '/welcome', '/onboard', '/cli', paths.tokens, paths.signIn]
@@ -256,14 +258,7 @@ export function App() {
         <Route path="billing" element={<TeamBillingPage />} />
         <Route path="ai-tools" element={<AiToolsPage />} />
         <Route path="ai-tools/:id" element={<AiToolPage />} />
-        <Route
-          path="settings/sign-in"
-          element={
-            <Titled title="Sign-in" description="Your passkeys, and the other ways into this Floor.">
-              <SignInTab />
-            </Titled>
-          }
-        />
+        <Route path="settings/sign-in" element={<SignInPage />} />
         <Route path="settings/tokens" element={<TokensPage />} />
 
         {/* The admin panel: Floor itself, for its super admins */}
@@ -378,8 +373,10 @@ export function App() {
           <Route path="messages/templates/:name" element={<TemplatePage />} />
           <Route path="messages/log" element={<MessageLogTab />} />
           <Route path="messages/email" element={<EmailTab />} />
-          <Route path="messages/webhooks" element={<EndpointsTab />} />
-          <Route path="messages/webhooks/deliveries" element={<DeliveriesTab />} />
+          <Route path="messages/webhooks" element={<Webhooks />} />
+          {/* The log was a page of its own; old links land beside it. */}
+          <Route path="messages/webhooks/deliveries" element={<Navigate to=".." relative="path" replace />} />
+          <Route path="messages/webhooks/:id" element={<WebhookPage />} />
           <Route
             path="watch"
             element={

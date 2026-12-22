@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { MessagingHeader } from '@/components/messaging/shared'
 import { ProviderLogo } from '@/components/messaging/ProviderLogo'
 import { NumberBadge, SentThisWeek } from '@/components/messaging/whatsapp'
@@ -13,6 +14,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { type Channel, errorMessage, type Message, type MessageProvider, type MessagingOverview } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { type ChannelInfo, CHANNELS, KINDS, kindsOf, summary } from '@/lib/providers'
@@ -201,9 +203,15 @@ export function ProvidersTab() {
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-          {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
+          {q.isLoadingError ? <LoadErrorCard error={q.error} what="the providers" /> : null}
           {update.error ? <Alert tone="danger">{errorMessage(update.error)}</Alert> : null}
-          {!o && !q.error ? <p className="text-muted-foreground">Loading…</p> : null}
+          {q.isPending
+            ? [0, 1, 2].map((i) => (
+                <Card key={i} className="gap-0 overflow-hidden p-0">
+                  <SkeletonRows rows={3} />
+                </Card>
+              ))
+            : null}
           {o
             ? CHANNELS.map((c) => {
                 const Icon = ICONS[c.channel as Channel]
@@ -211,7 +219,7 @@ export function ProvidersTab() {
                 const noMain = c.channel !== 'push' && list.length > 0 && !list.some((p) => p.role === 'main')
                 return (
                   <Card key={c.channel} aria-labelledby={`pv-${c.channel}`} className="gap-0 overflow-hidden p-0">
-                    <CardHeader className="items-center border-b border-divider px-5 py-3.5">
+                    <CardHeader className="items-center border-b border-divider px-4 py-3.5">
                       <div className="flex min-w-0 items-center gap-3">
                         <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-card text-heading shadow-[0_0_0_1px_var(--color-border)]">
                           <Icon className="size-[18px]" aria-hidden="true" />
@@ -234,11 +242,11 @@ export function ProvidersTab() {
                         </Button>
                       ) : null}
                     </CardHeader>
-                    <CardContent className={list.length ? 'p-0' : 'px-5 py-4'}>
+                    <CardContent className={list.length ? 'p-0' : 'px-4 py-4'}>
                       {list.length ? (
                         <ul className="m-0 list-none divide-y divide-divider p-0">
                           {list.map((p) => (
-                            <li key={p.id} className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5', p.role === 'off' && 'opacity-70')}>
+                            <li key={p.id} className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5', p.role === 'off' && 'opacity-70')}>
                               <Link to={paths.provider(slug, p.id)} className="flex min-w-0 flex-[1_1_280px] items-center gap-3.5 text-inherit no-underline">
                                 <ProviderLogo kind={p.kind} host={String(p.settings.host ?? '')} name={p.name} />
                                 <span className="flex min-w-0 flex-col gap-0.5">
@@ -308,7 +316,7 @@ export function ProvidersTab() {
                             </li>
                           ))}
                           {noMain ? (
-                            <li className="px-5 py-3 text-[14px] text-warning-ink">
+                            <li className="px-4 py-3 text-[14px] text-warning-ink">
                               No main provider:{' '}
                               {list.some((p) => p.role === 'backup')
                                 ? 'messages go through the backup alone'
@@ -330,7 +338,7 @@ export function ProvidersTab() {
               })
             : null}
         </div>
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           {o ? (
             <section className="flex flex-col gap-2">
               <h3 className="m-0 text-[12px] font-medium text-faint">Floor&apos;s built-in email</h3>

@@ -1,15 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRoundIcon, TerminalIcon } from 'lucide-react'
+import { TerminalIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
+import { ConnectTool } from '@/components/ai/ConnectTool'
 import { AiToolLogo, aiBrand } from '@/components/brand/AiToolLogos'
 import { useConfirm } from '@/components/Confirm'
-import { CopyBlock } from '@/components/CopyBlock'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { SkeletonRows } from '@/components/ui/skeleton'
+import { Stat, Stats } from '@/components/ui/stats'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { toast } from '@/components/ui/toast'
@@ -17,7 +22,6 @@ import { type AiTool, api, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useMe, useSettings } from '@/lib/queries'
 import { formatAgo, formatDate } from '@/lib/utils'
-import { TOOLS, type Tool, setup } from '@/pages/settings/TokensTab'
 
 export const aiKeys = {
   list: (everyone: boolean) => ['ai-tools', 'list', everyone] as const,
@@ -108,19 +112,18 @@ export function AiToolsPage() {
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-          <Card className="grid gap-0 overflow-hidden p-0 sm:grid-cols-4">
-            <Stat label="Connected" value={tools.length} note={everyone ? `In ${team ?? 'Floor'}` : 'Yours'} />
-            <Stat label="Calls today" value={calls} note="Through the MCP server" />
-            <Stat label="Can change things" value={writers} note="Look and change" />
-            <Stat label="Refused today" value={refused} note={refused ? 'Asked for more than allowed' : 'None'} warn={refused > 0} />
-          </Card>
+          {tools.length ? (
+            <Stats label="AI tools">
+              <Stat label="Connected" value={tools.length} foot={everyone ? `In ${team ?? 'Floor'}` : 'Yours'} />
+              <Stat label="Calls today" value={calls.toLocaleString()} foot="Through the MCP server" />
+              <Stat label="Can change things" value={writers} foot={writers ? 'Look and change' : 'All look only'} />
+              <Stat label="Refused today" value={refused} foot={refused ? 'Asked for more than allowed' : 'None'} footTone={refused ? 'warning' : 'muted'} />
+            </Stats>
+          ) : null}
 
-          <Card className="gap-0 overflow-hidden p-0">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-5 py-3.5">
-              <div>
-                <h2 className="m-0 text-[15px] font-medium text-heading">Connected</h2>
-                <p className="m-0 text-[13px] text-muted-foreground">A row opens what that tool did.</p>
-              </div>
+          <Card aria-labelledby="ai-connected" className="gap-0 overflow-hidden p-0">
+            <CardHeader className="border-b border-divider">
+              <CardTitle id="ai-connected">Connected</CardTitle>
               <ToggleGroup
                 type="single"
                 variant="segment"
@@ -130,161 +133,93 @@ export function AiToolsPage() {
                 aria-label="Whose tools"
               >
                 <ToggleGroupItem value="yours">Yours</ToggleGroupItem>
-                <ToggleGroupItem value="everyone">{team ? `Everyone in ${team}` : 'Everyone'}</ToggleGroupItem>
+                <ToggleGroupItem value="everyone">Everyone’s</ToggleGroupItem>
               </ToggleGroup>
-            </div>
+            </CardHeader>
             {list.isPending ? (
-              <p className="m-0 px-5 py-8 text-center text-[14px] text-muted-foreground">Loading…</p>
-            ) : list.error ? (
-              <p className="m-0 px-5 py-8 text-center text-[14px] text-destructive">{errorMessage(list.error)}</p>
+              <SkeletonRows rows={3} />
+            ) : list.isLoadingError ? (
+              <LoadError error={list.error} what="the connected tools" />
             ) : tools.length === 0 ? (
-              <div className="flex flex-col items-center gap-1 px-5 py-10 text-center">
-                <p className="m-0 text-[15px] font-medium text-heading">No AI tools connected</p>
-                <p className="m-0 max-w-[420px] text-[14px] text-muted-foreground">
-                  Add Floor's MCP server to your tool below. It opens Floor in your browser to ask you first.
-                </p>
-              </div>
+              <p className="m-0 px-4 py-5 text-[14px] text-muted-foreground">
+                {everyone ? 'Nobody has connected an AI tool yet.' : 'You haven’t connected an AI tool yet.'} Add Floor to yours below: it opens Floor in your
+                browser and asks you first.
+              </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[14px]">
-                  <thead className="text-[13px] text-muted-foreground">
-                    <tr className="border-b border-divider">
-                      <th className="px-5 py-2.5 font-medium">Tool</th>
-                      {everyone ? <th className="px-3 py-2.5 font-medium">Who</th> : null}
-                      <th className="px-3 py-2.5 font-medium">Can</th>
-                      <th className="px-3 py-2.5 font-medium">Projects</th>
-                      <th className="px-3 py-2.5 font-medium">Last used</th>
-                      <th className="px-3 py-2.5 font-medium">Until</th>
-                      <th className="px-5 py-2.5" aria-label="Actions" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tools.map((t) => (
-                      <tr
-                        key={t.id}
-                        onClick={() => navigate(paths.aiTool(t.id))}
-                        className="cursor-pointer border-b border-divider last:border-0 hover:bg-muted/50"
-                      >
-                        <td className="px-5 py-3">
-                          <Link to={paths.aiTool(t.id)} onClick={(e) => e.stopPropagation()} className="block">
-                            <ToolName t={t} />
-                          </Link>
-                        </td>
-                        {everyone ? <td className="px-3 py-3 text-subtle">{t.person || t.email}</td> : null}
-                        <td className="px-3 py-3">
-                          <AccessBadge scope={t.scope} />
-                        </td>
-                        <td className="px-3 py-3 text-heading">{t.projects ? t.projects.join(', ') : 'All projects'}</td>
-                        <td className="px-3 py-3 text-subtle">{t.last_used_at ? formatAgo(t.last_used_at) : 'Not yet'}</td>
-                        <td className="px-3 py-3 text-subtle">{t.expires_at ? formatDate(t.expires_at) : 'No end'}</td>
-                        <td className="px-5 py-3 text-right">
-                          {t.can_disconnect ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                disconnect(t)
-                              }}
-                            >
-                              Disconnect
-                            </Button>
-                          ) : null}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table stackBelow={640} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Tool</TableHead>
+                    {everyone ? <TableHead>Who</TableHead> : null}
+                    <TableHead>Can</TableHead>
+                    <TableHead>Projects</TableHead>
+                    <TableHead>Last used</TableHead>
+                    <TableHead>Until</TableHead>
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {tools.map((t) => (
+                    <TableRow
+                      key={t.id}
+                      onClick={() => navigate(paths.aiTool(t.id))}
+                      className="cursor-pointer"
+                    >
+                      <TableCell>
+                        <Link to={paths.aiTool(t.id)} onClick={(e) => e.stopPropagation()} className="block">
+                          <ToolName t={t} />
+                        </Link>
+                      </TableCell>
+                      {everyone ? <TableCell className="text-subtle">{t.person || t.email}</TableCell> : null}
+                      <TableCell>
+                        <AccessBadge scope={t.scope} />
+                      </TableCell>
+                      <TableCell>{t.projects ? t.projects.join(', ') : 'All projects'}</TableCell>
+                      <TableCell className="text-muted-foreground">{t.last_used_at ? formatAgo(t.last_used_at) : 'Not yet'}</TableCell>
+                      <TableCell data-minor className="text-muted-foreground">{t.expires_at ? formatDate(t.expires_at) : 'No end'}</TableCell>
+                      <TableCell data-actions className="text-right">
+                        {t.can_disconnect ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              disconnect(t)
+                            }}
+                          >
+                            Disconnect
+                          </Button>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             )}
           </Card>
 
           <ConnectTool endpoint={endpoint} />
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside aria-label="About AI tools" className="rail">
           {customer ? (
             <Rules team={team ?? 'Your team'} owner={!!list.data?.owner} />
           ) : (
-            <section className="flex flex-col gap-2">
-              <h3 className="m-0 text-[12px] font-medium text-faint">What a tool gets</h3>
-              <p className="m-0 text-subtle">
-                What you pick on the allow page: the projects, look only or look and change, for up to 90 days. Never secret values, and it can't delete a
+            <RailSection title="What a tool gets">
+              <p className="m-0 text-muted-foreground">
+                What you pick when it asks: the projects, look only or look and change, for up to 90 days. Never secret values, and it can&apos;t delete a
                 project.
               </p>
-            </section>
+            </RailSection>
           )}
-          <section className="flex flex-col gap-2">
-            <h3 className="m-0 text-[12px] font-medium text-faint">Tokens</h3>
-            <p className="m-0 text-subtle">For scripts and CI, make a token instead.</p>
-            <Button variant="secondary" asChild>
-              <Link to={paths.tokens}>
-                <KeyRoundIcon className="size-4" aria-hidden="true" />
-                Tokens
-              </Link>
-            </Button>
-          </section>
+          <RailSection title="Tokens" link={{ to: paths.tokens, label: 'Open' }}>
+            <p className="m-0 text-muted-foreground">For scripts and CI, make a token instead.</p>
+          </RailSection>
         </aside>
       </div>
     </div>
-  )
-}
-
-function Stat({ label, value, note, warn }: { label: string; value: number; note: string; warn?: boolean }) {
-  return (
-    <div className="flex flex-col gap-1 border-divider px-5 py-4 not-last:border-b sm:not-last:border-r sm:not-last:border-b-0">
-      <span className="text-[13px] text-muted-foreground">{label}</span>
-      <span className="text-[26px] font-semibold tabular-nums text-heading">{value.toLocaleString()}</span>
-      <span className={warn ? 'text-[13px] text-warning' : 'text-[13px] text-muted-foreground'}>{note}</span>
-    </div>
-  )
-}
-
-const BRANDS: Partial<Record<Tool, Parameters<typeof AiToolLogo>[0]['brand']>> = {
-  claude: 'claude-code',
-  codex: 'codex',
-  cursor: 'cursor',
-  opencode: 'opencode',
-  gemini: 'gemini',
-  windsurf: 'windsurf',
-}
-
-function ConnectTool({ endpoint }: { endpoint: string }) {
-  const [tool, setTool] = useState<Tool>('claude')
-  const url = `${endpoint}/mcp`
-  const s = setup(tool, url)
-  return (
-    <Card className="gap-0 overflow-hidden p-0">
-      <div className="border-b border-divider px-5 py-3.5">
-        <h2 className="m-0 text-[15px] font-medium text-heading">Connect a tool</h2>
-        <p className="m-0 text-[13px] text-muted-foreground">
-          Floor's MCP server is at <span className="font-mono">{url}</span>.
-        </p>
-      </div>
-      <div className="flex flex-col gap-3 px-5 py-4">
-        <ToggleGroup
-          type="single"
-          variant="segment"
-          size="sm"
-          value={tool}
-          onValueChange={(v) => v && setTool(v as Tool)}
-          aria-label="Which tool"
-          className="flex-wrap"
-        >
-          {TOOLS.filter((t) => t.id !== 'other').map((t) => {
-            const brand = BRANDS[t.id]
-            return (
-              <ToggleGroupItem key={t.id} value={t.id}>
-                {brand ? <AiToolLogo brand={brand} className="size-3.5" /> : null}
-                {t.label}
-              </ToggleGroupItem>
-            )
-          })}
-        </ToggleGroup>
-        <CopyBlock text={s.browser} label="the setup" />
-        <p className="m-0 text-[13px] text-muted-foreground">{s.browserNote} Floor opens in your browser and asks you to allow it.</p>
-      </div>
-    </Card>
   )
 }
 
@@ -298,32 +233,29 @@ function Rules({ team, owner }: { team: string; owner: boolean }) {
   })
   const r = rules.data
   return (
-    <section className="flex flex-col gap-4">
-      <h3 className="m-0 text-[12px] font-medium text-faint">{team}'s rules</h3>
-      <div className="flex flex-col gap-0.5">
-        <span className="text-[13px] text-muted-foreground">Who can connect</span>
-        <span className="text-heading">Owners and developers</span>
+    <RailSection title={`${team}’s rules`}>
+      <div className="flex flex-col gap-4">
+        <dl className="m-0">
+          <RailRow label="Can connect">Owners and developers</RailRow>
+          <RailRow label="Longest">90 days</RailRow>
+        </dl>
+        <Rule
+          label="Look only for every tool"
+          text="Tools can't deploy or change settings, whatever they ask for. Tools connected already are held to it too."
+          checked={!!r?.look_only}
+          disabled={!owner || !r || save.isPending}
+          onChange={(v) => r && save.mutate({ ...r, look_only: v })}
+        />
+        <Rule
+          label="Email owners when someone connects one"
+          text="With the tool, what it can do and its projects."
+          checked={!!r?.notify}
+          disabled={!owner || !r || save.isPending}
+          onChange={(v) => r && save.mutate({ ...r, notify: v })}
+        />
+        {!owner ? <p className="m-0 text-[13px] text-muted-foreground">Only owners change these.</p> : null}
       </div>
-      <Rule
-        label="Look only for every tool"
-        text="Tools can't deploy or change settings, whatever they ask for. Tools connected already are held to it too."
-        checked={!!r?.look_only}
-        disabled={!owner || !r || save.isPending}
-        onChange={(v) => r && save.mutate({ ...r, look_only: v })}
-      />
-      <Rule
-        label="Email owners when someone connects one"
-        text="With the tool, what it can do and its projects."
-        checked={!!r?.notify}
-        disabled={!owner || !r || save.isPending}
-        onChange={(v) => r && save.mutate({ ...r, notify: v })}
-      />
-      <div className="flex flex-col gap-0.5">
-        <span className="text-[13px] text-muted-foreground">Longest</span>
-        <span className="text-heading">90 days</span>
-      </div>
-      {!owner ? <p className="m-0 text-[13px] text-muted-foreground">Only owners change these.</p> : null}
-    </section>
+    </RailSection>
   )
 }
 

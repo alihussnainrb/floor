@@ -1,5 +1,6 @@
 import { BookOpenIcon, ClockIcon } from 'lucide-react'
 
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -7,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { type AuthOrgNoun, type AuthOrgSettings, errorMessage } from '@/lib/api'
 import { useAuthOrgStats, useAuthRoles } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
@@ -43,10 +45,10 @@ export function AuthOrgSettings() {
   const d = useSettingsDraft(slug)
   const roles = useAuthRoles(slug)
   const stats = useAuthOrgStats(slug)
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
-  if (d.saved.error) return <p className="text-destructive">{errorMessage(d.saved.error)}</p>
+  if (loading || !project) return <PageSkeleton />
+  if (d.saved.isLoadingError) return <LoadErrorPage title="Organization settings" error={d.saved.error} what="the settings" />
   const s = d.current
-  if (!s) return <p className="text-muted-foreground">Loading…</p>
+  if (!s) return <PageSkeleton />
   const o = s.orgs
   const noun = nounOf(o)
   const set = (f: (x: AuthOrgSettings) => void) => d.change((x) => (f(x.orgs), x))
