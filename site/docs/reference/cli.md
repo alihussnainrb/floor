@@ -117,9 +117,9 @@ id-token: write`), and the branch decides the environment. See [Deploy](/docs/sh
 |---|---|
 | `floor projects list` | Every project. |
 | `floor projects show <slug>` | One project: its hostnames and prefixes. |
-| `floor projects create <slug> --name <name> [--host <hostname>]…` | Make a project. |
+| `floor projects create <slug> --name <name> [--host <hostname>]… [--timezone <zone>]` | Make a project. Its schedules and days are read in its time zone: this computer's unless you name one. |
 | `floor projects add-env <slug> <name> [--host <hostname>]…` | Add an environment (`staging`): a project of its own, `<slug>-<name>`, with its own data. |
-| `floor projects update <slug> [--name <name>] [--host <hostname>]… [--color <#rrggbb>]` | Change one. `--host` replaces all its hostnames. |
+| `floor projects update <slug> [--name <name>] [--host <hostname>]… [--color <#rrggbb>] [--timezone <zone>]` | Change one. `--host` replaces all its hostnames. |
 | `floor projects delete <slug> --yes` | Delete one, and its secrets. |
 | `floor secrets list <project>` | The values a project's apps read: plain ones with their value, secrets without. |
 | `floor secrets set <project> <name> [--value <value>] [--plain]` | Set a value, a secret unless `--plain`. Without `--value` it is read from stdin, which keeps it out of shell history. |
@@ -158,12 +158,12 @@ id-token: write`), and the branch decides the environment. See [Deploy](/docs/sh
 | `floor blob url <project> <key>` | Print a signed download URL. |
 | `floor blob rm <project> <key>` | Delete an object. |
 | `floor blob rules <project> [--rule <prefix>=<days>]… [--clear]` | Show or replace lifecycle rules: `--rule snapshots/=30`. |
-| `floor jobs queues [--project <slug>]` | Every queue with jobs. |
+| `floor jobs queues [<project>]` | Every queue with jobs. |
 | `floor jobs enqueue <project> <queue> [--payload <json>] [--delay <seconds>]` | Add a job. |
 | `floor jobs list <project> <queue>` | Jobs in a queue, newest first. |
 | `floor jobs show \| retry \| delete <project> <id>` | One job; put a failed one back with fresh attempts; delete one. |
 | `floor jobs work <project> <queue>` | Take jobs from a queue by hand: claim them, print them, complete them. |
-| `floor cron list [--project <slug>]` | Schedules, including the `floor.<name>` entries of `#[cron]` handlers. |
+| `floor cron list [<project>]` | Schedules, including the `floor.<name>` entries of `#[cron]` handlers. |
 | `floor cron set <project> <name> --schedule <cron> --queue <queue> [--payload <json>] [--timezone <tz>]` | Create or replace a schedule that enqueues a job each time it fires. |
 | `floor cron pause \| resume \| run \| delete <project> <name>` | Pause, resume, run now, or delete a schedule. |
 | `floor ingest list \| set \| test \| delete` | Rules that turn device messages into rows in a project's database. |
@@ -175,8 +175,11 @@ id-token: write`), and the branch decides the environment. See [Deploy](/docs/sh
 |---|---|
 | `floor realtime status` | The MQTT bridge and open realtime connections. |
 | `floor realtime watch <project> [--channels <list>]` | Print messages as they arrive. |
-| `floor realtime publish <project> <channel> --data <json>` | Send JSON to everyone listening on an `app:<name>` channel. |
-| `floor devices list [--project <slug>] [--status <status>]` | Devices: gateways, controllers, edge boxes. |
+| `floor realtime publish <project> <channel> --data <json> [--org <slug>]` | Send JSON to everyone listening on an `app:<name>` channel, or to one organization's. |
+| `floor realtime access <project>` | Who may listen: devices, and each channel. |
+| `floor realtime declare <project> <channel> [--can <permission>] [--role <role>]… [--org]` | Declare an app channel, for a backend that isn't on the framework (that one declares its own in `channels.rs`). |
+| `floor realtime undeclare <project> <channel>` | Take one back. |
+| `floor devices list [<project>] [--status <status>]` | Devices: gateways, controllers, edge boxes. |
 | `floor devices show <device>` | One device, by id or `project/HARDWARE-ID`. |
 | `floor devices config <device> [--set key=value]… [--remove key]…` | Show the desired and reported config, or change desired settings. |
 | `floor devices command <device> <name> [--args <json>] [--timeout <seconds>] [--no-wait]` | Send a command and wait for the device's answer. |
@@ -194,10 +197,10 @@ See [Devices and MQTT](/docs/services/devices-and-mqtt).
 | Command | |
 |---|---|
 | `floor messages send <project> --to <to> (--template <name> [--var name=value]… \| [--subject <s>] --text <t>) [--sms \| --whatsapp \| --push] [--lang en\|ur]` | Send an email, SMS, WhatsApp message or push notification through the project's providers. |
-| `floor messages list [--project <slug>] [--status <status>]` | The message log, newest first. |
+| `floor messages list [<project>] [--status <status>]` | The message log, newest first. |
 | `floor messages show <id>` | One message with its timeline and bodies. |
 | `floor messages retry <id>` | Send a failed message again. |
-| `floor messages stats [--project <slug>]` | Counts by status over 30 days. |
+| `floor messages stats [<project>]` | Counts by status over 30 days. |
 | `floor templates list \| show \| put \| test \| delete` | Message templates in English and Urdu. `put <project> <name> --file <json>` saves the next version. |
 | `floor email …` | Floor's own relay: sending domains (SPF, DKIM, DMARC), sender addresses and the suppression list: `status`, `add-domain`, `check-domain`, `remove-domain`, `add-sender`, `remove-sender`, `suppressions`, `suppress`, `unsuppress`. |
 | `floor providers list \| add \| update \| test \| remove <project> …` | The services a project sends through: `add <project> <kind> [--set name=value]… [--secret <name>]… [--secret-file name=path]… [--role main\|backup\|off]`. Secrets are asked for or read from stdin. |
@@ -212,11 +215,11 @@ See [Messages](/docs/services/messages).
 | Command | |
 |---|---|
 | `floor gateway status` | Listeners, certificate mode and totals. |
-| `floor gateway routes [--project <slug>]` | Routes by hostname. |
+| `floor gateway routes [<project>]` | Routes by hostname. |
 | `floor gateway add \| update \| remove` | Add, change or remove a route. |
 | `floor gateway certs` | TLS certificates of routed hostnames. |
 | `floor gateway renew <hostname>` | Request a certificate now. |
-| `floor gateway logs [--host <hostname>] [--project <slug>] [--errors] [--follow]` | Recent requests, newest first. |
+| `floor gateway logs [<project>] [--host <hostname>] [--errors] [--follow]` | Recent requests, newest first. |
 
 ## AI
 

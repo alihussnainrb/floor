@@ -34,7 +34,7 @@ floor devices simulate sac --hardware-id GATE-07 --stay 60 --health-every 5
 Without an auto-approve code the device shows as waiting. Compare the key fingerprint with the one the device prints (serial console or display), then approve it:
 
 ```bash
-floor devices list --project sac --status pending
+floor devices list sac --status pending
 floor devices approve sac/GATE-07
 ```
 

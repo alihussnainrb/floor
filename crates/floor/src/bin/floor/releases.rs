@@ -15,7 +15,7 @@ use reqwest::Method;
 use sha2::{Digest, Sha256};
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -46,8 +46,8 @@ pub enum KeysCmd {
 pub enum ReleasesCmd {
     /// Releases of one project, or all.
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// One release: rollout, devices and timeline. RELEASE is an id or target@version.
     Show {
@@ -189,7 +189,7 @@ pub async fn releases(client: &Client, cmd: ReleasesCmd, json: bool) -> anyhow::
     match cmd {
         ReleasesCmd::List { project } => {
             let list: Vec<Release> = client
-                .rows(project.as_deref(), "/v1/releases", "releases")
+                .rows(project.slug(), "/v1/releases", "releases")
                 .await?;
             if json {
                 return print_json(&list);

@@ -7,15 +7,15 @@ use reqwest::Method;
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
 pub enum IngestCmd {
     /// Every rule (or one project's), with rows written and errors.
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Create or replace a rule; Floor creates the table (a hypertable with TimescaleDB).
     Set {
@@ -91,9 +91,7 @@ fn show(r: &IngestRule) {
 pub async fn ingest(client: &Client, cmd: IngestCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         IngestCmd::List { project } => {
-            let list: Vec<IngestRule> = client
-                .rows(project.as_deref(), "/v1/ingest", "ingest")
-                .await?;
+            let list: Vec<IngestRule> = client.rows(project.slug(), "/v1/ingest", "ingest").await?;
             if json {
                 return print_json(&list);
             }

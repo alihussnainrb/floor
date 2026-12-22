@@ -11,7 +11,7 @@ use floor::api::{
 use reqwest::Method;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -46,8 +46,8 @@ pub enum GatewayCmd {
     Status,
     /// Routes, of one project or all.
     Routes {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Add a route.
     Add {
@@ -104,8 +104,8 @@ pub enum GatewayCmd {
     Logs {
         #[arg(long)]
         host: Option<String>,
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
         /// Only 4xx and 5xx.
         #[arg(long)]
         errors: bool,
@@ -222,7 +222,7 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
             );
         }
         GatewayCmd::Routes { project } => {
-            let path = match &project {
+            let path = match project.slug() {
                 Some(p) => format!("/v1/gateway/routes?project={p}"),
                 None => "/v1/gateway/routes".into(),
             };
@@ -389,7 +389,7 @@ pub async fn gateway(client: &Client, cmd: GatewayCmd, json: bool) -> anyhow::Re
             if let Some(h) = &host {
                 query.push(format!("host={h}"));
             }
-            if let Some(p) = &project {
+            if let Some(p) = project.slug() {
                 query.push(format!("project={p}"));
             }
             if errors {

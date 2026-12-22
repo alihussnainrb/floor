@@ -20,14 +20,14 @@ use reqwest::Method;
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS, SubscribeReasonCode};
 use serde_json::json;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
 pub enum DevicesCmd {
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
         /// pending, active or revoked.
         #[arg(long)]
         status: Option<String>,
@@ -257,7 +257,7 @@ pub async fn devices(
                 None => "devices".into(),
             };
             let list: Vec<Device> = client
-                .rows(project.as_deref(), &format!("/v1/{of}"), &of)
+                .rows(project.slug(), &format!("/v1/{of}"), &of)
                 .await?;
             if json {
                 return print_json(&list);

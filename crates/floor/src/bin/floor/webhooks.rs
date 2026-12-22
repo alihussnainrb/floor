@@ -19,15 +19,15 @@ use serde_json::Value;
 use sha2::Sha256;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
 pub enum WebhooksCmd {
     /// Endpoints of one project (or every project).
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Add an endpoint; prints its signing secret once.
     Add {
@@ -70,8 +70,8 @@ pub enum WebhooksCmd {
     },
     /// The delivery log, newest first.
     Deliveries {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
         /// pending, delivered, retrying or failed.
         #[arg(long)]
         status: Option<String>,
@@ -127,7 +127,7 @@ pub async fn webhooks(client: &Client, cmd: WebhooksCmd, json: bool) -> anyhow::
     match cmd {
         WebhooksCmd::List { project } => {
             let list: Vec<WebhookEndpoint> = client
-                .rows(project.as_deref(), "/v1/webhooks", "webhooks")
+                .rows(project.slug(), "/v1/webhooks", "webhooks")
                 .await?;
             if json {
                 return print_json(&list);
@@ -248,7 +248,7 @@ pub async fn webhooks(client: &Client, cmd: WebhooksCmd, json: bool) -> anyhow::
             }
             let list: Vec<WebhookDelivery> = client
                 .rows(
-                    project.as_deref(),
+                    project.slug(),
                     &format!("/v1/webhooks/deliveries?{query}"),
                     &format!("webhook-deliveries?{query}"),
                 )

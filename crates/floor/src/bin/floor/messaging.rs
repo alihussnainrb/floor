@@ -14,7 +14,7 @@ use reqwest::Method;
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
@@ -63,8 +63,8 @@ pub enum MessagesCmd {
     },
     /// The message log, newest first.
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
         /// queued, sent, delivered or failed.
         #[arg(long)]
         status: Option<String>,
@@ -77,16 +77,16 @@ pub enum MessagesCmd {
     Retry { id: String },
     /// Counts by status over 30 days.
     Stats {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
 }
 
 #[derive(Subcommand)]
 pub enum TemplatesCmd {
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     Show {
         project: String,
@@ -284,7 +284,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
                 of.push_str(&format!("&status={s}"));
             }
             let mut list: Vec<Message> = client
-                .rows(project.as_deref(), &format!("/v1/{of}"), &of)
+                .rows(project.slug(), &format!("/v1/{of}"), &of)
                 .await?;
             // Several projects' messages come one project after another.
             list.sort_by_key(|m| std::cmp::Reverse(m.created_at));
@@ -338,7 +338,7 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             println!("{} queued again", m.id);
         }
         MessagesCmd::Stats { project } => {
-            let all: Option<MessageStats> = match &project {
+            let all: Option<MessageStats> = match project.slug() {
                 Some(p) => Some(
                     client
                         .get(&format!("/v1/projects/{p}/messages/stats"))
@@ -365,7 +365,7 @@ pub async fn templates(client: &Client, cmd: TemplatesCmd, json: bool) -> anyhow
     match cmd {
         TemplatesCmd::List { project } => {
             let list: Vec<Template> = client
-                .rows(project.as_deref(), "/v1/templates", "templates")
+                .rows(project.slug(), "/v1/templates", "templates")
                 .await?;
             if json {
                 return print_json(&list);

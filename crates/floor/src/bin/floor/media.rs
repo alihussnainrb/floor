@@ -12,7 +12,7 @@ use floor::api::{
 use reqwest::Method;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
@@ -21,8 +21,8 @@ pub enum MediaCmd {
     Status,
     /// Cameras, of one project or all.
     Cameras {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Add a camera: a stream a device pushes to <project>/<device>/<stream>.
     Add {
@@ -72,8 +72,8 @@ pub enum MediaCmd {
     },
     /// Open viewer leases.
     Leases {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// End a lease (pinned ones too).
     End {
@@ -155,7 +155,7 @@ pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result
         }
         MediaCmd::Cameras { project } => {
             let list: Vec<Camera> = client
-                .rows(project.as_deref(), "/v1/media/cameras", "media/cameras")
+                .rows(project.slug(), "/v1/media/cameras", "media/cameras")
                 .await?;
             if json {
                 return print_json(&list);
@@ -313,7 +313,7 @@ pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result
         }
         MediaCmd::Leases { project } => {
             let list: Vec<ViewerLease> = client
-                .rows(project.as_deref(), "/v1/media/leases", "media/leases")
+                .rows(project.slug(), "/v1/media/leases", "media/leases")
                 .await?;
             if json {
                 return print_json(&list);
