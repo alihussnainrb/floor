@@ -1853,3 +1853,94 @@ async fn sql_editor_reads_writes_and_holds_writes_for_a_commit(db: PgPool) {
     )
     .await;
 }
+
+/// One project's SQL can't fill Floor's memory or take every place there is to run a statement.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn sql_editor_keeps_one_project_within_its_share(db: PgPool) {
+    let app = app(db.clone());
+    let slug = project(&db).await;
+    let base = format!("/v1/projects/{slug}");
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/database"),
+        Some(ADMIN),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let run = |sql: &str, write: bool| {
+        let (app, url) = (app.clone(), format!("{base}/sql/run"));
+        let body = json!({ "sql": sql, "write": write });
+        async move { call(&app, Method::POST, &url, Some(ADMIN), body).await }
+    };
+
+    // One value of 200 MB: refused, whatever carries it. A long one that fits is cut.
+    let huge = "repeat('x', 200000000)";
+    for sql in [
+        format!("select {huge}"),
+        format!("do $$ begin raise exception '%', {huge}; end $$"),
+        format!("do $$ begin raise warning '%', {huge}; end $$"),
+    ] {
+        let (status, body) = run(&sql, false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let e = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(e.contains("more than 32 MB"), "{sql}: {e}");
+    }
+    let (_, body) = run("select repeat('x', 20000000)", false).await;
+    assert_eq!(
+        body["rows"][0][0].as_str().unwrap().chars().count(),
+        10_001,
+        "{}",
+        body["error"]
+    );
+
+    // A long table: its first rows, and that there are more.
+    let (_, body) = run(
+        "select g, repeat('y', 1000) from generate_series(1, 200000) g",
+        false,
+    )
+    .await;
+    assert_eq!(body["rows"].as_array().unwrap().len(), 1000);
+    assert_eq!(body["truncated"], true);
+    assert_eq!(body["more"], true);
+    let counted = body["row_count"].as_u64().unwrap();
+    assert!((1000..200_000).contains(&counted), "{counted}");
+
+    // A write cut that way changes nothing.
+    let (_, body) = run("create table notes (body text)", true).await;
+    let id = body["pending"]["id"].as_str().unwrap().to_owned();
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/sql/pending/{id}/commit"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = run(
+        &format!("insert into notes select {huge} returning body"),
+        true,
+    )
+    .await;
+    assert!(body["error"].is_object(), "{}", body["error"]);
+    assert!(body["pending"].is_null());
+    let (_, body) = run("select count(*) from notes", false).await;
+    assert_eq!(body["rows"][0][0], "0");
+
+    // Three at once, and the fourth waits its turn.
+    let slow: Vec<_> = (0..3)
+        .map(|_| tokio::spawn(run("select pg_sleep(3)", false)))
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let (status, body) = run("select 1", false).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    for s in slow {
+        let (status, body) = s.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["error"].is_null(), "{body}");
+    }
+    let (status, _) = run("select 1", false).await;
+    assert_eq!(status, StatusCode::OK);
+}

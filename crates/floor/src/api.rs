@@ -5476,6 +5476,9 @@ pub struct SqlResult {
     /// Rows the statement returned, beyond those in `rows` when `truncated`.
     pub row_count: u64,
     pub truncated: bool,
+    /// The answer was cut at 32 MB: there are more rows than `row_count`.
+    #[serde(default)]
+    pub more: bool,
     /// Rows an INSERT, UPDATE or DELETE touched.
     pub rows_affected: u64,
     pub ms: u64,

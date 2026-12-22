@@ -1096,6 +1096,7 @@ export interface SqlResult {
   rows: (string | null)[][]
   row_count: number
   truncated: boolean
+  more?: boolean
   rows_affected: number
   ms: number
   error: { message: string; code: string | null; line: number | null; column: number | null } | null
