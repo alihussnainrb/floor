@@ -32,6 +32,9 @@ const QUEUE: usize = 20_000;
 const KEPT: usize = 256;
 /// Readings of each queue in one write.
 const BATCH: usize = 2_000;
+/// How often a write that failed for good is halved: enough to single out a few bad readings
+/// among thousands, and no more when everything fails.
+const MAX_SPLITS: usize = 64;
 /// Give a burst this long to gather into one write.
 const GATHER: Duration = Duration::from_millis(250);
 /// Readings older than this when they arrive are late: only their device's rollups are redone,
@@ -500,19 +503,36 @@ impl Telemetry {
         Ok(())
     }
 
-    /// Write, again and again while the database is away: these readings have nowhere else to
-    /// go. A failure that trying again can't mend is logged, counted and given up on.
+    /// Write these readings: they have nowhere else to go. A failure that trying again can't mend
+    /// halves the batch, and the halves again, until what's bad is on its own: one project's bad
+    /// reading doesn't cost others theirs. That much is logged, counted and given up on.
     async fn write_through(&self, batch: &[Raw]) {
+        let mut splits = MAX_SPLITS;
+        let mut parts = vec![batch];
+        while let Some(part) = parts.pop() {
+            let Err(e) = self.write_patiently(part).await else {
+                continue;
+            };
+            if part.len() > 1 && splits > 0 {
+                splits -= 1;
+                let (first, second) = part.split_at(part.len() / 2);
+                parts.push(second);
+                parts.push(first);
+                continue;
+            }
+            let lost = part.len() as u64;
+            tracing::error!(error = %e, readings = lost, project = %part[0].project, "writing telemetry failed; these readings are lost");
+            self.0.stats.dropped.fetch_add(lost, Ordering::Relaxed);
+            metrics::counter!("floor_telemetry_dropped_total").increment(lost);
+        }
+    }
+
+    /// Write, again and again while the database is away.
+    async fn write_patiently(&self, batch: &[Raw]) -> Result<()> {
         let mut pause = Duration::from_millis(500);
         let mut told = false;
         loop {
             match self.write(batch).await {
-                Ok(()) => {
-                    if told {
-                        tracing::info!("telemetry is being written again");
-                    }
-                    return;
-                }
                 Err(e) if e.is_transient() => {
                     if !told {
                         tracing::warn!(error = %e, readings = batch.len(), "the database is away; telemetry waits");
@@ -521,15 +541,11 @@ impl Telemetry {
                     tokio::time::sleep(pause).await;
                     pause = (pause * 2).min(Duration::from_secs(5));
                 }
-                Err(e) => {
-                    tracing::error!(error = %e, readings = batch.len(), "writing telemetry failed; these readings are lost");
-                    self.0
-                        .stats
-                        .dropped
-                        .fetch_add(batch.len() as u64, Ordering::Relaxed);
-                    metrics::counter!("floor_telemetry_dropped_total")
-                        .increment(batch.len() as u64);
-                    return;
+                done => {
+                    if told && done.is_ok() {
+                        tracing::info!("telemetry is being written again");
+                    }
+                    return done;
                 }
             }
         }

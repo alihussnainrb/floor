@@ -431,4 +431,36 @@ async fn a_backlog_is_kept_once_and_rolled_up_for_its_device(db: PgPool) {
     };
     assert_eq!(rollup(a).await, (3, 62.0));
     assert_eq!(rollup(b).await, (5, 10.0), "B-1 sent nothing: untouched");
+
+    // A reading the database won't take costs nobody else theirs.
+    sqlx::query("ALTER TABLE telemetry.points ADD CHECK (value <> 13)")
+        .execute(&db)
+        .await
+        .unwrap();
+    telemetry.spawn();
+    let batch = |from: i64, bad: Option<i64>| -> Vec<Vec<u8>> {
+        (0..200)
+            .map(|i| {
+                let w = if bad == Some(i) { 13.0 } else { 50.0 };
+                json!({ "ts": (from + i) * 1000, "lamp_w": w })
+                    .to_string()
+                    .into_bytes()
+            })
+            .collect()
+    };
+    let start = now.unix_timestamp() - 3000;
+    let (x, y) = tokio::join!(
+        telemetry.keep("sl", "A-1", batch(start, Some(77)), now),
+        telemetry.keep("sl", "B-1", batch(start, None), now),
+    );
+    assert!(x && y);
+    let count = |id: Uuid| {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM telemetry.points WHERE device_id = $1 AND value = 50",
+        )
+        .bind(id)
+        .fetch_one(&db)
+    };
+    assert_eq!(count(a).await.unwrap(), 199);
+    assert_eq!(count(b).await.unwrap(), 200);
 }
