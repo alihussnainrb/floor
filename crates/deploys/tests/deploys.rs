@@ -667,13 +667,14 @@ async fn sites_environments_and_rollback(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // Floor sets some itself; a project's own service client is its to set.
+    // Floor sets some itself; a project's own service client and log filter are its to set.
     for (name, expected) in [
         ("PORT", StatusCode::UNPROCESSABLE_ENTITY),
         ("FLOOR_URL", StatusCode::UNPROCESSABLE_ENTITY),
         ("FLOOR_LINK_TOKEN", StatusCode::UNPROCESSABLE_ENTITY),
         ("FLOOR_CLIENT_ID", StatusCode::OK),
         ("FLOOR_CLIENT_SECRET", StatusCode::OK),
+        ("FLOOR_LOG", StatusCode::OK),
     ] {
         let (status, body) = call(
             &app,

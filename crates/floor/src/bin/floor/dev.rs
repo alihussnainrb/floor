@@ -939,6 +939,11 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
                         "FLOOR_LOG",
                         std::env::var("FLOOR_LOG").unwrap_or_else(|_| "info".into()),
                     )
+                    // For reading, even through a pipe.
+                    .env(
+                        "FLOOR_LOG_FORMAT",
+                        std::env::var("FLOOR_LOG_FORMAT").unwrap_or_else(|_| "text".into()),
+                    )
                     .kill_on_drop(true);
                 if let Some(db) = &db {
                     cmd.env("DATABASE_URL", db);

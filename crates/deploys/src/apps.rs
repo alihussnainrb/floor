@@ -636,7 +636,45 @@ pub(crate) async fn ready(
     }
 }
 
+/// An app's output for a person: a JSON line (a framework backend's, many loggers') as its level,
+/// message and fields.
+fn as_text(output: &str) -> String {
+    let line = |l: &str| -> Option<String> {
+        let Value::Object(mut o) = serde_json::from_str(l.trim()).ok()? else {
+            return None;
+        };
+        let message = o.remove("message").or_else(|| o.remove("msg"))?;
+        let mut out = String::new();
+        if let Some(Value::String(level)) = o.remove("level") {
+            out = format!("{level} ");
+        }
+        out.push_str(message.as_str()?);
+        for (k, v) in o {
+            if matches!(
+                k.as_str(),
+                "timestamp" | "time" | "target" | "span" | "spans"
+            ) {
+                continue;
+            }
+            match v {
+                Value::String(v) => out.push_str(&format!(" {k}={v:?}")),
+                v => out.push_str(&format!(" {k}={v}")),
+            }
+        }
+        Some(out)
+    };
+    output
+        .lines()
+        .map(|l| line(l).unwrap_or_else(|| l.to_owned()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 async fn last_lines(s: &DeploysState, id: Uuid, unit: &str) -> String {
+    as_text(&last_output(s, id, unit).await)
+}
+
+async fn last_output(s: &DeploysState, id: Uuid, unit: &str) -> String {
     match s.runner() {
         Ok(Runner::Systemd) => Command::new("journalctl")
             .args([
@@ -747,6 +785,18 @@ pub(crate) async fn prune(s: &DeploysState, target_id: Uuid) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_output_reads_as_text() {
+        let out = as_text(
+            "{\"timestamp\":\"t\",\"level\":\"ERROR\",\"message\":\"the backend stopped\",\"error\":\"no db\",\"target\":\"floor::server\"}\n\
+             plain: {not json}\n{\"a\":1}",
+        );
+        assert_eq!(
+            out,
+            "ERROR the backend stopped error=\"no db\"\nplain: {not json}\n{\"a\":1}"
+        );
+    }
 
     #[test]
     fn env_values_are_quoted() {

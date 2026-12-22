@@ -30,9 +30,15 @@ const SET_BY_FLOOR: [&str; 4] = [
     "FLOOR_DEPLOYMENT",
 ];
 
-/// An app that calls Floor's API signs in with a service client the project made itself, so
-/// these two come from its variables.
-const YOURS: [&str; 2] = ["FLOOR_CLIENT_ID", "FLOOR_CLIENT_SECRET"];
+/// The names that start with `FLOOR_` and are a project's to set: the service client an app calls
+/// Floor's API with, and the framework's own settings.
+const YOURS: [&str; 5] = [
+    "FLOOR_CLIENT_ID",
+    "FLOOR_CLIENT_SECRET",
+    "FLOOR_LOG",
+    "FLOOR_LOG_FORMAT",
+    "FLOOR_DB_POOL",
+];
 
 pub async fn put(
     s: &DeploysState,
@@ -60,7 +66,7 @@ pub async fn put(
     if name.starts_with("FLOOR_") && !YOURS.contains(&name) {
         return Err(Error::invalid(format!(
             "names that start with FLOOR_ are Floor's own, except {}",
-            YOURS.join(" and ")
+            YOURS.join(", ")
         )));
     }
     if value.len() > 32 * 1024 {

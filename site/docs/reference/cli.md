@@ -221,6 +221,12 @@ See [Messages](/docs/services/messages).
 | `floor gateway renew <hostname>` | Request a certificate now. |
 | `floor gateway logs [<project>] [--host <hostname>] [--errors] [--follow]` | Recent requests, newest first. |
 
+## Logs
+
+| Command | What it does |
+|---|---|
+| `floor logs [<project>] [<term>]… [--not <term>]… [--since 1h] [--level <level>]… [--source <app>]… [-n 200] [--follow]` | What the project's apps print and what Floor says about it. Terms are words or `field:value`, and all must match; `--not` leaves out what its term matches. The project defaults to floor.toml's. |
+
 ## AI
 
 | Command | |

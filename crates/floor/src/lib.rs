@@ -53,6 +53,8 @@ mod handler;
 #[cfg(feature = "app")]
 pub mod hooks;
 #[cfg(feature = "app")]
+mod logs;
+#[cfg(feature = "app")]
 pub mod migrate;
 #[cfg(feature = "app")]
 mod response;

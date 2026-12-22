@@ -273,9 +273,10 @@ floor deployments vars sl
   `preview` and `all` remain for the old previews; set `all` or `production`.)
 - **Storage:** values are sealed under the master key. Secret ones are never shown again.
 - **When they apply:** on an app's next deploy.
-- **Names:** `PORT` and names that start with `FLOOR_` are Floor's own, except `FLOOR_CLIENT_ID`
-  and `FLOOR_CLIENT_SECRET`: an app that calls Floor's API with an SDK keeps its service client
-  there ([data.md](data.md)).
+- **Names:** `PORT` and names that start with `FLOOR_` are Floor's own, except a
+  project's own settings: `FLOOR_CLIENT_ID` and `FLOOR_CLIENT_SECRET`, the service client an app
+  calls Floor's API with ([data.md](data.md)), and the framework's `FLOOR_LOG`,
+  `FLOOR_LOG_FORMAT` and `FLOOR_DB_POOL` ([framework.md](framework.md)).
 
 ## Configuration
 

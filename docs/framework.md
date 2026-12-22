@@ -483,6 +483,7 @@ The first build and start took 11.5 s.
 | `DATABASE_URL`, `FLOOR_DB_POOL` | the project's database (a pool of 4) |
 | `FLOOR_MIGRATE=1` | apply `db/migrations` at start (`floor dev`; a deploy migrates as a step of its own) |
 | `FLOOR_LOG` | the log filter, default `info` |
+| `FLOOR_LOG_FORMAT` | `text` or `json`: by default text in a terminal, else JSON, so the fields of each line can be searched ([observability.md](observability.md)) |
 
 - **Lifecycle:** at start the backend connects, says what it wants to hear, serves HTTP and
   says it's ready. When a newer version takes over (drain) or it gets SIGTERM, it stops taking

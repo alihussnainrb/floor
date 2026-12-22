@@ -11,6 +11,7 @@ mod gateway;
 mod identity;
 mod ingest;
 mod jobs;
+mod logs;
 mod media;
 mod messaging;
 mod providers;
@@ -184,6 +185,8 @@ enum Command {
     /// Deployments: list, promote, roll back, previews, linked repos and variables.
     #[command(subcommand, alias = "deployment")]
     Deployments(DeploymentsCmd),
+    /// What a project's apps print and what Floor says about it: search it, or --follow it.
+    Logs(logs::LogsArgs),
     /// Cameras, viewer leases, snapshots and recordings.
     #[command(subcommand, alias = "camera")]
     Media(MediaCmd),
@@ -391,6 +394,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Providers(cmd) => providers::providers(&client, cmd, cli.json).await,
         Command::Push(cmd) => push::push(&client, cmd, cli.json).await,
         Command::Gateway(cmd) => gateway::gateway(&client, cmd, cli.json).await,
+        Command::Logs(args) => logs::logs(&client, args, cli.json).await,
         Command::Deploy(args) => {
             deploys::deploy(client, &endpoint, signed_in, args, cli.json).await
         }

@@ -206,9 +206,11 @@ as environment variables, plus:
 | `DATABASE_URL` | when the project has a database |
 | `FLOOR_LINK`, `FLOOR_LINK_TOKEN` | the engine's link, for the backend |
 
-Names that start with `FLOOR_` are Floor's, except two that are yours to set: an app that calls
-Floor's API signs in with a service client, and keeps it in `FLOOR_CLIENT_ID` and
-`FLOOR_CLIENT_SECRET`.
+Names that start with `FLOOR_` are Floor's, except these, which are yours to set:
+
+- `FLOOR_CLIENT_ID` and `FLOOR_CLIENT_SECRET`: the service client an app calls Floor's API with.
+- `FLOOR_LOG`, `FLOOR_LOG_FORMAT` and `FLOOR_DB_POOL`: the framework's [log filter and
+  format](/docs/reference/app), and the size of its database pool.
 
 ## Environments
 
