@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router'
 
 import { DetailState } from '@/components/layout/DetailState'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -99,39 +100,29 @@ export function AiToolPage() {
         </div>
 
         <aside className="rail">
-          <section className="flex flex-col gap-3">
-            <h3 className="m-0 text-[12px] font-medium text-faint">Access</h3>
-            <Item label="Can">
-              <AccessBadge scope={t.scope} />
-            </Item>
-            <Item label="Projects">{t.projects ? t.projects.join(', ') : 'All projects, now and later'}</Item>
-            <Item label="Connected by">{t.person || t.email}</Item>
-            <Item label="Connected">{formatDate(t.created_at)}</Item>
-            <Item label="Last used">{t.last_used_at ? formatAgo(t.last_used_at) : 'Not yet'}</Item>
-            <Item label="Until">{t.expires_at ? formatDate(t.expires_at) : 'No end'}</Item>
-          </section>
-          <section className="flex flex-col gap-2">
-            <h3 className="m-0 text-[12px] font-medium text-faint">Never</h3>
+          <RailSection title="Access">
+            <dl className="m-0">
+              <RailRow label="Can">
+                <AccessBadge scope={t.scope} />
+              </RailRow>
+              <RailRow label="Projects">{t.projects ? t.projects.join(', ') : 'All projects, now and later'}</RailRow>
+              <RailRow label="Connected by">{t.person || t.email}</RailRow>
+              <RailRow label="Connected">{formatDate(t.created_at)}</RailRow>
+              <RailRow label="Last used">{t.last_used_at ? formatAgo(t.last_used_at) : 'Not yet'}</RailRow>
+              <RailRow label="Until">{t.expires_at ? formatDate(t.expires_at) : 'No end'}</RailRow>
+            </dl>
+          </RailSection>
+          <RailSection title="Never">
             <p className="m-0 text-subtle">It can't read secret values or delete a project. Those need someone in the console.</p>
-          </section>
-          <section className="flex flex-col gap-2">
-            <h3 className="m-0 text-[12px] font-medium text-faint">Client</h3>
-            <p className="m-0 font-mono text-[12px] break-all text-subtle">{t.client_id}</p>
+          </RailSection>
+          <RailSection title="Client">
+            <p className="m-0 mb-2 font-mono text-[12px] break-all text-subtle">{t.client_id}</p>
             <p className="m-0 text-[13px] text-muted-foreground">
               The tool named itself. Floor checks where answers go{t.hosted ? `: ${t.hosted}'s own address` : ': this computer only'}.
             </p>
-          </section>
+          </RailSection>
         </aside>
       </div>
-    </div>
-  )
-}
-
-function Item({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <span className="text-[13px] text-muted-foreground">{label}</span>
-      <span className="text-heading">{children}</span>
     </div>
   )
 }

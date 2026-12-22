@@ -145,7 +145,7 @@ async fn call(token: &str, req: reqwest::RequestBuilder) -> std::result::Result<
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| GraphError::unreachable(e))?;
+        .map_err(GraphError::unreachable)?;
     let status = res.status().as_u16();
     let body = res.text().await.unwrap_or_default();
     if (200..300).contains(&status) {
