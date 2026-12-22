@@ -471,8 +471,8 @@ pub struct ClientSecret {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRequestInfo {
     pub client_name: String,
-    /// An AI tool (MCP client) asking to work with Floor itself, not a product's app: only
-    /// platform operators can sign it in. `project_*` are empty then.
+    /// An AI tool (MCP client) asking to work with Floor itself, not a product's app: answered on
+    /// the console's allow page, not here. `project_*` are empty then.
     #[serde(default)]
     pub platform: bool,
     /// For a platform client: `floor:read` or `floor:write`.
