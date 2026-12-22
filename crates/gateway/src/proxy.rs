@@ -269,6 +269,11 @@ async fn route(
             _ => state.floor.clone(),
         },
         RouteKind::Upstream => {
+            // Floor's own side of an app (a function's events): only floord calls it, not
+            // through here. Before anything wakes the app.
+            if is_reserved_path(path) || is_reserved_path(&route.forwarded_path(path)) {
+                return text(StatusCode::NOT_FOUND, "Not found.");
+            }
             // An app stopped for being idle starts again before its request goes on.
             if let Some(hook) = state.activity() {
                 for u in &route.upstreams {
@@ -351,6 +356,9 @@ async fn forward(
     if let Some(h) = host_header {
         headers.insert(header::HOST, h);
     }
+    if route.kind == RouteKind::Upstream {
+        strip_floor_headers(&mut headers);
+    }
     let mut out = Request::new(body.map_err(|e| Box::new(e) as BoxError).boxed_unsync());
     *out.method_mut() = parts.method;
     *out.uri_mut() = uri;
@@ -418,6 +426,49 @@ fn has_dot_segment(path: &str) -> bool {
         let decoded = lower.replace("%2e", ".");
         decoded == "." || decoded == ".."
     })
+}
+
+/// Whether an app would read `path` as one under `/_floor/`, however it's written: percent-encoded
+/// or with extra slashes. `/_floor/health` stays open, for monitors outside.
+fn is_reserved_path(path: &str) -> bool {
+    if path == "/_floor/health" {
+        return false;
+    }
+    percent_decoded(path)
+        .split(|b| matches!(b, b'/' | b'\\'))
+        .find(|seg| !seg.is_empty())
+        == Some(b"_floor")
+}
+
+fn percent_decoded(path: &str) -> Vec<u8> {
+    let hex = |b: Option<&u8>| b.and_then(|b| char::from(*b).to_digit(16));
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'%'
+            && let (Some(hi), Some(lo)) = (hex(bytes.get(i + 1)), hex(bytes.get(i + 2)))
+        {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(b);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// `x-floor-…` is for what Floor tells an app; a caller's own don't reach it.
+fn strip_floor_headers(headers: &mut HeaderMap) {
+    let theirs: Vec<HeaderName> = headers
+        .keys()
+        .filter(|n| n.as_str().starts_with("x-floor-"))
+        .cloned()
+        .collect();
+    for n in theirs {
+        headers.remove(n);
+    }
 }
 
 /// The client's address: the peer, or what a trusted proxy (Cloudflare) says it is.
@@ -690,6 +741,34 @@ mod dot_tests {
         }
         for ok in ["/", "/a.b/c", "/.well-known/acme", "/v1/x..y"] {
             assert!(!super::has_dot_segment(ok), "{ok}");
+        }
+    }
+
+    #[test]
+    fn floors_own_paths_however_written() {
+        for theirs in [
+            "/_floor/events/mqtt.events",
+            "/_floor",
+            "//_floor/events/x",
+            "/%5Ffloor/events/x",
+            "/_%66loor%2fevents/x",
+            "/%2F_floor/events/x",
+            "/\\_floor/events/x",
+            "/_floor/health/x",
+            "/_floor//health",
+        ] {
+            assert!(super::is_reserved_path(theirs), "{theirs}");
+        }
+        for ok in [
+            "/",
+            "/_floor/health",
+            "/_floors",
+            "/api/_floor/x",
+            "/%255Ffloor/x",
+            "/%zz",
+            "/%",
+        ] {
+            assert!(!super::is_reserved_path(ok), "{ok}");
         }
     }
 }
