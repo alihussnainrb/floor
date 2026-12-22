@@ -416,6 +416,31 @@ pub async fn fail(s: &JobsState, slug: &str, id: Uuid, input: FailJob) -> Result
     job(&s.db, slug, id).await
 }
 
+/// How long a job handed back by [`release`] waits before it can be claimed again.
+const RELEASED_SECS: f64 = 1.0;
+
+/// Hand back a claimed job that nothing ran: it's ready again in a moment, and the claim doesn't
+/// count as one of its attempts.
+pub async fn release(s: &JobsState, slug: &str, id: Uuid, lease_token: Uuid) -> Result<()> {
+    let done = sqlx::query(
+        "UPDATE jobs.jobs j SET state = 'waiting', attempts = greatest(j.attempts - 1, 0),
+                run_at = now() + make_interval(secs => $4), lease_token = NULL, lease_until = NULL
+         FROM core.projects p
+         WHERE p.id = j.project_id AND p.slug = $1 AND j.id = $2 AND j.state = 'running'
+           AND j.lease_token = $3",
+    )
+    .bind(slug)
+    .bind(id)
+    .bind(lease_token)
+    .bind(RELEASED_SECS)
+    .execute(&s.db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(lease_problem(s, slug, id).await);
+    }
+    Ok(())
+}
+
 /// More time for a long job (a heartbeat).
 pub async fn extend(s: &JobsState, slug: &str, id: Uuid, lease: Lease) -> Result<Job> {
     let secs = check_lease(lease.lease_secs)?;

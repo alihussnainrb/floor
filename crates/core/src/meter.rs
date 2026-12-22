@@ -152,6 +152,16 @@ pub fn stopped(project: &str, meter: &str) -> bool {
         .is_some_and(|g| g.stopped.contains(meter))
 }
 
+/// Whether `project` is slowed: past its spend limit's grace, it does [`SLOWED_PER_SECOND`] of
+/// each meter a second.
+pub fn slowed(project: &str) -> bool {
+    gates()
+        .read()
+        .expect("gates lock")
+        .get(project)
+        .is_some_and(|g| g.slowed)
+}
+
 /// Whether one more of `meter` may happen now: no when it's stopped; for a slowed project, at
 /// most [`SLOWED_PER_SECOND`] a second; otherwise yes. Call it where the thing happens, before
 /// [`add`].
