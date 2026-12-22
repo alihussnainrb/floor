@@ -668,3 +668,96 @@ async fn news_goes_to_the_person_or_the_owners(db: PgPool) {
         .unwrap();
     assert_eq!(tell("sam@lights.example.com").await, owner);
 }
+
+/// An access token, whatever it may change, doesn't change who's in the team: it could make
+/// itself a way in that outlives it.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn access_tokens_do_not_manage_the_team(db: PgPool) {
+    let app = app(db.clone());
+    let maya = founder(&app, "maya@kestrel.io", "Kestrel Water").await;
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/access-tokens",
+        Some(&maya),
+        Some(json!({ "name": "laptop", "scope": "write" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let token = body["secret"].as_str().unwrap().to_owned();
+
+    let (status, team) = call(&app, Method::GET, "/team", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "it may look: {team}");
+    let me = team["you"].as_str().unwrap().to_owned();
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/team/members".to_owned(),
+            Some(json!({ "name": "Eve", "email": "eve@example.com", "role": "owner" })),
+        ),
+        (
+            Method::PATCH,
+            format!("/team/members/{me}"),
+            Some(json!({ "role": "developer" })),
+        ),
+        (Method::DELETE, format!("/team/members/{me}"), None),
+        (Method::POST, format!("/team/members/{me}/resend"), None),
+    ] {
+        let (status, r) = call(&app, method.clone(), &path, Some(&token), body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {r}");
+        assert!(r.to_string().contains("access tokens"), "{r}");
+    }
+    let (_, after) = call(&app, Method::GET, "/team", Some(&maya), None).await;
+    assert_eq!(after["members"], team["members"]);
+}
+
+/// Two owners stepping each other down at the same moment must not leave the team with none.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_team_keeps_an_owner_when_two_act_at_once(db: PgPool) {
+    let app = app(db.clone());
+    let maya = founder(&app, "maya@northwind.example", "Northwind").await;
+    let (status, invited) = call(
+        &app,
+        Method::POST,
+        "/team/members",
+        Some(&maya),
+        Some(json!({ "name": "Sam", "email": "sam@northwind.example", "role": "owner" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invited}");
+    let sam = redeem(&app, invited["link"].as_str().unwrap()).await;
+    let id = |email: &'static str| {
+        let db = db.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM identity.users WHERE email = $1")
+                .bind(email)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let maya_id = id("maya@northwind.example").await;
+    let sam_id = id("sam@northwind.example").await;
+    for round in 0..10 {
+        let to_sam = format!("/team/members/{sam_id}");
+        let to_maya = format!("/team/members/{maya_id}");
+        let down = || Some(json!({ "role": "developer" }));
+        let (a, b) = tokio::join!(
+            call(&app, Method::PATCH, &to_sam, Some(&maya), down()),
+            call(&app, Method::PATCH, &to_maya, Some(&sam), down()),
+        );
+        let owners: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM identity.users WHERE team_role = 'owner' AND id = ANY($1)",
+        )
+        .bind([maya_id, sam_id])
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(owners, 1, "round {round}: {a:?} {b:?}");
+        sqlx::query("UPDATE identity.users SET team_role = 'owner' WHERE id = ANY($1)")
+            .bind([maya_id, sam_id])
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+}

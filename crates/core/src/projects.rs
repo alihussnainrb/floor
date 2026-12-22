@@ -119,6 +119,7 @@ pub async fn create_for(
     .execute(&mut *tx)
     .await
     .map_err(conflict_on_unique)?;
+    not_retired(&mut tx, id, &input.slug).await?;
     insert_hostnames(&mut tx, id, &hostnames).await?;
     tx.commit().await?;
 
@@ -187,6 +188,7 @@ pub async fn create_environment(
         )),
         _ => e.into(),
     })?;
+    not_retired(&mut tx, id, &slug).await?;
     insert_hostnames(&mut tx, id, &hostnames).await?;
     tx.commit().await?;
 
@@ -272,17 +274,23 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
     if let Err(e) = crate::meter::flush(db).await {
         tracing::warn!(error = %e, "usage counts not written before a project was deleted");
     }
-    let done = sqlx::query("DELETE FROM core.projects WHERE slug = $1")
-        .bind(slug)
-        .execute(db)
-        .await
-        .map_err(|e| match &e {
-            // Data the project still owns (its database or cache) holds it in place.
-            sqlx::Error::Database(d) if d.code().as_deref() == Some("23503") => Error::conflict(
-                format!("project {slug:?} still has a database or cache; delete those first"),
-            ),
-            _ => e.into(),
-        })?;
+    // Its files, retained MQTT messages, logs and backend tokens go by the slug, so the slug
+    // stays with the team that had it.
+    let done = sqlx::query(
+        "WITH gone AS (DELETE FROM core.projects WHERE slug = $1 RETURNING slug, org_id)
+         INSERT INTO core.retired_slugs (slug, org_id) SELECT slug, org_id FROM gone
+         ON CONFLICT (slug) DO UPDATE SET org_id = excluded.org_id, retired_at = now()",
+    )
+    .bind(slug)
+    .execute(db)
+    .await
+    .map_err(|e| match &e {
+        // Data the project still owns (its database or cache) holds it in place.
+        sqlx::Error::Database(d) if d.code().as_deref() == Some("23503") => Error::conflict(
+            format!("project {slug:?} still has a database or cache; delete those first"),
+        ),
+        _ => e.into(),
+    })?;
     if done.rows_affected() == 0 {
         return Err(Error::not_found(format!("project {slug:?} not found")));
     }
@@ -305,6 +313,26 @@ pub async fn claim_address(
         tx.commit().await?;
     }
     Ok(address)
+}
+
+/// Refuses a slug that a deleted project of another team had: what that project left behind goes
+/// by its slug. The team that had it may take it back. Runs after the insert, so it sees a
+/// deletion the insert waited for.
+async fn not_retired(tx: &mut Transaction<'_, Postgres>, id: Uuid, slug: &str) -> Result<()> {
+    let anothers: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.retired_slugs r JOIN core.projects p ON p.id = $1
+                         WHERE r.slug = $2 AND r.org_id IS DISTINCT FROM p.org_id)",
+    )
+    .bind(id)
+    .bind(slug)
+    .fetch_one(&mut **tx)
+    .await?;
+    if anothers {
+        return Err(Error::conflict(format!(
+            "{slug} was the name of a project that was deleted; pick another"
+        )));
+    }
+    Ok(())
 }
 
 async fn insert_hostnames(

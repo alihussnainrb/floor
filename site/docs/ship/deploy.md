@@ -64,7 +64,7 @@ api (0193a4c2-…)
   · Migrating: ./gate --migrate
   · applied 0004 visit notes (sql, 12 ms)
   · Migrated in 0.6 s
-  · Started floor-app@0193a4c2….service on port 41237
+  · Started floor-app@0193a4c2….service on port 23417
   · Answers /api/health with 200
   · Serving access-control.example.com/api
   · Ready

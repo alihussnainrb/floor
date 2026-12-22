@@ -4,6 +4,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 use axum::Router;
@@ -522,4 +523,69 @@ async fn mqtts(addr: SocketAddr, sni: &str, chain: &str) -> anyhow::Result<Vec<u
     let mut buf = vec![0u8; 38];
     tokio::time::timeout(Duration::from_secs(3), tls.read_exact(&mut buf)).await??;
     Ok(buf)
+}
+
+/// Another app listens on the port of one that sleeps or restarts: it gets no request at all.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_port_taken_by_another_app_gets_nothing(db: PgPool) {
+    let project = CreateProject {
+        slug: "sl".into(),
+        name: "Street Lights".into(),
+        hostnames: vec!["sl.test".into()],
+    };
+    floor_core::projects::create(&db, project).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let received = Arc::new(AtomicUsize::new(0));
+    let count = received.clone();
+    let answer = move || async move { format!("{} requests", count.fetch_add(1, SeqCst) + 1) };
+    tokio::spawn(async move { axum::serve(listener, Router::new().fallback(answer)).await });
+
+    let http = free_port();
+    let mut config = GatewayConfig::off("http://127.0.0.1:1".into());
+    config.http = Some(http);
+    config.redirect_http = false;
+    let gw = GatewayState::new(db.clone(), SecretBox::from_base64(KEY).unwrap(), config).unwrap();
+    let right = Arc::new(AtomicBool::new(false));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (is_right, questions) = (right.clone(), asked.clone());
+    gw.set_port_check(Arc::new(move |p| {
+        assert_eq!(p, port);
+        questions.fetch_add(1, SeqCst);
+        let ok = is_right.load(SeqCst);
+        Some(Box::pin(async move {
+            ok.then_some(()).ok_or_else(|| "another app's".to_owned())
+        }))
+    }));
+    let app = api(db, gw.clone());
+    let route = json!({"hostname": "sl.test", "project": "sl", "kind": "upstream",
+                       "upstreams": [format!("http://127.0.0.1:{port}")]});
+    let (status, body) = call(&app, Method::POST, "/v1/gateway/routes", route).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let server = tokio::spawn(gw.serve(stopped));
+
+    let get = || async {
+        let url = format!("http://{http}/");
+        let c = reqwest::Client::new();
+        for _ in 0..50 {
+            match c.get(&url).header("host", "sl.test").send().await {
+                Ok(r) => return (r.status(), r.text().await.unwrap()),
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+        panic!("the gateway didn't start");
+    };
+    assert_eq!(get().await.0, StatusCode::BAD_GATEWAY);
+    assert_eq!(received.load(SeqCst), 0);
+
+    right.store(true, SeqCst);
+    assert_eq!(get().await, (StatusCode::OK, "1 requests".into()));
+    let before = asked.load(SeqCst);
+    // The connection stays open, so there's nothing to ask again.
+    assert_eq!(get().await, (StatusCode::OK, "2 requests".into()));
+    assert_eq!(asked.load(SeqCst), before);
+
+    stop.send(true).unwrap();
+    server.await.unwrap().unwrap();
 }

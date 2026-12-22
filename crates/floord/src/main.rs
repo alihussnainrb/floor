@@ -544,6 +544,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     gateway.set_activity(std::sync::Arc::new(floor_deploys::idle::upstream_activity(
         &deploys,
     )));
+    gateway.set_port_check(floor_deploys::apps::port_check(&deploys));
     engine.set_activity(std::sync::Arc::new(floor_deploys::idle::project_activity(
         &deploys,
     )));

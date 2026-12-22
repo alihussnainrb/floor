@@ -748,3 +748,180 @@ async fn tabs_that_refresh_together_keep_their_session(db: PgPool) {
         assert_eq!(refresh(token).await.0, StatusCode::UNAUTHORIZED);
     }
 }
+
+/// Sign-ups open, by password (confirmed later, or not) and by code.
+async fn open_sign_ups(t: &T) {
+    let (status, r) = t
+        .admin(
+            Method::PUT,
+            "/settings",
+            json!({
+                "methods": {
+                    "email_password": { "on": true, "confirm_email": false, "min_length": 10 },
+                    "email_code": { "on": true, "send": "code" },
+                },
+                "signup": "open",
+                "session_days": 30, "access_minutes": 60, "invite_days": 7,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+}
+
+/// Someone signs up with an address that isn't theirs and a password, and waits. When the
+/// address's owner signs in with a code, that password and its sessions stop working.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_password_from_before_the_address_was_confirmed_goes(db: PgPool) {
+    let t = setup(db.clone()).await;
+    open_sign_ups(&t).await;
+    let password = json!({ "email": "sana@example.com", "password": "not-sanas-password" });
+    let (status, theirs) = t.post("/signup", password.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{theirs}");
+
+    let sign_in = async || {
+        let (status, _) = t
+            .post("/code", json!({ "email": "sana@example.com" }))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let code = t.last(Kind::EmailCode).code.unwrap();
+        let (status, s) = t
+            .post(
+                "/verify",
+                json!({ "email": "sana@example.com", "code": code }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{s}");
+        s
+    };
+    let by_password = async |pw: &str| {
+        t.post(
+            "/token",
+            json!({ "grant_type": "password", "email": "sana@example.com", "password": pw }),
+        )
+        .await
+        .0
+    };
+    let sana = sign_in().await;
+    assert_eq!(sana["user"]["email_confirmed"], json!(true));
+    assert_eq!(sana["user"]["has_password"], json!(false));
+    assert_eq!(
+        by_password("not-sanas-password").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (status, _) = t
+        .post(
+            "/token",
+            json!({ "grant_type": "refresh_token",
+                    "refresh_token": theirs["session"]["refresh_token"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A password chosen after that is hers, and signing in with a code again leaves it.
+    let (status, r) = t
+        .call(
+            Method::PATCH,
+            "/auth/v1/sac/user",
+            true,
+            sana["access_token"].as_str(),
+            json!({ "password": "sanas-own-password" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    sign_in().await;
+    assert_eq!(by_password("sanas-own-password").await, StatusCode::OK);
+}
+
+/// A code allows five tries, also when the guesses arrive together.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn guesses_at_once_do_not_get_extra_tries(db: PgPool) {
+    let t = setup(db.clone()).await;
+    open_sign_ups(&t).await;
+    let (status, _) = t
+        .post(
+            "/code",
+            json!({ "email": "sana@example.com", "create_user": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let code = t.last(Kind::EmailCode).code.unwrap();
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let guess = || {
+        t.post(
+            "/verify",
+            json!({ "email": "sana@example.com", "code": wrong }),
+        )
+    };
+    let guesses = futures_util::future::join_all((0..12).map(|_| guess())).await;
+    assert!(
+        guesses
+            .iter()
+            .all(|(status, _)| *status == StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    // Only the guesses that were compared are failures; the rest were refused before.
+    let compared: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM auth.events WHERE kind = 'sign_in_failed'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(compared, 5);
+    let (status, _) = t
+        .post(
+            "/verify",
+            json!({ "email": "sana@example.com", "code": code }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "used up");
+}
+
+/// The limit on one address holds whatever the caller writes in `X-Forwarded-For`: only what
+/// the gateway saw counts.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_made_up_address_does_not_dodge_the_limit(db: PgPool) {
+    let t = setup(db.clone()).await;
+    let mut refused = 0;
+    for i in 0..60 {
+        let req = Request::builder()
+            .uri("/auth/v1/sac/settings")
+            .header("apikey", &t.key)
+            .header("x-forwarded-for", format!("10.1.2.{i}, 203.0.113.9"))
+            .header("x-real-ip", "203.0.113.9")
+            .body(Body::empty())
+            .unwrap();
+        let res = t.app.clone().oneshot(req).await.unwrap();
+        refused += usize::from(res.status() == StatusCode::TOO_MANY_REQUESTS);
+    }
+    assert!(refused > 0, "60 calls in a minute from one address");
+}
+
+/// A sign-up whose link has nowhere to go leaves no account behind.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_sign_up_that_cannot_send_its_link_makes_nothing(db: PgPool) {
+    let t = setup(db.clone()).await;
+    let (status, r) = t
+        .admin(
+            Method::PUT,
+            "/settings",
+            json!({
+                "methods": {
+                    "email_password": { "on": true, "confirm_email": true, "min_length": 10 },
+                },
+                "signup": "open",
+                "session_days": 30, "access_minutes": 60, "invite_days": 7,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    let (status, _) = t
+        .post(
+            "/signup",
+            json!({ "email": "sana@example.com", "password": "sanas-own-password" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no redirect URL");
+    let users: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.users")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(users, 0);
+}

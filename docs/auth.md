@@ -19,7 +19,7 @@ Each method is off until the project turns it on (`PUT /v1/projects/{slug}/auth/
 
 The auth API refuses a method that's off (403, "… isn't turned on for this project").
 
-- **Sign-ups:** `invite` (the default: only invited people), `open`, or `domains` (anyone with an email at `signup_domains`). `signup_role` is the role a new account gets.
+- **Sign-ups:** `invite` (the default: only invited people), `open`, or `domains` (anyone with an email at `signup_domains`; with passwords on, `confirm_email` has to be on too, or anyone could claim an address there). `signup_role` is the role a new account gets.
 - **Sessions:**
   - `session_days`: how long a sign-in lasts while it's used;
   - `idle_minutes`: sign out after this long unused, or never;
@@ -54,8 +54,10 @@ A project's apps call `/auth/v1/{project}/…` with its publishable key in an `a
 - They go to one of the project's redirect URLs, with the token in the fragment (`#type=reset&token=fal_…`), so no server log sees it.
 - A link is used up only once everything it's for has checked out (a password long enough, for example), so a mistake doesn't burn it.
 
+**An address someone else signed up with:** a sign-up's password isn't trusted until its email or phone is confirmed. When the first proof is a sign-in code, a magic link or an organization's invitation, the password set before it is removed and the account's sessions end, because whoever set it may not own the address. The person can choose a password of their own then (`PATCH user`). It shows as `password_removed` in the project's Auth events. A confirm link keeps the password: it went out with that sign-up.
+
 **Limits:**
-- 30 calls a minute from one address.
+- 30 calls a minute from one address, as Floor's gateway sees it.
 - 3 codes or reset emails an hour per email or phone.
 - A code works for 10 minutes, with 5 tries.
 - 5 wrong passwords lock the account for 15 minutes (counted in the database).
