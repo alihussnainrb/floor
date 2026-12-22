@@ -1,12 +1,7 @@
-//! `floor ai`: ask a hosted model, read text in an image, and see a project's use and limits.
+//! `floor ai`: ask a hosted model, and see a project's use and limits.
 
-use std::path::PathBuf;
-
-use anyhow::Context;
 use clap::Subcommand;
-use floor::api::{
-    AiLimits, AiOverview, AiUsage, ChatMessage, ChatRequest, ChatResponse, OcrResult,
-};
+use floor::api::{AiLimits, AiOverview, AiUsage, ChatMessage, ChatRequest, ChatResponse};
 use reqwest::Method;
 
 use crate::client::Client;
@@ -14,7 +9,7 @@ use crate::print_json;
 
 #[derive(Subcommand)]
 pub enum AiCmd {
-    /// Providers, the default model, the OCR worker and the last day's totals.
+    /// Providers, the default model and the last day's totals.
     Status,
     /// Ask a model once.
     Ask {
@@ -31,21 +26,17 @@ pub enum AiCmd {
         #[arg(long)]
         effort: Option<String>,
     },
-    /// Read the text in an image.
-    Ocr { project: String, image: PathBuf },
     /// What a project used (default the last 30 days) and its limits.
     Usage {
         project: String,
         #[arg(long, default_value_t = 30)]
         days: i32,
     },
-    /// Set a project's monthly limits (omit one for no limit).
+    /// Set a project's monthly token limit (omit it for no limit).
     Limits {
         project: String,
         #[arg(long)]
         tokens: Option<i64>,
-        #[arg(long)]
-        images: Option<i64>,
     },
 }
 
@@ -66,16 +57,8 @@ pub async fn ai(client: &Client, cmd: AiCmd, json: bool) -> anyhow::Result<()> {
             );
             println!("Default    {}", o.default_model);
             println!(
-                "OCR        {}",
-                if o.ocr {
-                    "worker answering"
-                } else {
-                    "off or not answering"
-                }
-            );
-            println!(
-                "24 h       {} requests, {} tokens, {} images",
-                o.requests_24h, o.tokens_24h, o.images_24h
+                "24 h       {} requests, {} tokens",
+                o.requests_24h, o.tokens_24h
             );
         }
         AiCmd::Ask {
@@ -118,26 +101,6 @@ pub async fn ai(client: &Client, cmd: AiCmd, json: bool) -> anyhow::Result<()> {
                     .unwrap_or_default()
             );
         }
-        AiCmd::Ocr { project, image } => {
-            let bytes =
-                std::fs::read(&image).with_context(|| format!("reading {}", image.display()))?;
-            let (body, _) = client
-                .bytes(
-                    Method::POST,
-                    &format!("/v1/projects/{project}/ai/ocr"),
-                    Some((bytes, "application/octet-stream")),
-                )
-                .await?;
-            let r: OcrResult = serde_json::from_slice(&body)?;
-            if json {
-                return print_json(&r);
-            }
-            for l in &r.lines {
-                println!("{:.2}  {:?}  {}", l.confidence, l.bbox, l.text);
-            }
-            println!("---\n{}", r.text);
-            eprintln!("— {} lines in {} ms", r.lines.len(), r.ms);
-        }
         AiCmd::Usage { project, days } => {
             let u: AiUsage = client
                 .get(&format!("/v1/projects/{project}/ai/usage?days={days}"))
@@ -146,8 +109,8 @@ pub async fn ai(client: &Client, cmd: AiCmd, json: bool) -> anyhow::Result<()> {
                 return print_json(&u);
             }
             println!(
-                "{} requests ({} failed) · {} in / {} out tokens · {} images",
-                u.requests, u.failed, u.input_tokens, u.output_tokens, u.images
+                "{} requests ({} failed) · {} in / {} out tokens",
+                u.requests, u.failed, u.input_tokens, u.output_tokens
             );
             for m in &u.models {
                 println!(
@@ -160,25 +123,18 @@ pub async fn ai(client: &Client, cmd: AiCmd, json: bool) -> anyhow::Result<()> {
                     .unwrap_or_else(|| "no limit".into())
             };
             println!(
-                "This month: {} tokens of {}, {} images of {}",
+                "This month: {} tokens of {}",
                 u.month_tokens,
-                limit(u.limits.monthly_tokens),
-                u.month_images,
-                limit(u.limits.monthly_images)
+                limit(u.limits.monthly_tokens)
             );
         }
-        AiCmd::Limits {
-            project,
-            tokens,
-            images,
-        } => {
+        AiCmd::Limits { project, tokens } => {
             let l: AiLimits = client
                 .call(
                     Method::PUT,
                     &format!("/v1/admin/ai/limits/{project}"),
                     &AiLimits {
                         monthly_tokens: tokens,
-                        monthly_images: images,
                     },
                 )
                 .await?;
@@ -186,11 +142,8 @@ pub async fn ai(client: &Client, cmd: AiCmd, json: bool) -> anyhow::Result<()> {
                 return print_json(&l);
             }
             println!(
-                "{project}: {} tokens, {} images a month",
+                "{project}: {} tokens a month",
                 l.monthly_tokens
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| "unlimited".into()),
-                l.monthly_images
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "unlimited".into())
             );

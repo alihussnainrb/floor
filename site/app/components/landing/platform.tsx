@@ -62,12 +62,12 @@ const examples = {
   AI: {
     title: 'AI usage',
     story:
-      'Call models or extract text from images. Floor manages keys, records usage, and enforces project limits.',
+      'Call models from your backend. Floor manages keys, records usage, and enforces project limits.',
     label: 'Model requests',
     columns: ['Task', 'Type', 'Time'],
     rows: [
       ['Summarize issue', 'Chat', '1.21s'],
-      ['Scan receipt', 'OCR', '0.78s'],
+      ['Translate notice', 'Chat', '0.78s'],
       ['Draft release notes', 'Chat', '2.42s'],
       ['Suggest labels', 'Chat', '0.46s'],
     ],

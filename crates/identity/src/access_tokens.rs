@@ -52,7 +52,7 @@ pub enum Area {
     Data,
     /// Devices, claim codes, firmware releases, signing keys, cameras, MQTT.
     Devices,
-    /// Messaging (email, SMS, push and their providers), templates, AI and OCR.
+    /// Messaging (email, SMS, push and their providers), templates and AI.
     Messages,
     /// Logs, metrics, alerts, the audit log.
     Watch,
@@ -128,7 +128,7 @@ impl Area {
             | "certificate-authorities"
             | "quarantine"
             | "enrollments" => Area::Devices,
-            "messages" | "messaging" | "email" | "templates" | "ai" | "ocr" => Area::Messages,
+            "messages" | "messaging" | "email" | "templates" | "ai" => Area::Messages,
             "logs" | "metrics" | "alerts" | "audit" | "rules" => Area::Watch,
             _ => Area::Platform,
         }

@@ -200,16 +200,6 @@ async fn services(s: &SettingsState) -> Vec<ServiceStatus> {
                 "ok",
                 None,
             ));
-            out.push(if o.ocr {
-                service("OCR worker", "floor-ai", "ok", None)
-            } else {
-                service(
-                    "OCR worker",
-                    "floor-ai (ai.ocr_url)",
-                    "off",
-                    Some("off or not answering".into()),
-                )
-            });
         }
         Err(e) => out.push(service("AI models", "", "down", Some(e.to_string()))),
     }

@@ -21,7 +21,7 @@ See [docs/architecture.md](docs/architecture.md) for the design, and
 [docs/engine.md](docs/engine.md) for how floord runs backends over the Floor link,
 [docs/media.md](docs/media.md) for cameras, viewer leases, snapshots and recording,
 [docs/releases.md](docs/releases.md) for signed firmware and model rollouts,
-[docs/ai.md](docs/ai.md) for hosted models and OCR,
+[docs/ai.md](docs/ai.md) for hosted models,
 [docs/observability.md](docs/observability.md) for logs, metrics, alerts and the audit log,
 [docs/deploys.md](docs/deploys.md) for deploys from GitHub (sites, apps and backends, environments such as staging), and
 [docs/backups.md](docs/backups.md) for backups and restores.
@@ -200,7 +200,7 @@ variables, with `__` between sections:
 | `gateway.trusted_proxies`, `…redirect_http`, `…upstream_timeout`, `…mqtt_proxy_protocol` | `FLOORD_GATEWAY__TRUSTED_PROXIES`, … | `[]` (`cloudflare` for Cloudflare's ranges), true, `60s`, true |
 | `gateway.acme.*` | `FLOORD_GATEWAY__ACME__CONTACT`, `…__DIRECTORY`, `…__CA_PEM` | none (self-signed certificates); directory defaults to Let's Encrypt |
 | `media.*` | `FLOORD_MEDIA__API_URL`, `…__WHEP_BASE`, `…__RTSP_URL`, `…__FFMPEG`, `…__RECORDINGS_DIR`, … | none (media off); see [docs/media.md](docs/media.md) |
-| `ai.*` | `FLOORD_AI__ANTHROPIC_API_KEY`, `…__ANTHROPIC_BASE_URL`, `…__OPENAI_API_KEY`, `…__OPENAI_BASE_URL`, `…__DEFAULT_MODEL` (`claude-…`, `anthropic/<model>` or `openai/<model>`; the console's assistant uses it too), `…__OCR_URL`, `…__OCR_TOKEN` | no platform keys (projects bring their own), `claude-opus-5-5`, OCR off; see [docs/ai.md](docs/ai.md) |
+| `ai.*` | `FLOORD_AI__ANTHROPIC_API_KEY`, `…__ANTHROPIC_BASE_URL`, `…__OPENAI_API_KEY`, `…__OPENAI_BASE_URL`, `…__DEFAULT_MODEL` (`claude-…`, `anthropic/<model>` or `openai/<model>`; the console's assistant uses it too) | no platform keys (projects bring their own), `claude-opus-5-5`; see [docs/ai.md](docs/ai.md) |
 | `observability.metrics_days` | `FLOORD_OBSERVABILITY__METRICS_DAYS` | `7`; see [docs/observability.md](docs/observability.md) |
 | `alerts.*` | `FLOORD_ALERTS__PROJECT`, `…__WHATSAPP_TO`, `…__EMAIL_TO`, `…__EMAIL_CRITICAL_ONLY`, `…__EVERY` | console and webhooks only, critical-only email, `30s` |
 | `deploys.*` | `FLOORD_DEPLOYS__PREVIEW_DOMAIN`, `…__SCHEME`, `…__APPS`, `…__APPS_DIR`, `…__RELEASES_DIR`, `…__GITHUB_AUDIENCE`, `…__GITHUB_APP__APP_ID`, `…__GITHUB_APP__PRIVATE_KEY_FILE`, `…__GITHUB_APP__WEBHOOK_SECRET` | `https`, apps on 127.0.0.1, `server.public_url`; see [docs/deploys.md](docs/deploys.md) |

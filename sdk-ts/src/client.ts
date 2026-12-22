@@ -16,7 +16,6 @@ import type {
   KvValue,
   Message,
   MessageDetail,
-  OcrResult,
   PushToken,
   SendMessage,
   SignedUrl,
@@ -312,15 +311,9 @@ export class Floor {
 
   // --- AI ------------------------------------------------------------------------------------
 
-  /** Hosted models and OCR, behind the project's keys, limits and usage log. */
+  /** Hosted models, behind the project's keys, limits and usage log. */
   readonly ai = {
     chat: (req: ChatRequest): Promise<ChatResponse> => this.http.call('POST', this.p('/ai/chat'), { json: req }),
-    /** Read the text in an image (PNG, JPEG, WebP or BMP, up to 16 MB). */
-    ocr: (image: Blob | ArrayBuffer | Uint8Array): Promise<OcrResult> =>
-      this.http.call('POST', this.p('/ai/ocr'), {
-        body: image as BodyInit,
-        headers: { 'content-type': 'application/octet-stream' },
-      }),
   }
 
   // --- Media ---------------------------------------------------------------------------------

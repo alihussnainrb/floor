@@ -41,7 +41,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 // Paddle's checkout is the one outside script and frame: card details go into Paddle's own
 // page (in a frame), never the console's.
 const CONSOLE_CSP: &str = "default-src 'self'; script-src 'self' https://cdn.paddle.com; \
-    style-src 'self' 'unsafe-inline'; \
+    style-src 'self' 'unsafe-inline' https://cdn.paddle.com https://sandbox-cdn.paddle.com; \
     img-src 'self' data: blob: https:; font-src 'self' data: https:; \
     connect-src 'self' https: wss:; media-src 'self' blob: https:; worker-src 'self' blob:; \
     frame-src 'self' https://buy.paddle.com https://sandbox-buy.paddle.com; \

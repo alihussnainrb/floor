@@ -35,9 +35,8 @@ async fn upload(cx: Cx) -> Result<Json<Value>> {
         .upload_url(Upload::new("receipts/1.jpg", 2048).content_type("image/jpeg"))
         .await?;
     let down = cx.download_url("receipts/1.jpg", None).await?;
-    let plate = cx.ocr(vec![0xff, 0xd8]).await?;
     Ok(Json(
-        json!({ "put": up.method, "url": up.url, "get": down.method, "plate": plate.text }),
+        json!({ "put": up.method, "url": up.url, "get": down.method }),
     ))
 }
 
@@ -102,9 +101,8 @@ async fn cron_schedules_are_announced_and_run_as_jobs() {
 }
 
 #[tokio::test]
-async fn blob_urls_ocr_and_messages_come_from_floor() {
+async fn blob_urls_and_messages_come_from_floor() {
     let t = TestApp::start(app()).await;
-    t.set_ocr_text("LEB-4821");
     let r = t.post("/api/upload", None, json!({})).await;
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(
@@ -113,7 +111,6 @@ async fn blob_urls_ocr_and_messages_come_from_floor() {
             "put": "PUT",
             "url": "https://blob.test/test/receipts/1.jpg?signed",
             "get": "GET",
-            "plate": "LEB-4821",
         })
     );
     assert!(t.calls().iter().any(|c| matches!(
