@@ -104,7 +104,7 @@ pub struct TestArgs {
 
 #[derive(Args)]
 pub struct DevArgs {
-    /// The project or environment to run against, e.g. `sac-dev` (default: floor.toml's).
+    /// The project or environment to run against, e.g. `gates-dev` (default: floor.toml's).
     #[arg(long)]
     project: Option<String>,
     /// The backend's HTTP port.
@@ -350,7 +350,7 @@ fn new_route(r: NewRoute) -> anyhow::Result<()> {
         args.push("Json(input): Json<serde_json::Value>".into());
         used.push("&input".into());
     }
-    let url = format!("/api/{}", rel.trim_end_matches('/'));
+    let url = route_url(rel);
     let handler = format!(
         "\n#[{method}({auth})]\npub async fn {method}({}) -> Result<Json<serde_json::Value>> {{\n    let _ = {};\n    Ok(Json(serde_json::json!({{ \"todo\": \"{} {url}\" }})))\n}}\n",
         args.join(", "),
@@ -375,7 +375,98 @@ fn new_route(r: NewRoute) -> anyhow::Result<()> {
             &format!("//! {url}\n\nuse floor::prelude::*;\n{handler}"),
         )?;
     }
+    if let Some((resource, action)) = r.can.as_deref().and_then(|c| c.split_once(':')) {
+        let file = root.join("permissions.rs");
+        let src = std::fs::read_to_string(&file).unwrap_or_default();
+        match with_permission(&src, resource, action) {
+            Permission::There => {}
+            Permission::Added(new) => {
+                std::fs::write(&file, new)?;
+                println!("added {resource}:{action} for admin to permissions.rs");
+            }
+            Permission::ByHand => println!(
+                "permissions.rs doesn't have {resource}:{action} yet: add `{resource}: {{ {action}: [admin] }},`, or the backend won't start"
+            ),
+        }
+    }
     Ok(())
+}
+
+/// `visits/[id]` → `/api/visits/{id}`, as the build step reads the file's path.
+fn route_url(rel: &str) -> String {
+    let mut url = String::from("/api");
+    for s in rel.split('/').filter(|s| !s.is_empty() && *s != "index") {
+        let param = s.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
+        url += &match param {
+            Some(p) => match p.strip_prefix("...") {
+                Some(rest) => format!("/{{*{rest}}}"),
+                None => format!("/{{{p}}}"),
+            },
+            None => format!("/{s}"),
+        };
+    }
+    url
+}
+
+#[derive(Debug, PartialEq)]
+enum Permission {
+    There,
+    Added(String),
+    /// permissions.rs isn't written the usual way: say what to add.
+    ByHand,
+}
+
+/// `permissions.rs` with `resource: { action: [admin] }` in it. A `can` it doesn't define stops
+/// the backend when it starts, so `floor new route --can` adds it.
+fn with_permission(src: &str, resource: &str, action: &str) -> Permission {
+    let ident = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with(|c: char| c.is_ascii_digit())
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let Some(open) = src
+        .find("permissions!")
+        .and_then(|i| src[i..].find('{').map(|j| i + j + 1))
+    else {
+        return Permission::ByHand;
+    };
+    if !ident(resource) || !ident(action) {
+        return Permission::ByHand;
+    }
+    // `visits: { read: […] }` past `from`: where `key` starts, and where its value does.
+    let entry = |from: usize, to: usize, key: &str| {
+        let mut at = from;
+        while let Some(i) = src[at..to].find(key).map(|i| at + i) {
+            at = i + key.len();
+            let alone = !src[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+            let rest = src[at..to].trim_start();
+            if alone && let Some(value) = rest.strip_prefix(':') {
+                return Some(to - value.len());
+            }
+        }
+        None
+    };
+    let Some(value) = entry(open, src.len(), resource) else {
+        // On a line of its own, right after the opening brace.
+        let line = format!("\n    {resource}: {{ {action}: [admin] }},");
+        return Permission::Added(format!("{}{line}{}", &src[..open], &src[open..]));
+    };
+    let Some(inner) = src[value..]
+        .trim_start()
+        .strip_prefix('{')
+        .map(|r| src.len() - r.len())
+    else {
+        return Permission::ByHand;
+    };
+    let Some(close) = src[inner..].find('}').map(|i| inner + i) else {
+        return Permission::ByHand;
+    };
+    if entry(inner, close, action).is_some() {
+        return Permission::There;
+    }
+    let kept = src[..close].trim_end();
+    let comma = if kept.ends_with([',', '{']) { "" } else { "," };
+    Permission::Added(format!("{kept}{comma} {action}: [admin] {}", &src[close..]))
 }
 
 fn new_job(j: NewJob) -> anyhow::Result<()> {
@@ -905,7 +996,49 @@ pub async fn dev(client: &Client, endpoint: &str, args: DevArgs) -> anyhow::Resu
 
 #[cfg(test)]
 mod tests {
-    use super::choose_link;
+    use super::{Permission, choose_link, route_url, with_permission};
+
+    #[test]
+    fn a_new_route_adds_its_permission() {
+        let src = "// `can = \"visits:read\"`\nfloor::permissions! {\n    gates: { open: [admin, guard] },\n}\n";
+        let added = |src: &str, r, a| match with_permission(src, r, a) {
+            Permission::Added(s) => s,
+            other => panic!("{other:?}"),
+        };
+        let one = added(src, "visits", "read");
+        assert!(
+            one.contains(
+                "{\n    visits: { read: [admin] },\n    gates: { open: [admin, guard] },\n}"
+            ),
+            "{one}"
+        );
+        assert_eq!(with_permission(&one, "visits", "read"), Permission::There);
+        let two = added(&one, "gates", "close");
+        assert!(
+            two.contains("gates: { open: [admin, guard], close: [admin] },"),
+            "{two}"
+        );
+        // `open` in `reopen` isn't `open`.
+        let three = added(
+            "floor::permissions! { gates: { reopen: [admin] } }",
+            "gates",
+            "open",
+        );
+        assert_eq!(
+            three,
+            "floor::permissions! { gates: { reopen: [admin], open: [admin] } }"
+        );
+        assert_eq!(with_permission("", "a", "b"), Permission::ByHand);
+        assert_eq!(with_permission(src, "a-b", "c"), Permission::ByHand);
+    }
+
+    #[test]
+    fn urls_read_like_the_build_step() {
+        assert_eq!(route_url("visits/[id]"), "/api/visits/{id}");
+        assert_eq!(route_url("visits/index"), "/api/visits");
+        assert_eq!(route_url("files/[...path]"), "/api/files/{*path}");
+        assert_eq!(route_url(""), "/api");
+    }
 
     #[test]
     fn links() {

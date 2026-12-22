@@ -188,7 +188,7 @@ pub async fn slow(cx: Cx, req: RequestInfo, res: ResponseInfo) -> Result<()> {
 - `RequestInfo` has the method, path, matched route (`/api/visits/{id}`), query, headers and
   the route's `Auth`; not the body, which is the handler's.
 - What to use them for: tenant and plan checks, per-route rate limits
-  (`cx.rate_limit(&format!("api:{}", cx.user()?.sub), 600, 1m)`), metrics, request logs.
+  (`cx.rate_limit(&format!("api:{}", cx.user()?.sub), 600, Duration::from_secs(60))`), metrics, request logs.
   Auth itself stays in the route attribute, where the dashboard's client and `--describe` see it.
 
 ## WebSockets

@@ -289,7 +289,7 @@ impl Cx {
         if self.can(perm) {
             Ok(())
         } else {
-            Err(Error::forbidden(format!("you may not {perm}")))
+            Err(Error::forbidden(format!("you need the {perm} permission")))
         }
     }
 

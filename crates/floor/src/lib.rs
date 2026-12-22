@@ -114,6 +114,8 @@ pub mod prelude {
         post, put, ws,
     };
     pub use serde::{Deserialize, Serialize};
+    /// The log: `tracing::warn!(device = %d, "late")`. A backend needs no `tracing` of its own.
+    pub use tracing;
 }
 
 /// The handler attributes, as `floor::get` and so on (also in [`prelude`]).

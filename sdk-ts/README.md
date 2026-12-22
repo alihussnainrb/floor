@@ -16,7 +16,7 @@ apps (browsers). It covers:
 It has no dependencies; it uses `fetch` and WebCrypto. ESM, Node 20 or later.
 
 ```bash
-bun add @usefloor/floor   # from the Floor repo: bun add ../Infra\ Platform/sdk-ts
+bun add @usefloor/floor
 ```
 
 ## A product's backend
