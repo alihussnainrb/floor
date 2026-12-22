@@ -1,8 +1,0 @@
-/home/user/floor/build/sdk-c-asan/CMakeFiles/floor_device.dir
-/home/user/floor/build/sdk-c-asan/CMakeFiles/floor_port_openssl.dir
-/home/user/floor/build/sdk-c-asan/CMakeFiles/floor_port_posix.dir
-/home/user/floor/build/sdk-c-asan/CMakeFiles/floor_tests.dir
-/home/user/floor/build/sdk-c-asan/CMakeFiles/floor_e2e.dir
-/home/user/floor/build/sdk-c-asan/CMakeFiles/test.dir
-/home/user/floor/build/sdk-c-asan/CMakeFiles/edit_cache.dir
-/home/user/floor/build/sdk-c-asan/CMakeFiles/rebuild_cache.dir

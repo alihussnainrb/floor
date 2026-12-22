@@ -1,2 +1,0 @@
-/usr/bin/ar qc libfloor_port_posix.a CMakeFiles/floor_port_posix.dir/ports/posix/floor_http_posix.c.o
-/usr/bin/ranlib libfloor_port_posix.a

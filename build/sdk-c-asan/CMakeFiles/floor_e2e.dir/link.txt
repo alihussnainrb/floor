@@ -1,1 +1,0 @@
-/usr/bin/cc -fsanitize=address,undefined -fno-omit-frame-pointer CMakeFiles/floor_e2e.dir/tests/e2e/e2e_floor.c.o -o floor_e2e  libfloor_device.a libfloor_port_openssl.a libfloor_port_posix.a libfloor_device.a /usr/lib/x86_64-linux-gnu/libssl.so /usr/lib/x86_64-linux-gnu/libcrypto.so 
