@@ -79,6 +79,7 @@ cli = [
     "dep:flate2",
     "dep:getrandom",
     "dep:humantime-serde",
+    "dep:iana-time-zone",
     "dep:p256",
     "dep:rpassword",
     "dep:rumqttc",
@@ -121,6 +122,7 @@ hmac = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 humantime-serde = { workspace = true, optional = true }
+iana-time-zone = { version = "0.1.65", optional = true }
 hyper = { workspace = true, features = ["http1", "server"], optional = true }
 hyper-util = { workspace = true, features = ["server-graceful", "http1", "tokio"], optional = true }
 matchit = { workspace = true, optional = true }

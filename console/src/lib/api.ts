@@ -15,6 +15,8 @@ export interface Project {
   environment: string
   /** The team (organization slug) it belongs to. */
   org?: string | null
+  /** IANA zone its schedules and its days are read in. */
+  timezone: string
   created_at: string
   updated_at: string
 }
@@ -37,6 +39,7 @@ export interface UpdateProject {
   hostnames?: string[]
   /** `#rrggbb`, or "" to go back to the colour picked from the slug. */
   color?: string
+  timezone?: string
 }
 
 /** A value apps read while they run. Only a plain one (`secret` false) carries its value. */
@@ -481,6 +484,8 @@ export interface CronEntry {
   name: string
   schedule: string
   timezone: string
+  /** That is the project's zone, and changes with it. */
+  follows_project: boolean
   queue: string
   payload: unknown
   enabled: boolean
@@ -492,6 +497,7 @@ export interface CronEntry {
 
 export interface PutCron {
   schedule: string
+  /** Left out, the project's. */
   timezone?: string
   queue: string
   payload: unknown

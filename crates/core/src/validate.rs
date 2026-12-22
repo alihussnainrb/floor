@@ -62,6 +62,20 @@ pub fn color(s: &str) -> Result<()> {
     }
 }
 
+/// An IANA time zone, in its own spelling: `europe/berlin` is `Europe/Berlin`.
+pub fn timezone(s: &str) -> Result<String> {
+    jiff::tz::TimeZone::get(s.trim())
+        .ok()
+        .and_then(|tz| tz.iana_name().map(str::to_owned))
+        .ok_or_else(|| unknown_zone(s))
+}
+
+pub fn unknown_zone(s: &str) -> Error {
+    Error::invalid(format!(
+        "{s:?} isn't a time zone; use one like Europe/Berlin, America/New_York or UTC"
+    ))
+}
+
 /// Lowercased DNS hostname, e.g. `street-lights.example.com`. No wildcards, ports or schemes.
 pub fn hostname(s: &str) -> Result<()> {
     let valid_label = |l: &str| {
@@ -116,6 +130,20 @@ mod tests {
             "a-very-long-environment-name",
         ] {
             assert!(environment(bad).is_err(), "{bad:?} passed");
+        }
+    }
+
+    #[test]
+    fn timezones() {
+        for (given, name) in [
+            ("Europe/Berlin", "Europe/Berlin"),
+            (" asia/karachi", "Asia/Karachi"),
+            ("utc", "UTC"),
+        ] {
+            assert_eq!(timezone(given).unwrap(), name);
+        }
+        for bad in ["", "Berlin", "+05:00", "Mars/Olympus"] {
+            assert!(timezone(bad).is_err(), "{bad:?} passed");
         }
     }
 

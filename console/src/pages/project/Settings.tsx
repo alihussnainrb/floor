@@ -7,6 +7,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { MapSettingsCard } from '@/components/project/MapSettingsCard'
 import { RepoCard } from '@/components/project/RepoCard'
+import { TimeZoneInput } from '@/components/project/TimeZoneInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -24,7 +25,7 @@ import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
 import { useDeleteProject, useProjectData, useSuperAdmin, useUpdateProject } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { cn, formatDate } from '@/lib/utils'
+import { cn, formatDate, timeIn } from '@/lib/utils'
 import { hostnameError, parseHostnames } from '@/lib/validate'
 
 function Mono({ children }: { children: React.ReactNode }) {
@@ -110,6 +111,51 @@ function ProjectCard({ project }: { project: Project }) {
             The strip across the top of this project&apos;s pages, and its button in the switcher.
           </span>
         </div>
+        <ErrorLine error={update.error} />
+      </CardContent>
+    </Card>
+  )
+}
+
+/** Whose midnight and whose 02:00 the project goes by. */
+function TimeZoneCard({ project }: { project: Project }) {
+  const update = useUpdateProject(project.slug)
+  const [zone, setZone] = useState(project.timezone)
+  const now = timeIn(zone.trim())
+  const changed = zone.trim() !== project.timezone
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    if (!now || !changed) return
+    await update.mutateAsync({ timezone: zone.trim() }).catch(() => null)
+  }
+
+  return (
+    <Card aria-labelledby="ps-zone">
+      <CardHeader>
+        <CardTitle id="ps-zone">Time zone</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <form onSubmit={save} noValidate>
+          <Field
+            label="Schedules and daily counts use"
+            htmlFor="ps-tz"
+            error={now ? null : 'Pick one from the list, like Europe/Berlin.'}
+            hint={now ? `It's ${now} there now.` : undefined}
+          >
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 max-w-[340px] flex-1">
+                <TimeZoneInput id="ps-tz" value={zone} onChange={setZone} />
+              </div>
+              <Button type="submit" variant="secondary" className="shrink-0" disabled={!changed || !now || update.isPending}>
+                {update.isPending ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+          </Field>
+        </form>
+        <p className="m-0 text-[14px] text-muted-foreground">
+          A schedule that names a time zone of its own keeps it. The others move with this one.
+        </p>
         <ErrorLine error={update.error} />
       </CardContent>
     </Card>
@@ -338,6 +384,7 @@ export function Settings() {
       />
       {/* Remounted when the project changes, so its form starts from what's saved. */}
       <ProjectCard key={`${project.slug}:${project.name}`} project={project} />
+      <TimeZoneCard key={`${project.slug}:${project.timezone}`} project={project} />
       <AddressesCard project={project} />
       <RepoCard slug={project.slug} />
       <MapSettingsCard slug={project.slug} />

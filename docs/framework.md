@@ -234,7 +234,7 @@ pub async fn events(cx: Cx, msg: Mqtt<PlateEvent>) -> Result<()> { … }
 pub async fn sweep(cx: Cx) -> Result<()> { … }
 
 // jobs/reports.rs
-#[cron("0 2 * * *")]                                  // 02:00 in Asia/Karachi; tz = "UTC" for another zone
+#[cron("0 2 * * *")]                                  // 02:00 in the project's time zone; tz = "UTC" for another zone
 pub async fn nightly(cx: Cx) -> Result<()> { … }
 
 // jobs/receipts.rs

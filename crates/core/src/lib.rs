@@ -14,7 +14,7 @@ pub mod validate;
 
 pub use audit::AuditNote;
 pub use crypto::SecretBox;
-pub use error::{Error, Result};
+pub use error::{Error, Result, json_refusals};
 
 use sqlx::PgPool;
 

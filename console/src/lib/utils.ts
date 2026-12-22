@@ -29,6 +29,20 @@ export function timeZoneName() {
   return timeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 }
 
+/** Every zone the browser knows by name, UTC first. */
+export function timeZones(): string[] {
+  return ['UTC', ...Intl.supportedValuesOf('timeZone').filter((z) => z !== 'UTC')]
+}
+
+/** `14:20`, the time it is in `zone`, or null when there's no such zone. */
+export function timeIn(zone: string, d = new Date()): string | null {
+  try {
+    return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: zone }).format(d)
+  } catch {
+    return null
+  }
+}
+
 /** `PKT`, `GMT+1`: the short name of the zone, for a time that names it. */
 export function zoneAbbr(d = new Date()) {
   const part = new Intl.DateTimeFormat('en-GB', { timeZoneName: 'short', timeZone: timeZone() })

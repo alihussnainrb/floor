@@ -16,6 +16,7 @@ struct ProjectRow {
     parent: Option<String>,
     environment: String,
     org: Option<String>,
+    timezone: String,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
 }
@@ -31,6 +32,7 @@ impl From<ProjectRow> for Project {
             parent: r.parent,
             environment: r.environment,
             org: r.org,
+            timezone: r.timezone,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -41,7 +43,8 @@ impl From<ProjectRow> for Project {
 macro_rules! select_projects {
     ($tail:literal) => {
         concat!(
-            "SELECT p.id, p.slug, p.name, p.color, p.environment, p.created_at, p.updated_at,
+            "SELECT p.id, p.slug, p.name, p.color, p.environment, p.timezone, p.created_at,
+                    p.updated_at,
                     (SELECT pp.slug FROM core.projects pp WHERE pp.id = p.parent_id) AS parent,
                     (SELECT o.slug FROM identity.orgs o WHERE o.id = p.org_id) AS org,
                     COALESCE(array_agg(h.hostname ORDER BY h.hostname)
@@ -124,8 +127,8 @@ pub async fn create_for(
 }
 
 /// A new environment of a project: a project of its own, `<project>-<name>`, so it has its own
-/// database, devices, files, queues and secrets. It starts with the project's name and colour,
-/// and, unless told otherwise, each of the project's addresses as `<name>.<address>`.
+/// database, devices, files, queues and secrets. It starts with the project's name, colour
+/// and time zone, and, unless told otherwise, each of the project's addresses as `<name>.<address>`.
 pub async fn create_environment(
     db: &PgPool,
     parent_slug: &str,
@@ -156,8 +159,8 @@ pub async fn create_environment(
     let id = Uuid::now_v7();
     let mut tx = db.begin().await?;
     sqlx::query(
-        "INSERT INTO core.projects (id, slug, name, color, parent_id, environment, org_id)
-         VALUES ($1, $2, $3, $4, $5, $6, (SELECT org_id FROM core.projects WHERE id = $5))",
+        "INSERT INTO core.projects (id, slug, name, color, parent_id, environment, org_id, timezone)
+         SELECT $1, $2, $3, $4, $5, $6, org_id, timezone FROM core.projects WHERE id = $5",
     )
     .bind(id)
     .bind(&slug)
@@ -191,18 +194,23 @@ pub async fn update(db: &PgPool, slug: &str, input: UpdateProject) -> Result<Pro
     if let Some(c) = color.as_deref().filter(|c| !c.is_empty()) {
         validate::color(c)?;
     }
+    let timezone = match &input.timezone {
+        Some(name) => Some(known_zone(db, name).await?),
+        None => None,
+    };
 
     let mut tx = db.begin().await?;
     let id: Uuid = sqlx::query_scalar(
         "UPDATE core.projects SET name = COALESCE($2, name),
                 color = CASE WHEN $3 THEN NULLIF($4, '') ELSE color END,
-                updated_at = now()
+                timezone = COALESCE($5, timezone), updated_at = now()
          WHERE slug = $1 RETURNING id",
     )
     .bind(slug)
     .bind(input.name.as_deref().map(str::trim))
     .bind(color.is_some())
     .bind(color.as_deref())
+    .bind(timezone)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| Error::not_found(format!("project {slug:?} not found")))?;
@@ -216,6 +224,24 @@ pub async fn update(db: &PgPool, slug: &str, input: UpdateProject) -> Result<Pro
     }
     tx.commit().await?;
     get(db, slug).await
+}
+
+/// The zone's own spelling (`europe/berlin` is `Europe/Berlin`), if there's such a zone. Postgres
+/// has to know it too: counts of a project's day are worked out there.
+async fn known_zone(db: &PgPool, name: &str) -> Result<String> {
+    let name = validate::timezone(name)?;
+    match sqlx::query("SELECT now() AT TIME ZONE $1::text")
+        .bind(&name)
+        .execute(db)
+        .await
+    {
+        Ok(_) => Ok(name),
+        // invalid_parameter_value: "time zone … not recognized".
+        Err(sqlx::Error::Database(d)) if d.code().as_deref() == Some("22023") => {
+            Err(validate::unknown_zone(&name))
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {

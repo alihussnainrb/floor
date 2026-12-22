@@ -7,6 +7,23 @@ use reqwest::{Method, Response};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+// Whose rows to list: `floor devices list sac`, `--project sac` for the same, or neither for
+// every project the caller reaches. (Not a doc comment: clap would show it as the command's.)
+#[derive(clap::Args)]
+pub struct OfProject {
+    /// One project's (default: all of yours).
+    #[arg(value_name = "PROJECT")]
+    first: Option<String>,
+    #[arg(long, value_name = "PROJECT", hide = true, conflicts_with = "first")]
+    project: Option<String>,
+}
+
+impl OfProject {
+    pub fn slug(&self) -> Option<&str> {
+        self.first.as_deref().or(self.project.as_deref())
+    }
+}
+
 pub struct Client {
     inner: floor::client::Client,
 }

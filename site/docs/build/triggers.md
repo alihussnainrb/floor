@@ -217,7 +217,7 @@ pub async fn prune(cx: Cx) -> Result<()> {
 ```
 
 - **The schedule** has five fields (minute, hour, day, month, weekday), or is `@hourly`, `@daily`, `@weekly`, `@monthly` or `@yearly`.
-- **The time zone** is Asia/Karachi. Give another one with `tz`: `#[cron("@daily", tz = "UTC")]`.
+- **The time zone** is the project's (**Settings › Time zone** in the console, or `floor projects update sac --timezone Europe/Berlin`). Give one schedule another with `tz`: `#[cron("@daily", tz = "UTC")]`.
 - **Runs are jobs.** When a version goes live, Floor sets the project's cron entries to exactly its schedules, named `floor.<name>`, and removes the ones it dropped. Each run is a job on the queue `floor.cron.<name>`, delivered one at a time. A run that falls during a deploy or a restart waits and runs on the new version.
 - **The name** is the tick name (`prune.prune`), lowercased; it must be 53 characters or fewer.
 

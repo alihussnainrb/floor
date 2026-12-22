@@ -10,15 +10,15 @@ use floor::api::{
 use reqwest::Method;
 use time::format_description::well_known::Rfc3339;
 
-use crate::client::Client;
+use crate::client::{Client, OfProject};
 use crate::{print_json, print_table};
 
 #[derive(Subcommand)]
 pub enum JobsCmd {
     /// Every queue with jobs (or one project's).
     Queues {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Add a job.
     Enqueue {
@@ -75,21 +75,21 @@ pub enum JobsCmd {
 pub enum CronCmd {
     /// Every schedule and Floor's own tasks (or one project's schedules).
     List {
-        #[arg(long)]
-        project: Option<String>,
+        #[command(flatten)]
+        project: OfProject,
     },
     /// Create or replace a schedule that enqueues a job each time it fires.
     Set {
         project: String,
         name: String,
-        /// Five-field cron in the schedule's time zone, e.g. '*/5 * * * *', '15 2 * * *', @hourly.
+        /// Five-field cron, e.g. '*/5 * * * *', '15 2 * * *', @hourly.
         #[arg(long)]
         schedule: String,
         #[arg(long)]
         queue: String,
         #[arg(long, default_value = "{}")]
         payload: String,
-        /// IANA zone (default Asia/Karachi).
+        /// IANA zone, e.g. Europe/Berlin (default: the project's).
         #[arg(long)]
         timezone: Option<String>,
         /// Save it paused.
@@ -152,9 +152,7 @@ fn payload(s: &str) -> anyhow::Result<serde_json::Value> {
 pub async fn jobs(client: &Client, cmd: JobsCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         JobsCmd::Queues { project } => {
-            let list: Vec<QueueStats> = client
-                .rows(project.as_deref(), "/v1/queues", "queues")
-                .await?;
+            let list: Vec<QueueStats> = client.rows(project.slug(), "/v1/queues", "queues").await?;
             if json {
                 return print_json(&list);
             }
@@ -357,7 +355,7 @@ pub async fn cron(client: &Client, cmd: CronCmd, json: bool) -> anyhow::Result<(
     let path = |p: &str, n: &str| format!("/v1/projects/{p}/cron/{n}");
     match cmd {
         CronCmd::List { project } => {
-            let all: Option<CronOverview> = match &project {
+            let all: Option<CronOverview> = match project.slug() {
                 Some(_) => None,
                 None => client.wide("/v1/cron").await?,
             };
@@ -370,7 +368,7 @@ pub async fn cron(client: &Client, cmd: CronCmd, json: bool) -> anyhow::Result<(
                 }
                 // Floor's own tasks are its super admins' business.
                 None => (
-                    match &project {
+                    match project.slug() {
                         Some(p) => client.get(&format!("/v1/projects/{p}/cron")).await?,
                         None => client
                             .each_project::<Vec<CronEntry>>("cron")
@@ -463,7 +461,7 @@ pub async fn cron(client: &Client, cmd: CronCmd, json: bool) -> anyhow::Result<(
                     &path(project, name),
                     &PutCron {
                         schedule: c.schedule,
-                        timezone: Some(c.timezone),
+                        timezone: (!c.follows_project).then_some(c.timezone),
                         queue: c.queue,
                         payload: c.payload,
                         enabled,

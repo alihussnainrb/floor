@@ -49,8 +49,8 @@ pub enum TriggerSpec {
     /// Jobs from one of the project's queues, up to `concurrency` at a time. An ack completes
     /// the job; an error fails it, and the queue retries it with backoff.
     Job { queue: String, concurrency: u16 },
-    /// A cron schedule (five fields, or `@daily` and the like) in `timezone` (default
-    /// Asia/Karachi). Floor keeps it as the project's cron entry `floor.<name>`, which puts a job
+    /// A cron schedule (five fields, or `@daily` and the like) in `timezone` (the
+    /// project's when `None`). Floor keeps it as the project's cron entry `floor.<name>`, which puts a job
     /// on the queue [`cron_queue`]`(name)` at each time; the backend gets those as jobs, one at a
     /// time, so a run that falls during a swap or a restart still happens.
     Cron {

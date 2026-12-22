@@ -223,6 +223,9 @@ enum ProjectsCmd {
         /// Hostname routed to this project; repeat for several.
         #[arg(long = "host")]
         hosts: Vec<String>,
+        /// IANA zone its schedules and days are read in (default: this computer's).
+        #[arg(long)]
+        timezone: Option<String>,
     },
     /// Add an environment (e.g. staging): a project of its own, `<slug>-<name>`, with its own
     /// data. Link the branch that deploys it with `floor deployments link`.
@@ -243,6 +246,9 @@ enum ProjectsCmd {
         /// The console's colour for it, `#rrggbb`; `""` goes back to the one picked for it.
         #[arg(long)]
         color: Option<String>,
+        /// IANA zone its schedules and days are read in, e.g. Europe/Berlin.
+        #[arg(long)]
+        timezone: Option<String>,
     },
     Delete {
         slug: String,
@@ -593,14 +599,31 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
             print_table(["SLUG", "NAME", "HOSTNAMES"], &rows);
         }
         ProjectsCmd::Show { slug } => show_project(&client.get_project(&slug).await?, json)?,
-        ProjectsCmd::Create { slug, name, hosts } => {
-            let p = client
+        ProjectsCmd::Create {
+            slug,
+            name,
+            hosts,
+            timezone,
+        } => {
+            let mut p = client
                 .create_project(&CreateProject {
                     slug,
                     name,
                     hostnames: hosts,
                 })
                 .await?;
+            let ours = timezone.or_else(|| iana_time_zone::get_timezone().ok());
+            if let Some(zone) = ours.filter(|z| *z != p.timezone) {
+                let set = UpdateProject {
+                    timezone: Some(zone),
+                    ..UpdateProject::default()
+                };
+                // The project is there either way.
+                match client.update_project(&p.slug, &set).await {
+                    Ok(updated) => p = updated,
+                    Err(e) => eprintln!("It stays on {}: {e}", p.timezone),
+                }
+            }
             show_project(&p, json)?;
         }
         ProjectsCmd::AddEnv { slug, name, hosts } => {
@@ -621,6 +644,7 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
             name,
             hosts,
             color,
+            timezone,
         } => {
             let p = client
                 .update_project(
@@ -629,6 +653,7 @@ async fn projects(client: &Client, cmd: ProjectsCmd, json: bool) -> anyhow::Resu
                         name,
                         hostnames: hosts,
                         color,
+                        timezone,
                     },
                 )
                 .await?;
@@ -715,6 +740,7 @@ fn show_project(p: &Project, json: bool) -> anyhow::Result<()> {
         "  prefixes:  mqtt {0}/  media {0}/  blob {0}/  kv {0}",
         p.slug
     );
+    println!("  time zone: {}", p.timezone);
     println!("  created:   {}", fmt_time(p.created_at));
     Ok(())
 }

@@ -13,7 +13,7 @@ import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { addPasskey, deviceName, passkeyError, passkeysSupported } from '@/lib/passkeys'
 import { paths } from '@/lib/paths'
 import { keys, useMe } from '@/lib/queries'
-import { cn } from '@/lib/utils'
+import { cn, timeZoneName } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
 /** "Kestrel Water" → "kestrel-water". */
@@ -378,8 +378,8 @@ function ProjectStep({ team }: { team: string }) {
     setError(null)
     try {
       const project = await api.createProject({ slug, name: name.trim(), hostnames: [] })
-      // A colour is set once the project exists; failing it only leaves the default.
-      await api.updateProject(project.slug, { color: pick }).catch(() => {})
+      // Set once the project exists; failing it only leaves the defaults.
+      await api.updateProject(project.slug, { color: pick, timezone: timeZoneName() }).catch(() => {})
       await qc.invalidateQueries({ queryKey: keys.projects })
       navigate(paths.project(project.slug), { replace: true })
     } catch (err) {

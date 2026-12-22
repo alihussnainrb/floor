@@ -68,7 +68,7 @@ pub struct NewJob {
     /// Jobs from this queue.
     #[arg(long, conflicts_with = "cron")]
     queue: Option<String>,
-    /// A schedule in Asia/Karachi: "0 2 * * *", @hourly, @daily.
+    /// A schedule in the project's time zone: "0 2 * * *", @hourly, @daily.
     #[arg(long)]
     cron: Option<String>,
     #[arg(long, default_value_t = 1)]

@@ -8,7 +8,7 @@
 //! #[mqtt("+/telemetry", batch = 500, window = "1s")]   the same, in batches
 //! #[before] #[after(prefix = "/api/admin")]            hooks around routes (hooks.rs)
 //! #[every("30s")]                    a tick: ms, s, m or h; 100 ms or more
-//! #[cron("0 2 * * *")]               a schedule in Asia/Karachi; tz = "UTC" for another zone
+//! #[cron("0 2 * * *")]               a schedule in the project's time zone; tz = "UTC" for another zone
 //! #[device(online, offline)]         device events; no list means all
 //! #[event("message.received")]       the project's events (what its webhooks get); none means all
 //! #[job(queue = "receipts", concurrency = 4)]

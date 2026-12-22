@@ -14,7 +14,7 @@ import { api, errorMessage } from '@/lib/api'
 import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
 import { useCreateProject, useGithubBranches, useGithubRepositories, useLinkRepo, useSuperAdmin } from '@/lib/queries'
-import { cn } from '@/lib/utils'
+import { cn, timeZoneName } from '@/lib/utils'
 import { slugError } from '@/lib/validate'
 
 import { RepoPicker } from './RepoPicker'
@@ -113,11 +113,11 @@ export function NewProject() {
     if (bad) return
     const project = await create.mutateAsync({ slug: shown, name: name.trim(), hostnames: [] }).catch(() => null)
     if (!project) return
-    if (color) {
-      // A colour is set after the project exists; failing it only leaves the picked default.
-      await api.updateProject(project.slug, { color }).catch((e: unknown) => setColorError(e))
-      await qc.invalidateQueries({ queryKey: ['projects'] })
-    }
+    // Set after the project exists; failing it only leaves the picked colour and UTC.
+    await api
+      .updateProject(project.slug, { color: color || undefined, timezone: timeZoneName() })
+      .catch((e: unknown) => color && setColorError(e))
+    await qc.invalidateQueries({ queryKey: ['projects'] })
     if (repo.trim()) {
       const ok = await link
         .mutateAsync({ slug: project.slug, repository: repo.trim(), production_branch: live })

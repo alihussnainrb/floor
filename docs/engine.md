@@ -45,7 +45,7 @@ visible part of each event's CPU cost.
 | `Job { queue, concurrency }` | Jobs from one of the project's queues, up to `concurrency` at once. The engine claims them (a 5-minute lease); an ack completes the job, an error fails it and the queue retries it with backoff. A backend that drops fails its jobs at once, so they're retried soon, not after the lease |
 | `MqttBatch { filter, max, window_ms }` | Messages on the filter in batches: one `Trigger::MqttBatch { filter, messages }` per `max` messages (1-5,000), 2 MiB, or `window_ms` (10 ms-60 s) after the batch's first message, whichever comes first. One ack for the batch. Metric `floor_engine_batch_size` |
 | `Channel { name, roles, permission, org }` | Not a trigger: declares who may listen on `app:<name>` (see realtime.md). Synced to the realtime hub when the backend goes live |
-| `Cron { name, schedule, timezone }` | A schedule (default zone Asia/Karachi). When the backend goes live, the engine makes the project's cron entries `floor.<name>` exactly its schedules (adding, changing and removing them); each run is a job on `floor.cron.<name>`, delivered like a `Job` trigger one at a time, so a run during a swap waits for the new version |
+| `Cron { name, schedule, timezone }` | A schedule (default zone: the project's). When the backend goes live, the engine makes the project's cron entries `floor.<name>` exactly its schedules (adding, changing and removing them); each run is a job on `floor.cron.<name>`, delivered like a `Job` trigger one at a time, so a run during a swap waits for the new version |
 
 ### Calls
 

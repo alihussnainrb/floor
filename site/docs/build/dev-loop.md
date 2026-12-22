@@ -50,7 +50,7 @@ With none of the last three, the route is `signed_in`. Path parameters come as `
 | Flag | Writes |
 |---|---|
 | `--every 30s` | A tick (`ms`, `s`, `m`, `h`) |
-| `--cron "0 2 * * *"` | A schedule in Asia/Karachi; also `@hourly`, `@daily` |
+| `--cron "0 2 * * *"` | A schedule in the project's time zone; also `@hourly`, `@daily` |
 | `--queue receipts` | A handler for a queue's jobs; `--concurrency n` (default 1) |
 
 **`floor new mqtt <name>`** writes `on/mqtt/<name>.rs`, with `--filter` (default `+/events`).

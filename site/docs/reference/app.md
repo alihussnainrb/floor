@@ -113,7 +113,7 @@ pub fn cron<H: TickHandler>(
 )
 ```
 
-A cron schedule (`0 2 * * *`), read in `timezone` (Asia/Karachi when `None`). Its runs come as
+A cron schedule (`0 2 * * *`), read in `timezone` (the project's when `None`). Its runs come as
 jobs, so one that falls during a deploy runs on the new version. `#[cron("…")]` calls it.
 
 ### `app.device`
