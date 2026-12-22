@@ -657,6 +657,35 @@ async fn customers_ask_about_their_own_projects(db: PgPool) {
         Some(1),
         "{mine}"
     );
+
+    // A day's questions count wherever they're asked: also in a conversation she goes on with.
+    let id = mine["conversations"][0]["id"].as_str().unwrap().to_owned();
+    sqlx::query(
+        "INSERT INTO assistant.messages (conversation_id, seq, role, content)
+         SELECT conversation_id, 1000 + n, 'user', content
+           FROM assistant.messages, generate_series(1, 99) n
+          WHERE conversation_id = $1::uuid AND seq = (
+                SELECT min(seq) FROM assistant.messages WHERE conversation_id = $1::uuid)",
+    )
+    .bind(&id)
+    .execute(&db)
+    .await
+    .unwrap();
+    let before = fake.seen.lock().unwrap().len();
+    let more = json!({ "message": "And another?", "page": {"path": "/p/wt", "title": "Home"} });
+    for uri in [
+        "/v1/assistant/conversations".to_owned(),
+        format!("/v1/assistant/conversations/{id}/messages"),
+    ] {
+        let (status, bytes) = call_as(&app, Method::POST, &uri, &kim, Some(more.clone())).await;
+        assert_eq!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{uri}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    assert_eq!(fake.seen.lock().unwrap().len(), before);
 }
 
 /// What the fake OpenAI-compatible endpoint saw: the path and headers, and the body.
