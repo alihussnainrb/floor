@@ -1134,6 +1134,8 @@ async fn issue_user_tokens(
             "exp": now + ACCESS_TTL, "jti": Uuid::now_v7(), "scope": scope,
             "client_id": client.client_id, "project": client.project_slug, "org": org,
             "roles": [role], "email": user.email, "name": user.name, "token_use": "access",
+            // An account is only active once a link sent there was opened, or an operator set it up.
+            "email_verified": true,
         }),
     )?;
     let mut id_claims = json!({
@@ -1146,6 +1148,7 @@ async fn issue_user_tokens(
     }
     if has_scope(scope, "email") {
         id_claims["email"] = json!(user.email);
+        id_claims["email_verified"] = json!(true);
     }
     if has_scope(scope, "profile") {
         id_claims["name"] = json!(user.name);
@@ -1204,7 +1207,7 @@ async fn userinfo(State(s): State<IdentityState>, headers: HeaderMap) -> Respons
     };
     match users::get(&s.db, user_id).await {
         Ok(user) if user.status == floor::api::UserStatus::Active => Json(json!({
-            "sub": user.id, "email": user.email, "name": user.name,
+            "sub": user.id, "email": user.email, "email_verified": true, "name": user.name,
             "org": user.org.map(|o| o.slug), "project": claims["project"],
             "roles": user.roles.iter()
                 .filter(|r| Some(r.project.as_str()) == claims["project"].as_str())

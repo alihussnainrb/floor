@@ -133,6 +133,8 @@ pub fn claims(
         "jti": Uuid::now_v7(), "project": project.slug, "org": user.org,
         "roles": user.role.iter().collect::<Vec<_>>(), "email": user.email,
         "name": user.name, "username": user.username, "phone": user.phone,
+        "email_verified": user.email_confirmed_at.is_some(),
+        "phone_number_verified": user.phone_confirmed_at.is_some(),
         "token_use": "access", "pool": "project", "sid": session,
     });
     if orgs.on {

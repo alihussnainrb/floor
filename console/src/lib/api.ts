@@ -3420,6 +3420,7 @@ export interface AuthUser {
   role?: string | null
   status: AuthUserStatus
   email_confirmed: boolean
+  phone_confirmed: boolean
   has_password: boolean
   created_at: string
   last_sign_in_at?: string | null

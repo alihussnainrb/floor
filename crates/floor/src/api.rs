@@ -4694,7 +4694,11 @@ pub struct AuthUser {
     #[serde(default)]
     pub role: Option<String>,
     pub status: AuthUserStatus,
+    /// They showed the email is theirs, by a code or a link sent there.
     pub email_confirmed: bool,
+    /// The same for the phone number.
+    #[serde(default)]
+    pub phone_confirmed: bool,
     pub has_password: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,

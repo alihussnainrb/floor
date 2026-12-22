@@ -947,6 +947,7 @@ impl FloorServices {
                         .collect()
                 })
                 .unwrap_or_default(),
+            email_verified: claims["email_verified"].as_bool().unwrap_or_default(),
         })
     }
 }
