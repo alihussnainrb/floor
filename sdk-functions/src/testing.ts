@@ -25,6 +25,8 @@ export class MemoryFloor implements Bindings {
   messages: Record<string, unknown>[] = []
   devices = new Map<string, Record<string, unknown>>()
   secrets = new Map<string, string>()
+  /** Floor's token keys now (a JWKS document), when a test rotates them. */
+  jwks?: { keys: JsonWebKey[] }
   private n = 0
 
   private live(key: string) {
@@ -46,6 +48,7 @@ export class MemoryFloor implements Bindings {
     const query = new URLSearchParams(qs ?? '')
     const id = () => `t${++this.n}`
     // Fixed paths as they are; keyed ones (`/kv/<key>/incr`) with the key as :x.
+    if (method === 'GET' && p === '/jwks') return this.jwks ?? null
     const keyed = ['kv', 'locks', 'rate-limits', 'devices', 'queues', 'secrets'].includes(seg[0]!) || (seg[0] === 'files' && method === 'DELETE')
     const route = keyed ? `${method} /${seg[0]}${seg.length > 2 ? `/:x/${seg[2]}` : seg.length > 1 ? '/:x' : ''}` : `${method} /${seg.join('/')}`
     switch (route) {
@@ -137,7 +140,7 @@ export class MemoryFloor implements Bindings {
       case 'DELETE /files/:x':
         return null
     }
-    throw new FloorCallError(404, 'not_found', `the test bindings have no ${method} ${path}`, false)
+    throw new FloorCallError(404, 'no_such_call', `the test bindings have no ${method} ${path}`, false)
   }
 }
 
@@ -287,15 +290,17 @@ export async function testApp(app: FloorApp, o: TestOptions = {}): Promise<TestA
   const send: TestApp['send'] = async (name, type, body, so = {}) => {
     const raw = JSON.stringify(body)
     const t = Math.floor(Date.now() / 1000)
+    const id = so.eventId ?? `evt_${++seq}`
+    const attempt = String(so.attempt ?? 1)
     return app.fetch(
       new Request(`http://${project}.test/_floor/events/${name}`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'floor-event-id': so.eventId ?? `evt_${++seq}`,
+          'floor-event-id': id,
           'floor-event-type': type,
-          'floor-attempt': String(so.attempt ?? 1),
-          'floor-signature': await signEvent(so.secret ?? eventSecret, t, raw),
+          'floor-attempt': attempt,
+          'floor-signature': await signEvent(so.secret ?? eventSecret, t, { id, name, type, attempt, body: raw }),
         },
         body: raw,
       }),
@@ -323,7 +328,7 @@ export async function testApp(app: FloorApp, o: TestOptions = {}): Promise<TestA
         topic: `${project}/${topic}`,
         device: topic.split('/')[0],
         org: mo.org ?? (floor.devices.get(topic.split('/')[0]!)?.org as string | undefined),
-        payload_b64: btoa(String.fromCharCode(...bytes)),
+        payload_b64: Buffer.from(bytes).toString('base64'),
         retain: !!mo.retain,
         at: new Date().toISOString(),
       }

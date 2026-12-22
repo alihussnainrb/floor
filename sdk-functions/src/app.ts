@@ -26,7 +26,7 @@ export interface Config {
   eventSecret: string
   /** The project's public keys (`FLOOR_JWKS`, a JWKS document). */
   jwks: string | { keys: JsonWebKey[] } | undefined
-  /** `iss` to require on tokens (`FLOOR_ISSUER`), when set. */
+  /** `iss` tokens must carry (`FLOOR_ISSUER`). Without it, no token is accepted. */
   issuer?: string
   bindings: Bindings
   /** The project's database; by default Bun's SQL on `DATABASE_URL`, opened on first use. */
@@ -101,13 +101,31 @@ export interface Manifest {
 
 const EVENT_NAME = /^[a-z0-9][a-z0-9._-]{0,127}$/
 
-/** `/api/visits/{id}` → Hono's `/api/visits/:id`; `{*rest}` → `*`. */
+/** `/api/visits/{id}` → Hono's `/api/visits/:id`; `{*rest}` → `:rest{.+}` (the rest of the path, slashes too). */
 export function honoPath(path: string): string {
-  return path.replace(/\{\*[^}]+\}/g, '*').replace(/\{([^}]+)\}/g, ':$1')
+  return path.replace(/\{\*([^}]+)\}|\{([^}]+)\}/g, (_, rest?: string, param?: string) => (rest ? `:${rest}{.+}` : `:${param}`))
+}
+
+/**
+ * The order routes are tried in: at the first segment where two paths differ in kind, a fixed one
+ * comes before `{param}`, and that before `{*rest}`. Without it `/api/visits/{id}` would answer
+ * `/api/visits/export`, with its own access rule.
+ */
+export function bySpecificity(a: { path: string }, b: { path: string }): number {
+  const kind = (s: string | undefined) => (s === undefined ? 3 : s.startsWith('{*') ? 2 : s.startsWith('{') ? 1 : 0)
+  const [x, y] = [a.path.split('/'), b.path.split('/')]
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = kind(x[i]) - kind(y[i])
+    if (d !== 0) return d
+  }
+  return 0
 }
 
 export class FloorApp {
+  /** The routes: yours, when the app was made from an existing Hono app. */
   readonly hono: Hono
+  /** What's under `/_floor/`: apart, so that no route or middleware of the app comes before it. */
+  private own = new Hono()
   private config: Config | undefined
   private verifier: TokenVerifier | undefined
   private verifierFor: unknown
@@ -118,7 +136,7 @@ export class FloorApp {
   private deviceOrgs = new Map<string, { org?: string; at: number }>()
 
   constructor(private parts: AppParts) {
-    this.routes = parts.routes ?? []
+    this.routes = [...(parts.routes ?? [])].sort(bySpecificity)
     this.permissions = parts.permissions ?? {}
     this.channels = parts.channels ?? []
     this.config = parts.config
@@ -136,7 +154,7 @@ export class FloorApp {
       if (!isRouteDef(r.def)) throw new Error(`${where}: ${r.method} doesn't say who may call it; wrap it in route({ ... }, handler)`)
       if (!(METHODS as readonly string[]).includes(r.method)) throw new Error(`${where}: ${r.method} is not an HTTP method`)
       if (!r.path.startsWith('/') || r.path.startsWith('/_floor')) throw new Error(`${where}: path ${r.path} is reserved or not absolute`)
-      const key = `${r.method} ${r.path.replace(/\{[^}]+\}/g, '{}')}`
+      const key = `${r.method} ${r.path.replace(/\{(\*?)[^}]+\}/g, '{$1}')}`
       if (seen.has(key)) throw new Error(`${where}: two handlers serve ${r.method} ${r.path}`)
       seen.add(key)
       parseSize(r.def.options.body ?? DEFAULT_BODY, `${where} ${r.method}`)
@@ -157,20 +175,33 @@ export class FloorApp {
     return this.config
   }
 
+  /** Without the project and the issuer no token is accepted: every project's are signed with the same keys. */
   private tokens(): TokenVerifier | undefined {
     const c = this.cfg()
-    if (!c.jwks) return undefined
+    if (!c.jwks || !c.project || !c.issuer) return undefined
     if (this.verifierFor !== c.jwks) {
-      this.verifier = new TokenVerifier(c.jwks as string, { issuer: c.issuer, project: c.project || undefined })
+      this.verifier = new TokenVerifier(c.jwks as string, {
+        issuer: c.issuer,
+        project: c.project,
+        refresh: async () => (await c.bindings.call('GET', '/jwks')) as { keys: JsonWebKey[] } | null,
+      })
       this.verifierFor = c.jwks
     }
     return this.verifier
   }
 
   /** The handler Bun.serve (or a test) calls. */
-  fetch = (req: Request): Response | Promise<Response> => this.hono.fetch(req)
+  fetch = (req: Request): Response | Promise<Response> => {
+    const path = new URL(req.url).pathname
+    return path.startsWith('/_floor/') ? this.own.fetch(req) : this.hono.fetch(req)
+  }
 
-  private cx(c: Context | undefined, extra: { caller?: Caller; event?: EventInfo }): Cx {
+  /** The largest body any route takes, and at least what an event may carry. */
+  get maxBody(): number {
+    return Math.max(MAX_EVENT_BODY, ...this.routes.map((r) => parseSize(r.def.options.body ?? DEFAULT_BODY, r.path)))
+  }
+
+  private cx(c: Context | undefined, extra: { caller?: Caller; event?: EventInfo; signal?: AbortSignal }): Cx {
     const cfg = this.cfg()
     return new Cx({
       bindings: cfg.bindings,
@@ -193,7 +224,10 @@ export class FloorApp {
       throw new HttpError(401, 'unauthorized', 'Authorization must be a Bearer token')
     }
     const v = this.tokens()
-    if (!v) throw new HttpError(500, 'not_configured', 'FLOOR_JWKS is not set, so tokens cannot be checked')
+    if (!v) {
+      if ('public' in access) return undefined
+      throw new HttpError(500, 'not_configured', 'FLOOR_JWKS, FLOOR_PROJECT or FLOOR_ISSUER is not set, so tokens cannot be checked')
+    }
     let caller: Caller
     try {
       caller = callerOf(await v.verify(m[1]!, 'public' in access ? ['access', 'service', 'device'] : usesFor(access)))
@@ -202,10 +236,17 @@ export class FloorApp {
       if ('public' in access) return undefined
       throw e
     }
-    // The active org comes from the session for users, from Floor's registry for devices.
-    const org = c.req.header('x-floor-org')
-    if (caller.kind !== 'device' && org && !caller.org) caller.org = org
-    if (caller.kind === 'device' && caller.device) caller.org = await this.deviceOrg(caller.device)
+    // The active organization is what the signed token says, and nothing else a caller sends. For
+    // a device it's its entry in Floor's registry, since devices move between organizations.
+    if (caller.kind === 'device' && caller.device) {
+      try {
+        caller.org = await this.deviceOrg(caller.device)
+      } catch (e) {
+        // A public route doesn't depend on who calls, so it doesn't fail with this either.
+        if (!('public' in access)) throw e
+        console.error(`[floor] ${c.req.path}: reading the calling device's organization failed: ${(e as Error).message}`)
+      }
+    }
     return caller
   }
 
@@ -220,25 +261,33 @@ export class FloorApp {
   }
 
   private mount(): void {
+    this.own.get('/_floor/health', (c) => c.json({ ok: true, deployment: this.cfg().deployment }))
+    this.own.post('/_floor/events/:name', (c) => this.deliver(c))
+    this.own.notFound((c) => c.json({ error: { code: 'not_found', message: 'paths under /_floor/ are Floor\'s' } }, 404))
     const h = this.hono
-    h.get('/_floor/health', (c) => c.json({ ok: true, deployment: this.cfg().deployment }))
-    h.post('/_floor/events/:name', (c) => this.deliver(c))
 
     for (const r of this.routes) {
       const limit = parseSize(r.def.options.body ?? DEFAULT_BODY, r.path)
       const timeout = parseDuration(r.def.options.timeout ?? DEFAULT_TIMEOUT, r.path)
       h.on(r.method, honoPath(r.path), async (c) => {
-        const len = Number(c.req.header('content-length') ?? 0)
-        if (len > limit) throw new HttpError(413, 'too_large', `the body is over ${limit} bytes`)
         const caller = await this.callerFor(c, r.def.access)
         check(r.def.access, caller, this.permissions)
-        const cx = this.cx(c, { caller })
+        const over = limitBody(c, limit)
+        const ended = new AbortController()
+        const cx = this.cx(c, { caller, signal: AbortSignal.any([c.req.raw.signal, ended.signal]) })
         let timer: ReturnType<typeof setTimeout> | undefined
         const late = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new HttpError(504, 'timeout', `the handler took over ${timeout} ms`)), timeout)
+          timer = setTimeout(() => {
+            const e = new HttpError(504, 'timeout', `the handler took over ${timeout} ms`)
+            reject(e)
+            ended.abort(e)
+          }, timeout)
         })
         try {
           return await Promise.race([Promise.resolve(r.def.handler(c, cx)), late])
+        } catch (e) {
+          // Reading the body failed because it's too big, however the handler put it.
+          throw over() ?? e
         } finally {
           clearTimeout(timer)
         }
@@ -263,26 +312,27 @@ export class FloorApp {
   private async deliverInner(c: Context): Promise<Response> {
     const name = c.req.param('name') ?? ''
     const raw = await c.req.text()
+    const info: EventInfo = {
+      id: c.req.header('floor-event-id') ?? '',
+      type: c.req.header('floor-event-type') ?? '',
+      attempt: Number(c.req.header('floor-attempt') ?? 1),
+    }
     try {
-      await verifyEvent(this.cfg().eventSecret, c.req.header('floor-signature'), raw)
+      const signed = { id: info.id, name, type: info.type, attempt: c.req.header('floor-attempt') ?? '', body: raw }
+      await verifyEvent(this.cfg().eventSecret, c.req.header('floor-signature'), signed)
     } catch (e) {
       if (e instanceof SignatureError) return Response.json({ error: { code: 'bad_signature', message: e.message } }, { status: 401 })
       throw e
     }
     const entry = this.events.get(name)
     if (!entry) return Response.json({ error: { code: 'no_handler', message: `no event handler named ${name}` } }, { status: 404 })
-    const info: EventInfo = {
-      id: c.req.header('floor-event-id') ?? '',
-      type: c.req.header('floor-event-type') ?? '',
-      attempt: Number(c.req.header('floor-attempt') ?? 1),
-    }
     let body: any
     try {
       body = JSON.parse(raw)
     } catch {
       throw badRequest('the event body is not JSON')
     }
-    const cx = this.cx(c, { event: info })
+    const cx = this.cx(c, { event: info, signal: c.req.raw.signal })
     const d = entry.def
     switch (d.kind) {
       case 'mqtt':
@@ -353,6 +403,35 @@ export class FloorApp {
   }
 }
 
+/** What an event may carry: a full batch of MQTT messages, as JSON. */
+const MAX_EVENT_BODY = 16 * 1024 * 1024
+
+/**
+ * Holds the request's body to `limit` bytes: at once when its length is declared, else (chunked)
+ * as it's read. The returned function gives the 413 when reading went over.
+ */
+function limitBody(c: Context, limit: number): () => HttpError | undefined {
+  const tooLarge = () => new HttpError(413, 'too_large', `the body is over ${limit} bytes`)
+  if (Number(c.req.header('content-length') ?? 0) > limit) throw tooLarge()
+  const body = c.req.raw.body
+  if (!body || c.req.header('content-length') !== undefined) return () => undefined
+  let read = 0
+  let over: HttpError | undefined
+  const counted = body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, out) {
+        read += chunk.byteLength
+        if (read > limit) {
+          over = tooLarge()
+          out.error(over)
+        } else out.enqueue(chunk)
+      },
+    }),
+  )
+  c.req.raw = new Request(c.req.raw, { body: counted, duplex: 'half' } as RequestInit)
+  return () => over
+}
+
 function errorResponse(err: unknown, where: string): Response {
   if (err instanceof HttpError) return err.toResponse()
   if (err instanceof FloorCallError) {
@@ -382,7 +461,7 @@ const dec = new TextDecoder()
 function mqttMessage(m: WireMqtt, project: string): MqttMessage {
   const payload =
     m.payload_b64 !== undefined
-      ? Uint8Array.from(atob(m.payload_b64), (ch) => ch.charCodeAt(0))
+      ? new Uint8Array(Buffer.from(m.payload_b64, 'base64'))
       : new TextEncoder().encode(m.text ?? '')
   const prefix = project ? `${project}/` : ''
   const subtopic = prefix && m.topic.startsWith(prefix) ? m.topic.slice(prefix.length) : m.topic.split('/').slice(1).join('/')

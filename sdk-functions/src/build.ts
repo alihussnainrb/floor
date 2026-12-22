@@ -90,13 +90,13 @@ export function entrySource(s: Scan, o: { runtime?: string; from?: string } = {}
   if (s.permissions) lines.push(`import * as permissions from ${q(s.permissions)}`)
   if (s.channels) lines.push(`import * as channels from ${q(s.channels)}`)
   lines.push(
-    'const app = createApp(fromFiles({',
+    // Not a default export: Bun serves any default export with a `fetch`, on a port of its own.
+    'export const app = createApp(fromFiles({',
     `  routes: [${s.routes.map((r, i) => `{ file: ${JSON.stringify(r.file)}, path: ${JSON.stringify(r.path)}, mod: r${i} }`).join(', ')}],`,
     `  events: [${s.events.map((e, i) => `{ file: ${JSON.stringify(e.file)}, name: ${JSON.stringify(e.name)}, mod: e${i} }`).join(', ')}],`,
     s.permissions ? '  permissions,' : '',
     s.channels ? '  channels,' : '',
     '}))',
-    'export default app',
     'if (import.meta.main) serve(app)',
     '',
   )
@@ -117,8 +117,8 @@ export async function build(rootDir: string, o: { runtime?: string; minify?: boo
   writeFileSync(entry, entrySource(s, { runtime: o.runtime }))
 
   // Importing it checks every file (access on each route, no clashes) before anything is bundled.
-  const mod = (await import(`${entry}?t=${Date.now()}`)) as { default: FloorApp }
-  const manifest = mod.default.manifest('dist/server.js')
+  const mod = (await import(`${entry}?t=${Date.now()}`)) as { app: FloorApp }
+  const manifest = mod.app.manifest('dist/server.js')
 
   const out = await Bun.build({
     entrypoints: [entry],

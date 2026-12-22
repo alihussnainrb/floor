@@ -5,7 +5,7 @@
 import { FloorCallError } from './errors.js'
 
 export interface Bindings {
-  /** One call: `method` and `path` under `/v1`, a JSON body. Resolves to the JSON answer, or `null` for 204/404 on a GET. */
+  /** One call: `method` and `path` under `/v1`, a JSON body. Resolves to the JSON answer, or `null` for a 204 or for something that isn't there. */
   call(method: string, path: string, body?: unknown): Promise<unknown>
 }
 
@@ -37,11 +37,17 @@ export class HttpBindings implements Bindings {
       throw new FloorCallError(502, 'bindings_unreachable', `can't reach Floor: ${(e as Error).message}`, true)
     }
     if (res.status === 204) return null
-    if (res.status === 404 && method === 'GET') return null
     const text = await res.text()
-    const json = text ? (JSON.parse(text) as unknown) : null
+    let json: unknown = null
+    try {
+      json = text ? JSON.parse(text) : null
+    } catch {
+      if (res.ok) throw new FloorCallError(502, 'floor_error', `Floor's answer to ${method} ${path} is not JSON`, true)
+    }
     if (!res.ok) {
       const err = (json as { error?: { code?: string; message?: string; retryable?: boolean } } | null)?.error
+      // Nothing there, as opposed to a path Floor doesn't have (`no_such_call`).
+      if (method === 'GET' && res.status === 404 && err?.code === 'not_found') return null
       throw new FloorCallError(
         res.status,
         err?.code ?? 'floor_error',

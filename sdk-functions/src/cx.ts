@@ -41,6 +41,7 @@ export interface CxInit {
   environment: string
   deployment: string
   requestId?: string
+  signal?: AbortSignal
 }
 
 /** Floor's services and who's calling, for one request or event. */
@@ -49,6 +50,11 @@ export class Cx {
   readonly environment: string
   readonly deployment: string
   readonly requestId: string | undefined
+  /**
+   * Aborted when nobody waits for the answer any more: the route's time is up, or the caller (for
+   * an event, Floor) went away. Pass it to `fetch` and check it in long loops, so work stops.
+   */
+  readonly signal: AbortSignal
   /** Set inside an event handler. */
   readonly event: EventInfo | undefined
   private caller: Caller | undefined
@@ -59,6 +65,7 @@ export class Cx {
     this.deployment = init.deployment
     this.requestId = init.requestId
     this.event = init.event
+    this.signal = init.signal ?? new AbortController().signal
     this.caller = init.caller
   }
 
@@ -175,7 +182,7 @@ export class Cx {
         typeof payload === 'string'
           ? { topic, text: payload }
           : payload instanceof Uint8Array
-            ? { topic, payload_b64: btoa(String.fromCharCode(...payload)) }
+            ? { topic, payload_b64: Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength).toString('base64') }
             : { topic, text: JSON.stringify(payload) }
       await this.call('POST', '/mqtt/publish', { ...body, retain: o.retain ?? false })
     },

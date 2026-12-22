@@ -11,15 +11,19 @@ const DRAIN_MS = 10_000
 export function serve(app: FloorApp, o: { listen?: string } = {}) {
   const listen = o.listen ?? process.env.FLOOR_LISTEN ?? process.env.PORT ?? '127.0.0.1:7800'
   const fetch = (req: Request) => app.fetch(req)
+  // Bun closes a connection after 10 quiet seconds by default, a handler that's still working
+  // included. Here routes have their own time, and Floor's gateway and engine keep theirs.
+  const common = { fetch, idleTimeout: 0, maxRequestBodySize: app.maxBody }
   let server: ReturnType<typeof Bun.serve>
   if (listen.startsWith('unix:')) {
-    server = Bun.serve({ unix: listen.slice(5), fetch })
+    // Bun takes idleTimeout on a Unix socket too; only its types leave it out.
+    server = Bun.serve({ unix: listen.slice(5), ...common } as unknown as Parameters<typeof Bun.serve>[0])
   } else {
     const i = listen.lastIndexOf(':')
     const hostname = i > 0 ? listen.slice(0, i) : '127.0.0.1'
     const port = Number(i >= 0 ? listen.slice(i + 1) : listen)
     if (!Number.isInteger(port)) throw new Error(`FLOOR_LISTEN = "${listen}": unix:<path>, <host>:<port> or <port>`)
-    server = Bun.serve({ hostname, port, fetch })
+    server = Bun.serve({ hostname, port, ...common })
   }
   const stop = async () => {
     const forced = setTimeout(() => process.exit(0), DRAIN_MS)

@@ -11,7 +11,7 @@ let t: TestApp
 
 beforeAll(async () => {
   await build(root, { runtime, minify: false })
-  app = ((await import(join(root, '.floor', 'entry.ts'))) as { default: FloorApp }).default
+  app = ((await import(join(root, '.floor', 'entry.ts'))) as { app: FloorApp }).app
   t = await testApp(app, { project: 'gate' })
 })
 
@@ -46,9 +46,11 @@ describe('routes and who may call them', () => {
     expect(await viaOrg.json()).toEqual({ org: 'acme', visits: [] })
   })
 
-  test('cx.org() is a 403 until an organization is active; x-floor-org fills it', async () => {
-    expect((await t.as({ sub: 'no-org', roles: ['guard'] }).get('/api/visits')).status).toBe(403)
-    const res = await t.as({ sub: 'header-org', roles: ['guard'] }).get('/api/visits', { 'x-floor-org': 'acme' })
+  test('cx.org() is what the token says: a header a caller sends changes nothing', async () => {
+    const none = t.as({ sub: 'no-org', roles: ['guard'] })
+    expect((await none.get('/api/visits')).status).toBe(403)
+    expect((await none.get('/api/visits', { 'x-floor-org': 'victim' })).status).toBe(403)
+    const res = await t.as({ sub: 'in-acme', roles: ['guard'], org: 'acme' }).get('/api/visits', { 'x-floor-org': 'victim' })
     expect(await res.json()).toEqual({ org: 'acme', visits: [] })
   })
 

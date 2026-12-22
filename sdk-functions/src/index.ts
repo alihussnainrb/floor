@@ -31,5 +31,6 @@ export {
   tooManyRequests,
 } from './errors.js'
 export { signEvent, verifyEvent, SignatureError } from './signature.js'
+export type { SignedEvent } from './signature.js'
 export { fromFiles } from './files.js'
 export type { FileModules } from './files.js'

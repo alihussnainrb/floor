@@ -57,8 +57,10 @@ export default mqtt('+/events', async (m, cx) => {
 - **`cx`:** `db`, `kv` (get, set, delete, incr, cas, lock, rateLimit), `realtime.publish`,
   `mqtt.publish`, `devices` (get, command, config), `queue(name).add`, `files`,
   `messages.send`, `secret`, and the caller: `user()`, `org()`, `device()`, `can()`,
-  `require()`; `event` (id, type, attempt) in a handler.
-- **An existing Hono app:** `export default floor(app, { events: { receipts: job(…) } })`.
+  `require()`; `event` (id, type, attempt) in a handler; `signal`, aborted when nobody waits for
+  the answer any more.
+- **An existing Hono app:** `export const app = floor(hono, { events: { receipts: job(…) } })`,
+  then `serve(app)`. Don't make it the default export: Bun would also serve it on port 3000.
 
 ## Build and run
 
