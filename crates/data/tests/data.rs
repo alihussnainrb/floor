@@ -241,6 +241,26 @@ async fn database_lifecycle(db: PgPool) {
         .await
         .unwrap();
     assert!(sim > 0.5);
+    // A function with a built-in's name could run as the admin while an extension installs: none
+    // is added until it's gone. Any other function is fine.
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.touched() RETURNS int LANGUAGE sql AS 'SELECT 1';
+         CREATE FUNCTION public.quote_ident(varchar) RETURNS text LANGUAGE sql AS 'SELECT $1::text'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let more = json!({ "add_extensions": ["citext"] });
+    let (status, body) = call(&app, Method::PATCH, &base, Some(ADMIN), more.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("quote_ident"), "{body}");
+    sqlx::raw_sql("DROP FUNCTION public.quote_ident(varchar)")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let (status, body) = call(&app, Method::PATCH, &base, Some(ADMIN), more).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["extensions"], json!(["pg_trgm", "citext"]));
     let is_super: bool =
         sqlx::query_scalar("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
             .fetch_one(&mut c)

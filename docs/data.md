@@ -19,7 +19,9 @@ project `sl`, Floor creates:
 Every database Floor creates refuses connections from other roles, and so does Floor's own
 database, so `sl_app` can do anything inside `sl` and nothing outside it. Floor installs
 extensions on request (it runs `CREATE EXTENSION` as the admin role): `timescaledb`, `postgis`,
-`vector`, `pg_trgm`, `pgcrypto`, `citext`, `btree_gist`. Extensions are only ever added.
+`vector`, `pg_trgm`, `pgcrypto`, `citext`, `btree_gist`. Extensions are only ever added. A function
+or operator in `public` that has a built-in's name has to go first: an extension's setup script
+could run it as the admin.
 
 ```bash
 floor db create sl --ext timescaledb --ext postgis

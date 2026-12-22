@@ -659,18 +659,39 @@ async fn customers_ask_about_their_own_projects(db: PgPool) {
     );
 
     // A day's questions count wherever they're asked: also in a conversation she goes on with.
+    // Deleting conversations doesn't give any back.
     let id = mine["conversations"][0]["id"].as_str().unwrap().to_owned();
+    let asked: i32 = sqlx::query_scalar("SELECT asked FROM assistant.questions")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(asked, 1);
+    sqlx::query("UPDATE assistant.questions SET asked = 100")
+        .execute(&db)
+        .await
+        .unwrap();
     sqlx::query(
-        "INSERT INTO assistant.messages (conversation_id, seq, role, content)
-         SELECT conversation_id, 1000 + n, 'user', content
-           FROM assistant.messages, generate_series(1, 99) n
-          WHERE conversation_id = $1::uuid AND seq = (
-                SELECT min(seq) FROM assistant.messages WHERE conversation_id = $1::uuid)",
+        "INSERT INTO assistant.conversations (id, user_id, title)
+         SELECT gen_random_uuid(), user_id, 'Another' FROM assistant.conversations WHERE id = $1::uuid",
     )
     .bind(&id)
     .execute(&db)
     .await
     .unwrap();
+    let other: String =
+        sqlx::query_scalar("SELECT id::text FROM assistant.conversations WHERE title = 'Another'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let (status, _) = call_as(
+        &app,
+        Method::DELETE,
+        &format!("/v1/assistant/conversations/{other}"),
+        &kim,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     let before = fake.seen.lock().unwrap().len();
     let more = json!({ "message": "And another?", "page": {"path": "/p/wt", "title": "Home"} });
     for uri in [

@@ -63,7 +63,8 @@ A project's apps call `/auth/v1/{project}/…` with its publishable key in an `a
 - 30 calls a minute from one address, as Floor's gateway sees it.
 - 3 codes or reset emails an hour per email or phone.
 - A code works for 10 minutes, with 5 tries.
-- 5 wrong passwords lock the account for 15 minutes (counted in the database).
+- 5 wrong passwords lock the account for 15 minutes (counted in the database). After that the count
+  starts again.
 
 ## Messages
 

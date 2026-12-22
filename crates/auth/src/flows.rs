@@ -402,11 +402,16 @@ pub async fn password_sign_in(
     let failed = user.as_ref().filter(|_| !ok).map(|u| u.id);
     let Some(user) = user.filter(|_| ok) else {
         if let Some(id) = failed {
+            // Once a lock is over the count starts again: one wrong password must not lock the
+            // account for another round.
             sqlx::query(
-                "UPDATE auth.users SET failed_attempts = failed_attempts + 1,
-                        locked_until = CASE WHEN failed_attempts + 1 >= $2
+                "UPDATE auth.users u SET failed_attempts = n.tries,
+                        locked_until = CASE WHEN n.tries >= $2
                                             THEN now() + make_interval(mins => $3) END
-                  WHERE id = $1",
+                   FROM (SELECT id, CASE WHEN locked_until <= now() THEN 1
+                                         ELSE failed_attempts + 1 END AS tries
+                           FROM auth.users WHERE id = $1 FOR UPDATE) n
+                  WHERE u.id = n.id",
             )
             .bind(id)
             .bind(MAX_WRONG_PASSWORDS)

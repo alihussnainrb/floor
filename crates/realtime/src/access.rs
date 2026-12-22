@@ -115,8 +115,7 @@ pub async fn settings(s: &RealtimeState, project: &str) -> Result<RealtimeSettin
 }
 
 /// Changes who may hear `devices`/`mqtt:` and undeclared `app:` channels. Connections open now
-/// keep what they subscribed to until they reconnect; messages are filtered by the new rules at
-/// once.
+/// follow the new rules from the next message on.
 pub async fn set_settings(
     s: &RealtimeState,
     project: &str,
@@ -213,7 +212,8 @@ pub fn spawn_device_orgs(s: RealtimeState) {
     });
 }
 
-/// One listening connection's scope.
+/// One listening connection's scope. The project's own rules aren't kept here: they are asked for
+/// with each message, so a change reaches the connections that are open.
 #[derive(Debug, Clone)]
 pub enum Listener {
     /// Operators, service tokens, backends: everything of the project.
@@ -224,13 +224,12 @@ pub enum Listener {
         /// Their active organization's id.
         org: Option<String>,
         org_permissions: Vec<String>,
-        access: Arc<Access>,
     },
 }
 
 impl Listener {
     /// A signed-in user, from their access token's claims.
-    pub fn user(claims: &serde_json::Value, access: Arc<Access>) -> Self {
+    pub fn user(claims: &serde_json::Value) -> Self {
         let list = |k: &str| -> Vec<String> {
             claims[k]
                 .as_array()
@@ -245,26 +244,30 @@ impl Listener {
             roles: list("roles"),
             org: claims["org_id"].as_str().map(str::to_owned),
             org_permissions: list("org_permissions"),
-            access,
         }
     }
 
     /// Whether this listener may subscribe to `p`; the refusal says why.
-    pub fn check(&self, p: &Pattern) -> Result<()> {
+    pub fn check(&self, p: &Pattern, access: &Access) -> Result<()> {
+        self.may_hear(
+            match p {
+                Pattern::Exact(c) => c,
+                Pattern::Mqtt(_) => "mqtt:",
+            },
+            access,
+        )
+    }
+
+    fn may_hear(&self, channel: &str, access: &Access) -> Result<()> {
         let Self::User {
             roles,
             org,
             org_permissions,
-            access,
         } = self
         else {
             return Ok(());
         };
-        let channel = match p {
-            Pattern::Exact(c) => c.as_str(),
-            Pattern::Mqtt(_) => "mqtt:",
-        };
-        if channel == "devices" || channel == "mqtt:" {
+        if is_device_channel(channel) {
             return match access.device_channels {
                 DeviceChannels::All => Ok(()),
                 DeviceChannels::Org if org.is_some() => Ok(()),
@@ -307,21 +310,27 @@ impl Listener {
     }
 
     /// Whether this listener hears `m` (on a channel it subscribed to).
-    pub fn allows(&self, m: &Msg) -> bool {
-        let Self::User { org, access, .. } = self else {
+    pub fn allows(&self, m: &Msg, access: &Access) -> bool {
+        let Self::User { org, .. } = self else {
             return true;
         };
+        if self.may_hear(&m.channel, access).is_err() {
+            return false;
+        }
         if let Some(o) = &m.org {
             return org.as_deref() == Some(&**o);
         }
-        let device = m.channel == "devices" || m.channel.starts_with("mqtt:");
-        if device {
+        if is_device_channel(&m.channel) {
             return access.device_channels == DeviceChannels::All;
         }
         // An org-scoped channel's message published without an organization (by an operator
         // or a service token over HTTP) goes to everyone allowed on the channel.
         true
     }
+}
+
+fn is_device_channel(channel: &str) -> bool {
+    channel == "devices" || channel.starts_with("mqtt:")
 }
 
 #[cfg(test)]
@@ -339,11 +348,8 @@ mod tests {
         }
     }
 
-    fn user(org: Option<&str>, roles: &[&str], perms: &[&str], access: Access) -> Listener {
-        Listener::user(
-            &json!({ "roles": roles, "org_id": org, "org_permissions": perms }),
-            Arc::new(access),
-        )
+    fn user(org: Option<&str>, roles: &[&str], perms: &[&str]) -> Listener {
+        Listener::user(&json!({ "roles": roles, "org_id": org, "org_permissions": perms }))
     }
 
     #[test]
@@ -352,26 +358,43 @@ mod tests {
             device_channels: DeviceChannels::Org,
             ..Default::default()
         };
-        let alice = user(Some("org-a"), &[], &[], a.clone());
-        let bob = user(Some("org-b"), &[], &[], a);
+        let alice = user(Some("org-a"), &[], &[]);
+        let bob = user(Some("org-b"), &[], &[]);
         let m = msg("mqtt:sl/GW-1/telemetry", Some("org-a"));
-        assert!(alice.allows(&m));
-        assert!(!bob.allows(&m));
+        assert!(alice.allows(&m, &a));
+        assert!(!bob.allows(&m, &a));
         // A device with no organization: nobody in org mode.
-        assert!(!alice.allows(&msg("devices", None)));
-        assert!(Listener::All.allows(&m));
+        assert!(!alice.allows(&msg("devices", None), &a));
+        assert!(Listener::All.allows(&m, &a));
     }
 
     #[test]
     fn device_channels_follow_the_setting() {
         let mut a = Access::default();
         let p = Pattern::Exact("devices".into());
-        assert!(user(None, &[], &[], a.clone()).check(&p).is_ok());
+        assert!(user(None, &[], &[]).check(&p, &a).is_ok());
         a.device_channels = DeviceChannels::Org;
-        assert!(user(None, &[], &[], a.clone()).check(&p).is_err());
-        assert!(user(Some("o"), &[], &[], a.clone()).check(&p).is_ok());
+        assert!(user(None, &[], &[]).check(&p, &a).is_err());
+        assert!(user(Some("o"), &[], &[]).check(&p, &a).is_ok());
         a.device_channels = DeviceChannels::None;
-        assert!(user(Some("o"), &[], &[], a).check(&p).is_err());
+        assert!(user(Some("o"), &[], &[]).check(&p, &a).is_err());
+    }
+
+    #[test]
+    fn a_changed_rule_counts_from_the_next_message() {
+        let mut a = Access::default();
+        let who = user(Some("o"), &["viewer"], &[]);
+        let (device, lamp) = (msg("devices", Some("o")), msg("app:lamps", None));
+        assert!(who.allows(&device, &a) && who.allows(&lamp, &a));
+        a.device_channels = DeviceChannels::None;
+        a.channels.insert(
+            "lamps".into(),
+            ChannelRule {
+                roles: vec!["operator".into()],
+                ..Default::default()
+            },
+        );
+        assert!(!who.allows(&device, &a) && !who.allows(&lamp, &a));
     }
 
     #[test]
@@ -386,27 +409,15 @@ mod tests {
             },
         );
         let p = Pattern::Exact("app:alerts".into());
-        assert!(
-            user(Some("o"), &["operator"], &[], a.clone())
-                .check(&p)
-                .is_ok()
-        );
-        assert!(
-            user(Some("o"), &[], &["alerts:read"], a.clone())
-                .check(&p)
-                .is_ok()
-        );
-        assert!(
-            user(Some("o"), &["viewer"], &[], a.clone())
-                .check(&p)
-                .is_err()
-        );
+        assert!(user(Some("o"), &["operator"], &[]).check(&p, &a).is_ok());
+        assert!(user(Some("o"), &[], &["alerts:read"]).check(&p, &a).is_ok());
+        assert!(user(Some("o"), &["viewer"], &[]).check(&p, &a).is_err());
         // Per organization: none chosen, refused.
-        assert!(user(None, &["operator"], &[], a.clone()).check(&p).is_err());
+        assert!(user(None, &["operator"], &[]).check(&p, &a).is_err());
         // Undeclared: open unless the project says declared only.
         let q = Pattern::Exact("app:other".into());
-        assert!(user(None, &[], &[], a.clone()).check(&q).is_ok());
+        assert!(user(None, &[], &[]).check(&q, &a).is_ok());
         a.declared_only = true;
-        assert!(user(None, &[], &[], a).check(&q).is_err());
+        assert!(user(None, &[], &[]).check(&q, &a).is_err());
     }
 }

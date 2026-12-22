@@ -317,6 +317,22 @@ async fn passwords_codes_resets_and_invites(db: PgPool) {
         .await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 
+    // When the lock is over, one more wrong password doesn't lock it again; five do.
+    sqlx::query("UPDATE auth.users SET locked_until = now() - interval '1 second' WHERE locked_until IS NOT NULL")
+        .execute(&db)
+        .await
+        .unwrap();
+    for n in 0..5 {
+        let (status, _) = t
+            .post("/token", json!({ "grant_type": "password", "email": "imran@example.com", "password": "wrong-wrong-wrong" }))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "try {n}");
+    }
+    let (status, _) = t
+        .post("/token", json!({ "grant_type": "password", "email": "imran@example.com", "password": "hunter22hunter" }))
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
     // Forgot password: a reset link, a new password, signed in, unlocked.
     let (status, _) = t
         .post("/recover", json!({ "email": "imran@example.com" }))

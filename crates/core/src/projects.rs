@@ -101,6 +101,9 @@ pub async fn create_for(
     org_id: Option<Uuid>,
 ) -> Result<Project> {
     validate::slug(&input.slug)?;
+    if org_id.is_some() {
+        validate::free_slug(&input.slug)?;
+    }
     validate::project_name(&input.name)?;
     let hostnames = normalize_hostnames(input.hostnames)?;
 
