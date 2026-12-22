@@ -232,6 +232,10 @@ pub async fn delete(db: &PgPool, slug: &str) -> Result<()> {
             environments.join(", ")
         )));
     }
+    // What it used up to now, written while Floor still knows whose it was.
+    if let Err(e) = crate::meter::flush(db).await {
+        tracing::warn!(error = %e, "usage counts not written before a project was deleted");
+    }
     let done = sqlx::query("DELETE FROM core.projects WHERE slug = $1")
         .bind(slug)
         .execute(db)

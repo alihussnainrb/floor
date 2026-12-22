@@ -64,10 +64,11 @@ pub struct BillingConfig {
     pub paddle: Option<PaddleConfig>,
 }
 
-/// Paddle Billing, Floor's merchant of record. Make these in Paddle's dashboard (Developer
-/// tools): an API key, a client-side token, a notification destination pointing at
-/// `<public_url>/v1/billing/paddle` (its secret is `webhook_secret`), a "Floor Paid" product
-/// with a $5 monthly price (`base_price_id`), and a "Floor usage" product (`usage_product_id`).
+/// Paddle Billing, Floor's merchant of record. `floord paddle-setup` makes all of these in the
+/// Paddle account an API key belongs to: a client-side token, a notification destination
+/// pointing at `<public_url>/v1/billing/paddle` (its secret is `webhook_secret`), a "Floor Paid"
+/// product with the monthly base price (`base_price_id`), and a "Floor usage" product
+/// (`usage_product_id`).
 #[derive(Debug, Deserialize)]
 pub struct PaddleConfig {
     /// `sandbox` (test cards, no money moves) or `production`.
@@ -79,6 +80,51 @@ pub struct PaddleConfig {
     pub webhook_secret: Redacted,
     pub base_price_id: String,
     pub usage_product_id: String,
+}
+
+impl PaddleConfig {
+    /// A sandbox key in production (or the other way round) would only show when a team pays.
+    fn check(&self) -> anyhow::Result<()> {
+        let production = match self.environment.as_str() {
+            "production" => true,
+            "sandbox" => false,
+            other => {
+                bail!("billing.paddle.environment is \"sandbox\" or \"production\", not {other:?}")
+            }
+        };
+        let key = self.api_key.expose();
+        for (what, is_sandbox, is_live) in [
+            (
+                "api_key",
+                key.starts_with("pdl_sdbx_"),
+                key.starts_with("pdl_live_"),
+            ),
+            (
+                "client_token",
+                self.client_token.starts_with("test_"),
+                self.client_token.starts_with("live_"),
+            ),
+        ] {
+            if (production && is_sandbox) || (!production && is_live) {
+                bail!(
+                    "billing.paddle.{what} is from Paddle's other environment: billing.paddle.environment is {:?}",
+                    self.environment
+                );
+            }
+        }
+        for (what, value, prefix) in [
+            ("base_price_id", &self.base_price_id, "pri_"),
+            ("usage_product_id", &self.usage_product_id, "pro_"),
+        ] {
+            if !value.starts_with(prefix) {
+                bail!("billing.paddle.{what} starts with {prefix}: {value:?} doesn't");
+            }
+        }
+        if key.is_empty() || self.webhook_secret.expose().is_empty() {
+            bail!("billing.paddle needs api_key and webhook_secret");
+        }
+        Ok(())
+    }
 }
 
 fn default_paddle_environment() -> String {
@@ -736,6 +782,9 @@ impl Config {
     fn check(&self) -> anyhow::Result<()> {
         if self.security.admin_token.expose().len() < MIN_ADMIN_TOKEN_LEN {
             bail!("security.admin_token must be at least {MIN_ADMIN_TOKEN_LEN} characters");
+        }
+        if let Some(p) = &self.billing.paddle {
+            p.check()?;
         }
         for o in &self.server.cors_origins {
             let ok = reqwest::Url::parse(o).is_ok_and(|u| {

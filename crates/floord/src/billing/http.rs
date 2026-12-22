@@ -4,6 +4,7 @@
 //! - `GET /team/usage`: this period's usage, its bill, and per day (everyone in the team);
 //! - `GET /team/billing`: the plan, card, receipts and what checkout needs (owners);
 //! - `PUT /team/billing/spend-limit`: `{ "limit_cents": 5000 }`, or `null` for none (owners);
+//! - `POST /team/billing/checkout`: a Paddle transaction to go Paid with (owners);
 //! - `POST /team/billing/card`: a Paddle transaction to change the card with (owners);
 //! - `GET /team/billing/receipts/{id}`: a link to a receipt's PDF (owners);
 //! - `POST /team/billing/move-to-free` and `/keep-paid` (owners).
@@ -27,13 +28,15 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{BillingState, Standing, account, period, projects, standing};
+use super::paddle::{CheckoutState, Paddle};
+use super::{BillingState, Standing, account, period, standing};
 
 pub fn team_router(state: BillingState) -> Router {
     Router::new()
         .route("/team/usage", get(team_usage))
         .route("/team/billing", get(team_billing))
         .route("/team/billing/spend-limit", put(set_limit))
+        .route("/team/billing/checkout", post(checkout))
         .route("/team/billing/card", post(change_card))
         .route("/team/billing/move-to-free", post(move_to_free))
         .route("/team/billing/keep-paid", post(keep_paid))
@@ -140,16 +143,11 @@ struct Usage {
 
 /// The period day by day: what usage past the allowance had come to by each day's end.
 async fn days(s: &BillingState, org: Uuid, st: &Standing, paid: bool) -> Result<Vec<Day>> {
-    let slugs: Vec<String> = projects(&s.db, org)
-        .await?
-        .into_iter()
-        .map(|(s, _)| s)
-        .collect();
     let rows: Vec<(time::Date, String, i64)> = sqlx::query_as(
         "SELECT day, meter, sum(quantity)::bigint FROM billing.usage
-          WHERE project = ANY($1) AND day >= $2 AND day < $3 GROUP BY day, meter ORDER BY day",
+          WHERE org_id = $1 AND day >= $2 AND day < $3 GROUP BY day, meter ORDER BY day",
     )
-    .bind(&slugs)
+    .bind(org)
     .bind(st.period_start.date())
     .bind(st.period_end.date())
     .fetch_all(&s.db)
@@ -218,14 +216,13 @@ struct Card {
     expires: Option<String>,
 }
 
-/// What Paddle.js needs to open checkout in the page. The client token is meant for browsers.
+/// What Paddle.js needs to load in the page (`POST /team/billing/checkout` has what to open).
+/// The client token is meant for browsers.
 #[derive(Serialize)]
 struct Checkout {
-    environment: String,
+    environment: &'static str,
     client_token: String,
-    price_id: String,
     email: String,
-    custom_data: Value,
 }
 
 #[derive(Serialize)]
@@ -239,6 +236,9 @@ struct TeamBilling {
     paid_since: Option<OffsetDateTime>,
     card: Option<Card>,
     receipts: Vec<Receipt>,
+    /// Whether a Paddle subscription pays for the plan. A Paid team without one was given Paid by
+    /// Floor: no card, no bill, nothing to cancel.
+    billed: bool,
     /// Set when Paddle is: how to open checkout (for Free) or change the card (for Paid).
     checkout: Option<Checkout>,
     owners: Vec<String>,
@@ -272,16 +272,11 @@ async fn billing_of(s: &BillingState, org: Uuid, email: &str) -> Result<TeamBill
             expires: a.card_expires.clone(),
         }),
         receipts,
+        billed: a.subscription().is_some(),
         checkout: s.paddle.as_ref().map(|p| Checkout {
-            environment: if p.sandbox() {
-                "sandbox".into()
-            } else {
-                "production".into()
-            },
+            environment: p.environment(),
             client_token: p.client_token.clone(),
-            price_id: p.base_price_id.clone(),
             email: email.to_owned(),
-            custom_data: json!({ "org_id": org }),
         }),
         owners,
         prices: (*s.prices).clone(),
@@ -318,40 +313,120 @@ async fn set_limit(
     {
         return Err(Error::invalid("a spend limit is between $0 and $1,000,000"));
     }
+    let (_, st) = standing(&s, c.org_id, OffsetDateTime::now_utc()).await?;
+    let used = st.bill.usage_cents;
+    // Only a limit above what's used lifts the grace and the slowdown: saving the same one again
+    // doesn't start the days over.
+    let above = body.limit_cents.is_none_or(|l| used < l);
     sqlx::query(
         "INSERT INTO billing.accounts (org_id, spend_limit_cents) VALUES ($1, $2)
          ON CONFLICT (org_id) DO UPDATE SET spend_limit_cents = EXCLUDED.spend_limit_cents,
-            -- A higher limit lifts the grace and the slowdown until it is reached again.
-            limit_reached_at = NULL, updated_at = now()",
+            limit_reached_at = CASE WHEN $3 THEN NULL ELSE billing.accounts.limit_reached_at END,
+            updated_at = now()",
     )
     .bind(c.org_id)
     .bind(body.limit_cents.map(|l| l as i32))
+    .bind(above)
     .execute(&s.db)
     .await?;
-    // The emails start over for the new limit.
+    // The shares of the new limit not reached yet send their emails when they are.
+    let percent = match body.limit_cents {
+        Some(l) if l > 0 => used * 100 / l,
+        Some(_) if used > 0 => 100,
+        _ => 0,
+    };
     let a = account(&s.db, c.org_id, &s.prices).await?;
     let (from, _) = period(&a, OffsetDateTime::now_utc());
-    sqlx::query("DELETE FROM billing.notices WHERE org_id = $1 AND period_start = $2")
-        .bind(c.org_id)
-        .bind(from)
-        .execute(&s.db)
-        .await?;
+    sqlx::query(
+        "DELETE FROM billing.notices WHERE org_id = $1 AND period_start = $2 AND percent > $3",
+    )
+    .bind(c.org_id)
+    .bind(from)
+    .bind(i32::try_from(percent).unwrap_or(i32::MAX))
+    .execute(&s.db)
+    .await?;
     Ok(Json(json!({ "limit_cents": body.limit_cents })))
 }
 
-async fn subscription(s: &BillingState, c: &Caller) -> Result<(super::paddle::Paddle, String)> {
-    let Some(paddle) = s.paddle.clone() else {
-        return Err(Error::conflict(
-            "this Floor isn't set up to take payments yet",
-        ));
-    };
+fn takes_payments(s: &BillingState) -> Result<&Paddle> {
+    s.paddle
+        .as_ref()
+        .ok_or_else(|| Error::conflict("this Floor isn't set up to take payments yet"))
+}
+
+async fn subscription(s: &BillingState, c: &Caller) -> Result<(Paddle, String)> {
+    let paddle = takes_payments(s)?.clone();
     let a = account(&s.db, c.org_id, &s.prices).await?;
-    match (a.paid(), a.paddle_subscription_id) {
-        (true, Some(sub)) => Ok((paddle, sub)),
+    match (a.paid(), a.subscription()) {
+        (true, Some(sub)) => Ok((paddle, sub.to_owned())),
+        (true, None) => Err(Error::conflict(
+            "Floor gave your team Paid: there's no subscription to change",
+        )),
         _ => Err(Error::conflict(
             "your team is on Free: there's no subscription to change",
         )),
     }
+}
+
+/// The transaction Paddle.js opens for a Free team to go Paid. Made here, not in the browser, so
+/// that it is for this team and this price, and the same one until it's paid: two tabs, or two
+/// owners, can't pay for the team twice.
+async fn checkout(
+    State(s): State<BillingState>,
+    Extension(p): Extension<Principal>,
+) -> Result<Json<Value>> {
+    not_hosted(&s)?;
+    let c = caller(&s, &p).await?;
+    changes_billing(&p, &c)?;
+    let paddle = takes_payments(&s)?;
+    // The team's row, held while Paddle answers.
+    let mut tx = s.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO billing.accounts (org_id, spend_limit_cents) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    )
+    .bind(c.org_id)
+    .bind(i32::try_from(s.prices.default_limit_cents()).unwrap_or(i32::MAX))
+    .execute(&mut *tx)
+    .await?;
+    let (plan, status, open): (String, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT plan, subscription_status, checkout_transaction_id
+           FROM billing.accounts WHERE org_id = $1 FOR UPDATE",
+    )
+    .bind(c.org_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if plan == "paid" || status.is_some_and(|s| s != "canceled") {
+        return Err(Error::conflict("your team is on Paid already"));
+    }
+    let state = match &open {
+        Some(txn) => paddle.checkout_state(txn).await?,
+        None => CheckoutState::Gone,
+    };
+    let txn = match (state, open) {
+        (CheckoutState::Open, Some(txn)) => txn,
+        (CheckoutState::Paid, _) => {
+            return Err(Error::conflict(
+                "your team's payment went through: it moves to Paid in a moment",
+            ));
+        }
+        _ => {
+            let txn = paddle.checkout(c.org_id).await?;
+            sqlx::query(
+                "UPDATE billing.accounts SET checkout_transaction_id = $2 WHERE org_id = $1",
+            )
+            .bind(c.org_id)
+            .bind(&txn)
+            .execute(&mut *tx)
+            .await?;
+            txn
+        }
+    };
+    tx.commit().await?;
+    Ok(Json(json!({
+        "transaction_id": txn,
+        "environment": paddle.environment(),
+        "client_token": paddle.client_token,
+    })))
 }
 
 async fn change_card(
@@ -365,7 +440,7 @@ async fn change_card(
     let txn = paddle.card_change(&sub).await?;
     Ok(Json(json!({
         "transaction_id": txn,
-        "environment": if paddle.sandbox() { "sandbox" } else { "production" },
+        "environment": paddle.environment(),
         "client_token": paddle.client_token,
     })))
 }
@@ -396,11 +471,7 @@ async fn receipt(
     not_hosted(&s)?;
     let c = caller(&s, &p).await?;
     owners_only(&c)?;
-    let Some(paddle) = &s.paddle else {
-        return Err(Error::conflict(
-            "this Floor isn't set up to take payments yet",
-        ));
-    };
+    let paddle = takes_payments(&s)?;
     let theirs: Option<String> =
         sqlx::query_scalar("SELECT id FROM billing.receipts WHERE id = $1 AND org_id = $2")
             .bind(&id)
@@ -465,7 +536,7 @@ struct AdminReceipt {
 #[derive(Serialize)]
 struct AdminBilling {
     /// `sandbox`, `production`, or `null` when Paddle isn't set up.
-    paddle: Option<String>,
+    paddle: Option<&'static str>,
     currency: String,
     teams: Vec<AdminTeam>,
     paid_teams: usize,
@@ -506,13 +577,7 @@ async fn admin_billing(State(s): State<BillingState>) -> Result<Json<AdminBillin
     .await?;
     let paid: Vec<&AdminTeam> = teams.iter().filter(|t| t.plan == "paid").collect();
     Ok(Json(AdminBilling {
-        paddle: s.paddle.as_ref().map(|p| {
-            if p.sandbox() {
-                "sandbox".into()
-            } else {
-                "production".into()
-            }
-        }),
+        paddle: s.paddle.as_ref().map(Paddle::environment),
         currency: s.prices.currency.clone(),
         paid_teams: paid.len(),
         bases_cents: paid.len() as i64 * s.prices.base_cents(),
@@ -561,6 +626,9 @@ async fn webhook(
     let Some(id) = event["event_id"].as_str() else {
         return Err(Error::invalid("no event_id"));
     };
+    // Recorded and applied together: if applying it fails, or floord stops half way, it isn't
+    // recorded, and Paddle sends it again.
+    let mut tx = s.db.begin().await?;
     let fresh = sqlx::query(
         "INSERT INTO billing.paddle_events (id, type, occurred_at, payload)
          VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
@@ -571,34 +639,16 @@ async fn webhook(
         OffsetDateTime::parse(t, &time::format_description::well_known::Rfc3339).ok()
     }))
     .bind(&event)
-    .execute(&s.db)
+    .execute(&mut *tx)
     .await?
     .rows_affected()
         == 1;
     if !fresh {
         return Ok(StatusCode::OK);
     }
-    let outcome = super::paddle::handle(&s.db, &event).await;
-    sqlx::query("UPDATE billing.paddle_events SET error = $2 WHERE id = $1")
-        .bind(id)
-        .bind(match &outcome {
-            Ok(_) => None,
-            Err(e) => Some(e.to_string()),
-        })
-        .execute(&s.db)
-        .await?;
-    match outcome {
-        Ok(note) => {
-            tracing::info!(event = id, %note, "paddle event");
-            Ok(StatusCode::OK)
-        }
-        // A 5xx makes Paddle send it again; the event is kept to look at either way.
-        Err(e) => {
-            sqlx::query("DELETE FROM billing.paddle_events WHERE id = $1")
-                .bind(id)
-                .execute(&s.db)
-                .await?;
-            Err(e)
-        }
-    }
+    let note =
+        super::paddle::handle(&mut tx, paddle, &event, s.prices.default_limit_cents()).await?;
+    tx.commit().await?;
+    tracing::info!(event = id, %note, "paddle event");
+    Ok(StatusCode::OK)
 }

@@ -19,8 +19,8 @@ import { Card } from '@/components/ui/card'
 import { RadioGroup } from '@/components/ui/radio-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { type TeamBilling, api, errorMessage } from '@/lib/api'
-import { useChangeCard, useKeepPaid, useMoveToFree, useTeamBilling } from '@/lib/queries'
+import { type PaddleSetup, type TeamBilling, api, errorMessage } from '@/lib/api'
+import { useChangeCard, useCheckout, useKeepPaid, useMoveToFree, useTeamBilling } from '@/lib/queries'
 import { useTheme } from '@/lib/theme'
 import { formatDate } from '@/lib/utils'
 
@@ -29,11 +29,29 @@ export function TeamBillingPage() {
   const b = billing.data
   if (billing.isPending) return <p className="m-0 text-muted-foreground">Loading billing…</p>
   if (billing.error || !b) return <p className="m-0 text-destructive">{errorMessage(billing.error)}</p>
-  return b.plan === 'paid' ? <PaidBilling b={b} /> : <GoPaid b={b} />
+  if (b.plan !== 'paid') return <GoPaid b={b} />
+  return b.billed ? <PaidBilling b={b} /> : <GivenPaid b={b} />
+}
+
+/** Floor gave the team Paid: there's no card, bill or limit, so only what it used. */
+function GivenPaid({ b }: { b: TeamBilling }) {
+  return (
+    <>
+      <PageHeader title="Billing" description="Your team is on Paid, on Floor. There's no card, no bill and no spend limit." />
+      <Panel id="bill-now" title="This period's usage" sub={`${periodText(b)}. What it would have cost; nothing is charged.`}>
+        <BillLines lines={b.bill.lines} paid />
+      </Panel>
+    </>
+  )
 }
 
 function PaidBilling({ b }: { b: TeamBilling }) {
   const [limitOpen, setLimitOpen] = useState(false)
+  // Paddle's emails link here to pay or change the card: Paddle.js opens the link's transaction
+  // as it loads.
+  const [linked] = useState(() => new URLSearchParams(window.location.search).has('_ptxn'))
+  usePaddle(linked ? b.checkout : null)
+  const notCharged = b.bill.base_cents + b.bill.usage_cents - b.bill.total_cents
   return (
     <>
       <PageHeader title="Billing" description="Your plan, this period's bill, the card it goes on, and your receipts. Payments are handled by Paddle." />
@@ -52,6 +70,12 @@ function PaidBilling({ b }: { b: TeamBilling }) {
               <span className="text-muted-foreground">Usage past the allowances</span>
               <span className="tabular-nums">{money(b.bill.usage_cents)}</span>
             </span>
+            {notCharged > 0 ? (
+              <span className="flex justify-between">
+                <span className="text-muted-foreground">Past your spend limit, not charged</span>
+                <span className="tabular-nums">−{money(notCharged)}</span>
+              </span>
+            ) : null}
             <span className="flex justify-between font-medium text-heading">
               <span>So far</span>
               <span className="tabular-nums">{money(b.bill.total_cents)}</span>
@@ -73,12 +97,22 @@ function PaidBilling({ b }: { b: TeamBilling }) {
   )
 }
 
+const STATES: Record<TeamBilling['state'], { label: string; tone: 'success' | 'warning' | 'danger' }> = {
+  free: { label: 'Active', tone: 'success' },
+  ok: { label: 'Active', tone: 'success' },
+  near: { label: 'Active', tone: 'success' },
+  reached: { label: 'Limit reached', tone: 'warning' },
+  slowed: { label: 'Slowed', tone: 'danger' },
+  past_due: { label: 'Payment failed', tone: 'danger' },
+}
+
 function PlanStrip({ b }: { b: TeamBilling }) {
+  const state = STATES[b.state]
   return (
     <Card aria-label="Plan" className="flex-row flex-wrap items-center gap-x-8 gap-y-3 px-4 py-3.5">
       <span className="flex items-center gap-2">
         <span className="text-[16px] font-semibold text-heading">Paid</span>
-        <Badge tone="success">Active</Badge>
+        <Badge tone={state.tone}>{state.label}</Badge>
       </span>
       <Fact label="Price">{money(b.base_cents)} a month + usage</Fact>
       <Fact label="This period">{periodText(b)}</Fact>
@@ -115,7 +149,7 @@ function KeepPaid({ b }: { b: TeamBilling }) {
 function CardPanel({ b }: { b: TeamBilling }) {
   const change = useChangeCard()
   const qc = useQueryClient()
-  const [setup, setSetup] = useState<{ client_token: string; environment: 'sandbox' | 'production' } | null>(null)
+  const [setup, setSetup] = useState<PaddleSetup | null>(null)
   const [txn, setTxn] = useState<string | null>(null)
   const paddle = usePaddle(setup, (e) => {
     if (e.name === 'checkout.completed') {
@@ -188,7 +222,7 @@ function Receipts({ b }: { b: TeamBilling }) {
   return (
     <Panel id="bill-receipts" title="Receipts" sub="Each payment Paddle took, as a PDF from Paddle.">
       {b.receipts.length === 0 ? (
-        <p className="m-0 px-4 py-4 text-muted-foreground">No payments yet. The first comes at the end of this period.</p>
+        <p className="m-0 px-4 py-4 text-muted-foreground">No payments yet.</p>
       ) : (
         <Table stackBelow={560}>
           <TableHeader>
@@ -293,20 +327,24 @@ function GoPaid({ b }: { b: TeamBilling }) {
   const qc = useQueryClient()
   const [limit, setLimit] = useState('5000')
   const [done, setDone] = useState(false)
+  const checkout = useCheckout(!!b.checkout)
+  const txn = checkout.data?.transaction_id
+  const email = b.checkout?.email
   const paddle = usePaddle(b.checkout, (e: PaddleEventData) => {
     if (e.name === 'checkout.completed') {
       setDone(true)
-      api.setSpendLimit(limit === 'none' ? null : Number(limit)).catch(() => undefined)
+      api
+        .setSpendLimit(limit === 'none' ? null : Number(limit))
+        .catch((err) => toast.error("The spend limit isn't set: it's $50 until you change it", errorMessage(err)))
       // Paddle tells floord through its webhook; look again once it has.
       for (const ms of [3000, 8000, 15000]) setTimeout(() => qc.invalidateQueries({ queryKey: ['team-billing'] }), ms)
     }
   })
   useEffect(() => {
-    if (!paddle || !b.checkout) return
+    if (!paddle || !txn) return
     paddle.Checkout.open({
-      items: [{ priceId: b.checkout.price_id, quantity: 1 }],
-      customer: { email: b.checkout.email },
-      customData: b.checkout.custom_data,
+      transactionId: txn,
+      ...(email ? { customer: { email } } : {}),
       settings: {
         displayMode: 'inline',
         frameTarget: 'paddle-frame',
@@ -316,7 +354,7 @@ function GoPaid({ b }: { b: TeamBilling }) {
         showAddDiscounts: false,
       },
     })
-  }, [paddle, b.checkout, theme])
+  }, [paddle, txn, email, theme])
 
   const free = (m: string) => b.prices.free.caps.find((c) => c.meter === m)
   const rows = b.prices.paid.lines.filter((l) => l.meter !== 'function_cpu_ms')
@@ -392,6 +430,8 @@ function GoPaid({ b }: { b: TeamBilling }) {
                 <span className="font-medium text-heading">You're on Paid</span>
                 <span className="text-[13px] text-muted-foreground">Paddle is telling Floor. This page updates in a few seconds.</span>
               </div>
+            ) : checkout.error ? (
+              <p className="m-0 px-4 py-6 text-muted-foreground">Checkout didn't open: {errorMessage(checkout.error)}</p>
             ) : b.checkout ? (
               <div className="paddle-frame min-h-[450px] p-2" />
             ) : (
