@@ -723,3 +723,68 @@ async fn floors_own_domain_sends_before_its_dns(db: PgPool) {
     );
     assert!(!raw.contains("DKIM-Signature"), "{raw}");
 }
+
+/// A project with no sender of its own sends from Floor's, under its own name: its customers
+/// have never heard of Floor.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn mail_from_floors_sender_carries_the_projects_name(db: PgPool) {
+    let (app, notify, relay) = setup(&db, false).await;
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "wt".into(),
+            name: "Water Tanks".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let (status, d) = call(
+        &app,
+        Method::POST,
+        "/v1/email/domains",
+        json!({ "domain": "mail.floor-own.invalid" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{d}");
+    let (status, sender) = call(
+        &app,
+        Method::POST,
+        "/v1/email/senders",
+        json!({ "address": "no-reply@mail.floor-own.invalid", "name": "Floor" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sender}");
+
+    // The default sender, and the same address asked for by name.
+    for from in [None, Some("no-reply@mail.floor-own.invalid")] {
+        let (status, m) = call(
+            &app,
+            Method::POST,
+            "/v1/projects/wt/messages",
+            json!({ "to": "crew@example.com", "subject": "Tank 4 is low", "text": "Fill it.", "from": from }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{m}");
+        assert_eq!(messages::run_due(&notify).await.unwrap(), 1);
+        let raw = relay.mail.lock().unwrap().last().unwrap().clone();
+        assert!(
+            raw.contains("Water Tanks via Floor")
+                && raw.contains("<no-reply@mail.floor-own.invalid>"),
+            "{raw}"
+        );
+    }
+
+    // A project with its own sender keeps the name it chose.
+    let (status, m) = call(
+        &app,
+        Method::POST,
+        "/v1/projects/sl/messages",
+        json!({ "to": "crew@example.com", "subject": "Fault", "text": "Pole 3." }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{m}");
+    assert_eq!(messages::run_due(&notify).await.unwrap(), 1);
+    let raw = relay.mail.lock().unwrap().last().unwrap().clone();
+    assert!(!raw.contains("via Floor"), "{raw}");
+}
