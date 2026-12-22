@@ -1914,6 +1914,14 @@ async fn sql_editor_keeps_one_project_within_its_share(db: PgPool) {
         async move { call(&app, Method::POST, &url, Some(ADMIN), body).await }
     };
 
+    // Postgres writes errors and warnings to its own log too, and GitHub's runner prints that log
+    // when the job ends: for hours, with these in it.
+    let quiet = format!("ALTER ROLE \"{slug}_app\" SET log_min_messages = 'panic'");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(quiet))
+        .execute(&db)
+        .await
+        .unwrap();
+
     // One value of 200 MB: refused, whatever carries it. A long one that fits is cut.
     let huge = "repeat('x', 200000000)";
     for sql in [
