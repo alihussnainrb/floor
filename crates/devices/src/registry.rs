@@ -197,13 +197,14 @@ pub async fn get(db: &PgPool, id: Uuid) -> Result<Device> {
         .ok_or_else(|| Error::not_found("device not found"))
 }
 
-/// The id of `project`'s device named by its id or its hardware id. A device whose hardware id
-/// looks like another's id is still found by its own.
+/// The id of `project`'s device named by its id or its hardware id. Ids win: a device picks its
+/// own hardware id when it claims, so one that names itself after another's id must not get what
+/// is meant for that one.
 pub async fn id_in_project(db: &PgPool, project: &str, hw: &str) -> Result<Uuid> {
     let id: Option<Uuid> = sqlx::query_scalar(
         "SELECT d.id FROM devices.devices d JOIN core.projects p ON p.id = d.project_id
          WHERE p.slug = $1 AND (d.hardware_id = $2 OR d.id = $3)
-         ORDER BY d.hardware_id = $2 DESC LIMIT 1",
+         ORDER BY d.id = $3 DESC LIMIT 1",
     )
     .bind(project)
     .bind(hw)
