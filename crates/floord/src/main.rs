@@ -1,5 +1,6 @@
 mod admin;
 mod billing;
+mod cleanup;
 mod config;
 mod hosts;
 mod mailer;
@@ -533,6 +534,14 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         &deploys,
     )));
     deploys.start().await.context("loading deployed sites")?;
+    cleanup::Cleaner {
+        db: db.clone(),
+        deploys: deploys.clone(),
+        engine: engine.clone(),
+        broker: broker.clone(),
+        data: data.clone(),
+    }
+    .spawn();
 
     let ops = floor_ops::OpsState::new(
         db.clone(),

@@ -1096,6 +1096,7 @@ export interface SqlResult {
   rows: (string | null)[][]
   row_count: number
   truncated: boolean
+  more?: boolean
   rows_affected: number
   ms: number
   error: { message: string; code: string | null; line: number | null; column: number | null } | null
@@ -3420,6 +3421,7 @@ export interface AuthUser {
   role?: string | null
   status: AuthUserStatus
   email_confirmed: boolean
+  phone_confirmed: boolean
   has_password: boolean
   created_at: string
   last_sign_in_at?: string | null

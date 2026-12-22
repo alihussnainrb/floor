@@ -19,10 +19,9 @@ use crate::{
     IdentityState, clients, events, links, orgs, password, roles, sessions, users, validate,
 };
 
-/// Routes for platform operators. floord wraps these in `require_operator`.
-/// Accounts, passwords, sign-in links, invites, roles (who has them and what they grant),
-/// organisations, clients and tokens change only from a signed-in session: an access token (a script's, an AI tool's) could otherwise turn itself
-/// into a permanent operator account.
+/// Accounts, passwords, sign-in links, invites, early access, roles (who has them and what they
+/// grant), organisations, clients and tokens change only from a signed-in session: an access
+/// token (a script's, an AI tool's) could otherwise turn itself into a permanent account.
 async fn sessions_only(
     req: axum::extract::Request,
     next: axum::middleware::Next,
@@ -42,6 +41,8 @@ async fn sessions_only(
         // What roles grant, and the organisations accounts belong to.
         || path.ends_with("/roles")
         || path.starts_with("/orgs")
+        // Who gets an account, and whether anyone can.
+        || path.starts_with("/early-access")
         // Who's in a customer's team, and who owns it.
         || path.starts_with("/team")
         // A passkey would be a way in that outlives the token.
@@ -85,9 +86,9 @@ pub fn admin_router(state: IdentityState) -> Router {
         .route("/users/{id}/events", get(list_events))
         .route("/invites", post(invite))
         .merge(crate::superusers::admin_routes())
+        .merge(crate::early_access::admin_routes(state.hosted))
         .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state.clone())
-        .merge(crate::early_access::admin_router(state.clone()))
         .merge(crate::feature_requests::admin_router(state.clone()))
         .merge(crate::limiter::admin_router(state))
 }

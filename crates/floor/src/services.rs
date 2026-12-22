@@ -480,11 +480,13 @@ pub struct Granted {
     /// The user's id in this project (a token's `sub`).
     pub user_id: String,
     pub email: String,
-    /// Their role in this project now, if any.
+    /// Their role in this project now, if any. Someone who signed up with the email and never
+    /// confirmed it gets the new one when they do.
     pub role: Option<String>,
     /// `invited` until they set a password, then `active`.
     pub status: String,
-    /// The invite link, when this grant made the account: the project's own page (its first
+    /// The invite link, when this grant made the account, or when nobody has shown yet that the
+    /// email on it is theirs: the project's own page (its first
     /// redirect URL) with `#type=invite&token=…`. Send it to them; it works once.
     #[serde(default)]
     pub invite_url: Option<String>,

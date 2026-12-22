@@ -170,7 +170,8 @@ system read-only, the app's files read-only at `/app`, a private `/tmp` in memor
 (`deploy/server/config/floor-apps.nft`, loaded by `floor-apps-firewall.service`) lets an app
 open connections on the machine only to Postgres, Valkey and DNS: not to floord's internal port,
 the MQTT broker, MediaMTX, Garage or another app. It also refuses port 25 and the cloud's
-metadata service (link-local addresses). floord may start and stop only `floor-app@`
+metadata service (link-local addresses). An app's own port answers on loopback only, so also one
+that listens on every address is reached through the gateway and no other way. floord may start and stop only `floor-app@`
 units (a polkit rule), so it runs apps without being root. On a laptop without systemd, apps run
 as plain child processes.
 
