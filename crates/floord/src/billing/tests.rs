@@ -707,12 +707,56 @@ async fn a_team_floor_gave_paid_is_never_billed_or_slowed(db: PgPool) {
     assert!(t.stand.calls().is_empty());
 }
 
+/// Checkout's look is the whole Paddle account's: another product's isn't changed, and a key that
+/// can't set it doesn't stop the setup.
+#[tokio::test]
+async fn setup_leaves_another_products_look() {
+    for shared in [true, false] {
+        let (stand, base) = Stand::start().await;
+        stand.on(move |m, p, body| {
+            if p == "/checkout-styles" {
+                return Some((
+                    403,
+                    json!({ "error": { "code": "forbidden", "detail": "no" } }),
+                ));
+            }
+            if m == "GET" {
+                let of = if shared && p.starts_with("/products") {
+                    json!([{ "id": "pro_other", "name": "Other", "custom_data": null }])
+                } else {
+                    json!([])
+                };
+                return Some((200, json!({ "data": of, "meta": { "pagination": {} } })));
+            }
+            let mut v = body.clone();
+            v["id"] = json!("id_1");
+            v["token"] = json!("test_abc");
+            v["endpoint_secret_key"] = json!("pdl_ntfset_x");
+            Some((201, json!({ "data": v })))
+        });
+        let prices = Prices::parse(BUILT_IN).unwrap();
+        setup::set_up(&Api::at(&base, "k"), "https://floor.test", &prices, "saas")
+            .await
+            .unwrap();
+        let asked = stand.calls().iter().any(|c| c.1 == "/checkout-styles");
+        assert_eq!(asked, !shared);
+    }
+}
+
 /// The setup command makes what's missing once, and finds it the next time.
 #[tokio::test]
 async fn setup_makes_everything_once() {
     let (stand, base) = Stand::start().await;
     let made: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let look: Arc<Mutex<Value>> = Arc::new(Mutex::new(json!({ "shared": {} })));
     stand.on(move |m, p, body| {
+        if p == "/checkout-styles" {
+            let mut look = look.lock().unwrap();
+            if m == "PATCH" {
+                *look = body.clone();
+            }
+            return Some((200, json!({ "data": *look })));
+        }
         let mut made = made.lock().unwrap();
         let list = p.split('?').next().unwrap().to_owned();
         if m == "GET" {
@@ -764,6 +808,8 @@ async fn setup_makes_everything_once() {
         hook.2["destination"],
         "https://floor.test/v1/billing/paddle"
     );
+    // Paddle's form gets Floor's look, once.
+    assert_eq!(Stand::count(&calls, "PATCH", "/checkout-styles"), 1);
     let again = setup::set_up(&api, "https://floor.test", &prices, "saas")
         .await
         .unwrap();

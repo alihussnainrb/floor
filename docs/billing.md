@@ -105,8 +105,8 @@ Do this in a sandbox account first (sandbox-vendors.paddle.com), then again in t
 live account also has to pass Paddle's checks of the business before it can take money.
 
 1. In Paddle, Developer tools > Authentication, make an API key with these permissions: read and
-   write for products, prices, client-side tokens, notification settings, transactions and
-   subscriptions.
+   write for products, prices, client-side tokens, notification settings, transactions,
+   subscriptions and checkout settings.
 2. On the server, let floord make the rest and write the settings:
 
    ```bash
@@ -120,7 +120,9 @@ live account also has to pass Paddle's checks of the business before it can take
 
    It makes the "Floor Paid" product with its monthly price (`paid.base` in the prices file), the
    "Floor usage" product, the console's client token, and the webhook to
-   `<public_url>/v1/billing/paddle`. What's there already is used again, so it can run any time.
+   `<public_url>/v1/billing/paddle`. It also gives Paddle's form the console's look
+   (`style` in `setup.rs`; change it there, not in Paddle), unless the account sells other
+   products too, as the look is the whole account's. What's there already is used again, so it can run any time.
    Without `--env-file` it prints the settings instead.
 3. In Paddle, Checkout > Checkout settings, set the default payment link to
    `<public_url>/billing`. Paddle makes no transactions without one, and it's where the links in

@@ -133,6 +133,7 @@ pub async fn set_up(
     .await?;
     let client_token = client_token(api).await?;
     let webhook_secret = webhook(api, &destination).await?;
+    look(api).await?;
     Ok(Made {
         base_price_id,
         usage_product_id,
@@ -340,6 +341,143 @@ async fn webhook(api: &Api, destination: &str) -> anyhow::Result<String> {
     };
     println!("  Webhook to {destination}: {} ({how})", text(&n, "id")?);
     text(&n, "endpoint_secret_key")
+}
+
+/// How Paddle's form looks inside the Billing page: the console's own fields and buttons
+/// (console/src/index.css), in both themes. Paddle takes only solid colours, so the console's
+/// see-through ones are written as they come out on a card. Its fonts are a fixed list without
+/// Inter; Helvetica is the closest.
+fn style() -> Value {
+    let mode = |c: [&str; 14]| {
+        let [
+            primary,
+            primary_hover,
+            second,
+            second_hover,
+            second_text,
+            focus,
+            focus_ring,
+            field,
+            line,
+            text,
+            faint,
+            link,
+            link_hover,
+            note,
+        ] = c;
+        json!({
+            "buttons": {
+                "payment_method": { "border_color": focus },
+                "primary": {
+                    "background_color": primary, "background_color_hover": primary_hover,
+                    "border_color": primary, "border_color_hover": primary_hover,
+                    "color": "#FFFFFF", "color_hover": "#FFFFFF",
+                },
+                "secondary": {
+                    "background_color": second, "background_color_hover": second_hover,
+                    "border_color": line, "border_color_hover": line,
+                    "color": second_text, "color_hover": second_text,
+                },
+            },
+            "globals": {
+                "focus_border_color_active": focus,
+                "focus_box_shadow_color_active": focus_ring,
+            },
+            "inputs": {
+                "background_color": field, "border_color": line,
+                "checkbox": { "background_color": field },
+                "color": text, "text": { "placeholder_color": faint },
+            },
+            "labels": { "color": text },
+            "links": { "color": link, "color_hover": link_hover },
+            "notifications": { "container": { "background_color": note, "border_color": line } },
+        })
+    };
+    json!({
+        "shared": {
+            "buttons": {
+                "focus_enabled": true,
+                "primary": {
+                    "border_radius": "20px", "border_width": "0",
+                    "font_size": "14px", "height": "40px",
+                },
+                "secondary": {
+                    "border_radius": "18px", "border_width": "1px",
+                    "font_size": "14px", "height": "36px",
+                },
+                "width": "100%",
+            },
+            "globals": {
+                "font_family": "Helvetica Neue, HelveticaNeue, Helvetica, Arial, sans-serif",
+                "use_container_padding": false,
+            },
+            "inputs": {
+                "border_radius": "8px", "border_width": "1px", "box_shadow": false,
+                "checkbox": { "border_radius": "4px" },
+                "font_size": "14px", "height": "38px",
+            },
+            "labels": {
+                "font_size": "13px", "font_weight": "normal",
+                "position": "top-left", "visible": true,
+            },
+            "links": { "font_size": "13px" },
+            "notifications": {
+                "container": { "border_radius": "8px" }, "text": { "font_size": "13px" },
+            },
+        },
+        "modes": {
+            "dark": mode([
+                "#2B6A3F", "#337A4A", "#1A1B1C", "#212223", "#E3E4E6", "#4F9E6A", "#1D2E24",
+                "#17181A", "#28292A", "#F7F8F8", "#7A7F87", "#86C79B", "#6FB487", "#17181A",
+            ]),
+            "light": mode([
+                "#2B6A3F", "#235A34", "#FFFFFF", "#ECECF0", "#2A2C31", "#2B6A3F", "#D5E1D9",
+                "#FFFFFF", "#DCDDE2", "#16171A", "#6B6F76", "#245C36", "#2B6A3F", "#F7F7F9",
+            ]),
+        },
+    })
+}
+
+/// Whether everything in `want` is in `has` already. Paddle may send colours in either case.
+fn holds(has: &Value, want: &Value) -> bool {
+    match (has, want) {
+        (Value::Object(h), Value::Object(w)) => w
+            .iter()
+            .all(|(k, v)| h.get(k).is_some_and(|has| holds(has, v))),
+        (Value::String(h), Value::String(w)) => h.eq_ignore_ascii_case(w),
+        _ => has == want,
+    }
+}
+
+/// Gives Paddle's inline checkout Floor's look. It's one look for the whole account, so an
+/// account that sells something else too keeps its own. Billing works without it: a key that
+/// can't set it isn't an error.
+async fn look(api: &Api) -> anyhow::Result<()> {
+    let what = "Checkout's look";
+    let others = all(api, "/products?status=active&per_page=200")
+        .await?
+        .iter()
+        .any(|p| p["custom_data"]["floor"].is_null());
+    if others {
+        println!("  {what}: left as it is, this account sells other products too");
+        return Ok(());
+    }
+    let done = async {
+        let has = api.get("/checkout-styles").await?;
+        if holds(&has["data"], &style()) {
+            return Ok("there already");
+        }
+        api.patch("/checkout-styles", style()).await?;
+        Ok("set")
+    };
+    match done.await {
+        Ok(how) => println!("  {what}: Floor's ({how})"),
+        Err(Failure::Refused { code, .. }) if code == "forbidden" => println!(
+            "  {what}: not checked, the API key can't read and write checkout settings (docs/billing.md)"
+        ),
+        Err(e) => return Err(explain(what, e)),
+    }
+    Ok(())
 }
 
 const PREFIX: &str = "FLOORD_BILLING__PADDLE__";
