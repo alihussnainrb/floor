@@ -48,7 +48,71 @@ after the first week.
 - **MCU console, files, tunnels** for Floor Connect aren't built in floord yet, so the SDKs
   can't speak them.
 
-## Learnings for whoever picks this up
+## Round 2, 22 December: what a real fleet does to it
+
+The first version passed its tests and still lost readings the first time 1,000 devices came
+back at once. `sdk-device-rs/examples/fleet.rs` simulates that fleet: every device claims itself
+and publishes numbered readings, and at the end Floor is asked what it has of each.
+
+| What happens | Before | After |
+|---|---|---|
+| 1,000 devices reconnect, each with 500 readings from an outage, and keep publishing every second | 73% lost | 529,511 made, 529,511 stored |
+| floord killed for 40 s under 1,000 devices | 200 lost | 89,273 of 89,273 |
+| Postgres restarted, then stopped for 20 s, under 1,000 devices | 262 lost of 88,994 | 89,485 of 89,485 |
+| 20 devices on the C SDK while floord is killed, Postgres restarts and the devices' own processes are killed | not tried before | 2,000 of 2,000 |
+
+The Rust device also runs against floord's broker through a proxy that goes silent, crawls or
+cuts out (`sdk-device-rs/tests/links.rs`, in CI), and updates are interrupted and resumed there.
+
+### What broke, and what changed
+
+- **floord acknowledged a batch before it had it**, then dropped what its queue couldn't hold.
+  QoS 1 readings are now acknowledged once they're stored; a device is paced at 1,000 readings a
+  second instead of being cut off, and a batch is metered as its readings.
+- **A dead connection looks alive for up to a minute.** Readings sent "online" at QoS 0 in that
+  time were gone. Every reading now goes through the outbox and leaves it when floord has it.
+- **A restarting database isn't always "connection refused".** A pooler or load balancer in
+  front of Postgres takes the connection and closes it, which sqlx reports as a protocol error;
+  floord took that for a write that can never work. It waits those out now.
+- **One reading the database refuses cost the whole batch.** The writer halves the batch until
+  it has found the bad ones, and stores the rest.
+- **The outbox's file was rewritten every 5 seconds**, up to 70 GB a day on an SD card. It's an
+  appended journal now, and nothing is written while the device keeps up.
+- **C and Arduino stamped whole seconds**, so of five readings in a second one was kept. Stamps
+  are in milliseconds and never repeat; readings from before the clock was set get their time
+  once it is.
+- **Arduino's `begin()` erased NVS when it was full**, and the device's key with it. It reports
+  the error now.
+- **A paste into a program that doesn't read froze the Connect agent's connection**, and the
+  shell inherited the agent's secrets. The terminal has its own threads and a clean environment.
+- **One device's chart read the whole fleet's points**: 529,511 rows for one device's 529
+  (303 ms). It uses the index that leads with the device now (0.4 ms).
+
+### Learnings
+
+- **esp-mqtt resends an unacknowledged publish every second and forgets it after 30** (read in
+  its 5.4.1 source). With acknowledgments that wait for the database that means duplicates, then
+  silence. The port sets a long retransmit timeout and reports an expired message as lost, so
+  the outbox sends it again.
+- **An acknowledgment is a promise.** Whatever answers QoS 1 has to have stored the reading, or
+  the device deletes the only copy.
+- **Test losses by counting at both ends.** Every one of these losses was invisible in the logs
+  and in the unit tests; numbered readings and one query at the end showed all of them.
+- **A person on the project's team opens Connect sessions**, not a super user (those only sign in
+  to the admin panel), so the end-to-end test makes a team owner.
+
+### Known limits
+
+- floord holds at most 256 MiB of readings it hasn't stored yet, shared by all projects. Past
+  that it closes the connection without acknowledging, and the device keeps its readings and
+  comes back later (`floor_mqtt_take_refused_total`). A share per project is YAR-211.
+- The SDKs drop readings older than 6 days: floord files anything older than 7 days under the
+  time it arrives, which would be wrong data. A longer outage loses its oldest days whatever the
+  outbox holds.
+- A backlog reaches a plain `#[mqtt]` handler one reading at a time; use the batched handler for
+  devices that come back with hours of readings (`docs/devices.md`).
+
+## Learnings from round 1
 
 - **ESP-IDF names a component after its directory**, not after anything in its CMakeLists or
   manifest. `override_path` and symlinks don't change that, so the example pulls the SDK in with
@@ -76,5 +140,6 @@ after the first week.
 - Compile and run the Arduino library with `arduino-cli` and the ESP32 core 3.x.
 - Publish `usefloor-device` (crates.io), the C SDK (ESP Component Registry), the Arduino library
   (Library Manager) and maybe PlatformIO. Waits for Ali's go.
-- Deploy floord with `telemetry/batch` before devices on SDK 0.2 come online.
+- Deploy floord with `telemetry/batch` before devices on SDK 0.2 come online: an older floord
+  acknowledges batches it doesn't know and drops them.
 - Gateway token that can speak for its children (see "Kept as is").
