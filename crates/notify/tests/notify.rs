@@ -342,6 +342,35 @@ async fn sends_signed_template_email(db: PgPool) {
     let (_, stats) = call(&app, Method::GET, "/v1/admin/messages/stats", json!({})).await;
     assert_eq!(stats["sent"], 3);
     assert_eq!(stats["queued"], 1);
+    assert_eq!(stats["sent_24h"], 4, "whatever became of them");
+
+    // The log pages by its last message, and finds by address, template or subject.
+    let (_, first) = call(&app, Method::GET, "/v1/admin/messages?limit=3", json!({})).await;
+    let first = first.as_array().unwrap().clone();
+    assert_eq!(first.len(), 3);
+    let after = format!(
+        "/v1/admin/messages?limit=3&before={}",
+        first[2]["id"].as_str().unwrap()
+    );
+    let (_, rest) = call(&app, Method::GET, &after, json!({})).await;
+    assert_eq!(rest.as_array().unwrap().len(), 1);
+    assert!(first.iter().all(|m| m["id"] != rest[0]["id"]));
+    let (_, found) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/messages?q=me@example",
+        json!({}),
+    )
+    .await;
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/v1/admin/messages?channel=fax",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (_, overview) = call(&app, Method::GET, "/v1/email", json!({})).await;
     assert_eq!(overview["sent_today"], 3);
     assert_eq!(

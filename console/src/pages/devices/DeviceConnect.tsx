@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { DeviceStatusBadge } from '@/components/devices/shared'
+import { DetailState } from '@/components/layout/DetailState'
 import { Button } from '@/components/ui/button'
 import { api, errorMessage } from '@/lib/api'
 import { usePaneCrumb } from '@/lib/crumb'
@@ -135,8 +136,7 @@ export function DeviceConnect() {
     }
   }, [hw, slug, attempt, qc])
 
-  if (device.isPending) return <p className="text-muted-foreground">Loading device…</p>
-  if (!d) return <p className="text-destructive">{errorMessage(device.error)}</p>
+  if (!d) return <DetailState error={device.error} what="device" back={{ to: paths.devices(slug), label: 'Back to devices' }} />
   const back = paths.device(slug, d.id)
   const offline = d.status !== 'active' || !d.online
 

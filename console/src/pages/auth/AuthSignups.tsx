@@ -2,12 +2,15 @@ import type * as React from 'react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow } from '@/components/layout/Rail'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { errorMessage, type SignupMode } from '@/lib/api'
 import { useAuthStats, useProjectRoles } from '@/lib/queries'
 import { paths } from '@/lib/paths'
@@ -25,7 +28,7 @@ const MODES: { value: SignupMode; title: string; body: string }[] = [
 function Panel({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
     <Card className="gap-0 overflow-hidden p-0" aria-labelledby={id}>
-      <div className="border-b border-divider px-5 py-3.5">
+      <div className="border-b border-divider px-4 py-3.5">
         <h2 id={id} className="m-0 text-[15px] font-medium text-heading">
           {title}
         </h2>
@@ -38,7 +41,7 @@ function Panel({ id, title, children }: { id: string; title: string; children: R
 /** A setting: its words on the left, its control on the right. */
 function Row({ id, title, note, children }: { id: string; title: string; note: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-divider px-5 py-4 [&:not(:last-child)]:border-b">
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-divider px-4 py-4 [&:not(:last-child)]:border-b">
       <div className="flex min-w-[240px] flex-1 flex-col gap-0.5">
         <label htmlFor={id} id={`${id}-l`} className="text-[14.5px] font-medium text-heading">
           {title}
@@ -46,15 +49,6 @@ function Row({ id, title, note, children }: { id: string; title: string; note: R
         <span className="text-[13.5px] text-muted-foreground">{note}</span>
       </div>
       <div className="flex w-[240px] max-w-full justify-end">{children}</div>
-    </div>
-  )
-}
-
-function RailRow({ k, children }: { k: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-baseline gap-3">
-      <dt className="w-[132px] shrink-0 text-muted-foreground">{k}</dt>
-      <dd className="m-0 min-w-0 text-ink tabular-nums">{children}</dd>
     </div>
   )
 }
@@ -67,10 +61,10 @@ export function AuthSignups() {
   const roles = useProjectRoles(slug)
   const stats = useAuthStats(slug)
   const [domains, setDomains] = useState<string | null>(null)
-  if (loading || !project) return <p className="text-muted-foreground">Loading…</p>
-  if (d.saved.error) return <p className="text-destructive">{errorMessage(d.saved.error)}</p>
+  if (loading || !project) return <PageSkeleton />
+  if (d.saved.isLoadingError) return <LoadErrorPage title="Sign-ups and sessions" error={d.saved.error} what="the settings" />
   const s = d.current
-  if (!s) return <p className="text-muted-foreground">Loading…</p>
+  if (!s) return <PageSkeleton />
   const domainText = domains ?? s.signup_domains.join(', ')
   const st = stats.data
   const days = (n: number) => (n === 1 ? '1 day' : `${n} days`)
@@ -107,7 +101,7 @@ export function AuthSignups() {
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           <Panel id="as-who" title="Who can make an account">
-            <div role="radiogroup" aria-labelledby="as-who" className="flex flex-col gap-2.5 px-5 py-4">
+            <div role="radiogroup" aria-labelledby="as-who" className="flex flex-col gap-2.5 px-4 py-4">
               {MODES.map((m) => {
                 const on = s.signup === m.value
                 return (
@@ -227,7 +221,7 @@ export function AuthSignups() {
               ['Limit codes', '3 codes an hour to one email address or phone number.'],
               ['Limit sign-ins', '30 sign-ins a minute from one IP address.'],
             ].map(([t, n]) => (
-              <div key={t} className="flex flex-wrap items-center gap-x-6 gap-y-2 border-divider px-5 py-4 [&:not(:last-child)]:border-b">
+              <div key={t} className="flex flex-wrap items-center gap-x-6 gap-y-2 border-divider px-4 py-4 [&:not(:last-child)]:border-b">
                 <div className="flex min-w-[240px] flex-1 flex-col gap-0.5">
                   <span className="text-[14.5px] font-medium text-heading">{t}</span>
                   <span className="text-[13.5px] text-muted-foreground">{n}</span>
@@ -238,14 +232,14 @@ export function AuthSignups() {
           </Panel>
         </div>
 
-        <aside className="flex min-w-0 flex-[1_1_260px] flex-col gap-7 text-[14px] lg:max-w-[320px] lg:border-l lg:border-divider lg:pl-8">
+        <aside className="rail">
           <section className="flex flex-col gap-3">
             <h3 className="m-0 text-[12px] font-medium text-faint">Right now</h3>
             <dl className="m-0 flex flex-col gap-2.5">
-              <RailRow k="People">{st ? st.users.toLocaleString() : '…'}</RailRow>
-              <RailRow k="Signed in this week">{st ? st.signed_in_week.toLocaleString() : '…'}</RailRow>
-              <RailRow k="Invites waiting">{st ? st.invited.toLocaleString() : '…'}</RailRow>
-              <RailRow k="Failed today">{st ? st.failed_today.toLocaleString() : '…'}</RailRow>
+              <RailRow label="People">{st ? st.users.toLocaleString() : '…'}</RailRow>
+              <RailRow label="Signed in this week">{st ? st.signed_in_week.toLocaleString() : '…'}</RailRow>
+              <RailRow label="Invites waiting">{st ? st.invited.toLocaleString() : '…'}</RailRow>
+              <RailRow label="Failed today">{st ? st.failed_today.toLocaleString() : '…'}</RailRow>
             </dl>
           </section>
           <section className="flex flex-col gap-2">

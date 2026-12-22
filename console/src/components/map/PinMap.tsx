@@ -3,7 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import maplibregl from 'maplibre-gl'
 import { useEffect, useRef } from 'react'
 
-import { bounds, COLOURS, fenceRing, type LngLat } from '@/components/map/geo'
+import { bounds, PALETTES, fenceRing, type LngLat } from '@/components/map/geo'
 import type { Geofence } from '@/lib/api'
 
 /** A small map with one pin: click the map or drag the pin to place a device. */
@@ -55,12 +55,12 @@ export default function PinMap({
           })),
         },
       })
-      m.addLayer({ id: 'fences-fill', type: 'fill', source: 'fences', paint: { 'fill-color': COLOURS.fence, 'fill-opacity': 0.08 } })
+      m.addLayer({ id: 'fences-fill', type: 'fill', source: 'fences', paint: { 'fill-color': PALETTES.light.fence, 'fill-opacity': 0.08 } })
       m.addLayer({
         id: 'fences-line',
         type: 'line',
         source: 'fences',
-        paint: { 'line-color': COLOURS.fence, 'line-width': 1.5, 'line-dasharray': [3, 2] },
+        paint: { 'line-color': PALETTES.light.fence, 'line-width': 1.5, 'line-dasharray': [3, 2] },
       })
     })
     m.on('click', (e) => pick.current(e.lngLat.lat, e.lngLat.lng))
@@ -82,7 +82,7 @@ export default function PinMap({
     }
     const p: LngLat = [at.lon, at.lat]
     if (!pin.current) {
-      const mk = new maplibregl.Marker({ color: COLOURS.fence, draggable: true }).setLngLat(p).addTo(m)
+      const mk = new maplibregl.Marker({ color: PALETTES.light.fence, draggable: true }).setLngLat(p).addTo(m)
       mk.on('dragend', () => {
         const q = mk.getLngLat()
         pick.current(q.lat, q.lng)

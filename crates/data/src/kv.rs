@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use floor::api::{KvKey, KvNamespace, KvPage};
+use floor::api::{KvKey, KvNamespace, KvPage, KvPrefix};
 use floor_core::{Error, Result, projects};
 use time::OffsetDateTime;
 
@@ -406,6 +406,30 @@ pub async fn namespaces(s: &DataState) -> Result<Vec<KvNamespace>> {
             project,
             keys,
             bytes,
+        })
+        .collect())
+}
+
+/// The project's live keys by how they start, most keys first: at most 50 groups.
+pub async fn prefixes(s: &DataState, slug: &str) -> Result<Vec<KvPrefix>> {
+    let project_id = projects::id_for_slug(&s.db, slug).await?;
+    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT coalesce(substring(key FROM '^[^:/]*[:/]'), ''), count(*),
+                sum(octet_length(value))::bigint, count(expires_at)
+         FROM data.kv_entries
+         WHERE project_id = $1 AND (expires_at IS NULL OR expires_at > now())
+         GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 50",
+    )
+    .bind(project_id)
+    .fetch_all(&s.db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(prefix, keys, bytes, expiring)| KvPrefix {
+            prefix,
+            keys,
+            bytes,
+            expiring,
         })
         .collect())
 }

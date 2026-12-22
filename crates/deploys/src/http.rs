@@ -64,6 +64,10 @@ pub fn operator_router(state: DeploysState) -> Router {
             get(github_branches),
         )
         .route(
+            "/github/repositories/{owner}/{name}/floor-toml",
+            get(github_floor_toml),
+        )
+        .route(
             "/projects/{slug}/targets/{name}",
             axum::routing::delete(remove_target),
         )
@@ -285,6 +289,21 @@ async fn github_branches(
 ) -> Result<Json<floor::api::GithubBranches>> {
     Ok(Json(
         crate::github::branches(&s, &format!("{owner}/{name}")).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct OnBranch {
+    branch: String,
+}
+
+async fn github_floor_toml(
+    State(s): State<DeploysState>,
+    Path((owner, name)): Path<(String, String)>,
+    Query(q): Query<OnBranch>,
+) -> Result<Json<floor::api::GithubFloorToml>> {
+    Ok(Json(
+        crate::github::floor_toml(&s, &format!("{owner}/{name}"), &q.branch).await?,
     ))
 }
 

@@ -167,6 +167,26 @@ async function stream(path: string, body: unknown, on: (e: AssistantEvent) => vo
 
 const enc = encodeURIComponent
 
+const OFF = 'floor.assistant.off'
+
+/** Whether Floor said last time that it has no assistant, until it answers again. */
+export function assistantWasOff(): boolean {
+  try {
+    return localStorage.getItem(OFF) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function rememberAssistant(enabled: boolean) {
+  try {
+    if (enabled) localStorage.removeItem(OFF)
+    else localStorage.setItem(OFF, '1')
+  } catch {
+    // private window: asked again next time
+  }
+}
+
 export const assistantApi = {
   status: () => json<AssistantStatus>('GET', '/v1/assistant'),
   list: (project: string | null) =>

@@ -2,14 +2,16 @@ import type { Geofence, MapDevice, MapSettings } from '@/lib/api'
 
 export type LngLat = [number, number]
 
-/** Status colours on the map, the same as the rest of the console's dots. */
-export const COLOURS = {
-  alerting: '#DD6420',
-  offline: '#8A929E',
-  online: '#179A76',
-  fence: '#2B6A3F',
-  ink: '#1E2621',
+/** What the map draws in, over a light basemap or a dark one: the console's own status colours. */
+export const PALETTES = {
+  light: { alerting: '#C9780E', offline: '#8A929E', online: '#2F8A4F', fence: '#2B6A3F', ink: '#16171A', ground: '#FFFFFF', land: '#F0F0F3' },
+  dark: { alerting: '#E8B04F', offline: '#8A8F98', online: '#5AAE78', fence: '#5AAE78', ink: '#E3E4E6', ground: '#101112', land: '#141517' },
 } as const
+
+export type Palette = (typeof PALETTES)['light' | 'dark']
+
+/** The same colours for dots beside the map, which follow the console's theme. */
+export const DOTS = { alerting: 'var(--warning)', offline: 'var(--faint)', online: 'var(--success)' } as const
 
 export type Status = 'alerting' | 'offline' | 'online'
 

@@ -365,6 +365,19 @@ async fn upload_verify_and_roll_out_in_rings(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(fw, "3.0.11");
+    // The device's own page: what it installed, not every release for its type.
+    let (status, ups) = call(
+        &app,
+        Method::GET,
+        &p(&format!("/devices/{first_hw}/updates")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ups}");
+    assert_eq!(ups[0]["version"], "3.0.11");
+    assert_eq!(ups[0]["state"], "installed");
+    let (status, _) = call(&app, Method::GET, &p("/devices/none/updates"), Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     rel.tick().await.unwrap();
     rel.tick().await.unwrap();
     let (_, d) = call(

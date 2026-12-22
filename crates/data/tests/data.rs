@@ -661,6 +661,24 @@ async fn kv_lifecycle(db: PgPool) {
         .find(|n| n["project"] == slug.as_str())
         .unwrap();
     assert_eq!(mine["keys"], 3);
+
+    // The live keys by how they start: list/b and list/c, config/…; the expired one isn't counted.
+    let (status, groups) = call(
+        &app,
+        Method::GET,
+        &format!("/v1/projects/{slug}/kv-prefixes"),
+        Some(ADMIN),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{groups}");
+    assert_eq!(
+        groups,
+        json!([
+            { "prefix": "list/", "keys": 2, "bytes": 2, "expiring": 0 },
+            { "prefix": "config/", "keys": 1, "bytes": 10, "expiring": 0 },
+        ])
+    );
 }
 
 /// A deleted project's files and unfinished uploads go; another's, whose name starts alike, stay.
@@ -1791,15 +1809,41 @@ async fn sql_editor_reads_writes_and_holds_writes_for_a_commit(db: PgPool) {
     .await;
     assert_eq!(body["rows"][0][0], "1200");
 
-    // The schema the role sees.
-    let (status, body) = call(
+    // The schema the role sees, which doesn't wait for a table someone else has locked: a long
+    // `ALTER TABLE` holds this lock too.
+    let (_, conn) = call(
         &app,
         Method::GET,
-        &format!("{base}/sql/schema"),
+        &format!("{base}/database/connection"),
         Some(ADMIN),
         json!(null),
     )
     .await;
+    let mut c = PgConnection::connect(conn["url"].as_str().unwrap())
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE outages (id int, day date) PARTITION BY RANGE (day);
+         CREATE TABLE outages_2026 PARTITION OF outages FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+         INSERT INTO outages SELECT i, '2026-12-22' FROM generate_series(1, 5000) i;
+         CREATE TABLE fresh (id int);
+         ANALYZE lights; ANALYZE outages",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE lights, outages IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let schema = format!("{base}/sql/schema");
+    let (status, body) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        call(&app, Method::GET, &schema, Some(ADMIN), json!(null)),
+    )
+    .await
+    .expect("the list of tables waited for a locked table");
+    sqlx::raw_sql("ROLLBACK").execute(&mut c).await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
     let t = body
         .as_array()
@@ -1811,6 +1855,27 @@ async fn sql_editor_reads_writes_and_holds_writes_for_a_commit(db: PgPool) {
         t["columns"][0],
         json!({ "name": "id", "type": "integer", "nullable": false, "primary_key": true })
     );
+    // Postgres's estimates, which an analyze brings up to date: for a partitioned table, its
+    // partitions'. A table that was never analyzed has none yet.
+    let table = |name: &str| {
+        let all = body.as_array().unwrap();
+        all.iter().find(|t| t["name"] == name).unwrap().clone()
+    };
+    for name in ["lights", "outages"] {
+        let exact: i64 = sqlx::query_scalar(
+            "SELECT coalesce((SELECT sum(pg_total_relation_size(t.relid)) FROM pg_partition_tree($1::regclass) t),
+                             pg_total_relation_size($1::regclass))::bigint",
+        )
+        .bind(name)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        let size = table(name)["size_bytes"].as_i64().unwrap();
+        assert!(size > 0 && size <= exact, "{name}: {size} of {exact}");
+        assert!(size * 2 > exact, "{name}: {size} of {exact}");
+    }
+    assert_eq!(table("outages")["rows_estimate"], 5000);
+    assert_eq!(table("fresh")["size_bytes"], json!(null));
 
     // Saved queries, one name each.
     let (status, q) = call(

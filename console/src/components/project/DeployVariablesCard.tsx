@@ -1,7 +1,9 @@
+import { PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -13,13 +15,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { type DeployVariable, errorMessage } from '@/lib/api'
 import { useDeleteDeployVariable, useDeployVariables, usePutDeployVariable } from '@/lib/queries'
-import { formatWhen } from '@/lib/utils'
 
-import { KindBadge, SecureSwitch, ShownValue } from './ValueKind'
-
+import { SecureSwitch } from './ValueKind'
+import { ValuesTable } from './ValuesTable'
 
 function VariableDialog({
   slug,
@@ -122,65 +123,29 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
 
   return (
     <Card aria-labelledby="pv-vars" className="overflow-hidden">
-      <CardHeader className="flex-wrap">
-        <div className="flex flex-col gap-0.5">
+      <CardHeader className="flex-nowrap">
+        <div className="flex min-w-0 flex-col gap-0.5">
           <CardTitle id="pv-vars">For deploys</CardTitle>
-          <span className="text-[14px] text-subtle">
-            Environment variables that apps and sites get when they deploy.
-          </span>
+          <span className="text-[13px] text-muted-foreground">Environment variables for apps and sites. A change reaches them on their next deploy.</span>
         </div>
-        <Button size="sm" onClick={() => setAdding(true)}>
+        <Button size="sm" variant="secondary" className="shrink-0" onClick={() => setAdding(true)}>
+          <PlusIcon className="size-4" aria-hidden="true" />
           Add
         </Button>
       </CardHeader>
-      {vars.error ? (
-        <p className="m-0 px-5 pb-4 text-destructive">{errorMessage(vars.error)}</p>
+      {vars.isLoadingError ? (
+        <LoadError error={vars.error} what="the variables" />
       ) : vars.isPending ? (
-        <p className="m-0 px-5 pb-4 text-[14px] text-muted-foreground">Loading…</p>
+        <SkeletonRows rows={3} />
       ) : list.length === 0 ? (
-        <p className="m-0 px-5 pb-4 text-[14px] text-subtle">Nothing for deploys yet.</p>
+        <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">None yet.</p>
       ) : (
-        <Table stackBelow={700} className="text-[14px]">
-          <TableHeader>
-            <tr>
-              <TableHead>Name</TableHead>
-              <TableHead>Kind</TableHead>
-              <TableHead>Value</TableHead>
-              <TableHead>Changed</TableHead>
-              <TableHead>
-                <span className="sr-only">Actions</span>
-              </TableHead>
-            </tr>
-          </TableHeader>
-          <TableBody>
-            {list.map((v) => (
-              <TableRow key={`${v.environment}/${v.name}`}>
-                <TableCell className="font-mono text-heading">{v.name}</TableCell>
-                <TableCell>
-                  <KindBadge secret={v.secret} />
-                </TableCell>
-                <TableCell>
-                  <ShownValue secret={v.secret} value={v.value} />
-                </TableCell>
-                <TableCell className="text-subtle">{formatWhen(v.updated_at)}</TableCell>
-                <TableCell data-actions>
-                  <div className="flex justify-end gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => setEditing(v)}>
-                      {v.secret ? 'Replace' : 'Change'}
-                    </Button>
-                    <Button size="sm" variant="danger-outline" onClick={() => setRemoving(v)}>
-                      Remove
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ValuesTable
+          rows={list.map((v) => ({ ...v, key: `${v.environment}/${v.name}` }))}
+          onEdit={(k) => setEditing(list.find((v) => `${v.environment}/${v.name}` === k) ?? null)}
+          onRemove={(k) => setRemoving(list.find((v) => `${v.environment}/${v.name}` === k) ?? null)}
+        />
       )}
-      <p className="m-0 border-t border-divider px-5 py-3 text-[14px] text-muted-foreground">
-        Each environment has its own. A change reaches apps and sites on their next deploy.
-      </p>
       {adding ? <VariableDialog slug={slug} editing={null} open onOpenChange={setAdding} /> : null}
       {editing ? (
         <VariableDialog

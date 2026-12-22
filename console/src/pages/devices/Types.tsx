@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, CopyIcon, PencilIcon, PlusIcon } from 'lucide-react'
+import { CheckIcon, CopyIcon, PencilIcon, PlusIcon, ShapesIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
@@ -15,6 +15,8 @@ import {
 } from '@/components/devices/typeText'
 import { TypePositionCard } from '@/components/devices/PositionCards'
 import { Toml } from '@/components/code/Toml'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -31,6 +33,7 @@ import {
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { PageSkeleton, SkeletonRows } from '@/components/ui/skeleton'
 import {
   type DeviceTypeDetail,
   type TypeChange,
@@ -40,7 +43,7 @@ import {
 } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useProjectSlug } from '@/lib/scope'
-import { cn, formatWhen } from '@/lib/utils'
+import { cn, formatWhen, plural } from '@/lib/utils'
 
 const typesKey = (slug: string) => ['projects', slug, 'device-types'] as const
 const typeKey = (slug: string, kind: string) => ['projects', slug, 'device-types', kind] as const
@@ -51,10 +54,6 @@ function ChangeBadge({ change }: { change: TypeChange }) {
   if (change === 'breaking') return <Badge tone="warning">breaking</Badge>
   if (change === 'first') return <Badge tone="neutral">first</Badge>
   return <Badge tone="success">compatible</Badge>
-}
-
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
 }
 
 function CopyButton({ text, label }: { text: string; label: string }) {
@@ -295,8 +294,8 @@ function Detail({ kind }: { kind: string }) {
   const [editing, setEditing] = useState(false)
   const [compare, setCompare] = useState<number | null>(null)
   const [allVersions, setAllVersions] = useState(false)
-  if (q.error) return <Alert tone="danger">{errorMessage(q.error)}</Alert>
-  if (!q.data) return <p className="m-0 text-muted-foreground">Loading {kind}…</p>
+  if (q.isLoadingError) return <LoadErrorCard error={q.error} what="the type" />
+  if (!q.data) return <PageSkeleton />
   const d = q.data
   const def = d.definition
   const now = new Map(d.now.map((n) => [n.field, n]))
@@ -311,7 +310,7 @@ function Detail({ kind }: { kind: string }) {
     <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
         <Card aria-labelledby="ty-fields" className="gap-0 p-0">
-          <CardHeader className="border-b border-divider px-5 py-3.5">
+          <CardHeader className="border-b border-divider px-4 py-3.5">
             <CardTitle id="ty-fields">Telemetry fields</CardTitle>
             <span className="text-[13px] text-muted-foreground">
               {plural(def.telemetry.length, 'field')}
@@ -319,7 +318,7 @@ function Detail({ kind }: { kind: string }) {
             </span>
           </CardHeader>
           {def.telemetry.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-muted-foreground">This type reports no telemetry.</p>
+            <p className="m-0 px-4 py-4 text-muted-foreground">This type reports no telemetry.</p>
           ) : (
             <Table stackBelow={720}>
               <TableHeader>
@@ -328,7 +327,7 @@ function Detail({ kind }: { kind: string }) {
                   <TableHead>Unit</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Expected</TableHead>
-                  <TableHead>Fleet median now</TableHead>
+                  <TableHead>Typical now</TableHead>
                   <TableHead className="text-right">
                     <span className="sr-only">Reporting</span>
                   </TableHead>
@@ -343,8 +342,8 @@ function Detail({ kind }: { kind: string }) {
                       <TableCell>{f.unit ?? '—'}</TableCell>
                       <TableCell className="font-mono text-muted-foreground">{f.type}</TableCell>
                       <TableCell className="max-w-[300px]">{expected(f)}</TableCell>
-                      <TableCell className="tabular-nums">{n ? withUnit(n.median, f.unit) : <span className="text-muted-foreground">No reports yet</span>}</TableCell>
-                      <TableCell className="text-right text-muted-foreground tabular-nums">{n ? `${count.format(n.devices)} report` : ''}</TableCell>
+                      <TableCell className="tabular-nums">{n ? (f.type === 'bool' ? `${n.median >= 0.5 ? 'Yes' : 'No'} on most` : withUnit(n.median, f.unit)) : <span className="text-muted-foreground">No reports yet</span>}</TableCell>
+                      <TableCell className="text-right text-muted-foreground tabular-nums">{n ? plural(n.devices, 'device') : ''}</TableCell>
                     </TableRow>
                   )
                 })}
@@ -354,12 +353,12 @@ function Detail({ kind }: { kind: string }) {
         </Card>
 
         <Card aria-labelledby="ty-settings" className="gap-0 p-0">
-          <CardHeader className="border-b border-divider px-5 py-3.5">
+          <CardHeader className="border-b border-divider px-4 py-3.5">
             <CardTitle id="ty-settings">Settings</CardTitle>
             <span className="text-[13px] text-muted-foreground">{plural(def.settings.length, 'setting')}</span>
           </CardHeader>
           {def.settings.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-muted-foreground">Nothing to set.</p>
+            <p className="m-0 px-4 py-4 text-muted-foreground">Nothing to set.</p>
           ) : (
             <Table stackBelow={520}>
               <TableHeader>
@@ -385,12 +384,12 @@ function Detail({ kind }: { kind: string }) {
         </Card>
 
         <Card aria-labelledby="ty-commands" className="gap-0 p-0">
-          <CardHeader className="border-b border-divider px-5 py-3.5">
+          <CardHeader className="border-b border-divider px-4 py-3.5">
             <CardTitle id="ty-commands">Commands</CardTitle>
             <span className="text-[13px] text-muted-foreground">{plural(def.commands.length, 'command')}</span>
           </CardHeader>
           {def.commands.length === 0 ? (
-            <p className="m-0 px-5 py-4 text-muted-foreground">Takes no commands.</p>
+            <p className="m-0 px-4 py-4 text-muted-foreground">Takes no commands.</p>
           ) : (
             <Table stackBelow={520}>
               <TableHeader>
@@ -426,7 +425,7 @@ function Detail({ kind }: { kind: string }) {
         <TypePositionCard key={def.version} slug={slug} kind={d.slug} fields={def.telemetry} />
       </div>
 
-      <aside aria-label="About this type" className="flex min-w-0 flex-[1_1_280px] flex-col gap-7 text-[14px] lg:max-w-[340px] lg:border-l lg:border-divider lg:pl-8">
+      <aside aria-label="About this type" className="rail">
         <section aria-labelledby="ty-file" className="flex flex-col gap-2.5">
           <h2 id="ty-file" className="m-0 text-[12px] font-medium text-faint">
             Type file
@@ -568,24 +567,24 @@ export function Types() {
         title="Types"
         description="What each kind of device reports, what Floor can set on it, and the commands it takes. One TOML file per type."
         actions={
-          <Button onClick={() => setCreating(true)}>
-            <PlusIcon aria-hidden="true" />
-            Write a type
-          </Button>
+          types.isSuccess && list.length === 0 ? null : (
+            <Button onClick={() => setCreating(true)}>
+              <PlusIcon aria-hidden="true" />
+              Write a type
+            </Button>
+          )
         }
       />
-      {types.error ? (
-        <Alert tone="danger">{errorMessage(types.error)}</Alert>
+      {types.isLoadingError ? (
+        <LoadErrorCard error={types.error} what="the types" />
       ) : types.isPending ? (
-        <div className="h-40 animate-pulse rounded-xl bg-muted" />
-      ) : list.length === 0 ? (
-        <Card className="items-start gap-3 p-6">
-          <h2 className="m-0 text-[17px] font-medium text-heading">No device types yet</h2>
-          <p className="m-0 max-w-[560px] text-muted-foreground">
-            Write one for each kind of device you make. Its telemetry gets stored, charted and checked by rules; its settings and commands get typed controls.
-          </p>
-          <Button onClick={() => setCreating(true)}>Write the first type</Button>
+        <Card className="gap-0 overflow-hidden p-0">
+          <SkeletonRows rows={5} />
         </Card>
+      ) : list.length === 0 ? (
+        <EmptyState icon={ShapesIcon} title="No device types yet" action={<Button onClick={() => setCreating(true)}>Write the first type</Button>}>
+          Write one for each kind of device you make. Its telemetry gets stored, charted and checked by rules; its settings and commands get typed controls.
+        </EmptyState>
       ) : (
         <>
           <nav aria-label="Device types" className="flex flex-wrap gap-2">

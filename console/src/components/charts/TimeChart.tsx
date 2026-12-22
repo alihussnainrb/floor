@@ -65,7 +65,9 @@ export function TimeChart({
   const span = dataHi - dataLo || Math.abs(dataHi) * 0.05 || 1
   const step = zoom ? niceStep(span * 1.4) : niceStep(Math.max(dataHi, 0) - Math.min(0, dataLo) || 1)
   const lo = zoom ? Math.floor((dataLo - span * 0.2) / step) * step : Math.min(0, dataLo)
-  const hi = zoom ? Math.ceil((dataHi + span * 0.2) / step) * step : Math.ceil(Math.max(dataHi, 0) / step) * step || step
+  const top = zoom ? Math.ceil((dataHi + span * 0.2) / step) * step : Math.ceil(Math.max(dataHi, 0) / step) * step || step
+  // A share stops at 100%, so its axis does too.
+  const hi = unit === '%' && dataHi <= 100 ? Math.min(top, 100) : top
   const ticks = useMemo(() => {
     const out: number[] = []
     for (let v = Math.floor(lo / step) * step; v <= hi + 1e-9; v += step) out.push(v)

@@ -9,9 +9,9 @@ export function KindBadge({ secret }: { secret: boolean }) {
 /** What a row shows in its Value column: the value itself, or that it's a secret. */
 export function ShownValue({ secret, value }: { secret: boolean; value?: string | null }) {
   return secret ? (
-    <span className="text-muted-foreground">Secret, can&apos;t be shown</span>
+    <span className="text-faint">Hidden</span>
   ) : (
-    <span className="font-mono break-all">{value ?? ''}</span>
+    <span className="font-mono text-[13px]">{value ?? ''}</span>
   )
 }
 

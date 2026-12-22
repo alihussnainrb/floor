@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { type PaddleSetup, type TeamBilling, api, errorMessage } from '@/lib/api'
 import { useChangeCard, useCheckout, useKeepPaid, useMoveToFree, useTeamBilling } from '@/lib/queries'
@@ -29,7 +30,7 @@ import { cn, formatDate } from '@/lib/utils'
 export function TeamBillingPage() {
   const billing = useTeamBilling()
   const b = billing.data
-  if (billing.isPending) return <p className="m-0 text-muted-foreground">Loading billing…</p>
+  if (billing.isPending) return <PageSkeleton />
   if (billing.error || !b) return <p className="m-0 text-destructive">{errorMessage(billing.error)}</p>
   if (b.plan !== 'paid') return <FreeBilling b={b} />
   return b.billed ? <PaidBilling b={b} /> : <GivenPaid b={b} />
