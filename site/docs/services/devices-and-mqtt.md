@@ -282,7 +282,7 @@ Use this for what MQTT does badly, such as asking for an upload URL ([Files](/do
 
 ## Publish to a device's topics yourself
 
-`cx.mqtt_publish(topic, payload, retain)` publishes inside the project's prefix: `cx.mqtt_publish("GATE-07/app/display", "Welcome", false)` goes to `sac/GATE-07/app/display`. Prefer commands when you need to know the device got it.
+`cx.mqtt_publish(topic, payload, retain)` publishes inside the project's prefix: `cx.mqtt_publish("GATE-07/app/display", "Welcome", false)` goes to `sac/GATE-07/app/display`. Prefer commands when you need to know the device got it. A project keeps up to 40,000 retained messages (24 MiB); past that, a retained publish is refused until you clear some by publishing an empty one to their topics.
 
 ## Testing
 

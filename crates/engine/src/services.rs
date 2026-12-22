@@ -283,7 +283,7 @@ impl FloorServices {
                 }
                 self.realtime
                     .bridge
-                    .publish_raw(&topic, &payload, retain)
+                    .publish_for_backend(&topic, &payload, retain)
                     .await
                     .map_err(msg)?;
                 Ok(Reply::Done)

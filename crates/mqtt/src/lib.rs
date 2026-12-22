@@ -116,6 +116,10 @@ pub struct Config {
     pub max_retained: usize,
     /// All retained messages' bytes (topics and payloads) together.
     pub max_retained_bytes: usize,
+    /// One project's part of both (a topic's first level is its project), so a project that keeps
+    /// a lot leaves room for the others.
+    pub max_retained_per_project: usize,
+    pub max_retained_bytes_per_project: usize,
     /// Retained messages one username may keep (floord's own are never refused).
     pub max_retained_per_client: usize,
     /// How long a persistent session outlives its connection.
@@ -139,6 +143,8 @@ impl Default for Config {
             publish_burst: 200,
             max_retained: 100_000,
             max_retained_bytes: 64 * 1024 * 1024,
+            max_retained_per_project: 40_000,
+            max_retained_bytes_per_project: 24 * 1024 * 1024,
             max_retained_per_client: 100,
             session_expiry: Duration::from_secs(2 * 3600),
             connect_timeout: Duration::from_secs(10),
@@ -204,6 +210,24 @@ pub(crate) struct State {
     pub retained_bytes: usize,
     /// Retained messages kept per username.
     pub retained_by: HashMap<String, usize>,
+    /// What each project's topics keep: messages and bytes.
+    pub retained_in: HashMap<String, (usize, usize)>,
+}
+
+/// Who asks to keep a message, which decides the limits it's under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keeper<'a> {
+    /// floord itself (a device's config, a release offer): never refused.
+    Floor,
+    /// A project's backend: its project's part.
+    Backend,
+    /// A signed-in client: its project's part, and its own.
+    Client(&'a str),
+}
+
+/// The project a topic is in: its first level.
+fn project_of(topic: &str) -> &str {
+    topic.split('/').next().unwrap_or(topic)
 }
 
 #[derive(Debug, Clone)]
@@ -220,7 +244,16 @@ type RetainedChange = (String, Option<(Bytes, u8)>);
 impl State {
     fn forget_retained(&mut self, topic: &str) {
         if let Some(old) = self.retained.remove(topic) {
-            self.retained_bytes -= topic.len() + old.payload.len();
+            let bytes = topic.len() + old.payload.len();
+            self.retained_bytes -= bytes;
+            let project = project_of(topic);
+            if let Some(kept) = self.retained_in.get_mut(project) {
+                kept.0 -= 1;
+                kept.1 -= bytes;
+                if kept.0 == 0 {
+                    self.retained_in.remove(project);
+                }
+            }
             if let Some(o) = &old.owner
                 && let Some(n) = self.retained_by.get_mut(o)
             {
@@ -241,32 +274,51 @@ impl State {
         }
     }
 
-    /// Keep a retained message, within the limits (floord's own always). False: not kept.
+    /// Keep a retained message, within the limits of who asks. False: not kept.
     fn keep_retained(
         &mut self,
         cfg: &Config,
         topic: &str,
         payload: Bytes,
         qos: u8,
-        owner: Option<&str>,
+        keeper: Keeper<'_>,
     ) -> bool {
         let old = self.retained.get(topic);
-        if let Some(owner) = owner {
+        let bytes = topic.len() + payload.len();
+        let owner = match keeper {
+            Keeper::Client(username) => Some(username),
+            Keeper::Floor | Keeper::Backend => None,
+        };
+        if keeper != Keeper::Floor {
             let replacing = old.map_or(0, |r| topic.len() + r.payload.len());
-            let mine = old.is_some_and(|r| r.owner.as_deref() == Some(owner));
-            let new_topic = old.is_none();
-            if (new_topic && self.retained.len() >= cfg.max_retained)
-                || self.retained_bytes - replacing + topic.len() + payload.len()
-                    > cfg.max_retained_bytes
-                || (!mine
-                    && self.retained_by.get(owner).copied().unwrap_or(0)
-                        >= cfg.max_retained_per_client)
+            let (count, held) = self
+                .retained_in
+                .get(project_of(topic))
+                .copied()
+                .unwrap_or_default();
+            if (old.is_none()
+                && (self.retained.len() >= cfg.max_retained
+                    || count >= cfg.max_retained_per_project))
+                || self.retained_bytes - replacing + bytes > cfg.max_retained_bytes
+                || held - replacing + bytes > cfg.max_retained_bytes_per_project
             {
                 return false;
             }
         }
+        if let Some(owner) = owner
+            && !old.is_some_and(|r| r.owner.as_deref() == Some(owner))
+            && self.retained_by.get(owner).copied().unwrap_or(0) >= cfg.max_retained_per_client
+        {
+            return false;
+        }
         self.forget_retained(topic);
-        self.retained_bytes += topic.len() + payload.len();
+        self.retained_bytes += bytes;
+        let kept = self
+            .retained_in
+            .entry(project_of(topic).to_owned())
+            .or_default();
+        kept.0 += 1;
+        kept.1 += bytes;
         if let Some(o) = owner {
             *self.retained_by.entry(o.to_owned()).or_insert(0) += 1;
         }
@@ -436,7 +488,7 @@ impl Broker {
                         &topic,
                         Bytes::from(payload),
                         qos.clamp(0, 1) as u8,
-                        None,
+                        Keeper::Floor,
                     );
                 }
                 tracing::info!(
@@ -566,22 +618,55 @@ impl Broker {
         qos: u8,
         retain: bool,
     ) -> anyhow::Result<()> {
+        self.publish_as(false, topic, payload, qos, retain).await?;
+        Ok(())
+    }
+
+    /// Publish for a project's backend. False, and nothing is sent, when the project keeps as many
+    /// retained messages as it may.
+    pub async fn publish_for_backend(
+        &self,
+        topic: &str,
+        payload: Bytes,
+        qos: u8,
+        retain: bool,
+    ) -> anyhow::Result<bool> {
+        self.publish_as(true, topic, payload, qos, retain).await
+    }
+
+    async fn publish_as(
+        &self,
+        backend: bool,
+        topic: &str,
+        payload: Bytes,
+        qos: u8,
+        retain: bool,
+    ) -> anyhow::Result<bool> {
         if !topic::valid_name(topic) {
             anyhow::bail!("{topic:?} isn't a topic name");
         }
-        self.route(Message {
+        let m = Message {
             topic: topic.to_owned(),
             payload,
             qos: qos.min(1),
             retain,
             from: None,
-        })
-        .await;
-        Ok(())
+        };
+        Ok(self.route_as(m, backend).await)
     }
 
-    /// Deliver a message to its subscribers; keep it when retained.
     pub(crate) async fn route(&self, m: Message) {
+        self.route_as(m, false).await;
+    }
+
+    /// Deliver a message to its subscribers; keep it when retained. A client's message over the
+    /// limits still goes out and isn't kept; a backend hears of it (false) and nothing goes out.
+    async fn route_as(&self, m: Message, backend: bool) -> bool {
+        let keeper = match &m.from {
+            Some(username) => Keeper::Client(username),
+            None if backend => Keeper::Backend,
+            None => Keeper::Floor,
+        };
         {
             let mut st = self.inner.state.lock().expect("broker lock");
             if m.retain {
@@ -593,12 +678,15 @@ impl Broker {
                     &m.topic,
                     m.payload.clone(),
                     m.qos.min(1),
-                    m.from.as_deref(),
+                    keeper,
                 ) {
                     Some(Some((m.payload.clone(), m.qos.min(1))))
                 } else {
                     self.inner.stats.dropped.fetch_add(1, Ordering::Relaxed);
                     tracing::warn!(topic = %m.topic, from = ?m.from, "retained messages over their limits; not keeping this one");
+                    if keeper == Keeper::Backend {
+                        return false;
+                    }
                     None
                 };
                 if let Some(change) = change
@@ -624,6 +712,7 @@ impl Broker {
         if let Some(hook) = &self.inner.hooks.message {
             hook(&m);
         }
+        true
     }
 
     /// Usernames signed in now (for device presence).
