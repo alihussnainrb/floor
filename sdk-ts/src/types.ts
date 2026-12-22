@@ -105,6 +105,8 @@ export interface ClaimOptions {
   leaseSecs?: number
   /** Wait up to this long (0-20 s) for a job when the queue is empty. */
   waitSecs?: number
+  /** Stops waiting. */
+  signal?: AbortSignal
 }
 
 // --- Realtime --------------------------------------------------------------------------------

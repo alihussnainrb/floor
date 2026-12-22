@@ -260,7 +260,15 @@ export interface AccessClaims {
   roles?: string[]
   email?: string
   name?: string
+  /** The active organization's slug (with organizations off, the person's `org`). */
   org?: string | null
+  /** The active organization's id: what a multi-tenant backend keeps its rows under. */
+  org_id?: string
+  /** The person's role in the active organization, and everything it allows there. */
+  org_role?: string
+  org_permissions?: string[]
+  /** `choose_org`: the project requires an organization and the person has none active. */
+  pending?: 'choose_org' | string
   scope?: string
   client_id?: string
   [k: string]: unknown
