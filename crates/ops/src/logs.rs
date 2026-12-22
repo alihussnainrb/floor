@@ -243,12 +243,15 @@ async fn project_scope(s: &OpsState, q: &LogQuery) -> Result<Option<ProjectScope
         units: deployments
             .into_iter()
             .flat_map(|(id, app)| {
-                let id = id.simple();
-                [
-                    (format!("floor-app@{id}.service"), app.clone()),
-                    (format!("floor-migrate@{id}.service"), app),
-                ]
+                // Until December 2026 units were named by the whole id; their lines are still here.
+                [floor_core::unit_instance(id), id.simple().to_string()].map(|i| {
+                    [
+                        (format!("floor-app@{i}.service"), app.clone()),
+                        (format!("floor-migrate@{i}.service"), app.clone()),
+                    ]
+                })
             })
+            .flatten()
             .collect(),
     }))
 }

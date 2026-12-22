@@ -17,6 +17,7 @@
 //! BoringSSL builds. See docs/gateway.md.
 
 pub mod certs;
+mod connect;
 mod conns;
 pub mod dns;
 pub mod domains;
@@ -51,6 +52,8 @@ use tokio::sync::{Notify, watch};
 use tokio_rustls::TlsAcceptor;
 
 use crate::certs::CertStore;
+use crate::connect::Connect;
+pub use crate::connect::PortCheck;
 use crate::limit::Limiter;
 use crate::proxy::Conn;
 pub use crate::proxy::{BoxError, ProxyBody};
@@ -197,7 +200,7 @@ impl GatewayConfig {
     }
 }
 
-type HttpClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, ProxyBody>;
+type HttpClient = Client<hyper_rustls::HttpsConnector<Connect>, ProxyBody>;
 
 #[derive(Clone)]
 pub struct GatewayState {
@@ -226,6 +229,8 @@ pub struct GatewayState {
     provider: Arc<CryptoProvider>,
     /// Told of each request an app's upstream is about to get (idle apps sleep and wake).
     activity: Arc<RwLock<Option<UpstreamActivity>>>,
+    /// Says who holds a port on this machine before a connection to it is used.
+    port_check: Arc<RwLock<Option<PortCheck>>>,
 }
 
 /// A request is about to go to this upstream: note it. A future comes back when the app must
@@ -250,6 +255,7 @@ impl GatewayState {
             .map(Upstream::parse)
             .transpose()
             .map_err(|e| anyhow::anyhow!("gateway.media_upstream: {e}"))?;
+        let port_check: Arc<RwLock<Option<PortCheck>>> = Arc::default();
         let mut http = HttpConnector::new();
         http.set_connect_timeout(Some(Duration::from_secs(5)));
         http.set_nodelay(true);
@@ -258,7 +264,7 @@ impl GatewayState {
             .with_provider_and_webpki_roots(provider.clone())?
             .https_or_http()
             .enable_http1()
-            .wrap_connector(http);
+            .wrap_connector(Connect::new(http, port_check.clone()));
         let client = Client::builder(TokioExecutor::new())
             .pool_idle_timeout(Duration::from_secs(90))
             .pool_max_idle_per_host(32)
@@ -283,12 +289,18 @@ impl GatewayState {
             client,
             provider,
             activity: Arc::default(),
+            port_check,
         })
     }
 
     /// Who hears of requests to apps' upstreams (floord's deploys, for idle apps).
     pub fn set_activity(&self, f: UpstreamActivity) {
         *self.activity.write().expect("activity lock") = Some(f);
+    }
+
+    /// Who knows which app each port on this machine belongs to (floord's deploys).
+    pub fn set_port_check(&self, f: PortCheck) {
+        *self.port_check.write().expect("port check lock") = Some(f);
     }
 
     pub(crate) fn activity(&self) -> Option<UpstreamActivity> {
