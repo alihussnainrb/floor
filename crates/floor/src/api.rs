@@ -5592,7 +5592,8 @@ pub struct SqlTable {
     pub kind: String,
     /// Postgres's estimate (`reltuples`); `null` before the table was ever analyzed.
     pub rows_estimate: Option<i64>,
-    /// On disk, with its indexes and long values; `null` for what stores nothing (a view).
+    /// On disk, with its indexes and long values: Postgres's estimate too, so `null` before the
+    /// table was ever analyzed, and for what stores nothing (a view).
     #[serde(default)]
     pub size_bytes: Option<i64>,
     pub columns: Vec<SqlTableColumn>,

@@ -507,7 +507,7 @@ export function DatabasesTab() {
                             {t.rows_estimate == null || t.rows_estimate < 0 ? '—' : t.rows_estimate.toLocaleString('en-GB')}
                           </TableCell>
                           <TableCell className="text-right tabular-nums">{t.size_bytes == null ? '—' : formatBytes(t.size_bytes)}</TableCell>
-                          <TableCell className="text-right text-muted-foreground tabular-nums">{share < 1 ? 'Under 1%' : `${Math.round(share)}%`}</TableCell>
+                          <TableCell className="text-right text-muted-foreground tabular-nums">{t.size_bytes == null ? '—' : share < 1 ? 'Under 1%' : `${Math.round(share)}%`}</TableCell>
                         </TableRow>
                       )
                     })}

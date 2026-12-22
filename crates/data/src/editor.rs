@@ -529,28 +529,59 @@ type SchemaRow = (
 );
 
 /// The tables, views and their columns the project's role can see.
+///
+/// Rows and sizes are Postgres's own estimates, from the last vacuum or analyze.
+/// `pg_total_relation_size` would be exact, but it waits for each table's lock: one long
+/// `ALTER TABLE` would hang the whole list. A partitioned table counts its partitions, and a
+/// TimescaleDB hypertable its chunks, which aren't listed themselves.
 pub async fn schema(s: &DataState, slug: &str) -> Result<Vec<SqlTable>> {
     let (_, opts) = project_options(s, slug).await?;
     let mut conn = connect(&opts).await?;
     let rows: Vec<SchemaRow> = sqlx::query_as(
-        "SELECT n.nspname, c.relname,
-                CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view'
+        "WITH RECURSIVE listed AS (
+             SELECT c.oid, c.relkind, c.relname, c.reltuples, n.nspname
+               FROM pg_class c
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.relkind IN ('r', 'v', 'm', 'f', 'p')
+                AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+                AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
+                AND has_table_privilege(c.oid, 'SELECT')
+         ), parts (root, oid) AS (
+             SELECT oid, oid FROM listed WHERE relkind IN ('r', 'm', 'p')
+             UNION
+             SELECT p.root, i.inhrelid
+               FROM parts p
+               JOIN pg_inherits i ON i.inhparent = p.oid
+               JOIN pg_class pc ON pc.oid = i.inhparent
+               JOIN pg_class cc ON cc.oid = i.inhrelid
+               JOIN pg_namespace cn ON cn.oid = cc.relnamespace
+              WHERE pc.relkind = 'p' OR cn.nspname LIKE '\\_timescaledb%'
+         ), stored AS (
+             SELECT p.root,
+                    sum(c.reltuples) FILTER (WHERE c.reltuples >= 0 AND c.relkind <> 'p') AS rows,
+                    (sum(c.relpages::bigint
+                         + COALESCE(t.relpages, 0)
+                         + COALESCE((SELECT sum(x.relpages)
+                                       FROM pg_index i JOIN pg_class x ON x.oid = i.indexrelid
+                                      WHERE i.indrelid IN (c.oid, c.reltoastrelid)), 0))
+                       FILTER (WHERE c.reltuples >= 0 AND c.relkind <> 'p')
+                     * current_setting('block_size')::bigint)::bigint AS bytes
+               FROM parts p
+               JOIN pg_class c ON c.oid = p.oid
+               LEFT JOIN pg_class t ON t.oid = c.reltoastrelid AND c.reltoastrelid <> 0
+              GROUP BY p.root
+         )
+         SELECT l.nspname, l.relname,
+                CASE l.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view'
                                WHEN 'f' THEN 'foreign table' ELSE 'partitioned table' END,
-                CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples END,
-                CASE c.relkind WHEN 'r' THEN pg_total_relation_size(c.oid)
-                               WHEN 'm' THEN pg_total_relation_size(c.oid)
-                               WHEN 'p' THEN (SELECT sum(pg_total_relation_size(t.relid))::bigint
-                                                FROM pg_partition_tree(c.oid) t) END,
+                COALESCE(st.rows, CASE WHEN l.relkind = 'f' AND l.reltuples >= 0 THEN l.reltuples END)::real,
+                st.bytes,
                 a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull,
-                EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY (i.indkey))
-           FROM pg_class c
-           JOIN pg_namespace n ON n.oid = c.relnamespace
-           JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-          WHERE c.relkind IN ('r', 'v', 'm', 'f', 'p')
-            AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-            AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
-            AND has_table_privilege(c.oid, 'SELECT')
-          ORDER BY n.nspname = 'public' DESC, n.nspname, c.relname, a.attnum
+                EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = l.oid AND i.indisprimary AND a.attnum = ANY (i.indkey))
+           FROM listed l
+           LEFT JOIN stored st ON st.root = l.oid
+           JOIN pg_attribute a ON a.attrelid = l.oid AND a.attnum > 0 AND NOT a.attisdropped
+          ORDER BY l.nspname = 'public' DESC, l.nspname, l.relname, a.attnum
           LIMIT 20000",
     )
     .fetch_all(&mut conn)
