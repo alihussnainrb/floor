@@ -301,3 +301,231 @@ impl Part {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::OtaOffer;
+    use crate::connection::Publisher;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::{TcpListener, TcpStream};
+
+    /// What the server does with one request.
+    #[derive(Debug, Clone, Copy)]
+    enum Act {
+        /// Send this many bytes of the body, then hang up.
+        Cut(usize),
+        /// Send this many, then nothing more.
+        Stall(usize),
+        All,
+        /// The whole file, whatever was asked for.
+        NoRanges,
+        /// Another file of the same length.
+        Damaged,
+        Status(u16),
+    }
+
+    struct Server {
+        url: String,
+        /// Where each request began.
+        asked: Arc<Mutex<Vec<u64>>>,
+    }
+
+    fn image() -> Vec<u8> {
+        (0..1_000_000u32).map(|n| (n * 7 / 5) as u8).collect()
+    }
+
+    async fn serve(acts: Vec<Act>) -> Server {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/fw.bin?sig=secret", l.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        tokio::spawn(async move {
+            let mut n = 0;
+            loop {
+                let (s, _) = l.accept().await.unwrap();
+                let act = acts[n.min(acts.len() - 1)];
+                n += 1;
+                tokio::spawn(answer(s, act, log.clone()));
+            }
+        });
+        Server { url, asked }
+    }
+
+    async fn answer(mut s: TcpStream, act: Act, log: Arc<Mutex<Vec<u64>>>) {
+        let mut buf = vec![0; 8192];
+        let n = s.read(&mut buf).await.unwrap_or(0);
+        let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+        let from: usize = head
+            .lines()
+            .find_map(|l| l.strip_prefix("range: bytes="))
+            .and_then(|r| r.trim_end_matches('-').parse().ok())
+            .unwrap_or(0);
+        log.lock().unwrap().push(from as u64);
+        let mut file = image();
+        let total = file.len();
+        let (status, from) = match act {
+            Act::Status(code) => {
+                let _ = s_write(
+                    &mut s,
+                    &format!(
+                        "HTTP/1.1 {code} No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    ),
+                )
+                .await;
+                return;
+            }
+            Act::NoRanges => ("200 OK", 0),
+            _ if from > 0 => ("206 Partial Content", from),
+            _ => ("200 OK", 0),
+        };
+        if let Act::Damaged = act {
+            file[500] ^= 1;
+        }
+        let range = if from > 0 {
+            format!("content-range: bytes {from}-{}/{total}\r\n", total - 1)
+        } else {
+            String::new()
+        };
+        let head = format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\n{range}connection: close\r\n\r\n",
+            total - from
+        );
+        let _ = s_write(&mut s, &head).await;
+        let body = &file[from..];
+        match act {
+            Act::Cut(n) => {
+                let _ = s.write_all(&body[..n.min(body.len())]).await;
+            }
+            Act::Stall(n) => {
+                let _ = s.write_all(&body[..n.min(body.len())]).await;
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+            _ => {
+                let _ = s.write_all(body).await;
+            }
+        }
+        let _ = s.shutdown().await;
+    }
+
+    async fn s_write(s: &mut TcpStream, text: &str) -> std::io::Result<()> {
+        s.write_all(text.as_bytes()).await
+    }
+
+    fn quick() -> Patience {
+        Patience {
+            stall: Duration::from_millis(300),
+            give_up: Duration::from_millis(800),
+            pause: Duration::from_millis(20),
+        }
+    }
+
+    fn sha(data: &[u8]) -> String {
+        Sha256::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn offer(url: &str) -> OtaOffer {
+        let v =
+            json!({ "release": "r1", "url": url, "sha256": sha(&image()), "size": image().len() });
+        OtaOffer::parse(v.to_string().as_bytes(), Publisher::detached()).unwrap()
+    }
+
+    async fn get(s: &Server, out: &mut Vec<u8>) -> Result<[u8; 32]> {
+        let http = reqwest::Client::new();
+        let size = image().len() as u64;
+        fetch(
+            &http,
+            &s.url,
+            size,
+            0,
+            Sha256::new(),
+            out,
+            |_, _| {},
+            quick(),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_download_goes_on_from_where_it_broke_off() {
+        let s = serve(vec![
+            Act::Cut(200_000),
+            Act::Status(503),
+            Act::Stall(100_000),
+            Act::NoRanges,
+        ])
+        .await;
+        let mut out = Vec::new();
+        let digest = get(&s, &mut out).await.unwrap();
+        assert!(out == image());
+        assert_eq!(digest, <[u8; 32]>::from(Sha256::digest(image())));
+        let asked = s.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 4);
+        assert_eq!(asked[0], 0);
+        assert!(asked[1] > 0 && asked[1] <= 200_000 && asked[2] == asked[1]);
+        assert!(asked[3] > asked[2] && asked[3] <= 300_000);
+    }
+
+    #[tokio::test]
+    async fn a_download_that_doesnt_move_gives_up_and_a_refused_one_at_once() {
+        let s = serve(vec![Act::Cut(1_000), Act::Status(502)]).await;
+        let e = get(&s, &mut Vec::new()).await.unwrap_err().to_string();
+        assert!(e.contains("gave up") && e.contains("502"), "{e}");
+        assert!(s.asked.lock().unwrap().len() > 3);
+
+        let s = serve(vec![Act::Status(403)]).await;
+        let e = get(&s, &mut Vec::new()).await.unwrap_err().to_string();
+        assert!(e.contains("expired"), "{e}");
+        assert_eq!(s.asked.lock().unwrap().len(), 1);
+        // The signed link is a secret: not in any error.
+        assert!(!e.contains("sig="));
+    }
+
+    #[tokio::test]
+    async fn a_file_goes_on_after_a_restart_and_starts_over_when_damaged() {
+        let dir = std::env::temp_dir().join(format!("floor-ota-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("image.bin");
+        let part = dir.join(format!("image.bin.{}.part", &sha(&image())[..16]));
+
+        // The power went with 300,000 bytes on disk; an older release's part lies around too.
+        std::fs::write(&part, &image()[..300_000]).unwrap();
+        let stale = dir.join("image.bin.0123456789abcdef.part");
+        std::fs::write(&stale, b"old").unwrap();
+        std::fs::write(dir.join("image.bin.notes.part"), b"not ours").unwrap();
+        let s = serve(vec![Act::All]).await;
+        let mut last = 0;
+        offer(&s.url)
+            .download_file(&path, |got, size| {
+                assert!(got > last && size == 1_000_000);
+                last = got;
+            })
+            .await
+            .unwrap();
+        assert_eq!(*s.asked.lock().unwrap(), [300_000]);
+        assert!(std::fs::read(&path).unwrap() == image() && !part.exists() && !stale.exists());
+        assert!(dir.join("image.bin.notes.part").exists());
+
+        // What was there is damaged: noticed at the end, and once more from nothing.
+        let mut bad = image()[..300_000].to_vec();
+        bad[7] ^= 1;
+        std::fs::write(&part, &bad).unwrap();
+        let s = serve(vec![Act::All]).await;
+        offer(&s.url).download_file(&path, |_, _| {}).await.unwrap();
+        assert_eq!(*s.asked.lock().unwrap(), [300_000, 0]);
+        assert!(std::fs::read(&path).unwrap() == image());
+
+        // The server has another file: refused, and nothing left behind.
+        std::fs::remove_file(&path).unwrap();
+        let s = serve(vec![Act::Damaged]).await;
+        let e = offer(&s.url).download_file(&path, |_, _| {}).await;
+        assert!(e.unwrap_err().to_string().contains("SHA-256"));
+        assert!(!path.exists() && !part.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
