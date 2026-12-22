@@ -17,6 +17,7 @@
 
 mod instance;
 mod logs;
+mod requests;
 mod runner;
 mod sandbox;
 mod sockets;
@@ -42,6 +43,7 @@ use crate::runner::{Child, Launch};
 
 pub use crate::instance::InstanceStatus;
 pub use crate::logs::Line;
+pub use crate::requests::Requests;
 pub use crate::runner::{Gvisor, Runner, Times};
 
 /// An instance that ends this soon after it started didn't really start.
@@ -54,7 +56,7 @@ const MAX_LAST_WORDS: usize = 2_000;
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Where instances' folders and sockets are (`/run/floor/fn`): a folder of the pool's own,
+    /// Where instances' folders and sockets are (`/run/floorfn`): a folder of the pool's own,
     /// in memory, that no one but floord can look into.
     pub run_dir: PathBuf,
     pub runner: Runner,

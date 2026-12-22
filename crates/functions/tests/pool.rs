@@ -14,7 +14,7 @@ use floor_engine::functions::manifest::Manifest;
 use floor_engine::functions::{Instance, Upstream, Version};
 use floor_engine::services::BoxFut;
 use floor_engine::{EngineConfig, EngineState, Services, Who};
-use floor_functions::{Config, Pool, Release, Releases, Runner, Times};
+use floor_functions::{Config, Pool, Release, Releases, Requests, Runner, Times};
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -534,4 +534,91 @@ async fn what_an_earlier_floord_left_is_cleaned_up() {
         .unwrap();
     assert!(!run.join("4").exists());
     assert!(run.join("kept").exists());
+}
+
+/// What the gateway gets for a request.
+#[tokio::test]
+async fn requests_start_an_instance_and_are_billed() {
+    use axum::http::StatusCode;
+    use floor_core::meter::{self, FUNCTION_CALLS, FUNCTION_WALL_MS, Gate};
+    use floor_gateway::functions::Functions as _;
+
+    let w = world(1024, quick()).await;
+    let requests = Requests::new(w.pool.clone());
+    let route = Uuid::now_v7();
+    let r = requests.open(route).await.map(|_| ()).unwrap_err();
+    assert_eq!(
+        (r.status, r.code),
+        (StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+    );
+
+    let v = w.live("shop", "v1", 1);
+    requests.serve(route, v);
+    let open = requests.open(route).await.map_err(|r| r.message).unwrap();
+    assert!(open.socket.ends_with("fn.sock"));
+    assert_eq!(open.within, Duration::from_secs(60));
+    assert_eq!(w.pool.status("shop")[0].in_use, 1);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    drop(open);
+    assert_eq!(w.pool.status("shop")[0].in_use, 0);
+    let used = |all: &[(String, &'static str, i64)], m: &str| {
+        all.iter()
+            .find(|(p, k, _)| p == "shop" && *k == m)
+            .map_or(0, |u| u.2)
+    };
+    // (Nothing else in these tests takes what's metered.)
+    let all = meter::take();
+    assert_eq!(used(&all, FUNCTION_CALLS), 1);
+    assert!((30..2_000).contains(&used(&all, FUNCTION_WALL_MS)));
+
+    // So many at once, and no more; the next gets in when one is done.
+    let mut open = Vec::new();
+    let busy = loop {
+        match requests.open(route).await {
+            Ok(o) => open.push(o),
+            Err(r) => break r,
+        }
+    };
+    assert_eq!(
+        (open.len(), busy.code, busy.retry_after),
+        (256, "busy", Some(1))
+    );
+    open.pop();
+    drop(requests.open(route).await.map_err(|r| r.code).unwrap());
+    drop(open);
+
+    // Billing's holds: ten a second, then none at all. Neither wakes anything up.
+    let gate = |slowed, stopped: &[&str]| {
+        let stopped = stopped.iter().map(ToString::to_string).collect();
+        meter::set_gates(HashMap::from([("shop".into(), Gate { slowed, stopped })]));
+    };
+    gate(true, &[]);
+    let mut codes = Vec::new();
+    for _ in 0..11 {
+        codes.push(requests.open(route).await.map_or_else(|r| r.code, |_| "ok"));
+    }
+    assert_eq!(codes[..10], ["ok"; 10]);
+    assert_eq!(codes[10], "too_many");
+    gate(false, &[FUNCTION_CALLS]);
+    w.none_left("shop").await;
+    let r = requests.open(route).await.map(|_| ()).unwrap_err();
+    assert_eq!((r.code, r.retry_after), ("paused", None));
+    assert!(w.states("shop").is_empty());
+    meter::set_gates(HashMap::new());
+
+    // A version that doesn't start: the caller isn't told why, the project's log is.
+    let route = Uuid::now_v7();
+    requests.serve(route, w.live("broken", "gone", 1));
+    let r = requests.open(route).await.map(|_| ()).unwrap_err();
+    assert_eq!((r.code, r.retry_after), ("unavailable", Some(2)));
+    assert!(!r.message.contains("files are gone"));
+    assert!(
+        w.said("broken")
+            .iter()
+            .any(|l| l.contains("files are gone"))
+    );
+
+    // Not served any more.
+    requests.unserve(route);
+    assert!(requests.version(route).is_none());
 }

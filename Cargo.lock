@@ -1594,6 +1594,7 @@ dependencies = [
  "floor-core",
  "floor-data",
  "floor-engine",
+ "floor-gateway",
  "floor-identity",
  "floor-jobs",
  "floor-mqtt",
