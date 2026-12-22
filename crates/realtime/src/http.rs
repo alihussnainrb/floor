@@ -64,7 +64,10 @@ async fn caller(
         .and_then(|v| v.strip_prefix("Bearer "));
     // Browsers pass short-lived tokens in the URL (EventSource can't send headers). A
     // long-lived access token there would end up in proxy and server logs: header only.
-    if query_token.is_some_and(|t| t.starts_with(floor_identity::access_tokens::PREFIX)) {
+    if query_token.is_some_and(|t| {
+        t.starts_with(floor_identity::access_tokens::PREFIX)
+            || t.starts_with(floor_identity::superusers::TOKEN_PREFIX)
+    }) {
         return Err(Error::invalid(
             "send an access token in the Authorization header, not the URL",
         ));

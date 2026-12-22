@@ -113,7 +113,8 @@ export interface User {
 export interface UpdateUser {
   name?: string
   org?: string | null
-  operator?: boolean
+  /** Their role in their team, which lets them use the console; null takes the console away. */
+  team_role?: 'owner' | 'developer' | null
   status?: 'active' | 'disabled'
 }
 
@@ -126,7 +127,8 @@ export interface CreateInvite {
   email: string
   name: string
   org: string | null
-  operator: boolean
+  /** With a team: they use the console for its projects. Without: products only. */
+  team_role?: 'owner' | 'developer'
   roles: ProjectRole[]
 }
 
@@ -141,7 +143,8 @@ export interface LinkInfo {
   email: string
   name: string
   org: string | null
-  operator: boolean
+  /** The account uses the console, not only products. */
+  customer?: boolean
   expires_at: string
 }
 
@@ -1561,6 +1564,48 @@ export class ApiError extends Error {
   }
 }
 
+
+/** What an admin panel session needs before it opens: a code, a passkey, setting an app up, or nothing. */
+export type AdminNext = 'totp' | 'passkey' | 'setup_totp' | 'done'
+
+export interface AdminSignedIn {
+  token: string
+  expires_at: string
+  next: AdminNext
+}
+
+export interface AdminMe {
+  id: string
+  email: string
+  name: string
+  totp: boolean
+  passkeys: number
+  github: string | null
+  next: AdminNext
+}
+
+export interface SuperUser {
+  id: string
+  email: string
+  name: string
+  status: 'invited' | 'active' | 'disabled'
+  totp: boolean
+  passkeys: number
+  created_at: string
+  last_sign_in_at: string | null
+}
+
+export interface SuperUserToken {
+  id: string
+  name: string
+  prefix: string
+  scope: 'read' | 'write'
+  areas: Record<string, 'read' | 'write'> | null
+  created_at: string
+  last_used_at: string | null
+  expires_at: string
+}
+
 let token: string | null = null
 let onUnauthorized: () => void = () => {}
 
@@ -1952,6 +1997,31 @@ export const api = {
   passkeyLogin: (body: PasskeyAssertion & { remember: boolean }) =>
     request<LoginResponse>('POST', '/v1/auth/passkey/login', body, { anonymous: true }),
   passkeys: () => request<Passkey[]>('GET', '/v1/auth/passkeys'),
+  // The admin panel's own sign-in: super users (floor_identity::superusers).
+  adminSignIn: (email: string, password: string) =>
+    request<AdminSignedIn>('POST', '/v1/admin/sign-in', { email, password }, { anonymous: true }),
+  adminPasskeySignIn: (body: PasskeyAssertion) => request<AdminSignedIn>('POST', '/v1/admin/sign-in/passkey', body, { anonymous: true }),
+  adminMe: (tokenOverride?: string) => request<AdminMe>('GET', '/v1/admin/me', undefined, { tokenOverride }),
+  adminSignOut: () => request<void>('POST', '/v1/admin/sign-out'),
+  adminTotp: (code: string, tokenOverride?: string) => request<AdminMe>('POST', '/v1/admin/mfa/totp', { code }, { tokenOverride }),
+  adminTotpSetup: (tokenOverride?: string) => request<{ secret: string; uri: string }>('POST', '/v1/admin/mfa/totp/setup', undefined, { tokenOverride }),
+  adminTotpConfirm: (code: string, tokenOverride?: string) => request<AdminMe>('POST', '/v1/admin/mfa/totp/confirm', { code }, { tokenOverride }),
+  adminLinkInfo: (linkToken: string) =>
+    request<{ email: string; name: string; kind: 'invite' | 'reset' }>('POST', '/v1/admin/links/info', { token: linkToken }, { anonymous: true }),
+  adminRedeemLink: (linkToken: string, password: string) =>
+    request<AdminSignedIn>('POST', '/v1/admin/links/redeem', { token: linkToken, password }, { anonymous: true }),
+  superUsers: () => request<SuperUser[]>('GET', '/v1/admin/superusers'),
+  addSuperUser: (email: string, name: string) =>
+    request<{ superuser: SuperUser; link: string; expires_at: string }>('POST', '/v1/admin/superusers', { email, name }),
+  setSuperUserStatus: (id: string, status: 'active' | 'disabled') => request<SuperUser>('PATCH', `/v1/admin/superusers/${enc(id)}`, { status }),
+  /** `forgetAuthenticator`: they lost their phone, so their authenticator app and passkeys go too. */
+  superUserLink: (id: string, forgetAuthenticator = false) =>
+    request<{ link: string; expires_at: string }>('POST', `/v1/admin/superusers/${enc(id)}/reset`, { forget_authenticator: forgetAuthenticator }),
+  superUserTokens: () => request<SuperUserToken[]>('GET', '/v1/admin/tokens'),
+  addSuperUserToken: (name: string, scope: 'read' | 'write', expires_in_days: number) =>
+    request<SuperUserToken & { token: string }>('POST', '/v1/admin/tokens', { name, scope, expires_in_days }),
+  revokeSuperUserToken: (id: string) => request<void>('DELETE', `/v1/admin/tokens/${enc(id)}`),
+
   passkeyCreationOptions: () => request<PasskeyCreationOptions>('POST', '/v1/auth/passkeys/options'),
   addPasskey: (body: PasskeyAttestation & { name: string }) => request<Passkey>('POST', '/v1/auth/passkeys', body),
   removePasskey: (id: string) => request<void>('DELETE', `/v1/auth/passkeys/${enc(id)}`),

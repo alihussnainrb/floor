@@ -19,7 +19,7 @@ pub enum UsersCmd {
     Show {
         user: String,
     },
-    /// Create a user. Prefer `floor invite` unless you're bootstrapping the first operator.
+    /// Create a user. Prefer `floor invite`, which gives them a link to choose their password.
     Create {
         #[arg(long)]
         email: String,
@@ -27,9 +27,10 @@ pub enum UsersCmd {
         name: String,
         #[arg(long)]
         org: Option<String>,
-        /// Platform operator: can use the Floor console and this CLI.
-        #[arg(long)]
-        operator: bool,
+        /// Their role in --org's team, owner or developer: they use the console and this CLI for
+        /// its projects. Without it the account only signs in to products.
+        #[arg(long, requires = "org", value_parser = ["owner", "developer"])]
+        team_role: Option<String>,
         /// Project role as project:role (e.g. gates:operator); repeat for several.
         #[arg(long = "role", value_parser = parse_role)]
         roles: Vec<ProjectRole>,
@@ -99,8 +100,10 @@ pub struct InviteArgs {
     name: String,
     #[arg(long)]
     org: Option<String>,
-    #[arg(long)]
-    operator: bool,
+    /// Their role in --org's team, owner or developer: they use the console and this CLI for
+    /// its projects. Without it the account only signs in to products.
+    #[arg(long, requires = "org", value_parser = ["owner", "developer"])]
+    team_role: Option<String>,
     #[arg(long = "role", value_parser = parse_role)]
     roles: Vec<ProjectRole>,
 }
@@ -142,8 +145,8 @@ async fn resolve(client: &Client, user: &str) -> anyhow::Result<Uuid> {
 
 fn describe_roles(u: &User) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if u.operator {
-        parts.push("operator".into());
+    if let Some(role) = u.team_role.as_deref().filter(|_| u.customer) {
+        parts.push(format!("console ({role})"));
     }
     parts.extend(u.roles.iter().map(|r| format!("{}:{}", r.project, r.role)));
     if parts.is_empty() {
@@ -229,7 +232,7 @@ pub async fn users(
             email,
             name,
             org,
-            operator,
+            team_role,
             roles,
             password,
         } => {
@@ -242,7 +245,8 @@ pub async fn users(
                 email,
                 name,
                 org,
-                operator,
+                operator: false,
+                team_role,
                 password,
                 roles,
             };
@@ -396,7 +400,8 @@ pub async fn invite(
         email: args.email,
         name: args.name,
         org: args.org,
-        operator: args.operator,
+        operator: false,
+        team_role: args.team_role,
         roles: args.roles,
     };
     let invited: Invited = client.call(Method::POST, "/v1/invites", &body).await?;

@@ -102,16 +102,24 @@ async fn call(app: &Router, method: Method, uri: &str, token: Option<&str>, body
     }
 }
 
-async fn seed(app: &Router, email: &str, operator: bool) -> String {
+/// An account; with `console`, a customer's (early access sets the flag; here it's set directly).
+async fn seed(app: &Router, db: &PgPool, email: &str, console: bool) -> String {
     let r = call(
         app,
         Method::POST,
         "/users",
         Some(ADMIN),
-        json!({ "email": email, "name": "Ayesha Khan", "operator": operator, "password": PASSWORD }),
+        json!({ "email": email, "name": "Ayesha Khan", "password": PASSWORD }),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    if console {
+        sqlx::query("UPDATE identity.users SET customer = true WHERE email = $1")
+            .bind(email)
+            .execute(db)
+            .await
+            .unwrap();
+    }
     r.json["id"].as_str().unwrap().to_owned()
 }
 
@@ -142,8 +150,8 @@ async fn events(db: &PgPool, user: &str) -> Vec<(String, String)> {
 async fn a_link_by_email_signs_in_once(db: PgPool) {
     let outbox = Arc::new(Outbox::default());
     let app = app(db.clone(), outbox.clone(), None);
-    let id = seed(&app, "ayesha@example.com", true).await;
-    seed(&app, "customer@example.com", false).await;
+    let id = seed(&app, &db, "ayesha@example.com", true).await;
+    seed(&app, &db, "product-user@example.com", false).await;
 
     let r = call(&app, Method::GET, "/auth/methods", None, Value::Null).await;
     assert_eq!(
@@ -152,7 +160,7 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
     );
 
     // Unknown addresses and product users get the same answer, and no email.
-    for email in ["nobody@example.com", "customer@example.com"] {
+    for email in ["nobody@example.com", "product-user@example.com"] {
         let r = call(
             &app,
             Method::POST,
@@ -295,7 +303,7 @@ async fn a_link_by_email_signs_in_once(db: PgPool) {
 async fn a_code_by_email_signs_in_once(db: PgPool) {
     let outbox = Arc::new(Outbox::default());
     let app = app(db.clone(), outbox.clone(), None);
-    seed(&app, "ayesha@example.com", true).await;
+    seed(&app, &db, "ayesha@example.com", true).await;
 
     let ask = || {
         call(
@@ -364,8 +372,8 @@ async fn a_code_by_email_signs_in_once(db: PgPool) {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn passkeys_stay_off_until_turned_on(db: PgPool) {
-    let app = app_with(db, Arc::new(Outbox::default()), None, false);
-    seed(&app, "ayesha@example.com", true).await;
+    let app = app_with(db.clone(), Arc::new(Outbox::default()), None, false);
+    seed(&app, &db, "ayesha@example.com", true).await;
     let r = call(&app, Method::GET, "/auth/methods", None, Value::Null).await;
     assert_eq!(r.json["passkey"], false);
     let r = call(
@@ -484,7 +492,7 @@ impl Authenticator {
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn passkeys_are_added_from_a_session_and_sign_in(db: PgPool) {
     let app = app(db.clone(), Arc::default(), None);
-    let id = seed(&app, "ayesha@example.com", true).await;
+    let id = seed(&app, &db, "ayesha@example.com", true).await;
     let session = password_session(&app, "ayesha@example.com").await;
 
     // Passkeys belong to an account: not the admin token.
@@ -741,7 +749,7 @@ async fn github_links_by_verified_email_then_by_account(db: PgPool) {
     ]))
     .await;
     let app = app(db.clone(), Arc::default(), Some(url));
-    let id = seed(&app, "ayesha@example.com", true).await;
+    let id = seed(&app, &db, "ayesha@example.com", true).await;
 
     let methods = call(&app, Method::GET, "/auth/methods", None, Value::Null).await;
     assert_eq!(methods.json["github"], true);
@@ -831,8 +839,8 @@ async fn github_without_a_matching_account_is_refused(db: PgPool) {
         { "email": "ayesha@example.com", "verified": false, "primary": true },
     ]))
     .await;
-    let app = app(db, Arc::default(), Some(url));
-    seed(&app, "ayesha@example.com", true).await;
+    let app = app(db.clone(), Arc::default(), Some(url));
+    seed(&app, &db, "ayesha@example.com", true).await;
     let back = github_round(&app, "good").await;
     assert!(back.contains("#error=No%20Floor%20account"), "{back}");
 }

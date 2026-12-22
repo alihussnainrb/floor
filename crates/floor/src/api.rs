@@ -243,8 +243,13 @@ pub struct CreateUser {
     pub name: String,
     #[serde(default)]
     pub org: Option<String>,
-    #[serde(default)]
+    /// Refused: super users are accounts of their own (`/v1/admin/superusers`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub operator: bool,
+    /// Their role in `org`'s team, `owner` or `developer`: they use the console for its projects.
+    /// None: the account only signs in to products.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_role: Option<String>,
     /// Set a password directly (bootstrap, CLI). Otherwise use an invite link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
@@ -265,6 +270,14 @@ pub struct UpdateUser {
     pub org: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operator: Option<bool>,
+    /// Their role in their team (`owner` or `developer`), which lets them use the console;
+    /// `null` takes the console away.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub team_role: Option<Option<String>>,
     /// Only `active` or `disabled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<UserStatus>,
@@ -301,8 +314,13 @@ pub struct CreateInvite {
     pub name: String,
     #[serde(default)]
     pub org: Option<String>,
-    #[serde(default)]
+    /// Refused: super users are accounts of their own (`/v1/admin/superusers`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub operator: bool,
+    /// Their role in `org`'s team, `owner` or `developer`: they use the console for its projects.
+    /// None: the account only signs in to products.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_role: Option<String>,
     #[serde(default)]
     pub roles: Vec<ProjectRole>,
 }
@@ -338,6 +356,9 @@ pub struct LinkInfo {
     pub name: String,
     pub org: Option<String>,
     pub operator: bool,
+    /// The account uses the console (a customer), not only products.
+    #[serde(default)]
+    pub customer: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
 }

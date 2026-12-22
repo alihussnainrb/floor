@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# /usr/local/sbin/floor-superuser: a one-time link into the admin panel, made on the server, for
+# the first super user or one who can't sign in any more (docs/server.md). Run as root:
+#
+#   floor-superuser you@example.com                          a link to choose a new password
+#   floor-superuser you@example.com --forget-authenticator   and set up a new authenticator app
+#   floor-superuser new@example.com --name "Their Name"      adds them, with a link
+#
+# It runs `floord superuser` as floord runs: the same user, config and secrets.
+set -euo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "floor-superuser: run as root (sudo)" >&2; exit 1; }
+[ $# -gt 0 ] || { sed -n '5,7s/^# *//p' "$0"; exit 2; }
+exec systemd-run --quiet --pipe --wait --collect --service-type=exec \
+    -p User=floor -p Group=floor -p EnvironmentFile=/etc/floor/floord.env \
+    -p WorkingDirectory=/var/lib/floor \
+    /usr/local/bin/floord --config /etc/floor/floord.toml superuser "$@"

@@ -165,6 +165,25 @@ export function StandingCallout({ s, owner, onLimit }: { s: Standing; owner: boo
       </Button>
     ) : null
   const askOwner = owner ? '' : ' An owner can raise it.'
+  const full = s.caps.filter((c) => c.used >= c.limit)
+  if (full.length)
+    return (
+      <Callout tone="danger" title={`${list(full.map((c) => c.label))} reached Free's ${full.length === 1 ? 'cap' : 'caps'}`}>
+        {stoppedWhat(full.map((c) => c.meter))} until {day(s.period_end)}
+        {s.plan === 'paid'
+          ? ', or until the payment goes through.'
+          : owner
+            ? '. Move to Paid in Billing to carry on now.'
+            : '. An owner can move the team to Paid.'}
+      </Callout>
+    )
+  const close = s.caps.filter((c) => c.limit > 0 && c.used / c.limit >= 0.8)
+  if (close.length && s.state === 'free')
+    return (
+      <Callout tone="warning" title={`${list(close.map((c) => c.label))} ${close.length === 1 ? 'is' : 'are'} past 80% of Free's cap`}>
+        At the cap, that stops until {day(s.period_end)}.{owner ? ' Paid has far bigger allowances.' : ''}
+      </Callout>
+    )
   if (s.state === 'past_due')
     return (
       <Callout tone="danger" title="Your last payment didn't go through">
@@ -194,6 +213,25 @@ export function StandingCallout({ s, owner, onLimit }: { s: Standing; owner: boo
       </Callout>
     )
   return null
+}
+
+function list(xs: string[]) {
+  if (xs.length <= 1) return xs.join('')
+  return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`
+}
+
+const STOPS: Record<string, string> = {
+  function_calls: 'functions don’t run',
+  device_messages: 'messages from devices are dropped',
+  active_devices: 'no new devices can join',
+  database_bytes: 'databases only read',
+  file_bytes: 'no new files can be added',
+}
+
+/** What stops at each cap, in a sentence: "Functions don't run and no new files can be added". */
+function stoppedWhat(meters: string[]) {
+  const s = list(meters.map((m) => STOPS[m] ?? `${m} stops`))
+  return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
 const PRESETS = [2500, 5000, 10000, 25000]

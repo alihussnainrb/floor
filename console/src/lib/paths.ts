@@ -28,6 +28,9 @@ export const paths = {
 
   // The admin panel: Floor itself, for its super admins
   admin: '/admin',
+  adminSignIn: '/admin/login',
+  adminWelcome: '/admin/welcome',
+  superUsers: '/admin/super-users',
   server: '/admin/server',
   adminUsage: '/admin/usage',
   adminBilling: '/admin/billing',

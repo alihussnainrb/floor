@@ -24,6 +24,21 @@ fn app(db: PgPool) -> Router {
     })
 }
 
+/// A deploy that failed after its migrations puts the previous floord back: it starts on them.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_older_floord_starts_on_a_newer_database(db: PgPool) {
+    floor_core::migrate(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES (99990101000001, 'from the next release', true, 'x', 1)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(MIGRATOR.run(&db).await.is_err(), "sqlx alone refuses");
+    floor_core::migrate(&db).await.unwrap();
+}
+
 async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
     let req = Request::builder()
         .method(method)

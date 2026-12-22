@@ -28,8 +28,10 @@ async fn sessions_only(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    let from_token =
-        crate::auth::bearer(&req).is_some_and(|t| t.starts_with(crate::access_tokens::PREFIX));
+    let from_token = crate::auth::bearer(&req).is_some_and(|t| {
+        t.starts_with(crate::access_tokens::PREFIX)
+            || t.starts_with(crate::superusers::TOKEN_PREFIX)
+    });
     let path = req.uri().path();
     let path = path.strip_prefix("/v1").unwrap_or(path);
     let guarded = path.starts_with("/users")
@@ -102,6 +104,7 @@ pub fn operator_router(state: IdentityState) -> Router {
             post(rotate_client_secret),
         )
         .merge(crate::signin::operator_routes())
+        .merge(crate::superusers::admin_routes())
         .layer(axum::middleware::from_fn(sessions_only))
         .with_state(state.clone())
         .merge(crate::early_access::operator_router(state.clone()))
@@ -141,7 +144,12 @@ async fn create_access_token(
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with(&format!("Bearer {}", crate::access_tokens::PREFIX)));
-    let (Principal::Operator { user_id, .. } | Principal::Member { user_id, .. }) = p else {
+    if let Principal::Operator { .. } = p {
+        return Err(Error::forbidden(
+            "super users make tokens in the admin panel (Your account), not here",
+        ));
+    }
+    let Principal::Member { user_id, .. } = p else {
         return Err(Error::forbidden(
             "sign in with your own account to make an access token; the admin token belongs to no one",
         ));
@@ -193,6 +201,8 @@ pub fn public_router(state: IdentityState) -> Router {
         .route("/auth/links/redeem", post(redeem_link))
         .with_state(state.clone())
         .merge(crate::signin::public_router(state.clone()))
+        .merge(crate::superusers::public_router(state.clone()))
+        .merge(crate::superusers::session_router(state.clone()))
         .merge(crate::early_access::public_router(state.clone()))
         .merge(crate::feature_requests::public_router(state.clone()))
         .merge(crate::cli_login::public_router(state.clone()))
@@ -383,9 +393,15 @@ async fn me(
 ) -> Result<Json<Me>> {
     Ok(Json(match p {
         Principal::AdminToken => Me::AdminToken,
-        Principal::Operator { user_id, .. } | Principal::Member { user_id, .. } => Me::User {
-            user: users::get(&s.db, user_id).await?,
+        Principal::Operator { user_id, .. } => Me::User {
+            user: crate::superusers::as_user(&s.db, user_id).await?,
         },
+        Principal::Member { user_id, .. } => {
+            let mut user = users::get(&s.db, user_id).await?;
+            // An operator's account of before is a customer now; super users sign in apart.
+            user.operator = false;
+            Me::User { user }
+        }
         // Operator routes never see service tokens.
         Principal::Service { .. } | Principal::User { .. } | Principal::Deploy { .. } => {
             return Err(floor_core::Error::Unauthorized);

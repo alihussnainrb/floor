@@ -23,7 +23,7 @@ import { Field, Input } from '@/components/ui/input'
 import { errorMessage, type Project } from '@/lib/api'
 import { PROJECT_COLORS, projectColor } from '@/lib/colors'
 import { paths } from '@/lib/paths'
-import { useDeleteProject, useProjectData, useSuperAdmin, useUpdateProject } from '@/lib/queries'
+import { useDeleteProject, useProjectData, useUpdateProject } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
 import { cn, formatDate, timeIn } from '@/lib/utils'
 import { hostnameError, parseHostnames } from '@/lib/validate'
@@ -298,20 +298,14 @@ function AddressesCard({ project }: { project: Project }) {
 /** The project's database or cache, or where to make one. */
 function DataLink({ slug, kind }: { slug: string; kind: 'database' | 'cache' }) {
   const data = useProjectData(slug)
-  // The Data pages are super admins' for now: a customer sees the names without the link.
-  const superAdmin = useSuperAdmin() === true
   const db = data.db.data
   const cache = data.cache.data
   if (kind === 'database' ? data.db.isPending : data.cache.isPending) return <span className="text-muted-foreground">…</span>
   const to = paths.database(slug)
   const go = (children: React.ReactNode, className = 'no-underline') =>
-    superAdmin ? (
-      <Link to={to} className={className}>
-        {children}
-      </Link>
-    ) : (
-      <span>{children}</span>
-    )
+    <Link to={to} className={className}>
+      {children}
+    </Link>
   if (kind === 'database' && db)
     return go(
       <>
@@ -324,7 +318,7 @@ function DataLink({ slug, kind }: { slug: string; kind: 'database' | 'cache' }) 
         <Mono>{cache.key_prefix}*</Mono> <span className="text-muted-foreground">· user {cache.username}</span>
       </>,
     )
-  return superAdmin ? go('None yet · make one in Data', 'text-[14px] font-medium no-underline') : <span className="text-subtle">None yet</span>
+  return go('None yet · make one in Data', 'text-[14px] font-medium no-underline')
 }
 
 function SetAsideCard({ project: p }: { project: Project }) {

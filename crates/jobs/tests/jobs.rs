@@ -193,6 +193,36 @@ async fn claim_complete_fail_retry(db: PgPool) {
     assert_eq!(retried["attempts"], 0);
 }
 
+/// A claimed job nothing could run goes back with its attempt unused, however often.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn released_jobs_keep_their_attempts(db: PgPool) {
+    let (app, jobs) = setup(&db).await;
+    let q = "/v1/projects/sl/queues/ota";
+    call(
+        &app,
+        Method::POST,
+        &format!("{q}/jobs"),
+        json!({ "payload": {}, "max_attempts": 1 }),
+    )
+    .await;
+    for _ in 0..3 {
+        let (_, claimed) = call(&app, Method::POST, &format!("{q}/claim"), json!({})).await;
+        assert_eq!(claimed[0]["attempt"], 1, "{claimed}");
+        let id = claimed[0]["id"].as_str().unwrap().parse().unwrap();
+        let lease = claimed[0]["lease_token"].as_str().unwrap().parse().unwrap();
+        floor_jobs::queues::release(&jobs, "sl", id, lease)
+            .await
+            .unwrap();
+        // The lease is gone with it.
+        assert!(
+            floor_jobs::queues::release(&jobs, "sl", id, lease)
+                .await
+                .is_err()
+        );
+        ready_now(&db).await;
+    }
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn expired_leases_go_back(db: PgPool) {
     let (app, jobs) = setup(&db).await;
