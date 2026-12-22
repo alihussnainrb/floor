@@ -161,7 +161,7 @@ fn query(pairs: &[(&str, Option<String>)]) -> String {
 pub async fn kv(client: &Client, cmd: KvCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         KvCmd::Namespaces => {
-            let list: Vec<KvNamespace> = client.get("/v1/kv").await?;
+            let list: Vec<KvNamespace> = client.rows(None, "/v1/kv", "kv-usage").await?;
             if json {
                 return print_json(&list);
             }

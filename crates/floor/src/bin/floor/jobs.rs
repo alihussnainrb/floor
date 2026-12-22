@@ -152,10 +152,9 @@ fn payload(s: &str) -> anyhow::Result<serde_json::Value> {
 pub async fn jobs(client: &Client, cmd: JobsCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         JobsCmd::Queues { project } => {
-            let list: Vec<QueueStats> = match &project {
-                Some(p) => client.get(&format!("/v1/projects/{p}/queues")).await?,
-                None => client.get("/v1/queues").await?,
-            };
+            let list: Vec<QueueStats> = client
+                .rows(project.as_deref(), "/v1/queues", "queues")
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -358,20 +357,30 @@ pub async fn cron(client: &Client, cmd: CronCmd, json: bool) -> anyhow::Result<(
     let path = |p: &str, n: &str| format!("/v1/projects/{p}/cron/{n}");
     match cmd {
         CronCmd::List { project } => {
-            let (entries, platform) = match &project {
-                Some(p) => (
-                    client
-                        .get::<Vec<CronEntry>>(&format!("/v1/projects/{p}/cron"))
-                        .await?,
-                    vec![],
-                ),
-                None => {
-                    let o: CronOverview = client.get("/v1/cron").await?;
+            let all: Option<CronOverview> = match &project {
+                Some(_) => None,
+                None => client.wide("/v1/cron").await?,
+            };
+            let (entries, platform) = match all {
+                Some(o) => {
                     if json {
                         return print_json(&o);
                     }
                     (o.entries, o.platform)
                 }
+                // Floor's own tasks are its super admins' business.
+                None => (
+                    match &project {
+                        Some(p) => client.get(&format!("/v1/projects/{p}/cron")).await?,
+                        None => client
+                            .each_project::<Vec<CronEntry>>("cron")
+                            .await?
+                            .into_iter()
+                            .flatten()
+                            .collect(),
+                    },
+                    vec![],
+                ),
             };
             if json {
                 return print_json(&entries);

@@ -552,6 +552,28 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "active");
 
+    // Named by its hardware id, as it is printed on the box, it is the same device.
+    let (status, body) = call_as(
+        &app,
+        Method::GET,
+        "/projects/sl/devices/SL-1",
+        &maya,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], mine.as_str());
+    let (status, body) = call_as(
+        &app,
+        Method::PATCH,
+        "/projects/sl/devices/SL-1",
+        &maya,
+        json!({ "name": "Gate one" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "Gate one");
+
     // Their fleet's online history counts the approved device; another team's is not theirs.
     let (status, body) = call_as(
         &app,
@@ -597,6 +619,9 @@ async fn customers_see_only_their_teams_devices(db: PgPool) {
         ),
         (Method::DELETE, format!("/projects/sl/devices/{theirs}")),
         (Method::GET, format!("/projects/wt/devices/{theirs}")),
+        (Method::GET, "/projects/sl/devices/WT-1".to_owned()),
+        (Method::DELETE, "/projects/sl/devices/WT-1".to_owned()),
+        (Method::GET, "/projects/wt/devices/WT-1".to_owned()),
         (
             Method::POST,
             format!("/projects/wt/devices/{theirs}/revoke"),

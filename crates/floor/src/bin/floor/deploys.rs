@@ -47,7 +47,7 @@ pub struct BuildArgs {
 
 #[derive(Args)]
 pub struct DeployArgs {
-    /// A `.floor` file to ship as it is (`floor deploy sac-1.5.0+3f2c1ab.floor`); else the
+    /// A `.floor` file to ship as it is (`floor deploy gates-1.5.0+3f2c1ab.floor`); else the
     /// targets to build from floor.toml (default: all of them).
     #[command(flatten)]
     pub build: BuildArgs,
@@ -71,7 +71,7 @@ pub struct BuildEnvArgs {
 #[serde(deny_unknown_fields)]
 struct Manifest {
     project: String,
-    /// The release's version (`sac-<version>+<commit>.floor`); else the backend crate's.
+    /// The release's version (`gates-<version>+<commit>.floor`); else the backend crate's.
     version: Option<String>,
     #[serde(default)]
     sites: Vec<SiteSpec>,
@@ -105,9 +105,9 @@ struct AppSpec {
     build: Option<String>,
     /// The built app (a binary, or a bundle with its runtime), relative to floor.toml.
     dir: PathBuf,
-    /// Run in that folder with `sh -c`, e.g. `./sac-api`.
+    /// Run in that folder with `sh -c`, e.g. `./gates-api`.
     run: String,
-    /// `sac.example.com`, or `sac.example.com/api` to mount it under a path.
+    /// `gates.example.com`, or `gates.example.com/api` to mount it under a path.
     hostname: Option<String>,
     health: Option<String>,
     memory_mb: Option<i32>,
@@ -864,14 +864,14 @@ fn env_name(e: DeployEnvironment, pr: Option<i32>) -> String {
 pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         DeploymentsCmd::List { project, target } => {
-            let mut path = match &project {
-                Some(p) => format!("/v1/projects/{p}/deployments?limit=50"),
-                None => "/v1/deployments?limit=50".into(),
-            };
+            let mut of = "deployments?limit=50".to_owned();
             if let Some(t) = &target {
-                path.push_str(&format!("&target={t}"));
+                of.push_str(&format!("&target={t}"));
             }
-            let list: Vec<Deployment> = client.get(&path).await?;
+            let mut list: Vec<Deployment> = client
+                .rows(project.as_deref(), &format!("/v1/{of}"), &of)
+                .await?;
+            list.sort_by_key(|d| std::cmp::Reverse(d.created_at));
             if json {
                 return print_json(&list);
             }
@@ -970,11 +970,9 @@ pub async fn deployments(client: &Client, cmd: DeploymentsCmd, json: bool) -> an
             println!("{target} stopped in {} environment(s)", r["stopped"]);
         }
         DeploymentsCmd::Repos { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/repos"),
-                None => "/v1/repos".into(),
-            };
-            let list: Vec<LinkedRepo> = client.get(&path).await?;
+            let list: Vec<LinkedRepo> = client
+                .rows(project.as_deref(), "/v1/repos", "repos")
+                .await?;
             if json {
                 return print_json(&list);
             }

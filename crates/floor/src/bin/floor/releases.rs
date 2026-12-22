@@ -57,7 +57,7 @@ pub enum ReleasesCmd {
     /// Announce, upload and verify a signed file.
     Upload {
         project: String,
-        /// The device type, e.g. sl-gateway.
+        /// The device type, e.g. gate-controller.
         target: String,
         version: String,
         file: PathBuf,
@@ -188,11 +188,9 @@ pub async fn releases(client: &Client, cmd: ReleasesCmd, json: bool) -> anyhow::
     let base = |p: &str, id: &str| format!("/v1/projects/{p}/releases/{id}");
     match cmd {
         ReleasesCmd::List { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/releases"),
-                None => "/v1/releases".into(),
-            };
-            let list: Vec<Release> = client.get(&path).await?;
+            let list: Vec<Release> = client
+                .rows(project.as_deref(), "/v1/releases", "releases")
+                .await?;
             if json {
                 return print_json(&list);
             }

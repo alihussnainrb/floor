@@ -21,7 +21,7 @@ pub enum IngestCmd {
     Set {
         project: String,
         name: String,
-        /// MQTT filter in the project's prefix, e.g. sl/+/telemetry.
+        /// MQTT filter in the project's prefix, e.g. gates/+/telemetry.
         #[arg(long)]
         topic: String,
         #[arg(long)]
@@ -91,10 +91,9 @@ fn show(r: &IngestRule) {
 pub async fn ingest(client: &Client, cmd: IngestCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         IngestCmd::List { project } => {
-            let list: Vec<IngestRule> = match &project {
-                Some(p) => client.get(&format!("/v1/projects/{p}/ingest")).await?,
-                None => client.get("/v1/ingest").await?,
-            };
+            let list: Vec<IngestRule> = client
+                .rows(project.as_deref(), "/v1/ingest", "ingest")
+                .await?;
             if json {
                 return print_json(&list);
             }

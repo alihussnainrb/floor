@@ -37,7 +37,7 @@ pub enum DbCmd {
         #[arg(long)]
         connection_limit: Option<i32>,
     },
-    /// Print the connection URL (password included), e.g. `psql "$(floor db url sl)"`.
+    /// Print the connection URL (password included), e.g. `psql "$(floor db url gates)"`.
     Url {
         project: String,
     },
@@ -147,11 +147,28 @@ pub async fn db(client: &Client, cmd: DbCmd, json: bool) -> anyhow::Result<()> {
     let base = |p: &str| format!("/v1/projects/{p}/database");
     match cmd {
         DbCmd::List => {
-            let s: DatabaseServer = client.get("/v1/databases").await?;
+            let s = match client.wide("/v1/databases").await? {
+                Some(s) => s,
+                // A team sees its own projects' databases, not the server's load.
+                None => {
+                    let mut each = client
+                        .each_project::<DatabaseServer>("databases")
+                        .await?
+                        .into_iter();
+                    let Some(mut s) = each.next() else {
+                        bail!("you have no projects yet: floor projects create <slug> --name …");
+                    };
+                    s.databases.extend(each.flat_map(|o| o.databases));
+                    s
+                }
+            };
             if json {
                 return print_json(&s);
             }
             match (&s.version, &s.error) {
+                (Some(v), _) if s.connections.is_none() => {
+                    println!("Postgres {v} at {}\n", s.host);
+                }
                 (Some(v), _) => println!(
                     "Postgres {v} at {} · {} of {} connections\n",
                     s.host,
@@ -293,7 +310,20 @@ pub async fn cache(client: &Client, cmd: CacheCmd, json: bool) -> anyhow::Result
     let base = |p: &str| format!("/v1/projects/{p}/cache");
     match cmd {
         CacheCmd::List => {
-            let s: CacheServer = client.get("/v1/caches").await?;
+            let s = match client.wide("/v1/caches").await? {
+                Some(s) => s,
+                None => {
+                    let mut each = client
+                        .each_project::<CacheServer>("caches")
+                        .await?
+                        .into_iter();
+                    let Some(mut s) = each.next() else {
+                        bail!("you have no projects yet: floor projects create <slug> --name …");
+                    };
+                    s.caches.extend(each.flat_map(|o| o.caches));
+                    s
+                }
+            };
             if json {
                 return print_json(&s);
             }
@@ -302,6 +332,9 @@ pub async fn cache(client: &Client, cmd: CacheCmd, json: bool) -> anyhow::Result
                 return Ok(());
             }
             match (&s.version, &s.error) {
+                (Some(v), _) if s.used_memory_bytes.is_none() => {
+                    println!("Valkey {v} at {}\n", s.host);
+                }
                 (Some(v), _) => println!(
                     "Valkey {v} at {} · {} used of {}\n",
                     s.host,

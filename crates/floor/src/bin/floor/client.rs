@@ -1,7 +1,7 @@
 //! The CLI's connection to floord: `floor::client` underneath, with errors worded for a
 //! terminal (and a hint to sign in again when the token stopped working).
 
-use anyhow::anyhow;
+use anyhow::{anyhow, bail};
 use floor::api::{CreateProject, Health, Project, PutSecret, SecretInfo, UpdateProject};
 use reqwest::{Method, Response};
 use serde::Serialize;
@@ -28,6 +28,11 @@ pub fn cli_error(e: floor::client::Error) -> anyhow::Error {
         floor::client::Error::Api { code, message, .. } => anyhow!("{code}: {message}"),
         other => anyhow!(other),
     }
+}
+
+/// Refused for who's asking (not for a bad token).
+fn forbidden(e: &floor::client::Error) -> bool {
+    e.status() == Some(reqwest::StatusCode::FORBIDDEN)
 }
 
 impl Client {
@@ -109,6 +114,63 @@ impl Client {
 
     pub async fn list_projects(&self) -> anyhow::Result<Vec<Project>> {
         self.get("/v1/projects").await
+    }
+
+    /// `project`'s rows, at `/v1/projects/{slug}/{of}`; without a project, every project's. Super
+    /// admins read those at `wide`. Anyone else (a customer, a token for some projects) may
+    /// not, so the projects they do reach are asked one by one.
+    pub async fn rows<T: DeserializeOwned>(
+        &self,
+        project: Option<&str>,
+        wide: &str,
+        of: &str,
+    ) -> anyhow::Result<Vec<T>> {
+        if let Some(p) = project {
+            return self.get(&format!("/v1/projects/{p}/{of}")).await;
+        }
+        match self.inner.get(wide).await {
+            Err(e) if forbidden(&e) => {}
+            answer => return answer.map_err(cli_error),
+        }
+        let each: Vec<Vec<T>> = self.each_project(of).await?;
+        Ok(each.into_iter().flatten().collect())
+    }
+
+    /// What `/v1/projects/{slug}/{of}` answers for each project this token reaches.
+    pub async fn each_project<T: DeserializeOwned>(&self, of: &str) -> anyhow::Result<Vec<T>> {
+        let mut all = Vec::new();
+        for p in self.list_projects().await? {
+            all.push(self.get(&format!("/v1/projects/{}/{of}", p.slug)).await?);
+        }
+        Ok(all)
+    }
+
+    /// Floor's own page at `wide`, or `None` when it's only for super admins and this token
+    /// isn't one's.
+    pub async fn wide<T: DeserializeOwned>(&self, wide: &str) -> anyhow::Result<Option<T>> {
+        match self.inner.get(wide).await {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if forbidden(&e) => Ok(None),
+            Err(e) => Err(cli_error(e)),
+        }
+    }
+
+    /// Where one thing named only by its id lives (`messages/<id>`): Floor-wide for super
+    /// admins, else under the project that has it. `(its path, the thing)`.
+    pub async fn find<T: DeserializeOwned>(&self, what: &str) -> anyhow::Result<(String, T)> {
+        let path = format!("/v1/{what}");
+        if let Some(v) = self.wide(&path).await? {
+            return Ok((path, v));
+        }
+        for p in self.list_projects().await? {
+            let path = format!("/v1/projects/{}/{what}", p.slug);
+            match self.inner.get(&path).await {
+                Ok(v) => return Ok((path, v)),
+                Err(e) if e.is_not_found() => {}
+                Err(e) => return Err(cli_error(e)),
+            }
+        }
+        bail!("not_found: none of your projects has {what}")
     }
 
     pub async fn get_project(&self, slug: &str) -> anyhow::Result<Project> {

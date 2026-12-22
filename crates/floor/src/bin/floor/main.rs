@@ -108,7 +108,7 @@ enum Command {
     /// Manage devices (gateways, controllers, edge boxes) and simulate one.
     #[command(subcommand, alias = "device")]
     Devices(DevicesCmd),
-    /// Open a shell on a Linux device through Floor (Floor Connect), e.g. `floor connect sl/SL-GW-0141`.
+    /// Open a shell on a Linux device through Floor (Floor Connect), e.g. `floor connect gates/GW-0141`.
     /// Ctrl-] leaves.
     Connect {
         /// The device as project/hardware-id.
@@ -119,7 +119,7 @@ enum Command {
     ClaimCodes(CodesCmd),
     /// Invite someone: creates their account and prints a link to set a password.
     Invite(InviteArgs),
-    /// Manage projects (one per product: sac, stc, sl, ...).
+    /// Manage projects (one per product) and their environments.
     #[command(subcommand, alias = "project")]
     Projects(ProjectsCmd),
     /// Manage the values a project's apps read while they run: secrets (write-only) or plain.
@@ -277,8 +277,25 @@ struct SetSecret {
     plain: bool,
 }
 
+/// `floor devices list | head`: when the reader closes the pipe, stop quietly as other tools
+/// do. Rust's `println!` panics there instead.
+fn quiet_when_the_pipe_closes() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        let said = p.payload().downcast_ref::<String>().map_or("", |s| s);
+        // Unix, then Windows' two ways of saying it.
+        let closed = ["(os error 32)", "(os error 109)", "(os error 232)"];
+        if said.starts_with("failed printing to stdout") && closed.iter().any(|c| said.contains(c))
+        {
+            std::process::exit(0);
+        }
+        usual(p);
+    }));
+}
+
 #[tokio::main]
 async fn main() {
+    quiet_when_the_pipe_closes();
     if let Err(err) = run(Cli::parse()).await {
         eprintln!("error: {err:#}");
         std::process::exit(1);

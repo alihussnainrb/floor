@@ -154,11 +154,9 @@ pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result
             );
         }
         MediaCmd::Cameras { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/media/cameras"),
-                None => "/v1/media/cameras".into(),
-            };
-            let list: Vec<Camera> = client.get(&path).await?;
+            let list: Vec<Camera> = client
+                .rows(project.as_deref(), "/v1/media/cameras", "media/cameras")
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -314,11 +312,9 @@ pub async fn media(client: &Client, cmd: MediaCmd, json: bool) -> anyhow::Result
             }
         }
         MediaCmd::Leases { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/media/leases"),
-                None => "/v1/media/leases".into(),
-            };
-            let list: Vec<ViewerLease> = client.get(&path).await?;
+            let list: Vec<ViewerLease> = client
+                .rows(project.as_deref(), "/v1/media/leases", "media/leases")
+                .await?;
             if json {
                 return print_json(&list);
             }

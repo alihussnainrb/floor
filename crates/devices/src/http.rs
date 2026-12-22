@@ -29,9 +29,9 @@ pub fn operator_router(state: IdentityState) -> Router {
         .route("/devices/{id}/approve", post(approve))
         .route("/devices/{id}/connection", get(connection))
         .route("/devices/{id}/revoke", post(revoke))
-        // The same, for one project: what its team's console uses. The device's id sits where
-        // realtime's routes have the hardware id (`{hw}`), since one router can't name the same
-        // place twice; each handler answers 404 for a device of another project.
+        // The same, for one project: what its team's console and CLI use. `{hw}` is the device's
+        // hardware id (as in realtime's routes) or its Floor id; each handler answers 404 for a
+        // device of another project.
         .route("/projects/{slug}/devices", get(project_devices))
         .route("/projects/{slug}/fleet/online", get(fleet_online))
         .route(
@@ -149,83 +149,94 @@ async fn fleet_online(
     ))
 }
 
-/// The device `id`, if it is `slug`'s: another project's answers like one that doesn't exist.
-async fn owned(s: &IdentityState, slug: &str, id: Uuid) -> Result<Uuid> {
-    let device = registry::get(&s.db, id).await?;
-    if device.project == slug {
-        Ok(id)
-    } else {
-        Err(floor_core::Error::not_found("device not found"))
-    }
+/// `slug`'s device named `hw`, by its id or its hardware id: another project's answers like one
+/// that doesn't exist.
+async fn owned(s: &IdentityState, slug: &str, hw: &str) -> Result<Uuid> {
+    registry::id_in_project(&s.db, slug, hw).await
 }
 
 async fn project_get(
     State(s): State<IdentityState>,
-    Path((slug, id)): Path<(String, Uuid)>,
+    Path((slug, hw)): Path<(String, String)>,
 ) -> Result<Json<Device>> {
-    let device = registry::get(&s.db, id).await?;
-    if device.project != slug {
-        return Err(floor_core::Error::not_found("device not found"));
-    }
-    Ok(Json(device))
+    let id = owned(&s, &slug, &hw).await?;
+    Ok(Json(registry::get(&s.db, id).await?))
 }
 
 async fn project_update(
     State(s): State<IdentityState>,
-    Path((slug, id)): Path<(String, Uuid)>,
+    Path((slug, hw)): Path<(String, String)>,
     body: Json<UpdateDevice>,
 ) -> Result<Json<Device>> {
-    update_device(State(s.clone()), Path(owned(&s, &slug, id).await?), body).await
+    update_device(State(s.clone()), Path(owned(&s, &slug, &hw).await?), body).await
 }
 
 async fn project_delete(
     State(s): State<IdentityState>,
-    Path((slug, id)): Path<(String, Uuid)>,
+    Path((slug, hw)): Path<(String, String)>,
 ) -> Result<StatusCode> {
-    delete_device(State(s.clone()), Path(owned(&s, &slug, id).await?)).await
+    delete_device(State(s.clone()), Path(owned(&s, &slug, &hw).await?)).await
 }
 
 async fn project_approve(
     State(s): State<IdentityState>,
     p: Extension<Principal>,
-    Path((slug, id)): Path<(String, Uuid)>,
+    Path((slug, hw)): Path<(String, String)>,
     body: Option<Json<Option<ApproveDevice>>>,
 ) -> Result<Json<Device>> {
-    approve(State(s.clone()), p, Path(owned(&s, &slug, id).await?), body).await
+    approve(
+        State(s.clone()),
+        p,
+        Path(owned(&s, &slug, &hw).await?),
+        body,
+    )
+    .await
 }
 
 async fn project_revoke(
     State(s): State<IdentityState>,
     p: Extension<Principal>,
-    Path((slug, id)): Path<(String, Uuid)>,
+    Path((slug, hw)): Path<(String, String)>,
 ) -> Result<Json<Device>> {
-    revoke(State(s.clone()), p, Path(owned(&s, &slug, id).await?)).await
+    revoke(State(s.clone()), p, Path(owned(&s, &slug, &hw).await?)).await
 }
 
 async fn project_connection(
     State(s): State<IdentityState>,
-    Path((slug, id)): Path<(String, Uuid)>,
+    Path((slug, hw)): Path<(String, String)>,
     q: Query<HistoryParams>,
 ) -> Result<Json<ConnectionHistory>> {
-    connection(State(s.clone()), Path(owned(&s, &slug, id).await?), q).await
+    connection(State(s.clone()), Path(owned(&s, &slug, &hw).await?), q).await
 }
 
 async fn project_admit(
     State(s): State<IdentityState>,
     p: Extension<Principal>,
-    Path((slug, id)): Path<(String, Uuid)>,
+    Path((slug, hw)): Path<(String, String)>,
     body: Option<Json<Option<AdmitDevice>>>,
 ) -> Result<Json<Device>> {
-    admit(State(s.clone()), p, Path(owned(&s, &slug, id).await?), body).await
+    admit(
+        State(s.clone()),
+        p,
+        Path(owned(&s, &slug, &hw).await?),
+        body,
+    )
+    .await
 }
 
 async fn project_reject(
     State(s): State<IdentityState>,
     p: Extension<Principal>,
-    Path((slug, id)): Path<(String, Uuid)>,
+    Path((slug, hw)): Path<(String, String)>,
     body: Option<Json<Option<RejectDevice>>>,
 ) -> Result<Json<Device>> {
-    reject(State(s.clone()), p, Path(owned(&s, &slug, id).await?), body).await
+    reject(
+        State(s.clone()),
+        p,
+        Path(owned(&s, &slug, &hw).await?),
+        body,
+    )
+    .await
 }
 
 #[derive(serde::Deserialize)]

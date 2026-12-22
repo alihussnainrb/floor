@@ -30,7 +30,7 @@ pub enum UsersCmd {
         /// Platform operator: can use the Floor console and this CLI.
         #[arg(long)]
         operator: bool,
-        /// Project role as project:role (e.g. stc:operator); repeat for several.
+        /// Project role as project:role (e.g. gates:operator); repeat for several.
         #[arg(long = "role", value_parser = parse_role)]
         roles: Vec<ProjectRole>,
         /// Read a password from stdin (or prompt) and set it now.

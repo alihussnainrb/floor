@@ -279,21 +279,23 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             status,
             limit,
         } => {
-            let mut path = format!("/v1/messages?limit={limit}");
-            if let Some(p) = &project {
-                path.push_str(&format!("&project={p}"));
-            }
+            let mut of = format!("messages?limit={limit}");
             if let Some(s) = &status {
-                path.push_str(&format!("&status={s}"));
+                of.push_str(&format!("&status={s}"));
             }
-            let list: Vec<Message> = client.get(&path).await?;
+            let mut list: Vec<Message> = client
+                .rows(project.as_deref(), &format!("/v1/{of}"), &of)
+                .await?;
+            // Several projects' messages come one project after another.
+            list.sort_by_key(|m| std::cmp::Reverse(m.created_at));
+            list.truncate(limit as usize);
             if json {
                 return print_json(&list);
             }
             message_rows(&list);
         }
         MessagesCmd::Show { id } => {
-            let d: MessageDetail = client.get(&format!("/v1/messages/{id}")).await?;
+            let (_, d): (_, MessageDetail) = client.find(&format!("messages/{id}")).await?;
             if json {
                 return print_json(&d);
             }
@@ -331,17 +333,22 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
             println!("\n{}", d.text);
         }
         MessagesCmd::Retry { id } => {
-            let m: Message = client
-                .post_empty(&format!("/v1/messages/{id}/retry"))
-                .await?;
+            let (path, _): (_, MessageDetail) = client.find(&format!("messages/{id}")).await?;
+            let m: Message = client.post_empty(&format!("{path}/retry")).await?;
             println!("{} queued again", m.id);
         }
         MessagesCmd::Stats { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/messages/stats?project={p}"),
-                None => "/v1/messages/stats".into(),
+            let all: Option<MessageStats> = match &project {
+                Some(p) => Some(
+                    client
+                        .get(&format!("/v1/projects/{p}/messages/stats"))
+                        .await?,
+                ),
+                None => client.wide("/v1/messages/stats").await?,
             };
-            let s: MessageStats = client.get(&path).await?;
+            let Some(s) = all else {
+                bail!("say which project: floor messages stats --project <project>");
+            };
             if json {
                 return print_json(&s);
             }
@@ -357,11 +364,9 @@ pub async fn messages(client: &Client, cmd: MessagesCmd, json: bool) -> anyhow::
 pub async fn templates(client: &Client, cmd: TemplatesCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         TemplatesCmd::List { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/templates"),
-                None => "/v1/templates".into(),
-            };
-            let list: Vec<Template> = client.get(&path).await?;
+            let list: Vec<Template> = client
+                .rows(project.as_deref(), "/v1/templates", "templates")
+                .await?;
             if json {
                 return print_json(&list);
             }

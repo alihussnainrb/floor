@@ -36,7 +36,7 @@ pub enum ClientsCmd {
     /// Register an app. Service clients get a secret, printed once.
     Create {
         project: String,
-        /// Global client ID, e.g. sl-dashboard.
+        /// Global client ID, e.g. gates-dashboard.
         client_id: String,
         #[arg(long)]
         name: String,

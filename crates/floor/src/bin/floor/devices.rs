@@ -103,7 +103,7 @@ pub enum DevicesCmd {
         /// With --ota: report every install as failed (to try automatic pauses).
         #[arg(long)]
         ota_fail: bool,
-        /// The device type it claims as (releases target it), e.g. sl-gateway.
+        /// The device type it claims as (releases target it), e.g. gate-controller.
         #[arg(long, default_value = "Simulator")]
         kind: String,
         /// While staying, answer Floor Connect rings with a real shell on this machine
@@ -176,29 +176,54 @@ fn describe_command(c: &Command) -> String {
 
 async fn resolve(client: &Client, device: &str) -> anyhow::Result<Device> {
     if let Ok(id) = device.parse::<uuid::Uuid>() {
-        return client.get(&format!("/v1/devices/{id}")).await;
+        return Ok(client.find(&format!("devices/{id}")).await?.1);
     }
     let (project, hw) = device
         .split_once('/')
         .context("give a device ID or project/HARDWARE-ID")?;
+    let one = client
+        .floor()
+        .get(&format!("/v1/projects/{project}/devices/{hw}"))
+        .await;
+    match one {
+        // A floord from before 0.1.3 takes only the device's id here: look it up in the list.
+        Err(e) if e.status() == Some(reqwest::StatusCode::BAD_REQUEST) => {}
+        one => return one.map_err(crate::client::cli_error),
+    }
     let list: Vec<Device> = client
-        .get(&format!("/v1/devices?project={project}"))
+        .get(&format!("/v1/projects/{project}/devices"))
         .await?;
     list.into_iter()
         .find(|d| d.hardware_id == hw)
         .with_context(|| format!("no device {hw} in {project}"))
 }
 
+/// `active · online`: whether it's let in, and for one that is, whether it's connected.
+fn presence_label(d: &Device) -> String {
+    match (d.status, d.online) {
+        (DeviceStatus::Active, true) => "active · online".into(),
+        (DeviceStatus::Active, false) => "active · offline".into(),
+        (s, _) => status_label(s).into(),
+    }
+}
+
+/// A device's own route, which its project's team may use too.
+fn route(d: &Device) -> String {
+    format!("/v1/projects/{}/devices/{}", d.project, d.id)
+}
+
 fn show(d: &Device, json: bool) -> anyhow::Result<()> {
     if json {
         return print_json(d);
     }
-    println!(
-        "{}/{} ({})",
-        d.project,
-        d.hardware_id,
-        status_label(d.status)
-    );
+    let when = |t: Option<time::OffsetDateTime>| {
+        t.and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| "never".into())
+    };
+    println!("{}/{} ({})", d.project, d.hardware_id, presence_label(d));
     println!("  id:          {}", d.id);
     println!(
         "  type:        {}",
@@ -210,6 +235,11 @@ fn show(d: &Device, json: bool) -> anyhow::Result<()> {
         "  firmware:    {}",
         d.firmware_version.as_deref().unwrap_or("-")
     );
+    println!("  org:         {}", d.org.as_deref().unwrap_or("-"));
+    println!("  last seen:   {}", when(d.last_seen_at));
+    if let Some(h) = &d.health {
+        println!("  health:      {h} at {}", when(d.health_at));
+    }
     println!("  tokens:      {}", d.token_count);
     Ok(())
 }
@@ -222,30 +252,33 @@ pub async fn devices(
 ) -> anyhow::Result<()> {
     match cmd {
         DevicesCmd::List { project, status } => {
-            let mut q = Vec::new();
-            if let Some(p) = &project {
-                q.push(format!("project={p}"));
-            }
-            if let Some(s) = &status {
-                q.push(format!("status={s}"));
-            }
-            let list: Vec<Device> = client.get(&format!("/v1/devices?{}", q.join("&"))).await?;
+            let of = match &status {
+                Some(s) => format!("devices?status={s}"),
+                None => "devices".into(),
+            };
+            let list: Vec<Device> = client
+                .rows(project.as_deref(), &format!("/v1/{of}"), &of)
+                .await?;
             if json {
                 return print_json(&list);
             }
-            let rows: Vec<[String; 5]> = list
+            let rows: Vec<[String; 6]> = list
                 .iter()
                 .map(|d| {
                     [
                         format!("{}/{}", d.project, d.hardware_id),
-                        status_label(d.status).into(),
+                        presence_label(d),
+                        d.org.clone().unwrap_or_default(),
                         d.kind.clone(),
                         d.firmware_version.clone().unwrap_or_default(),
                         d.key_fingerprint[..14].to_owned() + "…",
                     ]
                 })
                 .collect();
-            print_table(["DEVICE", "STATUS", "TYPE", "FIRMWARE", "KEY"], &rows);
+            print_table(
+                ["DEVICE", "STATUS", "ORG", "TYPE", "FIRMWARE", "KEY"],
+                &rows,
+            );
         }
         DevicesCmd::Show { device } => show(&resolve(client, &device).await?, json)?,
         DevicesCmd::Config {
@@ -389,16 +422,12 @@ pub async fn devices(
         }
         DevicesCmd::Approve { device } => {
             let d = resolve(client, &device).await?;
-            let d: Device = client
-                .post_empty(&format!("/v1/devices/{}/approve", d.id))
-                .await?;
+            let d: Device = client.post_empty(&format!("{}/approve", route(&d))).await?;
             show(&d, json)?;
         }
         DevicesCmd::Revoke { device } => {
             let d = resolve(client, &device).await?;
-            let d: Device = client
-                .post_empty(&format!("/v1/devices/{}/revoke", d.id))
-                .await?;
+            let d: Device = client.post_empty(&format!("{}/revoke", route(&d))).await?;
             show(&d, json)?;
         }
         DevicesCmd::Delete { device, yes } => {
@@ -407,7 +436,7 @@ pub async fn devices(
             }
             let d = resolve(client, &device).await?;
             client
-                .no_content::<()>(Method::DELETE, &format!("/v1/devices/{}", d.id), None)
+                .no_content::<()>(Method::DELETE, &route(&d), None)
                 .await?;
             println!("Deleted {}/{}", d.project, d.hardware_id);
         }

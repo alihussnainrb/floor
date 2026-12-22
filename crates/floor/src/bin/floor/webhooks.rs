@@ -126,11 +126,9 @@ fn print_secret(s: &WebhookSecret) {
 pub async fn webhooks(client: &Client, cmd: WebhooksCmd, json: bool) -> anyhow::Result<()> {
     match cmd {
         WebhooksCmd::List { project } => {
-            let path = match &project {
-                Some(p) => format!("/v1/projects/{p}/webhooks"),
-                None => "/v1/webhooks".into(),
-            };
-            let list: Vec<WebhookEndpoint> = client.get(&path).await?;
+            let list: Vec<WebhookEndpoint> = client
+                .rows(project.as_deref(), "/v1/webhooks", "webhooks")
+                .await?;
             if json {
                 return print_json(&list);
             }
@@ -244,14 +242,17 @@ pub async fn webhooks(client: &Client, cmd: WebhooksCmd, json: bool) -> anyhow::
             status,
             limit,
         } => {
-            let mut path = match &project {
-                Some(p) => format!("/v1/projects/{p}/webhook-deliveries?limit={limit}"),
-                None => format!("/v1/webhooks/deliveries?limit={limit}"),
-            };
+            let mut query = format!("limit={limit}");
             if let Some(s) = &status {
-                path.push_str(&format!("&status={s}"));
+                query.push_str(&format!("&status={s}"));
             }
-            let list: Vec<WebhookDelivery> = client.get(&path).await?;
+            let list: Vec<WebhookDelivery> = client
+                .rows(
+                    project.as_deref(),
+                    &format!("/v1/webhooks/deliveries?{query}"),
+                    &format!("webhook-deliveries?{query}"),
+                )
+                .await?;
             if json {
                 return print_json(&list);
             }
