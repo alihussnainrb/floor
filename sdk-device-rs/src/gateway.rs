@@ -89,7 +89,9 @@ impl Gateway {
         }
         let device = Device::new(config, key)?;
         let claim = device.claim().await?;
-        let handle = device.spawn_into(Sink::Tagged(hw.clone(), self.tx.clone()));
+        let handle = device
+            .spawn_into(Sink::Tagged(hw.clone(), self.tx.clone()))
+            .await?;
         self.children.insert(hw, Child { device, handle });
         Ok(claim)
     }
@@ -125,9 +127,15 @@ impl Gateway {
         self.rx.recv().await
     }
 
-    /// Disconnect every child.
-    pub async fn close(mut self) {
-        for (_, child) in std::mem::take(&mut self.children) {
+    /// Close every child's connection, all at once: each gets up to 5 seconds for what's in
+    /// its outbox to reach Floor.
+    pub async fn close(self) {
+        let Self { rx, children, .. } = self;
+        drop(rx);
+        for child in children.values() {
+            child.handle.stop();
+        }
+        for (_, child) in children {
             child.handle.close().await;
         }
     }

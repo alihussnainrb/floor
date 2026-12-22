@@ -49,16 +49,19 @@
 //! }
 //! ```
 
+mod clock;
 mod config;
 #[cfg(feature = "connect")]
 mod connect;
 mod connection;
 mod device;
+mod download;
 mod error;
 mod gateway;
 mod key;
 mod messages;
 mod outbox;
+mod spool;
 
 pub use config::{Config, valid_hardware_id};
 #[cfg(feature = "connect")]

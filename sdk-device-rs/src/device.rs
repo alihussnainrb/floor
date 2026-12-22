@@ -77,6 +77,10 @@ pub(crate) fn unix_now() -> i64 {
         .unwrap_or_default()
 }
 
+/// To reach Floor, and to get an answer from it. (Downloads take as long as they take.)
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(45);
+
 struct Inner {
     config: Config,
     key: DeviceKey,
@@ -135,7 +139,7 @@ impl Device {
         config.validate()?;
         let http = reqwest::Client::builder()
             .user_agent(concat!("floor-device-rs/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(CONNECT_TIMEOUT)
             .build()?;
         Ok(Self {
             inner: Arc::new(Inner { config, key, http }),
@@ -171,6 +175,7 @@ impl Device {
             .inner
             .http
             .post(format!("{}/v1/devices/claim", c.url))
+            .timeout(ANSWER_TIMEOUT)
             .json(&body)
             .send()
             .await?;
@@ -204,6 +209,7 @@ impl Device {
             .inner
             .http
             .post(c.token_url())
+            .timeout(ANSWER_TIMEOUT)
             .json(&json!({ "assertion": assertion, "firmware_version": c.firmware_version }))
             .send()
             .await?;
@@ -217,7 +223,8 @@ impl Device {
         Err(match status {
             401 => Error::Unauthorized,
             403 if message.contains("waiting for approval") => Error::Pending,
-            403 => Error::Revoked,
+            403 if message.contains("revoked") => Error::Revoked,
+            // Any other 403 isn't Floor's: a captive portal or a proxy on the way. It passes.
             _ => Error::Api {
                 status,
                 code,
@@ -248,17 +255,17 @@ impl Device {
     /// the device waits for approval.
     pub async fn connect(&self) -> Result<Connection> {
         let token = self.token().await?;
-        Ok(connection::spawn_single(self.clone(), Some(token)))
+        connection::spawn_single(self.clone(), Some(token)).await
     }
 
     /// [`Device::connect`], waiting for approval first if need be.
     pub async fn connect_when_approved(&self) -> Result<Connection> {
         let token = self.token_when_approved().await?;
-        Ok(connection::spawn_single(self.clone(), Some(token)))
+        connection::spawn_single(self.clone(), Some(token)).await
     }
 
-    pub(crate) fn spawn_into(&self, sink: Sink) -> connection::Handle {
-        connection::spawn(self.clone(), None, sink)
+    pub(crate) async fn spawn_into(&self, sink: Sink) -> Result<connection::Handle> {
+        connection::spawn(self.clone(), None, sink).await
     }
 }
 

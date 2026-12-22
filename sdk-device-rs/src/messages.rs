@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::connection::Publisher;
-use crate::{Error, Result};
+use crate::{Error, Result, download};
 
 /// A command from Floor (on `<project>/<device>/cmd`). Answer it with [`Command::ack`] or
 /// [`Command::fail`]; Floor marks it timed out if no answer comes in time.
@@ -120,7 +120,7 @@ impl Desired {
 
 /// A firmware or model release offered to the device (retained on `<project>/<device>/ota`).
 ///
-/// Download it, check it with [`OtaOffer::verify`], install it with your A/B mechanism and
+/// Download it, check its signature, install it with your A/B mechanism and
 /// report each step with [`OtaOffer::report`]. Floor clears the offer when you report
 /// `Installed` or `Failed`.
 pub struct OtaOffer {
@@ -212,68 +212,94 @@ impl OtaOffer {
     }
 
     /// Download the file into memory and check its size and SHA-256 (not the signature: see
-    /// [`OtaOffer::verify`]). Big images should be streamed to the spare partition instead.
+    /// [`OtaOffer::verify`]). For big images use [`OtaOffer::download_file`] or
+    /// [`OtaOffer::download_to`].
     pub async fn download(&self) -> Result<Vec<u8>> {
-        let res = self.publisher.http().get(&self.url).send().await?;
-        if !res.status().is_success() {
-            return Err(Error::Update(format!("download answered {}", res.status())));
-        }
-        let body = res.bytes().await?.to_vec();
-        if self.size > 0 && body.len() as u64 != self.size {
-            return Err(Error::Update(format!(
-                "downloaded {} bytes, expected {}",
-                body.len(),
-                self.size
-            )));
-        }
-        self.check_sha256(&body)?;
+        let mut body = Vec::new();
+        self.download_to(&mut body, |_, _| {}).await?;
         Ok(body)
     }
 
     /// Stream the file into `out` (the spare partition, a file), checking its size and
     /// SHA-256 as it comes, and report progress (bytes so far, size) after each chunk. Returns
     /// the SHA-256, for [`OtaOffer::verify_digest`]. Nothing is held in memory but a chunk.
+    ///
+    /// When the connection breaks or stops moving it goes on from where it was, for as long as
+    /// some of the file arrives every 10 minutes. It fails at once when the link has expired or
+    /// the file isn't the one offered. After a restart it begins anew:
+    /// [`OtaOffer::download_file`] doesn't.
     pub async fn download_to<W>(
         &self,
         out: &mut W,
-        mut progress: impl FnMut(u64, u64),
+        progress: impl FnMut(u64, u64),
     ) -> Result<[u8; 32]>
     where
         W: tokio::io::AsyncWrite + Unpin,
     {
-        use tokio::io::AsyncWriteExt;
-        let mut res = self.publisher.http().get(&self.url).send().await?;
-        if !res.status().is_success() {
-            return Err(Error::Update(format!("download answered {}", res.status())));
-        }
-        let mut hash = Sha256::new();
-        let mut got: u64 = 0;
-        while let Some(chunk) = res.chunk().await? {
-            got += chunk.len() as u64;
-            if self.size > 0 && got > self.size {
-                return Err(Error::Update(format!(
-                    "the download is longer than the {} bytes offered",
-                    self.size
-                )));
-            }
-            hash.update(&chunk);
-            out.write_all(&chunk)
-                .await
-                .map_err(|e| Error::Update(format!("writing the image: {e}")))?;
-            progress(got, self.size);
-        }
-        out.flush()
-            .await
-            .map_err(|e| Error::Update(format!("writing the image: {e}")))?;
-        if self.size > 0 && got != self.size {
-            return Err(Error::Update(format!(
-                "downloaded {got} bytes, expected {}",
-                self.size
-            )));
-        }
-        let digest: [u8; 32] = hash.finalize().into();
+        let digest = self.fetch(out, 0, Sha256::new(), progress).await?;
         self.check_digest(&digest)?;
         Ok(digest)
+    }
+
+    /// [`OtaOffer::download_to`] a file at `path`, going on after a restart or a power cut with
+    /// what was already there. It downloads beside it (`<path>.<start of the SHA-256>.part`)
+    /// and puts the file in place once it's whole and its SHA-256 matches. Returns the SHA-256,
+    /// for [`OtaOffer::verify_digest`]: check it before you install.
+    pub async fn download_file(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<[u8; 32]> {
+        let path = path.as_ref();
+        let mut part = download::Part::open(path, &self.sha256, self.size).await?;
+        let resumed = part.len > 0;
+        let done = self
+            .fetch(&mut part.file, part.len, part.hash.clone(), &mut progress)
+            .await?;
+        let digest = match self.check_digest(&done) {
+            Ok(()) => done,
+            // What was there may have been damaged by the power cut: once more, from nothing.
+            Err(_) if resumed => {
+                part.clear().await?;
+                let done = self
+                    .fetch(&mut part.file, 0, Sha256::new(), &mut progress)
+                    .await?;
+                if let Err(e) = self.check_digest(&done) {
+                    part.remove().await;
+                    return Err(e);
+                }
+                done
+            }
+            Err(e) => {
+                part.remove().await;
+                return Err(e);
+            }
+        };
+        part.finish(path).await?;
+        Ok(digest)
+    }
+
+    async fn fetch<W>(
+        &self,
+        out: &mut W,
+        have: u64,
+        hash: Sha256,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<[u8; 32]>
+    where
+        W: tokio::io::AsyncWrite + Unpin,
+    {
+        download::fetch(
+            self.publisher.http(),
+            &self.url,
+            self.size,
+            have,
+            hash,
+            out,
+            progress,
+            download::Patience::default(),
+        )
+        .await
     }
 
     fn check_digest(&self, digest: &[u8; 32]) -> Result<()> {
