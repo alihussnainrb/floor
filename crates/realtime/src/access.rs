@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::RealtimeState;
-use crate::hub::{Access, ChannelRule, DeviceChannels, Msg, Pattern};
+use crate::hub::{Access, ChannelRule, DeviceChannels, Msg, Pattern, parse_pattern};
 
 /// How often every device's organization is read again (moves made through Floor's own routes
 /// and the engine are heard at once).
@@ -32,7 +32,7 @@ pub struct RealtimeSettings {
     pub device_channels: String,
     /// `open` or `declared`.
     pub app_channels: String,
-    /// The `app:` channels the live backend declared, with who may listen.
+    /// The declared `app:` channels, by the live backend or here, with who may listen.
     #[serde(default)]
     pub channels: Vec<ChannelAccess>,
 }
@@ -46,7 +46,14 @@ pub struct ChannelAccess {
     pub permission: Option<String>,
     #[serde(default)]
     pub org: bool,
+    /// Declared in these settings, not by the project's live backend. Only shown: what the API
+    /// takes is always declared here.
+    #[serde(default, skip_deserializing)]
+    pub from_settings: bool,
 }
+
+/// The most `app:` channels a project may declare in its settings.
+const MAX_CHANNELS: usize = 100;
 
 /// The project's access, loaded once and kept until it changes.
 pub async fn access(s: &RealtimeState, project: &str) -> Result<Arc<Access>> {
@@ -56,6 +63,15 @@ pub async fn access(s: &RealtimeState, project: &str) -> Result<Arc<Access>> {
     let a = load(s, project).await?;
     s.hub.set_access(project, a);
     Ok(s.hub.access(project).unwrap_or_default())
+}
+
+#[derive(sqlx::FromRow)]
+struct ChannelRow {
+    name: String,
+    roles: Vec<String>,
+    permission: Option<String>,
+    org_scoped: bool,
+    from_settings: bool,
 }
 
 async fn load(s: &RealtimeState, project: &str) -> Result<Access> {
@@ -68,8 +84,9 @@ async fn load(s: &RealtimeState, project: &str) -> Result<Access> {
     let Some((id, device, app)) = row else {
         return Err(Error::not_found(format!("no project {project:?}")));
     };
-    let rules: Vec<(String, Vec<String>, Option<String>, bool)> = sqlx::query_as(
-        "SELECT name, roles, permission, org_scoped FROM core.realtime_channels WHERE project_id = $1",
+    let rules: Vec<ChannelRow> = sqlx::query_as(
+        "SELECT name, roles, permission, org_scoped, from_settings
+         FROM core.realtime_channels WHERE project_id = $1",
     )
     .bind(id)
     .fetch_all(&s.identity.db)
@@ -79,13 +96,14 @@ async fn load(s: &RealtimeState, project: &str) -> Result<Access> {
         declared_only: app == "declared",
         channels: rules
             .into_iter()
-            .map(|(name, roles, permission, org)| {
+            .map(|r| {
                 (
-                    name,
+                    r.name,
                     ChannelRule {
-                        roles,
-                        permission,
-                        org,
+                        roles: r.roles,
+                        permission: r.permission,
+                        org: r.org_scoped,
+                        from_settings: r.from_settings,
                     },
                 )
             })
@@ -104,6 +122,7 @@ pub async fn settings(s: &RealtimeState, project: &str) -> Result<RealtimeSettin
             roles: r.roles.clone(),
             permission: r.permission.clone(),
             org: r.org,
+            from_settings: r.from_settings,
         })
         .collect();
     channels.sort_by(|a, b| a.name.cmp(&b.name));
@@ -152,7 +171,99 @@ pub async fn set_settings(
     settings(s, project).await
 }
 
-/// Makes the project's declared channels exactly `channels` (a backend version went live).
+/// Checks channels someone declares in the settings: names Floor takes on `app:<name>`, each
+/// once, and permissions written as `feature:action`.
+pub fn check_channels(channels: &[ChannelAccess]) -> Result<()> {
+    if channels.len() > MAX_CHANNELS {
+        return Err(Error::invalid(format!(
+            "a project declares at most {MAX_CHANNELS} channels"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for c in channels {
+        let name = &c.name;
+        if name.starts_with("app:") {
+            return Err(Error::invalid(format!(
+                "name the channel without app:, as {:?}",
+                name.trim_start_matches("app:")
+            )));
+        }
+        let channel = format!("app:{name}");
+        if parse_pattern("", &channel)? != Pattern::Exact(channel) {
+            return Err(Error::invalid(format!("{name:?} has spaces around it")));
+        }
+        if !seen.insert(name) {
+            return Err(Error::invalid(format!("app:{name} is declared twice")));
+        }
+        if c.roles.len() > 50 || c.roles.iter().any(|r| r.is_empty() || r.len() > 64) {
+            return Err(Error::invalid(format!(
+                "app:{name}: at most 50 roles, each named in at most 64 characters"
+            )));
+        }
+        if let Some(p) = &c.permission
+            && (p.len() > 100
+                || p.split(':').count() != 2
+                || p.split(':').any(str::is_empty)
+                || p.contains(char::is_whitespace))
+        {
+            return Err(Error::invalid(format!(
+                "app:{name}: a permission looks like tickets:read"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Makes the channels declared in the project's settings exactly `channels`, for a project
+/// whose backend isn't on the framework. One the live backend declares stays the backend's
+/// (409).
+pub async fn declare_channels(
+    s: &RealtimeState,
+    project: &str,
+    channels: &[ChannelAccess],
+) -> Result<RealtimeSettings> {
+    check_channels(channels)?;
+    let mut tx = s.identity.db.begin().await?;
+    // One change at a time: two at once would mix their lists.
+    let project_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM core.projects WHERE slug = $1 FOR UPDATE")
+            .bind(project)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| Error::not_found(format!("no project {project:?}")))?;
+    sqlx::query("DELETE FROM core.realtime_channels WHERE project_id = $1 AND from_settings")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    for c in channels {
+        let done = sqlx::query(
+            "INSERT INTO core.realtime_channels
+                 (project_id, name, roles, permission, org_scoped, from_settings)
+             VALUES ($1, $2, $3, $4, $5, true)
+             ON CONFLICT (project_id, name) DO NOTHING",
+        )
+        .bind(project_id)
+        .bind(&c.name)
+        .bind(&c.roles)
+        .bind(&c.permission)
+        .bind(c.org)
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() == 0 {
+            return Err(Error::conflict(format!(
+                "the project's backend declares app:{} itself; change it there",
+                c.name
+            )));
+        }
+    }
+    tx.commit().await?;
+    let a = load(s, project).await?;
+    s.hub.set_access(project, a);
+    settings(s, project).await
+}
+
+/// Makes the channels the project's backend declares exactly `channels` (a backend version went
+/// live). Those declared in the settings stay, unless the backend now declares the same name.
 pub async fn set_channels(
     s: &RealtimeState,
     project: &str,
@@ -164,7 +275,7 @@ pub async fn set_channels(
         .await?
         .ok_or_else(|| Error::not_found(format!("no project {project:?}")))?;
     let mut tx = s.identity.db.begin().await?;
-    sqlx::query("DELETE FROM core.realtime_channels WHERE project_id = $1")
+    sqlx::query("DELETE FROM core.realtime_channels WHERE project_id = $1 AND NOT from_settings")
         .bind(project_id)
         .execute(&mut *tx)
         .await?;
@@ -174,7 +285,7 @@ pub async fn set_channels(
              VALUES ($1, $2, $3, $4, $5)
              ON CONFLICT (project_id, name) DO UPDATE
                 SET roles = EXCLUDED.roles, permission = EXCLUDED.permission,
-                    org_scoped = EXCLUDED.org_scoped, updated_at = now()",
+                    org_scoped = EXCLUDED.org_scoped, from_settings = false, updated_at = now()",
         )
         .bind(project_id)
         .bind(&c.name)
@@ -383,6 +494,7 @@ mod tests {
                 roles: vec!["operator".into()],
                 permission: Some("alerts:read".into()),
                 org: true,
+                from_settings: false,
             },
         );
         let p = Pattern::Exact("app:alerts".into());

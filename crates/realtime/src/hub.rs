@@ -42,6 +42,8 @@ pub struct ChannelRule {
     pub permission: Option<String>,
     /// Messages are published into one organization and only its members hear them.
     pub org: bool,
+    /// Declared in the project's settings, not by its live backend.
+    pub from_settings: bool,
 }
 
 /// What a project's signed-in users may hear on `devices` and `mqtt:` channels.

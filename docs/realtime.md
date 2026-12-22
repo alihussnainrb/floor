@@ -35,7 +35,29 @@ client fell more than 1,024 messages behind (it skipped ahead).
 | Setting | Values | |
 |---|---|---|
 | `device_channels` | `org` (default for new projects), `all` (projects made before 2026-12-11), `none` | `devices` and `mqtt:` channels: each organization hears only its own devices (a user needs an active organization); everyone hears every device; only operators, service tokens and backends hear them |
-| `app_channels` | `declared` (default for new projects), `open` (older projects) | only the `app:` channels the live backend declares (`floor::channel!`, with their `can` and `scope = org`), or any |
+| `app_channels` | `declared` (default for new projects), `open` (older projects) | only declared `app:` channels, or any |
+| `channels` | a list (below) | the `app:` channels declared here, for a backend that isn't on the Rust framework |
+
+**Declaring a channel.** A framework backend declares its own (`floor::channel!`, with their `can`
+and `scope = org`), and they change with each version that goes live. Any other backend, such as a
+TypeScript one, declares them in the settings, which a framework backend going live leaves alone:
+
+```bash
+floor realtime declare desk tickets --can tickets:read --org   # one channel
+floor realtime access desk                                     # who may listen to what
+```
+
+```http
+PUT {floor}/v1/projects/desk/realtime/settings
+{ "channels": [{ "name": "tickets", "permission": "tickets:read", "org": true }] }
+```
+
+- `permission` lets in people whose active organization's role allows it, and `roles` people with
+  one of those project roles. With neither, anyone signed in may listen.
+- `org: true` asks for an active organization. Publish each message into one with `org`, and only
+  its members hear it. **A message published without `org` reaches every organization's listeners
+  on that channel**, so leave it out only for announcements.
+- The list replaces the one before (at most 100). A name the live backend declares is a 409.
 
 A device's organization comes from the claim code it claimed with, the backend
 (`cx.set_device_org`), or `PUT /v1/projects/{slug}/devices/{hw}/org` (`{"org": "acme"}` or
@@ -86,10 +108,11 @@ Each one is answered with `{"ok": true, …}` or `{"error": "…"}`. Floor pings
 POST {floor}/v1/projects/sl/realtime/publish
 Authorization: Bearer <service token>
 
-{ "channel": "app:alerts", "data": { "pole": "SL-0142", "kind": "lamp_failed" } }
+{ "channel": "app:alerts", "data": { "pole": "SL-0142", "kind": "lamp_failed" }, "org": "lahore" }
 ```
 
-Answers `{"delivered": <listeners>}`. Nothing is stored: listeners that aren't connected miss
+`org` (an organization's id or slug; 404 if the project has no such one) sends it to that
+organization's members only; `floor.realtime.publish(channel, data, { org })` in TypeScript. Answers `{"delivered": <listeners>}`. Nothing is stored: listeners that aren't connected miss
 it. Use the job queue or webhooks (Phase 4) for things that must arrive.
 
 ## Device presence and health

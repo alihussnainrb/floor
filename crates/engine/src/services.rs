@@ -960,6 +960,7 @@ impl Services for FloorServices {
                     roles: c.roles.clone(),
                     permission: c.permission.clone(),
                     org: c.org,
+                    from_settings: false,
                 })
                 .collect();
             floor_realtime::access::set_channels(&self.realtime, project, list)

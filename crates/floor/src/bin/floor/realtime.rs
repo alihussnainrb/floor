@@ -1,5 +1,5 @@
-//! `floor realtime`: watch a project's realtime channels, publish to `app:` channels, and see the
-//! MQTT bridge's state.
+//! `floor realtime`: watch a project's realtime channels, publish to `app:` channels, say who may
+//! listen, and see the MQTT bridge's state.
 
 use clap::Subcommand;
 use reqwest::Method;
@@ -25,7 +25,111 @@ pub enum RealtimeCmd {
         channel: String,
         #[arg(long, default_value = "{}")]
         data: String,
+        /// Only to this organization's members (its id or slug).
+        #[arg(long)]
+        org: Option<String>,
     },
+    /// Show who may listen to what, or change it for devices and undeclared channels.
+    Access {
+        project: String,
+        /// Who hears devices and mqtt: channels: org (only their organization's devices), all
+        /// or none.
+        #[arg(long)]
+        devices: Option<String>,
+        /// app: channels nobody declared: declared (refused) or open (any signed-in user).
+        #[arg(long)]
+        undeclared: Option<String>,
+    },
+    /// Let signed-in users listen on app:<name>. For a backend that isn't on the Floor
+    /// framework, which declares its own with `floor::channel!`.
+    Declare {
+        project: String,
+        /// The channel, without app:.
+        name: String,
+        /// Only people whose organization role allows this, e.g. tickets:read.
+        #[arg(long)]
+        can: Option<String>,
+        /// Only people with this project role; repeat for several.
+        #[arg(long = "role")]
+        roles: Vec<String>,
+        /// Messages go to one organization at a time (publish them with its id).
+        #[arg(long)]
+        org: bool,
+    },
+    /// Take back a channel made with `declare`.
+    Undeclare { project: String, name: String },
+}
+
+fn settings_path(project: &str) -> String {
+    format!("/v1/projects/{project}/realtime/settings")
+}
+
+/// The channels declared in the settings (not by the backend), as the settings take them.
+fn declared_here(settings: &Value) -> Vec<Value> {
+    settings["channels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["from_settings"] == true)
+        .cloned()
+        .collect()
+}
+
+fn print_access(s: &Value) {
+    println!(
+        "Devices     {}",
+        match s["device_channels"].as_str() {
+            Some("org") => "each organization hears its own",
+            Some("all") => "every signed-in user hears every device",
+            Some("none") => "signed-in users hear none",
+            _ => "?",
+        }
+    );
+    println!(
+        "Undeclared  {}",
+        if s["app_channels"] == "open" {
+            "open to every signed-in user"
+        } else {
+            "refused"
+        }
+    );
+    let channels = s["channels"].as_array().cloned().unwrap_or_default();
+    if channels.is_empty() {
+        println!("Channels    none declared");
+        return;
+    }
+    println!();
+    let rows: Vec<[String; 4]> = channels
+        .iter()
+        .map(|c| {
+            let mut who: Vec<&str> = c["roles"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            who.extend(c["permission"].as_str());
+            [
+                format!("app:{}", c["name"].as_str().unwrap_or("?")),
+                if who.is_empty() {
+                    "anyone signed in".into()
+                } else {
+                    who.join(", ")
+                },
+                if c["org"] == true {
+                    "one organization".into()
+                } else {
+                    "everyone listening".into()
+                },
+                if c["from_settings"] == true {
+                    "settings".into()
+                } else {
+                    "backend".into()
+                },
+            ]
+        })
+        .collect();
+    crate::print_table(["CHANNEL", "WHO LISTENS", "GOES TO", "DECLARED BY"], &rows);
 }
 
 pub async fn realtime(client: &Client, cmd: RealtimeCmd, json_out: bool) -> anyhow::Result<()> {
@@ -92,6 +196,7 @@ pub async fn realtime(client: &Client, cmd: RealtimeCmd, json_out: bool) -> anyh
             project,
             channel,
             data,
+            org,
         } => {
             let data: Value = serde_json::from_str(&data)
                 .map_err(|e| anyhow::anyhow!("--data must be JSON: {e}"))?;
@@ -99,13 +204,67 @@ pub async fn realtime(client: &Client, cmd: RealtimeCmd, json_out: bool) -> anyh
                 .call(
                     Method::POST,
                     &format!("/v1/projects/{project}/realtime/publish"),
-                    &json!({ "channel": channel, "data": data }),
+                    &json!({ "channel": channel, "data": data, "org": org }),
                 )
                 .await?;
             if json_out {
                 return print_json(&r);
             }
             println!("Delivered to {} listeners", r["delivered"]);
+        }
+        RealtimeCmd::Access {
+            project,
+            devices,
+            undeclared,
+        } => {
+            let path = settings_path(&project);
+            let s: Value = if devices.is_some() || undeclared.is_some() {
+                let body = json!({ "device_channels": devices, "app_channels": undeclared });
+                client.call(Method::PUT, &path, &body).await?
+            } else {
+                client.get(&path).await?
+            };
+            if json_out {
+                return print_json(&s);
+            }
+            print_access(&s);
+        }
+        RealtimeCmd::Declare {
+            project,
+            name,
+            can,
+            roles,
+            org,
+        } => {
+            let path = settings_path(&project);
+            let name = name.strip_prefix("app:").unwrap_or(&name).to_owned();
+            let mut channels = declared_here(&client.get(&path).await?);
+            channels.retain(|c| c["name"] != name.as_str());
+            channels.push(json!({ "name": name, "permission": can, "roles": roles, "org": org }));
+            let s: Value = client
+                .call(Method::PUT, &path, &json!({ "channels": channels }))
+                .await?;
+            if json_out {
+                return print_json(&s);
+            }
+            print_access(&s);
+        }
+        RealtimeCmd::Undeclare { project, name } => {
+            let path = settings_path(&project);
+            let name = name.strip_prefix("app:").unwrap_or(&name).to_owned();
+            let mut channels = declared_here(&client.get(&path).await?);
+            let before = channels.len();
+            channels.retain(|c| c["name"] != name.as_str());
+            if channels.len() == before {
+                anyhow::bail!("app:{name} isn't declared in {project}'s settings");
+            }
+            let s: Value = client
+                .call(Method::PUT, &path, &json!({ "channels": channels }))
+                .await?;
+            if json_out {
+                return print_json(&s);
+            }
+            print_access(&s);
         }
     }
     Ok(())

@@ -50,6 +50,8 @@ async fn put_org(
 struct SettingsBody {
     device_channels: Option<String>,
     app_channels: Option<String>,
+    /// The `app:` channels declared here, whole; left out, they stay as they are.
+    channels: Option<Vec<crate::access::ChannelAccess>>,
 }
 
 async fn get_settings(
@@ -65,14 +67,20 @@ async fn put_settings(
     Path(slug): Path<String>,
     Json(body): Json<SettingsBody>,
 ) -> Result<Json<crate::access::RealtimeSettings>> {
-    let out = crate::access::set_settings(
+    if let Some(channels) = &body.channels {
+        crate::access::check_channels(channels)?;
+    }
+    let mut out = crate::access::set_settings(
         &s,
         &slug,
         body.device_channels.as_deref(),
         body.app_channels.as_deref(),
     )
     .await?;
-    tracing::info!(project = %slug, actor = %p.actor(), device_channels = %out.device_channels, app_channels = %out.app_channels, "realtime access changed");
+    if let Some(channels) = &body.channels {
+        out = crate::access::declare_channels(&s, &slug, channels).await?;
+    }
+    tracing::info!(project = %slug, actor = %p.actor(), device_channels = %out.device_channels, app_channels = %out.app_channels, channels = out.channels.len(), "realtime access changed");
     Ok(Json(out))
 }
 
