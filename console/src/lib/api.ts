@@ -2841,7 +2841,7 @@ export interface ReleaseDetail extends Release {
 
 export function errorMessage(err: unknown) {
   if (err instanceof ApiError) return err.message
-  if (err instanceof TypeError) return 'Cannot reach floord. Is it running?'
+  if (err instanceof TypeError) return "Can't reach Floor. Check your connection, or try again in a minute."
   return err instanceof Error ? err.message : String(err)
 }
 

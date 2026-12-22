@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -251,7 +252,7 @@ export function AuthMessages() {
   const messaging = useMessaging(slug)
   const [open, setOpen] = useState<string | null>(null)
   if (loading || !project) return <PageSkeleton />
-  if (settings.error) return <p className="text-destructive">{errorMessage(settings.error)}</p>
+  if (settings.isLoadingError) return <LoadErrorPage title="Messages" error={settings.error} what="the messages" />
   if (!settings.data || templates.isPending) return <PageSkeleton />
   const kinds = KINDS.filter((k) => k.on(settings.data))
   const off = KINDS.filter((k) => !k.on(settings.data))

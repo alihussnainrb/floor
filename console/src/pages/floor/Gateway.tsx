@@ -4,6 +4,7 @@ import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { FloorMark } from '@/components/brand/FloorLogo'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { ProjectDot } from '@/components/layout/ScopeSwitcher'
 import { Badge } from '@/components/ui/badge'
@@ -577,8 +578,8 @@ export function Gateway() {
       ) : null}
       <div className="flex flex-wrap items-start gap-5">
         <Card aria-label="Addresses" className="min-w-0 flex-[999_1_620px] overflow-hidden">
-          {routes.error ? (
-            <p className="m-0 px-4 py-4 text-destructive">{errorMessage(routes.error)}</p>
+          {routes.isLoadingError ? (
+            <LoadError error={routes.error} what="the routes" />
           ) : routes.isPending ? (
             <SkeletonRows />
           ) : hosts.length === 0 ? (

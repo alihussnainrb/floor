@@ -2,14 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 
+import { DetailState } from '@/components/layout/DetailState'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { PageSkeleton } from '@/components/ui/skeleton'
-import { api, errorMessage } from '@/lib/api'
+import { api } from '@/lib/api'
 import { usePaneCrumb } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
 import { formatAgo, formatWhen, formatDate } from '@/lib/utils'
@@ -24,8 +24,7 @@ export function AiToolPage() {
   const disconnect = useDisconnect()
   usePaneCrumb(tool.data?.name ?? 'AI tool')
 
-  if (tool.isPending) return <PageSkeleton />
-  if (tool.error) return <p className="m-0 py-10 text-center text-destructive">{errorMessage(tool.error)}</p>
+  if (!tool.data) return <DetailState error={tool.error} what="AI tool" back={{ to: paths.aiTools, label: 'Back to AI tools' }} />
   const t = tool.data
   const calls = t.calls.filter((c) => (show === 'refused' ? c.status >= 400 : show === 'changes' ? c.method !== 'GET' : true))
 

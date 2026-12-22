@@ -4,6 +4,7 @@ import type * as React from 'react'
 
 import { useConfirm } from '@/components/Confirm'
 import { CopyBlock } from '@/components/CopyBlock'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -68,8 +69,8 @@ export function Team() {
           People
           {team.data ? <span className="ml-2 font-normal text-muted-foreground">{team.data.members.length}</span> : null}
         </h2>
-        {team.error ? (
-          <p className="m-0 px-4 pb-5 text-destructive">{errorMessage(team.error)}</p>
+        {team.isLoadingError ? (
+          <LoadError error={team.error} what="your team" />
         ) : !team.data ? (
           <SkeletonRows />
         ) : (

@@ -5,6 +5,7 @@ import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { NewCronDialog, QueueJobsDialog } from '@/components/data/JobDialogs'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
@@ -77,8 +78,8 @@ export function ProjectQueues() {
         />
 
         <Panel id="q-queues" title="Queues" right={list.length ? <span className="text-[13.5px] text-muted-foreground">{list.length} queue{list.length === 1 ? '' : 's'}</span> : null}>
-          {queues.error ? (
-            <p className="m-0 px-4 py-4 text-destructive">{errorMessage(queues.error)}</p>
+          {queues.isLoadingError ? (
+            <LoadError error={queues.error} what="the queues" />
           ) : queues.isPending ? (
             <SkeletonRows rows={3} />
           ) : list.length === 0 ? (
@@ -316,8 +317,8 @@ function Schedules({ slug }: { slug: string }) {
           <Alert tone="danger">{errorMessage(error)}</Alert>
         </div>
       ) : null}
-      {cron.error ? (
-        <p className="m-0 px-4 py-4 text-destructive">{errorMessage(cron.error)}</p>
+      {cron.isLoadingError ? (
+        <LoadError error={cron.error} what="the schedules" />
       ) : !cron.data ? (
         <SkeletonRows rows={3} />
       ) : entries.length === 0 ? (

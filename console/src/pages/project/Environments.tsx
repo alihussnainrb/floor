@@ -5,6 +5,7 @@ import type * as React from 'react'
 import { Link } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { envName } from '@/components/layout/ScopeSwitcher'
 import { Badge } from '@/components/ui/badge'
@@ -227,12 +228,15 @@ function Item({ k, children }: { k: string; children: React.ReactNode }) {
 
 function EnvCard({
   env,
+  known,
   repo,
   live,
   onBranch,
   onDelete,
 }: {
   env: Project
+  /** Its repository and deploys have loaded: until then, don't say it has none. */
+  known: boolean
   repo: LinkedRepo | undefined
   live: Deployment | undefined
   onBranch: () => void
@@ -247,7 +251,7 @@ function EnvCard({
           <h2 id={`env-${env.slug}`} className="m-0 text-[15px] font-medium text-heading">
             {envName(env.environment)}
           </h2>
-          {!live ? <Badge tone="neutral">Nothing deployed yet</Badge> : null}
+          {known && !live ? <Badge tone="neutral">Nothing deployed yet</Badge> : null}
         </span>
         <span className="flex flex-wrap items-center gap-1">
           {!prod ? (
@@ -264,7 +268,7 @@ function EnvCard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={onBranch}>{repo ? 'Change branch' : 'Link a branch'}</DropdownMenuItem>
+              <DropdownMenuItem disabled={!known} onSelect={onBranch}>{repo ? 'Change branch' : 'Link a branch'}</DropdownMenuItem>
               {onDelete ? (
                 <DropdownMenuItem tone="danger" onSelect={onDelete}>
                   Delete the environment
@@ -281,6 +285,8 @@ function EnvCard({
               <GitBranchIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
               {repo.production_branch}
             </span>
+          ) : !known ? (
+            '—'
           ) : (
             <button type="button" onClick={onBranch} className="cursor-pointer border-0 bg-transparent p-0 text-[14px] text-ink hover:underline">
               Link a branch
@@ -301,8 +307,10 @@ function EnvCard({
             <>
               <span className="font-mono text-[13.5px]">{live.commit.slice(0, 7)}</span> · {formatWhen(live.ready_at ?? live.created_at)}
             </>
-          ) : (
+          ) : known ? (
             'None yet'
+          ) : (
+            '—'
           )}
         </Item>
       </dl>
@@ -313,7 +321,7 @@ function EnvCard({
 /** A project's environments: production and each one besides, with their branches. */
 export function Environments() {
   const { root, environments, loading } = useScopedProject()
-  const { repos, deploys } = useEnvironmentDeploys(environments.map((e) => e.slug))
+  const { repos, deploys, pending, error } = useEnvironmentDeploys(environments.map((e) => e.slug))
   const remove = useDeleteProject()
   const [adding, setAdding] = useState(false)
   const [branching, setBranching] = useState<Project | null>(null)
@@ -340,9 +348,11 @@ export function Environments() {
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+          {error ? <LoadErrorCard error={error} what="the branches and deploys" /> : null}
           {environments.map((e) => (
             <EnvCard
               key={e.slug}
+              known={!pending && !error}
               env={e}
               repo={repoOf(e.slug)}
               live={liveOf(e.slug)}

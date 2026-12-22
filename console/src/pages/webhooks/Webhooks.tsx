@@ -5,6 +5,8 @@ import { Link, useNavigate } from 'react-router'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow, RailSection } from '@/components/layout/Rail'
 import { CopyBlock } from '@/components/CopyBlock'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
@@ -13,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Deliveries } from '@/components/webhooks/Deliveries'
 import { AddEndpointDialog, SecretDialog } from '@/components/webhooks/EndpointDialogs'
 import { endpointHealth, eventsLabel, formatRate, shortUrl, successRate } from '@/components/webhooks/shared'
-import { errorMessage, type WebhookSecret } from '@/lib/api'
+import { type WebhookSecret } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useWebhooks } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
@@ -51,26 +53,25 @@ export function Webhooks() {
 
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-          {endpoints.error ? (
-            <Card className="p-5 text-destructive">{errorMessage(endpoints.error)}</Card>
+          {endpoints.isLoadingError ? (
+            <LoadErrorCard error={endpoints.error} what="the endpoints" />
           ) : endpoints.isPending ? (
             <Card className="gap-0 overflow-hidden p-0">
               <SkeletonRows rows={3} />
             </Card>
           ) : list.length === 0 ? (
-            <Card className="items-start gap-3 p-6">
-              <span className="grid size-10 place-items-center rounded-lg bg-muted text-muted-foreground" aria-hidden="true">
-                <WebhookIcon className="size-5" />
-              </span>
-              <h2 className="m-0 text-[17px] font-medium text-heading">No endpoints yet</h2>
-              <p className="m-0 max-w-[540px] text-muted-foreground">
-                Give Floor a URL on your backend and it posts what happens there: devices going offline, rules firing, alerts, replies.
-              </p>
-              <Button onClick={openAdd}>
-                <PlusIcon className="size-4" />
-                Add endpoint
-              </Button>
-            </Card>
+            <EmptyState
+              icon={WebhookIcon}
+              title="No endpoints yet"
+              action={
+                <Button onClick={openAdd}>
+                  <PlusIcon className="size-4" />
+                  Add endpoint
+                </Button>
+              }
+            >
+              Give Floor a URL on your backend and it posts what happens there: devices going offline, rules firing, alerts, replies.
+            </EmptyState>
           ) : (
             <>
               <Card aria-labelledby="wh-list" className="gap-0 overflow-hidden p-0">

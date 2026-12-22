@@ -1,5 +1,6 @@
 import { BookOpenIcon, ClockIcon } from 'lucide-react'
 
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -45,7 +46,7 @@ export function AuthOrgSettings() {
   const roles = useAuthRoles(slug)
   const stats = useAuthOrgStats(slug)
   if (loading || !project) return <PageSkeleton />
-  if (d.saved.error) return <p className="text-destructive">{errorMessage(d.saved.error)}</p>
+  if (d.saved.isLoadingError) return <LoadErrorPage title="Organization settings" error={d.saved.error} what="the settings" />
   const s = d.current
   if (!s) return <PageSkeleton />
   const o = s.orgs

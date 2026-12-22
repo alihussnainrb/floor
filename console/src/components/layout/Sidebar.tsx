@@ -26,6 +26,7 @@ import { FloorMark } from '@/components/brand/FloorLogo'
 import { EnvSwitcher, ProjectDot, ScopeSwitcher, envDot, envName } from '@/components/layout/ScopeSwitcher'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sparkle } from '@/components/assistant/Sparkle'
+import { NotUpdating } from '@/components/layout/NotUpdating'
 import { Dialog, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -670,6 +671,7 @@ export function PaneHeader({
           <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-divider" />
         </div>
       ) : null}
+      <NotUpdating />
       {project && project.environment !== 'production' ? (
         <span className="flex h-6 items-center gap-1.5 rounded-full border border-warning-border bg-warning-bg px-2.5 text-[12px] font-medium text-warning-ink">
           <span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: envDot(project.environment) }} />

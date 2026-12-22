@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, CopyIcon, PencilIcon, PlusIcon } from 'lucide-react'
+import { CheckIcon, CopyIcon, PencilIcon, PlusIcon, ShapesIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
@@ -15,6 +15,8 @@ import {
 } from '@/components/devices/typeText'
 import { TypePositionCard } from '@/components/devices/PositionCards'
 import { Toml } from '@/components/code/Toml'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -31,7 +33,7 @@ import {
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { PageSkeleton } from '@/components/ui/skeleton'
+import { PageSkeleton, SkeletonRows } from '@/components/ui/skeleton'
 import {
   type DeviceTypeDetail,
   type TypeChange,
@@ -292,7 +294,7 @@ function Detail({ kind }: { kind: string }) {
   const [editing, setEditing] = useState(false)
   const [compare, setCompare] = useState<number | null>(null)
   const [allVersions, setAllVersions] = useState(false)
-  if (q.error) return <Alert tone="danger">{errorMessage(q.error)}</Alert>
+  if (q.isLoadingError) return <LoadErrorCard error={q.error} what="the type" />
   if (!q.data) return <PageSkeleton />
   const d = q.data
   const def = d.definition
@@ -341,7 +343,7 @@ function Detail({ kind }: { kind: string }) {
                       <TableCell className="font-mono text-muted-foreground">{f.type}</TableCell>
                       <TableCell className="max-w-[300px]">{expected(f)}</TableCell>
                       <TableCell className="tabular-nums">{n ? (f.type === 'bool' ? `${n.median >= 0.5 ? 'Yes' : 'No'} on most` : withUnit(n.median, f.unit)) : <span className="text-muted-foreground">No reports yet</span>}</TableCell>
-                      <TableCell className="text-right text-muted-foreground tabular-nums">{n ? `${count.format(n.devices)} report` : ''}</TableCell>
+                      <TableCell className="text-right text-muted-foreground tabular-nums">{n ? plural(n.devices, 'device') : ''}</TableCell>
                     </TableRow>
                   )
                 })}
@@ -565,24 +567,24 @@ export function Types() {
         title="Types"
         description="What each kind of device reports, what Floor can set on it, and the commands it takes. One TOML file per type."
         actions={
-          <Button onClick={() => setCreating(true)}>
-            <PlusIcon aria-hidden="true" />
-            Write a type
-          </Button>
+          types.isSuccess && list.length === 0 ? null : (
+            <Button onClick={() => setCreating(true)}>
+              <PlusIcon aria-hidden="true" />
+              Write a type
+            </Button>
+          )
         }
       />
-      {types.error ? (
-        <Alert tone="danger">{errorMessage(types.error)}</Alert>
+      {types.isLoadingError ? (
+        <LoadErrorCard error={types.error} what="the types" />
       ) : types.isPending ? (
-        <div className="h-40 animate-pulse rounded-xl bg-muted" />
-      ) : list.length === 0 ? (
-        <Card className="items-start gap-3 p-6">
-          <h2 className="m-0 text-[17px] font-medium text-heading">No device types yet</h2>
-          <p className="m-0 max-w-[560px] text-muted-foreground">
-            Write one for each kind of device you make. Its telemetry gets stored, charted and checked by rules; its settings and commands get typed controls.
-          </p>
-          <Button onClick={() => setCreating(true)}>Write the first type</Button>
+        <Card className="gap-0 overflow-hidden p-0">
+          <SkeletonRows rows={5} />
         </Card>
+      ) : list.length === 0 ? (
+        <EmptyState icon={ShapesIcon} title="No device types yet" action={<Button onClick={() => setCreating(true)}>Write the first type</Button>}>
+          Write one for each kind of device you make. Its telemetry gets stored, charted and checked by rules; its settings and commands get typed controls.
+        </EmptyState>
       ) : (
         <>
           <nav aria-label="Device types" className="flex flex-wrap gap-2">

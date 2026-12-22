@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ActivityIcon,
   BellIcon,
+  BellRingIcon,
   EllipsisIcon,
   ListFilterIcon,
   MapIcon,
@@ -19,6 +20,9 @@ import { useConfirm } from '@/components/Confirm'
 import { lineDiff, secs } from '@/components/devices/typeText'
 import { Toml } from '@/components/code/Toml'
 import { CopyButton } from '@/components/CopyButton'
+import { DetailState } from '@/components/layout/DetailState'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -45,7 +49,7 @@ import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { ShowAll, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { PageSkeleton } from '@/components/ui/skeleton'
+import { Skeleton, SkeletonRows } from '@/components/ui/skeleton'
 import {
   type AlertSeverity,
   type CompareOp,
@@ -329,6 +333,7 @@ function RuleList() {
 
   const navigate = useNavigate()
   const list = q.data ?? []
+  const none = q.isSuccess && list.length === 0
   return (
     <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
@@ -336,81 +341,99 @@ function RuleList() {
           title="Rules"
           description="Rules watch device telemetry and geofences as readings arrive. When one holds, Floor opens an alert, tells someone, or calls your webhooks."
           actions={
-            <Button onClick={() => setAdding(true)}>
-              <PlusIcon className="size-4" aria-hidden="true" />
-              New rule
-            </Button>
+            none ? null : (
+              <Button onClick={() => setAdding(true)}>
+                <PlusIcon className="size-4" aria-hidden="true" />
+                New rule
+              </Button>
+            )
           }
         />
-        {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
-        <Card aria-labelledby="rules-all" className="gap-0 overflow-hidden p-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
-            <h2 id="rules-all" className="m-0 text-[14px] font-medium text-heading">
-              Device rules
-            </h2>
-            {q.data ? (
-              <span className="text-[13.5px] text-muted-foreground">
-                {plural(list.length, 'rule')}
-                {list.some((r) => r.firing > 0) ? ` · ${plural(list.reduce((n, r) => n + r.firing, 0), 'device')} firing` : ''}
-              </span>
-            ) : null}
-          </div>
-          {!q.data ? (
-            <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
-          ) : list.length === 0 ? (
-            <div className="flex flex-col items-start gap-1.5 px-4 py-4">
-              <p className="m-0 text-heading">No rules yet.</p>
-              <p className="m-0 max-w-[560px] text-[14px] text-muted-foreground">
-                Start from a field in Telemetry (Make a rule), or write one here. Each rule is a small TOML file, the same one the flow draws.
-              </p>
+        {none ? (
+          <EmptyState
+            icon={BellRingIcon}
+            title="No rules yet"
+            action={
+              <>
+                <Button onClick={() => setAdding(true)}>
+                  <PlusIcon className="size-4" aria-hidden="true" />
+                  New rule
+                </Button>
+                <Button variant="secondary" asChild>
+                  <Link to={paths.telemetry(slug)} className="no-underline">
+                    Start from a reading
+                  </Link>
+                </Button>
+              </>
+            }
+          >
+            Say what to watch, when it counts and who hears about it. Each rule is a small TOML file, the same one the flow draws.
+          </EmptyState>
+        ) : q.isLoadingError ? (
+          <LoadErrorCard error={q.error} what="the rules" />
+        ) : (
+          <Card aria-labelledby="rules-all" className="gap-0 overflow-hidden p-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-divider px-4 py-3.5">
+              <h2 id="rules-all" className="m-0 text-[14px] font-medium text-heading">
+                Device rules
+              </h2>
+              {q.data ? (
+                <span className="text-[13.5px] text-muted-foreground">
+                  {plural(list.length, 'rule')}
+                  {list.some((r) => r.firing > 0) ? ` · ${plural(list.reduce((n, r) => n + r.firing, 0), 'device')} firing` : ''}
+                </span>
+              ) : null}
             </div>
-          ) : (
-            <Table stackBelow={720} className="text-[14px]">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Rule</TableHead>
-                  <TableHead>Watches</TableHead>
-                  <TableHead>Now</TableHead>
-                  <TableHead className="text-right">Fired in 30 d</TableHead>
-                  <TableHead className="text-right">Changed</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {list.map((r) => (
-                  <TableRow key={r.name} className="cursor-pointer" onClick={() => navigate(paths.rule(slug, r.name))}>
-                    <TableCell>
-                      <Link to={paths.rule(slug, r.name)} className="font-mono font-medium text-heading no-underline" onClick={(e) => e.stopPropagation()}>
-                        {r.name}
-                      </Link>
-                      <span className="mt-0.5 block text-[13px] text-muted-foreground">{r.severity === 'critical' ? 'Critical' : 'Warning'}</span>
-                    </TableCell>
-                    <TableCell>
-                      <span className="font-mono text-[13px]">{r.trigger.device_type ?? 'any device'}</span>
-                      <span className="text-muted-foreground">
-                        {' · '}
-                        {r.trigger.geofence ? `geofence ${fenceTitle(fences.data, r.trigger.geofence)}` : <span className="font-mono text-[13px]">{r.trigger.telemetry}</span>}
-                      </span>
-                      {r.description ? <span className="mt-0.5 block max-w-[420px] text-[13px] text-muted-foreground">{r.description}</span> : null}
-                    </TableCell>
-                    <TableCell>
-                      {!r.enabled ? (
-                        <Badge tone="neutral">Off</Badge>
-                      ) : r.firing > 0 ? (
-                        <Badge tone={r.severity === 'critical' ? 'danger' : 'warning'}>{r.firing} firing</Badge>
-                      ) : (
-                        <span className="text-muted-foreground">Quiet</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{count.format(r.fired_30d)}</TableCell>
-                    <TableCell className="text-right whitespace-nowrap text-muted-foreground" title={`v${r.version} · ${r.updated_by}`}>
-                      {formatWhen(r.updated_at)}
-                    </TableCell>
+            {!q.data ? (
+              <SkeletonRows rows={4} />
+            ) : (
+              <Table stackBelow={720} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Rule</TableHead>
+                    <TableHead>Watches</TableHead>
+                    <TableHead>Now</TableHead>
+                    <TableHead className="text-right">Fired in 30 d</TableHead>
+                    <TableHead className="text-right">Changed</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </Card>
+                </TableHeader>
+                <TableBody>
+                  {list.map((r) => (
+                    <TableRow key={r.name} className="cursor-pointer" onClick={() => navigate(paths.rule(slug, r.name))}>
+                      <TableCell>
+                        <Link to={paths.rule(slug, r.name)} className="font-mono font-medium text-heading no-underline" onClick={(e) => e.stopPropagation()}>
+                          {r.name}
+                        </Link>
+                        <span className="mt-0.5 block text-[13px] text-muted-foreground">{r.severity === 'critical' ? 'Critical' : 'Warning'}</span>
+                      </TableCell>
+                      <TableCell data-line>
+                        <span className="font-mono text-[13px]">{r.trigger.device_type ?? 'any device'}</span>
+                        <span className="text-muted-foreground">
+                          {' · '}
+                          {r.trigger.geofence ? `geofence ${fenceTitle(fences.data, r.trigger.geofence)}` : <span className="font-mono text-[13px]">{r.trigger.telemetry}</span>}
+                        </span>
+                        {r.description ? <span className="mt-0.5 block max-w-[420px] text-[13px] text-muted-foreground">{r.description}</span> : null}
+                      </TableCell>
+                      <TableCell data-top>
+                        {!r.enabled ? (
+                          <Badge tone="neutral">Off</Badge>
+                        ) : r.firing > 0 ? (
+                          <Badge tone={r.severity === 'critical' ? 'danger' : 'warning'}>{r.firing} firing</Badge>
+                        ) : (
+                          <span className="text-muted-foreground">Quiet</span>
+                        )}
+                      </TableCell>
+                      <TableCell data-suffix="in 30 days" data-prefix="Fired" className="text-right tabular-nums">{count.format(r.fired_30d)}</TableCell>
+                      <TableCell data-minor className="text-right whitespace-nowrap text-muted-foreground" title={`v${r.version} · ${r.updated_by}`}>
+                        {formatWhen(r.updated_at)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </Card>
+        )}
       </div>
 
       <aside className="rail">
@@ -425,6 +448,10 @@ function RuleList() {
                 </div>
               ))}
             </dl>
+          ) : fences.isPending ? (
+            <Skeleton className="h-4 w-32" />
+          ) : fences.isLoadingError ? (
+            <p className="m-0 text-muted-foreground">Couldn&apos;t load them.</p>
           ) : (
             <p className="m-0 text-muted-foreground">No geofences yet. Draw one on the map, then a rule can watch devices leave or enter it.</p>
           )}
@@ -1152,7 +1179,7 @@ function FiringCard({ d, unit }: { d: RuleDetail; unit?: string | null }) {
       {d.firing.length === 0 ? (
         <p className="m-0 px-4 py-4 text-[14px] text-subtle">Not firing for any device.</p>
       ) : (
-        <Table stackBelow={640} className="text-[14px]">
+        <Table stackBelow={640} stack="lines" className="text-[14px]">
           <TableHeader>
             <TableRow>
               <TableHead>Device</TableHead>
@@ -1175,7 +1202,7 @@ function FiringCard({ d, unit }: { d: RuleDetail; unit?: string | null }) {
                   )}
                 </TableCell>
                 <TableCell className="text-muted-foreground">{labelsText(f) || '—'}</TableCell>
-                <TableCell className="text-right tabular-nums">{f.value == null ? '—' : unitText(f.value, unit)}</TableCell>
+                <TableCell data-top className="text-right tabular-nums">{f.value == null ? '—' : unitText(f.value, unit)}</TableCell>
                 <TableCell className="whitespace-nowrap text-muted-foreground">{formatWhen(f.since)}</TableCell>
                 <TableCell className="text-muted-foreground">{f.actions.length ? f.actions.join(' · ') : '—'}</TableCell>
               </TableRow>
@@ -1337,8 +1364,7 @@ function RuleView({ name }: { name: string }) {
     meta: { success: (r) => `Made ${(r as RuleDetail).definition.name}, switched off` },
   })
 
-  if (q.error) return <Alert tone="danger">{errorMessage(q.error)}</Alert>
-  if (!q.data) return <PageSkeleton />
+  if (!q.data) return <DetailState error={q.error} what="rule" back={{ to: paths.rules(slug), label: 'Back to rules' }} />
   const d = q.data
   const def = draft ?? d.definition
   const dirty = draft != null && JSON.stringify(draft) !== JSON.stringify(d.definition)

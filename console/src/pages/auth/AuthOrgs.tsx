@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { SectionTabs } from '@/components/layout/SectionTabs'
 import { Badge } from '@/components/ui/badge'
@@ -22,7 +24,7 @@ import { SearchInput } from '@/components/ui/search-input'
 import { Stat, Stats } from '@/components/ui/stats'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { PageSkeleton, SkeletonRows } from '@/components/ui/skeleton'
+import { PageSkeleton, Skeleton, SkeletonRows } from '@/components/ui/skeleton'
 import { type AuthEvent, type AuthOrgSummary, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import {
@@ -260,6 +262,7 @@ export function AuthOrgs() {
   const on = settings.data?.orgs.on ?? false
   const s = stats.data
   const num = (n?: number) => (n == null ? '—' : n.toLocaleString('en-GB'))
+  const none = orgs.isSuccess && orgs.data.orgs.length === 0 && !q && !before
   const roleTotal = (s?.roles ?? []).reduce((n, r) => n + r.members, 0)
   const ROLE_COLOURS = ['var(--success)', 'var(--subtle)', 'var(--info)', 'var(--warning)', 'var(--faint)']
 
@@ -276,10 +279,12 @@ export function AuthOrgs() {
                 Settings
               </Link>
             </Button>
-            <Button onClick={() => setMaking(true)}>
-              <PlusIcon className="size-4" aria-hidden="true" />
-              New {noun.one}
-            </Button>
+            {none ? null : (
+              <Button onClick={() => setMaking(true)}>
+                <PlusIcon className="size-4" aria-hidden="true" />
+                New {noun.one}
+              </Button>
+            )}
           </>
         }
       />
@@ -304,96 +309,91 @@ export function AuthOrgs() {
         </Card>
       ) : null}
 
-      <Stats label={`${noun.One} numbers`}>
-        <Stat label={noun.Many} value={num(s?.orgs)} foot={s?.made_this_week ? `${num(s.made_this_week)} made this week` : 'None made this week'} />
-        <Stat label="Memberships" value={num(s?.memberships)} foot={s?.in_several ? `${plural(s.in_several, 'person is', 'people are')} in several` : 'Everyone is in one'} />
-        <Stat label="Pending invitations" value={num(s?.pending_invitations)} foot="Waiting for a yes" />
-        <Stat label="Verified domains" value={num(s?.verified_domains)} foot="Proved by a code" />
-      </Stats>
+      {none ? (
+        <EmptyState
+          icon={Building2Icon}
+          title={`No ${noun.many} yet`}
+          action={
+            <Button onClick={() => setMaking(true)}>
+              <PlusIcon className="size-4" aria-hidden="true" />
+              New {noun.one}
+            </Button>
+          }
+        >
+          People make their own from your app, or you make one here and give it an owner.
+        </EmptyState>
+      ) : (
+        <>
+          <Stats label={`${noun.One} numbers`}>
+            <Stat label={noun.Many} value={num(s?.orgs)} foot={!s ? '\u00a0' : s.made_this_week ? `${num(s.made_this_week)} made this week` : 'None made this week'} />
+            <Stat label="Memberships" value={num(s?.memberships)} foot={!s ? '\u00a0' : s.in_several ? `${plural(s.in_several, 'person is', 'people are')} in several` : 'Everyone is in one'} />
+            <Stat label="Pending invitations" value={num(s?.pending_invitations)} foot={s ? 'Waiting for a yes' : '\u00a0'} />
+            <Stat label="Verified domains" value={num(s?.verified_domains)} foot={s ? 'Proved by a code' : '\u00a0'} />
+          </Stats>
 
-        <Card className="min-w-0 gap-0 overflow-hidden p-0">
-          <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
-            <SearchInput
-              aria-label={`Search ${noun.many}`}
-              placeholder="Name, slug or domain"
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value)
-                setPages([])
-              }}
-            />
-            <span className="ml-auto text-[13px] text-muted-foreground tabular-nums">{orgs.data ? plural(orgs.data.total, noun.one, noun.many) : ''}</span>
-          </div>
-          {orgs.error ? (
-            <CardContent>
-              <p className="m-0 text-destructive">{errorMessage(orgs.error)}</p>
-            </CardContent>
-          ) : orgs.isPending ? (
-            <SkeletonRows rows={5} />
-          ) : orgs.data.orgs.length === 0 ? (
-            <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
-              <span className="flex size-10 items-center justify-center rounded-xl border border-border bg-active">
-                <Building2Icon className="size-5 text-ink" aria-hidden="true" />
-              </span>
-              {q ? (
-                <p className="m-0 text-subtle">No {noun.one} matches “{q}”.</p>
-              ) : (
-                <>
-                  <div className="flex flex-col gap-1">
-                    <span className="font-medium text-heading">No {noun.many} yet</span>
-                    <span className="max-w-[420px] text-[13px] text-muted-foreground">
-                      People make their own from your app, or you make one here and give it an owner.
-                    </span>
+          <Card className="min-w-0 gap-0 overflow-hidden p-0">
+            <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
+              <SearchInput
+                aria-label={`Search ${noun.many}`}
+                placeholder="Name, slug or domain"
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value)
+                  setPages([])
+                }}
+              />
+              <span className="ml-auto text-[13px] text-muted-foreground tabular-nums">{orgs.data ? plural(orgs.data.total, noun.one, noun.many) : ''}</span>
+            </div>
+            {orgs.isLoadingError ? (
+              <LoadError error={orgs.error} what={`the ${noun.many}`} />
+            ) : orgs.isPending ? (
+              <SkeletonRows rows={5} />
+            ) : orgs.data.orgs.length === 0 ? (
+              <p className="m-0 px-4 py-4 text-subtle">{q ? `No ${noun.one} matches “${q}”.` : `No more ${noun.many}.`}</p>
+            ) : (
+              <>
+                <Table stackBelow={640} stack="lines">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{noun.One}</TableHead>
+                      <TableHead>Members</TableHead>
+                      <TableHead>Admins</TableHead>
+                      <TableHead>Domain</TableHead>
+                      <TableHead>Created</TableHead>
+                      <TableHead>
+                        <span className="sr-only">Actions</span>
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {orgs.data.orgs.map((o) => (
+                      <OrgRow key={o.id} slug={slug} o={o} onDelete={() => setDeleting(o)} />
+                    ))}
+                  </TableBody>
+                </Table>
+                {pages.length || orgs.data.next ? (
+                <div className="flex items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
+                  <span className="text-[13px] text-muted-foreground">Newest first</span>
+                  <div className="flex gap-2">
+                    <Button variant="secondary" size="sm" disabled={pages.length === 0} onClick={() => setPages((p) => p.slice(0, -1))}>
+                      Previous
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!orgs.data.next}
+                      onClick={() => orgs.data.next && setPages((p) => [...p, orgs.data.next as string])}
+                    >
+                      Next
+                    </Button>
                   </div>
-                  <Button onClick={() => setMaking(true)}>
-                    <PlusIcon className="size-4" aria-hidden="true" />
-                    New {noun.one}
-                  </Button>
-                </>
-              )}
-            </CardContent>
-          ) : (
-            <>
-              <Table stackBelow={640} stack="lines">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{noun.One}</TableHead>
-                    <TableHead>Members</TableHead>
-                    <TableHead>Admins</TableHead>
-                    <TableHead>Domain</TableHead>
-                    <TableHead>Created</TableHead>
-                    <TableHead>
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {orgs.data.orgs.map((o) => (
-                    <OrgRow key={o.id} slug={slug} o={o} onDelete={() => setDeleting(o)} />
-                  ))}
-                </TableBody>
-              </Table>
-              {pages.length || orgs.data.next ? (
-              <div className="flex items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
-                <span className="text-[13px] text-muted-foreground">Newest first</span>
-                <div className="flex gap-2">
-                  <Button variant="secondary" size="sm" disabled={pages.length === 0} onClick={() => setPages((p) => p.slice(0, -1))}>
-                    Previous
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={!orgs.data.next}
-                    onClick={() => orgs.data.next && setPages((p) => [...p, orgs.data.next as string])}
-                  >
-                    Next
-                  </Button>
                 </div>
-              </div>
-              ) : null}
-            </>
-          )}
-        </Card>
+                ) : null}
+              </>
+            )}
+          </Card>
+        </>
+      )}
 
       </div>
 
@@ -412,7 +412,9 @@ export function AuthOrgs() {
               ))}
             </div>
           ) : null}
-          {(s?.roles ?? []).length === 0 ? (
+          {!s ? (
+            stats.isPending ? <Skeleton className="h-4 w-40" /> : <p className="m-0 text-muted-foreground">Couldn&apos;t load them.</p>
+          ) : s.roles.length === 0 ? (
             <p className="m-0 text-muted-foreground">Nobody holds a role yet.</p>
           ) : (
             <dl className="m-0">
@@ -430,7 +432,7 @@ export function AuthOrgs() {
             </dl>
           )}
         </section>
-        <Activity events={events.data ?? []} />
+        {events.data ? <Activity events={events.data} /> : null}
       </aside>
 
       <NewOrgDialog slug={slug} noun={noun} open={making} onOpenChange={setMaking} />

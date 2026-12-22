@@ -244,7 +244,7 @@ function SetAside({ project: p }: { project: Project }) {
       <RailSection title="Its data" link={{ to: paths.database(p.slug), label: 'Open' }}>
         <dl className="m-0">
           <RailRow label="Database" mono={!!db}>
-            {data.db.isPending ? '…' : db ? db.name : none}
+            {data.db.isPending ? '…' : db ? db.name : data.db.isLoadingError ? '—' : none}
           </RailRow>
           {db ? (
             <RailRow label="Its role" mono>
@@ -252,7 +252,7 @@ function SetAside({ project: p }: { project: Project }) {
             </RailRow>
           ) : null}
           <RailRow label="Cache" mono={!!cache}>
-            {data.cache.isPending ? '…' : cache ? `${cache.key_prefix}*` : none}
+            {data.cache.isPending ? '…' : cache ? `${cache.key_prefix}*` : data.cache.isLoadingError ? '—' : none}
           </RailRow>
         </dl>
       </RailSection>

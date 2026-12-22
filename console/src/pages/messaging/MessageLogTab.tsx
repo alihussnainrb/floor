@@ -1,4 +1,4 @@
-import { BellIcon, CheckIcon, CopyIcon, DownloadIcon, FileIcon, ImageIcon, MailIcon, MessageCircleIcon, SmartphoneIcon } from 'lucide-react'
+import { BellIcon, CheckIcon, CopyIcon, DownloadIcon, FileIcon, ImageIcon, MailIcon, MessageCircleIcon, SendIcon, SmartphoneIcon } from 'lucide-react'
 import type * as React from 'react'
 import { Fragment, useState } from 'react'
 import { Link } from 'react-router'
@@ -6,6 +6,8 @@ import { Link } from 'react-router'
 import { ProviderLogo } from '@/components/messaging/ProviderLogo'
 import { LangText, MessageBadge, MessagingHeader, maskRecipient } from '@/components/messaging/shared'
 import { projectColor } from '@/components/ProjectAvatar'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError } from '@/components/layout/LoadError'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -344,6 +346,7 @@ export function MessageLogTab() {
   const list = messages.data?.pages.flat() ?? []
   const s = stats.data
   const filtered = !!(status || channel || q)
+  const none = messages.isSuccess && list.length === 0 && !filtered && !query
   const arrived = s ? s.delivered + s.read : 0
   const reported = s ? arrived + s.failed : 0
   const num = (n?: number) => (n == null ? '—' : n.toLocaleString('en-GB'))
@@ -366,133 +369,142 @@ export function MessageLogTab() {
         </Stats>
       ) : null}
 
-      <Card className="gap-0 overflow-hidden p-0" aria-label="Messages">
-        <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
-          <SearchInput aria-label="Search messages" placeholder="Address, template or subject" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <Select
-            aria-label="Status"
-            pill
-            value={status}
-            onValueChange={(v) => {
-              setStatus(v)
-              setOpen(null)
-            }}
-            options={[
-              { value: '', label: 'Every status' },
-              ...STATUSES.map((f) => ({ value: f.value, label: s && f.count(s) ? `${f.label} · ${num(f.count(s))}` : f.label })),
-            ]}
-          />
-          <Select
-            aria-label="Channel"
-            pill
-            value={channel}
-            onValueChange={(v) => {
-              setChannel(v)
-              setOpen(null)
-            }}
-            options={[
-              { value: '', label: 'Every channel' },
-              { value: 'email', label: 'Email' },
-              { value: 'sms', label: 'SMS' },
-              { value: 'whatsapp', label: 'WhatsApp' },
-              { value: 'push', label: 'Push' },
-            ]}
-          />
-        </div>
-        {messages.error ? (
-          <p className="m-0 px-4 py-5 text-destructive">{errorMessage(messages.error)}</p>
-        ) : messages.isPending ? (
-          <SkeletonRows rows={8} />
-        ) : list.length === 0 ? (
-          filtered ? (
+      {none ? (
+        <EmptyState
+          icon={SendIcon}
+          title="No messages yet"
+          action={
+            scoped && providers.data ? (
+              <Button variant={providers.data.providers.length ? 'secondary' : 'primary'} asChild>
+                <Link to={providers.data.providers.length ? paths.templates(scoped) : paths.providers(scoped)} className="no-underline">
+                  {providers.data.providers.length ? 'Send a test from a template' : 'Add a provider'}
+                </Link>
+              </Button>
+            ) : null
+          }
+        >
+          {scoped ? 'This project sends' : 'Products send'} them with <span className="font-mono text-[13px]">cx.notify</span>. Sign-in codes, invites, alerts and tests
+          show here too.
+        </EmptyState>
+      ) : (
+        <Card className="gap-0 overflow-hidden p-0" aria-label="Messages">
+          <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
+            <SearchInput aria-label="Search messages" placeholder="Address, template or subject" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Select
+              aria-label="Status"
+              pill
+              value={status}
+              onValueChange={(v) => {
+                setStatus(v)
+                setOpen(null)
+              }}
+              options={[
+                { value: '', label: 'Every status' },
+                ...STATUSES.map((f) => ({ value: f.value, label: s && f.count(s) ? `${f.label} · ${num(f.count(s))}` : f.label })),
+              ]}
+            />
+            <Select
+              aria-label="Channel"
+              pill
+              value={channel}
+              onValueChange={(v) => {
+                setChannel(v)
+                setOpen(null)
+              }}
+              options={[
+                { value: '', label: 'Every channel' },
+                { value: 'email', label: 'Email' },
+                { value: 'sms', label: 'SMS' },
+                { value: 'whatsapp', label: 'WhatsApp' },
+                { value: 'push', label: 'Push' },
+              ]}
+            />
+          </div>
+          {messages.isLoadingError ? (
+            <LoadError error={messages.error} what="the messages" />
+          ) : messages.isPending ? (
+            <SkeletonRows rows={8} />
+          ) : list.length === 0 ? (
             <p className="m-0 px-4 py-5 text-muted-foreground">No message matches in the last 30 days.</p>
           ) : (
-            <div className="flex flex-col items-start gap-1 px-4 py-6">
-              <span className="font-medium text-heading">No messages yet</span>
-              <span className="max-w-[560px] text-muted-foreground">
-                {scoped ? 'This project sends' : 'Products send'} them with <span className="font-mono text-[13px]">cx.notify</span>. A test you send from a
-                template shows here too.
-              </span>
-            </div>
-          )
-        ) : (
-          <>
-            <Table stackBelow={760} stack="lines" className="text-[14px]">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Message</TableHead>
-                  <TableHead>Who</TableHead>
-                  {scoped ? null : <TableHead>Project</TableHead>}
-                  <TableHead>Through</TableHead>
-                  <TableHead>When</TableHead>
-                  <TableHead className="text-right">Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {list.map((m) => {
-                  const Icon = CHANNEL_ICONS[m.channel]
-                  const isOpen = open === m.id
-                  const pv = kindOfProvider(m.provider)
-                  const about = m.template ?? m.subject ?? (m.preview || channelLabel(m))
-                  return (
-                    <Fragment key={m.id}>
-                      <TableRow onClick={() => setOpen(isOpen ? null : m.id)} className={cn('cursor-pointer', isOpen && 'bg-active')}>
-                        <TableCell className="max-w-[280px]">
-                          <span className="flex min-w-0 items-center gap-2.5">
-                            <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                            <button
-                              type="button"
-                              aria-expanded={isOpen}
-                              aria-label={`${channelLabel(m)}: ${about}`}
-                              className={cn('min-w-0 cursor-pointer truncate text-left text-heading', m.template && 'font-mono text-[13px]')}
-                            >
-                              {about}
-                            </button>
-                          </span>
-                        </TableCell>
-                        <TableCell className="max-w-[220px] truncate">
-                          {m.direction === 'in' ? <span className="text-muted-foreground">from </span> : null}
-                          {m.direction === 'in' ? m.from_name || maskRecipient(m.from) : maskRecipient(m.to)}
-                        </TableCell>
-                        {scoped ? null : (
-                          <TableCell className="font-mono" style={{ color: m.project ? projectColor(m.project) : undefined }}>
-                            {m.project ?? 'platform'}
+            <>
+              <Table stackBelow={760} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Message</TableHead>
+                    <TableHead>Who</TableHead>
+                    {scoped ? null : <TableHead>Project</TableHead>}
+                    <TableHead>Through</TableHead>
+                    <TableHead>When</TableHead>
+                    <TableHead className="text-right">Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {list.map((m) => {
+                    const Icon = CHANNEL_ICONS[m.channel]
+                    const isOpen = open === m.id
+                    const pv = kindOfProvider(m.provider)
+                    const about = m.template ?? m.subject ?? (m.preview || channelLabel(m))
+                    return (
+                      <Fragment key={m.id}>
+                        <TableRow onClick={() => setOpen(isOpen ? null : m.id)} className={cn('cursor-pointer', isOpen && 'bg-active')}>
+                          <TableCell className="max-w-[280px]">
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                              <button
+                                type="button"
+                                aria-expanded={isOpen}
+                                aria-label={`${channelLabel(m)}: ${about}`}
+                                className={cn('min-w-0 cursor-pointer truncate text-left text-heading', m.template && 'font-mono text-[13px]')}
+                              >
+                                {about}
+                              </button>
+                            </span>
                           </TableCell>
-                        )}
-                        <TableCell data-minor className="whitespace-nowrap">
-                          <span className="flex items-center gap-2">
-                            {pv ? <ProviderLogo kind={pv.kind} size="sm" host={String(pv.settings.host ?? '')} name={pv.name} /> : null}
-                            {m.provider ?? <span className="text-muted-foreground">{m.channel === 'email' ? 'Built-in email' : m.channel === 'push' ? 'Floor’s Expo' : '—'}</span>}
-                          </span>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">{formatWhen(m.created_at)}</TableCell>
-                        <TableCell className="text-right">
-                          <MessageBadge status={m.status} />
-                        </TableCell>
-                      </TableRow>
-                      {isOpen ? (
-                        <TableRow className="bg-inner">
-                          <TableCell colSpan={scoped ? 5 : 6} className="py-4">
-                            <MessageDetailPanel m={m} pin={() => setOpen(m.id)} />
+                          <TableCell className="max-w-[220px] truncate">
+                            {m.direction === 'in' ? <span className="text-muted-foreground">from </span> : null}
+                            {m.direction === 'in' ? m.from_name || maskRecipient(m.from) : maskRecipient(m.to)}
+                          </TableCell>
+                          {scoped ? null : (
+                            <TableCell className="font-mono" style={{ color: m.project ? projectColor(m.project) : undefined }}>
+                              {m.project ?? 'platform'}
+                            </TableCell>
+                          )}
+                          <TableCell data-minor className="whitespace-nowrap">
+                            <span className="flex items-center gap-2">
+                              {pv ? <ProviderLogo kind={pv.kind} size="sm" host={String(pv.settings.host ?? '')} name={pv.name} /> : null}
+                              {m.provider ?? <span className="text-muted-foreground">{m.channel === 'email' ? 'Built-in email' : m.channel === 'push' ? 'Floor’s Expo' : '—'}</span>}
+                            </span>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">{formatWhen(m.created_at)}</TableCell>
+                          <TableCell className="text-right">
+                            <MessageBadge status={m.status} />
                           </TableCell>
                         </TableRow>
-                      ) : null}
-                    </Fragment>
-                  )
-                })}
-              </TableBody>
-            </Table>
-            {messages.hasNextPage ? (
-              <ShowMore
-                shown={list.length}
-                total={total !== undefined && total > list.length ? total : undefined}
-                busy={messages.isFetchingNextPage}
-                onMore={() => void messages.fetchNextPage()}
-              />
-            ) : null}
-          </>
-        )}
-      </Card>
+                        {isOpen ? (
+                          <TableRow className="bg-inner">
+                            <TableCell colSpan={scoped ? 5 : 6} className="py-4">
+                              <MessageDetailPanel m={m} pin={() => setOpen(m.id)} />
+                            </TableCell>
+                          </TableRow>
+                        ) : null}
+                      </Fragment>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+              {messages.hasNextPage ? (
+                <ShowMore
+                  shown={list.length}
+                  total={total !== undefined && total > list.length ? total : undefined}
+                  busy={messages.isFetchingNextPage}
+                  onMore={() => void messages.fetchNextPage()}
+                />
+              ) : null}
+            </>
+          )}
+        </Card>
+      )}
     </div>
   )
 }

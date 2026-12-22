@@ -8,10 +8,13 @@ import { formatKbps } from '@/components/media/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { CopyBlock } from '@/components/CopyBlock'
 import { site } from '@/components/devices/shared'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { type Camera, errorMessage, type ViewerLease } from '@/lib/api'
+import { Skeleton } from '@/components/ui/skeleton'
+import { type Camera, type ViewerLease } from '@/lib/api'
 import { useCameras, useDevices, useMediaOverview, useSuperAdmin, useViewerLeases } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { formatTime, initials } from '@/lib/utils'
@@ -165,8 +168,8 @@ export function MediaCameras() {
         ) : null}
 
         <section aria-label="Cameras">
-          {cameras.error ? (
-            <Card className="p-5 text-destructive">{errorMessage(cameras.error)}</Card>
+          {cameras.isLoadingError ? (
+            <LoadErrorCard error={cameras.error} what="the cameras" />
           ) : cameras.isPending ? (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-5">
               {[0, 1].map((i) => (
@@ -174,21 +177,20 @@ export function MediaCameras() {
               ))}
             </div>
           ) : shown.length === 0 ? (
-            <Card className="items-start gap-3 p-6">
-              <span className="grid size-10 place-items-center rounded-lg bg-muted text-muted-foreground" aria-hidden="true">
-                <CctvIcon className="size-5" />
-              </span>
-              <h2 className="m-0 text-[17px] font-medium text-heading">No cameras yet</h2>
-              <p className="m-0 max-w-[520px] text-muted-foreground">
-                Add one with the device it's plugged into. It shows up here at once and sends video when someone opens it.
-              </p>
-              {project ? (
-                <Button onClick={() => setAdding(true)}>
-                  <PlusIcon />
-                  Add a camera
-                </Button>
-              ) : null}
-            </Card>
+            <EmptyState
+              icon={CctvIcon}
+              title="No cameras yet"
+              action={
+                project ? (
+                  <Button onClick={() => setAdding(true)}>
+                    <PlusIcon />
+                    Add a camera
+                  </Button>
+                ) : null
+              }
+            >
+              Add one with the device it's plugged into. It shows up here at once and sends video when someone opens it.
+            </EmptyState>
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-5 gap-y-6">
               {shown.map((c) => (
@@ -201,8 +203,10 @@ export function MediaCameras() {
 
       <aside aria-label="About cameras" className="rail">
         <RailSection title="Watching now">
-          {leases.error ? (
-            <p className="m-0 text-destructive">{errorMessage(leases.error)}</p>
+          {leases.isPending ? (
+            <Skeleton className="h-4 w-40" />
+          ) : leases.isLoadingError ? (
+            <p className="m-0 text-muted-foreground">Couldn&apos;t load it.</p>
           ) : shownLeases.length === 0 ? (
             <p className="m-0 text-muted-foreground">Nobody. A camera stops sending 30 seconds after its last viewer leaves.</p>
           ) : (

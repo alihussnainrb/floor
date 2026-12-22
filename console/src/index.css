@@ -6,6 +6,9 @@
 @import "@fontsource-variable/geist-mono";
 @import "@fontsource/noto-nastaliq-urdu/400.css";
 
+/* Inside a <Table> that has stacked. The stacking rules are unlayered: a utility on the cell itself needs `!`. */
+@custom-variant stacked (&:where(.ftable[data-stacked] *));
+
 /*
  * Floor console theme: "Graphite" (round 3, 10 Dec). Linear-smooth: the sidebar sits on a near
  * black ground and the page floats beside it in a rounded pane with a soft, low-contrast border.
@@ -468,6 +471,21 @@
 }
 .ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-label]:not(:first-child)::before {
   content: none;
+}
+/* data-top joins the first line at its right (a status), and the last cell moves down to make room;
+   data-line takes a line of its own. */
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-top] {
+  order: 1;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr:has(> td[data-top]) > td:last-child:not([data-top]) {
+  order: 3;
+  flex: 0 1 auto;
+  margin-left: 0;
+}
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-line] {
+  flex: 1 1 100%;
 }
 /* A bare number says nothing without its column's name: `data-prefix="Ring"` puts a word before
    it, `data-suffix="members"` one after. */

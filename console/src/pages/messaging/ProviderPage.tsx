@@ -16,7 +16,6 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { PageSkeleton } from '@/components/ui/skeleton'
 import {
   type Channel,
   errorMessage,
@@ -457,8 +456,7 @@ export function ProviderForm() {
   const { kind, id } = useParams()
   const q = useMessaging(slug)
   const editing = id ? q.data?.providers.find((p) => p.id === id) : undefined
-  if (q.error) return <Alert tone="danger">{errorMessage(q.error)}</Alert>
-  if (!q.data) return <PageSkeleton />
+  if (!q.data) return <DetailState error={q.error} what="provider" back={{ to: paths.providers(slug), label: 'Back to Providers' }} />
   if (id && !editing) {
     return (
       <DetailState error={new Error("It isn't here any more.")} what="provider" back={{ to: paths.providers(slug), label: 'Back to Providers' }} />

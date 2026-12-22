@@ -1,7 +1,7 @@
 import { ListFilterIcon } from 'lucide-react'
 import { useState } from 'react'
 
-import { Alert } from '@/components/ui/alert'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { SearchInput } from '@/components/ui/search-input'
@@ -9,7 +9,7 @@ import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Skeleton, SkeletonRows } from '@/components/ui/skeleton'
-import { errorMessage, type LogHits, type LogLine, type LogParams } from '@/lib/api'
+import { type LogHits, type LogLine, type LogParams } from '@/lib/api'
 import { useLogHits, useLogs } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
 import { cn, formatClock, formatTime } from '@/lib/utils'
@@ -181,7 +181,8 @@ export function LogsTab() {
   const lines = useLogs({ ...params, limit: LIMIT }, true, live)
   const keys = lineKeys(lines.data ?? [])
   const shownHits = filtered ? hits.data : overview.data
-  const error = overview.error ?? lines.error ?? hits.error
+  // A refresh that failed leaves the last lines up; the page's header says so.
+  const failed = [overview, lines, hits].find((q) => q.isLoadingError)
 
   const toggle = (set: Set<string>, update: (s: Set<string>) => void) => (key: string) => {
     const next = new Set(set)
@@ -267,13 +268,9 @@ export function LogsTab() {
         </div>
       </div>
 
-      {error ? (
-        <div className="border-b border-divider px-4 py-3">
-          <Alert tone="danger">{errorMessage(error)}</Alert>
-        </div>
-      ) : null}
-
-      {error && !shownHits ? null : !shownHits || lines.isPending ? (
+      {failed ? (
+        <LoadError error={failed.error} what="the lines" />
+      ) : !shownHits || lines.isPending ? (
         <>
           <div className="px-4 pt-4 pb-3">
             <Skeleton className="mb-3 h-4 w-32" />

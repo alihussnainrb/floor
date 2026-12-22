@@ -6,6 +6,7 @@ import { Link } from 'react-router'
 import { useConfirm } from '@/components/Confirm'
 import { ClaimCodesDialog } from '@/components/devices/ClaimCodesDialog'
 import { shortFingerprint } from '@/components/devices/shared'
+import { LoadError, LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -28,6 +29,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   type CaState,
@@ -149,7 +151,7 @@ function GroupCard({ g }: { g: EnrollmentGroup }) {
         <div className="text-muted-foreground">{who}</div>
       </TableCell>
       <TableCell className="max-w-[260px]">{certificate ? `A certificate from ${g.ca_name ?? 'its CA'}` : 'A claim code on the label'}</TableCell>
-      <TableCell className="w-[220px]">
+      <TableCell data-line className="w-[220px] stacked:order-4! stacked:pt-1.5!">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="flex h-1.5 overflow-hidden rounded-full bg-divider" aria-hidden="true">
             <span className={cn('rounded-full', full ? 'bg-warning' : 'bg-success')} style={{ width: `${g.slots ? share * 100 : g.used ? 100 : 0}%` }} />
@@ -519,7 +521,6 @@ export function Provisioning() {
   const groupList = groups.data ?? []
   const caList = cas.data ?? []
   const enrolled = (devices.data ?? []).filter((d) => d.project === slug && d.status === 'active').length
-  const error = quarantine.error ?? groups.error ?? cas.error
 
   const slots = groupList.reduce((n, g) => n + (g.slots ?? 0), 0)
   const used = groupList.reduce((n, g) => n + (g.slots !== null ? g.used : 0), 0)
@@ -542,7 +543,7 @@ export function Provisioning() {
           </>
         }
       />
-      {error ? <Alert tone="danger">{errorMessage(error)}</Alert> : null}
+      {quarantine.isLoadingError ? <LoadErrorCard error={quarantine.error} what="who is waiting to join" /> : null}
 
       {waiting.length ? (
         <Card className="flex-row flex-wrap items-center gap-3 px-4 py-3">
@@ -569,7 +570,9 @@ export function Provisioning() {
           {slots ? <span className="text-[13px] text-muted-foreground tabular-nums">{count.format(used)} of {count.format(slots)} slots used</span> : null}
         </div>
         {groups.isPending ? (
-          <div className="m-5 h-16 animate-pulse rounded-md bg-muted" />
+          <SkeletonRows rows={3} />
+        ) : groups.isLoadingError ? (
+          <LoadError error={groups.error} what="the groups" />
         ) : groupList.length === 0 ? (
           <div className="flex flex-col items-start gap-3 px-4 py-4">
             <p className="m-0 max-w-[620px] text-muted-foreground">
@@ -580,7 +583,7 @@ export function Provisioning() {
             </Button>
           </div>
         ) : (
-          <Table stackBelow={860} className="text-[14px]">
+          <Table stackBelow={860} stack="lines" className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Group</TableHead>
@@ -614,10 +617,14 @@ export function Provisioning() {
             Add a certificate authority
           </Button>
         </div>
-        {cas.isPending ? null : caList.length === 0 ? (
+        {cas.isPending ? (
+          <SkeletonRows rows={1} />
+        ) : cas.isLoadingError ? (
+          <LoadError error={cas.error} what="the certificate authorities" />
+        ) : caList.length === 0 ? (
           <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">None yet. Add the CA your factory signs device certificates with, and devices that present one can join by certificate.</p>
         ) : (
-          <Table stackBelow={760} className="text-[14px]">
+          <Table stackBelow={760} stack="lines" className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Certificate authority</TableHead>
@@ -666,8 +673,10 @@ export function Provisioning() {
           <h2 id="pv-log" className="m-0 border-b border-divider px-4 py-3.5 text-[15px] font-medium text-heading">
             Recent enrollments
           </h2>
-          {events.error ? (
-            <p className="m-0 px-4 py-3 text-[14px] text-destructive">{errorMessage(events.error)}</p>
+          {events.isLoadingError ? (
+            <LoadError error={events.error} what="the enrollments" />
+          ) : events.isPending ? (
+            <SkeletonRows rows={3} />
           ) : (events.data ?? []).length === 0 ? (
             <p className="m-0 px-4 py-3 text-[14px] text-muted-foreground">Every claim, decision and refusal shows here.</p>
           ) : (

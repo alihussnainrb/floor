@@ -16,6 +16,9 @@ import {
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError, LoadErrorPage } from '@/components/layout/LoadError'
+import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -324,7 +327,7 @@ function ErrorView({ e }: { e: NonNullable<SqlResult['error']> }) {
 
 function History({ slug, onOpen }: { slug: string; onOpen: (sql: string) => void }) {
   const runs = useQuery({ queryKey: ['sql', slug, 'history'], queryFn: () => api.sqlHistory(slug) })
-  if (runs.error) return <p className="m-0 px-4 py-4 text-destructive">{errorMessage(runs.error)}</p>
+  if (runs.isLoadingError) return <LoadError error={runs.error} what="the history" />
   if (!runs.data?.length) return <p className="m-0 px-4 py-4 text-subtle">Nothing run yet. Each run shows here for 30 days.</p>
   const tone = { ok: 'neutral', error: 'danger', pending: 'info', committed: 'success', rolled_back: 'neutral', expired: 'warning' } as const
   const label = { ok: 'Read', error: 'Error', pending: 'Waiting', committed: 'Committed', rolled_back: 'Rolled back', expired: 'Rolled back by itself' }
@@ -563,22 +566,35 @@ export function SqlEditor() {
   const savedNow = saved.data?.find((q) => q.id === tab.saved)
   const dirty = tab.saved ? savedNow?.sql !== tab.sql : !!tab.sql.trim()
 
-  if (db.isPending) return <PageSkeleton />
+  if (db.isPending)
+    return (
+      <div className="px-4 pt-5 pb-12 sm:px-8 sm:pt-7">
+        <PageSkeleton />
+      </div>
+    )
+  if (db.isLoadingError)
+    return (
+      <div className="px-4 pt-5 pb-12 sm:px-8 sm:pt-7">
+        <LoadErrorPage title="SQL editor" error={db.error} what="the database" />
+      </div>
+    )
   if (!db.data) {
     return (
-      <div className="flex flex-col items-start gap-3 p-8">
-        <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-          <DatabaseIcon className="size-4" />
-        </span>
-        <h1 className="m-0 text-[20px] font-semibold text-heading">No database yet</h1>
-        <p className="m-0 max-w-[520px] text-subtle">
+      <div className="flex flex-col gap-6 px-4 pt-5 pb-12 sm:px-8 sm:pt-7">
+        <PageHeader title="SQL editor" description="Look at the data, or change it in a transaction you can roll back." />
+        <EmptyState
+          icon={DatabaseIcon}
+          title="No database yet"
+          action={
+            <Button asChild>
+              <Link to={paths.database(slug)} className="no-underline">
+                Set up the database
+              </Link>
+            </Button>
+          }
+        >
           {project?.name ?? 'This project'} has no Postgres database to query. Make one, then come back to run SQL against it.
-        </p>
-        <Button asChild>
-          <Link to={paths.database(slug)} className="no-underline">
-            Set up the database
-          </Link>
-        </Button>
+        </EmptyState>
       </div>
     )
   }

@@ -6,13 +6,13 @@ import { Link } from 'react-router'
 import { CopyBlock } from '@/components/CopyBlock'
 import { ClientsCard } from '@/components/identity/ClientsCard'
 import { InviteDialog } from '@/components/identity/InviteDialog'
+import { LoadError, LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailSection } from '@/components/layout/Rail'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { PageSkeleton, SkeletonRows } from '@/components/ui/skeleton'
-import { errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useProjectRoles, useSuperAdmin, useTeam, useUsers } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
@@ -69,10 +69,8 @@ function PeopleCard({ slug, onInvite }: { slug: string; onInvite: () => void }) 
       </CardHeader>
       {users.isPending ? (
         <SkeletonRows rows={3} />
-      ) : users.error ? (
-        <p className="m-0 px-4 py-4 text-[14px] text-destructive" role="alert">
-          {errorMessage(users.error)}
-        </p>
+      ) : users.isLoadingError ? (
+        <LoadError error={users.error} what="the people" />
       ) : mine.length === 0 ? (
         <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">Nobody has a role here yet. Invite someone, and pick their role.</p>
       ) : (
@@ -119,10 +117,8 @@ function TeamCard() {
       </CardHeader>
       {team.isPending ? (
         <SkeletonRows rows={3} />
-      ) : team.error ? (
-        <p className="m-0 px-4 py-4 text-[14px] text-destructive" role="alert">
-          {errorMessage(team.error)}
-        </p>
+      ) : team.isLoadingError ? (
+        <LoadError error={team.error} what="your team" />
       ) : (
         <ul className="m-0 flex list-none flex-col p-0">
           {members.map((m) => (
@@ -163,10 +159,8 @@ export function Access() {
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           {superAdmin ? <PeopleCard slug={project.slug} onInvite={() => setInviting(true)} /> : <TeamCard />}
-          {roles.error ? (
-            <p className="m-0 text-destructive" role="alert">
-              {errorMessage(roles.error)}
-            </p>
+          {roles.isLoadingError ? (
+            <LoadErrorCard error={roles.error} what="the roles" />
           ) : roles.isPending ? (
             <Card aria-label="Roles">
               <SkeletonRows rows={2} />

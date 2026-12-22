@@ -1,3 +1,4 @@
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -38,8 +39,8 @@ export function RateLimits() {
         <div className="border-b border-divider px-4 py-3.5">
           <h2 className="m-0 text-base font-medium">Counted now</h2>
         </div>
-        {list.error ? (
-          <p className="m-0 p-5 text-destructive">{errorMessage(list.error)}</p>
+        {list.isLoadingError ? (
+          <LoadError error={list.error} what="the limits" />
         ) : list.isPending ? (
           <SkeletonRows />
         ) : rows.length === 0 ? (

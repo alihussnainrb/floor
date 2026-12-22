@@ -4,6 +4,7 @@ import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { projectColor } from '@/components/ProjectAvatar'
+import { LoadError } from '@/components/layout/LoadError'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
@@ -272,8 +273,8 @@ export function IngestCard() {
           New rule
         </Button>
       </CardHeader>
-      {rules.error ? (
-        <p className="m-0 px-4 pb-5 text-destructive">{errorMessage(rules.error)}</p>
+      {rules.isLoadingError ? (
+        <LoadError error={rules.error} what="the ingest rules" />
       ) : rules.isPending ? (
         <p className="m-0 px-4 pb-5 text-muted-foreground">Loading rules…</p>
       ) : list.length === 0 && noDatabase ? (

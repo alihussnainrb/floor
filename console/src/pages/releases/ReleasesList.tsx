@@ -1,9 +1,11 @@
-import { PlusIcon, UploadIcon } from 'lucide-react'
+import { PackageIcon, PlusIcon, UploadIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CopyBlock } from '@/components/CopyBlock'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { AddSigningKeyDialog, UploadReleaseDialog } from '@/components/releases/ReleaseDialogs'
 import { kindLabel, RolloutSummary, SignatureCell } from '@/components/releases/shared'
@@ -14,7 +16,7 @@ import { Select } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { SkeletonRows } from '@/components/ui/skeleton'
-import { errorMessage, type Release, type SigningKey } from '@/lib/api'
+import { type Release, type SigningKey } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useProject, useProjects, useReleases, useRevokeSigningKey, useSigningKeys } from '@/lib/queries'
 import { useProjectSlug } from '@/lib/scope'
@@ -33,7 +35,7 @@ function replacedBy(r: Release, all: Release[]) {
 function ReleasesTable({ rows, all }: { rows: Release[]; all: Release[] }) {
   const navigate = useNavigate()
   return (
-    <Table stackBelow={1000} className="text-[14px]">
+    <Table stackBelow={1000} stack="lines" className="text-[14px]">
       <TableHeader>
         <tr>
           <TableHead>Release</TableHead>
@@ -60,7 +62,7 @@ function ReleasesTable({ rows, all }: { rows: Release[]; all: Release[] }) {
             <TableCell>
               <SignatureCell release={r} />
             </TableCell>
-            <TableCell>
+            <TableCell data-line className="stacked:pt-1.5!">
               <RolloutSummary release={r} replacedBy={replacedBy(r, all)} />
             </TableCell>
             <TableCell className="text-right whitespace-nowrap text-muted-foreground" title={`${formatWhen(r.created_at)} by ${r.uploaded_by}`}>
@@ -88,7 +90,7 @@ function SigningKeys() {
     .flatMap((r) => r.data ?? [])
     .filter((k) => !project || k.project === project)
     .sort((a, b) => Number(!!a.revoked_at) - Number(!!b.revoked_at) || b.created_at.localeCompare(a.created_at))
-  const error = results.find((r) => r.error)?.error
+  const error = results.find((r) => r.isLoadingError)?.error
   const loading = (!scoped && projects.isPending) || results.some((r) => r.isPending)
 
   return (
@@ -120,7 +122,7 @@ function SigningKeys() {
         </Button>
       </div>
         {error ? (
-          <p className="m-0 p-5 text-destructive">{errorMessage(error)}</p>
+          <LoadError error={error} what="the signing keys" />
         ) : loading ? (
           <SkeletonRows />
         ) : keys.length === 0 ? (
@@ -128,7 +130,7 @@ function SigningKeys() {
             No signing keys yet. Releases can't be verified until this project has one.
           </p>
         ) : (
-          <Table stackBelow={760} className="text-[14px]">
+          <Table stackBelow={760} stack="lines" className="text-[14px]">
             <TableHeader>
               <tr>
                 <TableHead>Name</TableHead>
@@ -144,7 +146,7 @@ function SigningKeys() {
                 <TableRow key={k.id}>
                   <TableCell className="font-mono font-medium text-heading">
                     {k.name}{' '}
-                    {k.revoked_at ? <Badge tone="neutral">Retired {formatDate(k.revoked_at)}</Badge> : null}
+                    {k.revoked_at ? <Badge tone="neutral" className="font-sans">Retired {formatDate(k.revoked_at)}</Badge> : null}
                   </TableCell>
                   <TableCell className="font-mono text-muted-foreground" title={k.fingerprint}>
                     {k.fingerprint.slice(0, 16).replace(/(.{4})/g, '$1 ')}…
@@ -191,7 +193,7 @@ export function ReleasesList() {
   const models = all.filter((r) => r.kind === 'model')
   const rows = tab === 'firmware' ? firmware : tab === 'model' ? models : all
   const last = firmware[0]
-  const command = `floor releases upload ${scoped ?? '<project>'} ${last?.target ?? 'sl-gateway'} ${last ? nextVersion(last.version) : '1.0.0'} firmware.bin \\\n  --sig firmware.sig --channel stable`
+  const command = `floor releases upload ${scoped ?? '<project>'} ${last?.target ?? '<device type>'} ${last ? nextVersion(last.version) : '1.0.0'} firmware.bin \\\n  --sig firmware.sig --channel stable`
 
   return (
     <>
@@ -206,33 +208,39 @@ export function ReleasesList() {
         }
       />
 
-      <Card aria-label="Releases" className="gap-0 overflow-hidden p-0">
-        <div className="border-b border-divider px-4 py-3">
-          <ToggleGroup type="single" variant="segment" size="sm" value={tab} onValueChange={(v) => v && setTab(v as TabId)} aria-label="Release kinds">
-            <ToggleGroupItem value="all">All</ToggleGroupItem>
-            <ToggleGroupItem value="firmware">Firmware</ToggleGroupItem>
-            <ToggleGroupItem value="model">Models</ToggleGroupItem>
-          </ToggleGroup>
-        </div>
-        {releases.error ? (
-          <p className="m-0 p-5 text-destructive">{errorMessage(releases.error)}</p>
-        ) : releases.isPending ? (
-          <div className="m-5 h-24 animate-pulse rounded-md bg-muted" />
-        ) : rows.length === 0 ? (
-          <p className="m-0 px-4 py-4 text-[14px] text-subtle">
-            No releases {tab === 'all' ? 'yet' : 'of this kind'}. Add a signing key, then upload from CI.
-          </p>
-        ) : (
-          <ReleasesTable rows={rows} all={all} />
-        )}
-      </Card>
+      {releases.isSuccess && all.length === 0 ? (
+        <EmptyState icon={PackageIcon} title="No releases yet">
+          Add the key your CI signs with, upload a build, then roll it out ring by ring. A rollout pauses itself when devices start failing.
+        </EmptyState>
+      ) : (
+        <Card aria-label="Releases" className="gap-0 overflow-hidden p-0">
+          <div className="border-b border-divider px-4 py-3">
+            <ToggleGroup type="single" variant="segment" size="sm" value={tab} onValueChange={(v) => v && setTab(v as TabId)} aria-label="Release kinds">
+              <ToggleGroupItem value="all">All</ToggleGroupItem>
+              <ToggleGroupItem value="firmware">Firmware</ToggleGroupItem>
+              <ToggleGroupItem value="model">Models</ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+          {releases.isLoadingError ? (
+            <LoadError error={releases.error} what="the releases" />
+          ) : releases.isPending ? (
+            <SkeletonRows rows={5} />
+          ) : rows.length === 0 ? (
+            <p className="m-0 px-4 py-4 text-[14px] text-subtle">
+              No {tab === 'model' ? 'models' : 'firmware'} yet.
+            </p>
+          ) : (
+            <ReleasesTable rows={rows} all={all} />
+          )}
+        </Card>
+      )}
 
       <SigningKeys />
 
       <Card aria-labelledby="rl-cli" className="gap-0 p-0">
-        <div className="flex items-center justify-between border-b border-divider px-4 py-3.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-b border-divider px-4 py-3.5">
           <h2 id="rl-cli" className="m-0 text-[15px] font-medium text-heading">
-            Upload the next one
+            Upload {last || !releases.isSuccess ? 'the next one' : 'the first one'}
           </h2>
           <span className="text-[13px] text-muted-foreground">From CI, with the key in your CI secrets</span>
         </div>

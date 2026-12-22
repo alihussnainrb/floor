@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Navigate } from 'react-router'
 
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -75,8 +76,8 @@ function Requests() {
         <div className="border-b border-divider px-4 py-3.5">
           <h2 className="m-0 text-base font-medium">{filter === 'all' ? 'Every request, newest first' : `${filter[0].toUpperCase()}${filter.slice(1)}, newest first`}</h2>
         </div>
-        {list.error ? (
-          <p className="m-0 p-5 text-destructive">{errorMessage(list.error)}</p>
+        {list.isLoadingError ? (
+          <LoadError error={list.error} what="the feedback" />
         ) : list.isPending ? (
           <SkeletonRows />
         ) : (data?.requests ?? []).length === 0 ? (

@@ -8,6 +8,7 @@ import { Link, useSearchParams } from 'react-router'
 import { useConfirm } from '@/components/Confirm'
 import { site } from '@/components/devices/shared'
 import { secs } from '@/components/devices/typeText'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { type Draft, FleetMapCanvas } from '@/components/map/FleetMapCanvas'
 import {
@@ -259,7 +260,11 @@ export function FleetMap() {
         </div>
       ) : null}
 
-      {data.error ? <div className="absolute inset-x-3 top-16 z-20"><Alert tone="danger">{errorMessage(data.error)}</Alert></div> : null}
+      {data.isLoadingError ? (
+        <div className={cn('absolute top-1/2 left-1/2 z-20 w-[min(440px,calc(100%-24px))] -translate-1/2 rounded-xl', FLOAT)}>
+          <LoadError error={data.error} what="the map" />
+        </div>
+      ) : null}
 
       <div className={cn('relative flex min-h-0 flex-1 flex-col', editing && 'overflow-auto')}>
         <div className={cn('relative min-h-[420px] flex-1 overflow-hidden bg-inner', editing && 'min-h-[55%] flex-none basis-[55%]')}>
@@ -311,7 +316,7 @@ export function FleetMap() {
               onClose={() => changeDraft({ ...editing.draft, closed: true })}
             />
           ) : (
-            <TopBar devices={devices} needs={needs.length} show={show} onShow={setShow} onPick={pick} known={known} />
+            <TopBar ready={!!map} devices={devices} needs={needs.length} show={show} onShow={setShow} onPick={pick} known={known} />
           )}
 
           {!editing && !device && !fence && devices.length ? (
@@ -478,6 +483,7 @@ function UpdatedAgo({ at }: { at: number }) {
 }
 
 function TopBar({
+  ready,
   devices,
   needs,
   show,
@@ -491,6 +497,8 @@ function TopBar({
   onShow: (s: Show) => void
   onPick: (d: MapDevice) => void
   known: Known
+  /** False until the devices are here, so the counts don't say none. */
+  ready: boolean
 }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
@@ -569,8 +577,8 @@ function TopBar({
             if (v) onShow(v as Show)
           }}
         >
-          <ToggleGroupItem value="all">{`All ${devices.length}`}</ToggleGroupItem>
-          <ToggleGroupItem value="needs">{`Needs you ${needs}`}</ToggleGroupItem>
+          <ToggleGroupItem value="all">{ready ? `All ${devices.length}` : 'All'}</ToggleGroupItem>
+          <ToggleGroupItem value="needs">{ready ? `Needs you ${needs}` : 'Needs you'}</ToggleGroupItem>
           {roams ? <ToggleGroupItem value="moving">{`Moving ${moving}`}</ToggleGroupItem> : null}
           {roams ? <ToggleGroupItem value="parked">{`Still ${devices.length - moving}`}</ToggleGroupItem> : null}
         </ToggleGroup>

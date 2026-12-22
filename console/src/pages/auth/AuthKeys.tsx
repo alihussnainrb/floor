@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CopyButton } from '@/components/CopyButton'
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -127,7 +128,7 @@ export function AuthKeys() {
   const roll = useRollAuthKey(slug)
   const [rolling, setRolling] = useState(false)
   if (loading || !project) return <PageSkeleton />
-  if (keys.error) return <p className="text-destructive">{errorMessage(keys.error)}</p>
+  if (keys.isLoadingError) return <LoadErrorPage title="Keys and URLs" error={keys.error} what="the keys" />
   if (!keys.data) return <PageSkeleton />
   const k = keys.data
   const origin = k.auth_url.replace(/\/auth\/v1\/.*$/, '')

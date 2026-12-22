@@ -3,6 +3,8 @@ import { useState } from 'react'
 import type * as React from 'react'
 import { Link, useSearchParams } from 'react-router'
 
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailSection } from '@/components/layout/Rail'
 import { ProjectDot, envName } from '@/components/layout/ScopeSwitcher'
@@ -10,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { SearchInput } from '@/components/ui/search-input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { type Project, errorMessage } from '@/lib/api'
+import { type Project } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useAlerts, useDeployments, useDevices, useMe, useOrgs, useProjects, useSuperAdmin } from '@/lib/queries'
 import { cn, formatWhen, initials, plural } from '@/lib/utils'
@@ -192,16 +194,8 @@ export function TeamHome() {
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
           {many ? <SearchInput aria-label="Search projects" placeholder="Search projects…" value={q} onChange={(e) => setQ(e.target.value)} className="flex-none sm:w-[320px]" /> : null}
-          {projects.error ? (
-            <Card className="items-start gap-3 p-6">
-              <h2 className="m-0 text-[17px] font-medium text-heading">The projects didn&apos;t load</h2>
-              <p className="m-0 text-muted-foreground" role="alert">
-                {errorMessage(projects.error)}
-              </p>
-              <Button variant="secondary" size="sm" onClick={() => void projects.refetch()}>
-                Try again
-              </Button>
-            </Card>
+          {projects.isLoadingError ? (
+            <LoadErrorCard error={projects.error} what="the projects" />
           ) : projects.isPending ? (
             <div role="status" aria-label="Loading projects" className={GRID}>
               <CardSkeleton />
@@ -219,21 +213,20 @@ export function TeamHome() {
                 ) : null}
               </Card>
             ) : (
-              <Card className="items-start gap-3 p-6">
-                <span className="grid size-10 place-items-center rounded-lg bg-muted text-muted-foreground" aria-hidden="true">
-                  <BoxIcon className="size-5" />
-                </span>
-                <h2 className="m-0 text-[17px] font-medium text-heading">Make your first project</h2>
-                <p className="m-0 max-w-[540px] text-muted-foreground">
-                  A project is one product: its devices, database, files, messages and deploys, kept apart from the others.
-                </p>
-                <Button asChild>
-                  <Link to={paths.newProject} className="no-underline">
-                    <PlusIcon className="size-4" aria-hidden="true" />
-                    New project
-                  </Link>
-                </Button>
-              </Card>
+              <EmptyState
+                icon={BoxIcon}
+                title="Make your first project"
+                action={
+                  <Button asChild>
+                    <Link to={paths.newProject} className="no-underline">
+                      <PlusIcon className="size-4" aria-hidden="true" />
+                      New project
+                    </Link>
+                  </Button>
+                }
+              >
+                A project is one product: its devices, database, files, messages and deploys, kept apart from the others.
+              </EmptyState>
             )
           ) : (
             <div className={GRID}>

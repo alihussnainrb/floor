@@ -5,6 +5,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { AssistantPanel } from '@/components/assistant/AssistantPanel'
 import { type UiHost, useAssistant } from '@/components/assistant/useAssistant'
 import { CommandPalette, GO_KEYS } from '@/components/layout/CommandPalette'
+import { NotUpdating } from '@/components/layout/NotUpdating'
 import { MobileBar, PaneHeader, SideNav } from '@/components/layout/Sidebar'
 import { Alert } from '@/components/ui/alert'
 import { Dialog, DialogTitle, SheetContent } from '@/components/ui/dialog'
@@ -255,7 +256,8 @@ export function AppShell() {
       // A phone gives the page the whole width: cards sit on the ground, with no pane around them.
       <div className="flex min-h-screen flex-col">
         <MobileBar key={slug ?? 'floor'} scope={scope} page={at} onSearch={openPalette} assistant={assistantButton} />
-        <div className={cn('@container/pane flex flex-1 flex-col px-4 pt-5 pb-12 sm:px-6', bleed && 'px-0 pt-0 pb-0 sm:px-0')}>
+        <div className={cn('@container/pane relative flex flex-1 flex-col px-4 pt-5 pb-12 sm:px-6', bleed && 'px-0 pt-0 pb-0 sm:px-0')}>
+          <NotUpdating className={cn('mb-4 self-start', bleed && 'absolute top-[104px] left-3 z-10 mb-0 bg-popover shadow-lg')} />
           <BarTitle value={!at ? leaf : at.label === 'Home' ? project?.name : at.label}>{page}</BarTitle>
         </div>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

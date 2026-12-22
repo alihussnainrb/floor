@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { MessagingHeader } from '@/components/messaging/shared'
 import { ProviderLogo } from '@/components/messaging/ProviderLogo'
 import { NumberBadge, SentThisWeek } from '@/components/messaging/whatsapp'
@@ -13,6 +14,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { type Channel, errorMessage, type Message, type MessageProvider, type MessagingOverview } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { type ChannelInfo, CHANNELS, KINDS, kindsOf, summary } from '@/lib/providers'
@@ -201,9 +203,15 @@ export function ProvidersTab() {
       />
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-          {q.error ? <Alert tone="danger">{errorMessage(q.error)}</Alert> : null}
+          {q.isLoadingError ? <LoadErrorCard error={q.error} what="the providers" /> : null}
           {update.error ? <Alert tone="danger">{errorMessage(update.error)}</Alert> : null}
-          {!o && !q.error ? <p className="text-muted-foreground">Loading…</p> : null}
+          {q.isPending
+            ? [0, 1, 2].map((i) => (
+                <Card key={i} className="gap-0 overflow-hidden p-0">
+                  <SkeletonRows rows={3} />
+                </Card>
+              ))
+            : null}
           {o
             ? CHANNELS.map((c) => {
                 const Icon = ICONS[c.channel as Channel]

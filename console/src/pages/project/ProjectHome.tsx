@@ -22,10 +22,12 @@ import { Link } from 'react-router'
 
 import { AreaChart } from '@/components/charts/AreaChart'
 import { site } from '@/components/devices/shared'
+import { LoadError, LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { ProjectDot } from '@/components/layout/ScopeSwitcher'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Skeleton, SkeletonRows } from '@/components/ui/skeleton'
 import { Stat, Stats } from '@/components/ui/stats'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { type Device, type Release, api, errorMessage } from '@/lib/api'
@@ -321,8 +323,8 @@ function OnlineChart({ slug }: { slug: string }) {
         </ToggleGroup>
       </div>
       <div className="flex flex-col gap-3 px-4 pt-4 pb-3">
-        {q.error ? (
-          <p className="m-0 text-destructive">{errorMessage(q.error)}</p>
+        {q.isLoadingError ? (
+          <LoadError error={q.error} what="the chart" className="p-0" />
         ) : (
           <>
             <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
@@ -624,13 +626,19 @@ export function ProjectHome() {
   const total = mine.devices.length
   // Nothing in it yet: say what to do first, instead of a page of zeros.
   const loaded = devices.isSuccess && deploys.isSuccess && cameras.isSuccess && messaging.isSuccess
+  // What the page can't tell yet, or couldn't find out: then it never says all is well.
+  const parts = { devices, cameras, deploys, alerts, messages: messaging, releases }
+  const missing = (Object.keys(parts) as (keyof typeof parts)[]).filter((k) => parts[k].isLoadingError)
+  const looking = !missing.length && Object.values(parts).some((q) => q.isPending)
   const fresh = loaded && !total && !mine.cameras.length && !mine.deploys.length && !(stats.data?.total ?? 0)
-  const summary = fresh ? 'New and empty. Its address and sign-in are ready.' : [
-    total ? `${total} ${total === 1 ? 'device' : 'devices'}${mine.cameras.length ? ` and ${mine.cameras.length} ${mine.cameras.length === 1 ? 'camera' : 'cameras'}` : ''}.` : 'No devices yet.',
-    needs.length === 0
-      ? 'Everything is running.'
-      : `${needs.length} ${needs.length === 1 ? 'thing needs' : 'things need'} you.`,
-  ].join(' ')
+  const attention = needs.length ? `${needs.length} ${needs.length === 1 ? 'thing needs' : 'things need'} you.` : null
+  const summary = looking ? <Skeleton className="my-1 h-3.5 w-56" /> : fresh ? 'New and empty. Its address and sign-in are ready.' : [
+    !devices.data ? null : total ? `${total} ${total === 1 ? 'device' : 'devices'}${mine.cameras.length ? ` and ${mine.cameras.length} ${mine.cameras.length === 1 ? 'camera' : 'cameras'}` : ''}.` : 'No devices yet.',
+    attention ?? (missing.length ? null : 'Everything is running.'),
+    missing.length ? 'Some of this page is missing.' : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
   const rolling = mine.releases.find((r) => r.rollout && (r.rollout.state === 'rolling' || r.rollout.state === 'paused'))
 
   return (
@@ -658,8 +666,16 @@ export function ProjectHome() {
           }
         />
 
-        {needs.length ? <NeedsYou needs={needs} slug={slug} /> : null}
-        {fresh ? (
+        {missing.length ? <LoadErrorCard error={parts[missing[0]].error} what={missing.length > 3 ? 'most of this page' : `the ${listed(missing)}`} /> : null}
+        {!looking && needs.length ? <NeedsYou needs={needs} slug={slug} /> : null}
+        {looking ? (
+          <>
+            <Skeleton className="h-[106px] rounded-xl" />
+            <Card className="gap-0 overflow-hidden p-0">
+              <SkeletonRows rows={5} label="Looking at its devices, deploys and alerts" />
+            </Card>
+          </>
+        ) : fresh ? (
           <SetUp
             slug={slug}
             name={project?.name ?? slug}
@@ -671,25 +687,27 @@ export function ProjectHome() {
           <Stat
             to={paths.devices(slug)}
             label="Devices online"
-            value={online.length}
-            unit={`of ${total}`}
-            foot={pending.length ? `${pending.length} waiting to join` : offline.length ? `${offline.length} offline` : total ? 'All connected' : 'None yet'}
+            value={devices.data ? online.length : '—'}
+            unit={devices.data ? `of ${total}` : undefined}
+            foot={!devices.data ? "Didn't load" : pending.length ? `${pending.length} waiting to join` : offline.length ? `${offline.length} offline` : total ? 'All connected' : 'None yet'}
             footTone={pending.length ? 'warning' : offline.length ? 'danger' : 'muted'}
           />
           <Stat
             to={paths.cameras(slug)}
             label="Cameras"
-            value={live.length}
-            unit={mine.cameras.length ? `of ${mine.cameras.length} live` : 'live'}
-            foot={watching ? `${watching} being watched now` : mine.cameras.length ? 'Nobody watching' : 'None yet'}
+            value={cameras.data ? live.length : '—'}
+            unit={!cameras.data ? undefined : mine.cameras.length ? `of ${mine.cameras.length} live` : 'live'}
+            foot={!cameras.data ? "Didn't load" : watching ? `${watching} being watched now` : mine.cameras.length ? 'Nobody watching' : 'None yet'}
           />
           <Stat
             to={paths.messageLog(slug)}
             label="Messages"
-            value={(stats.data?.sent_24h ?? 0).toLocaleString('en-GB')}
-            unit="in 24 h"
+            value={stats.data ? stats.data.sent_24h.toLocaleString('en-GB') : '—'}
+            unit={stats.data ? 'in 24 h' : undefined}
             foot={
-              troubled.length
+              !messaging.data
+                ? "Didn't load"
+                : troubled.length
                 ? `${troubled.length} provider${troubled.length === 1 ? '' : 's'} failing`
                 : channels.length
                   ? `Through ${channels.map((c) => (c === 'sms' ? 'SMS' : c === 'whatsapp' ? 'WhatsApp' : c)).join(', ')}`
@@ -700,9 +718,9 @@ export function ProjectHome() {
           <Stat
             to={paths.deploys(slug)}
             label="Deploys"
-            value={mine.deploys.length >= DEPLOYS_LISTED ? `${DEPLOYS_LISTED}+` : mine.deploys.length}
-            unit={mine.deploys.length === 1 ? 'deploy' : 'deploys'}
-            foot={failedTargets.length ? `Last one of ${failedTargets.map((d) => d!.target).join(', ')} failed` : lastProd ? `Last ${formatAgo(lastProd.ready_at ?? lastProd.created_at)}` : mine.repo ? 'Waiting for a push' : 'No repository linked'}
+            value={!deploys.data ? '—' : mine.deploys.length >= DEPLOYS_LISTED ? `${DEPLOYS_LISTED}+` : mine.deploys.length}
+            unit={!deploys.data ? undefined : mine.deploys.length === 1 ? 'deploy' : 'deploys'}
+            foot={!deploys.data ? "Didn't load" : failedTargets.length ? `Last one of ${failedTargets.map((d) => d!.target).join(', ')} failed` : lastProd ? `Last ${formatAgo(lastProd.ready_at ?? lastProd.created_at)}` : mine.repo ? 'Waiting for a push' : 'No repository linked'}
             footTone={failedTargets.length ? 'danger' : 'muted'}
           />
         </Stats>
@@ -712,7 +730,7 @@ export function ProjectHome() {
 
         {total ? <FleetStrip slug={slug} devices={mine.devices} /> : null}
 
-        {fresh ? null : (
+        {fresh || looking || (missing.length && !happenings.length) ? null : (
         <section aria-labelledby="ph-happening" className="flex flex-col">
           <div className="flex items-center justify-between pb-1.5">
             <h2 id="ph-happening" className="m-0 text-[14px] font-medium text-heading">
@@ -754,8 +772,14 @@ export function ProjectHome() {
           <span className="mb-1.5 text-[12px] font-medium text-faint">Properties</span>
           <Prop label="Status">
             <span className="flex items-center gap-2">
-              <span aria-hidden="true" className={cn('size-[7px] shrink-0 rounded-full', alertGroups.length || failedTargets.length ? 'bg-destructive' : pending.length || offline.length ? 'bg-warning' : 'bg-success')} />
-              {alertGroups.length || failedTargets.length ? 'Needs attention' : pending.length || offline.length ? 'Waiting on you' : 'Healthy'}
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-[7px] shrink-0 rounded-full',
+                  alertGroups.length || failedTargets.length ? 'bg-destructive' : pending.length || offline.length ? 'bg-warning' : looking || missing.length ? 'bg-faint' : 'bg-success',
+                )}
+              />
+              {alertGroups.length || failedTargets.length ? 'Needs attention' : pending.length || offline.length ? 'Waiting on you' : looking ? 'Checking' : missing.length ? 'Not known' : 'Healthy'}
             </span>
           </Prop>
           <Prop label="Environment">{envName(project?.environment ?? 'production')}</Prop>
@@ -776,6 +800,8 @@ export function ProjectHome() {
           <Prop label="Repository">
             {mine.repo ? (
               <span className="font-mono text-[12.5px]">{mine.repo.repository}</span>
+            ) : !repos.data ? (
+              <span className="text-muted-foreground">—</span>
             ) : (
               <Link to={paths.projectSettings(slug)} className="text-muted-foreground no-underline hover:text-ink">
                 Link one

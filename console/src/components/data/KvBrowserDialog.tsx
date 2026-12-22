@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -106,8 +107,8 @@ export function KvBrowserDialog({ slug, start = '', onOpenChange }: { slug: stri
         />
         <div className="grid min-h-72 grid-cols-1 gap-3 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
           <ScrollArea className="rounded-md border border-border [&>[data-slot=scroll-area-viewport]]:max-h-80">
-            {keys.error ? (
-              <p className="m-0 p-3 text-destructive">{errorMessage(keys.error)}</p>
+            {keys.isLoadingError ? (
+              <LoadError error={keys.error} what="the keys" />
             ) : keys.isPending ? (
               <p className="m-0 p-3 text-muted-foreground">Loading keys…</p>
             ) : list.length === 0 ? (

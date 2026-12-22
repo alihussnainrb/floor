@@ -1,22 +1,28 @@
-import { BoxIcon, GitBranchIcon, VariableIcon } from 'lucide-react'
+import { BoxIcon, GitBranchIcon, RocketIcon, VariableIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
+import { GithubMark } from '@/components/brand/GithubMark'
 import { envLabel, hostOf, prUrl, shortSha, StatusBadge } from '@/components/deploys/shared'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { SearchInput } from '@/components/ui/search-input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ShowMore, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { SkeletonRows } from '@/components/ui/skeleton'
-import { type Deployment, errorMessage } from '@/lib/api'
+import { type Deployment } from '@/lib/api'
 import { paths } from '@/lib/paths'
-import { useDeployments } from '@/lib/queries'
+import { useDeployments, useRepos } from '@/lib/queries'
 import { useProjectSlug, useScopedProject } from '@/lib/scope'
 import { cn, formatAgo, initials } from '@/lib/utils'
 
+
+/** Rows shown at first, and added by each press. */
+const PAGE = 20
 
 /** Each target's production state: what serves now, and whether the newest attempt failed. */
 function liveTargets(all: Deployment[]) {
@@ -104,8 +110,10 @@ export function DeploysList() {
   const scoped = useProjectSlug()
   const navigate = useNavigate()
   const deployments = useDeployments(true, scoped)
+  const repo = useRepos(!!scoped, scoped).data?.find((r) => r.project === scoped)
   const [query, setQuery] = useState('')
   const [which, setWhich] = useState('all')
+  const [limit, setLimit] = useState(PAGE)
   const all = (deployments.data ?? []).filter((d) => !scoped || d.project === scoped)
   const live = liveTargets(all).filter((t) => t.live || t.failed)
   const month = new Date().toISOString().slice(0, 7)
@@ -164,100 +172,118 @@ export function DeploysList() {
         </section>
       ) : null}
 
-      <Card aria-label="Deployments" className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
-          <SearchInput aria-label="Search deploys" placeholder="Commit, message or target" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <ToggleGroup type="single" variant="segment" size="sm" aria-label="Which deploys" value={which} onValueChange={(v) => v && setWhich(v)}>
-            <ToggleGroupItem value="all">All</ToggleGroupItem>
-            <ToggleGroupItem value="production">{environment === 'production' ? 'Production' : envLabel({ environment: 'production' } as Deployment, environment)}</ToggleGroupItem>
-            <ToggleGroupItem value="preview">Previews</ToggleGroupItem>
-          </ToggleGroup>
-        </div>
-        {deployments.error ? (
-          <p className="m-0 p-5 text-destructive">{errorMessage(deployments.error)}</p>
-        ) : deployments.isPending ? (
-          <SkeletonRows />
-        ) : rows.length === 0 ? (
-          <p className="m-0 p-5 text-[14px] text-subtle">
-            {all.length === 0 ? (
-              <>
-                No deployments yet.{' '}
-                {scoped ? <Link to={paths.projectSettings(scoped)}>Link a repo</Link> : 'Link a repo'} and let its
-                GitHub Actions run{' '}
-                <span className="font-mono">floor deploy</span>, or run it yourself.
-              </>
-            ) : (
-              'No deploys match.'
-            )}
-          </p>
-        ) : (
-          <Table stackBelow={960} className="text-[14px]">
-            <TableHeader>
-              <tr>
-                <TableHead>Target</TableHead>
-                <TableHead>Commit</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Where</TableHead>
-                <TableHead className="text-right">When</TableHead>
-              </tr>
-            </TableHeader>
-            <TableBody>
-              {rows.map((d) => {
-                const pr = prUrl(d)
-                return (
-                  <TableRow
-                    key={d.id}
-                    className={cn('cursor-pointer hover:bg-inner', (d.status === 'pending' || d.status === 'deploying') && 'bg-inner')}
-                    onClick={(e) => {
-                      if ((e.target as HTMLElement).closest('a')) return
-                      navigate(paths.deploy(d.project, d.id))
-                    }}
-                  >
-                    <TableCell className="py-3">
-                      <Link to={paths.deploy(d.project, d.id)} className="font-mono font-medium text-heading no-underline">
-                        {d.target}
-                      </Link>
-                      <div className="text-muted-foreground">
-                        {d.environment === 'production' ? (
-                          envLabel(d, environment)
-                        ) : pr ? (
-                          <a href={pr} target="_blank" rel="noreferrer" className="text-info no-underline hover:underline">
-                            Preview #{d.pr}
-                          </a>
-                        ) : (
-                          envLabel(d, environment)
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <span className="flex items-center gap-2">
-                        {d.author ? (
-                          <span
-                            aria-hidden="true"
-                            title={d.author}
-                            className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-muted text-[9px] font-medium text-subtle"
-                          >
-                            {initials(d.author)}
+      {deployments.isSuccess && all.length === 0 ? (
+        <EmptyState
+          icon={RocketIcon}
+          title="Nothing deployed yet"
+          action={
+            scoped && !repo ? (
+              <Button asChild>
+                <Link to={paths.projectSettings(scoped)} className="no-underline">
+                  <GithubMark className="fill-current" />
+                  Link a repository
+                </Link>
+              </Button>
+            ) : null
+          }
+        >
+          {repo ? (
+            <>
+              Push to <span className="font-mono text-[13px]">{repo.production_branch}</span> in {repo.repository} and it builds and goes live here.
+            </>
+          ) : (
+            'Each push to the branch you pick builds your backend, sites and apps, and puts them live.'
+          )}{' '}
+          Or run <span className="font-mono text-[13px]">floor deploy</span> yourself.
+        </EmptyState>
+      ) : (
+        <Card aria-label="Deployments" className="overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
+            <SearchInput aria-label="Search deploys" placeholder="Commit, message or target" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <ToggleGroup type="single" variant="segment" size="sm" aria-label="Which deploys" value={which} onValueChange={(v) => v && setWhich(v)}>
+              <ToggleGroupItem value="all">All</ToggleGroupItem>
+              <ToggleGroupItem value="production">{environment === 'production' ? 'Production' : envLabel({ environment: 'production' } as Deployment, environment)}</ToggleGroupItem>
+              <ToggleGroupItem value="preview">Previews</ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+          {deployments.isLoadingError ? (
+            <LoadError error={deployments.error} what="the deploys" />
+          ) : deployments.isPending ? (
+            <SkeletonRows />
+          ) : rows.length === 0 ? (
+            <p className="m-0 p-5 text-[14px] text-subtle">No deploys match.</p>
+          ) : (
+            <>
+              <Table stackBelow={960} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <tr>
+                    <TableHead>Target</TableHead>
+                    <TableHead>Commit</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Where</TableHead>
+                    <TableHead className="text-right">When</TableHead>
+                  </tr>
+                </TableHeader>
+                <TableBody>
+                  {rows.slice(0, limit).map((d) => {
+                    const pr = prUrl(d)
+                    return (
+                      <TableRow
+                        key={d.id}
+                        className={cn('cursor-pointer hover:bg-inner', (d.status === 'pending' || d.status === 'deploying') && 'bg-inner')}
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest('a')) return
+                          navigate(paths.deploy(d.project, d.id))
+                        }}
+                      >
+                        <TableCell className="py-3 stacked:flex! stacked:items-baseline stacked:gap-2">
+                          <Link to={paths.deploy(d.project, d.id)} className="font-mono font-medium text-heading no-underline">
+                            {d.target}
+                          </Link>
+                          <div className="text-muted-foreground">
+                            {d.environment === 'production' ? (
+                              envLabel(d, environment)
+                            ) : pr ? (
+                              <a href={pr} target="_blank" rel="noreferrer" className="text-info no-underline hover:underline">
+                                Preview #{d.pr}
+                              </a>
+                            ) : (
+                              envLabel(d, environment)
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell data-line className="stacked:flex! stacked:gap-2">
+                          <span className="flex items-center gap-2">
+                            {d.author ? (
+                              <span
+                                aria-hidden="true"
+                                title={d.author}
+                                className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-muted text-[9px] font-medium text-subtle"
+                              >
+                                {initials(d.author)}
+                              </span>
+                            ) : null}
+                            <span className="font-mono text-heading">{shortSha(d.commit) || '—'}</span>
                           </span>
-                        ) : null}
-                        <span className="font-mono text-heading">{shortSha(d.commit) || '—'}</span>
-                      </span>
-                      <div className="line-clamp-1 text-muted-foreground">{d.message || 'No message'}</div>
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge d={d} />
-                    </TableCell>
-                    <TableCell>
-                      <Where d={d} all={all} />
-                    </TableCell>
-                    <TableCell className="text-right text-muted-foreground tabular-nums">{formatAgo(d.created_at, true)}</TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
+                          <div className="line-clamp-1 text-muted-foreground">{d.message || 'No message'}</div>
+                        </TableCell>
+                        <TableCell data-top>
+                          <StatusBadge d={d} />
+                        </TableCell>
+                        <TableCell>
+                          <Where d={d} all={all} />
+                        </TableCell>
+                        <TableCell className="text-right text-muted-foreground tabular-nums">{formatAgo(d.created_at, true)}</TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+              <ShowMore shown={Math.min(limit, rows.length)} total={rows.length} step={PAGE} onMore={() => setLimit(limit + PAGE)} />
+            </>
+          )}
+        </Card>
+      )}
     </>
   )
 }

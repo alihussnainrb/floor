@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { projectColor } from '@/components/ProjectAvatar'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { SearchInput } from '@/components/ui/search-input'
@@ -174,8 +175,8 @@ export function AuditTab() {
       </form>
 
       <Card aria-label="Audit log" className="overflow-hidden">
-        {audit.error ? (
-          <p className="m-0 p-5 text-destructive">{errorMessage(audit.error)}</p>
+        {audit.isLoadingError ? (
+          <LoadError error={audit.error} what="the audit log" />
         ) : audit.isPending ? (
           <SkeletonRows />
         ) : rows.length === 0 ? (

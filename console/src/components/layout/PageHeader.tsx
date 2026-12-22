@@ -26,7 +26,7 @@ export function PageHeader({
         {leading ? <span className="flex shrink-0 @max-[600px]/pane:hidden">{leading}</span> : null}
         <div className="min-w-0">
           <h1 className={cn('m-0 text-[24px] font-semibold tracking-[-0.022em] break-words text-heading', repeated && 'sr-only')}>{title}</h1>
-          {description ? <div className={cn('text-[14px] text-muted-foreground', !repeated && 'mt-1.5')}>{description}</div> : null}
+          {description ? <div className={cn('text-[14px] text-pretty text-muted-foreground', !repeated && 'mt-1.5')}>{description}</div> : null}
         </div>
       </div>
       {actions ? <div className="flex shrink-0 flex-wrap gap-2">{actions}</div> : null}

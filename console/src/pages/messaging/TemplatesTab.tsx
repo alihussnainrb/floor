@@ -1,4 +1,4 @@
-import { BellIcon, EllipsisIcon, MailIcon, MessageCircleIcon, PlusIcon, SmartphoneIcon, XIcon } from 'lucide-react'
+import { BellIcon, EllipsisIcon, LayoutTemplateIcon, MailIcon, MessageCircleIcon, PlusIcon, SmartphoneIcon, XIcon } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useEffect, useState } from 'react'
 import { useUnsavedChanges } from '@/lib/unsaved'
@@ -7,6 +7,8 @@ import type * as React from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { MessagingHeader } from '@/components/messaging/shared'
 import { DetailState } from '@/components/layout/DetailState'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
@@ -31,6 +33,7 @@ import {
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
+import { SkeletonRows } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
   type Channel,
@@ -786,26 +789,35 @@ export function TemplatesTab() {
           </>
         }
         actions={
-          <Button onClick={openCreate}>
-            <PlusIcon className="size-4" />
-            New template
-          </Button>
+          templates.isSuccess && all.length === 0 ? null : (
+            <Button onClick={openCreate}>
+              <PlusIcon className="size-4" />
+              New template
+            </Button>
+          )
         }
       />
-      {templates.error ? <Alert tone="danger">{errorMessage(templates.error)}</Alert> : null}
       <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
-          {templates.isSuccess && all.length === 0 ? (
-            <Card className="flex flex-col items-start gap-3 px-6 py-8">
-              <h2 className="m-0 text-base font-medium">No templates yet</h2>
-              <p className="m-0 max-w-[560px] text-subtle">
-                A template keeps a message&apos;s wording in Floor, in English and Urdu, so your backend only sends its name and the values.
-              </p>
-              <Button onClick={openCreate}>
-                <PlusIcon className="size-4" />
-                New template
-              </Button>
+          {templates.isPending ? (
+            <Card className="gap-0 overflow-hidden p-0">
+              <SkeletonRows rows={6} />
             </Card>
+          ) : templates.isLoadingError ? (
+            <LoadErrorCard error={templates.error} what="the templates" />
+          ) : all.length === 0 ? (
+            <EmptyState
+              icon={LayoutTemplateIcon}
+              title="No templates yet"
+              action={
+                <Button onClick={openCreate}>
+                  <PlusIcon className="size-4" />
+                  New template
+                </Button>
+              }
+            >
+              A template keeps a message&apos;s wording in Floor, in English and Urdu, so your backend only sends its name and the values.
+            </EmptyState>
           ) : all.length ? (
             <Card className="gap-0 overflow-hidden p-0">
               <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-3">

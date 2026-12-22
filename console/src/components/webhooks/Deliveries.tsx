@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 
 import { useConfirm } from '@/components/Confirm'
+import { LoadError } from '@/components/layout/LoadError'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -179,8 +180,8 @@ export function Deliveries({ slug, endpoints, only }: { slug: string; endpoints:
         </ToggleGroup>
       </div>
 
-      {deliveries.error ? (
-        <p className="m-0 px-4 py-5 text-destructive">{errorMessage(deliveries.error)}</p>
+      {deliveries.isLoadingError ? (
+        <LoadError error={deliveries.error} what="the deliveries" />
       ) : deliveries.isPending ? (
         <SkeletonRows rows={6} />
       ) : list.length === 0 ? (

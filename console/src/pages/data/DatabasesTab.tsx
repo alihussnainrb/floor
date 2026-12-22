@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { siPostgresql } from 'simple-icons'
-import { CodeIcon, EllipsisIcon, PlugIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { CodeIcon, DatabaseIcon, EllipsisIcon, PlugIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { useState } from 'react'
 import type * as React from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -13,6 +13,8 @@ import { CreateDatabaseDialog, EditDatabaseDialog } from '@/components/data/Data
 import { IngestCard } from '@/components/data/IngestCard'
 import { KvBrowserDialog } from '@/components/data/KvBrowserDialog'
 import { projectColor } from '@/components/ProjectAvatar'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError, LoadErrorCard } from '@/components/layout/LoadError'
 import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -33,7 +35,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { api, type Connection, type Database, errorMessage } from '@/lib/api'
+import { api, type Connection, type Database } from '@/lib/api'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Skeleton, SkeletonRows } from '@/components/ui/skeleton'
 import { Stat, Stats } from '@/components/ui/stats'
@@ -109,8 +111,8 @@ function DatabasesCard({ onShow, onAsk }: { onShow: (s: Shown) => void; onAsk: (
           ) : null}
         </div>
       </CardHeader>
-      {server.error ? (
-        <p className="m-0 px-4 pb-5 text-destructive">{errorMessage(server.error)}</p>
+      {server.isLoadingError ? (
+        <LoadError error={server.error} what="the databases" />
       ) : !s ? (
         <SkeletonRows />
       ) : (
@@ -264,8 +266,8 @@ function KvCard({ slug }: { slug: string }) {
           </Button>
         ) : null}
       </CardHeader>
-      {prefixes.error ? (
-        <p className="m-0 px-4 py-4 text-destructive">{errorMessage(prefixes.error)}</p>
+      {prefixes.isLoadingError ? (
+        <LoadError error={prefixes.error} what="the keys" />
       ) : prefixes.isPending ? (
         <SkeletonRows rows={3} />
       ) : list.length === 0 ? (
@@ -434,17 +436,21 @@ export function DatabasesTab() {
 
         {db.isPending ? (
           <Skeleton className="h-24 rounded-xl" />
+        ) : db.isLoadingError ? (
+          <LoadErrorCard error={db.error} what="the database" />
         ) : !d ? (
-          <Card className="items-start gap-3 p-6">
-            <h2 className="m-0 text-[17px] font-medium text-heading">No database yet</h2>
-            <p className="m-0 max-w-[600px] text-muted-foreground">
-              Create one when the product is ready to move to Floor. Your backend gets it as <span className="font-mono text-[13px]">DATABASE_URL</span> on its next deploy.
-            </p>
-            <Button onClick={() => setCreating(true)} disabled={!server.data?.reachable}>
-              <PlusIcon aria-hidden="true" />
-              Create database
-            </Button>
-          </Card>
+          <EmptyState
+            icon={DatabaseIcon}
+            title="No database yet"
+            action={
+              <Button onClick={() => setCreating(true)} disabled={!server.data?.reachable}>
+                <PlusIcon aria-hidden="true" />
+                Create database
+              </Button>
+            }
+          >
+            Create one when the product is ready to move to Floor. Your backend gets it as <span className="font-mono text-[13px]">DATABASE_URL</span> on its next deploy.
+          </EmptyState>
         ) : (
           <>
             {d.present === false ? <Alert tone="danger">Floor has a record of this database but it's gone from the server.</Alert> : null}
@@ -472,8 +478,8 @@ export function DatabasesTab() {
               </CardHeader>
               {schema.isPending ? (
                 <SkeletonRows rows={5} />
-              ) : schema.error ? (
-                <p className="m-0 px-4 py-4 text-destructive">{errorMessage(schema.error)}</p>
+              ) : schema.isLoadingError ? (
+                <LoadError error={schema.error} what="the tables" />
               ) : tables.length === 0 ? (
                 <p className="m-0 px-4 py-4 text-subtle">No tables yet. Your backend's migrations make them, or start one in the SQL editor.</p>
               ) : (
@@ -574,6 +580,10 @@ export function DatabasesTab() {
                 Gets <span className="font-mono text-[13px]">FLOOR_CACHE_URL</span>
               </RailRow>
             </dl>
+          ) : cache.isPending ? (
+            <Skeleton className="my-2 h-3 w-40" />
+          ) : cache.isLoadingError ? (
+            <p className="m-0 text-muted-foreground">Couldn&apos;t load it.</p>
           ) : (
             <>
               <p className="m-0 text-muted-foreground">A Valkey of its own, for what can be lost: sessions, counters, rendered pages.</p>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type * as React from 'react'
 
+import { LoadError } from '@/components/layout/LoadError'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -126,8 +127,8 @@ export function ConfigCard({ device }: { device: Device }) {
           </Button>
         ) : null}
       </CardHeader>
-      {config.error ? (
-        <CardContent className="text-destructive">{errorMessage(config.error)}</CardContent>
+      {config.isLoadingError ? (
+        <LoadError error={config.error} what="its configuration" />
       ) : !c ? (
         <SkeletonRows rows={3} />
       ) : c.settings.length === 0 ? (
@@ -187,8 +188,8 @@ export function CommandsCard({ device }: { device: Device }) {
       </CardHeader>
       {commands.isPending ? (
         <SkeletonRows rows={3} />
-      ) : commands.error ? (
-        <CardContent className="text-destructive">{errorMessage(commands.error)}</CardContent>
+      ) : commands.isLoadingError ? (
+        <LoadError error={commands.error} what="the commands" />
       ) : list.length === 0 ? (
         <CardContent className="text-[14px] text-subtle">None sent yet. Send command above runs one on the device and shows its answer here.</CardContent>
       ) : (

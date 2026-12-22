@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -132,10 +133,8 @@ export function DeployVariablesCard({ slug }: { slug: string }) {
           Add
         </Button>
       </CardHeader>
-      {vars.error ? (
-        <p className="m-0 px-4 py-4 text-[14px] text-destructive" role="alert">
-          {errorMessage(vars.error)}
-        </p>
+      {vars.isLoadingError ? (
+        <LoadError error={vars.error} what="the variables" />
       ) : vars.isPending ? (
         <SkeletonRows rows={3} />
       ) : list.length === 0 ? (

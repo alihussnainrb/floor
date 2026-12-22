@@ -16,6 +16,7 @@ import { useRef, useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { LifecycleDialog } from '@/components/data/BlobDialogs'
+import { LoadError, LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
@@ -181,8 +182,8 @@ export function ProjectFiles() {
           }
         />
 
-        {store.error ? (
-          <Alert tone="danger">{errorMessage(store.error)}</Alert>
+        {store.isLoadingError ? (
+          <LoadErrorCard error={store.error} what="the files" />
         ) : !s ? (
           <Skeleton className="h-24 rounded-xl" />
         ) : !s.configured ? (
@@ -233,6 +234,10 @@ export function ProjectFiles() {
                 </li>
               ))}
             </ul>
+          ) : store.isPending ? (
+            <Skeleton className="my-1.5 h-3 w-40" />
+          ) : store.isLoadingError ? (
+            <p className="m-0 text-muted-foreground">Couldn&apos;t load them.</p>
           ) : (
             <p className="m-0 text-muted-foreground">No rules, so every file is kept until someone deletes it.</p>
           )}
@@ -255,7 +260,7 @@ export function ProjectFiles() {
         <RailSection title="Counting">
           <p className="m-0 text-muted-foreground">
             Floor counts usage every 15 minutes.{' '}
-            {s?.scanned_at ? `Last count ${formatWhen(s.scanned_at)}.` : "It hasn't counted yet."}
+            {s?.scanned_at ? `Last count ${formatWhen(s.scanned_at)}.` : s ? "It hasn't counted yet." : null}
           </p>
           {canCount && s?.configured ? (
             <Button size="sm" variant="secondary" className="mt-3" disabled={scan.isPending || !s.reachable} onClick={() => scan.mutate()}>
@@ -365,8 +370,8 @@ function Browser({
       {top && folders.length ? <FolderTable folders={folders} keptFor={keptFor} onOpen={(f) => go([f])} /> : null}
       {shown.isPending ? (
         <SkeletonRows rows={6} />
-      ) : shown.error ? (
-        <p className="m-0 px-4 py-4 text-destructive">{errorMessage(shown.error)}</p>
+      ) : shown.isLoadingError ? (
+        <LoadError error={shown.error} what="the files" />
       ) : objects.length === 0 ? (
         top && folders.length ? null : (
           <p className="m-0 px-4 py-4 text-[14px] text-subtle">

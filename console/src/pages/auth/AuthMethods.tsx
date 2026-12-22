@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { Link } from 'react-router'
 
 import { SignInLogo, type SignInBrand } from '@/components/brand/SignInLogos'
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { ProviderLogo } from '@/components/messaging/ProviderLogo'
 import { Badge } from '@/components/ui/badge'
@@ -192,7 +193,7 @@ export function AuthMethods() {
   const sms = (messaging.data?.providers ?? []).filter((p) => p.channel === 'sms' && p.role !== 'off')
   if (loading || !project) return <PageSkeleton />
   const s = d.current
-  if (d.saved.error) return <p className="text-destructive">{errorMessage(d.saved.error)}</p>
+  if (d.saved.isLoadingError) return <LoadErrorPage title="Sign-in methods" error={d.saved.error} what="the sign-in methods" />
   if (!s) return <PageSkeleton />
   const m = s.methods
   const on = methodsOn(s)

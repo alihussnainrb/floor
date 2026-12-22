@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { CheckIcon, PlusIcon, TicketIcon } from 'lucide-react'
+import { CheckIcon, CpuIcon, PlusIcon, TicketIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
@@ -8,6 +8,8 @@ import { AdmitDialog } from '@/pages/devices/Provisioning'
 import { shortFingerprint, site } from '@/components/devices/shared'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { useConfirm } from '@/components/Confirm'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { SearchInput } from '@/components/ui/search-input'
@@ -233,6 +235,7 @@ export function DevicesFleet() {
     setPage(0)
   }
 
+  const none = devices.isSuccess && all.length === pending.length
   const summary = all.length
     ? `${all.length - revoked.length} ${all.length - revoked.length === 1 ? 'device' : 'devices'}: ${[
         `${online.length} online`,
@@ -259,142 +262,150 @@ export function DevicesFleet() {
                 </Link>
               </Button>
             ) : null}
-            <Button onClick={() => setCodesOpen(true)}>
-              <PlusIcon />
-              Add devices
-            </Button>
+            {none && !pending.length ? null : (
+              <Button onClick={() => setCodesOpen(true)}>
+                <PlusIcon />
+                Add devices
+              </Button>
+            )}
           </>
         }
       />
 
       {pending.length ? <ApprovalQueue pending={pending} slug={scoped ?? ''} /> : null}
 
-      <Card aria-label="Fleet" className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
-          <SearchInput aria-label="Search devices" placeholder="ID, site or firmware" value={query} onChange={(e) => filter(() => setQuery(e.target.value))} />
-          <Select
-            pill
-            aria-label="Type"
-            value={kind}
-            onValueChange={(v) => filter(() => setKind(v))}
-            options={[{ value: '', label: 'All types' }, ...kinds.map((k) => ({ value: k, label: k }))]}
-          />
-          <Select
-            pill
-            aria-label="Status"
-            value={status}
-            onValueChange={(v) => filter(() => setStatus(v))}
-            options={[
-              { value: '', label: 'Approved' },
-              { value: 'revoked', label: `Revoked${revoked.length ? ` (${revoked.length})` : ''}` },
-            ]}
-          />
-          <ToggleGroup
-            type="single"
-            variant="segment"
-            size="sm"
-            aria-label="Online or offline"
-            className="sm:ml-auto"
-            value={presence}
-            onValueChange={(v) => v && filter(() => setPresence(v))}
-          >
-            <ToggleGroupItem value="all">All {active.length}</ToggleGroupItem>
-            <ToggleGroupItem value="online">Online {online.length}</ToggleGroupItem>
-            <ToggleGroupItem value="offline">Offline {offline.length}</ToggleGroupItem>
-          </ToggleGroup>
-        </div>
-        {devices.error ? (
-          <p className="m-0 px-4 py-4 text-destructive">{errorMessage(devices.error)}</p>
-        ) : devices.isPending ? (
-          <SkeletonRows />
-        ) : all.length === 0 ? (
-          <div className="flex flex-col items-start gap-3 px-4 py-5">
-            <p className="m-0 max-w-[620px] text-subtle">
-              No devices yet. A device appears here when it asks to join. Make claim codes to let yours in by
-              themselves, or try a simulated one with <span className="font-mono">floor devices simulate {scoped ?? '<project>'}</span>.
-            </p>
-            <Button size="sm" variant="secondary" onClick={() => setCodesOpen(true)}>
+      {none ? (
+        <EmptyState
+          icon={CpuIcon}
+          title={pending.length ? 'No devices let in yet' : 'No devices yet'}
+          action={
+            <Button variant={pending.length ? 'secondary' : 'primary'} onClick={() => setCodesOpen(true)}>
+              <TicketIcon />
               Make claim codes
             </Button>
+          }
+        >
+          A device appears here when it asks to join. Make claim codes to let yours in by themselves, or try a pretend one with{' '}
+          <span className="font-mono text-[13px]">floor devices simulate {scoped ?? '<project>'}</span>.
+        </EmptyState>
+      ) : (
+        <Card aria-label="Fleet" className="overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
+            <SearchInput aria-label="Search devices" placeholder="ID, site or firmware" value={query} onChange={(e) => filter(() => setQuery(e.target.value))} />
+            <Select
+              pill
+              aria-label="Type"
+              value={kind}
+              onValueChange={(v) => filter(() => setKind(v))}
+              options={[{ value: '', label: 'All types' }, ...kinds.map((k) => ({ value: k, label: k }))]}
+            />
+            <Select
+              pill
+              aria-label="Status"
+              value={status}
+              onValueChange={(v) => filter(() => setStatus(v))}
+              options={[
+                { value: '', label: 'Approved' },
+                { value: 'revoked', label: `Revoked${revoked.length ? ` (${revoked.length})` : ''}` },
+              ]}
+            />
+            <ToggleGroup
+              type="single"
+              variant="segment"
+              size="sm"
+              aria-label="Online or offline"
+              className="sm:ml-auto"
+              value={presence}
+              onValueChange={(v) => v && filter(() => setPresence(v))}
+            >
+              <ToggleGroupItem value="all">All {devices.data ? active.length : ''}</ToggleGroupItem>
+              <ToggleGroupItem value="online">Online {devices.data ? online.length : ''}</ToggleGroupItem>
+              <ToggleGroupItem value="offline">Offline {devices.data ? offline.length : ''}</ToggleGroupItem>
+            </ToggleGroup>
           </div>
-        ) : rows.length === 0 ? (
-          <p className="m-0 px-4 py-4 text-subtle">No devices match these filters.</p>
-        ) : (
-          <>
-            <Table stackBelow={640} stack="lines" className="text-[14px]">
-              <TableHeader>
-                <tr>
-                  <TableHead>Device</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Site</TableHead>
-                  <TableHead>Firmware</TableHead>
-                  <TableHead className="text-right">Last seen</TableHead>
-                </tr>
-              </TableHeader>
-              <TableBody>
-                {shown.map((d) => {
-                  const gone = d.status === 'active' && !d.online
-                  return (
-                    <TableRow
-                      key={d.id}
-                      className="cursor-pointer hover:bg-inner"
-                      onClick={(e) => {
-                        if ((e.target as HTMLElement).closest('a')) return
-                        navigate(paths.device(d.project, d.id))
-                      }}
-                    >
-                      <TableCell>
-                        <span className="flex items-center gap-2.5">
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'size-2 shrink-0 rounded-full',
-                              d.status === 'revoked' ? 'bg-faint/50' : d.online ? 'bg-success' : 'border-[1.5px] border-faint',
-                            )}
-                          />
-                          <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline">
-                            {d.hardware_id}
-                          </Link>
-                          <span className="sr-only">{d.status === 'revoked' ? 'revoked' : d.online ? 'online' : 'offline'}</span>
-                          {d.name && d.name !== d.hardware_id ? <span className="truncate text-muted-foreground">{d.name}</span> : null}
-                        </span>
-                      </TableCell>
-                      <TableCell className="font-mono text-[13px] text-subtle">{d.kind || '—'}</TableCell>
-                      <TableCell>{site(d) ?? <span className="text-faint">—</span>}</TableCell>
-                      <TableCell>
-                        {d.firmware_version ? (
-                          <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[12.5px] text-subtle">{d.firmware_version}</span>
-                        ) : (
-                          <span className="text-faint">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className={cn('text-right tabular-nums', gone && d.last_seen_at ? 'text-destructive' : 'text-muted-foreground')}>
-                        {d.status === 'revoked' ? 'Revoked' : d.last_seen_at ? formatAgo(d.last_seen_at) : d.online ? 'now' : 'Never'}
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
-              <span className="text-[13px] text-muted-foreground">
-                {shown.length === rows.length ? rows.length : `${at * PAGE + 1}-${at * PAGE + shown.length} of ${rows.length}`}{' '}
-                {status === 'revoked' ? 'revoked ' : ''}{rows.length === 1 ? 'device' : 'devices'}{offline.length && presence === 'all' && !status ? ', offline first' : ''}
-              </span>
-              {pages > 1 ? (
-                <span className="flex gap-2">
-                  <Button size="sm" variant="secondary" disabled={at === 0} onClick={() => setPage(at - 1)}>
-                    Previous
-                  </Button>
-                  <Button size="sm" variant="secondary" disabled={at >= pages - 1} onClick={() => setPage(at + 1)}>
-                    Next
-                  </Button>
+          {devices.isLoadingError ? (
+            <LoadError error={devices.error} what="the devices" />
+          ) : devices.isPending ? (
+            <SkeletonRows />
+          ) : rows.length === 0 ? (
+            <p className="m-0 px-4 py-4 text-subtle">No devices match these filters.</p>
+          ) : (
+            <>
+              <Table stackBelow={640} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <tr>
+                    <TableHead>Device</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Site</TableHead>
+                    <TableHead>Firmware</TableHead>
+                    <TableHead className="text-right">Last seen</TableHead>
+                  </tr>
+                </TableHeader>
+                <TableBody>
+                  {shown.map((d) => {
+                    const gone = d.status === 'active' && !d.online
+                    return (
+                      <TableRow
+                        key={d.id}
+                        className="cursor-pointer hover:bg-inner"
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest('a')) return
+                          navigate(paths.device(d.project, d.id))
+                        }}
+                      >
+                        <TableCell>
+                          <span className="flex items-center gap-2.5">
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                'size-2 shrink-0 rounded-full',
+                                d.status === 'revoked' ? 'bg-faint/50' : d.online ? 'bg-success' : 'border-[1.5px] border-faint',
+                              )}
+                            />
+                            <Link to={paths.device(d.project, d.id)} className="font-mono text-heading no-underline">
+                              {d.hardware_id}
+                            </Link>
+                            <span className="sr-only">{d.status === 'revoked' ? 'revoked' : d.online ? 'online' : 'offline'}</span>
+                            {d.name && d.name !== d.hardware_id ? <span className="truncate text-muted-foreground">{d.name}</span> : null}
+                          </span>
+                        </TableCell>
+                        <TableCell className="font-mono text-[13px] text-subtle">{d.kind || '—'}</TableCell>
+                        <TableCell>{site(d) ?? <span className="text-faint">—</span>}</TableCell>
+                        <TableCell>
+                          {d.firmware_version ? (
+                            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[12.5px] text-subtle">{d.firmware_version}</span>
+                          ) : (
+                            <span className="text-faint">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className={cn('text-right tabular-nums', gone && d.last_seen_at ? 'text-destructive' : 'text-muted-foreground')}>
+                          {d.status === 'revoked' ? 'Revoked' : d.last_seen_at ? formatAgo(d.last_seen_at) : d.online ? 'now' : 'Never'}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
+                <span className="text-[13px] text-muted-foreground">
+                  {shown.length === rows.length ? rows.length : `${at * PAGE + 1}-${at * PAGE + shown.length} of ${rows.length}`}{' '}
+                  {status === 'revoked' ? 'revoked ' : ''}{rows.length === 1 ? 'device' : 'devices'}{offline.length && presence === 'all' && !status ? ', offline first' : ''}
                 </span>
-              ) : null}
-            </div>
-          </>
-        )}
-      </Card>
+                {pages > 1 ? (
+                  <span className="flex gap-2">
+                    <Button size="sm" variant="secondary" disabled={at === 0} onClick={() => setPage(at - 1)}>
+                      Previous
+                    </Button>
+                    <Button size="sm" variant="secondary" disabled={at >= pages - 1} onClick={() => setPage(at + 1)}>
+                      Next
+                    </Button>
+                  </span>
+                ) : null}
+              </div>
+            </>
+          )}
+        </Card>
+      )}
       <ClaimCodesDialog open={codesOpen} onOpenChange={setCodesOpen} />
     </>
   )

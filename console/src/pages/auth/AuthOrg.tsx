@@ -6,6 +6,7 @@ import { useNavigate, useParams } from 'react-router'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CopyBlock } from '@/components/CopyBlock'
 import { DetailState } from '@/components/layout/DetailState'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Badge } from '@/components/ui/badge'
@@ -321,10 +322,8 @@ function Members({ slug, org }: { slug: string; org: Org }) {
           options={[{ value: '', label: 'Every role' }, ...roleOptions(roles.data?.roles)]}
         />
       </div>
-      {members.error ? (
-        <CardContent>
-          <p className="m-0 text-destructive">{errorMessage(members.error)}</p>
-        </CardContent>
+      {members.isLoadingError ? (
+        <LoadError error={members.error} what="the members" />
       ) : members.isPending ? (
         <SkeletonRows rows={8} />
       ) : shown.length === 0 ? (

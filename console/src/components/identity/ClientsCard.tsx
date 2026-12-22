@@ -3,6 +3,7 @@ import type * as React from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SecretOnce } from '@/components/SecretOnce'
+import { LoadError } from '@/components/layout/LoadError'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -16,6 +17,7 @@ import {
 } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import { type ClientKind, errorMessage, type OidcClient } from '@/lib/api'
 import { useClients, useCreateClient, useDeleteClient, useRotateClientSecret } from '@/lib/queries'
 
@@ -219,9 +221,11 @@ export function ClientsCard({ slug, host }: { slug: string; host: string | undef
         </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
-        {clients.error ? (
-          <p className="m-0 text-destructive">{errorMessage(clients.error)}</p>
-        ) : list.length === 0 && !clients.isPending ? (
+        {clients.isLoadingError ? (
+          <LoadError error={clients.error} what="the sign-in clients" className="px-0 py-1" />
+        ) : clients.isPending ? (
+          <Skeleton className="h-4 w-60 max-w-full" />
+        ) : list.length === 0 ? (
           <p className="m-0 text-[14px] text-muted-foreground">
             None yet. Add your product&apos;s dashboard here, and people sign in to it with their Floor accounts (OpenID Connect).
           </p>

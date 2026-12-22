@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { site } from '@/components/devices/shared'
+import { LoadError, LoadErrorCard } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Alert as Banner } from '@/components/ui/alert'
@@ -14,7 +15,7 @@ import { SkeletonRows } from '@/components/ui/skeleton'
 import { Stat, Stats } from '@/components/ui/stats'
 import { ShowAll, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type AlertGroup, alertText, groupAlerts, OFFLINE_RULE } from '@/lib/alerts'
-import { type Alert, api, type Device, errorMessage } from '@/lib/api'
+import { type Alert, api, type Device } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import { useAlertAction, useAlerts, useDevices, useWebhooks } from '@/lib/queries'
 import { cn, formatDuration, formatTime, listed, secondsSince, together, whenIn } from '@/lib/utils'
@@ -152,6 +153,8 @@ function RulesCard({ slug, floors }: { slug: string; floors: { id: string; name:
       </div>
       {q.isPending ? (
         <SkeletonRows rows={3} />
+      ) : q.isLoadingError ? (
+        <LoadError error={q.error} what="the rules" />
       ) : (
         <Table stack="lines" className="text-[14px]">
           <TableHeader>
@@ -235,7 +238,7 @@ export function ProjectAlerts({ slug }: { slug: string }) {
     <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
         {header}
-        {alerts.error ? <Banner tone="danger">{errorMessage(alerts.error)}</Banner> : null}
+        {alerts.isLoadingError ? <LoadErrorCard error={alerts.error} what="the alerts" /> : null}
         {o && !o.metrics_ok ? <Banner tone="warning">Floor couldn't read its numbers at the last check, so Floor's own alerts hold still until it can. Your rules still run.</Banner> : null}
 
         {o ? (
@@ -252,7 +255,7 @@ export function ProjectAlerts({ slug }: { slug: string }) {
           </Stats>
         ) : null}
 
-        {alerts.error ? null : (
+        {alerts.isLoadingError ? null : (
           <Card aria-labelledby="pa-firing" className="gap-0 overflow-hidden p-0">
             <div className="border-b border-divider px-4 py-3">
               <h2 id="pa-firing" className="m-0 text-[14px] font-medium text-heading">
@@ -280,7 +283,7 @@ export function ProjectAlerts({ slug }: { slug: string }) {
         <RailSection title="Who hears about it" link={{ to: paths.webhooks(slug), label: 'Webhooks' }}>
           <dl className="m-0">
             <RailRow label="Webhooks">
-              {hooks.isPending ? '…' : told.length ? `${told.length} get${told.length === 1 ? 's' : ''} alert events` : 'None get alert events'}
+              {hooks.isPending ? '…' : hooks.isLoadingError ? '—' : told.length ? `${told.length} get${told.length === 1 ? 's' : ''} alert events` : 'None get alert events'}
             </RailRow>
             <RailRow label="People">
               <Link to={paths.rules(slug)} className="text-foreground no-underline hover:underline">
@@ -305,7 +308,7 @@ export function ProjectAlerts({ slug }: { slug: string }) {
               ))}
             </ol>
           ) : (
-            <p className="m-0 text-muted-foreground">{alerts.isPending ? 'Looking…' : 'Nothing has cleared in the last week.'}</p>
+            <p className="m-0 text-muted-foreground">{alerts.isPending ? 'Looking…' : alerts.isLoadingError ? '—' : 'Nothing has cleared in the last week.'}</p>
           )}
         </RailSection>
       </aside>

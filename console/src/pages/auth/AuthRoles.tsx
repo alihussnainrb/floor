@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow } from '@/components/layout/Rail'
 import { Button } from '@/components/ui/button'
@@ -342,7 +343,7 @@ export function AuthRoles() {
   const [dropFeature, setDropFeature] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   if (loading || !project) return <PageSkeleton />
-  if (roles.error) return <p className="text-destructive">{errorMessage(roles.error)}</p>
+  if (roles.isLoadingError) return <LoadErrorPage title="Roles and permissions" error={roles.error} what="the roles" />
   if (!roles.data) return <PageSkeleton />
   const r = roles.data
   const noun = nounOf(settings.data?.orgs)

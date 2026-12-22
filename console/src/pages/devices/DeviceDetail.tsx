@@ -12,6 +12,8 @@ import { ConnectionBar, connectionStory, HealthTiles, reportedAgo } from '@/comp
 import { fieldLabel, reading } from '@/components/devices/typeText'
 import { DevicePositionCard } from '@/components/devices/PositionCards'
 import { DeviceStatusBadge, site } from '@/components/devices/shared'
+import { DetailState } from '@/components/layout/DetailState'
+import { LoadError } from '@/components/layout/LoadError'
 import { RailRow } from '@/components/layout/Rail'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -20,7 +22,7 @@ import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
-import { PageSkeleton, Skeleton } from '@/components/ui/skeleton'
+import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, type ConnectSession, type Device, type DeviceUpdate, errorMessage } from '@/lib/api'
 import {
   useApproveDevice,
@@ -55,8 +57,8 @@ function UpdateHistory({ device }: { device: Device }) {
       <h2 id="dd-updates" className="m-0 mb-1.5 text-[12px] font-medium text-faint">
         Update history
       </h2>
-      {updates.error ? (
-        <p className="m-0 text-destructive">{errorMessage(updates.error)}</p>
+      {updates.isLoadingError ? (
+        <p className="m-0 text-muted-foreground">Couldn&apos;t load it.</p>
       ) : updates.isPending ? (
         <Skeleton className="my-2 h-3 w-32" />
       ) : list.length === 0 ? (
@@ -143,8 +145,8 @@ function ConnectionCard({ slug, id }: { slug: string; id: string }) {
         {story ? <Badge tone={story.pct >= 99 ? 'success' : story.pct >= 90 ? 'warning' : 'danger'}>{story.share}</Badge> : null}
       </div>
       <div className="px-4 pt-4 pb-3.5">
-        {history.error ? (
-          <p className="m-0 text-[14px] text-destructive">{errorMessage(history.error)}</p>
+        {history.isLoadingError ? (
+          <LoadError error={history.error} what="the connection history" className="p-0" />
         ) : history.data ? (
           <ConnectionBar history={history.data} />
         ) : (
@@ -324,8 +326,8 @@ function SessionsCard({ device }: { device: Device }) {
         </h2>
         <span className="text-[13.5px] text-muted-foreground">Floor Connect</span>
       </div>
-      {sessions.error ? (
-        <p className="m-0 px-4 py-4 text-[14px] text-destructive">{errorMessage(sessions.error)}</p>
+      {sessions.isLoadingError ? (
+        <LoadError error={sessions.error} what="the sessions" />
       ) : !sessions.data?.length ? (
         <p className="m-0 px-4 py-4 text-[14px] text-subtle">
           {sessions.isPending ? 'Looking…' : (
@@ -380,19 +382,15 @@ export function DeviceDetail() {
       : { index: at + 1, total: list.length, prev: at > 0 ? paths.device(slug, list[at - 1].id) : undefined, next: at < list.length - 1 ? paths.device(slug, list[at + 1].id) : undefined },
   )
 
-  if (device.isPending) return <PageSkeleton />
   // A device from another project isn't one of this project's pages.
   const elsewhere = !!device.data && !!slug && device.data.project !== slug
-  if (device.error || elsewhere) {
-    const notFound = elsewhere || (device.error instanceof ApiError && device.error.status === 404)
+  if (!device.data || elsewhere) {
     return (
-      <div className="flex flex-col items-start gap-3">
-        <h1 className="m-0 text-[28px] font-medium">{notFound ? 'Device not found' : "Couldn't load device"}</h1>
-        <p className="m-0 text-subtle">{notFound ? 'It may have been deleted, or it belongs to another project.' : errorMessage(device.error)}</p>
-        <Button variant="secondary" asChild>
-          <Link to={paths.devices(slug)}>Back to devices</Link>
-        </Button>
-      </div>
+      <DetailState
+        error={elsewhere ? new ApiError(404, 'device_not_found', 'device not found') : device.error}
+        what="device"
+        back={{ to: paths.devices(slug), label: 'Back to devices' }}
+      />
     )
   }
 

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { NewCronDialog, QueueJobsDialog } from '@/components/data/JobDialogs'
 import { projectColor } from '@/components/ProjectAvatar'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -49,8 +50,8 @@ function QueuesCard() {
           Queues
         </h2>
       </div>
-      {queues.error ? (
-        <p className="m-0 px-4 pb-5 text-destructive">{errorMessage(queues.error)}</p>
+      {queues.isLoadingError ? (
+        <LoadError error={queues.error} what="the queues" />
       ) : queues.isPending ? (
         <SkeletonRows />
       ) : list.length === 0 ? (
@@ -163,8 +164,8 @@ function CronCard() {
           {errorMessage(error)}
         </p>
       ) : null}
-      {cron.error ? (
-        <p className="m-0 px-4 pb-5 text-destructive">{errorMessage(cron.error)}</p>
+      {cron.isLoadingError ? (
+        <LoadError error={cron.error} what="the schedules" />
       ) : !data ? (
         <SkeletonRows />
       ) : scoped && entries.length === 0 ? (

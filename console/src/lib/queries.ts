@@ -1353,7 +1353,7 @@ export function useRepos(enabled = true, project?: string) {
 export function useEnvironmentDeploys(slugs: string[]) {
   const repos = useQueries({
     queries: slugs.map((slug) => ({ queryKey: ['deploys', 'repos', slug], queryFn: () => api.repos(slug) })),
-    combine: (rs) => rs.flatMap((r) => r.data ?? []),
+    combine: (rs) => ({ data: rs.flatMap((r) => r.data ?? []), pending: rs.some((r) => r.isPending), error: rs.find((r) => r.isLoadingError)?.error ?? null }),
   })
   const deploys = useQueries({
     queries: slugs.map((slug) => ({
@@ -1361,9 +1361,9 @@ export function useEnvironmentDeploys(slugs: string[]) {
       queryFn: () => api.deployments({ limit: 300, project: slug }),
       refetchInterval: 5_000,
     })),
-    combine: (rs) => rs.flatMap((r) => r.data ?? []),
+    combine: (rs) => ({ data: rs.flatMap((r) => r.data ?? []), pending: rs.some((r) => r.isPending), error: rs.find((r) => r.isLoadingError)?.error ?? null }),
   })
-  return { repos, deploys }
+  return { repos: repos.data, deploys: deploys.data, pending: repos.pending || deploys.pending, error: repos.error ?? deploys.error }
 }
 
 export function useGithubBranches(repo: string, enabled: boolean) {

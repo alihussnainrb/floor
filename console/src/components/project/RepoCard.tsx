@@ -3,6 +3,7 @@ import type * as React from 'react'
 
 import { GithubMark } from '@/components/brand/GithubMark'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadError } from '@/components/layout/LoadError'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -120,10 +121,8 @@ export function RepoCard({ slug }: { slug: string }) {
       </CardHeader>
       {repos.isPending ? (
         <SkeletonRows rows={1} />
-      ) : repos.error ? (
-        <p className="m-0 px-4 py-4 text-[14px] text-destructive" role="alert">
-          {errorMessage(repos.error)}
-        </p>
+      ) : repos.isLoadingError ? (
+        <LoadError error={repos.error} what="the repository" />
       ) : mine.length === 0 ? (
         <p className="m-0 px-4 py-4 text-[14px] text-muted-foreground">
           {superAdmin

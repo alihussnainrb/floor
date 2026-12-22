@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router'
 import { ConnectTool } from '@/components/ai/ConnectTool'
 import { AiToolLogo, aiBrand } from '@/components/brand/AiToolLogos'
 import { useConfirm } from '@/components/Confirm'
+import { LoadError } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Badge } from '@/components/ui/badge'
@@ -137,10 +138,8 @@ export function AiToolsPage() {
             </CardHeader>
             {list.isPending ? (
               <SkeletonRows rows={3} />
-            ) : list.error ? (
-              <p className="m-0 px-4 py-5 text-[14px] text-destructive" role="alert">
-                {errorMessage(list.error)}
-              </p>
+            ) : list.isLoadingError ? (
+              <LoadError error={list.error} what="the connected tools" />
             ) : tools.length === 0 ? (
               <p className="m-0 px-4 py-5 text-[14px] text-muted-foreground">
                 {everyone ? 'Nobody has connected an AI tool yet.' : 'You haven’t connected an AI tool yet.'} Add Floor to yours below: it opens Floor in your

@@ -84,6 +84,7 @@ import { SignInPage } from '@/pages/settings/SignInTab'
 import { TokensPage } from '@/pages/settings/TokensTab'
 import { WebhookPage } from '@/pages/webhooks/WebhookPage'
 import { Webhooks } from '@/pages/webhooks/Webhooks'
+import { Starting, Unreachable } from '@/pages/Starting'
 import { Welcome } from '@/pages/Welcome'
 
 
@@ -98,9 +99,10 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 function SignedIn({ children }: { children: React.ReactNode }) {
   const me = useMe()
   const location = useLocation()
-  if (me.isPending) return null
+  if (me.isPending) return <Starting />
   // A suspended team's people are refused everything, their own account included.
   if (me.error instanceof ApiError && me.error.status === 403) return <Refused message={me.error.message} />
+  if (!me.data) return <Unreachable error={me.error} retry={me.refetch} busy={me.isFetching} />
   const user = me.data?.kind === 'user' ? me.data.user : null
   if (user && !user.operator && user.customer) {
     // A customer without a team finishes onboarding first; Floor's own pages are its super admins'.
@@ -180,7 +182,7 @@ function HostGate({ children }: { children: React.ReactNode }) {
   const cfg = useConsoleConfig()
   const location = useLocation()
   if (cfg.data) setConsoleConfig(cfg.data)
-  if (!cfg.data) return cfg.isError ? children : null
+  if (!cfg.data) return cfg.isError ? children : <Starting />
   if (onAdminHost()) {
     if (location.pathname === '/') return <Navigate to={paths.admin} replace />
     const account = ['/login', '/welcome', '/onboard', '/cli', paths.tokens, paths.signIn]

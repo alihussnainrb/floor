@@ -2,6 +2,7 @@ import type * as React from 'react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
+import { LoadErrorPage } from '@/components/layout/LoadError'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { RailRow } from '@/components/layout/Rail'
 import { Button } from '@/components/ui/button'
@@ -61,7 +62,7 @@ export function AuthSignups() {
   const stats = useAuthStats(slug)
   const [domains, setDomains] = useState<string | null>(null)
   if (loading || !project) return <PageSkeleton />
-  if (d.saved.error) return <p className="text-destructive">{errorMessage(d.saved.error)}</p>
+  if (d.saved.isLoadingError) return <LoadErrorPage title="Sign-ups and sessions" error={d.saved.error} what="the settings" />
   const s = d.current
   if (!s) return <PageSkeleton />
   const domainText = domains ?? s.signup_domains.join(', ')
