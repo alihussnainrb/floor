@@ -15,6 +15,23 @@ with the framework from F2 on). It connects to floord over the **Floor link**, a
 HTTP to a backend goes through the gateway like any app's. The engine handles everything that
 isn't a request.
 
+## Functions
+
+A project's code can also be functions: an HTTP server that Floor starts when there's something to
+do. [functions.md](functions.md) is what they're promised; `crates/engine/src/functions` is this
+side of it, and works beside the link:
+
+- `manifest` reads what a version declares and refuses what isn't right.
+- `queue` holds a project's events: a lane per handler and device (one at a time, in order), the
+  handlers taking turns, caps on how much waits.
+- `deliver` sends one event, signed, and says what the answer means.
+- `bindings` answers what a function calls, on a Unix socket per instance.
+- `mod` puts them together: retries, jobs, an instance that doesn't start, a new version.
+
+`EngineState::activate_functions` makes a version live, `Functions::status` says how it's doing, and
+the `Instances` trait is who starts instances. A project with both a link backend and functions gets
+each event at both; their schedules and channels are declared together.
+
 ## The Floor link
 
 One connection per running backend: a Unix socket on a server (`unix:/run/floor/link.sock`), or

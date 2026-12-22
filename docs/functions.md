@@ -6,9 +6,10 @@ frameworks implement it (`@usefloor/functions` for TypeScript in [`sdk-functions
 self-hosted floord or another platform can drive the same code. The plan behind it is
 [framework v2](https://claude.ai/artifact/MJJkuMGnLWRoBo6Gmwbj9c); Linear YAR-176.
 
-**Status:** the TypeScript framework implements this page and is tested against it. floord's
-side (event delivery YAR-180, the bindings socket YAR-181, gVisor sandboxes YAR-182) is next;
-until then framework backends keep the [Floor link](engine.md).
+**Status:** the TypeScript framework implements this page, and so does floord's engine: event
+delivery (YAR-180) and the bindings socket (YAR-181), in `crates/engine/src/functions`. What's
+missing is who starts the instances (gVisor sandboxes, YAR-182) and deploys that turn a bundle
+into one (YAR-183); until then framework backends keep the [Floor link](engine.md).
 
 ## The idea
 
@@ -30,7 +31,7 @@ until then framework backends keep the [Floor link](engine.md).
 | `FLOOR_BINDINGS` | the bindings: `unix:/run/floor/bindings.sock`, or a URL in `floor dev` |
 | `FLOOR_PROJECT`, `FLOOR_ENV`, `FLOOR_DEPLOYMENT` | who it is |
 | `FLOOR_EVENT_SECRET` | the deployment's key for checking event signatures |
-| `FLOOR_JWKS` | the project's public signing keys (a JWKS document), for checking callers' tokens offline |
+| `FLOOR_JWKS` | the project's public signing keys (a JWKS document), for checking callers' tokens offline; `GET /v1/jwks` has the current ones |
 | `FLOOR_ISSUER` | the `iss` tokens must carry |
 | `DATABASE_URL`, `REDIS_URL` | the project's Postgres (through the pooler) and cache |
 | the project's variables and secrets | as apps get them today |
@@ -41,21 +42,34 @@ until then framework backends keep the [Floor link](engine.md).
   retries the start with backoff.
 - **Stop:** `SIGTERM`, then up to 10 s to finish what's running, then `SIGKILL`. Floor sends
   nothing new after `SIGTERM`. An event that wasn't answered is delivered again.
-- **Paths under `/_floor/` are Floor's.** The gateway never forwards a caller's request there.
+- **Paths under `/_floor/` are Floor's.** The gateway answers 404 to a caller's request there,
+  however the path is written (`/%5Ffloor/…`, `//_floor/…`), except `/_floor/health`.
+- **No idle time limit of the server's own.** Floor decides how long a request may take; a server
+  that closes quiet connections sooner cuts handlers off (Bun does after 10 s unless told
+  `idleTimeout: 0`).
 
 ## Requests from callers
 
-The gateway forwards `https://<project>.usefloor.dev/<path>` as it came, plus:
-
-| Header | |
-|---|---|
-| `x-request-id` | the request's id, also in Floor's logs |
-| `x-floor-org` | the caller's active organization (slug), when signed in with one |
+The gateway forwards `https://<project>.usefloor.dev/<path>` as it came, with `x-request-id`
+(the request's id, also in Floor's logs). Headers starting with `x-floor-` are taken off: they
+are for what Floor itself may tell an instance one day, so a caller can't set one.
 
 The instance checks `Authorization: Bearer <token>` itself, against `FLOOR_JWKS`: ES256, not
 expired (30 s leeway), `iss` = `FLOOR_ISSUER`, `project` = `FLOOR_PROJECT`, and a `token_use`
-the route takes (`access` and `service` for people and services, `device` for devices). A
-device's organization isn't in its token (devices move between organizations): the framework
+the route takes (`access` and `service` for people and services, `device` for devices). An
+instance that wasn't told its project or issuer refuses every token. A token signed with a key
+it doesn't know makes it ask `GET /v1/jwks` again (at most every 10 s), so a key can rotate
+without a deploy.
+
+**The caller's organization comes only from the token** (its active organization). An
+organization named in a header, the query or the body is the caller's word, not a fact.
+
+**What a token still allows after a change.** Checking offline is what makes it cheap, and it
+means a token is good until it ends: someone disabled, or taken out of an organization or a
+role, keeps what their last token allows for up to 15 minutes. A route where that's too long
+(opening a gate, paying out) should also look the person up.
+
+A device's organization isn't in its token (devices move between organizations): the framework
 asks the bindings (`GET /v1/devices/{id}`) and keeps the answer for a minute.
 
 Answers for refused callers: 401 with no or a bad token, 403 with a valid token that isn't
@@ -75,10 +89,20 @@ floor-attempt: 1
 floor-signature: t=1734600000,v1=5f2c…
 ```
 
-`<name>` is the handler's name from the manifest. **The signature** is the webhook scheme:
-`v1` is the hex HMAC-SHA256 of `<t>.<raw body>` keyed with `FLOOR_EVENT_SECRET`. While a
-secret rotates, Floor sends one `v1` per secret and either matches. The instance refuses (401)
-a missing or wrong signature, and a `t` more than 300 s from its clock.
+`<name>` is the handler's name from the manifest. **The signature** covers everything the
+instance acts on, so a signed event can't be replayed as another one or at another handler:
+`v1` is the hex HMAC-SHA256, keyed with `FLOOR_EVENT_SECRET`, of
+
+```
+<t>\n<floor-event-id>\n<name>\n<floor-event-type>\n<floor-attempt>\n<raw body>
+```
+
+While a secret rotates, Floor sends one `v1` per secret and either matches. The instance refuses
+(401) a missing or wrong signature, and a `t` more than 300 s from its clock.
+
+To check an implementation: with the secret `whsec_test`, `t` 1700000000, id `evt_1`, name
+`mqtt.events`, type `mqtt.message`, attempt 1 and the body `{"topic":"gate/dev-1/events"}`, `v1`
+is `c5609865e695abb940b1e010f2cc5a19e97ba4cc98a4b79acb83c7bfcb616816`.
 
 ### Bodies
 
@@ -96,19 +120,28 @@ a missing or wrong signature, and a `t` more than 300 s from its clock.
 | Answer | Floor |
 |---|---|
 | 2xx | done |
-| 429, 5xx, a timeout, a dropped connection | retries with backoff. Jobs follow their queue's retry policy; MQTT and device events get 3 tries over about 30 s, then are dropped and counted |
-| any other 4xx | doesn't retry: logs the body's first 1 KB and counts the event as rejected |
+| 429, 5xx, a timeout, a dropped connection | retries with backoff. Jobs and cron runs follow their queue's retry policy; other events get 3 tries over about 30 s, then are dropped and counted |
+| any other answer | doesn't retry: logs the body's first 1 KB and counts the event as rejected. A job fails for good (it can be retried by hand) |
 
-Metric: `floor_functions_events_total{project, type, outcome}` with `outcome` = `ok`,
-`retried`, `dropped`, `rejected`.
+A handler has 60 s for an event, and 280 s for a job or a cron run.
+
+Metrics: `floor_functions_events_total{project, type, outcome}` with `outcome` = `ok`,
+`retried`, `dropped`, `rejected`; `floor_functions_event_seconds{project, type}`;
+`floor_functions_start_failures_total{project}`.
 
 ### Order and concurrency
 
-- One device's events for one handler are delivered one at a time, in order. Different devices
-  and handlers run in parallel, up to the project's concurrency cap.
+- One device's events for one handler are delivered one at a time, in order; a failed one is
+  retried before the device's next. Different devices and handlers run in parallel, up to the
+  manifest's `limits.concurrency`, handlers taking turns so that a busy one doesn't starve the rest.
 - A job handler gets at most its `concurrency` jobs at once.
 - A cron run is delivered once per due time, even across a deploy or a stopped instance.
 - While an instance starts, events wait in Floor's queue; one start serves them all.
+- An instance that can't start uses up no event's tries: events wait, jobs go back to their queue
+  uncounted, and Floor tries the start again after 1 s, doubling up to a minute.
+- At most 10,000 events and 64 MiB wait per project, one device having at most a tenth of that;
+  beyond it the oldest are dropped and counted. They wait in memory: a restart of floord loses
+  what waits (jobs and cron runs are in the database and aren't lost).
 
 Delivery is at least once: a handler must tolerate seeing an event twice. Use
 `floor-event-id` (for example a unique key in the database, or KV compare-and-set).
@@ -116,7 +149,8 @@ Delivery is at least once: a handler must tolerate seeing an event twice. Use
 ## The bindings
 
 `FLOOR_BINDINGS` speaks HTTP/1.1 with JSON under `/v1`. Errors are
-`{ "error": { "code", "message", "retryable" } }` with a 4xx or 5xx status.
+`{ "error": { "code", "message", "retryable" } }` with a 4xx or 5xx status. A 404 with the code
+`not_found` means the thing isn't there; `no_such_call` means this Floor doesn't know the call.
 
 | Call | Body | Answer |
 |---|---|---|
@@ -139,9 +173,15 @@ Delivery is at least once: a handler must tolerate seeing an event twice. Use
 | `DELETE /v1/files/{key}` | | 204 |
 | `POST /v1/messages` | as `POST /v1/projects/{slug}/messages` | the message |
 | `GET /v1/secrets/{name}` | | `{ value }`, or 404 |
+| `GET /v1/jwks` | | the project's public signing keys now |
 
-Keys and names are URL-encoded path segments. Each project has caps on bindings calls per
-second, counted per call kind.
+Keys and names are URL-encoded path segments. Publishing on a channel the manifest declares with
+`org: true` needs `org`: without it the message would go to nobody or to everybody, so it's
+refused.
+
+Each project has a rate per kind of call, and double that in a burst: KV 2,000 a second; realtime
+and MQTT 1,000; devices, queues, locks and rate limits 500; commands and files 100; secrets 50;
+messages 20. At most 64 calls run at once. Beyond that a call gets 429 (`too_many`).
 
 ## The manifest
 
