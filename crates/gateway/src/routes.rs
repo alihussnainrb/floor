@@ -54,6 +54,7 @@ fn kind_from(s: &str) -> RouteKind {
         "media" => RouteKind::Media,
         "mqtt" => RouteKind::Mqtt,
         "redirect" => RouteKind::Redirect,
+        "functions" => RouteKind::Functions,
         _ => RouteKind::Upstream,
     }
 }
@@ -65,6 +66,7 @@ fn kind_str(k: RouteKind) -> &'static str {
         RouteKind::Media => "media",
         RouteKind::Mqtt => "mqtt",
         RouteKind::Redirect => "redirect",
+        RouteKind::Functions => "functions",
     }
 }
 
@@ -139,6 +141,9 @@ pub(crate) fn problem(state: &GatewayState, r: &RouteRow) -> Option<String> {
             Some(
                 "the MQTTS listener isn't configured (gateway.mqtts, gateway.mqtt_upstream)".into(),
             )
+        }
+        RouteKind::Functions if state.functions().is_none() => {
+            Some("functions are off on this server ([functions] in floord.toml)".into())
         }
         _ => None,
     }
@@ -292,7 +297,11 @@ fn check_kind(
         RouteKind::Mqtt if prefix != "/" => Err(Error::invalid(
             "an MQTT route covers the whole hostname; leave the path prefix as /",
         )),
-        RouteKind::Floor | RouteKind::Media | RouteKind::Mqtt | RouteKind::Redirect
+        RouteKind::Floor
+        | RouteKind::Media
+        | RouteKind::Mqtt
+        | RouteKind::Redirect
+        | RouteKind::Functions
             if !upstreams.is_empty() =>
         {
             Err(Error::invalid(format!(

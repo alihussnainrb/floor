@@ -21,6 +21,7 @@ use hyper_util::rt::TokioIo;
 use time::OffsetDateTime;
 
 use crate::GatewayState;
+use crate::functions::{self, HeldBody, Open, Refused};
 use crate::table::{Route, Upstream, request_host};
 use crate::traffic::Traffic;
 
@@ -287,6 +288,19 @@ async fn route(
                 None => return text(StatusCode::BAD_GATEWAY, "The route has no upstream."),
             }
         }
+        RouteKind::Functions => {
+            if is_reserved_path(path) || is_reserved_path(&route.forwarded_path(path)) {
+                return text(StatusCode::NOT_FOUND, "Not found.");
+            }
+            log.entry.upstream = Some("functions".into());
+            let Some(f) = state.functions() else {
+                return Refused::unavailable().answer();
+            };
+            return match f.open(route.id).await {
+                Ok(open) => call(state, conn, &route, open, client, request_id, req).await,
+                Err(refused) => refused.answer(),
+            };
+        }
         RouteKind::Mqtt => unreachable!("answered above"),
     };
     forward(state, conn, log, &route, &upstream, client, request_id, req).await
@@ -417,6 +431,90 @@ async fn forward(
         parts,
         body.map_err(|e| Box::new(e) as BoxError).boxed_unsync(),
     )
+}
+
+/// A request to a function's running instance. Its answer may stream, but not turn into another
+/// protocol: an instance can stop at any time, so long-lived connections are Floor's (realtime).
+async fn call(
+    state: &GatewayState,
+    conn: Conn,
+    route: &Route,
+    open: Open,
+    client: IpAddr,
+    request_id: &str,
+    req: Request<Incoming>,
+) -> Response<ProxyBody> {
+    let until = tokio::time::Instant::now() + functions::LONGEST;
+    let rest = req
+        .uri()
+        .query()
+        .map_or_else(String::new, |q| format!("?{q}"));
+    let target = format!(
+        "http://{}{}{rest}",
+        functions::authority(&open.socket),
+        route.forwarded_path(req.uri().path())
+    );
+    let Ok(uri) = target.parse::<Uri>() else {
+        return text(StatusCode::BAD_REQUEST, "Malformed request path.");
+    };
+    let host = req.headers().get(header::HOST).cloned().or_else(|| {
+        req.uri()
+            .authority()
+            .and_then(|a| HeaderValue::from_str(a.as_str()).ok())
+    });
+    let (parts, body) = req.into_parts();
+    let mut headers = parts.headers;
+    strip_hop_by_hop(&mut headers, false);
+    headers.remove(header::UPGRADE);
+    forwarded_headers(state, conn, client, request_id, &mut headers);
+    strip_floor_headers(&mut headers);
+    if let Some(h) = host {
+        headers.insert(header::HOST, h);
+    }
+    let mut out = Request::new(body.map_err(|e| Box::new(e) as BoxError).boxed_unsync());
+    *out.method_mut() = parts.method;
+    *out.uri_mut() = uri;
+    *out.version_mut() = Version::HTTP_11;
+    *out.headers_mut() = headers;
+
+    let within = open.within.min(functions::LONGEST);
+    let resp = match tokio::time::timeout(within, state.instances.request(out)).await {
+        Err(_) => {
+            return Refused {
+                status: StatusCode::GATEWAY_TIMEOUT,
+                code: "timeout",
+                message: "The service didn't answer in time.",
+                retry_after: None,
+            }
+            .answer();
+        }
+        // The instance ended, before it got the request or while it was at it.
+        Ok(Err(e)) => {
+            tracing::debug!(route = %route.id, error = ?e, "a function's instance didn't answer");
+            return if e.is_connect() {
+                Refused::unavailable().answer()
+            } else {
+                Refused {
+                    status: StatusCode::BAD_GATEWAY,
+                    code: "no_answer",
+                    message: "The service stopped before it answered.",
+                    retry_after: None,
+                }
+                .answer()
+            };
+        }
+        Ok(Ok(r)) => r,
+    };
+    if resp.status() == StatusCode::SWITCHING_PROTOCOLS {
+        return text(
+            StatusCode::BAD_GATEWAY,
+            "The upstream switched protocols unasked.",
+        );
+    }
+    let (mut parts, body) = resp.into_parts();
+    strip_hop_by_hop(&mut parts.headers, false);
+    let body = body.map_err(|e| Box::new(e) as BoxError).boxed_unsync();
+    Response::from_parts(parts, HeldBody::new(body, open.hold, until).boxed_unsync())
 }
 
 /// Whether a path has a `.` or `..` segment, plainly or percent-encoded.
@@ -621,7 +719,7 @@ fn https_url(state: &GatewayState, host: &str, uri: &Uri) -> String {
     format!("https://{host}{port}{pq}")
 }
 
-fn full(s: impl Into<Bytes>) -> ProxyBody {
+pub(crate) fn full(s: impl Into<Bytes>) -> ProxyBody {
     Full::new(s.into()).map_err(|e| match e {}).boxed_unsync()
 }
 

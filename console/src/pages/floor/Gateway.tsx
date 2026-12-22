@@ -71,6 +71,8 @@ function target(r: GatewayRoute): string {
       return 'Live video for viewers'
     case 'mqtt':
       return 'Devices, over MQTTS'
+    case 'functions':
+      return "The project's functions, started when needed"
   }
 }
 

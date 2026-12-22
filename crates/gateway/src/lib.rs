@@ -20,6 +20,7 @@ pub mod certs;
 mod conns;
 pub mod dns;
 pub mod domains;
+pub mod functions;
 pub mod http;
 mod limit;
 mod mqtts;
@@ -226,6 +227,9 @@ pub struct GatewayState {
     provider: Arc<CryptoProvider>,
     /// Told of each request an app's upstream is about to get (idle apps sleep and wake).
     activity: Arc<RwLock<Option<UpstreamActivity>>>,
+    /// Who runs functions; none on a server where they're off.
+    functions: Arc<RwLock<Option<functions::SharedFunctions>>>,
+    instances: functions::InstanceClient,
 }
 
 /// A request is about to go to this upstream: note it. A future comes back when the app must
@@ -283,7 +287,20 @@ impl GatewayState {
             client,
             provider,
             activity: Arc::default(),
+            functions: Arc::default(),
+            instances: functions::client(),
         })
+    }
+
+    /// Who runs functions, for `functions` routes.
+    pub fn set_functions(&self, f: Arc<dyn functions::Functions>) {
+        *self.functions.write().expect("functions lock") = Some(f);
+        // Their routes serve from now on.
+        self.loaded.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn functions(&self) -> Option<functions::SharedFunctions> {
+        self.functions.read().expect("functions lock").clone()
     }
 
     /// Who hears of requests to apps' upstreams (floord's deploys, for idle apps).
@@ -644,7 +661,8 @@ async fn check_health(state: &GatewayState) {
                     targets.insert((m.url.clone(), m.socket_addr()));
                 }
             }
-            RouteKind::Mqtt | RouteKind::Redirect => {}
+            // Functions run when they're asked for: not running is fine.
+            RouteKind::Mqtt | RouteKind::Redirect | RouteKind::Functions => {}
         }
     }
     let checks = targets.into_iter().map(|(url, addr)| async move {

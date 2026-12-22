@@ -3146,6 +3146,8 @@ pub enum RouteKind {
     Mqtt,
     /// Permanent redirect to another URL.
     Redirect,
+    /// A project's functions, started when a request comes. Deploys make these.
+    Functions,
 }
 
 /// A hostname (and path prefix) and where its requests go.
