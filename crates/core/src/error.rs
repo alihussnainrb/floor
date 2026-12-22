@@ -54,17 +54,21 @@ impl Error {
             Some(
                 sqlx::Error::Io(_)
                 | sqlx::Error::Tls(_)
+                // A connection that was taken and closed by something in front of Postgres while
+                // it restarts (a pooler, a load balancer, Docker's port forwarding).
+                | sqlx::Error::Protocol(_)
                 | sqlx::Error::PoolTimedOut
                 | sqlx::Error::PoolClosed
                 | sqlx::Error::WorkerCrashed,
             ) => true,
             // 08: connection exception; 53: insufficient resources (too many connections, a full
-            // disk); 57P: the server is shutting down or starting; 40001/40P01: serialization,
-            // deadlock.
+            // disk); 57P: the server is shutting down or starting; 25006: it's the old primary,
+            // read-only since a failover; 40001/40P01: serialization, deadlock.
             Some(sqlx::Error::Database(d)) => d.code().is_some_and(|c| {
                 c.starts_with("08")
                     || c.starts_with("53")
                     || c.starts_with("57P")
+                    || c == "25006"
                     || c == "40001"
                     || c == "40P01"
             }),

@@ -1,8 +1,9 @@
 /*
  * A Floor device on Linux: paho.mqtt.c for MQTT, the POSIX port for HTTPS, a key file.
  *
- * It claims itself, waits for approval if it has to, connects, publishes telemetry and health,
- * answers commands, applies settings and reports what it runs, and acts out firmware updates.
+ * It claims itself, waits for approval if it has to, connects, publishes telemetry (kept in a file
+ * until Floor has it) and health, answers commands, applies settings and reports what it runs,
+ * and acts out firmware updates.
  *
  *   FLOOR_URL          Floor's URL                    (http://127.0.0.1:8080)
  *   FLOOR_MQTT         the broker: tcp://host:1883 or ssl://host:8883   (tcp://127.0.0.1:1883)
@@ -10,6 +11,7 @@
  *   FLOOR_HARDWARE_ID  this device's hardware ID      (required)
  *   FLOOR_CLAIM_CODE   the code on its label          (optional)
  *   FLOOR_KEY          where its key lives            (./<hardware id>.key)
+ *   FLOOR_OUTBOX       where readings wait for Floor  (./<hardware id>.outbox)
  *   FLOOR_RUN_SECONDS  stop after this long           (0: run until killed)
  */
 #define _POSIX_C_SOURCE 200809L

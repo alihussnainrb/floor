@@ -464,3 +464,92 @@ async fn a_backlog_is_kept_once_and_rolled_up_for_its_device(db: PgPool) {
     assert_eq!(count(a).await.unwrap(), 199);
     assert_eq!(count(b).await.unwrap(), 200);
 }
+
+/// Postgres restarts behind something that still takes connections and then closes them (a
+/// pooler, a load balancer, Docker's port forwarding): what devices sent meanwhile waits.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn telemetry_waits_while_the_database_restarts(
+    pool: sqlx::postgres::PgPoolOptions,
+    direct: sqlx::postgres::PgConnectOptions,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let up = std::sync::Arc::new(AtomicBool::new(true));
+    let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = front.local_addr().unwrap().port();
+    let to = (direct.get_host().to_owned(), direct.get_port());
+    let is_up = up.clone();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = front.accept().await {
+            if !is_up.load(Ordering::SeqCst) {
+                continue;
+            }
+            let (to, is_up) = (to.clone(), is_up.clone());
+            tokio::spawn(async move {
+                let mut server = tokio::net::TcpStream::connect(to).await.unwrap();
+                let down = async {
+                    while is_up.load(Ordering::SeqCst) {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                };
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut client, &mut server) => {}
+                    () = down => {}
+                }
+            });
+        }
+    });
+    let db = pool
+        .connect_with(direct.clone().host("127.0.0.1").port(port))
+        .await
+        .unwrap();
+    floor_core::projects::create(
+        &db,
+        CreateProject {
+            slug: "sl".into(),
+            name: "Street Lights".into(),
+            hostnames: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let telemetry = Telemetry::new(db.clone());
+    let app = app(db.clone(), telemetry.clone());
+    let (s, body) = call(
+        &app,
+        Method::PUT,
+        "/projects/sl/device-types/controller-v3",
+        json!({ "source": V1 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    device(&db, 1, "A-1", "Gulberg").await;
+    telemetry.spawn();
+
+    let now = OffsetDateTime::now_utc();
+    let reading = |i: i64| {
+        vec![
+            json!({ "ts": (now.unix_timestamp() - i) * 1000, "lamp_w": 50 })
+                .to_string()
+                .into_bytes(),
+        ]
+    };
+    assert!(telemetry.keep("sl", "A-1", reading(0), now).await);
+    up.store(false, Ordering::SeqCst);
+    let waiting = {
+        let (t, r) = (telemetry.clone(), reading(1));
+        tokio::spawn(async move { t.keep("sl", "A-1", r, now).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert!(
+        !waiting.is_finished(),
+        "nothing took it, so it can't be told"
+    );
+    up.store(true, Ordering::SeqCst);
+    let told = tokio::time::timeout(std::time::Duration::from_secs(20), waiting).await;
+    assert!(told.unwrap().unwrap());
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM telemetry.points")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 2);
+}
