@@ -11,19 +11,22 @@
 pub mod http;
 pub mod paddle;
 pub mod prices;
+pub mod setup;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use floor_core::Result;
+use floor_core::{Error, Result};
 use floor_identity::signin::Mailer;
 use serde::Serialize;
 use sqlx::PgPool;
 use time::{Date, Month, OffsetDateTime, Time};
 use uuid::Uuid;
 
-use self::paddle::Paddle;
+use self::paddle::{Failure, Paddle};
 use self::prices::{Bill, Prices};
 
 #[derive(Clone)]
@@ -43,6 +46,8 @@ pub struct BillingState {
 pub struct Account {
     pub plan: String,
     pub spend_limit_cents: Option<i32>,
+    /// None for a Paid team too, when Floor gave it Paid (set in the database): it is never
+    /// billed.
     pub paddle_subscription_id: Option<String>,
     pub subscription_status: Option<String>,
     pub cancel_at: Option<OffsetDateTime>,
@@ -59,6 +64,13 @@ pub struct Account {
 impl Account {
     pub fn paid(&self) -> bool {
         self.plan == "paid"
+    }
+
+    /// The Paddle subscription, while it isn't over.
+    pub fn subscription(&self) -> Option<&str> {
+        self.paddle_subscription_id
+            .as_deref()
+            .filter(|_| self.subscription_status.as_deref() != Some("canceled"))
     }
 }
 
@@ -98,21 +110,22 @@ pub fn period(a: &Account, now: OffsetDateTime) -> (OffsetDateTime, OffsetDateTi
     )
 }
 
-/// Usage per project and meter over [from, to): counters add up, levels take the top day.
+/// A team's usage per project and meter over [from, to): counters add up, levels take the top
+/// day. Projects it has deleted since are in it too.
 pub async fn usage(
     db: &PgPool,
     prices: &Prices,
-    projects: &[String],
+    org: Uuid,
     from: OffsetDateTime,
     to: OffsetDateTime,
 ) -> Result<HashMap<String, HashMap<String, i64>>> {
     let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
         "SELECT project, meter, sum(quantity)::bigint, max(quantity)
            FROM billing.usage
-          WHERE project = ANY($1) AND day >= $2 AND day < $3
+          WHERE org_id = $1 AND day >= $2 AND day < $3
           GROUP BY project, meter",
     )
-    .bind(projects)
+    .bind(org)
     .bind(from.date())
     .bind(to.date())
     .fetch_all(db)
@@ -122,6 +135,35 @@ pub async fn usage(
         let v = if prices.is_level(&meter) { max } else { sum };
         out.entry(project).or_default().insert(meter, v);
     }
+    Ok(out)
+}
+
+/// What Free's caps count: a level as it is now, in the projects the team still has, so using
+/// less lifts a cap; a counter as the period has it.
+async fn against_caps(
+    db: &PgPool,
+    prices: &Prices,
+    org: Uuid,
+    used: &HashMap<String, i64>,
+) -> Result<HashMap<String, i64>> {
+    let now: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT meter, sum(level)::bigint FROM (
+            SELECT DISTINCT ON (u.project, u.meter) u.meter, coalesce(u.latest, u.quantity) AS level
+              FROM billing.usage u
+              JOIN core.projects p ON p.slug = u.project AND p.org_id = u.org_id
+             WHERE u.org_id = $1
+             ORDER BY u.project, u.meter, u.day DESC) l
+          GROUP BY meter",
+    )
+    .bind(org)
+    .fetch_all(db)
+    .await?;
+    let mut out: HashMap<String, i64> = used
+        .iter()
+        .filter(|(m, _)| !prices.is_level(m))
+        .map(|(m, v)| (m.clone(), *v))
+        .collect();
+    out.extend(now.into_iter().filter(|(m, _)| prices.is_level(m)));
     Ok(out)
 }
 
@@ -177,6 +219,8 @@ pub struct ProjectUse {
     pub slug: String,
     pub name: String,
     pub used: HashMap<String, i64>,
+    /// Deleted since: its usage this period is still on the bill.
+    pub deleted: bool,
 }
 
 pub async fn standing(
@@ -187,11 +231,14 @@ pub async fn standing(
     let a = account(&s.db, org, &s.prices).await?;
     let (from, to) = period(&a, now);
     let list = projects(&s.db, org).await?;
-    let slugs: Vec<String> = list.iter().map(|(s, _)| s.clone()).collect();
-    let per = usage(&s.db, &s.prices, &slugs, from, to).await?;
+    let mut per = usage(&s.db, &s.prices, org, from, to).await?;
     let used = total(&per);
-    let bill = s.prices.bill(&used, a.paid());
-    let limit = a.spend_limit_cents.map(i64::from);
+    // A team Floor gave Paid isn't billed, so it has no limit to reach.
+    let limit = a
+        .spend_limit_cents
+        .map(i64::from)
+        .filter(|_| !a.paid() || a.subscription().is_some());
+    let bill = s.prices.bill_within(&used, a.paid(), limit);
     let percent = match limit {
         Some(l) if l > 0 => bill.usage_cents * 100 / l,
         // A $0 limit: any usage past the allowance reaches it.
@@ -218,14 +265,26 @@ pub async fn standing(
     } else {
         "ok"
     };
-    let projects = list
+    let mut projects: Vec<ProjectUse> = list
         .into_iter()
         .map(|(slug, name)| ProjectUse {
-            used: per.get(&slug).cloned().unwrap_or_default(),
+            used: per.remove(&slug).unwrap_or_default(),
             slug,
             name,
+            deleted: false,
         })
         .collect();
+    let mut gone: Vec<ProjectUse> = per
+        .into_iter()
+        .map(|(slug, used)| ProjectUse {
+            name: slug.clone(),
+            slug,
+            used,
+            deleted: true,
+        })
+        .collect();
+    gone.sort_by(|a, b| a.slug.cmp(&b.slug));
+    projects.append(&mut gone);
     Ok((
         a.clone(),
         Standing {
@@ -233,7 +292,8 @@ pub async fn standing(
             period_start: from,
             period_end: to,
             caps: if capped {
-                s.prices.caps(&used)
+                s.prices
+                    .caps(&against_caps(&s.db, &s.prices, org, &used).await?)
             } else {
                 Vec::new()
             },
@@ -290,6 +350,22 @@ pub fn spawn_workers(s: BillingState) {
             }
         });
     }
+    // A period's usage, put on the bill before it renews: often, so a failed try has others
+    // after it before Paddle locks the subscription.
+    if s.hosted && s.paddle.is_some() {
+        let charges = s.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(10 * 60));
+            loop {
+                tick.tick().await;
+                floor_jobs::platform::run(&charges.db, "billing.charges", "every 10 min", async {
+                    let notes = charge_teams(&charges, OffsetDateTime::now_utc()).await?;
+                    Ok((!notes.is_empty()).then(|| notes.join("; ")))
+                })
+                .await;
+            }
+        });
+    }
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
         loop {
@@ -338,7 +414,7 @@ pub async fn set_gates(s: &BillingState) -> Result<Vec<String>> {
             list.sort_unstable();
             notes.push(format!("{name} stopped: {}", list.join(", ")));
         }
-        for p in &st.projects {
+        for p in st.projects.iter().filter(|p| !p.deleted) {
             read_only.push((p.slug.clone(), stopped.contains("database_bytes")));
             gates.insert(
                 p.slug.clone(),
@@ -376,10 +452,17 @@ pub async fn record_levels(s: &BillingState) -> Result<usize> {
         floor_core::meter::level(&s.db, p, "active_devices", *n).await?;
     }
     if let Ok(server) = floor_data::databases::server(&s.data).await {
-        for d in server.databases {
+        let mut without: std::collections::HashSet<&str> =
+            devices.iter().map(|(p, _)| p.as_str()).collect();
+        for d in &server.databases {
+            without.remove(d.project.as_str());
             if let Some(b) = d.size_bytes {
                 floor_core::meter::level(&s.db, &d.project, "database_bytes", b).await?;
             }
+        }
+        // No database (any more) is no bytes, or a cap it reached would never lift.
+        for p in without {
+            floor_core::meter::level(&s.db, p, "database_bytes", 0).await?;
         }
     }
     if let Ok(store) = floor_data::blob::store_info(&s.data).await {
@@ -412,8 +495,7 @@ pub async fn record_levels(s: &BillingState) -> Result<usize> {
     Ok(devices.len())
 }
 
-/// Every Paid team: the limit's emails and state, and the period's usage charged before it
-/// renews.
+/// Every Paid team: the limit's emails and state. One team's trouble doesn't stop the rest.
 pub async fn check_teams(s: &BillingState) -> Result<Vec<String>> {
     let now = OffsetDateTime::now_utc();
     let orgs: Vec<(Uuid, String)> = sqlx::query_as(
@@ -423,110 +505,209 @@ pub async fn check_teams(s: &BillingState) -> Result<Vec<String>> {
     .fetch_all(&s.db)
     .await?;
     let mut notes = Vec::new();
+    let mut failed = Vec::new();
     for (org, name) in orgs {
-        let (a, st) = standing(s, org, now).await?;
-        // Emails at 50, 80 and 100% of the limit, once each per period.
-        if st.spend_limit_cents.is_some() {
-            for pct in s
-                .prices
-                .paid
-                .notify_at
-                .iter()
-                .copied()
-                .filter(|p| st.percent >= i64::from(*p))
-            {
-                let fresh = sqlx::query(
-                    "INSERT INTO billing.notices (org_id, period_start, percent) VALUES ($1, $2, $3)
-                     ON CONFLICT DO NOTHING",
-                )
-                .bind(org)
-                .bind(st.period_start)
-                .bind(pct)
-                .execute(&s.db)
-                .await?
-                .rows_affected()
-                    == 1;
-                if fresh {
-                    tell_owners(s, org, &name, &st, pct).await;
-                    notes.push(format!("{name}: {pct}% email"));
-                }
-            }
-            if st.percent >= 100 && a.limit_reached_at.is_none() {
-                sqlx::query(
-                    "UPDATE billing.accounts SET limit_reached_at = now() WHERE org_id = $1",
-                )
-                .bind(org)
-                .execute(&s.db)
-                .await?;
-            }
+        match check_limit(s, org, &name, now).await {
+            Ok(mut n) => notes.append(&mut n),
+            Err(e) => failed.push(format!("{name}: {e}")),
         }
-        // The period's usage goes on the renewal: charge it in its last two hours.
-        if let (Some(paddle), Some(sub), Some(end)) =
-            (&s.paddle, &a.paddle_subscription_id, a.period_end)
-            && a.subscription_status.as_deref() == Some("active")
-            && end > now
-            && end - now <= time::Duration::hours(2)
-        {
-            notes.push(charge(s, paddle, org, sub, &st).await?);
+    }
+    finish(notes, failed)
+}
+
+/// A pass over teams: what it did, or an error naming the teams it failed for (the platform's
+/// tasks page shows it).
+fn finish(mut notes: Vec<String>, failed: Vec<String>) -> Result<Vec<String>> {
+    if failed.is_empty() {
+        return Ok(notes);
+    }
+    notes.extend(failed);
+    Err(Error::Upstream(notes.join("; ")))
+}
+
+async fn check_limit(
+    s: &BillingState,
+    org: Uuid,
+    name: &str,
+    now: OffsetDateTime,
+) -> Result<Vec<String>> {
+    let mut notes = Vec::new();
+    let (a, st) = standing(s, org, now).await?;
+    if st.spend_limit_cents.is_none() {
+        return Ok(notes);
+    }
+    // Emails at 50, 80 and 100% of the limit, once each per period.
+    for pct in s
+        .prices
+        .paid
+        .notify_at
+        .iter()
+        .copied()
+        .filter(|p| st.percent >= i64::from(*p))
+    {
+        let fresh = sqlx::query(
+            "INSERT INTO billing.notices (org_id, period_start, percent) VALUES ($1, $2, $3)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(org)
+        .bind(st.period_start)
+        .bind(pct)
+        .execute(&s.db)
+        .await?
+        .rows_affected()
+            == 1;
+        if fresh {
+            tell_owners(s, org, name, &st, pct).await;
+            notes.push(format!("{name}: {pct}% email"));
         }
+    }
+    if st.percent >= 100 && a.limit_reached_at.is_none() {
+        sqlx::query("UPDATE billing.accounts SET limit_reached_at = now() WHERE org_id = $1")
+            .bind(org)
+            .execute(&s.db)
+            .await?;
     }
     Ok(notes)
 }
 
+/// How long before a period ends its usage is charged…
+const CHARGE_BEFORE: time::Duration = time::Duration::hours(3);
+/// …and when that's over: Paddle locks a subscription 30 minutes before it renews.
+const RENEWAL_LOCK: time::Duration = time::Duration::minutes(31);
+
+/// The usage of every period about to end, charged to its subscription.
+pub async fn charge_teams(s: &BillingState, now: OffsetDateTime) -> Result<Vec<String>> {
+    let Some(paddle) = &s.paddle else {
+        return Ok(Vec::new());
+    };
+    let due: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
+        "SELECT a.org_id, o.name, a.paddle_subscription_id, a.cancel_at IS NOT NULL
+           FROM billing.accounts a JOIN identity.orgs o ON o.id = a.org_id
+          WHERE a.plan = 'paid' AND a.subscription_status = 'active'
+            AND a.paddle_subscription_id IS NOT NULL
+            AND a.period_end > $1 AND a.period_end <= $2",
+    )
+    .bind(now + RENEWAL_LOCK)
+    .bind(now + CHARGE_BEFORE)
+    .fetch_all(&s.db)
+    .await?;
+    let mut notes = Vec::new();
+    let mut failed = Vec::new();
+    for (org, name, sub, leaving) in due {
+        match charge(s, paddle, org, &sub, leaving, now).await {
+            Ok(Some(done)) => notes.push(format!("{name}: {done}")),
+            Ok(None) => {}
+            Err(e) => failed.push(format!("{name} not charged: {e}")),
+        }
+    }
+    finish(notes, failed)
+}
+
+#[derive(sqlx::FromRow)]
+struct Charge {
+    amount_cents: i32,
+    charged_at: Option<OffsetDateTime>,
+    immediately: bool,
+    gave_up: bool,
+}
+
+/// Charges a period's usage once. `None`: it was already.
 async fn charge(
     s: &BillingState,
     paddle: &Paddle,
     org: Uuid,
     sub: &str,
-    st: &Standing,
-) -> Result<String> {
+    leaving: bool,
+    now: OffsetDateTime,
+) -> Result<Option<String>> {
+    let (_, st) = standing(s, org, now).await?;
     let amount = match st.spend_limit_cents {
         // Never past the limit the team set.
         Some(l) => st.bill.usage_cents.min(l),
         None => st.bill.usage_cents,
     };
-    let fresh = sqlx::query(
-        "INSERT INTO billing.charges (org_id, period_start, period_end, amount_cents, lines)
-         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+    let before: Option<Charge> = sqlx::query_as(
+        "SELECT amount_cents, charged_at, immediately, gave_up FROM billing.charges
+          WHERE org_id = $1 AND period_start = $2",
+    )
+    .bind(org)
+    .bind(st.period_start)
+    .fetch_optional(&s.db)
+    .await?;
+    if let Some(c) = &before {
+        // A charge waiting for the renewal is forgiven when the team leaves: it counts only
+        // while the team stays.
+        let settled = c.charged_at.is_some() && (c.immediately || c.amount_cents == 0 || !leaving);
+        if settled || c.gave_up {
+            return Ok(None);
+        }
+    }
+    sqlx::query(
+        "INSERT INTO billing.charges (org_id, period_start, period_end, amount_cents, lines, immediately)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (org_id, period_start) DO UPDATE SET
+            amount_cents = EXCLUDED.amount_cents, lines = EXCLUDED.lines,
+            immediately = EXCLUDED.immediately, charged_at = NULL",
     )
     .bind(org)
     .bind(st.period_start)
     .bind(st.period_end)
     .bind(i32::try_from(amount).unwrap_or(i32::MAX))
     .bind(serde_json::to_value(&st.bill.lines).unwrap_or_default())
+    .bind(leaving)
     .execute(&s.db)
-    .await?
-    .rows_affected()
-        == 1;
-    if !fresh {
-        return Ok("already charged".into());
-    }
-    if amount == 0 {
+    .await?;
+    let settle = async |error: Option<String>, charged: bool, gave_up: bool| -> Result<()> {
         sqlx::query(
-            "UPDATE billing.charges SET charged_at = now() WHERE org_id = $1 AND period_start = $2",
+            "UPDATE billing.charges SET charged_at = CASE WHEN $3 THEN now() END, error = $4, gave_up = $5
+              WHERE org_id = $1 AND period_start = $2",
         )
         .bind(org)
         .bind(st.period_start)
+        .bind(charged)
+        .bind(error)
+        .bind(gave_up)
         .execute(&s.db)
         .await?;
-        return Ok("no usage past the allowance".into());
+        Ok(())
+    };
+    if amount == 0 {
+        settle(None, true, false).await?;
+        return Ok(Some("no usage past the allowance".into()));
+    }
+    if leaving && amount < paddle::MINIMUM_CENTS {
+        settle(
+            Some("less than Paddle takes on its own".into()),
+            false,
+            true,
+        )
+        .await?;
+        return Ok(Some(format!("{amount} cents is too little to charge")));
+    }
+    // Tried before without an answer, or before the team chose to leave: ask Paddle first.
+    if before.is_some() && paddle.usage_charged(sub, leaving, st.period_start).await? {
+        settle(None, true, false).await?;
+        return Ok(Some(format!("{amount} cents were already charged")));
     }
     let what = format!(
         "Usage past the allowance, {} to {}",
         st.period_start.date(),
         st.period_end.date()
     );
-    let result = paddle.charge_usage(sub, amount, &what).await;
-    sqlx::query(
-        "UPDATE billing.charges SET charged_at = CASE WHEN $3::text IS NULL THEN now() END, error = $3
-          WHERE org_id = $1 AND period_start = $2",
-    )
-    .bind(org)
-    .bind(st.period_start)
-    .bind(result.as_ref().err().map(|e| e.to_string()))
-    .execute(&s.db)
-    .await?;
-    result.map(|()| format!("charged {amount} cents"))
+    match paddle.charge_usage(sub, amount, &what, leaving).await {
+        Ok(()) => {
+            settle(None, true, false).await?;
+            Ok(Some(format!("charged {amount} cents")))
+        }
+        Err(e) => {
+            // Asking a declined card again every ten minutes helps nobody.
+            let declined = leaving
+                && matches!(e, Failure::Refused { .. })
+                && e.code() == "subscription_payment_declined";
+            settle(Some(e.to_string()), false, declined).await?;
+            Err(e.into())
+        }
+    }
 }
 
 pub fn dollars(cents: i64) -> String {
@@ -571,7 +752,7 @@ async fn tell_owners(s: &BillingState, org: Uuid, team: &str, st: &Standing, pct
 }
 
 #[cfg(test)]
-mod tests {
+mod period_tests {
     use super::*;
 
     fn at(y: i32, m: Month, d: u8, h: u8) -> OffsetDateTime {

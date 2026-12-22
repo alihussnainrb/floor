@@ -103,12 +103,9 @@ segment = "1m"
 # Hosted models and the console's assistant: give floord a key with FLOORD_AI__ANTHROPIC_API_KEY,
 # or FLOORD_AI__OPENAI_API_KEY with default_model = "openai/<model>" (and openai_base_url for
 # another OpenAI-compatible API). A project can bring its own ANTHROPIC_API_KEY or OPENAI_API_KEY
-# secret. OCR runs in the floor-ai worker:
-#   sh deploy/models/fetch-ocr.sh
-#   cargo run -p floor-ai-worker -- serve --models deploy/.data/models/ocr --token floor-dev-ai-token
-[ai]
-ocr_url = "http://127.0.0.1:8090"
-ocr_token = "floor-dev-ai-token"
+# secret.
+# [ai]
+# default_model = "claude-opus-5-5"
 
 # Metrics: floord samples its own every 30 s into its database (and the machine's, on Linux).
 # Logs: the system journal, so a laptop without one shows none.

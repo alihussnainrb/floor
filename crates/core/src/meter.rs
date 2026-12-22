@@ -48,8 +48,8 @@ pub fn take() -> Vec<(String, &'static str, i64)> {
     map.drain().map(|((p, m), n)| (p, m, n)).collect()
 }
 
-/// Writes what was counted to `billing.usage`, added to today's row (UTC). On failure the
-/// counts go back, to be written next time.
+/// Writes what was counted to `billing.usage`, added to today's row (UTC) of the project's team.
+/// On failure the counts go back, to be written next time.
 pub async fn flush(db: &PgPool) -> crate::Result<usize> {
     let rows = take();
     if rows.is_empty() {
@@ -66,9 +66,11 @@ pub async fn flush(db: &PgPool) -> crate::Result<usize> {
         },
     );
     let written = sqlx::query(
-        "INSERT INTO billing.usage (project, day, meter, quantity)
-         SELECT u.project, $1, u.meter, u.n FROM unnest($2::text[], $3::text[], $4::bigint[]) AS u(project, meter, n)
-         ON CONFLICT (project, day, meter) DO UPDATE SET quantity = billing.usage.quantity + EXCLUDED.quantity",
+        "INSERT INTO billing.usage (org_id, project, day, meter, quantity)
+         SELECT p.org_id, u.project, $1, u.meter, u.n
+           FROM unnest($2::text[], $3::text[], $4::bigint[]) AS u(project, meter, n)
+           LEFT JOIN core.projects p ON p.slug = u.project
+         ON CONFLICT (org_id, project, day, meter) DO UPDATE SET quantity = billing.usage.quantity + EXCLUDED.quantity",
     )
     .bind(day)
     .bind(&projects)
@@ -87,11 +89,15 @@ pub async fn flush(db: &PgPool) -> crate::Result<usize> {
     }
 }
 
-/// Records a level for today (devices, database and file bytes): the day keeps its highest.
+/// Records a level for today (devices, database and file bytes): the day keeps its highest, for
+/// the bill, and its latest, for Free's caps.
 pub async fn level(db: &PgPool, project: &str, meter: &str, value: i64) -> crate::Result<()> {
     sqlx::query(
-        "INSERT INTO billing.usage (project, day, meter, quantity) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (project, day, meter) DO UPDATE SET quantity = greatest(billing.usage.quantity, EXCLUDED.quantity)",
+        "INSERT INTO billing.usage (org_id, project, day, meter, quantity, latest)
+         SELECT p.org_id, u.project, $2, $3, $4, $4
+           FROM (SELECT $1::text AS project) u LEFT JOIN core.projects p ON p.slug = u.project
+         ON CONFLICT (org_id, project, day, meter) DO UPDATE SET
+            quantity = greatest(billing.usage.quantity, EXCLUDED.quantity), latest = EXCLUDED.latest",
     )
     .bind(project)
     .bind(OffsetDateTime::now_utc().date())
@@ -210,7 +216,7 @@ pub fn project_cap(org: uuid::Uuid) -> Option<i64> {
 /// The error a stopped meter answers with.
 pub fn stopped_error(what: &str) -> crate::Error {
     crate::Error::forbidden(format!(
-        "this team has used Free's {what} for the month: it starts over next month, or the team can move to Paid in Billing"
+        "this team is at Free's cap for {what}: use less, or move the team to Paid in Billing"
     ))
 }
 

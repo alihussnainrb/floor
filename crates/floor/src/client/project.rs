@@ -1,8 +1,8 @@
 use crate::api::{
     BlobPage, ChatRequest, ChatResponse, Claim, ClaimedJob, Command, CreateLease, DeviceConfig,
     DownloadUrlRequest, Enqueue, Enqueued, FailJob, Job, KvKey, KvPage, Lease, Message,
-    MessageDetail, OcrResult, PatchConfig, PushToken, RegisterPushToken, SendCommand, SendMessage,
-    SignedUrl, UploadUrlRequest, ViewerLease,
+    MessageDetail, PatchConfig, PushToken, RegisterPushToken, SendCommand, SendMessage, SignedUrl,
+    UploadUrlRequest, ViewerLease,
 };
 use futures_util::Stream;
 use reqwest::Method;
@@ -63,7 +63,7 @@ impl Project {
     pub fn devices(&self) -> Devices<'_> {
         Devices(self)
     }
-    /// Hosted models and OCR.
+    /// Hosted models.
     pub fn ai(&self) -> Ai<'_> {
         Ai(self)
     }
@@ -583,18 +583,6 @@ impl Ai<'_> {
             .client
             .call(Method::POST, &self.0.path("/ai/chat"), req)
             .await
-    }
-
-    /// Read the text in an image (PNG, JPEG, WebP or BMP, up to 16 MB).
-    pub async fn ocr(&self, image: Vec<u8>) -> Result<OcrResult> {
-        let req = self
-            .0
-            .client
-            .request(Method::POST, &self.0.path("/ai/ocr"))
-            .await?
-            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-            .body(image);
-        self.0.client.json(req).await
     }
 }
 

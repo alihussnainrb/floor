@@ -36,6 +36,22 @@ enum Command {
     Migrate,
     /// Print a new random master key for `security.master_key`.
     Keygen,
+    /// Set up a Paddle account for Floor's billing: the Paid product and its monthly price, the
+    /// usage product, the console's client token and the webhook. What's there already is used
+    /// again, so it can run any time. Prints the settings to put in floord.env. The API key
+    /// comes from `PADDLE_API_KEY` (docs/billing.md lists its permissions).
+    PaddleSetup {
+        /// Add the settings (the API key too) to this file instead of printing them, replacing
+        /// the ones there: /etc/floor/floord.env on a server.
+        #[arg(long)]
+        env_file: Option<PathBuf>,
+        /// Floor's public URL, for the webhook (default: `server.public_url`).
+        #[arg(long)]
+        url: Option<String>,
+        /// The products' tax category. It has to be enabled in Paddle.
+        #[arg(long, default_value = "saas")]
+        tax_category: String,
+    },
     /// A one-time link into the admin panel, made on the server itself: for the first super
     /// user, or one who can't sign in any more.
     Superuser {
@@ -66,6 +82,25 @@ async fn main() -> anyhow::Result<()> {
             let db = connect(&cfg).await?;
             migrate(&db).await
         }
+        Command::PaddleSetup {
+            env_file,
+            url,
+            tax_category,
+        } => {
+            let cfg = Config::load(cli.config.as_deref())?;
+            let key = std::env::var("PADDLE_API_KEY")
+                .context("put a Paddle API key in PADDLE_API_KEY (docs/billing.md)")?;
+            let prices = load_prices(&cfg)?;
+            let url = url.unwrap_or_else(|| cfg.server.public_url.clone());
+            billing::setup::run(
+                key.trim(),
+                &url,
+                &prices,
+                &tax_category,
+                env_file.as_deref(),
+            )
+            .await
+        }
         Command::Serve => {
             let cfg = Config::load(cli.config.as_deref())?;
             telemetry::init_logging(&cfg.log);
@@ -82,6 +117,19 @@ async fn main() -> anyhow::Result<()> {
                 return install_superuser(&cfg, &email, name).await;
             }
             superuser(&cfg, &email, name.as_deref(), forget_authenticator).await
+        }
+    }
+}
+
+fn load_prices(cfg: &Config) -> anyhow::Result<billing::prices::Prices> {
+    match &cfg.billing.prices {
+        Some(path) => billing::prices::Prices::parse(
+            &std::fs::read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?,
+        )
+        .with_context(|| format!("billing.prices {}", path.display())),
+        None => {
+            billing::prices::Prices::parse(billing::prices::BUILT_IN).context("built-in prices")
         }
     }
 }
@@ -293,8 +341,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
             default_model: cfg.ai.default_model.clone(),
             fallbacks: cfg.ai.fallbacks,
             assistant_max_tokens: cfg.ai.assistant_max_tokens,
-            ocr_url: cfg.ai.ocr_url.clone(),
-            ocr_token: cfg.ai.ocr_token.as_ref().map(|k| k.expose().to_owned()),
         },
     )?;
     let media_cfg = match &cfg.media {
@@ -550,16 +596,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     };
 
     // What teams use and pay: counted always, billed on Floor's hosted service.
-    let prices = match &cfg.billing.prices {
-        Some(path) => billing::prices::Prices::parse(
-            &std::fs::read_to_string(path)
-                .with_context(|| format!("reading {}", path.display()))?,
-        )
-        .with_context(|| format!("billing.prices {}", path.display()))?,
-        None => {
-            billing::prices::Prices::parse(billing::prices::BUILT_IN).context("built-in prices")?
-        }
-    };
+    let prices = load_prices(&cfg)?;
     let billing = billing::BillingState {
         db: db.clone(),
         prices: std::sync::Arc::new(prices),

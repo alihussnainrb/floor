@@ -321,24 +321,6 @@ pub struct ChatAnswer {
     pub stop_reason: Option<String>,
 }
 
-/// Text found in an image.
-#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
-pub struct Ocr {
-    /// Lines joined with newlines.
-    pub text: String,
-    #[serde(default)]
-    pub lines: Vec<OcrLine>,
-}
-
-#[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
-pub struct OcrLine {
-    pub text: String,
-    pub confidence: f32,
-    /// `[x0, y0, x1, y1]` in pixels.
-    #[serde(rename = "box")]
-    pub bbox: [u32; 4],
-}
-
 /// New claim codes for devices: printed on their labels, each lets a device join the project.
 #[derive(floor_macros::Type, Debug, Clone, Serialize, Deserialize)]
 pub struct ClaimCodes {
