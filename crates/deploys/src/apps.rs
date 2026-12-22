@@ -261,6 +261,67 @@ fn env_line(name: &str, value: &str) -> String {
     format!("{name}=\"{v}\"\n")
 }
 
+/// The variables in an environment file of [`env_line`]s; a value may have lines of its own.
+fn env_pairs(file: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = file;
+    while let Some((name, quoted)) = rest.split_once("=\"") {
+        let mut value = String::new();
+        let mut chars = quoted.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => break,
+                '\\' => value.extend(chars.next()),
+                c => value.push(c),
+            }
+        }
+        out.push((name.trim_start().to_owned(), value));
+        rest = chars.as_str();
+    }
+    out
+}
+
+/// What an app run as a child process keeps of floord's environment: enough to find programs and
+/// a temporary folder. The rest is Floor's own (its master key, its database), and an app that
+/// got its settings from there would work here and fail on a server.
+const INHERITED: &[&str] = &[
+    "PATH",
+    "HOME",
+    "LANG",
+    "TMPDIR",
+    "SystemRoot",
+    "SystemDrive",
+    "ComSpec",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+];
+
+/// Deployment `id`'s own command, as a child process in its folder with its variables (in
+/// development): `script` there, or on Windows `line`, which has no `sh`.
+fn child(s: &DeploysState, id: Uuid, line: &str, script: &str) -> Command {
+    let mut cmd;
+    if cfg!(windows) {
+        cmd = Command::new("cmd");
+        cmd.args(["/C", line]);
+    } else {
+        cmd = Command::new("sh");
+        cmd.arg(script);
+    }
+    let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
+    cmd.env_clear()
+        .envs(
+            INHERITED
+                .iter()
+                .filter_map(|k| Some((k, std::env::var_os(k)?))),
+        )
+        .envs(env_pairs(&env))
+        .current_dir(dir(s, id))
+        .kill_on_drop(true);
+    cmd
+}
+
 fn check_health(health: &str) -> Result<()> {
     // A path, nothing else: `@169.254.169.254/…` would turn the health check into a request
     // to any address.
@@ -387,7 +448,7 @@ async fn start_on(
     }
     write_env(s, id, &env, &run).await?;
     if let Some(m) = migrate {
-        migrate_step(s, id, m).await?;
+        migrate_step(s, project, id, m).await?;
     }
 
     let unit = launch(s, id, port, settings).await?;
@@ -431,7 +492,7 @@ pub fn migrate_unit_name(id: Uuid) -> String {
 /// The release's migration step: `migrate` run once in its sandbox with its variables
 /// (`floor-migrate@<deployment>.service`, a oneshot), before the release starts. Its output goes to
 /// the deployment's log; if it fails, so does the deploy.
-async fn migrate_step(s: &DeploysState, id: Uuid, migrate: &str) -> Result<()> {
+async fn migrate_step(s: &DeploysState, project: &str, id: Uuid, migrate: &str) -> Result<()> {
     write_script(&dir(s, id), ".floor-migrate", migrate).map_err(|e| Error::Internal(e.into()))?;
     event(s, id, "info", format!("Migrating: {migrate}")).await;
     let started = tokio::time::Instant::now();
@@ -460,26 +521,7 @@ async fn migrate_step(s: &DeploysState, id: Uuid, migrate: &str) -> Result<()> {
             (ok, output)
         }
         Runner::Process(_) => {
-            let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
-            let mut cmd = if cfg!(windows) {
-                let mut c = Command::new("cmd");
-                c.args(["/C", migrate]);
-                c
-            } else {
-                let mut c = Command::new("sh");
-                c.arg(".floor-migrate");
-                c
-            };
-            for line in env.lines() {
-                if let Some((k, v)) = line.split_once('=') {
-                    let v = v
-                        .trim_matches('"')
-                        .replace("\\\"", "\"")
-                        .replace("\\\\", "\\");
-                    cmd.env(k, v);
-                }
-            }
-            cmd.current_dir(dir(s, id)).kill_on_drop(true);
+            let mut cmd = child(s, id, migrate, ".floor-migrate");
             match tokio::time::timeout(MIGRATE_WITHIN, cmd.output()).await {
                 Ok(Ok(o)) => {
                     let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
@@ -509,8 +551,17 @@ async fn migrate_step(s: &DeploysState, id: Uuid, migrate: &str) -> Result<()> {
             MIGRATE_WITHIN.as_secs()
         )))
     } else {
+        // A backend without migrations passes with no database; one with them can't.
+        let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
         Err(Error::invalid(
-            "migrating failed: the old version keeps serving",
+            if env_pairs(&env).iter().any(|(k, _)| k == "DATABASE_URL") {
+                "migrating failed: this version isn't serving".to_owned()
+            } else {
+                format!(
+                    "{project} has no database for its migrations: `floor db create {project}`, \
+                     then deploy again"
+                )
+            },
         ))
     }
 }
@@ -633,38 +684,15 @@ pub(crate) async fn launch(
                 )
                 .await;
             }
-            let env = std::fs::read_to_string(env_file(s, id)).unwrap_or_default();
-            let mut cmd = if cfg!(windows) {
-                let run = std::fs::read_to_string(dir(s, id).join(".floor-run"))
-                    .unwrap_or_default()
-                    .lines()
-                    .find_map(|l| l.strip_prefix("exec ").map(str::to_owned))
-                    .unwrap_or_default();
-                let mut c = Command::new("cmd");
-                c.args(["/C", &run]);
-                c
-            } else {
-                let mut c = Command::new("sh");
-                c.arg(".floor-run");
-                c
-            };
-            for line in env.lines() {
-                if let Some((k, v)) = line.split_once('=') {
-                    let v = v
-                        .trim_matches('"')
-                        .replace("\\\"", "\"")
-                        .replace("\\\\", "\\");
-                    cmd.env(k, v);
-                }
-            }
+            let run = std::fs::read_to_string(dir(s, id).join(".floor-run")).unwrap_or_default();
+            let run = run.lines().find_map(|l| l.strip_prefix("exec "));
+            let mut cmd = child(s, id, run.unwrap_or_default(), ".floor-run");
             let log =
                 std::fs::File::create(log_file(s, id)).map_err(|e| Error::Internal(e.into()))?;
             let err = log.try_clone().map_err(|e| Error::Internal(e.into()))?;
             let child = cmd
-                .current_dir(dir(s, id))
                 .stdout(log)
                 .stderr(err)
-                .kill_on_drop(true)
                 .spawn()
                 .map_err(|e| Error::invalid(format!("starting the app failed: {e}")))?;
             children.lock().await.insert(unit.clone(), child);
@@ -1242,6 +1270,19 @@ mod tests {
             env_line("B", "a \"b\" $c `d` \\e"),
             "B=\"a \\\"b\\\" \\$c \\`d\\` \\\\e\"\n"
         );
+        // Read back as written, whatever is in them.
+        let vars = [
+            ("PLAIN", "x"),
+            ("EMPTY", ""),
+            ("QUOTES", "a \"b\" $c `d` \\e\""),
+            ("LINES", "-----BEGIN KEY-----\nA=\"B\"\n-----END KEY-----\n"),
+        ];
+        let file: String = vars.iter().map(|(k, v)| env_line(k, v)).collect();
+        assert_eq!(
+            env_pairs(&file),
+            vars.map(|(k, v)| (k.to_owned(), v.to_owned()))
+        );
+        assert_eq!(env_pairs(""), []);
     }
 
     #[tokio::test]
