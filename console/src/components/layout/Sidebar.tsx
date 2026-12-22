@@ -349,9 +349,10 @@ function TeamButton({ scope }: { scope: Scope }) {
       : []
   const current = (scope.root ?? scope.project)?.org ?? mine?.slug ?? null
   const name = teams.find((t) => t.slug === current)?.name ?? mine?.name ?? home
-  // A customer's team on Floor's hosted service shows its plan; a self-hosted Floor says so.
+  // A customer's team on Floor's hosted service shows its plan; a self-hosted Floor says so. The
+  // places that aren't a team's (All projects, the admin panel) have neither.
   const usage = useTeamUsage(!superAdmin && config.data?.hosted === true && !!mine)
-  const plan = config.data && !config.data.hosted ? 'Self-hosted' : usage.data ? (usage.data.plan === 'paid' ? 'Paid' : 'Free') : null
+  const plan = !current ? null : config.data && !config.data.hosted ? 'Self-hosted' : usage.data ? (usage.data.plan === 'paid' ? 'Paid' : 'Free') : null
   const row =
     'flex h-8 items-center gap-2.5 rounded-[7px] px-2 text-[13.5px] text-foreground no-underline transition-colors hover:bg-active hover:text-ink'
   return (
