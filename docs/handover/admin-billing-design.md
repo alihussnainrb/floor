@@ -55,8 +55,9 @@ YAR-175, under YAR-169:
   events, delivered by hand), card change (opened), receipts, moving to Free and back, usage charges
   with the renewal and at once. Not done: a renewal, a failed renewal, and webhooks from Paddle to a
   deployed floord;
-- the sandbox account is shared with Yarrel Work: its default payment link and the seller's name in
-  checkout are Yarrel's. Decide whether Floor gets an account of its own before going live;
+- Floor gets a Paddle account of its own (Ali, 2026-12-22), sandbox and live. That first run used
+  Yarrel Work's sandbox account, whose checkout names Yarrel as the seller. In the new one, run
+  `floord paddle-setup` and set the default payment link (`docs/billing.md`);
 - billing CPU time once functions run in workerd (`function_cpu_ms` is not billed yet; wall time
   is kept as `function_wall_ms`);
 - from the review of PR #18 (YAR-175): the database hold (finding 2: an app can turn it off, and it
