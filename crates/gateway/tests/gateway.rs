@@ -4,7 +4,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 use axum::Router;
@@ -50,9 +50,18 @@ async fn call(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCo
     )
 }
 
+/// A port for the gateway to listen on. It's let go of here and bound again later, so it's none
+/// that a test running beside this one gets from `127.0.0.1:0`: systems hand those out from
+/// 32768 up.
 fn free_port() -> SocketAddr {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap()
+    static NEXT: AtomicU16 = AtomicU16::new(21000);
+    loop {
+        let addr = SocketAddr::from(([127, 0, 0, 1], NEXT.fetch_add(1, SeqCst)));
+        assert!(addr.port() < 32768, "no free port");
+        if std::net::TcpListener::bind(addr).is_ok() {
+            return addr;
+        }
+    }
 }
 
 /// An upstream that answers with the path and headers it got.
