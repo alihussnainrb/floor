@@ -55,6 +55,10 @@ pub struct Grant {
 pub enum Refused {
     BadCredentials,
     NotAuthorized,
+    /// The sign-in couldn't be checked now (the database is down or busy): the client is told
+    /// the service is unavailable, so it keeps its token and comes back later, and nothing
+    /// counts against its address.
+    Unavailable,
 }
 
 pub type AuthFuture = Pin<Box<dyn Future<Output = Result<Grant, Refused>> + Send>>;
@@ -78,8 +82,29 @@ pub struct Message {
     pub retain: bool,
     /// Who published it: a username, or `None` for floord itself.
     pub from: Option<String>,
+    /// floord has already stored it: one reading out of a batch ([`Broker::publish_taken`]).
+    pub taken: bool,
 }
 
+/// floord taking a client's message for itself: storing it before it's acknowledged.
+pub struct Taking {
+    /// How many messages it counts as, for metering and pacing (a batch's readings).
+    pub units: u32,
+    /// Resolves to true once the message is safe with floord; only then is a QoS 1 or 2
+    /// publish acknowledged. False closes the connection without acknowledging, so the client
+    /// sends the message again. Dropped if the client goes away first.
+    pub done: Pin<Box<dyn Future<Output = bool> + Send>>,
+}
+
+impl std::fmt::Debug for Taking {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Taking")
+            .field("units", &self.units)
+            .finish_non_exhaustive()
+    }
+}
+
+type TakeHook = Arc<dyn Fn(&Message) -> Option<Taking> + Send + Sync>;
 type MessageHook = Arc<dyn Fn(&Message) + Send + Sync>;
 type ClientHook = Arc<dyn Fn(&str, &str, Option<SocketAddr>) + Send + Sync>;
 
@@ -88,6 +113,10 @@ type ClientHook = Arc<dyn Fn(&str, &str, Option<SocketAddr>) + Send + Sync>;
 pub struct Hooks {
     /// Every message a client publishes (after its access was checked).
     pub message: Option<MessageHook>,
+    /// Asked for every message a client publishes, before `message`: `Some` when floord must
+    /// have it before it's acknowledged. While it's being taken the client's other messages
+    /// and pings go on, up to [`Config::max_taking`].
+    pub take: Option<TakeHook>,
     /// A client signed in: (client id, username, address).
     pub connected: Option<ClientHook>,
     /// A client's connection ended: (client id, username, address).
@@ -113,6 +142,14 @@ pub struct Config {
     /// Messages a client may publish per second (and in a burst).
     pub publish_rate: u32,
     pub publish_burst: u32,
+    /// Units a client may have taken per second ([`Taking::units`]), and in a burst: past it
+    /// its acknowledgments wait, so a backlog comes in at this pace instead of being dropped.
+    pub take_rate: u32,
+    pub take_burst: u32,
+    /// Messages of one client being taken at once, and their bytes together. Past either,
+    /// nothing more is read from it until some are done.
+    pub max_taking: usize,
+    pub max_taking_bytes: usize,
     pub max_retained: usize,
     /// All retained messages' bytes (topics and payloads) together.
     pub max_retained_bytes: usize,
@@ -137,6 +174,10 @@ impl Default for Config {
             max_subscriptions: 100,
             publish_rate: 50,
             publish_burst: 200,
+            take_rate: 1000,
+            take_burst: 2000,
+            max_taking: 256,
+            max_taking_bytes: 1024 * 1024,
             max_retained: 100_000,
             max_retained_bytes: 64 * 1024 * 1024,
             max_retained_per_client: 100,
@@ -570,9 +611,24 @@ impl Broker {
             qos: qos.min(1),
             retain,
             from: None,
+            taken: false,
         })
         .await;
         Ok(())
+    }
+
+    /// Pass on a message that came inside another (a reading in a batch) and that floord has
+    /// stored: subscribers and hooks get it like any other, marked [`Message::taken`].
+    pub async fn publish_taken(&self, topic: &str, payload: Bytes, qos: u8) {
+        self.route(Message {
+            topic: topic.to_owned(),
+            payload,
+            qos: qos.min(1),
+            retain: false,
+            from: None,
+            taken: true,
+        })
+        .await;
     }
 
     /// Deliver a message to its subscribers; keep it when retained.

@@ -179,6 +179,15 @@ pub fn sign(key: &ActiveKey, claims: &Value) -> Result<String> {
 #[derive(Debug)]
 pub struct InvalidToken(pub &'static str);
 
+const LOOKUP_FAILED: &str = "key lookup failed";
+
+impl InvalidToken {
+    /// The token couldn't be checked (the database is away): nothing says it's wrong.
+    pub fn is_unavailable(&self) -> bool {
+        self.0 == LOOKUP_FAILED
+    }
+}
+
 /// Check signature, issuer and expiry; return the claims.
 /// Verifying keys by kid, so checking a token (every device's MQTT sign-in, every API call
 /// with a Floor token) needn't ask Postgres. Keys are never deleted, only retired from signing,
@@ -201,7 +210,7 @@ async fn verifying_key(db: &PgPool, kid: &str) -> std::result::Result<VerifyingK
             .bind(kid)
             .fetch_optional(db)
             .await
-            .map_err(|_| InvalidToken("key lookup failed"))?;
+            .map_err(|_| InvalidToken(LOOKUP_FAILED))?;
     let vk = match jwk {
         Some(j) => Some(verifying_key_from_jwk(&j).map_err(|_| InvalidToken("bad key"))?),
         None => None,

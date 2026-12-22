@@ -270,6 +270,12 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
                 .map_or_else(String::new, |e| e.listen.clone()),
         ),
     );
+    {
+        let engine = engine.clone();
+        realtime.set_room(std::sync::Arc::new(move |topic, n| {
+            engine.has_room(topic, n)
+        }));
+    }
     // The MQTT broker, in this process: devices sign in with their Floor tokens.
     let broker = floor_mqtt::Broker::new(
         floor_mqtt::Config {

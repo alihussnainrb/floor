@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -16,7 +16,7 @@ use floor_core::{Error, Result};
 use floor_devices::control;
 use floor_devices::presence::{self, Change};
 use floor_identity::{IdentityState, keys};
-use floor_mqtt::{AuthFuture, Authenticator, Broker, Grant, Hooks, Refused, Rule};
+use floor_mqtt::{AuthFuture, Authenticator, Broker, Grant, Hooks, Message, Refused, Rule, Taking};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
@@ -25,9 +25,11 @@ use crate::RealtimeState;
 const FLUSH_SEEN_EVERY: Duration = Duration::from_secs(15);
 /// Readings in one `telemetry/batch` message; the rest are counted as rejected.
 pub const MAX_BATCH_READINGS: usize = 500;
-/// Batches waiting to be expanded. Past this a batch is dropped and counted: a device sending
-/// its backlog can't pile up floord's memory.
-const BATCHES_WAITING: usize = 1024;
+/// Bytes of device messages waiting to be stored, everyone's together. Past this a device's
+/// connection is closed without acknowledging: it keeps its readings and comes back later.
+const TAKING_BYTES: usize = 256 * 1024 * 1024;
+/// How long a batch's readings wait for a project's backend that has no room for them.
+const WAIT_FOR_BACKEND: Duration = Duration::from_secs(30);
 const RECONCILE_EVERY: Duration = Duration::from_secs(60);
 
 /// Devices sign in to the broker with their Floor device token as the password: signed by
@@ -53,7 +55,13 @@ impl Authenticator for DeviceAuth {
             };
             let claims = keys::verify(&identity.db, &token, &identity.issuer)
                 .await
-                .map_err(|_| Refused::BadCredentials)?;
+                .map_err(|e| {
+                    if e.is_unavailable() {
+                        Refused::Unavailable
+                    } else {
+                        Refused::BadCredentials
+                    }
+                })?;
             if claims["token_use"] != "device"
                 || claims["mqtt_username"].as_str() != Some(username.as_str())
             {
@@ -75,7 +83,7 @@ impl Authenticator for DeviceAuth {
                     .bind(device_id)
                     .fetch_optional(&identity.db)
                     .await
-                    .map_err(|_| Refused::NotAuthorized)?;
+                    .map_err(|_| Refused::Unavailable)?;
             if status.as_deref() != Some("active") {
                 return Err(Refused::NotAuthorized);
             }
@@ -122,9 +130,13 @@ pub struct BridgeStatus {
     pub dropped: AtomicU64,
     /// Readings that came in `telemetry/batch` messages and went on as `telemetry`.
     pub batch_readings: AtomicU64,
-    /// Readings (or whole batches) refused: not a JSON array of objects, over
-    /// [`MAX_BATCH_READINGS`], or floord too far behind.
+    /// Readings (or whole batches) refused: not a JSON array of objects, or over
+    /// [`MAX_BATCH_READINGS`].
     pub batch_rejected: AtomicU64,
+    /// Room for messages being stored ([`TAKING_BYTES`]).
+    taking: Arc<tokio::sync::Semaphore>,
+    /// Projects whose backend has no room, and since when.
+    backend_full: Mutex<HashMap<String, Instant>>,
 }
 
 impl Default for BridgeStatus {
@@ -141,6 +153,8 @@ impl Default for BridgeStatus {
             dropped: AtomicU64::default(),
             batch_readings: AtomicU64::default(),
             batch_rejected: AtomicU64::default(),
+            taking: Arc::new(tokio::sync::Semaphore::new(TAKING_BYTES)),
+            backend_full: Mutex::default(),
         }
     }
 }
@@ -263,19 +277,7 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
             }
         });
     }
-    // `telemetry/batch` messages are expanded in order, by one task, into ordinary `telemetry`
-    // messages published through the broker: the telemetry store, ingest rules, backend
-    // triggers, MQTT subscribers and the realtime hub all see them as they see any reading.
-    let (batches, mut batch_rx) =
-        tokio::sync::mpsc::channel::<(String, bytes::Bytes, u8)>(BATCHES_WAITING);
-    {
-        let s = s.clone();
-        tokio::spawn(async move {
-            while let Some((topic, payload, qos)) = batch_rx.recv().await {
-                expand_batch(&s, &topic, &payload, qos).await;
-            }
-        });
-    }
+    let on_take = s.clone();
     let event = |connected: bool| {
         let events = events.clone();
         move |_client: &str, username: &str, addr: Option<std::net::SocketAddr>| {
@@ -285,24 +287,113 @@ pub fn hooks(s: &RealtimeState) -> Hooks {
     };
     Hooks {
         // Live messages: not retained replays (the broker only replays to subscribers).
-        message: Some(Arc::new(move |m: &floor_mqtt::Message| {
-            if is_batch_topic(&m.topic)
-                && batches
-                    .try_send((m.topic.clone(), m.payload.clone(), m.qos))
-                    .is_err()
-            {
-                on_msg.bridge.batch_rejected.fetch_add(1, Ordering::Relaxed);
-                metrics::counter!("floor_mqtt_batch_rejected_total").increment(1);
-                tracing::warn!(topic = %m.topic, "too many telemetry batches waiting; dropped one");
-            }
-            on_message(&on_msg, &m.topic, &m.payload, false);
-        })),
+        message: Some(Arc::new(move |m: &Message| on_message(&on_msg, m, false))),
+        take: Some(Arc::new(move |m: &Message| take(&on_take, m))),
         connected: Some(Arc::new(event(true))),
         disconnected: Some(Arc::new(event(false))),
     }
 }
 
-fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
+/// Telemetry is acknowledged once it's stored, so what a device drops from its outbox Floor
+/// has: a QoS 1 reading, or a `telemetry/batch` message. A batch's readings then go on as
+/// ordinary `telemetry` messages, so ingest rules, backend triggers, MQTT subscribers and the
+/// realtime hub see them as they see any reading; while a rule's database or the backend is
+/// behind, the batch waits, and the device with it.
+fn take(s: &RealtimeState, m: &Message) -> Option<Taking> {
+    let mut levels = m.topic.splitn(3, '/');
+    let (project, hw, rest) = (levels.next()?, levels.next()?, levels.next()?);
+    let batch = match rest {
+        "telemetry" if m.qos > 0 && s.telemetry.is_some() => false,
+        "telemetry/batch" => true,
+        _ => return None,
+    };
+    let (readings, rejected) = if batch {
+        split_batch(&m.payload)
+    } else {
+        (vec![m.payload.to_vec()], 0)
+    };
+    if rejected > 0 {
+        s.bridge
+            .batch_rejected
+            .fetch_add(rejected, Ordering::Relaxed);
+        metrics::counter!("floor_mqtt_batch_rejected_total").increment(rejected);
+        tracing::debug!(topic = %m.topic, rejected, "refused readings in a telemetry batch");
+    }
+    let units = u32::try_from(readings.len()).unwrap_or(u32::MAX).max(1);
+    let size = u32::try_from(m.payload.len()).unwrap_or(u32::MAX);
+    let Ok(room) = s.bridge.taking.clone().try_acquire_many_owned(size) else {
+        metrics::counter!("floor_mqtt_take_refused_total").increment(1);
+        tracing::warn!(topic = %m.topic, "too many device messages waiting to be stored; the device will send this again");
+        return Some(Taking {
+            units,
+            done: Box::pin(async { false }),
+        });
+    };
+    let (s, project, hw, qos) = (s.clone(), project.to_owned(), hw.to_owned(), m.qos);
+    let received = OffsetDateTime::now_utc();
+    let done = Box::pin(async move {
+        let _room = room;
+        if !batch {
+            return match &s.telemetry {
+                Some(t) => t.keep(&project, &hw, readings, received).await,
+                None => true,
+            };
+        }
+        if let Some(t) = &s.telemetry
+            && !t.keep(&project, &hw, readings.clone(), received).await
+        {
+            return false;
+        }
+        let topic = format!("{project}/{hw}/telemetry");
+        let n = readings.len();
+        if let Some(data) = &s.data {
+            floor_data::ingest::wait_for_room(data, &project, &topic, n).await;
+        }
+        wait_for_backend(&s, &project, &topic, n).await;
+        // Nothing waits from here on, so the readings go on together or not at all.
+        if let Some(broker) = s.bridge.broker() {
+            for r in readings {
+                broker
+                    .publish_taken(&topic, bytes::Bytes::from(r), qos)
+                    .await;
+            }
+        }
+        s.bridge
+            .batch_readings
+            .fetch_add(n as u64, Ordering::Relaxed);
+        metrics::counter!("floor_mqtt_batch_readings_total").increment(n as u64);
+        true
+    });
+    Some(Taking { units, done })
+}
+
+/// Wait while the project's backend has no room for `n` more messages, up to
+/// [`WAIT_FOR_BACKEND`]. One that has been full for that long isn't waited for again until it
+/// has room: a backend that can't keep up loses its oldest triggers, as ever, and doesn't hold
+/// up the devices' telemetry.
+async fn wait_for_backend(s: &RealtimeState, project: &str, topic: &str, n: usize) {
+    let Some(has_room) = s.room.get() else {
+        return;
+    };
+    loop {
+        {
+            let room = has_room(topic, n);
+            let mut full = s.bridge.backend_full.lock().expect("bridge lock");
+            if room {
+                full.remove(project);
+                return;
+            }
+            let since = *full.entry(project.to_owned()).or_insert_with(Instant::now);
+            if since.elapsed() > WAIT_FOR_BACKEND {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn on_message(s: &RealtimeState, m: &Message, retained: bool) {
+    let (topic, payload) = (m.topic.as_str(), m.payload.as_ref());
     s.bridge.messages.fetch_add(1, Ordering::Relaxed);
     let mut levels = topic.splitn(3, '/');
     let (Some(project), Some(hw)) = (levels.next(), levels.next()) else {
@@ -319,10 +410,16 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
             .lock()
             .expect("seen lock")
             .insert((project.to_owned(), hw.to_owned()), now);
-        if let Some(data) = &s.data {
+        // A batch's readings come by themselves, once it's stored ([`take`]).
+        if let Some(data) = &s.data
+            && rest != Some("telemetry/batch")
+        {
             floor_data::ingest::offer(data, project, topic, payload, now);
         }
+        // Stored by [`take`] already: a batch's readings, and a device's own at QoS 1.
+        let stored = m.taken || (m.qos > 0 && m.from.is_some());
         if rest == Some("telemetry")
+            && !stored
             && let Some(t) = &s.telemetry
         {
             t.offer(project, hw, payload, now);
@@ -350,15 +447,6 @@ fn on_message(s: &RealtimeState, topic: &str, payload: &[u8], retained: bool) {
     }
 }
 
-/// `<project>/<device>/telemetry/batch`.
-fn is_batch_topic(topic: &str) -> bool {
-    let mut levels = topic.split('/');
-    matches!(
-        (levels.next(), levels.next(), levels.next(), levels.next(), levels.next()),
-        (Some(p), Some(d), Some("telemetry"), Some("batch"), None) if !p.is_empty() && !d.is_empty()
-    )
-}
-
 /// The readings of a batch, each as its own JSON object, and how many were refused.
 pub fn split_batch(payload: &[u8]) -> (Vec<Vec<u8>>, u64) {
     let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(payload) else {
@@ -374,33 +462,6 @@ pub fn split_batch(payload: &[u8]) -> (Vec<Vec<u8>>, u64) {
         }
     }
     (out, rejected)
-}
-
-async fn expand_batch(s: &RealtimeState, topic: &str, payload: &[u8], qos: u8) {
-    let Some(broker) = s.bridge.broker() else {
-        return;
-    };
-    let single = topic.trim_end_matches("/batch");
-    let (readings, rejected) = split_batch(payload);
-    if rejected > 0 {
-        s.bridge
-            .batch_rejected
-            .fetch_add(rejected, Ordering::Relaxed);
-        metrics::counter!("floor_mqtt_batch_rejected_total").increment(rejected);
-        tracing::debug!(%topic, rejected, "refused readings in a telemetry batch");
-    }
-    let n = readings.len() as u64;
-    for r in readings {
-        if let Err(e) = broker
-            .publish(single, bytes::Bytes::from(r), qos, false)
-            .await
-        {
-            tracing::warn!(%topic, error = %e, "expanding a telemetry batch failed");
-            return;
-        }
-    }
-    s.bridge.batch_readings.fetch_add(n, Ordering::Relaxed);
-    metrics::counter!("floor_mqtt_batch_readings_total").increment(n);
 }
 
 fn on_health(s: &RealtimeState, project: &str, hw: &str, payload: &[u8], now: OffsetDateTime) {
@@ -609,11 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_topics_and_splitting() {
-        assert!(is_batch_topic("sl/GW-1/telemetry/batch"));
-        assert!(!is_batch_topic("sl/GW-1/telemetry"));
-        assert!(!is_batch_topic("sl/GW-1/telemetry/batch/x"));
-        assert!(!is_batch_topic("sl//telemetry/batch"));
+    fn batches_split_into_readings() {
         let (r, bad) = split_batch(br#"[{"a":1},2,{"b":2}]"#);
         assert_eq!((r.len(), bad), (2, 1));
         assert_eq!(split_batch(b"{}").1, 1);

@@ -76,6 +76,10 @@ struct Pending {
     last_error: Option<String>,
 }
 
+/// How long a batch may wait for a rule's rows to be written before going on without room
+/// (and losing its rows to the rule, counted).
+const WAIT_FOR_ROOM: Duration = Duration::from_secs(30);
+
 impl Pending {
     /// Keep a row, or drop it (counted) when the rule already holds as much as it may.
     fn push(&mut self, row: Value) {
@@ -90,39 +94,14 @@ impl Pending {
     }
 }
 
-/// A failure worth trying again: the database is restarting, unreachable or full of
-/// connections, not a row or table that will never fit.
-fn transient(e: &Error) -> bool {
-    let Error::Internal(err) = e else {
-        return false;
-    };
-    match err.downcast_ref::<sqlx::Error>() {
-        Some(
-            sqlx::Error::Io(_)
-            | sqlx::Error::Tls(_)
-            | sqlx::Error::PoolTimedOut
-            | sqlx::Error::PoolClosed
-            | sqlx::Error::WorkerCrashed,
-        ) => true,
-        // 08: connection exception; 53: insufficient resources (too many connections);
-        // 57P: the server is shutting down or starting; 40001/40P01: serialization, deadlock.
-        Some(sqlx::Error::Database(d)) => d.code().is_some_and(|c| {
-            c.starts_with("08")
-                || c.starts_with("53")
-                || c.starts_with("57P")
-                || c == "40001"
-                || c == "40P01"
-        }),
-        _ => false,
-    }
-}
-
 #[derive(Default)]
 pub struct Ingest {
     /// Enabled rules by project.
     rules: RwLock<HashMap<String, Vec<Compiled>>>,
     loaded: Mutex<Option<Instant>>,
     pending: Mutex<HashMap<(String, String), Pending>>,
+    /// Rules without room, and since when ([`wait_for_room`]).
+    stuck: Mutex<HashMap<(String, String), Instant>>,
     /// One flush at a time, so the last one at shutdown waits for a write already under way.
     flushing: tokio::sync::Mutex<()>,
     /// One small pool per project database, logged in as the project's role. Keyed with the
@@ -611,6 +590,49 @@ impl Ingest {
     }
 }
 
+/// Wait until every rule that `topic` matches has room for `n` more rows, so a backlog comes in
+/// as fast as the project's database takes it instead of being dropped. A rule that has had no
+/// room for [`WAIT_FOR_ROOM`] (its database is away) isn't waited for again until it has: one
+/// broken database doesn't hold up everything else devices send.
+pub async fn wait_for_room(s: &DataState, project: &str, topic: &str, n: usize) {
+    let end = Instant::now() + WAIT_FOR_ROOM;
+    loop {
+        let rules: Vec<String> = s
+            .ingest
+            .rules
+            .read()
+            .expect("ingest lock")
+            .get(project)
+            .into_iter()
+            .flatten()
+            .filter(|r| topic_matches(&r.topic, topic))
+            .map(|r| r.name.clone())
+            .collect();
+        if rules.is_empty() {
+            return;
+        }
+        let full = {
+            let pending = s.ingest.pending.lock().expect("ingest lock");
+            let mut stuck = s.ingest.stuck.lock().expect("ingest lock");
+            rules.into_iter().any(|name| {
+                let key = (project.to_owned(), name);
+                let full = pending.get(&key).is_some_and(|p| {
+                    p.rows.len() + n > MAX_BUFFERED || p.bytes > MAX_BUFFERED_BYTES / 4 * 3
+                });
+                if !full {
+                    stuck.remove(&key);
+                    return false;
+                }
+                stuck.entry(key).or_insert_with(Instant::now).elapsed() < WAIT_FOR_ROOM
+            })
+        };
+        if !full || Instant::now() > end {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// A message from the broker: queue a row for every enabled rule it matches.
 pub fn offer(s: &DataState, project: &str, topic: &str, payload: &[u8], received: OffsetDateTime) {
     let rules = s.ingest.rules.read().expect("ingest lock");
@@ -783,7 +805,7 @@ pub async fn flush(s: &DataState) -> Result<usize> {
                         Error::Internal(err) => format!("{err:#}"),
                         other => other.to_string(),
                     };
-                    if transient(&e) {
+                    if e.is_transient() {
                         tracing::warn!(project = %rule.project, rule = %rule.name, rows = p.rows.len(), error = %message, "ingest: the database is unreachable; the rows wait");
                         s.ingest.requeue(&key, std::mem::take(&mut p.rows));
                         p.last_error = Some(format!("waiting for the database: {message}"));

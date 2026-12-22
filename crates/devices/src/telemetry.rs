@@ -7,8 +7,12 @@
 //! `ts` (unix seconds or milliseconds, or RFC 3339; within the last 7 days, else the time Floor
 //! got it) and an optional `v`, the version of the type's definition the device speaks.
 //!
-//! The MQTT bridge hands messages over without waiting; a worker resolves devices and types
-//! (cached for a minute), writes in batches and tells listeners (the rules engine) what arrived.
+//! The MQTT bridge hands QoS 0 messages over without waiting ([`Telemetry::offer`]); past a full
+//! queue they're dropped and counted. QoS 1 readings and batches are kept ([`Telemetry::keep`]):
+//! the bridge waits until they're written before the broker acknowledges them, so what a device
+//! was told Floor has, Floor has. A worker resolves devices and types (cached for a minute),
+//! writes in batches (again and again while Postgres is away) and tells listeners (the rules
+//! engine) what arrived.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,11 +24,19 @@ use floor_core::{Error, Result, projects};
 use serde_json::Value;
 use sqlx::PgPool;
 use time::OffsetDateTime;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
 const QUEUE: usize = 20_000;
+/// Kept messages (a reading or a whole batch each) waiting for the worker; more wait in line.
+const KEPT: usize = 256;
+/// Readings of each queue in one write.
 const BATCH: usize = 2_000;
+/// Give a burst this long to gather into one write.
+const GATHER: Duration = Duration::from_millis(250);
+/// Readings older than this when they arrive are late: only their device's rollups are redone,
+/// over the stretch they cover.
+const LATE: time::Duration = time::Duration::minutes(10);
 const CACHE_FOR: Duration = Duration::from_secs(60);
 /// Device time is believed this far back; older readings take the time Floor got them.
 const BACK: time::Duration = time::Duration::days(7);
@@ -50,6 +62,32 @@ pub struct Reading {
     pub values: Vec<(String, f64)>,
     /// The message as sent, for conditions on things the type doesn't store.
     pub message: Value,
+}
+
+/// Messages whose sender waits until they're written.
+struct Kept {
+    raws: Vec<Raw>,
+    written: oneshot::Sender<()>,
+}
+
+/// What a project's rollups must catch up on.
+#[derive(Default)]
+struct Dirty {
+    /// The earliest reading since the last rollup, of those that came on time.
+    since: Option<OffsetDateTime>,
+    /// Late readings: per device, the stretch they cover.
+    late: HashMap<Uuid, (OffsetDateTime, OffsetDateTime)>,
+}
+
+impl Dirty {
+    fn on_time(&mut self, ts: OffsetDateTime) {
+        self.since = Some(self.since.map_or(ts, |s| s.min(ts)));
+    }
+
+    fn late(&mut self, device: Uuid, from: OffsetDateTime, to: OffsetDateTime) {
+        let e = self.late.entry(device).or_insert((from, to));
+        *e = (e.0.min(from), e.1.max(to));
+    }
 }
 
 #[derive(Clone)]
@@ -81,9 +119,12 @@ struct Inner {
     db: PgPool,
     tx: mpsc::Sender<Raw>,
     rx: Mutex<Option<mpsc::Receiver<Raw>>>,
+    /// Apart from `tx`, so a fleet's backlog can't crowd out what others send now.
+    kept_tx: mpsc::Sender<Kept>,
+    kept_rx: Mutex<Option<mpsc::Receiver<Kept>>>,
     events: broadcast::Sender<Arc<Reading>>,
-    /// Per project, the earliest reading time written since the last rollup.
-    dirty: Mutex<HashMap<Uuid, OffsetDateTime>>,
+    /// Per project, what was written since the last rollup.
+    dirty: Mutex<HashMap<Uuid, Dirty>>,
     caches: Mutex<Caches>,
     stats: Stats,
     geo: crate::geo::Geo,
@@ -96,12 +137,15 @@ pub struct Telemetry(Arc<Inner>);
 impl Telemetry {
     pub fn new(db: PgPool) -> Self {
         let (tx, rx) = mpsc::channel(QUEUE);
+        let (kept_tx, kept_rx) = mpsc::channel(KEPT);
         let (events, _) = broadcast::channel(4096);
         Self(Arc::new(Inner {
             geo: crate::geo::Geo::new(db.clone()),
             db,
             tx,
             rx: Mutex::new(Some(rx)),
+            kept_tx,
+            kept_rx: Mutex::new(Some(kept_rx)),
             events,
             dirty: Mutex::default(),
             caches: Mutex::default(),
@@ -149,7 +193,35 @@ impl Telemetry {
         };
         if self.0.tx.try_send(raw).is_err() {
             self.0.stats.dropped.fetch_add(1, Ordering::Relaxed);
+            metrics::counter!("floor_telemetry_dropped_total").increment(1);
         }
+    }
+
+    /// Take a device's readings and wait until they're written: true once Postgres has them (or
+    /// they're of a kind it never stores: not JSON, no type, no such device). It waits as long
+    /// as it takes, through a database restart too; false only when floord is stopping.
+    pub async fn keep(
+        &self,
+        project: &str,
+        hardware_id: &str,
+        payloads: Vec<Vec<u8>>,
+        received: OffsetDateTime,
+    ) -> bool {
+        self.0
+            .stats
+            .received
+            .fetch_add(payloads.len() as u64, Ordering::Relaxed);
+        let raws = payloads
+            .into_iter()
+            .map(|payload| Raw {
+                project: project.to_owned(),
+                hardware_id: hardware_id.to_owned(),
+                payload,
+                received,
+            })
+            .collect();
+        let (written, done) = oneshot::channel();
+        self.0.kept_tx.send(Kept { raws, written }).await.is_ok() && done.await.is_ok()
     }
 
     /// Forget cached types (after one is published) so the next message reads the new one.
@@ -170,8 +242,9 @@ impl Telemetry {
     /// Start the writer, the rollups and the daily housekeeping.
     pub fn spawn(&self) {
         let rx = self.0.rx.lock().expect("telemetry lock").take();
-        if let Some(rx) = rx {
-            tokio::spawn(writer(self.clone(), rx));
+        let kept = self.0.kept_rx.lock().expect("telemetry lock").take();
+        if let (Some(rx), Some(kept)) = (rx, kept) {
+            tokio::spawn(writer(self.clone(), rx, kept));
         }
         tokio::spawn(rollups(self.clone()));
         tokio::spawn(housekeeping(self.clone()));
@@ -180,17 +253,23 @@ impl Telemetry {
     /// Write what's queued now (tests; the worker does this on its own).
     pub async fn drain(&self) -> Result<usize> {
         let mut batch = Vec::new();
-        {
-            let mut rx = self.0.rx.lock().expect("telemetry lock");
-            if let Some(rx) = rx.as_mut() {
-                while let Ok(r) = rx.try_recv() {
-                    batch.push(r);
-                }
+        let mut waiting = Vec::new();
+        if let Some(rx) = self.0.rx.lock().expect("telemetry lock").as_mut() {
+            while let Ok(r) = rx.try_recv() {
+                batch.push(r);
             }
         }
-        let n = batch.len();
-        self.write(batch).await?;
-        Ok(n)
+        if let Some(rx) = self.0.kept_rx.lock().expect("telemetry lock").as_mut() {
+            while let Ok(k) = rx.try_recv() {
+                batch.extend(k.raws);
+                waiting.push(k.written);
+            }
+        }
+        self.write(&batch).await?;
+        for w in waiting {
+            let _ = w.send(());
+        }
+        Ok(batch.len())
     }
 
     async fn device(&self, project: &str, hw: &str) -> Result<Option<DeviceInfo>> {
@@ -265,16 +344,19 @@ impl Telemetry {
         Ok(defs)
     }
 
-    async fn write(&self, batch: Vec<Raw>) -> Result<()> {
+    /// Read messages through their types and write them. Nothing is counted or announced until
+    /// it's all written, so trying again after a failure is safe (points are kept once).
+    async fn write(&self, batch: &[Raw]) -> Result<()> {
         let mut readings = Vec::new();
+        let (mut unreadable, mut untyped) = (0u64, 0u64);
         let mut versions: Vec<(Uuid, i32)> = Vec::new();
         for raw in batch {
             let Ok(message) = serde_json::from_slice::<Value>(&raw.payload) else {
-                self.0.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                unreadable += 1;
                 continue;
             };
             if !message.is_object() {
-                self.0.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                unreadable += 1;
                 continue;
             }
             let Some(device) = self.device(&raw.project, &raw.hardware_id).await? else {
@@ -282,7 +364,7 @@ impl Telemetry {
             };
             let types = self.types(device.project_id).await?;
             let Some(def) = types.get(&device.kind) else {
-                self.0.stats.untyped.fetch_add(1, Ordering::Relaxed);
+                untyped += 1;
                 continue;
             };
             if let Some(v) = message.get("v").and_then(Value::as_i64)
@@ -298,9 +380,9 @@ impl Telemetry {
             }
             readings.push(Reading {
                 project_id: device.project_id,
-                project: raw.project,
+                project: raw.project.clone(),
                 device_id: device.id,
-                hardware_id: raw.hardware_id,
+                hardware_id: raw.hardware_id.clone(),
                 kind: device.kind,
                 labels: device.labels,
                 ts: message_time(&message, raw.received),
@@ -321,6 +403,11 @@ impl Telemetry {
             self.forget_devices();
         }
         if readings.is_empty() {
+            self.0
+                .stats
+                .dropped
+                .fetch_add(unreadable, Ordering::Relaxed);
+            self.0.stats.untyped.fetch_add(untyped, Ordering::Relaxed);
             return Ok(());
         }
         let mut project_ids = Vec::new();
@@ -357,7 +444,6 @@ impl Telemetry {
         .execute(&self.0.db)
         .await?
         .rows_affected();
-        self.0.stats.stored.fetch_add(stored, Ordering::Relaxed);
         let mut l = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for ((device, field), (project, ts, value)) in latest {
             l.0.push(project);
@@ -383,12 +469,21 @@ impl Telemetry {
         .bind(&l.4)
         .execute(&self.0.db)
         .await?;
+        self.0.stats.stored.fetch_add(stored, Ordering::Relaxed);
+        self.0
+            .stats
+            .dropped
+            .fetch_add(unreadable, Ordering::Relaxed);
+        self.0.stats.untyped.fetch_add(untyped, Ordering::Relaxed);
         {
+            let on_time = OffsetDateTime::now_utc() - LATE;
             let mut dirty = self.0.dirty.lock().expect("telemetry lock");
             for r in &readings {
-                let e = dirty.entry(r.project_id).or_insert(r.ts);
-                if r.ts < *e {
-                    *e = r.ts;
+                let e = dirty.entry(r.project_id).or_default();
+                if r.ts < on_time {
+                    e.late(r.device_id, r.ts, r.ts);
+                } else {
+                    e.on_time(r.ts);
                 }
             }
         }
@@ -405,29 +500,77 @@ impl Telemetry {
         Ok(())
     }
 
-    /// Recompute the rollups each project needs: from its earliest new reading (at least the
-    /// last 10 minutes, for projects that got any).
+    /// Write, again and again while the database is away: these readings have nowhere else to
+    /// go. A failure that trying again can't mend is logged, counted and given up on.
+    async fn write_through(&self, batch: &[Raw]) {
+        let mut pause = Duration::from_millis(500);
+        let mut told = false;
+        loop {
+            match self.write(batch).await {
+                Ok(()) => {
+                    if told {
+                        tracing::info!("telemetry is being written again");
+                    }
+                    return;
+                }
+                Err(e) if e.is_transient() => {
+                    if !told {
+                        tracing::warn!(error = %e, readings = batch.len(), "the database is away; telemetry waits");
+                        told = true;
+                    }
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(Duration::from_secs(5));
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, readings = batch.len(), "writing telemetry failed; these readings are lost");
+                    self.0
+                        .stats
+                        .dropped
+                        .fetch_add(batch.len() as u64, Ordering::Relaxed);
+                    metrics::counter!("floor_telemetry_dropped_total")
+                        .increment(batch.len() as u64);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Recompute the rollups each project needs: everyone's since its earliest new reading (at
+    /// least the last 10 minutes, for projects that got any), and for late readings only their
+    /// devices' over the stretch they cover: one gateway back from days offline doesn't make
+    /// the whole project's days be counted again.
     pub async fn roll_up(&self) -> Result<()> {
-        let dirty: Vec<(Uuid, OffsetDateTime)> = self
+        let dirty: Vec<(Uuid, Dirty)> = self
             .0
             .dirty
             .lock()
             .expect("telemetry lock")
             .drain()
             .collect();
-        let floor = OffsetDateTime::now_utc() - time::Duration::minutes(10);
-        for (project, earliest) in dirty {
-            if let Err(e) = roll_up_project(&self.0.db, project, earliest.min(floor)).await {
-                // Try again next time.
-                let mut d = self.0.dirty.lock().expect("telemetry lock");
-                let e2 = d.entry(project).or_insert(earliest);
-                if earliest < *e2 {
-                    *e2 = earliest;
+        let floor = OffsetDateTime::now_utc() - LATE;
+        let mut failed = None;
+        for (project, d) in dirty {
+            let done = async {
+                if let Some(since) = d.since {
+                    roll_up_project(&self.0.db, project, since.min(floor)).await?;
                 }
-                return Err(e);
+                roll_up_late(&self.0.db, &d.late).await
+            }
+            .await;
+            if let Err(e) = done {
+                // Try again next time.
+                let mut all = self.0.dirty.lock().expect("telemetry lock");
+                let again = all.entry(project).or_default();
+                if let Some(since) = d.since {
+                    again.on_time(since);
+                }
+                for (device, (from, to)) in d.late {
+                    again.late(device, from, to);
+                }
+                failed = Some(e);
             }
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 }
 
@@ -483,27 +626,106 @@ fn message_time(message: &Value, received: OffsetDateTime) -> OffsetDateTime {
         .unwrap_or(received)
 }
 
-async fn writer(t: Telemetry, mut rx: mpsc::Receiver<Raw>) {
-    let mut batch = Vec::with_capacity(BATCH);
+async fn writer(t: Telemetry, mut rx: mpsc::Receiver<Raw>, mut kept: mpsc::Receiver<Kept>) {
     loop {
-        let n = rx.recv_many(&mut batch, BATCH).await;
-        if n == 0 {
-            return;
-        }
-        // Give a burst a moment to gather into one write.
-        if batch.len() < BATCH {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            while batch.len() < BATCH {
-                match rx.try_recv() {
-                    Ok(r) => batch.push(r),
-                    Err(_) => break,
+        let mut batch: Vec<Raw> = Vec::with_capacity(BATCH);
+        let mut waiting: Vec<oneshot::Sender<()>> = Vec::new();
+        tokio::select! {
+            r = rx.recv() => match r {
+                Some(r) => batch.push(r),
+                None => return,
+            },
+            k = kept.recv() => match k {
+                Some(k) => {
+                    batch.extend(k.raws);
+                    waiting.push(k.written);
                 }
-            }
+                None => return,
+            },
         }
-        if let Err(e) = t.write(std::mem::take(&mut batch)).await {
-            tracing::warn!(error = %e, "writing telemetry failed");
+        // A full batch of each goes at once; less gets a moment to gather more.
+        let mut take = |batch: &mut Vec<Raw>, waiting: &mut Vec<oneshot::Sender<()>>| {
+            let mut live = 0;
+            while live < BATCH
+                && let Ok(r) = rx.try_recv()
+            {
+                batch.push(r);
+                live += 1;
+            }
+            let mut held = 0;
+            while held < BATCH
+                && let Ok(k) = kept.try_recv()
+            {
+                held += k.raws.len();
+                batch.extend(k.raws);
+                waiting.push(k.written);
+            }
+        };
+        take(&mut batch, &mut waiting);
+        if batch.len() < BATCH {
+            tokio::time::sleep(GATHER).await;
+            take(&mut batch, &mut waiting);
+        }
+        t.write_through(&batch).await;
+        for w in waiting {
+            let _ = w.send(());
         }
     }
+}
+
+/// Redo single devices' rollups over the stretches their late readings cover.
+async fn roll_up_late(
+    db: &PgPool,
+    late: &HashMap<Uuid, (OffsetDateTime, OffsetDateTime)>,
+) -> Result<()> {
+    let all: Vec<_> = late.iter().collect();
+    for some in all.chunks(200) {
+        let devices: Vec<Uuid> = some.iter().map(|(d, _)| **d).collect();
+        let from: Vec<OffsetDateTime> = some.iter().map(|(_, r)| r.0).collect();
+        let to: Vec<OffsetDateTime> = some.iter().map(|(_, r)| r.1).collect();
+        let mut tx = db.begin().await?;
+        sqlx::query(
+            "INSERT INTO telemetry.rollup_5m (project_id, device_id, field, bucket, n, sum, min, max)
+             SELECT x.* FROM unnest($1::uuid[], $2::timestamptz[], $3::timestamptz[]) AS u(device, lo, hi)
+             CROSS JOIN LATERAL (
+                SELECT p.project_id, p.device_id, p.field,
+                       date_bin('5 minutes', p.ts, timestamptz '2000-01-01 00:00:00+00') AS bucket,
+                       count(*), sum(p.value), min(p.value), max(p.value)
+                FROM telemetry.points p
+                WHERE p.device_id = u.device
+                  AND p.ts >= date_bin('5 minutes', u.lo, timestamptz '2000-01-01 00:00:00+00')
+                  AND p.ts < date_bin('5 minutes', u.hi, timestamptz '2000-01-01 00:00:00+00') + interval '5 minutes'
+                GROUP BY 1, 2, 3, 4) x
+             ON CONFLICT (device_id, field, bucket) DO UPDATE
+             SET n = excluded.n, sum = excluded.sum, min = excluded.min, max = excluded.max",
+        )
+        .bind(&devices)
+        .bind(&from)
+        .bind(&to)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO telemetry.rollup_1h (project_id, device_id, field, bucket, n, sum, min, max)
+             SELECT x.* FROM unnest($1::uuid[], $2::timestamptz[], $3::timestamptz[]) AS u(device, lo, hi)
+             CROSS JOIN LATERAL (
+                SELECT r.project_id, r.device_id, r.field, date_trunc('hour', r.bucket) AS hour,
+                       sum(r.n), sum(r.sum), min(r.min), max(r.max)
+                FROM telemetry.rollup_5m r
+                WHERE r.device_id = u.device
+                  AND r.bucket >= date_trunc('hour', u.lo)
+                  AND r.bucket < date_trunc('hour', u.hi) + interval '1 hour'
+                GROUP BY 1, 2, 3, 4) x
+             ON CONFLICT (device_id, field, bucket) DO UPDATE
+             SET n = excluded.n, sum = excluded.sum, min = excluded.min, max = excluded.max",
+        )
+        .bind(&devices)
+        .bind(&from)
+        .bind(&to)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+    Ok(())
 }
 
 async fn roll_up_project(db: &PgPool, project: Uuid, from: OffsetDateTime) -> Result<()> {
@@ -554,7 +776,7 @@ async fn rollups(t: Telemetry) {
             let since = OffsetDateTime::now_utc() - time::Duration::hours(2);
             let mut d = t.0.dirty.lock().expect("telemetry lock");
             for id in ids {
-                d.entry(id).or_insert(since);
+                d.entry(id).or_default().on_time(since);
             }
         }
         Err(e) => tracing::warn!(error = %e, "reading recent telemetry failed"),

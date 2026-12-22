@@ -4,12 +4,15 @@
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, anyhow, bail};
 use bytes::{Bytes, BytesMut};
+use futures_util::StreamExt;
+use futures_util::stream::FuturesOrdered;
 use rumqttc::mqttbytes::QoS;
 use rumqttc::mqttbytes::v4::{
     ConnAck, ConnectReturnCode, Packet, PingResp, PubAck, PubComp, PubRec, Publish, SubAck,
@@ -159,7 +162,25 @@ impl Rate {
             false
         }
     }
+
+    /// Take `n` even when there aren't enough, going into debt: how long until it's paid off.
+    fn owe(&mut self, n: u32) -> Duration {
+        let now = Instant::now();
+        self.tokens = (self.tokens + now.duration_since(self.last).as_secs_f64() * self.per_sec)
+            .min(self.burst)
+            - f64::from(n);
+        self.last = now;
+        if self.tokens >= 0.0 || self.per_sec <= 0.0 {
+            Duration::ZERO
+        } else {
+            Duration::from_secs_f64(-self.tokens / self.per_sec)
+        }
+    }
 }
+
+/// A message being taken: what to acknowledge it with (nothing for QoS 0), its size, and
+/// whether floord has it.
+type Taken = (Option<Packet>, usize, bool);
 
 pub(crate) async fn run<S>(
     broker: Broker,
@@ -243,9 +264,15 @@ where
         inner.auth.authenticate(&client_id, username, password),
     )
     .await
-    .unwrap_or(Err(Refused::NotAuthorized));
+    .unwrap_or(Err(Refused::Unavailable));
     let grant: Grant = match signed_in {
         Ok(g) => g,
+        // Floor's trouble, not the client's: nothing counts against it.
+        Err(Refused::Unavailable) => {
+            metrics::counter!("floor_mqtt_auth_unavailable_total").increment(1);
+            send(&mut wr, &refuse(ConnectReturnCode::ServiceUnavailable)?).await?;
+            bail!("the sign-in couldn't be checked now");
+        }
         Err(why) => {
             if let Some(k) = &addr_key {
                 inner.flapping.hit(k, crate::Flapping::FAILURES);
@@ -254,7 +281,7 @@ where
             metrics::counter!("floor_mqtt_auth_failures_total").increment(1);
             let code = match why {
                 Refused::BadCredentials => ConnectReturnCode::BadUserNamePassword,
-                Refused::NotAuthorized => ConnectReturnCode::NotAuthorized,
+                _ => ConnectReturnCode::NotAuthorized,
             };
             send(&mut wr, &refuse(code)?).await?;
             bail!("sign-in refused ({why:?})");
@@ -399,6 +426,7 @@ where
                 qos: level(w.qos).min(1),
                 retain: w.retain,
                 from: Some(grant.username.clone()),
+                taken: false,
             })
             .await;
     }
@@ -447,6 +475,17 @@ where
         per_sec: f64::from(cfg.publish_rate),
         burst: f64::from(cfg.publish_burst),
     };
+    let mut pace = Rate {
+        tokens: f64::from(cfg.take_burst),
+        last: Instant::now(),
+        per_sec: f64::from(cfg.take_rate),
+        burst: f64::from(cfg.take_burst),
+    };
+    // Messages floord is taking, in the order they came: acknowledgments go out in that order
+    // (§4.6), so while any is here, later ones wait behind it.
+    let mut taking: FuturesOrdered<Pin<Box<dyn Future<Output = Taken> + Send>>> =
+        FuturesOrdered::new();
+    let mut taking_bytes = 0usize;
     // The client must send something within 1.5 × its keep-alive (§3.1.2.10).
     let idle = (keep_alive > 0).then(|| Duration::from_millis(u64::from(keep_alive) * 1500));
     let mut last_heard = tokio::time::Instant::now();
@@ -512,10 +551,12 @@ where
         }
 
         // Only what the client sends counts as hearing from it.
+        // While it has as much being taken as it may, nothing is read, so silence is ours.
+        let full = taking.len() >= cfg.max_taking || taking_bytes >= cfg.max_taking_bytes;
         let idle_sleep = async {
             match idle {
-                Some(d) => tokio::time::sleep_until(last_heard + d).await,
-                None => std::future::pending().await,
+                Some(d) if !full => tokio::time::sleep_until(last_heard + d).await,
+                _ => std::future::pending().await,
             }
         };
         let expiry = async {
@@ -547,7 +588,21 @@ where
                     }
                 }
             }
-            p = read_packet(rd, &mut buf, cfg.max_packet_bytes) => {
+            Some((ack, size, safe)) = taking.next(), if !taking.is_empty() => {
+                taking_bytes -= size;
+                if full {
+                    // Nothing was read meanwhile: give it its keep-alive again from now.
+                    last_heard = tokio::time::Instant::now();
+                }
+                if !safe {
+                    save_inflight(broker, key, inflight, waiting);
+                    bail!("floord can't take its message now; it will send it again");
+                }
+                if let Some(ack) = ack {
+                    write_ack(&ack, &mut out)?;
+                }
+            }
+            p = read_packet(rd, &mut buf, cfg.max_packet_bytes), if !full => {
                 let p = match p {
                     Ok(p) => {
                         last_heard = tokio::time::Instant::now();
@@ -573,6 +628,7 @@ where
                                 },
                             );
                         let fresh = !(qos == 2 && incoming_qos2.contains(&p.pkid));
+                        let mut take = None;
                         if !allowed {
                             inner.stats.denied.fetch_add(1, Ordering::Relaxed);
                             metrics::counter!("floor_mqtt_denied_total").increment(1);
@@ -583,35 +639,53 @@ where
                         } else if fresh {
                             inner.stats.messages_in.fetch_add(1, Ordering::Relaxed);
                             metrics::counter!("floor_mqtt_messages_in_total").increment(1);
-                            // A device signs in as `<project>:<hardware_id>`: its project pays.
+                            let m = Message {
+                                topic: p.topic.clone(),
+                                payload: Bytes::from(p.payload.to_vec()),
+                                qos: qos.min(1),
+                                retain: p.retain,
+                                from: Some(grant.username.clone()),
+                                taken: false,
+                            };
+                            take = inner.hooks.take.as_ref().and_then(|hook| hook(&m));
+                            // A device signs in as `<project>:<hardware_id>`: its project pays,
+                            // for a batch what its readings would have cost one by one.
                             if let Some((project, _)) = grant.username.split_once(':') {
                                 floor_core::meter::add(
                                     project,
                                     floor_core::meter::DEVICE_MESSAGES,
-                                    1,
+                                    take.as_ref().map_or(1, |t| t.units.max(1)).into(),
                                 );
                             }
-                            broker
-                                .route(Message {
-                                    topic: p.topic.clone(),
-                                    payload: Bytes::from(p.payload.to_vec()),
-                                    qos: qos.min(1),
-                                    retain: p.retain,
-                                    from: Some(grant.username.clone()),
-                                })
-                                .await;
+                            broker.route(m).await;
                         }
                         // Acknowledged even when refused: 3.1.1 has no way to say no, and an
                         // unacknowledged QoS 1 would only come back again.
-                        match qos {
-                            1 => PubAck::new(p.pkid).write(&mut out).map(|_| ()),
+                        let ack = match qos {
+                            1 => Some(Packet::PubAck(PubAck::new(p.pkid))),
                             2 => {
                                 incoming_qos2.insert(p.pkid);
-                                PubRec::new(p.pkid).write(&mut out).map(|_| ())
+                                Some(Packet::PubRec(PubRec::new(p.pkid)))
                             }
-                            _ => Ok(()),
+                            _ => None,
+                        };
+                        if let Some(t) = take {
+                            let wait = pace.owe(t.units);
+                            let size = p.payload.len();
+                            taking_bytes += size;
+                            taking.push_back(Box::pin(async move {
+                                if !wait.is_zero() {
+                                    tokio::time::sleep(wait).await;
+                                }
+                                (ack, size, t.done.await)
+                            }));
+                        } else if let Some(ack) = ack {
+                            if taking.is_empty() {
+                                write_ack(&ack, &mut out)?;
+                            } else {
+                                taking.push_back(Box::pin(async move { (Some(ack), 0, true) }));
+                            }
                         }
-                        .map_err(|e| anyhow!("{e:?}"))?;
                     }
                     Packet::PubRel(r) => {
                         incoming_qos2.remove(&r.pkid);
@@ -708,6 +782,16 @@ where
             }
         }
     }
+}
+
+fn write_ack(ack: &Packet, out: &mut BytesMut) -> anyhow::Result<()> {
+    match ack {
+        Packet::PubAck(a) => a.write(out),
+        Packet::PubRec(r) => r.write(out),
+        _ => return Ok(()),
+    }
+    .map(|_| ())
+    .map_err(|e| anyhow!("{e:?}"))
 }
 
 /// A persistent session keeps what wasn't acknowledged or sent, for its next connection.
