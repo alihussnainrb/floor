@@ -82,8 +82,8 @@ import { AuditTab } from '@/pages/settings/AuditTab'
 import { PlatformTab } from '@/pages/settings/PlatformTab'
 import { SignInTab } from '@/pages/settings/SignInTab'
 import { TokensPage } from '@/pages/settings/TokensTab'
-import { DeliveriesTab } from '@/pages/webhooks/DeliveriesTab'
-import { EndpointsTab } from '@/pages/webhooks/EndpointsTab'
+import { WebhookPage } from '@/pages/webhooks/WebhookPage'
+import { Webhooks } from '@/pages/webhooks/Webhooks'
 import { Welcome } from '@/pages/Welcome'
 
 
@@ -363,8 +363,10 @@ export function App() {
           <Route path="messages/templates/:name" element={<TemplatePage />} />
           <Route path="messages/log" element={<MessageLogTab />} />
           <Route path="messages/email" element={<EmailTab />} />
-          <Route path="messages/webhooks" element={<EndpointsTab />} />
-          <Route path="messages/webhooks/deliveries" element={<DeliveriesTab />} />
+          <Route path="messages/webhooks" element={<Webhooks />} />
+          {/* The log was a page of its own; old links land beside it. */}
+          <Route path="messages/webhooks/deliveries" element={<Navigate to=".." relative="path" replace />} />
+          <Route path="messages/webhooks/:id" element={<WebhookPage />} />
           <Route
             path="watch"
             element={

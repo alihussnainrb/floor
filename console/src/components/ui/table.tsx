@@ -121,4 +121,45 @@ function ShowAll({ n, open, onToggle }: { n: number; open: boolean; onToggle: ()
   )
 }
 
-export { ShowAll, Table, TableBody, TableCell, TableHead, TableHeader, TableRow }
+/** The foot of a long list that loads a page at a time: how far you are, and the next page. */
+function ShowMore({
+  shown,
+  total,
+  step = 50,
+  busy = false,
+  note,
+  onMore,
+}: {
+  shown: number
+  /** Undefined when nobody counted: there's more, and that's all it says. */
+  total?: number
+  step?: number
+  busy?: boolean
+  /** Something to know about the whole list, after the count. */
+  note?: string
+  onMore: () => void
+}) {
+  const more = total === undefined || shown < total
+  if (!more && !note) return null
+  const count = (n: number) => n.toLocaleString('en-GB')
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-3 border-t border-divider px-4 py-1.5 text-[13px] text-muted-foreground">
+      <span className="tabular-nums">
+        {total === undefined ? `${count(shown)} so far` : more ? `${count(shown)} of ${count(total)}` : count(total)}
+        {note ? <span className="@max-[600px]/pane:hidden"> · {note}</span> : null}
+      </span>
+      {more ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onMore}
+          className="h-8 cursor-pointer rounded-full border border-border bg-transparent px-3.5 text-[13px] text-heading transition-colors hover:bg-inner disabled:cursor-default disabled:opacity-60"
+        >
+          {busy ? 'Loading…' : `Show ${count(total === undefined ? step : Math.min(step, total - shown))} more`}
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+export { ShowAll, ShowMore, Table, TableBody, TableCell, TableHead, TableHeader, TableRow }

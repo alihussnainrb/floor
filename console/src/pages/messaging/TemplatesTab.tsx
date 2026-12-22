@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, BellIcon, EllipsisIcon, MailIcon, MessageCircleIcon, PlusIcon, SearchIcon, SmartphoneIcon, XIcon } from 'lucide-react'
+import { ArrowLeftIcon, BellIcon, EllipsisIcon, MailIcon, MessageCircleIcon, PlusIcon, SmartphoneIcon, XIcon } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useEffect, useState } from 'react'
 import { useUnsavedChanges } from '@/lib/unsaved'
@@ -9,6 +9,7 @@ import { MessagingHeader } from '@/components/messaging/shared'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
@@ -25,6 +26,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Field, Input, Textarea } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
@@ -828,10 +830,7 @@ export function TemplatesTab() {
           ) : all.length ? (
             <Card className="gap-0 overflow-hidden p-0">
               <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-3">
-                <div className="relative min-w-[200px] flex-1">
-                  <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
-                  <Input aria-label="Find a template" className="pl-9" placeholder="Find a template" value={query} onChange={(e) => setQuery(e.target.value)} />
-                </div>
+                <SearchInput aria-label="Find a template" placeholder="Find a template" value={query} onChange={(e) => setQuery(e.target.value)} />
                 {channels.length > 1 ? (
                   <ToggleGroup
                     type="single"
@@ -849,75 +848,73 @@ export function TemplatesTab() {
                     ))}
                   </ToggleGroup>
                 ) : null}
-                <span className="text-[13px] text-faint tabular-nums">
+                <span className="ml-auto text-[13px] text-muted-foreground tabular-nums">
                   {list.length} {list.length === 1 ? 'template' : 'templates'}
                 </span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-[14px]">
-                  <thead>
-                    <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-                      <th className="w-[44%] px-4 py-2.5 font-normal">Template</th>
-                      <th className="px-3 py-2.5 font-normal">Channel</th>
-                      <th className="px-3 py-2.5 font-normal">Languages</th>
-                      <th className="px-3 py-2.5 text-right font-normal">Sent today</th>
-                      <th className="px-4 py-2.5 text-right font-normal">Changed</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((t) => {
-                      const Icon = CHANNEL_ICONS[t.channel]
-                      return (
-                        <tr
-                          key={t.id}
-                          className="cursor-pointer border-divider hover:bg-active [&:not(:last-child)]:border-b"
-                          onClick={() => navigate(paths.template(slug, t.name))}
-                        >
-                          <td className="max-w-0 px-4 py-3">
-                            <Link to={paths.template(slug, t.name)} className="block font-mono text-[13.5px] text-heading no-underline" onClick={(e) => e.stopPropagation()}>
-                              {t.name}
-                            </Link>
-                            <span className="block truncate text-[13px] text-muted-foreground">{firstLine(t)}</span>
-                          </td>
-                          <td className="px-3 py-3 whitespace-nowrap">
-                            <span className="flex items-center gap-2 text-ink">
-                              <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                              {channelName(t.channel)}
+              <Table stackBelow={640} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-[44%]">Template</TableHead>
+                    <TableHead>Channel</TableHead>
+                    <TableHead>Languages</TableHead>
+                    <TableHead className="text-right">Sent today</TableHead>
+                    <TableHead className="text-right">Changed</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {list.map((t) => {
+                    const Icon = CHANNEL_ICONS[t.channel]
+                    return (
+                      <TableRow
+                        key={t.id}
+                        className="cursor-pointer"
+                        onClick={() => navigate(paths.template(slug, t.name))}
+                      >
+                        <TableCell className="max-w-0">
+                          <Link to={paths.template(slug, t.name)} className="block font-mono text-[13.5px] text-heading no-underline" onClick={(e) => e.stopPropagation()}>
+                            {t.name}
+                          </Link>
+                          <span className="block truncate text-[13px] text-muted-foreground">{firstLine(t)}</span>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <span className="flex items-center gap-2 text-ink">
+                            <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+                            {channelName(t.channel)}
+                          </span>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-ink">
+                          {Object.keys(t.content).map((l, i) => (
+                            <span key={l}>
+                              {i ? ', ' : ''}
+                              {l === 'ur' ? (
+                                <span lang="ur" className="font-urdu">
+                                  اردو
+                                </span>
+                              ) : l === 'en' ? (
+                                'English'
+                              ) : (
+                                l
+                              )}
                             </span>
-                          </td>
-                          <td className="px-3 py-3 whitespace-nowrap text-ink">
-                            {Object.keys(t.content).map((l, i) => (
-                              <span key={l}>
-                                {i ? ', ' : ''}
-                                {l === 'ur' ? (
-                                  <span lang="ur" className="font-urdu">
-                                    اردو
-                                  </span>
-                                ) : l === 'en' ? (
-                                  'English'
-                                ) : (
-                                  l
-                                )}
-                              </span>
-                            ))}
-                          </td>
-                          <td className="px-3 py-3 text-right text-ink tabular-nums">{t.sent_today.toLocaleString()}</td>
-                          <td className="px-4 py-3 text-right whitespace-nowrap text-muted-foreground tabular-nums">
-                            v{t.version} · {formatAgo(t.updated_at)}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                    {list.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-4 text-[13.5px] text-subtle">
-                          No template matches.
-                        </td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
-              </div>
+                          ))}
+                        </TableCell>
+                        <TableCell data-suffix="today" className="text-right tabular-nums">{t.sent_today.toLocaleString('en-GB')}</TableCell>
+                        <TableCell className="text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                          v{t.version} · {formatAgo(t.updated_at)}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                  {list.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="px-4 py-4 text-[13.5px] text-subtle">
+                        No template matches.
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
+                </TableBody>
+              </Table>
             </Card>
           ) : null}
         </div>

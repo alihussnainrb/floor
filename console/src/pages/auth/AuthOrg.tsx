@@ -1,10 +1,13 @@
-import { CopyIcon, EllipsisIcon, GlobeIcon, MailIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { EllipsisIcon, GlobeIcon, MailIcon, PlusIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import type * as React from 'react'
+import { useNavigate, useParams } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CopyBlock } from '@/components/CopyBlock'
 import { DetailState } from '@/components/layout/DetailState'
+import { PageHeader } from '@/components/layout/PageHeader'
+import { RailRow, RailSection } from '@/components/layout/Rail'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -12,13 +15,15 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, Input, Textarea } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ShowMore, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { PageSkeleton } from '@/components/ui/skeleton'
+import { PageSkeleton, SkeletonRows } from '@/components/ui/skeleton'
 import { type AuthMember, type AuthOrg as Org, type AuthOrgDomain, type AuthOrgInvitation, errorMessage } from '@/lib/api'
+import { usePaneCrumb } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
 import {
   useAddAuthDomain,
@@ -40,9 +45,9 @@ import {
   useUpdateAuthOrg,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { cn, daysUntil, formatDate, formatWhen } from '@/lib/utils'
+import { cn, daysUntil, formatAgo, formatDate, plural } from '@/lib/utils'
 
-import { JsonBlock, OrgAvatar, PersonChip } from './orgs-shared'
+import { OrgAvatar, PersonChip } from './orgs-shared'
 import { joinedBy, nounOf } from './orgs-words'
 
 type Run = (label: string, p: Promise<unknown>) => Promise<void>
@@ -57,7 +62,13 @@ const run: Run = async (label, p) => {
 }
 
 function roleOptions(roles: { key: string; name: string }[] | undefined) {
-  return (roles ?? []).map((r) => ({ value: r.key, label: r.key }))
+  return (roles ?? []).map((r) => ({ value: r.key, label: r.name || r.key }))
+}
+
+/** A role's name from its key: `technician` → `Technician`. */
+function useRoleName(slug: string) {
+  const roles = useAuthRoles(slug)
+  return (key: string) => roles.data?.roles.find((r) => r.key === key)?.name ?? key
 }
 
 // --- dialogs ---------------------------------------------------------------------------------------
@@ -267,67 +278,64 @@ function AddUserDialog({
   )
 }
 
+/** How many members show at first, and each time more are asked for. */
+const PAGE = 50
+
 // --- members ---------------------------------------------------------------------------------------
 
-function Members({ slug, org, onInvite, onAdd }: { slug: string; org: Org; onInvite: () => void; onAdd: () => void }) {
+function Members({ slug, org }: { slug: string; org: Org }) {
   const members = useAuthMembers(slug, org.id)
   const roles = useAuthRoles(slug)
   const update = useUpdateAuthMember(slug)
   const remove = useRemoveAuthMember(slug)
   const [q, setQ] = useState('')
   const [role, setRole] = useState('')
+  const [room, setRoom] = useState(PAGE)
+  const roleName = useRoleName(slug)
   const [removing, setRemoving] = useState<AuthMember | null>(null)
   const shown = (members.data ?? []).filter((m) => {
     const hay = `${m.user.name} ${m.user.email ?? ''} ${m.user.username ?? ''}`.toLowerCase()
     return (!q || hay.includes(q.toLowerCase())) && (!role || m.role === role)
   })
+  const page = shown.slice(0, room)
   return (
     <Card className="min-w-0 p-0">
-      <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-3">
-        <div className="relative min-w-[200px] flex-1">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
-          <label htmlFor="ao-m-search" className="sr-only">
-            Search members
-          </label>
-          <Input id="ao-m-search" type="search" className="pl-9" placeholder="Search members" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
+        <SearchInput
+          aria-label="Search members"
+          placeholder="Search members"
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value)
+            setRoom(PAGE)
+          }}
+        />
         <Select
           aria-label="Role"
-          className="w-[150px]"
+          pill
           value={role}
-          onValueChange={setRole}
-          options={[{ value: '', label: 'All roles' }, ...roleOptions(roles.data?.roles)]}
+          onValueChange={(v) => {
+            setRole(v)
+            setRoom(PAGE)
+          }}
+          options={[{ value: '', label: 'Every role' }, ...roleOptions(roles.data?.roles)]}
         />
-        <span className="flex-1" />
-        <Button variant="secondary" onClick={onAdd}>
-          <PlusIcon className="size-4" aria-hidden="true" />
-          Add a user
-        </Button>
-        <Button onClick={onInvite}>
-          <MailIcon className="size-4" aria-hidden="true" />
-          Invite
-        </Button>
       </div>
       {members.error ? (
         <CardContent>
           <p className="m-0 text-destructive">{errorMessage(members.error)}</p>
         </CardContent>
       ) : members.isPending ? (
-        <div className="flex flex-col gap-2 p-4" aria-label="Loading">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="h-11 animate-pulse rounded-lg bg-active" />
-          ))}
-        </div>
+        <SkeletonRows rows={8} />
       ) : shown.length === 0 ? (
         <CardContent>
           <p className="m-0 text-subtle">{q || role ? 'Nobody matches.' : 'No members yet. Invite people, or add someone who has an account.'}</p>
         </CardContent>
       ) : (
-        <Table stackBelow={640}>
+        <Table stackBelow={640} stack="lines" className="text-[14px]">
           <TableHeader>
             <TableRow>
               <TableHead>Member</TableHead>
-              <TableHead>Other organizations</TableHead>
               <TableHead>Role</TableHead>
               <TableHead>Joined</TableHead>
               <TableHead>Last active</TableHead>
@@ -337,7 +345,7 @@ function Members({ slug, org, onInvite, onAdd }: { slug: string; org: Org; onInv
             </TableRow>
           </TableHeader>
           <TableBody>
-            {shown.map((m) => {
+            {page.map((m) => {
               const who = m.user.name || m.user.email || m.user.username || 'Someone'
               const how = m.user.id === org.created_by ? 'Creator' : joinedBy(m.joined_by)
               const others = m.other_orgs ?? []
@@ -355,30 +363,21 @@ function Members({ slug, org, onInvite, onAdd }: { slug: string; org: Org; onInv
                             <span className="text-[12px] text-faint">{how}</span>
                           ) : null}
                         </span>
-                        <span className="truncate text-[12.5px] text-muted-foreground">{m.user.email ?? m.user.username}</span>
+                        <span className="truncate text-[12.5px] text-muted-foreground">
+                          {m.user.email ?? m.user.username}
+                          {others.length ? ` · also in ${others.length === 1 ? others[0] : `${others.length} others`}` : ''}
+                        </span>
                       </div>
                     </div>
                   </TableCell>
                   <TableCell>
-                    {others.length === 0 ? (
-                      <span className="text-[13px] text-faint">Only this one</span>
-                    ) : (
-                      <span className="flex items-center gap-1.5">
-                        <Badge tone="neutral" className="font-mono">
-                          {others[0]}
-                        </Badge>
-                        {others.length > 1 ? <span className="text-[12px] text-faint">+{others.length - 1}</span> : null}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell>
                     <Select
                       aria-label={`${who}'s role`}
-                      className="w-[140px]"
+                      pill
                       value={m.role}
                       onValueChange={(v) =>
                         void run(
-                          `${who} is ${v} now`,
+                          `${who} is ${roleName(v)} now`,
                           update.mutateAsync({
                             org: org.id,
                             user: m.user.id,
@@ -389,8 +388,8 @@ function Members({ slug, org, onInvite, onAdd }: { slug: string; org: Org; onInv
                       options={roleOptions(roles.data?.roles)}
                     />
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-subtle">{formatDate(m.created_at)}</TableCell>
-                  <TableCell className="text-subtle">{m.last_sign_in_at ? formatWhen(m.last_sign_in_at) : 'Never'}</TableCell>
+                  <TableCell data-minor className="whitespace-nowrap text-muted-foreground">{formatDate(m.created_at)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{m.last_sign_in_at ? formatAgo(m.last_sign_in_at) : 'Never'}</TableCell>
                   <TableCell data-actions className="text-right">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -415,9 +414,13 @@ function Members({ slug, org, onInvite, onAdd }: { slug: string; org: Org; onInv
           </TableBody>
         </Table>
       )}
-      <div className="border-t border-divider px-4 py-2.5 text-[12.5px] text-faint">
-        {shown.length} of {members.data?.length ?? 0} · a role change reaches their sessions at the next refresh
-      </div>
+      <ShowMore
+        shown={page.length}
+        total={shown.length}
+        step={PAGE}
+        note="a new role reaches their sessions at the next refresh"
+        onMore={() => setRoom((n) => n + PAGE)}
+      />
       <ConfirmDialog
         open={!!removing}
         onOpenChange={(o) => (o ? null : setRemoving(null))}
@@ -449,10 +452,11 @@ function inviteStatus(i: AuthOrgInvitation) {
   return <Badge tone="neutral">Revoked</Badge>
 }
 
-function Invitations({ slug, org, onInvite }: { slug: string; org: Org; onInvite: () => void }) {
+function Invitations({ slug, org }: { slug: string; org: Org }) {
   const [all, setAll] = useState(false)
   const invitations = useAuthInvitations(slug, org.id, all)
   const revoke = useRevokeAuthInvitation(slug)
+  const roleName = useRoleName(slug)
   return (
     <Card className="min-w-0 p-0">
       <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-3">
@@ -466,22 +470,15 @@ function Invitations({ slug, org, onInvite }: { slug: string; org: Org; onInvite
           <ToggleGroupItem value="pending">Pending</ToggleGroupItem>
           <ToggleGroupItem value="all">All</ToggleGroupItem>
         </ToggleGroup>
-        <span className="flex-1" />
-        <Button onClick={onInvite}>
-          <MailIcon className="size-4" aria-hidden="true" />
-          Invite
-        </Button>
       </div>
       {invitations.isPending ? (
-        <CardContent>
-          <p className="m-0 text-muted-foreground">Loading…</p>
-        </CardContent>
+        <SkeletonRows rows={4} />
       ) : (invitations.data ?? []).length === 0 ? (
         <CardContent>
           <p className="m-0 text-subtle">{all ? 'No invitations yet.' : 'Nobody is waiting to join.'}</p>
         </CardContent>
       ) : (
-        <Table stackBelow={720}>
+        <Table stackBelow={680} stack="lines" className="text-[14px]">
           <TableHeader>
             <TableRow>
               <TableHead>Email</TableHead>
@@ -498,9 +495,9 @@ function Invitations({ slug, org, onInvite }: { slug: string; org: Org; onInvite
             {(invitations.data ?? []).map((i) => (
               <TableRow key={i.id}>
                 <TableCell className="font-medium text-ink">{i.email}</TableCell>
-                <TableCell>{i.role}</TableCell>
-                <TableCell className="text-subtle">{i.invited_by === 'domain' ? 'Their domain' : i.invited_by}</TableCell>
-                <TableCell className="whitespace-nowrap text-subtle">{formatDate(i.created_at)}</TableCell>
+                <TableCell>{roleName(i.role)}</TableCell>
+                <TableCell data-prefix="by" className="text-muted-foreground">{i.invited_by === 'domain' ? 'Their domain' : i.invited_by}</TableCell>
+                <TableCell data-minor className="whitespace-nowrap text-muted-foreground">{formatDate(i.created_at)}</TableCell>
                 <TableCell>{inviteStatus(i)}</TableCell>
                 <TableCell data-actions className="text-right">
                   {i.status === 'pending' ? (
@@ -886,90 +883,68 @@ function verifiedBy(v?: string | null) {
   return ` by ${v}`
 }
 
-/** The right rail. It leaves out the panel for the tab that's open, which already shows it in full. */
-function Rail({ slug, org, defaultRole, tab }: { slug: string; org: Org; defaultRole: string; tab: string }) {
+/** What's beside every tab but its own: where it came from, its domain and who hasn't joined yet. */
+function OrgRail({ slug, org, creator, defaultRole, tab, onTab }: { slug: string; org: Org; creator?: string; defaultRole: string; tab: string; onTab: (tab: string) => void }) {
   const domains = useAuthDomains(slug, org.id)
   const invitations = useAuthInvitations(slug, org.id)
+  const roleName = useRoleName(slug)
   const d = domains.data?.find((x) => x.verified) ?? domains.data?.[0]
   const pending = invitations.data ?? []
+  const all = (id: string, n: number) => (n > 1 ? <TabLink onClick={() => onTab(id)}>All {n}</TabLink> : null)
   return (
-    <div className="flex flex-[1_1_300px] flex-col gap-4">
-      {tab !== 'domains' ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{d?.verified ? 'Verified domain' : 'Domain'}</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            {d ? (
-              <>
-                <div className="flex items-center gap-2.5">
-                  <span className="flex size-8 items-center justify-center rounded-lg border border-border bg-active">
-                    <GlobeIcon className="size-4 text-ink" aria-hidden="true" />
+    <aside aria-label={`About ${org.name}`} className="rail">
+      <RailSection title="About">
+        <dl className="m-0">
+          <RailRow label="Slug" mono>
+            {org.slug}
+          </RailRow>
+          <RailRow label="Made">{formatDate(org.created_at)}</RailRow>
+          {creator ? <RailRow label="By">{creator}</RailRow> : null}
+          <RailRow label="Members">
+            {org.members.toLocaleString('en-GB')}
+            {org.max_members ? ` of ${org.max_members.toLocaleString('en-GB')}` : ''}
+          </RailRow>
+        </dl>
+      </RailSection>
+      {tab !== 'domains' && d ? (
+        <RailSection title="Domain" action={all('domains', domains.data?.length ?? 0)}>
+          <div className="flex items-center justify-between gap-3">
+            <span className="min-w-0 truncate font-mono text-[13px] text-heading">{d.domain}</span>
+            {d.verified ? <Badge tone="success">Verified</Badge> : <Badge tone="neutral">Not verified</Badge>}
+          </div>
+          <p className="m-0 mt-1 text-[13px] text-muted-foreground">
+            {d.enrollment === 'auto_invite'
+              ? `People who sign in with it are invited as ${roleName(defaultRole)}.`
+              : 'People who sign in with it join only by invitation.'}
+          </p>
+        </RailSection>
+      ) : null}
+      {tab !== 'invitations' && pending.length ? (
+        <RailSection title="Waiting to join" action={all('invitations', pending.length)}>
+          <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+            {pending.slice(0, 3).map((i) => {
+              const days = daysUntil(i.expires_at)
+              return (
+                <li key={i.id} className="flex min-w-0 flex-col">
+                  <span className="truncate text-heading">{i.email}</span>
+                  <span className={cn('truncate text-[13px]', days <= 0 ? 'text-warning' : 'text-muted-foreground')}>
+                    {roleName(i.role)} · {days <= 0 ? 'runs out today' : `${plural(days, 'day')} left`}
                   </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-mono text-[13px] text-ink">{d.domain}</span>
-                    <span className="text-[12px] text-faint">
-                      {d.verified && d.verified_at ? `Verified ${formatDate(d.verified_at)}` : 'Not verified yet'}
-                    </span>
-                  </span>
-                  {d.verified ? <Badge tone="success">Verified</Badge> : null}
-                </div>
-                <span className="text-[12.5px] text-muted-foreground">When someone signs in with this domain</span>
-                <EnrollmentToggle slug={slug} org={org} d={d} />
-                <span className="text-[12px] text-faint">
-                  {d.enrollment === 'auto_invite' ? `They get an invitation as ${defaultRole}, the default role.` : 'They join only by invitation.'}
-                </span>
-              </>
-            ) : (
-              <p className="m-0 text-[13px] text-subtle">No domain. Add one so people at it are invited.</p>
-            )}
-          </CardContent>
-        </Card>
+                </li>
+              )
+            })}
+          </ul>
+        </RailSection>
       ) : null}
-      {tab !== 'invitations' ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Pending invitations</CardTitle>
-            <span className="text-[12.5px] text-faint">{pending.length}</span>
-          </CardHeader>
-          <CardContent className="flex flex-col py-1">
-            {pending.length === 0 ? (
-              <p className="m-0 py-3 text-[13px] text-subtle">Nobody is waiting to join.</p>
-            ) : (
-              pending.slice(0, 4).map((i) => {
-                const days = daysUntil(i.expires_at)
-                return (
-                  <div key={i.id} className="flex items-center justify-between gap-3 border-divider py-2.5 [&:not(:last-child)]:border-b">
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate text-[13.5px] text-ink">{i.email}</span>
-                      <span className="truncate text-[12px] text-faint">
-                        {i.role} · by {i.invited_by === 'domain' ? 'their domain' : i.invited_by}
-                      </span>
-                    </span>
-                    <span className={cn('shrink-0 text-[12px]', days <= 0 ? 'text-warning' : 'text-subtle')}>
-                      {days <= 0 ? 'Runs out today' : `${days} ${days === 1 ? 'day' : 'days'} left`}
-                    </span>
-                  </div>
-                )
-              })
-            )}
-          </CardContent>
-        </Card>
-      ) : null}
-      {tab !== 'metadata' ? (
-        <Card>
-          <CardHeader>
-            <div className="flex flex-col gap-0.5">
-              <CardTitle>Public metadata</CardTitle>
-              <CardDescription>The app reads it; only your backend and the console change it.</CardDescription>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <JsonBlock value={org.public_metadata ?? {}} />
-          </CardContent>
-        </Card>
-      ) : null}
-    </div>
+    </aside>
+  )
+}
+
+function TabLink({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className="cursor-pointer text-[12.5px] text-muted-foreground hover:text-ink">
+      {children}
+    </button>
   )
 }
 
@@ -990,21 +965,13 @@ export function AuthOrg() {
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const creator = useMemo(() => members.data?.find((m) => m.user.id === org.data?.created_by), [members.data, org.data])
+  usePaneCrumb(org.data?.name)
   if (loading || !project) return <PageSkeleton />
   const noun = nounOf(settings.data?.orgs)
   const defaultRole = settings.data?.orgs.default_role ?? 'member'
-  const crumb = (
-    <div className="text-[14px] text-muted-foreground">
-      <Link to={paths.authOrgs(slug)} className="text-subtle no-underline">
-        {noun.Many}
-      </Link>{' '}
-      / {org.data?.name ?? param}
-    </div>
-  )
   if (org.error || !org.data) {
     return (
       <DetailState
-        crumb={crumb}
         error={org.error}
         what={noun.one}
         back={{
@@ -1023,38 +990,42 @@ export function AuthOrg() {
 
   return (
     <>
-      {crumb}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <OrgAvatar name={o.name} slug={o.slug} image={o.image_url} size={44} />
-          <div className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="m-0 text-[24px] font-semibold tracking-[-0.022em] text-heading">{o.name}</h1>
-              <Badge tone="neutral" className="font-mono">
-                {o.slug}
-              </Badge>
-            </div>
-            <span className="text-[13.5px] text-muted-foreground">
-              {o.members} {o.members === 1 ? 'member' : 'members'} · made {formatDate(o.created_at)}
-              {creator ? ` by ${creator.user.name || creator.user.email}` : ''} · <span className="font-mono text-[12.5px] text-faint">{o.id}</span>
-            </span>
-          </div>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(o.id).then(() => toast.success('ID copied'))}>
-            <CopyIcon className="size-4" aria-hidden="true" />
-            Copy ID
-          </Button>
-          <Button variant="danger-outline" onClick={() => setDeleting(true)}>
-            Delete {noun.one}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title={o.name}
+        leading={<OrgAvatar name={o.name} slug={o.slug} image={o.image_url} size={44} />}
+        description={plural(o.members, 'member')}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setAdding(true)}>
+              <PlusIcon className="size-4" aria-hidden="true" />
+              Add a user
+            </Button>
+            <Button onClick={() => setInviting(true)}>
+              <MailIcon className="size-4" aria-hidden="true" />
+              Invite
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label={`More for ${o.name}`}>
+                  <EllipsisIcon className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(o.id).then(() => toast.success('ID copied'))}>Copy ID</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem tone="danger" onSelect={() => setDeleting(true)}>
+                  Delete {noun.one}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
 
       <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="gap-4">
         <TabsList aria-label={`${o.name}'s pages`}>
           <TabsTrigger value="members">
-            Members <span className="text-muted-foreground">{counts.members}</span>
+            Members <span className="text-muted-foreground">{counts.members.toLocaleString('en-GB')}</span>
           </TabsTrigger>
           <TabsTrigger value="invitations">
             Invitations {counts.invitations !== undefined ? <span className="text-muted-foreground">{counts.invitations}</span> : null}
@@ -1065,13 +1036,13 @@ export function AuthOrg() {
           <TabsTrigger value="metadata">Metadata</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
         </TabsList>
-        <div className="flex flex-wrap items-start gap-4">
+        <div className="flex flex-wrap items-start gap-x-10 gap-y-8">
           <div className="min-w-0 flex-[999_1_560px]">
             <TabsContent value="members">
-              <Members slug={slug} org={o} onInvite={() => setInviting(true)} onAdd={() => setAdding(true)} />
+              <Members slug={slug} org={o} />
             </TabsContent>
             <TabsContent value="invitations">
-              <Invitations slug={slug} org={o} onInvite={() => setInviting(true)} />
+              <Invitations slug={slug} org={o} />
             </TabsContent>
             <TabsContent value="domains">
               <Domains slug={slug} org={o} defaultRole={defaultRole} />
@@ -1083,7 +1054,7 @@ export function AuthOrg() {
               <OrgSettingsForm key={`${o.id}:${o.slug}:${o.name}`} slug={slug} org={o} onDelete={() => setDeleting(true)} />
             </TabsContent>
           </div>
-          <Rail slug={slug} org={o} defaultRole={defaultRole} tab={tab} />
+          <OrgRail slug={slug} org={o} creator={creator ? creator.user.name || creator.user.email || undefined : undefined} defaultRole={defaultRole} tab={tab} onTab={setTab} />
         </div>
       </Tabs>
 

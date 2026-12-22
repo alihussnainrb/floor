@@ -7,10 +7,13 @@ import { cn } from '@/lib/utils'
 export function RailSection({
   title,
   link,
+  action,
   children,
 }: {
   title: string
   link?: { to: string; label: string }
+  /** A control in the link's place, for something on the same page. */
+  action?: React.ReactNode
   children: React.ReactNode
 }) {
   return (
@@ -21,7 +24,9 @@ export function RailSection({
           <Link to={link.to} className="text-[12.5px] text-muted-foreground no-underline hover:text-ink">
             {link.label}
           </Link>
-        ) : null}
+        ) : (
+          action
+        )}
       </div>
       {children}
     </section>

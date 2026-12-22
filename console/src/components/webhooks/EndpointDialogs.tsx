@@ -181,13 +181,14 @@ function EditForm({ endpoint, close }: { endpoint: WebhookEndpoint; close: () =>
   const update = useUpdateWebhook()
   const [url, setUrl] = useState(endpoint.url)
   const [description, setDescription] = useState(endpoint.description)
+  const [events, setEvents] = useState(endpoint.events)
   const problem = urlProblem(url)
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!url || problem) return
     const ok = await update
-      .mutateAsync({ slug: endpoint.project, id: endpoint.id, body: { url, description } })
+      .mutateAsync({ slug: endpoint.project, id: endpoint.id, body: { url, description, events } })
       .catch(() => null)
     if (ok) close()
   }
@@ -217,6 +218,7 @@ function EditForm({ endpoint, close }: { endpoint: WebhookEndpoint; close: () =>
             onChange={(e) => setDescription(e.target.value)}
           />
         </Field>
+        <EventPicker idPrefix="wh-edit" value={events} onChange={setEvents} />
         {update.error ? <Alert tone="danger">{errorMessage(update.error)}</Alert> : null}
         <DialogFooter>
           <Button variant="secondary" onClick={close}>

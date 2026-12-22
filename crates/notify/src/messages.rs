@@ -1365,12 +1365,21 @@ pub(crate) fn spawn(s: NotifyState) {
 // --- the log ---------------------------------------------------------------------------------
 
 /// Newest first. `status` filters; `queued` includes messages being handed over.
-pub async fn list(
-    s: &NotifyState,
-    slug: Option<&str>,
-    status_filter: Option<&str>,
-    limit: Option<i64>,
-) -> Result<Vec<Message>> {
+/// Which messages the log shows.
+#[derive(Debug, Default)]
+pub struct Filter<'a> {
+    pub status: Option<&'a str>,
+    pub channel: Option<&'a str>,
+    /// Looked for in the addresses, the template and the subject.
+    pub q: Option<&'a str>,
+    /// The last message of the page before.
+    pub before: Option<Uuid>,
+    pub limit: Option<i64>,
+}
+
+/// The log, newest first. `queued` counts the ones being sent, and `delivered` the ones read.
+pub async fn list(s: &NotifyState, slug: Option<&str>, filter: Filter<'_>) -> Result<Vec<Message>> {
+    let status_filter = filter.status;
     if let Some(st) = status_filter
         && !["queued", "sent", "delivered", "read", "failed", "received"].contains(&st)
     {
@@ -1378,14 +1387,38 @@ pub async fn list(
             "status must be queued, sent, delivered, read, failed or received",
         ));
     }
+    if let Some(c) = filter.channel
+        && !["email", "sms", "whatsapp", "push"].contains(&c)
+    {
+        return Err(Error::invalid(
+            "channel must be email, sms, whatsapp or push",
+        ));
+    }
+    let like = filter.q.map(str::trim).filter(|q| !q.is_empty()).map(|q| {
+        format!(
+            "%{}%",
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        )
+    });
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{SELECT} WHERE ($1::text IS NULL OR p.slug = $1)
-           AND ($2::text IS NULL OR m.status = $2 OR ($2 = 'queued' AND m.status = 'sending'))
-         ORDER BY m.created_at DESC LIMIT $3"
+           AND ($2::text IS NULL OR m.status = $2 OR ($2 = 'queued' AND m.status = 'sending')
+                OR ($2 = 'delivered' AND m.status = 'read'))
+           AND ($3::text IS NULL OR m.channel = $3)
+           AND ($4::text IS NULL OR m.to_addr ILIKE $4 OR m.from_addr ILIKE $4
+                OR m.template ILIKE $4 OR m.subject ILIKE $4)
+           AND ($5::uuid IS NULL OR (m.created_at, m.id) <
+                (SELECT b.created_at, b.id FROM notify.messages b WHERE b.id = $5))
+         ORDER BY m.created_at DESC, m.id DESC LIMIT $6"
     )))
     .bind(slug)
     .bind(status_filter)
-    .bind(limit.unwrap_or(100).clamp(1, 500))
+    .bind(filter.channel)
+    .bind(like)
+    .bind(filter.before)
+    .bind(filter.limit.unwrap_or(100).clamp(1, 500))
     .fetch_all(&s.db)
     .await?;
     Ok(rows.iter().map(Row::message).collect())

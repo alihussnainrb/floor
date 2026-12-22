@@ -4736,6 +4736,18 @@ pub struct AuthUser {
     /// Only for the backend and the console; absent in the app's answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_metadata: Option<serde_json::Value>,
+    /// The console's list of users only: the organizations they belong to, with their role in each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orgs: Vec<AuthUserOrg>,
+}
+
+/// One of a user's organizations, in the console's list of users.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthUserOrg {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub role: String,
 }
 
 /// A signed-in session: an access token for the product's API and a refresh token for the next.
@@ -4957,6 +4969,9 @@ pub struct AuthUsers {
     pub users: Vec<AuthUser>,
     #[serde(default)]
     pub next: Option<String>,
+    /// Everyone the filters match, on this page or not.
+    #[serde(default)]
+    pub total: i64,
 }
 
 /// The Users page's numbers.

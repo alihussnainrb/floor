@@ -469,7 +469,11 @@
 .ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-label]:not(:first-child)::before {
   content: none;
 }
-/* A bare number says nothing without its column's name: `data-prefix="Ring"` puts a word before it. */
+/* A bare number says nothing without its column's name: `data-prefix="Ring"` puts a word before
+   it, `data-suffix="members"` one after. */
+.ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-suffix]:not(:first-child)::after {
+  content: ' ' attr(data-suffix);
+}
 .ftable[data-stacked][data-stack='lines'] > table > tbody > tr > td[data-prefix]:not(:first-child)::before {
   content: attr(data-prefix) ' ';
   display: inline;

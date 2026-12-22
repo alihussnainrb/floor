@@ -1,4 +1,4 @@
-import { ArrowRightIcon, Building2Icon, EllipsisIcon, PlusIcon, SearchIcon, SettingsIcon } from 'lucide-react'
+import { ArrowRightIcon, Building2Icon, EllipsisIcon, PlusIcon, SettingsIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
@@ -8,6 +8,7 @@ import { SectionTabs } from '@/components/layout/SectionTabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Combobox } from '@/components/ui/combobox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   DropdownMenu,
@@ -17,10 +18,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
+import { SearchInput } from '@/components/ui/search-input'
+import { Stat, Stats } from '@/components/ui/stats'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { PageSkeleton } from '@/components/ui/skeleton'
+import { PageSkeleton, SkeletonRows } from '@/components/ui/skeleton'
 import { type AuthEvent, type AuthOrgSummary, errorMessage } from '@/lib/api'
 import { paths } from '@/lib/paths'
 import {
@@ -33,9 +35,9 @@ import {
   useDeleteAuthOrg,
 } from '@/lib/queries'
 import { useScopedProject } from '@/lib/scope'
-import { formatDate, formatWhen } from '@/lib/utils'
+import { formatDate, formatWhen, plural } from '@/lib/utils'
 
-import { OrgAvatar, PersonChip, StatCell } from './orgs-shared'
+import { OrgAvatar, PersonChip } from './orgs-shared'
 import { nounOf } from './orgs-words'
 
 /** The tabs over Organizations and its settings. */
@@ -53,7 +55,8 @@ export function OrgTabs({ slug, total, many }: { slug: string; total?: number; m
 
 function NewOrgDialog({ slug, noun, open, onOpenChange }: { slug: string; noun: ReturnType<typeof nounOf>; open: boolean; onOpenChange: (o: boolean) => void }) {
   const create = useCreateAuthOrg(slug)
-  const users = useAuthUsers(slug, { status: 'active' })
+  const [find, setFind] = useState('')
+  const users = useAuthUsers(slug, { status: 'active', q: find })
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [orgSlug, setOrgSlug] = useState('')
@@ -98,20 +101,20 @@ function NewOrgDialog({ slug, noun, open, onOpenChange }: { slug: string; noun: 
           <Field label="Slug" htmlFor="ao-slug" hint="Made from the name when left empty">
             <Input id="ao-slug" value={orgSlug} onChange={(e) => setOrgSlug(e.target.value)} placeholder="gulberg-residency" autoComplete="off" />
           </Field>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="ao-owner" className="font-medium text-heading">
-              Owner
-            </label>
-            <Select
+          <Field label="Owner" htmlFor="ao-owner">
+            <Combobox
               id="ao-owner"
               value={owner}
               onValueChange={setOwner}
-              options={[
-                { value: '', label: 'Nobody yet' },
-                ...(users.data?.users ?? []).map((u) => ({ value: u.id, label: u.name ? `${u.name} · ${u.email ?? u.username ?? ''}` : (u.email ?? u.username ?? u.id) })),
-              ]}
+              onSearch={setFind}
+              placeholder="Nobody yet. Find someone by name or email"
+              empty="Nobody matches."
+              options={(users.data?.users ?? []).map((u) => {
+                const label = u.name || u.email || u.username || u.phone || u.id
+                return { value: u.id, label, hint: [u.email, u.username, u.phone].find((x) => x && x !== label) ?? undefined }
+              })}
             />
-          </div>
+          </Field>
           {create.error ? (
             <p className="m-0 text-[14px] text-destructive" role="alert">
               {errorMessage(create.error)}
@@ -184,8 +187,10 @@ function OrgRow({ slug, o, onDelete }: { slug: string; o: AuthOrgSummary; onDele
           </span>
         </Link>
       </TableCell>
-      <TableCell className="tabular-nums">{o.members}</TableCell>
-      <TableCell>
+      <TableCell data-suffix={o.members === 1 ? 'member' : 'members'} className="tabular-nums">
+        {o.members.toLocaleString('en-GB')}
+      </TableCell>
+      <TableCell data-minor>
         {o.admins.length ? (
           <span className="flex -space-x-1.5" title={o.admins.map((a) => a.name || a.email).join(', ')}>
             {o.admins.map((a) => (
@@ -209,10 +214,10 @@ function OrgRow({ slug, o, onDelete }: { slug: string; o: AuthOrgSummary; onDele
             {o.domains.length > 1 ? <span className="text-[12px] text-faint">+{o.domains.length - 1}</span> : null}
           </span>
         ) : (
-          <span className="text-[13px] text-faint">None</span>
+          '—'
         )}
       </TableCell>
-      <TableCell className="whitespace-nowrap text-subtle">{formatDate(o.created_at)}</TableCell>
+      <TableCell data-minor className="whitespace-nowrap text-muted-foreground">{formatDate(o.created_at)}</TableCell>
       <TableCell data-actions className="text-right">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -254,6 +259,7 @@ export function AuthOrgs() {
   const noun = nounOf(settings.data?.orgs)
   const on = settings.data?.orgs.on ?? false
   const s = stats.data
+  const num = (n?: number) => (n == null ? '—' : n.toLocaleString('en-GB'))
   const roleTotal = (s?.roles ?? []).reduce((n, r) => n + r.members, 0)
   const ROLE_COLOURS = ['var(--success)', 'var(--subtle)', 'var(--info)', 'var(--warning)', 'var(--faint)']
 
@@ -298,49 +304,32 @@ export function AuthOrgs() {
         </Card>
       ) : null}
 
-      <Card className="grid grid-cols-2 overflow-hidden p-0 lg:grid-cols-4">
-        <StatCell
-          label={noun.Many}
-          value={s?.orgs ?? '—'}
-          badge={s?.made_this_week ? <Badge tone="success">+{s.made_this_week}</Badge> : undefined}
-          foot={s ? `${s.made_this_week} made this week` : ' '}
-        />
-        <StatCell label="Memberships" value={s?.memberships ?? '—'} foot={s ? `${s.in_several} people are in more than one` : ' '} />
-        <StatCell label="Pending invitations" value={s?.pending_invitations ?? '—'} foot="Waiting for a yes" />
-        <StatCell label="Verified domains" value={s?.verified_domains ?? '—'} foot="Proved by a code" />
-      </Card>
+      <Stats label={`${noun.One} numbers`}>
+        <Stat label={noun.Many} value={num(s?.orgs)} foot={s?.made_this_week ? `${num(s.made_this_week)} made this week` : 'None made this week'} />
+        <Stat label="Memberships" value={num(s?.memberships)} foot={s?.in_several ? `${plural(s.in_several, 'person is', 'people are')} in several` : 'Everyone is in one'} />
+        <Stat label="Pending invitations" value={num(s?.pending_invitations)} foot="Waiting for a yes" />
+        <Stat label="Verified domains" value={num(s?.verified_domains)} foot="Proved by a code" />
+      </Stats>
 
         <Card className="min-w-0 gap-0 overflow-hidden p-0">
-          <div className="flex flex-wrap items-center gap-3 border-b border-divider px-4 py-3">
-            <div className="relative min-w-[240px] flex-1">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
-              <label htmlFor="ao-search" className="sr-only">
-                Search {noun.many}
-              </label>
-              <Input
-                id="ao-search"
-                type="search"
-                className="pl-9"
-                placeholder="Search by name, slug or domain"
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value)
-                  setPages([])
-                }}
-              />
-            </div>
-            <span className="text-[12.5px] text-faint">Newest first</span>
+          <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
+            <SearchInput
+              aria-label={`Search ${noun.many}`}
+              placeholder="Name, slug or domain"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value)
+                setPages([])
+              }}
+            />
+            <span className="ml-auto text-[13px] text-muted-foreground tabular-nums">{orgs.data ? plural(orgs.data.total, noun.one, noun.many) : ''}</span>
           </div>
           {orgs.error ? (
             <CardContent>
               <p className="m-0 text-destructive">{errorMessage(orgs.error)}</p>
             </CardContent>
           ) : orgs.isPending ? (
-            <div className="flex flex-col gap-2 p-4" aria-label="Loading">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="h-11 animate-pulse rounded-lg bg-active" />
-              ))}
-            </div>
+            <SkeletonRows rows={5} />
           ) : orgs.data.orgs.length === 0 ? (
             <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
               <span className="flex size-10 items-center justify-center rounded-xl border border-border bg-active">
@@ -365,7 +354,7 @@ export function AuthOrgs() {
             </CardContent>
           ) : (
             <>
-              <Table stackBelow={640}>
+              <Table stackBelow={640} stack="lines">
                 <TableHeader>
                   <TableRow>
                     <TableHead>{noun.One}</TableHead>
@@ -384,10 +373,9 @@ export function AuthOrgs() {
                   ))}
                 </TableBody>
               </Table>
+              {pages.length || orgs.data.next ? (
               <div className="flex items-center justify-between gap-3 border-t border-divider px-4 py-2.5">
-                <span className="text-[12.5px] text-faint">
-                  {orgs.data.orgs.length} of {orgs.data.total}
-                </span>
+                <span className="text-[13px] text-muted-foreground">Newest first</span>
                 <div className="flex gap-2">
                   <Button variant="secondary" size="sm" disabled={pages.length === 0} onClick={() => setPages((p) => p.slice(0, -1))}>
                     Previous
@@ -402,6 +390,7 @@ export function AuthOrgs() {
                   </Button>
                 </div>
               </div>
+              ) : null}
             </>
           )}
         </Card>

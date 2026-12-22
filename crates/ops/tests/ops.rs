@@ -480,7 +480,13 @@ async fn customers_see_only_their_projects_alerts(db: PgPool) {
             .any(|r| r["name"] == "Gateway down")
     );
     // What watches the server itself isn't theirs to see.
-    let named = |n: &str| o["rules"].as_array().unwrap().iter().any(|r| r["name"] == n);
+    let named = |n: &str| {
+        o["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == n)
+    };
     assert!(named("Device offline"), "{o}");
     assert!(!named("Backup missed") && !named("Disk filling"), "{o}");
     assert_eq!(o["recipients"], json!([]));

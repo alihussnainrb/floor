@@ -6,12 +6,13 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { PageSkeleton } from '@/components/ui/skeleton'
 import { api, errorMessage } from '@/lib/api'
 import { usePaneCrumb } from '@/lib/crumb'
 import { paths } from '@/lib/paths'
-import { formatAgo, formatClock, formatDate } from '@/lib/utils'
+import { formatAgo, formatWhen, formatDate } from '@/lib/utils'
 import { AccessBadge, ToolName, aiKeys, useDisconnect } from '@/pages/ai/AiToolsPage'
 
 /** One connected AI tool: what it may do, and every call it made (refused ones too). */
@@ -64,38 +65,36 @@ export function AiToolPage() {
             {calls.length === 0 ? (
               <p className="m-0 px-4 py-10 text-center text-[14px] text-muted-foreground">{t.calls.length === 0 ? 'No calls yet.' : 'None of these.'}</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[14px]">
-                  <thead className="text-[13px] text-muted-foreground">
-                    <tr className="border-b border-divider">
-                      <th className="px-4 py-2.5 font-medium">Time</th>
-                      <th className="px-3 py-2.5 font-medium">Tool call</th>
-                      <th className="px-3 py-2.5 font-medium">Request</th>
-                      <th className="px-4 py-2.5 font-medium">Answer</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {calls.map((c, i) => (
-                      <tr key={`${c.at}-${i}`} className="border-b border-divider last:border-0">
-                        <td className="px-4 py-2.5 whitespace-nowrap text-subtle tabular-nums">{formatClock(c.at)}</td>
-                        <td className="px-3 py-2.5 font-mono text-[13px] text-heading">{c.tool}</td>
-                        <td className="max-w-[360px] truncate px-3 py-2.5 font-mono text-[13px] text-subtle">
-                          {c.method} {c.path}
-                        </td>
-                        <td className="px-4 py-2.5">
-                          {c.status >= 400 ? (
-                            <Badge tone={c.status === 403 ? 'warning' : 'danger'}>
-                              {c.status === 403 ? 'Refused' : 'Failed'} {c.status}
-                            </Badge>
-                          ) : (
-                            <Badge tone="neutral">{c.status}</Badge>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table stackBelow={560} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Tool call</TableHead>
+                    <TableHead>Request</TableHead>
+                    <TableHead>When</TableHead>
+                    <TableHead className="text-right">Answer</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {calls.map((c, i) => (
+                    <TableRow key={`${c.at}-${i}`}>
+                      <TableCell className="font-mono text-[13px] text-heading">{c.tool}</TableCell>
+                      <TableCell className="max-w-[360px] truncate font-mono text-[13px] text-subtle">
+                        {c.method} {c.path}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">{formatWhen(c.at)}</TableCell>
+                      <TableCell className="text-right">
+                        {c.status >= 400 ? (
+                          <Badge tone={c.status === 403 ? 'warning' : 'danger'}>
+                            {c.status === 403 ? 'Refused' : 'Failed'} {c.status}
+                          </Badge>
+                        ) : (
+                          <Badge tone="neutral">{c.status}</Badge>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             )}
           </Card>
         </div>

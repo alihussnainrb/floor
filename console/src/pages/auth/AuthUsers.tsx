@@ -1,5 +1,6 @@
-import { EllipsisIcon, SearchIcon, UserPlusIcon } from 'lucide-react'
+import { EllipsisIcon, UserPlusIcon } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CopyBlock } from '@/components/CopyBlock'
@@ -17,15 +18,18 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Field, Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Stat, Stats } from '@/components/ui/stats'
+import { ShowMore, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { PageSkeleton } from '@/components/ui/skeleton'
+import { PageSkeleton, SkeletonRows } from '@/components/ui/skeleton'
 import { type AuthUser, errorMessage } from '@/lib/api'
 import {
-  useAuthOrgs,
+  useAuthOrgStats,
+  useAuthRoles,
   useAuthStats,
-  useAuthUsers,
+  useAuthUserPages,
   useCreateAuthUser,
   useDeleteAuthUser,
   useEndAuthSessions,
@@ -33,8 +37,9 @@ import {
   useSendAuthReset,
   useUpdateAuthUser,
 } from '@/lib/queries'
+import { paths } from '@/lib/paths'
 import { useScopedProject } from '@/lib/scope'
-import { cn, formatAgo } from '@/lib/utils'
+import { formatAgo, plural } from '@/lib/utils'
 
 const METHOD: Record<string, string> = {
   email_password: 'Email and password',
@@ -81,7 +86,7 @@ function InviteDialog({ slug, open, onOpenChange }: { slug: string; open: boolea
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{link ? 'Invited' : 'Invite people'}</DialogTitle>
+          <DialogTitle>{link ? 'Invited' : 'Add a person'}</DialogTitle>
           <DialogDescription>
             {link
               ? 'They set a password (or confirm) with this link. It works once.'
@@ -223,7 +228,11 @@ export function AuthUsers() {
   const slug = project?.slug ?? ''
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('')
-  const users = useAuthUsers(slug, { q, status })
+  const users = useAuthUserPages(slug, { q, status })
+  const list = (users.data?.pages ?? []).flatMap((p) => p.users)
+  const found = users.data?.pages[0]?.total
+  const orgRoles = useAuthRoles(slug)
+  const roleName = (key: string) => orgRoles.data?.roles.find((r) => r.key === key)?.name ?? key
   const stats = useAuthStats(slug)
   const update = useUpdateAuthUser(slug)
   const del = useDeleteAuthUser(slug)
@@ -232,12 +241,10 @@ export function AuthUsers() {
   const [inviting, setInviting] = useState(false)
   const [roleFor, setRoleFor] = useState<AuthUser | null>(null)
   const [deleting, setDeleting] = useState<AuthUser | null>(null)
-  const orgs = useAuthOrgs(slug, {})
-  const orgList = orgs.data?.orgs ?? []
-  const orgCount = orgList.length
-  const orgName = new Map(orgList.flatMap((o) => [[o.id, o.name] as const, [o.slug, o.name] as const]))
+  const orgCount = useAuthOrgStats(slug).data?.orgs
   if (loading || !project) return <PageSkeleton />
 
+  const n = (v?: number) => (v == null ? '—' : v.toLocaleString('en-GB'))
   const run = async (label: string, p: Promise<unknown>) => {
     try {
       await p
@@ -259,41 +266,30 @@ export function AuthUsers() {
           </Button>
         }
       />
-      <section aria-label="User numbers" className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] overflow-hidden rounded-xl border border-border">
-        {[
-          { label: 'Users', value: stats.data?.users, note: orgCount ? `In ${orgCount} organization${orgCount === 1 ? '' : 's'}` : 'Everyone who can sign in' },
-          {
-            label: 'Signed in this week',
-            value: stats.data?.signed_in_week,
-            note: stats.data?.users ? `${Math.round((100 * stats.data.signed_in_week) / stats.data.users)}% of everyone` : '—',
-          },
-          { label: 'Invited, not joined', value: stats.data?.invited, note: stats.data?.invited ? 'Their invite links still work' : 'No open invites' },
-          { label: 'Failed sign-ins today', value: stats.data?.failed_today, note: stats.data?.failed_today ? 'Wrong codes or passwords' : 'None today', warn: true },
-        ].map((t) => (
-          <div key={t.label} className="flex flex-col gap-1.5 border-divider px-4 pt-3.5 pb-3 [&:not(:last-child)]:border-r">
-            <div className="text-[12.5px] text-muted-foreground">{t.label}</div>
-            <div className={cn('text-[22px] leading-tight font-semibold tracking-[-0.02em] tabular-nums', t.warn && t.value ? 'text-warning' : 'text-ink')}>
-              {t.value == null ? '—' : t.value.toLocaleString('en-GB')}
-            </div>
-            <div className="text-[12.5px] text-faint">{t.note}</div>
-          </div>
-        ))}
-      </section>
+      <Stats label="User numbers">
+        <Stat label="Users" value={n(stats.data?.users)} foot={orgCount ? `In ${plural(orgCount, 'organization')}` : 'Everyone who can sign in'} />
+        <Stat
+          label="Signed in this week"
+          value={n(stats.data?.signed_in_week)}
+          foot={stats.data?.users ? `${Math.round((100 * stats.data.signed_in_week) / stats.data.users)}% of everyone` : '—'}
+        />
+        <Stat label="Invited, not joined" value={n(stats.data?.invited)} foot={stats.data?.invited ? 'Their invite links still work' : 'No open invites'} />
+        <Stat
+          label="Failed sign-ins today"
+          value={n(stats.data?.failed_today)}
+          foot={stats.data?.failed_today ? 'Wrong codes or passwords' : 'None today'}
+          footTone={stats.data?.failed_today ? 'warning' : 'muted'}
+        />
+      </Stats>
 
       <Card className="gap-0 overflow-hidden p-0">
-        <div className="flex flex-wrap items-center gap-2.5 border-b border-divider px-4 py-3">
-          <label htmlFor="au-search" className="relative min-w-[240px] flex-[1_1_320px]">
-            <span className="sr-only">Search users</span>
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <Input
-              id="au-search"
-              type="search"
-              className="h-9 rounded-full pl-9"
-              placeholder="Search by name, email, phone or username"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-          </label>
+        <div className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-3">
+          <SearchInput
+            aria-label="Search users"
+            placeholder="Name, email, phone or username"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
           <Select
             aria-label="Status"
             value={status || 'all'}
@@ -304,27 +300,28 @@ export function AuthUsers() {
               { value: 'invited', label: 'Invited' },
               { value: 'disabled', label: 'Disabled' },
             ]}
-            className="h-9 min-w-40"
+            pill
           />
           <span className="ml-auto text-[13.5px] text-muted-foreground tabular-nums">
-            {users.data ? `${users.data.users.length.toLocaleString('en-GB')}${users.data.next ? '+' : ''} ${users.data.users.length === 1 ? 'person' : 'people'}` : ''}
+            {found === undefined ? '' : `${found.toLocaleString('en-GB')} ${found === 1 ? 'person' : 'people'}`}
           </span>
         </div>
         {users.error ? (
           <p className="m-0 px-4 py-4 text-destructive">{errorMessage(users.error)}</p>
         ) : users.isPending ? (
-          <div className="m-5 h-24 animate-pulse rounded-md bg-muted" />
-        ) : users.data.users.length === 0 ? (
+          <SkeletonRows rows={8} />
+        ) : list.length === 0 ? (
           <p className="m-0 px-4 py-4 text-[14px] text-subtle">
             {q || status ? 'Nobody matches.' : 'No users yet. Add someone, or turn on sign-ups in Sign-ups and sessions.'}
           </p>
         ) : (
-          <Table stackBelow={760} className="text-[14px]">
+          <>
+          <Table stackBelow={760} stack="lines" className="text-[14px]">
             <TableHeader>
               <TableRow>
                 <TableHead>Person</TableHead>
-                <TableHead>Role</TableHead>
                 <TableHead>Organization</TableHead>
+                <TableHead>Role</TableHead>
                 <TableHead>Signs in with</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Last sign-in</TableHead>
@@ -334,8 +331,12 @@ export function AuthUsers() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {users.data.users.map((u) => {
+              {list.map((u) => {
                 const who = u.name || u.email || u.username || u.phone || 'Someone'
+                const in_ = u.orgs ?? []
+                const first = in_[0]
+                // Someone in an organization has the role it gives them; anyone else, their own.
+                const role = first?.role ?? u.role
                 const initials = who
                   .split(/[\s@._-]+/)
                   .filter(Boolean)
@@ -355,12 +356,27 @@ export function AuthUsers() {
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell>{u.role ? u.role.charAt(0).toUpperCase() + u.role.slice(1) : <span className="text-muted-foreground">None</span>}</TableCell>
-                    <TableCell>{u.org ? (orgName.get(u.org) ?? u.org) : <span className="text-muted-foreground">—</span>}</TableCell>
-                    <TableCell>{u.last_method ? (METHOD[u.last_method] ?? u.last_method) : <span className="text-muted-foreground">—</span>}</TableCell>
-                    <TableCell>{statusBadge(u)}</TableCell>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">{u.last_sign_in_at ? formatAgo(u.last_sign_in_at) : 'Not yet'}</TableCell>
-                    <TableCell className="w-12 py-1.5 pr-4 text-right">
+                    <TableCell className="max-w-[200px]">
+                      {first ? (
+                        <span className="flex items-center gap-1.5">
+                          <Link to={paths.authOrg(slug, first)} className="truncate text-foreground no-underline hover:underline">
+                            {first.name}
+                          </Link>
+                          {in_.length > 1 ? (
+                            <span className="text-[13px] text-muted-foreground" title={in_.slice(1).map((o) => o.name).join(', ')}>
+                              +{in_.length - 1}
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </TableCell>
+                    <TableCell>{role ? roleName(role) : '—'}</TableCell>
+                    <TableCell data-minor>{u.last_method ? (METHOD[u.last_method] ?? u.last_method) : '—'}</TableCell>
+                    <TableCell data-minor={u.status === 'active' ? '' : undefined}>{statusBadge(u)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">{u.last_sign_in_at ? formatAgo(u.last_sign_in_at) : 'Not signed in yet'}</TableCell>
+                    <TableCell data-actions className="w-12 py-1.5 pr-4 text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="icon" aria-label={`More for ${who}`}>
@@ -368,7 +384,13 @@ export function AuthUsers() {
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => setRoleFor(u)}>Change role</DropdownMenuItem>
+                          {first ? (
+                            <DropdownMenuItem asChild>
+                              <Link to={paths.authOrg(slug, first)}>Open {first.name}</Link>
+                            </DropdownMenuItem>
+                          ) : (
+                            <DropdownMenuItem onSelect={() => setRoleFor(u)}>Change role</DropdownMenuItem>
+                          )}
                           {u.email && u.status === 'active' ? (
                             <DropdownMenuItem onSelect={() => void run(`A reset link went to ${u.email}`, reset.mutateAsync(u.id))}>
                               Send a password reset
@@ -402,6 +424,8 @@ export function AuthUsers() {
               })}
             </TableBody>
           </Table>
+          <ShowMore shown={list.length} total={found ?? list.length} busy={users.isFetchingNextPage} onMore={() => void users.fetchNextPage()} />
+          </>
         )}
       </Card>
       <p className="m-0 text-[13px] text-muted-foreground">Disabling someone, or setting a password, ends their sessions. Each change is in the audit log.</p>

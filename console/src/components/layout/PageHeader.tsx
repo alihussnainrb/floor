@@ -18,7 +18,7 @@ export function PageHeader({
 }) {
   // Each page names its tab: "Devices · Floor".
   useDocumentTitle(typeof title === 'string' ? title : undefined)
-  const repeated = use(BarTitle) === title && !leading
+  const repeated = use(BarTitle) === title
   return (
     // Beside the title while there's room, below it on a phone: never wrapped under it, half way.
     <div className="flex flex-col gap-4 @min-[600px]/pane:flex-row @min-[600px]/pane:items-center @min-[600px]/pane:justify-between @min-[600px]/pane:gap-6">

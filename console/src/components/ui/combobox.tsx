@@ -29,6 +29,7 @@ function Combobox({
   mono = false,
   disabled,
   invalid,
+  onSearch,
 }: {
   id: string
   value: string
@@ -39,6 +40,8 @@ function Combobox({
   mono?: boolean
   disabled?: boolean
   invalid?: boolean
+  /** The server does the finding: called with what's typed, and `options` are its answers. */
+  onSearch?: (query: string) => void
 }) {
   return (
     <ComboboxPrimitive
@@ -46,6 +49,8 @@ function Combobox({
       value={value || null}
       onValueChange={(v) => onValueChange(typeof v === 'string' ? v : '')}
       disabled={disabled}
+      filter={onSearch ? false : undefined}
+      onQueryChange={onSearch ? (q, details) => (details.composing ? undefined : onSearch(q)) : undefined}
     >
       <span className="relative">
         <ComboboxInput

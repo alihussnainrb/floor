@@ -1,4 +1,4 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useMatch } from 'react-router'
 
 import { inAdmin } from '@/lib/nav'
@@ -45,6 +45,7 @@ import {
   type LogParams,
   type PutAlertRule,
   type CreateCamera,
+  type MessageFilter,
   type UpdateCamera,
   type DeliveryStatus,
   type UpdateWebhook,
@@ -826,11 +827,15 @@ export function useWebhooks(project?: string) {
   })
 }
 
-/** The latest deliveries, every project's or (with `project`) one project's. */
-export function useDeliveries(status: DeliveryStatus | '', project?: string) {
-  return useQuery({
-    queryKey: keys.deliveries(status, project),
-    queryFn: () => api.deliveries({ status: status || undefined, project, limit: 200 }),
+/** The delivery log of a project, or of one of its endpoints: 50 at a time, newest first. */
+export function useDeliveryPages(filter: { status?: DeliveryStatus; endpoint?: string }, project: string) {
+  const size = 50
+  return useInfiniteQuery({
+    queryKey: [...keys.deliveries(filter.status ?? '', project), filter.endpoint ?? ''],
+    queryFn: ({ pageParam }) => api.deliveries({ ...filter, project, limit: size, before: pageParam || undefined }),
+    initialPageParam: '',
+    getNextPageParam: (last) => (last.length < size ? undefined : last.at(-1)?.id),
+    placeholderData: (prev) => prev,
     refetchInterval: 5_000,
   })
 }
@@ -886,6 +891,19 @@ export function useMessages(status: string, project?: string, enabled = true) {
     queryFn: () => api.messages({ status: status || undefined, project, limit: 200 }),
     enabled,
     refetchInterval: 5_000,
+  })
+}
+
+/** The message log: 50 at a time, newest first, each page asked for when it's wanted. */
+export function useMessagePages(filter: MessageFilter, project?: string) {
+  const size = 50
+  return useInfiniteQuery({
+    queryKey: [...keys.messages(filter.status ?? '', project), 'pages', filter.channel ?? '', filter.q ?? ''],
+    queryFn: ({ pageParam }) => api.messages({ ...filter, project, limit: size, before: pageParam || undefined }),
+    initialPageParam: '',
+    getNextPageParam: (last) => (last.length < size ? undefined : last.at(-1)?.id),
+    placeholderData: (prev) => prev,
+    refetchInterval: 10_000,
   })
 }
 
@@ -1443,6 +1461,18 @@ export function useAuthUsers(slug: string, o: { status?: string; q?: string }) {
   return useQuery({
     queryKey: [...authKey(slug), 'users', o.status ?? '', o.q ?? ''],
     queryFn: () => authApi.users(slug, o),
+    enabled: !!slug,
+    placeholderData: (prev) => prev,
+  })
+}
+
+/** The Users page's list: a page of 50 at a time, each asked for when it's wanted. */
+export function useAuthUserPages(slug: string, o: { status?: string; q?: string }) {
+  return useInfiniteQuery({
+    queryKey: [...authKey(slug), 'user-pages', o.status ?? '', o.q ?? ''],
+    queryFn: ({ pageParam }) => authApi.users(slug, { ...o, before: pageParam || undefined }),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next || undefined,
     enabled: !!slug,
     placeholderData: (prev) => prev,
   })

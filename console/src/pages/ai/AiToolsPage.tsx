@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { toast } from '@/components/ui/toast'
@@ -145,57 +146,57 @@ export function AiToolsPage() {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[14px]">
-                  <thead className="text-[13px] text-muted-foreground">
-                    <tr className="border-b border-divider">
-                      <th className="px-4 py-2.5 font-medium">Tool</th>
-                      {everyone ? <th className="px-3 py-2.5 font-medium">Who</th> : null}
-                      <th className="px-3 py-2.5 font-medium">Can</th>
-                      <th className="px-3 py-2.5 font-medium">Projects</th>
-                      <th className="px-3 py-2.5 font-medium">Last used</th>
-                      <th className="px-3 py-2.5 font-medium">Until</th>
-                      <th className="px-4 py-2.5" aria-label="Actions" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tools.map((t) => (
-                      <tr
-                        key={t.id}
-                        onClick={() => navigate(paths.aiTool(t.id))}
-                        className="cursor-pointer border-b border-divider last:border-0 hover:bg-muted/50"
-                      >
-                        <td className="px-4 py-3">
-                          <Link to={paths.aiTool(t.id)} onClick={(e) => e.stopPropagation()} className="block">
-                            <ToolName t={t} />
-                          </Link>
-                        </td>
-                        {everyone ? <td className="px-3 py-3 text-subtle">{t.person || t.email}</td> : null}
-                        <td className="px-3 py-3">
-                          <AccessBadge scope={t.scope} />
-                        </td>
-                        <td className="px-3 py-3 text-heading">{t.projects ? t.projects.join(', ') : 'All projects'}</td>
-                        <td className="px-3 py-3 text-subtle">{t.last_used_at ? formatAgo(t.last_used_at) : 'Not yet'}</td>
-                        <td className="px-3 py-3 text-subtle">{t.expires_at ? formatDate(t.expires_at) : 'No end'}</td>
-                        <td className="px-4 py-3 text-right">
-                          {t.can_disconnect ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                disconnect(t)
-                              }}
-                            >
-                              Disconnect
-                            </Button>
-                          ) : null}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table stackBelow={640} stack="lines" className="text-[14px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Tool</TableHead>
+                    {everyone ? <TableHead>Who</TableHead> : null}
+                    <TableHead>Can</TableHead>
+                    <TableHead>Projects</TableHead>
+                    <TableHead>Last used</TableHead>
+                    <TableHead>Until</TableHead>
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {tools.map((t) => (
+                    <TableRow
+                      key={t.id}
+                      onClick={() => navigate(paths.aiTool(t.id))}
+                      className="cursor-pointer"
+                    >
+                      <TableCell>
+                        <Link to={paths.aiTool(t.id)} onClick={(e) => e.stopPropagation()} className="block">
+                          <ToolName t={t} />
+                        </Link>
+                      </TableCell>
+                      {everyone ? <TableCell className="text-subtle">{t.person || t.email}</TableCell> : null}
+                      <TableCell>
+                        <AccessBadge scope={t.scope} />
+                      </TableCell>
+                      <TableCell>{t.projects ? t.projects.join(', ') : 'All projects'}</TableCell>
+                      <TableCell className="text-muted-foreground">{t.last_used_at ? formatAgo(t.last_used_at) : 'Not yet'}</TableCell>
+                      <TableCell data-minor className="text-muted-foreground">{t.expires_at ? formatDate(t.expires_at) : 'No end'}</TableCell>
+                      <TableCell data-actions className="text-right">
+                        {t.can_disconnect ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              disconnect(t)
+                            }}
+                          >
+                            Disconnect
+                          </Button>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             )}
           </Card>
 

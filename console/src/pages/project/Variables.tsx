@@ -1,4 +1,5 @@
 import { Card } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DeployVariablesCard } from '@/components/project/DeployVariablesCard'
 import { SecretsCard } from '@/components/project/SecretsCard'
@@ -33,22 +34,22 @@ export function Variables() {
               </h2>
               <span className="text-[13px] text-muted-foreground">Every deploy gets these. Names starting FLOOR_ and PORT are Floor&apos;s.</span>
             </div>
-            <table className="w-full border-collapse text-[14px]">
-              <thead>
-                <tr className="border-b border-divider text-left text-[12.5px] text-muted-foreground">
-                  <th className="w-[38%] px-4 py-2.5 font-normal">Name</th>
-                  <th className="px-3 py-2.5 font-normal">What it is</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table stackBelow={480} stack="lines" className="text-[14px]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-[38%]">Name</TableHead>
+                  <TableHead>What it is</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {SET_BY_FLOOR.map(([n, what]) => (
-                  <tr key={n} className="border-divider [&:not(:last-child)]:border-b">
-                    <td className="px-4 py-2.5 font-mono text-[13px] text-ink">{n}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{what(slug)}</td>
-                  </tr>
+                  <TableRow key={n}>
+                    <TableCell className="font-mono text-[13px] text-ink">{n}</TableCell>
+                    <TableCell className="text-left text-muted-foreground">{what(slug)}</TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </Card>
         </div>
         <aside className="rail">

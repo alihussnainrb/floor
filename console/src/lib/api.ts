@@ -1355,6 +1355,13 @@ export interface MessageDetail extends Message {
   devices?: { token: string; kind: PushKind; device: string; platform?: string | null; status: 'sent' | 'delivered' | 'failed'; error?: string | null }[]
 }
 
+export interface MessageFilter {
+  status?: string
+  channel?: string
+  /** Looked for in the addresses, the template and the subject. */
+  q?: string
+}
+
 export interface MessageStats {
   total: number
   queued: number
@@ -2304,7 +2311,7 @@ export const api = {
     request<WebhookSecret>('POST', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}/secret`),
   testWebhook: (slug: string, id: string) =>
     request<{ delivery: string }>('POST', `/v1/projects/${enc(slug)}/webhooks/${enc(id)}/test`),
-  deliveries: ({ project, ...params }: { status?: DeliveryStatus; project?: string; limit?: number } = {}) =>
+  deliveries: ({ project, ...params }: { status?: DeliveryStatus; endpoint?: string; before?: string; project?: string; limit?: number } = {}) =>
     request<WebhookDelivery[]>(
       'GET',
       project ? `/v1/projects/${enc(project)}/webhook-deliveries${qs(params)}` : `/v1/webhooks/deliveries${qs(params)}`,
@@ -2322,7 +2329,7 @@ export const api = {
       'POST',
       slug ? `/v1/projects/${enc(slug)}/webhook-deliveries/redeliver-failed` : '/v1/webhooks/deliveries/redeliver-failed',
     ),
-  messages: ({ project, ...params }: { status?: string; project?: string; limit?: number } = {}) =>
+  messages: ({ project, ...params }: MessageFilter & { project?: string; before?: string; limit?: number } = {}) =>
     request<Message[]>('GET', `${messagesBase(project)}${qs(params)}`),
   messageStats: (project?: string) => request<MessageStats>('GET', `${messagesBase(project)}/stats`),
   message: (id: string, project?: string) => request<MessageDetail>('GET', `${messagesBase(project)}/${enc(id)}`),
@@ -3374,11 +3381,15 @@ export interface AuthUser {
   public_metadata?: Record<string, unknown>
   private_metadata?: Record<string, unknown> | null
   unsafe_metadata?: Record<string, unknown>
+  /** In the list of users: the organizations they belong to, with their role in each. */
+  orgs?: { id: string; slug: string; name: string; role: string }[]
 }
 
 export interface AuthUsers {
   users: AuthUser[]
   next?: string | null
+  /** Everyone the filters match. */
+  total: number
 }
 
 export interface AuthStats {
