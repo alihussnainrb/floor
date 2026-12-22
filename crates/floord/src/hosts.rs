@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -57,7 +57,8 @@ pub async fn keep_apart(State(admin): State<AdminHost>, req: Request, next: Next
         return Error::not_found(format!("Floor's admin API is at {}/v1/admin", admin.url))
             .into_response();
     }
-    if bearer(&req).is_some_and(is_superusers) {
+    if bearer(&req).is_some_and(is_superusers) || in_url(&req).as_deref().is_some_and(is_superusers)
+    {
         return Error::forbidden(format!(
             "super users' sign-ins and tokens work at {} only; here, use an account in a team",
             admin.url
@@ -65,6 +66,17 @@ pub async fn keep_apart(State(admin): State<AdminHost>, req: Request, next: Next
         .into_response();
     }
     next.run(req).await
+}
+
+/// A token in the URL, which realtime's streams take from browsers.
+fn in_url(req: &Request) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Token {
+        access_token: Option<String>,
+    }
+    Query::<Token>::try_from_uri(req.uri())
+        .ok()
+        .and_then(|Query(q)| q.access_token)
 }
 
 fn is_admin(path: &str) -> bool {
@@ -355,6 +367,15 @@ mod tests {
         assert_eq!(s, 403, "{b}");
         let (s, _) = send(&app, Method::POST, "floor.test", "/mcp", superuser, None).await;
         assert_eq!(s, 403);
+        // Nor in the URL, where realtime's streams take one, however it's written.
+        for token in ["fsu_a-test-session", "%66su_a-test-session"] {
+            let path = format!("/healthz?topic=a&access_token={token}");
+            let (s, b) = ask(&app, "floor.test", &path, None).await;
+            assert_eq!(s, 403, "{b}");
+            assert_eq!(ask(&app, "admin.floor.test", &path, None).await.0, 200);
+        }
+        let theirs = "/healthz?access_token=fls_a-session";
+        assert_eq!(ask(&app, "floor.test", theirs, None).await.0, 200);
         assert_eq!(
             ask(&app, "floor.test", "/v1/auth/me", customer).await.0,
             200
